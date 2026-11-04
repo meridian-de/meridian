@@ -3010,6 +3010,7 @@ dependencies = [
  "meridian-text",
  "meridian-themes",
  "meridian-toolkit",
+ "nix 0.31.3",
  "png",
  "qrcode",
  "quick-xml 0.42.0",
@@ -3304,6 +3305,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]

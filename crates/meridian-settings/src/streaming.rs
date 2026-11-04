@@ -1,11 +1,12 @@
 //! Streaming, both ways. This computer's session shown on other devices:
 //! whether it waits for them, as `meridian-stream.service`, the devices
-//! paired with it, and pairing one more with a code that the program shows.
+//! paired with it, and pairing one more with a code that the program shows,
+//! beside the names and addresses the device can reach this computer at.
 //! Other computers' sessions shown here: the PCs paired with, pairing with
 //! one more by its code, what each is shown at, and connecting to one,
 //! which the shell does.
 
-use std::{collections::HashMap, ffi::OsStr, rc::Rc};
+use std::{collections::HashMap, ffi::OsStr, net::Ipv4Addr, rc::Rc};
 
 use gio::prelude::*;
 use meridian_displays::client::Outputs;
@@ -13,7 +14,8 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine, Quality, Size};
 use meridian_toolkit::{
     Align, Sender, TITLE_FONT, View, action_row, boxed_list, column, combo_row, dialog, entry,
-    entry_row, form_dialog, icon, label, preferences_group, preferences_page, style::Style,
+    entry_row, form_dialog, icon, label, preferences_group, preferences_page,
+    style::{DIM, Style},
 };
 
 use crate::{
@@ -25,7 +27,6 @@ const UNIT: &str = "meridian-stream.service";
 const SYSTEMD: &str = "org.freedesktop.systemd1";
 const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
 const SYSTEMD_MANAGER: &str = "org.freedesktop.systemd1.Manager";
-const CODE_WIDTH: f32 = 360.0;
 const DIALOG_WIDTH: f32 = 420.0;
 const SHELL: &str = "org.meridian.Shell";
 const SHELL_PATH: &str = "/org/meridian/Shell";
@@ -44,6 +45,8 @@ pub enum Message {
     Allow(bool),
     Pair,
     Code(String),
+    /// This computer's address on its tailnet, if it is on one.
+    Tailnet(Option<String>),
     PairingOver(bool),
     /// A device that may connect here is forgotten, by its key.
     Forget(String),
@@ -66,8 +69,66 @@ enum Pairing {
     Waiting {
         _program: Running,
         code: Option<String>,
+        here: Here,
     },
     Failed,
+}
+
+struct Here {
+    name: String,
+    local: Vec<Ipv4Addr>,
+    tailnet: Option<String>,
+}
+
+impl Here {
+    fn now() -> Self {
+        let connected = nix::ifaddrs::getifaddrs()
+            .inspect_err(|error| tracing::warn!("this computer's addresses are not known: {error}"))
+            .into_iter()
+            .flatten()
+            .filter(|found| {
+                use nix::net::if_::InterfaceFlags as Flags;
+                found.flags.contains(Flags::IFF_UP | Flags::IFF_RUNNING)
+                    && !found
+                        .flags
+                        .intersects(Flags::IFF_LOOPBACK | Flags::IFF_POINTOPOINT)
+            })
+            .filter_map(|found| {
+                let address = found.address?.as_sockaddr_in()?.ip();
+                (!address.is_link_local()).then_some((found.interface_name, address))
+            })
+            .collect();
+        let routes = std::fs::read_to_string("/proc/net/route")
+            .inspect_err(|error| tracing::warn!("the routes are not known: {error}"))
+            .unwrap_or_default();
+        Self {
+            name: glib::host_name().to_string(),
+            local: reachable_at(connected, &routed(&routes)),
+            tailnet: None,
+        }
+    }
+}
+
+fn routed(routes: &str) -> Vec<String> {
+    routes
+        .lines()
+        .skip(1)
+        .filter_map(|route| {
+            let mut fields = route.split_whitespace();
+            let interface = fields.next()?;
+            (fields.next()? == "00000000").then(|| interface.to_owned())
+        })
+        .collect()
+}
+
+fn reachable_at(connected: Vec<(String, Ipv4Addr)>, routed: &[String]) -> Vec<Ipv4Addr> {
+    let on_route = |(interface, _): &(String, Ipv4Addr)| routed.contains(interface);
+    let any_on_route = connected.iter().any(on_route);
+    connected
+        .into_iter()
+        .filter(|found| !any_on_route || on_route(found))
+        .map(|(_, address)| address)
+        .collect()
 }
 
 struct Running(gio::Subprocess);
@@ -576,16 +637,29 @@ impl Streaming {
 
     fn code_dialog(style: &Style, pairing: &Pairing) -> View<Shown> {
         let content = match pairing {
-            Pairing::Waiting { code, .. } => column([
-                label(code.as_deref().map_or_else(String::new, spaced))
-                    .font(TITLE_FONT)
+            Pairing::Waiting { code, here, .. } => {
+                let value = |title: String, value: String| {
+                    action_row(style, title, "", [], [label(value).opacity(DIM)], None)
+                };
+                let mut rows = vec![value(gettext("Name"), here.name.clone()).key("name")];
+                rows.extend(here.local.iter().map(|address| {
+                    value(gettext("Local Network"), address.to_string()).key(address.to_string())
+                }));
+                if let Some(address) = &here.tailnet {
+                    rows.push(value("Tailscale".to_owned(), address.clone()).key("tailnet"));
+                }
+                column([
+                    label(code.as_deref().map_or_else(String::new, spaced))
+                        .font(TITLE_FONT)
+                        .align(Align::Center, Align::Center),
+                    label(gettext(
+                        "On the other device, press Add a PC and type this code with one of these.",
+                    ))
+                    .wrap()
                     .align(Align::Center, Align::Center),
-                label(gettext(
-                    "On the other device, press Add a PC and type this code.",
-                ))
-                .wrap()
-                .align(Align::Center, Align::Center),
-            ]),
+                    boxed_list(style, false, None, rows),
+                ])
+            }
             Pairing::Failed => column([label(gettext(
                 "No device paired. A code works for two minutes and three tries, and a \
                  firewall here has to let in UDP ports 47990 and 47991.",
@@ -596,7 +670,7 @@ impl Streaming {
         dialog(
             style,
             gettext("Pair a Device"),
-            CODE_WIDTH,
+            DIALOG_WIDTH,
             Shown::Streaming(Message::Close),
             content
                 .spacing(12.0)
@@ -813,10 +887,26 @@ impl Page for Streaming {
             }
             Message::Pair => {
                 self.pairing = Some(match start_pairing(&self.sender) {
-                    Ok(running) => Pairing::Waiting {
-                        _program: running,
-                        code: None,
-                    },
+                    Ok(running) => {
+                        let told = self.sender.clone();
+                        glib::spawn_future_local(async move {
+                            let address = meridian_tailscale::read()
+                                .await
+                                .filter(meridian_tailscale::Tailnet::running)
+                                .and_then(|tailnet| {
+                                    tailnet
+                                        .addresses
+                                        .into_iter()
+                                        .find(|address| !address.contains(':'))
+                                });
+                            told.send(Shown::Streaming(Message::Tailnet(address)));
+                        });
+                        Pairing::Waiting {
+                            _program: running,
+                            code: None,
+                            here: Here::now(),
+                        }
+                    }
                     Err(error) => {
                         tracing::warn!("cannot start pairing: {error}");
                         Pairing::Failed
@@ -826,6 +916,11 @@ impl Page for Streaming {
             Message::Code(told) => {
                 if let Some(Pairing::Waiting { code, .. }) = &mut self.pairing {
                     *code = Some(told.trim().to_owned());
+                }
+            }
+            Message::Tailnet(address) => {
+                if let Some(Pairing::Waiting { here, .. }) = &mut self.pairing {
+                    here.tailnet.clone_from(address);
                 }
             }
             Message::PairingOver(paired) => {
@@ -870,5 +965,42 @@ impl Page for Streaming {
         if shown {
             self.read_machines();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROUTES: &str = "\
+Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
+wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
+wlan0\t0001A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0
+docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0
+";
+
+    fn connected() -> Vec<(String, Ipv4Addr)> {
+        vec![
+            ("docker0".to_owned(), Ipv4Addr::new(172, 17, 0, 1)),
+            ("wlan0".to_owned(), Ipv4Addr::new(192, 168, 1, 20)),
+        ]
+    }
+
+    #[test]
+    fn only_the_interfaces_default_routes_leave_by_are_routed() {
+        assert_eq!(routed(ROUTES), ["wlan0"]);
+    }
+
+    #[test]
+    fn a_device_is_told_the_address_on_the_default_route() {
+        assert_eq!(
+            reachable_at(connected(), &routed(ROUTES)),
+            [Ipv4Addr::new(192, 168, 1, 20)]
+        );
+    }
+
+    #[test]
+    fn without_a_default_route_every_connected_address_is_told() {
+        assert_eq!(reachable_at(connected(), &[]).len(), 2);
     }
 }

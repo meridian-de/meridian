@@ -10,7 +10,9 @@ PC, so everything in it is built around latency.
 
 Streaming is off until Allow Connections is turned on under Connect to This PC, on
 the Streaming page in Settings, which also pairs devices and lists the ones paired.
-The PC has to be awake and logged in.
+The PC has to be awake and logged in. Pair a Device shows the code to type on the
+device, with what the device can reach the PC at: its name, its address on the local
+network and, when it is on a tailnet, its Tailscale address.
 
 The PC's GPU has to encode H.265 through Vulkan Video, which depends on the GPU and
 on how its driver was built. A PC that cannot encode tells the client so, and its
