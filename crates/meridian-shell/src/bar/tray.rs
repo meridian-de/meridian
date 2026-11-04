@@ -70,7 +70,7 @@ type Pixmap = (i32, i32, Vec<u8>);
 
 #[derive(Debug, Clone)]
 pub(super) enum Event {
-    Owned(gio::DBusConnection),
+    Served(gio::DBusConnection),
     Registered(String, String),
     Read(String, Option<String>, Described),
     Changed(String),
@@ -145,7 +145,7 @@ pub(super) struct Tray {
     settings: Option<gio::Settings>,
     owner: Option<gio::OwnerId>,
     connection: Option<gio::DBusConnection>,
-    registration: Option<gio::RegistrationId>,
+    registration: Rc<RefCell<Option<(gio::DBusConnection, gio::RegistrationId)>>>,
     registered: Rc<RefCell<Vec<String>>>,
     items: Vec<Item>,
     behind_shown: bool,
@@ -153,14 +153,27 @@ pub(super) struct Tray {
 }
 
 impl Tray {
-    /// Takes the watcher's name, unless another tray has it.
+    /// Takes the watcher's name, unless another tray has it. The watcher is
+    /// served before the name is asked for: apps already running register
+    /// the moment the name is had again, as when the shell starts again.
     pub fn new(sender: &Sender<Message>) -> Self {
-        let told = sender.clone();
+        let registered: Rc<RefCell<Vec<String>>> = Rc::default();
+        let registration: Rc<RefCell<Option<_>>> = Rc::default();
+        let (told, read, served) = (
+            sender.clone(),
+            Rc::clone(&registered),
+            Rc::clone(&registration),
+        );
         let owner = gio::bus_own_name(
             gio::BusType::Session,
             WATCHER,
             gio::BusNameOwnerFlags::NONE,
-            move |connection, _| told.send(Message::Tray(Event::Owned(connection))),
+            move |connection, _| {
+                if let Some(registration) = serve(&connection, &told, &read) {
+                    *served.borrow_mut() = Some((connection.clone(), registration));
+                    told.send(Message::Tray(Event::Served(connection)));
+                }
+            },
             |_, _| {},
             |_, name| {
                 tracing::warn!("another tray has {name}; no tray icons are shown");
@@ -171,8 +184,8 @@ impl Tray {
                 .filter(|settings| has_key(settings, HIDDEN)),
             owner: Some(owner),
             connection: None,
-            registration: None,
-            registered: Rc::default(),
+            registration,
+            registered,
             items: Vec::new(),
             behind_shown: false,
             menu: None,
@@ -256,9 +269,7 @@ impl Tray {
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        if let (Some(connection), Some(registration)) =
-            (self.connection.take(), self.registration.take())
-        {
+        if let Some((connection, registration)) = self.registration.borrow_mut().take() {
             let _ = connection.unregister_object(registration);
         }
         if let Some(owner) = self.owner.take() {
@@ -270,7 +281,7 @@ impl Drop for Tray {
 impl Bars {
     pub(super) fn tray_heard(&mut self, event: Event) {
         match event {
-            Event::Owned(connection) => self.serve(&connection),
+            Event::Served(connection) => self.tray.connection = Some(connection),
             Event::Registered(sender, registered) => self.register(&sender, &registered),
             Event::Read(key, app, described) => self.described(&key, app, described),
             Event::Changed(key) => self.read_icon(&key),
@@ -299,47 +310,6 @@ impl Bars {
             // Behind the chevron, its card stays.
             Event::MenuClosed if self.tray.behind_shown => self.tray.menu = None,
             Event::MenuClosed => self.menu_closed(),
-        }
-    }
-
-    fn serve(&mut self, connection: &gio::DBusConnection) {
-        let interface = gio::DBusNodeInfo::for_xml(INTROSPECTION)
-            .ok()
-            .and_then(|node| node.lookup_interface(WATCHER))
-            .expect("the watcher interface");
-        let (told, registered) = (self.sender.clone(), Rc::clone(&self.tray.registered));
-        let registration = connection
-            .register_object(WATCHER_PATH, &interface)
-            .method_call(
-                move |_, sender, _, _, method, parameters, invocation| match method {
-                    "RegisterStatusNotifierItem" => {
-                        if let (Some((registered,)), Some(sender)) =
-                            (parameters.get::<(String,)>(), sender)
-                        {
-                            told.send(Message::Tray(Event::Registered(
-                                sender.to_owned(),
-                                registered,
-                            )));
-                        }
-                        invocation.return_value(None);
-                    }
-                    "RegisterStatusNotifierHost" => invocation.return_value(None),
-                    _ => invocation
-                        .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method),
-                },
-            )
-            .property(move |_, _, _, _, name| match name {
-                "RegisteredStatusNotifierItems" => registered.borrow().to_variant(),
-                "IsStatusNotifierHostRegistered" => true.to_variant(),
-                _ => 0i32.to_variant(),
-            })
-            .build();
-        match registration {
-            Ok(registration) => {
-                self.tray.registration = Some(registration);
-                self.tray.connection = Some(connection.clone());
-            }
-            Err(error) => tracing::warn!("the tray cannot be served: {error}"),
         }
     }
 
@@ -725,6 +695,48 @@ impl Bars {
             .popover_offset(0.0, below)
             .on_popover_dismissed(Message::Tray(Event::MenuClosed))
     }
+}
+
+fn serve(
+    connection: &gio::DBusConnection,
+    sender: &Sender<Message>,
+    registered: &Rc<RefCell<Vec<String>>>,
+) -> Option<gio::RegistrationId> {
+    let interface = gio::DBusNodeInfo::for_xml(INTROSPECTION)
+        .ok()
+        .and_then(|node| node.lookup_interface(WATCHER))
+        .expect("the watcher interface");
+    let (told, registered) = (sender.clone(), Rc::clone(registered));
+    connection
+        .register_object(WATCHER_PATH, &interface)
+        .method_call(
+            move |_, sender, _, _, method, parameters, invocation| match method {
+                "RegisterStatusNotifierItem" => {
+                    if let (Some((registered,)), Some(sender)) =
+                        (parameters.get::<(String,)>(), sender)
+                    {
+                        told.send(Message::Tray(Event::Registered(
+                            sender.to_owned(),
+                            registered,
+                        )));
+                    }
+                    invocation.return_value(None);
+                }
+                "RegisterStatusNotifierHost" => invocation.return_value(None),
+                _ => {
+                    invocation
+                        .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method);
+                }
+            },
+        )
+        .property(move |_, _, _, _, name| match name {
+            "RegisteredStatusNotifierItems" => registered.borrow().to_variant(),
+            "IsStatusNotifierHostRegistered" => true.to_variant(),
+            _ => 0i32.to_variant(),
+        })
+        .build()
+        .inspect_err(|error| tracing::warn!("the tray cannot be served: {error}"))
+        .ok()
 }
 
 async fn app_owning(connection: &gio::DBusConnection, service: &str) -> Option<String> {

@@ -2025,6 +2025,45 @@ fn a_tray_menu_opens_its_submenus() {
 }
 
 #[test]
+fn tray_icons_come_back_with_the_shell_started_again() {
+    let mut panel = Panel::start();
+    let app = tray_app(&panel, &["Open"]);
+    let bar = 0..panel.usable_top();
+    wait_until("the icon in the bar", || {
+        panel.red_icon(bar.clone()).is_some()
+    });
+    panel.shell.terminate();
+    let bus = panel.session.session_bus();
+    let connection = bus.connect();
+    wait_until("the tray to go", || !bus.has_owner(&connection, WATCHER));
+    panel.shell = panel.session.client(panel.session.command(SHELL));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !bus.has_owner(&connection, WATCHER) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the tray never came back"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    app.connection()
+        .call_sync(
+            Some(WATCHER),
+            "/StatusNotifierWatcher",
+            WATCHER,
+            "RegisterStatusNotifierItem",
+            Some(&(TRAY_APP,).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the icon registered again");
+    wait_until("the icon back in the bar", || {
+        panel.red_icon(bar.clone()).is_some()
+    });
+}
+
+#[test]
 fn a_tray_icon_goes_behind_the_chevron_and_back() {
     let panel = Panel::start();
     let _app = tray_app(&panel, &["Open"]);
