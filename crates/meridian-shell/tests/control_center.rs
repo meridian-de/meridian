@@ -3910,6 +3910,10 @@ fn pill_text(center: &Center) -> usize {
 fn the_card_tells_how_long_the_battery_has_left_while_it_is_known() {
     let center = Center::start();
     let battery = center.battery.properties(BATTERY_PATH);
+    center
+        .battery
+        .properties(UPOWER_PATH)
+        .set("OnBattery", true.to_variant());
     let_services_be_read();
     center.open_menu();
     let beside = center.screenshot().pixel(520, 300);
@@ -3928,6 +3932,23 @@ fn the_card_tells_how_long_the_battery_has_left_while_it_is_known() {
     let charging = pill_text(&center);
     battery.set("TimeToFull", 1800i64.to_variant());
     wait_until("the time to full", || pill_text(&center) > charging + 20);
+}
+
+#[test]
+fn a_battery_held_at_its_limit_while_plugged_in_tells_no_time_left() {
+    let center = Center::start();
+    let upower = center.battery.properties(UPOWER_PATH);
+    upower.set("OnBattery", true.to_variant());
+    let_services_be_read();
+    center.open_menu();
+    let percentage = pill_text(&center);
+    center
+        .battery
+        .properties(BATTERY_PATH)
+        .set("TimeToEmpty", 7_948_800i64.to_variant());
+    wait_until("the time left", || pill_text(&center) > percentage + 20);
+    upower.set("OnBattery", false.to_variant());
+    wait_until("no time told", || pill_text(&center) < percentage + 20);
 }
 
 #[test]

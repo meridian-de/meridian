@@ -96,6 +96,7 @@ pub(super) enum Service {
     Privacy,
     Backlight,
     Power,
+    Supply,
     Profiles,
     Sensors,
 }
@@ -160,6 +161,7 @@ struct Services {
     privacy: Option<gio::DBusProxy>,
     backlight: Option<gio::DBusProxy>,
     power: Option<gio::DBusProxy>,
+    supply: Option<gio::DBusProxy>,
     profiles: Option<gio::DBusProxy>,
     sensors: Option<gio::DBusProxy>,
 }
@@ -171,6 +173,7 @@ impl Services {
             Service::Privacy => &mut self.privacy,
             Service::Backlight => &mut self.backlight,
             Service::Power => &mut self.power,
+            Service::Supply => &mut self.supply,
             Service::Profiles => &mut self.profiles,
             Service::Sensors => &mut self.sensors,
         }
@@ -323,9 +326,12 @@ impl Center {
     fn time_left(&self) -> Option<String> {
         let power = self.services.power.as_ref();
         let (_, state) = self.battery()?;
+        // Plugged in and held at a limit to its charge, a battery can be
+        // told discharging at a trickle, with an estimate of months.
+        let on_battery = bus::flag(self.services.supply.as_ref(), "OnBattery");
         let seconds: i64 = match state {
             CHARGING => bus::cached(power, "TimeToFull"),
-            DISCHARGING | PENDING_DISCHARGE => bus::cached(power, "TimeToEmpty"),
+            DISCHARGING | PENDING_DISCHARGE if on_battery => bus::cached(power, "TimeToEmpty"),
             _ => None,
         }
         .filter(|&seconds| seconds > 0)?;
@@ -392,6 +398,14 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
             "org.freedesktop.UPower",
             "/org/freedesktop/UPower/devices/DisplayDevice",
             "org.freedesktop.UPower.Device",
+            false,
+        ),
+        (
+            Service::Supply,
+            gio::BusType::System,
+            "org.freedesktop.UPower",
+            "/org/freedesktop/UPower",
+            "org.freedesktop.UPower",
             false,
         ),
         (

@@ -3113,6 +3113,7 @@ mod power {
     const UPOWER_PATH: &str = "/org/freedesktop/UPower";
     const UPOWER_XML: &str = r#"<node><interface name="org.freedesktop.UPower">
   <method name="EnumerateDevices"><arg type="ao" direction="out"/></method>
+  <property name="OnBattery" type="b" access="read"/>
 </interface></node>"#;
     const CELL_PATH: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
     const CELL_XML: &str = r#"<node><interface name="org.freedesktop.UPower.Device">
@@ -3163,12 +3164,17 @@ mod power {
                                 ("TimeToFull", 0i64.to_variant()),
                             ],
                         )
-                        .object(UPOWER_PATH, UPOWER_XML, |_| {
-                            let paths = vec![
-                                glib::variant::ObjectPath::try_from(CELL_PATH).expect("a path"),
-                            ];
-                            Ok(Some((paths,).to_variant()))
-                        })
+                        .object_with_properties(
+                            UPOWER_PATH,
+                            UPOWER_XML,
+                            &[("OnBattery", true.to_variant())],
+                            |_, _| {
+                                let paths = vec![
+                                    glib::variant::ObjectPath::try_from(CELL_PATH).expect("a path"),
+                                ];
+                                Ok(Some((paths,).to_variant()))
+                            },
+                        )
                         .object_with_properties(
                             CELL_PATH,
                             CELL_XML,

@@ -79,6 +79,7 @@ pub enum Message {
         active: Option<String>,
     },
     Battery(Option<Charge>),
+    OnBattery(bool),
     Device(gio::DBusProxy, Health),
     SetMode(&'static str),
     LimitCharging(bool),
@@ -93,12 +94,14 @@ struct Power {
     offered: Vec<String>,
     active: Option<String>,
     battery: Option<Charge>,
+    on_battery: bool,
     device: Option<(gio::DBusProxy, Health)>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     follow_power_mode(sender);
     follow_battery(sender);
+    follow_on_battery(sender);
     follow_device(sender);
     Box::new(Power {
         session: installed_settings(sender, "org.gnome.desktop.session"),
@@ -109,6 +112,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         offered: Vec::new(),
         active: None,
         battery: None,
+        on_battery: false,
         device: None,
     })
 }
@@ -125,6 +129,7 @@ impl Page for Power {
                 self.active.clone_from(active);
             }
             Message::Battery(battery) => self.battery.clone_from(battery),
+            &Message::OnBattery(on_battery) => self.on_battery = on_battery,
             Message::Device(device, health) => self.device = Some((device.clone(), health.clone())),
             &Message::LimitCharging(on) => {
                 if let Some((device, health)) = &mut self.device {
@@ -326,7 +331,9 @@ impl Page for Power {
 
 impl Power {
     fn battery_rows(&self, ui: &Ui, style: &Style, charge: &Charge) -> Vec<View<Shown>> {
-        let mut rows = vec![property_row(gettext("Charge"), describe_charge(charge)).key("charge")];
+        let mut rows = vec![
+            property_row(gettext("Charge"), describe_charge(charge, self.on_battery)).key("charge"),
+        ];
         if let Some((_, health)) = &self.device {
             if health.capacity > 0.0 {
                 rows.push(
@@ -394,7 +401,7 @@ impl Power {
     }
 }
 
-fn describe_charge(charge: &Charge) -> String {
+fn describe_charge(charge: &Charge, on_battery: bool) -> String {
     let mut parts = vec![format!("{} %", charge.percentage.round())];
     if let Some((_, state)) = STATES.iter().find(|(state, _)| *state == charge.state) {
         parts.push(gettext(*state));
@@ -404,7 +411,7 @@ fn describe_charge(charge: &Charge) -> String {
             "{time} to full",
             &[("time", &describe_time(charge.to_full))],
         )),
-        2 | 6 if charge.to_empty > 0 => Some(gettext_f(
+        2 | 6 if on_battery && charge.to_empty > 0 => Some(gettext_f(
             "{time} left",
             &[("time", &describe_time(charge.to_empty))],
         )),
@@ -645,4 +652,59 @@ fn follow_battery(sender: &Sender<Shown>) {
             sender.send(Shown::Power(Message::Battery(charge)));
         });
     });
+}
+
+fn follow_on_battery(sender: &Sender<Shown>) {
+    let sender = sender.clone();
+    glib::spawn_future_local(async move {
+        let Ok(proxy) = gio::DBusProxy::for_bus_future(
+            gio::BusType::System,
+            gio::DBusProxyFlags::DO_NOT_AUTO_START,
+            None,
+            UPOWER,
+            UPOWER_PATH,
+            UPOWER,
+        )
+        .await
+        else {
+            return;
+        };
+        follow(&proxy, move |proxy| {
+            let on_battery = proxy
+                .cached_property("OnBattery")
+                .and_then(|on| on.get())
+                .unwrap_or(false);
+            sender.send(Shown::Power(Message::OnBattery(on_battery)));
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held_at_its_limit() -> Charge {
+        Charge {
+            percentage: 81.0,
+            state: 2,
+            to_empty: 7_948_800,
+            to_full: 0,
+        }
+    }
+
+    #[test]
+    fn the_time_left_is_told_while_the_computer_runs_on_the_battery() {
+        assert_eq!(
+            describe_charge(&held_at_its_limit(), true),
+            "81 % · Discharging · 2208 h 0 min left"
+        );
+    }
+
+    #[test]
+    fn no_time_left_is_told_while_plugged_in() {
+        assert_eq!(
+            describe_charge(&held_at_its_limit(), false),
+            "81 % · Discharging"
+        );
+    }
 }
