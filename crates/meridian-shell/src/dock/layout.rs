@@ -33,6 +33,9 @@ pub(super) struct Sizing {
     pub image: f32,
     /// How far everything is shrunk to fit across, 1 where it fits.
     pub fit: f32,
+    /// How large an icon near the pointer grows, of its size drawn whole:
+    /// `fit`, or less where the row is short of room for that.
+    pub grown: f32,
     /// Where the pointer is across from the middle of the row, while the
     /// icons grow near it.
     pub pointer: Option<f32>,
@@ -110,7 +113,7 @@ pub(super) fn lay_out(pieces: &[Piece], sizing: &Sizing, width: f32) -> Laid {
         laid.rest_height = sizing.icon;
     }
     if let Some(pointer) = sizing.pointer
-        && rest < sizing.fit
+        && rest < sizing.grown
     {
         magnify(&mut laid, pieces, sizing, pointer);
     }
@@ -133,7 +136,7 @@ fn magnify(laid: &mut Laid, pieces: &[Piece], sizing: &Sizing, pointer: f32) {
             let reach = REACH * rest_width;
             let distance = (pointer - (slot.x + rest_width / 2.0)).abs();
             if distance < reach {
-                slot.scale += (sizing.fit - rest)
+                slot.scale += (sizing.grown - rest)
                     * ((std::f32::consts::PI * distance / reach).cos() + 1.0)
                     / 2.0;
             }
@@ -156,27 +159,50 @@ fn magnify(laid: &mut Laid, pieces: &[Piece], sizing: &Sizing, pointer: f32) {
 /// that growing icons never resizes the row.
 pub(super) fn wanted_width(pieces: &[Piece], sizing: &Sizing) -> f32 {
     let laid = lay_out(pieces, sizing, 0.0);
-    let spread = (REACH + 1.0) * (sizing.fit - sizing.rest()) * laid.widest;
+    let spread = (REACH + 1.0) * (sizing.grown - sizing.rest()) * laid.widest;
     (laid.rest_width + 2.0 * spread).ceil() + 2.0 * PLATE_PADDING
 }
 
-pub(super) fn fit_into(pieces: &[Piece], sizing: &Sizing, width: f32) -> f32 {
-    let wanted = |fit| wanted_width(pieces, &Sizing { fit, ..*sizing });
-    if wanted(1.0) <= width {
+pub(super) fn fit_into(pieces: &[Piece], sizing: &Sizing, width: f32) -> (f32, f32) {
+    let fits = |fit: f32, grown: f32| {
+        wanted_width(
+            pieces,
+            &Sizing {
+                fit,
+                grown,
+                ..*sizing
+            },
+        ) <= width
+    };
+    let at_rest = |fit: f32| Sizing { fit, ..*sizing }.rest();
+    let whole = largest(|fit| fits(fit, fit));
+    let bare = largest(|fit| fits(fit, at_rest(fit)));
+    if whole >= bare {
+        return (whole, whole);
+    }
+    let fit = f32::midpoint(whole, bare);
+    let rest = at_rest(fit);
+    let share = largest(|share| fits(fit, rest + (fit - rest) * share));
+    (fit, rest + (fit - rest) * share)
+}
+
+/// The largest share, up to 1, that `fits`, which every smaller share
+/// does. The plate is not quite in proportion to its icons, its spacing
+/// and padding staying as they are: found by halving.
+fn largest(fits: impl Fn(f32) -> bool) -> f32 {
+    if fits(1.0) {
         return 1.0;
     }
-    // The plate is not quite in proportion to its icons, its spacing and
-    // padding staying as they are: found by halving.
-    let (mut fits, mut over) = (0.0, 1.0);
+    let (mut below, mut over) = (0.0, 1.0);
     for _ in 0..12 {
-        let middle = f32::midpoint(fits, over);
-        if wanted(middle) > width {
-            over = middle;
+        let middle = f32::midpoint(below, over);
+        if fits(middle) {
+            below = middle;
         } else {
-            fits = middle;
+            over = middle;
         }
     }
-    fits
+    below
 }
 
 #[cfg(test)]
@@ -198,6 +224,7 @@ mod tests {
             icon: 48.0,
             image: 48.0,
             fit: 1.0,
+            grown: 1.0,
             pointer: None,
             bounce: 20.0,
             trailing: 0.0,
@@ -243,19 +270,62 @@ mod tests {
     #[test]
     fn a_row_too_wide_shrinks_as_far_as_it_needs_to_fit() {
         let pieces = [icon(); 10];
-        let fit = fit_into(&pieces, &sizing(), 300.0);
+        let (fit, grown) = fit_into(&pieces, &sizing(), 300.0);
         assert!(fit < 1.0);
-        let fitted = Sizing { fit, ..sizing() };
+        assert!((grown - fit).abs() < f32::EPSILON, "nothing grows");
+        let fitted = Sizing {
+            fit,
+            grown,
+            ..sizing()
+        };
         assert!(wanted_width(&pieces, &fitted) <= 300.0);
+        let wider = fit + 0.01;
         assert!(
             wanted_width(
                 &pieces,
                 &Sizing {
-                    fit: fit + 0.01,
+                    fit: wider,
+                    grown: wider,
                     ..sizing()
                 }
             ) > 300.0
         );
-        assert!((fit_into(&[icon()], &sizing(), 300.0) - 1.0).abs() < f32::EPSILON);
+        assert_eq!(fit_into(&[icon()], &sizing(), 300.0), (1.0, 1.0));
+    }
+
+    #[test]
+    fn icons_growing_in_a_row_short_of_room_shrink_it_half_as_far_and_grow_less() {
+        let big = Piece {
+            width: 112.0,
+            height: 120.0,
+            ..icon()
+        };
+        let pieces = [big; 10];
+        let magnifying = Sizing {
+            image: 96.0,
+            ..sizing()
+        };
+        let width = 400.0;
+        let fits = |fit: f32, grown: f32| {
+            wanted_width(
+                &pieces,
+                &Sizing {
+                    fit,
+                    grown,
+                    ..magnifying
+                },
+            ) <= width
+        };
+        let at_rest = |fit: f32| fit / 2.0;
+        let whole = largest(|fit| fits(fit, fit));
+        let bare = largest(|fit| fits(fit, at_rest(fit)));
+        let (fit, grown) = fit_into(&pieces, &magnifying, width);
+        assert!(
+            (fit - f32::midpoint(whole, bare)).abs() < 1e-3,
+            "{fit} between {whole} and {bare}"
+        );
+        assert!(grown > at_rest(fit) && grown < fit, "{grown} for {fit}");
+        assert!(fits(fit, grown));
+        assert!(!fits(fit, grown + 0.01), "it grows as far as there is room");
     }
 }

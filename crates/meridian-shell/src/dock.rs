@@ -298,6 +298,7 @@ struct Row {
     shown: bool,
     arriving: bool,
     fit: f32,
+    grown: f32,
     pointer: Option<f32>,
     zoom: bool,
     zooming: Option<Timer>,
@@ -358,6 +359,7 @@ impl Row {
             shown: false,
             arriving: false,
             fit: 1.0,
+            grown: 1.0,
             pointer: None,
             zoom: false,
             zooming: None,
@@ -467,11 +469,12 @@ impl Row {
         self.image_size() / self.icon_size()
     }
 
-    fn sizing(&self, fit: f32) -> Sizing {
+    fn sizing(&self) -> Sizing {
         Sizing {
             icon: self.icon_size(),
             image: self.image_size(),
-            fit,
+            fit: self.fit,
+            grown: self.grown,
             pointer: self.pointer.filter(|_| self.zoom),
             bounce: self.bounce_height(),
             trailing: if self.gap == Some(Gap::End) { 1.0 } else { 0.0 },
@@ -510,7 +513,7 @@ impl Row {
 
     fn laid(&self) -> Laid {
         let width = self.display_width();
-        layout::lay_out(&self.pieces(), &self.sizing(self.fit), width)
+        layout::lay_out(&self.pieces(), &self.sizing(), width)
     }
 
     fn height(laid: &Laid) -> f32 {
@@ -519,10 +522,15 @@ impl Row {
 
     fn fit(&mut self) {
         let width = self.display_width() - 2.0 * ROW_BESIDE;
-        self.fit = if width > 0.0 {
-            layout::fit_into(&self.pieces(), &self.sizing(1.0), width)
+        (self.fit, self.grown) = if width > 0.0 {
+            let whole = Sizing {
+                fit: 1.0,
+                grown: 1.0,
+                ..self.sizing()
+            };
+            layout::fit_into(&self.pieces(), &whole, width)
         } else {
-            1.0
+            (1.0, 1.0)
         };
     }
 

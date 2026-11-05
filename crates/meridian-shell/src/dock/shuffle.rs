@@ -67,7 +67,7 @@ impl Row {
             return;
         }
         let laid = self.laid();
-        let rest = self.sizing(self.fit).rest();
+        let rest = self.sizing().rest();
         let half = (self.image_size() * rest).round() / 2.0;
         let grab = self
             .row
@@ -444,7 +444,7 @@ impl Row {
         grown: f32,
     ) -> impl Fn(&Lifting) -> View<Message> + 'static {
         let (image, factor) = (self.image_size(), self.factor());
-        let rest = self.sizing(self.fit).rest();
+        let rest = self.sizing().rest();
         let size = (image * rest).round();
         let room = (size * (grown - 1.0)).ceil().max(0.0);
         let above = REMOVE_ROOM.max(room);
@@ -503,7 +503,7 @@ impl Row {
         if item.kind != Kind::App || item.app.is_none() {
             return view;
         }
-        let rest = self.sizing(self.fit).rest();
+        let rest = self.sizing().rest();
         let grown = (scale / rest).max(1.0);
         let key = item.key.clone();
         let carried = view

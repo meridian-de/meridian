@@ -155,7 +155,7 @@ impl Row {
     fn input_area(&self, laid: &Laid, height: f32) -> (f32, f32, f32, f32) {
         let width = self.display_width();
         if self.pointer_inside || self.dragging() {
-            let span = layout::wanted_width(&self.pieces(), &self.sizing(self.fit)).min(width);
+            let span = layout::wanted_width(&self.pieces(), &self.sizing()).min(width);
             return ((width - span) / 2.0, 0.0, span, height);
         }
         let (left, right) = self.plate_ends(laid);
