@@ -1428,6 +1428,25 @@ fn a_bar_at_full_width_lines_up_with_tiled_windows() {
 }
 
 #[test]
+fn a_bar_keeps_in_from_the_sides_without_window_gaps() {
+    for style in ["floating-bar", "attached"] {
+        let panel = Panel::start_with(&[
+            ("org/meridian/panel", "style", &format!("'{style}'")),
+            ("org/meridian/behaviour", "window-gaps", "false"),
+            ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+        ]);
+        let width = panel.session.compositor().outputs()[0].width;
+        let (top, image) = (panel.usable_top(), panel.screenshot());
+        let rows: Vec<i32> = (0..top).filter(|&y| on_bar(&image, width / 3, y)).collect();
+        let y = i32::midpoint(rows[0], rows[rows.len() - 1]);
+        for (outside, inside) in [(2, 6), (width - 3, width - 7)] {
+            assert!(!on_bar(&image, outside, y), "{style} at {outside}");
+            assert!(on_bar(&image, inside, y), "{style} at {inside}");
+        }
+    }
+}
+
+#[test]
 fn an_attached_bar_is_glass_flares_and_all() {
     let panel = Panel::start_with(&[
         ("org/meridian/appearance", "glass", "true"),

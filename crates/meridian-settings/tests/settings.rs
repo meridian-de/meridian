@@ -1960,11 +1960,22 @@ mod behaviour {
         settings.wait_value(BEHAVIOUR, "edge-tiling", "false");
     }
 
+    const GAPS: i32 = 302;
+    const GAPS_SWITCH: i32 = 814;
+
     #[test]
-    fn more_room_around_tiled_windows() {
-        const MORE_BETWEEN: (i32, i32) = (846, 302);
-        const MORE_AROUND: (i32, i32) = (846, 357);
+    fn no_gaps_between_windows() {
         let settings = settings();
+        settings.click(GAPS_SWITCH, GAPS);
+        settings.wait_value(BEHAVIOUR, "window-gaps", "false");
+    }
+
+    #[test]
+    fn more_room_between_and_around_windows() {
+        const MORE_BETWEEN: (i32, i32) = (846, 357);
+        const MORE_AROUND: (i32, i32) = (846, 412);
+        let settings = settings();
+        settings.click(ROW_X, GAPS);
         settings.click(MORE_BETWEEN.0, MORE_BETWEEN.1);
         settings.wait_value(BEHAVIOUR, "tile-gap-inner", "9");
         settings.click(MORE_AROUND.0, MORE_AROUND.1);
@@ -1974,21 +1985,21 @@ mod behaviour {
     #[test]
     fn windows_opened_in_the_terminal_s_place() {
         let settings = settings();
-        settings.click(SWITCH_X, 467);
+        settings.click(SWITCH_X, 412);
         settings.wait_value(BEHAVIOUR, "swallow-terminals", "true");
     }
 
     #[test]
     fn no_snap_layouts() {
         let settings = settings();
-        settings.click(SWITCH_X, 412);
+        settings.click(SWITCH_X, 357);
         settings.wait_value(BEHAVIOUR, "snap-layouts", "false");
     }
 
     #[test]
     fn no_hot_corner() {
         let settings = settings();
-        settings.click(SWITCH_X, 585);
+        settings.click(SWITCH_X, 530);
         settings.wait_value(BEHAVIOUR, "hot-corner", "false");
     }
 
@@ -1996,7 +2007,7 @@ mod behaviour {
     fn the_top_bar_hidden_in_the_overview() {
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
-        settings.click(SWITCH_X, 640);
+        settings.click(SWITCH_X, 585);
         settings.wait_value(BEHAVIOUR, "overview-hides-top-bar", "true");
     }
 
@@ -2004,7 +2015,7 @@ mod behaviour {
     fn the_dock_hidden_in_the_overview() {
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
-        settings.click(SWITCH_X, 695);
+        settings.click(SWITCH_X, 640);
         settings.wait_value(BEHAVIOUR, "overview-hides-dock", "true");
     }
 
@@ -2012,14 +2023,14 @@ mod behaviour {
     fn frame_rates_shown() {
         let settings = Settings::start(Session::builder().size(1600, 1300)).tall(1260);
         settings.open(Page::Behaviour);
-        settings.click(SWITCH_X, 1159);
+        settings.click(SWITCH_X, 1104);
         settings.wait_value(BEHAVIOUR, "performance-overlay", "true");
     }
 
     /// Where the CPU row is, below the frame rates, and the VRAM row below
     /// it.
-    const CPU: i32 = 1214;
-    const VRAM: i32 = 1269;
+    const CPU: i32 = 1159;
+    const VRAM: i32 = 1214;
 
     #[test]
     fn cpu_not_prioritized_for_the_focused_app() {
@@ -2051,7 +2062,7 @@ mod behaviour {
 
     #[test]
     fn num_lock_off_at_start() {
-        const NUM_LOCK: i32 = 1277;
+        const NUM_LOCK: i32 = 1222;
         let settings = Settings::start(Session::builder().size(1600, 1500)).tall(1430);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, NUM_LOCK);
@@ -2060,7 +2071,7 @@ mod behaviour {
 
     #[test]
     fn screenshots_back_in_the_pictures() {
-        const RESET_FOLDER: (i32, i32) = (846, 813);
+        const RESET_FOLDER: (i32, i32) = (846, 758);
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
         settings.set(BEHAVIOUR, "screenshot-folder", "'/tmp/shots'");
@@ -2071,7 +2082,7 @@ mod behaviour {
 
     #[test]
     fn screenshots_squeezed_small() {
-        const COMPRESSION: i32 = 868;
+        const COMPRESSION: i32 = 813;
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
         settings.pick(COMPRESSION, &["Down", "Down"]);
@@ -2086,7 +2097,7 @@ mod behaviour {
 
     #[test]
     fn recordings_back_in_the_videos() {
-        const RESET_FOLDER: (i32, i32) = (846, 986);
+        const RESET_FOLDER: (i32, i32) = (846, 931);
         let settings = recordings();
         settings.set(BEHAVIOUR, "recording-folder", "'/tmp/recordings'");
         settings.session.compositor().settle();
@@ -2096,7 +2107,7 @@ mod behaviour {
 
     #[test]
     fn recordings_of_high_quality() {
-        const QUALITY: i32 = 1041;
+        const QUALITY: i32 = 986;
         let settings = recordings();
         settings.pick(QUALITY, &["Down", "Down"]);
         settings.wait_value(BEHAVIOUR, "recording-quality", "'high'");

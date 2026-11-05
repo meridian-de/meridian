@@ -133,8 +133,10 @@ impl Kept {
     pub fn docked_gap(&self) -> i32 {
         self.behaviour
             .as_ref()
-            .filter(|behaviour| behaviour.boolean("edge-tiling"))
-            .map_or(0, |behaviour| behaviour.int("tile-gap-outer").max(0))
+            .filter(|behaviour| {
+                behaviour.boolean("edge-tiling") && behaviour.boolean("window-gaps")
+            })
+            .map_or(0, |behaviour| behaviour.int("tile-gap-outer").max(1))
     }
 
     pub fn mode(&self, orientation: Orientation) -> Mode {
@@ -308,7 +310,7 @@ impl Kept {
             behaviour.connect_changed(None, move |_, key| {
                 if matches!(
                     key,
-                    "edge-tiling" | "tile-gap-outer" | "on-screen-keyboard-pinned"
+                    "edge-tiling" | "window-gaps" | "tile-gap-outer" | "on-screen-keyboard-pinned"
                 ) {
                     changed();
                 }

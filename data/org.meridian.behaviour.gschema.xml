@@ -26,17 +26,22 @@
       <summary>Keep screen time</summary>
       <description>How long the screen is on and unlocked each day, and each app in front, is kept on this computer for four weeks. Turned off, what was kept is forgotten.</description>
     </key>
+    <key name="window-gaps" type="b">
+      <default>true</default>
+      <summary>Keep room between and around windows</summary>
+      <description>Tiled and maximized windows keep the room set apart from each other and from the edges of the screen, the top bar and the dock, with round corners and shadows. Turned off, they touch, square and without shadows.</description>
+    </key>
     <key name="tile-gap-inner" type="i">
       <range min="0" max="48"/>
       <default>8</default>
-      <summary>Room between tiled windows</summary>
-      <description>In pixels, between windows tiled side by side; 0 has them touch.</description>
+      <summary>Room between windows</summary>
+      <description>In pixels, between windows tiled side by side, while window-gaps is on; at least 1.</description>
     </key>
     <key name="tile-gap-outer" type="i">
       <range min="0" max="48"/>
       <default>8</default>
-      <summary>Room around tiled windows</summary>
-      <description>In pixels, between tiled windows and the edges of the screen, the top bar and the dock; 0 has them touch.</description>
+      <summary>Room around windows</summary>
+      <description>In pixels, between tiled and maximized windows and the edges of the screen, the top bar and the dock, while window-gaps is on; at least 1.</description>
     </key>
     <key name="snap-layouts" type="b">
       <default>true</default>

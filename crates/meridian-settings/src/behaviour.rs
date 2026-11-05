@@ -5,7 +5,11 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::{Sender, Steps, View, action_row, preferences_page, style::Style};
+use std::rc::Rc;
+
+use meridian_toolkit::{
+    Sender, Steps, View, action_row, expander_row, preferences_page, style::Style,
+};
 use serde::Deserialize;
 
 use crate::{
@@ -68,6 +72,45 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     })
 }
 
+fn gaps_row(ui: &Ui, style: &Style, behaviour: &gio::Settings) -> View<Shown> {
+    const GAPS: &str = "window-gaps";
+    let on = behaviour.boolean(GAPS);
+    let expanded = ui.is_expanded(GAPS);
+    let enable = if on {
+        Shown::Write(behaviour.clone(), GAPS, false.to_variant())
+    } else {
+        Shown::Both(Rc::from([
+            Shown::Write(behaviour.clone(), GAPS, true.to_variant()),
+            Shown::Expand(GAPS.to_owned(), true),
+        ]))
+    };
+    let room = |key, title: String| {
+        spin(
+            ui,
+            style,
+            behaviour,
+            key,
+            title,
+            "",
+            Steps::new(1.0, 48.0, 1.0),
+        )
+    };
+    expander_row(
+        style,
+        gettext("Window Gaps"),
+        "",
+        [],
+        expanded,
+        Shown::Expand(GAPS.to_owned(), !expanded),
+        Some((on, enable)),
+        [
+            room("tile-gap-inner", gettext("Room Between Windows")),
+            room("tile-gap-outer", gettext("Room Around Windows")),
+        ],
+    )
+    .key(GAPS)
+}
+
 #[derive(Deserialize)]
 struct Answer {
     priority: Priority,
@@ -110,17 +153,6 @@ impl Page for Behaviour {
         let switch = |key, title: &str, subtitle: &str| {
             switch(style, behaviour, key, gettext(title), gettext(subtitle))
         };
-        let gap = |key, title: &str, subtitle: &str| {
-            spin(
-                ui,
-                style,
-                behaviour,
-                key,
-                gettext(title),
-                gettext(subtitle),
-                Steps::new(0.0, 48.0, 1.0),
-            )
-        };
         let mut groups = vec![
             group(
                 style,
@@ -142,16 +174,7 @@ impl Page for Behaviour {
                         "Tile at Screen Edges",
                         "A window dropped at a side covers half the screen, at a corner a quarter, at the top all of it",
                     ),
-                    gap(
-                        "tile-gap-inner",
-                        "Room Between Tiled Windows",
-                        "In pixels; none has them touch, square",
-                    ),
-                    gap(
-                        "tile-gap-outer",
-                        "Room Around Tiled Windows",
-                        "In pixels, to the edges of the screen, the top bar and the dock",
-                    ),
+                    gaps_row(ui, style, behaviour),
                     switch(
                         "snap-layouts",
                         "Snap Layouts",

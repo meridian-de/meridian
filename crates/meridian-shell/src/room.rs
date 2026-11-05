@@ -10,7 +10,7 @@ thread_local! {
 }
 
 /// What of `org.meridian.behaviour` the room depends on.
-pub const KEYS: [&str; 2] = ["edge-tiling", "tile-gap-outer"];
+pub const KEYS: [&str; 3] = ["edge-tiling", "window-gaps", "tile-gap-outer"];
 
 /// `org.meridian.behaviour`, when it is installed.
 pub fn behaviour() -> Option<gio::Settings> {
@@ -20,9 +20,19 @@ pub fn behaviour() -> Option<gio::Settings> {
 /// The room kept between tiled windows and the display's sides, tiling or
 /// not.
 pub fn outer_gap() -> i32 {
-    behaviour()
-        .filter(|behaviour| crate::motion::has_key(behaviour, "tile-gap-outer"))
-        .map_or(0, |behaviour| behaviour.int("tile-gap-outer").max(0))
+    behaviour().map_or(0, |behaviour| room_around(&behaviour))
+}
+
+fn room_around(behaviour: &gio::Settings) -> i32 {
+    let gaps = KEYS[1..]
+        .iter()
+        .all(|key| crate::motion::has_key(behaviour, key))
+        && behaviour.boolean("window-gaps");
+    if gaps {
+        behaviour.int("tile-gap-outer").max(1)
+    } else {
+        0
+    }
 }
 
 /// How much of a clear `margin` between a part of the shell and the
@@ -33,8 +43,8 @@ pub fn given_to_tiles(margin: i32) -> i32 {
     };
     let tiling =
         crate::motion::has_key(&behaviour, "edge-tiling") && behaviour.boolean("edge-tiling");
-    if !tiling || !crate::motion::has_key(&behaviour, "tile-gap-outer") {
+    if !tiling {
         return 0;
     }
-    behaviour.int("tile-gap-outer").clamp(0, margin.max(0))
+    room_around(&behaviour).clamp(0, margin.max(0))
 }

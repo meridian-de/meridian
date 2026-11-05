@@ -193,12 +193,13 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 21] = [
+const BEHAVIOUR_KEYS: [&str; 22] = [
     "resize-with-right-button",
     "edge-tiling",
     "cascade-windows",
     "swallow-terminals",
     "screen-time",
+    "window-gaps",
     "tile-gap-inner",
     "tile-gap-outer",
     "snap-layouts",
@@ -478,9 +479,13 @@ impl Store {
             desktop.behaviour.cascade_windows = behaviour.boolean("cascade-windows");
             desktop.behaviour.swallow_terminals = behaviour.boolean("swallow-terminals");
             desktop.behaviour.screen_time = behaviour.boolean("screen-time");
-            desktop.behaviour.tile_gaps = super::TileGaps {
-                inner: behaviour.int("tile-gap-inner"),
-                outer: behaviour.int("tile-gap-outer"),
+            desktop.behaviour.tile_gaps = if behaviour.boolean("window-gaps") {
+                super::TileGaps {
+                    inner: behaviour.int("tile-gap-inner").max(1),
+                    outer: behaviour.int("tile-gap-outer").max(1),
+                }
+            } else {
+                super::TileGaps::default()
             };
             desktop.behaviour.snap_layouts = behaviour.boolean("snap-layouts");
             desktop.behaviour.hot_corner = behaviour.boolean("hot-corner");

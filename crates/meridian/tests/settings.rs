@@ -454,3 +454,37 @@ fn minimized_windows_draw_on_for_docks_when_set() {
             matches!(heard, Heard::Framed(_))
         });
 }
+
+fn left_half(behaviour: &[(&str, &str)]) -> (i32, i32, i32, i32) {
+    let keyfile = Keyfile::new(&[("org/meridian/behaviour", behaviour)]);
+    let session = keyfile.session();
+    let (_client, window) = session.open_window(Solid::new("tiled", 0xFF0000).size(300, 200));
+    session.move_window(window.id, 300, 200);
+    session.settle();
+    session.drag((450, 220), (0, 300));
+    session.settle();
+    support::frame(&session.window(window.id))
+}
+
+#[test]
+fn without_gaps_a_tile_touches_the_screen_s_edges() {
+    let (_, height) = support::SIZE;
+    let room = [
+        ("window-gaps", "false"),
+        ("tile-gap-inner", "8"),
+        ("tile-gap-outer", "8"),
+    ];
+    assert_eq!(left_half(&room), (0, 0, support::SIZE.0 / 2, height));
+}
+
+#[test]
+fn with_gaps_a_tile_keeps_a_pixel_of_room_at_least() {
+    let (width, height) = support::SIZE;
+    let room = [
+        ("window-gaps", "true"),
+        ("tile-gap-inner", "0"),
+        ("tile-gap-outer", "0"),
+    ];
+    // An odd pixel between tiles goes to the one on the right.
+    assert_eq!(left_half(&room), (1, 1, width / 2 - 1, height - 2));
+}
