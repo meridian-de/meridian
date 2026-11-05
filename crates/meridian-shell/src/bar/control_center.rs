@@ -63,7 +63,7 @@ const CARD_PADDING: Sides = Sides {
     bottom: 15.0,
     left: 16.0,
 };
-const CARD_ACROSS: f32 = 420.0;
+const CARD_ACROSS: f32 = 380.0;
 const CARD_RADIUS: f32 = 32.0;
 const SPACING: f32 = 10.0;
 const TOP_SPACING: f32 = 7.0;
