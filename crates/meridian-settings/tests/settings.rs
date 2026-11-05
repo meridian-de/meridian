@@ -332,13 +332,18 @@ mod appearance {
     const INTERFACE: &str = "org.gnome.desktop.interface";
     const BACKGROUND: &str = "org.gnome.desktop.background";
     const APPEARANCE: &str = "org.meridian.appearance";
-    // The first row of wallpapers, three across, and in the first a tile's
-    // upper left and lower right, and the button of a picture added.
+    // The first line of tiles, three across, Add Picture first, and in the
+    // first wallpaper's tile its upper left and lower right, and the button
+    // of a picture added; the second and third lines, and the button under
+    // two lines that shows them all.
     const TILES_Y: i32 = 575;
     const TILE_X: [i32; 3] = [410, 599, 788];
-    const UPPER_LEFT: (i32, i32) = (340, 530);
-    const LOWER_RIGHT: (i32, i32) = (480, 620);
-    const REMOVE_PICTURE: (i32, i32) = (476, 542);
+    const UPPER_LEFT: (i32, i32) = (529, 530);
+    const LOWER_RIGHT: (i32, i32) = (669, 620);
+    const REMOVE_PICTURE: (i32, i32) = (665, 542);
+    const SECOND_TILES_Y: i32 = 697;
+    const THIRD_TILES_Y: i32 = 819;
+    const SHOW_ALL: (i32, i32) = (598, 773);
     const PICTURE_DIFFERS: (i32, i32) = (840, 669);
     // In the Background group's header while the switch is on.
     const DARK_PICTURE: (i32, i32) = (849, 495);
@@ -369,6 +374,7 @@ mod appearance {
     const BLUE: [u8; 4] = [0x30, 0x30, 0xA0, 0xFF];
     const GREEN: [u8; 4] = [0x40, 0xA0, 0x40, 0xFF];
     const YELLOW: [u8; 4] = [0xE0, 0xC0, 0x30, 0xFF];
+    const GREY: [u8; 4] = [0x80, 0x80, 0x80, 0xFF];
 
     fn builder() -> SessionBuilder {
         Session::builder().size(1600, 2200).setting(
@@ -515,7 +521,7 @@ mod appearance {
             close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
                 && close_to(settings.pixel(LOWER_RIGHT.0, LOWER_RIGHT.1), BLUE)
         });
-        settings.click(TILE_X[0], TILES_Y);
+        settings.click(TILE_X[1], TILES_Y);
         settings.wait_value(BACKGROUND, "picture-uri", &quoted(day));
         assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), quoted(night));
     }
@@ -532,11 +538,11 @@ mod appearance {
         wait_until("the tile to show the pair", || {
             close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
         });
-        settings.click(TILE_X[0], TILES_Y);
+        settings.click(TILE_X[1], TILES_Y);
         settings.wait_value(BACKGROUND, "picture-uri", &quoted(day));
         settings.click(PICTURE_DIFFERS.0, PICTURE_DIFFERS.1);
         settings.click(DARK_PICTURE.0, DARK_PICTURE.1);
-        settings.click(TILE_X[1], TILES_Y);
+        settings.click(TILE_X[2], TILES_Y);
         settings.wait_value(BACKGROUND, "picture-uri-dark", &quoted(plain));
         assert_eq!(settings.get(BACKGROUND, "picture-uri"), quoted(day));
         // The light style is in use, and its picture is half of the pair.
@@ -556,9 +562,9 @@ mod appearance {
         let other = picture(&settings.session.directory().join("other.png"), YELLOW);
         settings.set(BACKGROUND, "picture-uri", &other);
         wait_until("a tile of its own", || {
-            close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
+            close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
         });
-        settings.click(TILE_X[2], TILES_Y);
+        settings.click(TILE_X[0], SECOND_TILES_Y);
         settings.wait_value(BACKGROUND, "picture-uri", &quoted(plain));
         wait_until("its tile to go", || {
             close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
@@ -674,7 +680,7 @@ mod appearance {
         );
         assert!(copy.exists());
         wait_until("its tile", || {
-            close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
+            close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
         });
     }
 
@@ -694,9 +700,10 @@ mod appearance {
             &format!("'file://{}'", added.join("first.png").display()),
         );
         assert!(added.join("second.png").exists());
+        // The latest first.
         wait_until("their tiles", || {
-            close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
-                && close_to(settings.pixel(TILE_X[1], TILES_Y), GREEN)
+            close_to(settings.pixel(TILE_X[1], TILES_Y), GREEN)
+                && close_to(settings.pixel(TILE_X[2], TILES_Y), YELLOW)
         });
     }
 
@@ -719,7 +726,7 @@ mod appearance {
         settings.wait_value(BACKGROUND, "picture-uri", &copy);
         assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), copy);
         wait_until("its tile", || {
-            close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
+            close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
         });
     }
 
@@ -767,12 +774,51 @@ mod appearance {
         .tall(TALL_HEIGHT)
         .at(Page::Appearance);
         wait_until("its tile", || {
-            close_to(settings.pixel(TILE_X[0], TILES_Y), YELLOW)
+            close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
         });
         settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
         settings.wait_value(BACKGROUND, "picture-uri", "''");
         assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), "''");
         assert!(!added.get().unwrap().exists());
+    }
+
+    #[test]
+    fn two_lines_of_tiles_until_all_are_asked_for() {
+        let wallpapers = std::cell::OnceCell::new();
+        let settings = Settings::prepared(builder(), |session| {
+            let _ = wallpapers.set(install_wallpapers(session));
+            // Added, the latest first: gray, yellow, blue and red, and then
+            // the pair, before the green one installed.
+            let folder = session.directory().join("data/backgrounds");
+            for (name, color) in [
+                ("red", RED),
+                ("blue", BLUE),
+                ("yellow", YELLOW),
+                ("grey", GREY),
+            ] {
+                picture(&folder.join(format!("{name}.png")), color);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        })
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
+        let (_, _, plain) = wallpapers.get().unwrap();
+        let pair = (TILE_X[2] - 40, SECOND_TILES_Y);
+        wait_until("the pair last of the two lines", || {
+            close_to(settings.pixel(pair.0, pair.1), RED)
+                && close_to(settings.pixel(TILE_X[1], TILES_Y), GREY)
+        });
+        // Set, the one left out takes the last place shown.
+        settings.set(BACKGROUND, "picture-uri", plain);
+        settings.set(BACKGROUND, "picture-uri-dark", plain);
+        wait_until("the picture set in sight", || {
+            close_to(settings.pixel(TILE_X[2], SECOND_TILES_Y), GREEN)
+        });
+        settings.click(SHOW_ALL.0, SHOW_ALL.1);
+        wait_until("every tile in its place", || {
+            close_to(settings.pixel(pair.0, pair.1), RED)
+                && close_to(settings.pixel(TILE_X[0], THIRD_TILES_Y), GREEN)
+        });
     }
 
     #[test]
@@ -798,7 +844,7 @@ mod appearance {
         // Set elsewhere, the pictures differ, and the switch says so.
         let [red, _, blue] = settings.pixel(PICTURE_DIFFERS.0 - 12, PICTURE_DIFFERS.1);
         assert!(blue > 180 && red < 120, "the switch is off");
-        settings.click(TILE_X[1] + REMOVE_PICTURE.0 - TILE_X[0], REMOVE_PICTURE.1);
+        settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
         let day = quoted(pictures.get().unwrap());
         settings.wait_value(BACKGROUND, "picture-uri-dark", &day);
         assert_eq!(settings.get(BACKGROUND, "picture-uri"), day);

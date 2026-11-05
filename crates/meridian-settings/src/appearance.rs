@@ -23,7 +23,7 @@ use meridian_toolkit::{
 use crate::{
     chooser,
     dark_choice::DarkChoice,
-    rows::{Choice, choices, installed_settings, switch, time, write},
+    rows::{Choice, choices, installed_settings, switch, text_button, time, write},
     wallpapers,
     window::{Message as Shown, Page, Ui},
 };
@@ -59,6 +59,7 @@ const SCALE: f32 = 200.0;
 const CONTENT: f32 = 554.0;
 const TILE_LEAST: f32 = 140.0;
 const TILE_SPACING: f32 = 12.0;
+const FEW_LINES: usize = 2;
 const CARD_SPACING: f32 = 18.0;
 const WINDOW: (f32, f32) = (76.0, 52.0);
 const WINDOW_HEADER: f32 = 10.0;
@@ -77,6 +78,7 @@ pub enum Message {
     Add,
     Added(Rc<[PathBuf]>),
     Remove(String),
+    All(bool),
     Differs,
     Shown(bool),
     ChooseColor,
@@ -100,6 +102,7 @@ struct Appearance {
     decoders: Rc<RefCell<usize>>,
     dark: DarkChoice,
     choosing_color: bool,
+    all: bool,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
@@ -118,6 +121,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         decoders: Rc::default(),
         dark: DarkChoice::default(),
         choosing_color: false,
+        all: false,
     };
     page.list(1);
     Box::new(Appearance { listing: 1, ..page })
@@ -134,8 +138,9 @@ impl Appearance {
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
             let listed = gio::spawn_blocking(|| {
-                let mut listed = meridian_themes::installed();
-                listed.extend(meridian_themes::added());
+                let mut listed = meridian_themes::added();
+                listed.reverse();
+                listed.extend(meridian_themes::installed());
                 listed
             })
             .await;
@@ -566,64 +571,71 @@ impl Appearance {
         let differ = self.differ();
         let editing_dark = self.dark.editing_dark(differ);
         let (columns, height) = self.tiles();
-        let mut tiles: Vec<View<Shown>> =
-            self.shown()
-                .into_iter()
-                .map(|wallpaper| {
-                    let chosen = match editing_dark {
-                        Some(false) => wallpaper.light == light,
-                        Some(true) => wallpaper.dark == dark,
-                        None => wallpaper.light == light && wallpaper.dark == dark,
-                    };
-                    let mut layers = vec![self.thumb(&wallpaper.light, &wallpaper.dark, None)];
-                    if wallpaper.added {
-                        layers.push(
-                            overlay([icon("user-trash-symbolic", 16.0)
-                                .align(Align::Center, Align::Center)])
-                            .least(34.0, 34.0)
-                            .radius(17.0)
-                            .fill([0.0, 0.0, 0.0, 0.65])
-                            .foreground([1.0, 1.0, 1.0, 1.0])
-                            .hovered_fill([0.0, 0.0, 0.0, 0.75])
-                            .tooltip(gettext("Remove Picture"))
-                            .on_press(Shown::Appearance(Message::Remove(wallpaper.light.clone())))
-                            .align(Align::End, Align::Start)
-                            .margin(Sides {
-                                top: 6.0,
-                                right: 6.0,
-                                ..Sides::default()
-                            })
-                            .key("remove"),
-                        );
-                    }
-                    let tile = overlay(layers)
-                        .least(0.0, height)
-                        .radius(8.0)
-                        .clip()
-                        .tooltip(wallpaper.name.clone())
-                        .on_press(Shown::Appearance(Message::Wallpaper(wallpaper.clone())));
-                    outlined(style, tile, 8.0, OUTLINE_OFFSET, chosen)
-                        .key((wallpaper.light, wallpaper.dark))
-                })
-                .collect();
-        tiles.push(
-            overlay([column([
-                icon("list-add-symbolic", 16.0).align(Align::Center, Align::Center),
-                label(gettext("Add Picture…")).align(Align::Center, Align::Center),
-            ])
-            .spacing(6.0)
-            .align(Align::Center, Align::Center)])
-            .least(0.0, height)
-            .radius(8.0)
-            .border(2.0, Paint::Current(0.25))
-            .hovered_fill(Paint::Current(0.05))
-            .on_press(Shown::Appearance(Message::Add))
-            .key("add"),
-        );
+        let is_chosen = |wallpaper: &Wallpaper| match editing_dark {
+            Some(false) => wallpaper.light == light,
+            Some(true) => wallpaper.dark == dark,
+            None => wallpaper.light == light && wallpaper.dark == dark,
+        };
+        let mut shown = self.shown();
+        // The tile adding pictures takes one place of the first lines.
+        let few = columns * FEW_LINES - 1;
+        let more = shown.len() > few;
+        if more && !self.all {
+            // What is chosen keeps a place, the last of those shown.
+            if let Some(chosen) = shown.iter().position(is_chosen).filter(|&at| at >= few) {
+                shown.swap(few - 1, chosen);
+            }
+            shown.truncate(few);
+        }
+        let add = overlay([column([
+            icon("list-add-symbolic", 16.0).align(Align::Center, Align::Center),
+            label(gettext("Add Picture…")).align(Align::Center, Align::Center),
+        ])
+        .spacing(6.0)
+        .align(Align::Center, Align::Center)])
+        .least(0.0, height)
+        .radius(8.0)
+        .border(2.0, Paint::Current(0.25))
+        .hovered_fill(Paint::Current(0.05))
+        .on_press(Shown::Appearance(Message::Add))
+        .key("add");
+        let tiles = std::iter::once(add).chain(shown.into_iter().map(|wallpaper| {
+            let chosen = is_chosen(&wallpaper);
+            let mut layers = vec![self.thumb(&wallpaper.light, &wallpaper.dark, None)];
+            if wallpaper.added {
+                layers.push(
+                    overlay(
+                        [icon("user-trash-symbolic", 16.0).align(Align::Center, Align::Center)],
+                    )
+                    .least(34.0, 34.0)
+                    .radius(17.0)
+                    .fill([0.0, 0.0, 0.0, 0.65])
+                    .foreground([1.0, 1.0, 1.0, 1.0])
+                    .hovered_fill([0.0, 0.0, 0.0, 0.75])
+                    .tooltip(gettext("Remove Picture"))
+                    .on_press(Shown::Appearance(Message::Remove(wallpaper.light.clone())))
+                    .align(Align::End, Align::Start)
+                    .margin(Sides {
+                        top: 6.0,
+                        right: 6.0,
+                        ..Sides::default()
+                    })
+                    .key("remove"),
+                );
+            }
+            let tile = overlay(layers)
+                .least(0.0, height)
+                .radius(8.0)
+                .clip()
+                .tooltip(wallpaper.name.clone())
+                .on_press(Shown::Appearance(Message::Wallpaper(wallpaper.clone())));
+            outlined(style, tile, 8.0, OUTLINE_OFFSET, chosen)
+                .key((wallpaper.light, wallpaper.dark))
+        }));
         // Lines of as many tiles as fit, the last filled out with room, so
         // that each tile is as wide.
         let mut lines = Vec::new();
-        let mut tiles = tiles.into_iter().peekable();
+        let mut tiles = tiles.peekable();
         while tiles.peek().is_some() {
             let mut line: Vec<View<Shown>> = tiles.by_ref().take(columns).collect();
             line.resize_with(columns, empty);
@@ -645,6 +657,17 @@ impl Appearance {
                 _ => Some(Shown::Refresh),
             })
             .key("wallpapers");
+        let all = more.then(|| {
+            let text = if self.all {
+                gettext("Show Fewer")
+            } else {
+                gettext("Show All")
+            };
+            text_button(text)
+                .on_press(Shown::Appearance(Message::All(!self.all)))
+                .align(Align::Center, Align::Center)
+                .key("all")
+        });
         let pictures = preferences_group(
             gettext("Background"),
             "",
@@ -657,7 +680,7 @@ impl Appearance {
                 ],
                 |dark| Shown::Appearance(Message::Shown(dark)),
             ),
-            [tiles],
+            std::iter::once(tiles).chain(all),
         )
         .key("background");
         let position = choices(
@@ -1008,6 +1031,7 @@ impl Page for Appearance {
                 self.listing += 1;
                 self.list(self.listing);
             }
+            &Message::All(all) => self.all = all,
             Message::Differs => {
                 if let Some(dark_in_use) = self.dark.flip(self.differ()) {
                     self.merge(dark_in_use);
