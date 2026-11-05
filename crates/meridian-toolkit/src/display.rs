@@ -7,17 +7,21 @@ use std::{
     os::{fd::AsRawFd, unix::net::UnixStream},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
-    sync::Mutex,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     task::Poll,
 };
 
 use meridian_canvas::{FontId, ImageId};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use wayland_client::{
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle,
+    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
     backend::{ObjectId, WaylandError},
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
+        wl_callback::{self, WlCallback},
         wl_compositor::WlCompositor,
         wl_output::WlOutput,
         wl_registry::{self, WlRegistry},
@@ -381,10 +385,11 @@ impl Display {
         }
     }
 
-    pub(crate) fn dispatch(&self) -> bool {
+    pub(crate) fn dispatch_until(&self, done: impl Fn(&Heard) -> bool) -> bool {
         let result = {
             let mut heard = self.0.heard.borrow_mut();
-            self.0.queue.borrow_mut().blocking_dispatch(&mut heard)
+            let mut queue = self.0.queue.borrow_mut();
+            dispatch_until(&self.0.connection, &mut queue, &mut heard, done)
         };
         if let Err(error) = result {
             tracing::warn!("cannot take the compositor's events: {error}");
@@ -397,14 +402,14 @@ impl Display {
     /// Waits for the compositor to answer all asked so far, taking its
     /// events on the way.
     pub fn roundtrip(&self) {
-        let result = {
-            let mut heard = self.0.heard.borrow_mut();
-            self.0.queue.borrow_mut().roundtrip(&mut heard)
-        };
-        if let Err(error) = result {
-            tracing::warn!("the compositor did not answer: {error}");
+        let answered = Arc::new(AtomicBool::new(false));
+        self.0
+            .connection
+            .display()
+            .sync(&self.0.handle, Arc::clone(&answered));
+        if !self.dispatch_until(|_| answered.load(Ordering::Relaxed)) {
+            tracing::warn!("the compositor did not answer");
         }
-        self.tell();
     }
 
     fn read_as_events_come(&self) {
@@ -609,6 +614,61 @@ impl Heard {
         }
         self.clipboard.add_seat(&seat, handle);
         self.seats.push(seat);
+    }
+}
+
+/// Dispatches `queue` into `state` until `done`, waiting for the compositor
+/// while there is nothing to dispatch.
+///
+/// Another thread reading the same connection can move events into the
+/// queue between a look at it and a wait on the socket, and the wait would
+/// then outlast them, for good while the compositor has nothing more to
+/// say. So the queue is looked at again once a read is prepared: until
+/// this read is done or let go of, no other completes.
+pub(crate) fn dispatch_until<S>(
+    connection: &Connection,
+    queue: &mut EventQueue<S>,
+    state: &mut S,
+    done: impl Fn(&S) -> bool,
+) -> Result<(), DispatchError> {
+    loop {
+        queue.dispatch_pending(state)?;
+        if done(state) {
+            return Ok(());
+        }
+        connection.flush()?;
+        let Some(guard) = connection.prepare_read() else {
+            continue;
+        };
+        if queue.dispatch_pending(state)? > 0 || done(state) {
+            continue;
+        }
+        let fd = guard.connection_fd();
+        let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+        match rustix::event::poll(&mut fds, None) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(WaylandError::Io(error.into()).into()),
+        }
+        match guard.read() {
+            Ok(_) => {}
+            Err(WaylandError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+impl Dispatch<WlCallback, Arc<AtomicBool>> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        answered: &Arc<AtomicBool>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            answered.store(true, Ordering::Relaxed);
+        }
     }
 }
 

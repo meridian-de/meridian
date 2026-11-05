@@ -4,7 +4,7 @@
 use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_surface::WlSurface};
 use wayland_protocols::xdg::foreign::zv2::client::zxdg_exported_v2::{self, ZxdgExportedV2};
 
-use crate::display::Display;
+use crate::display::{Display, dispatch_until};
 
 /// A window handed out, by its handle while this is kept.
 pub struct Exported {
@@ -32,12 +32,12 @@ impl Display {
         let mut queue = self.connection().new_event_queue::<Handed>();
         let exported = foreign.export_toplevel(surface, &queue.handle(), ());
         let mut handed = Handed(None);
-        while handed.0.is_none() {
-            if let Err(error) = queue.blocking_dispatch(&mut handed) {
-                tracing::warn!("the compositor handed out no window: {error}");
-                exported.destroy();
-                return None;
-            }
+        if let Err(error) = dispatch_until(self.connection(), &mut queue, &mut handed, |handed| {
+            handed.0.is_some()
+        }) {
+            tracing::warn!("the compositor handed out no window: {error}");
+            exported.destroy();
+            return None;
         }
         handed.0.map(|handle| Exported { exported, handle })
     }

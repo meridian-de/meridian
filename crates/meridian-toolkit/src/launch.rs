@@ -8,7 +8,7 @@ use wayland_protocols::xdg::activation::v1::client::xdg_activation_token_v1::{
     self, XdgActivationTokenV1,
 };
 
-use crate::display::Display;
+use crate::display::{Display, dispatch_until};
 
 impl Display {
     /// A token for a program started now, whose app id is `app_id` when it
@@ -32,11 +32,10 @@ impl Display {
         }
         token.commit();
         let mut given = Given(None);
-        while given.0.is_none() {
-            if let Err(error) = queue.blocking_dispatch(&mut given) {
-                tracing::warn!("the compositor gave no activation token: {error}");
-                break;
-            }
+        if let Err(error) = dispatch_until(self.connection(), &mut queue, &mut given, |given| {
+            given.0.is_some()
+        }) {
+            tracing::warn!("the compositor gave no activation token: {error}");
         }
         token.destroy();
         given.0

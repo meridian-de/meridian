@@ -132,11 +132,10 @@ impl Held {
 
     fn said(&self) -> State {
         self.display.roundtrip();
-        while !self.heard().locked && !self.heard().finished {
-            if !self.display.dispatch() {
-                break;
-            }
-        }
+        self.display.dispatch_until(|_| {
+            let heard = self.heard();
+            heard.locked || heard.finished
+        });
         self.heard()
     }
 
