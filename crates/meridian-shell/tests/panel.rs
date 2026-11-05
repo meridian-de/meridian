@@ -1458,6 +1458,39 @@ fn an_attached_bar_is_glass_flares_and_all() {
 }
 
 #[test]
+fn a_bar_set_narrower_than_its_applets_widens_to_hold_them() {
+    const SHADOW: i32 = 12;
+    for style in ["'floating-bar'", "'attached'"] {
+        let panel = Panel::start_with(&[
+            (PANEL, "style", style),
+            (PANEL, "width", "30"),
+            ("org/gnome/desktop/interface", "clock-show-date", "true"),
+            ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+        ]);
+        let _window = Window::open(panel.session.compositor(), "a window with a long title");
+        let width = panel.session.compositor().outputs()[0].width;
+        wait_until("the window's title on the bar", || {
+            let image = panel.screenshot();
+            let y = panel.usable_top() / 2;
+            let drawn: Vec<i32> = (0..width)
+                .filter(|&x| image.pixel(x, y) != image.pixel(0, y))
+                .collect();
+            let bar: Vec<i32> = (0..width).filter(|&x| on_bar(&image, x, y)).collect();
+            let (Some(first), Some(last)) = (drawn.first(), drawn.last()) else {
+                return false;
+            };
+            let (start, end) = (bar[0], bar[bar.len() - 1]);
+            // What is drawn is the bar, what is on it and its shadow, and
+            // the bar is wider than set for it.
+            end - start > width * 3 / 10
+                && start - first <= SHADOW
+                && last - end <= SHADOW
+                && (start + end - width).abs() <= 2
+        });
+    }
+}
+
+#[test]
 fn the_bar_places_the_applets_as_the_layout_has_them() {
     let panel = Panel::start();
     let compositor = panel.session.compositor();

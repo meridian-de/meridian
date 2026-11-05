@@ -192,6 +192,18 @@ impl Bars {
             ])
         };
         let side = self.side(look, output);
+        // Wider than set where its applets need it, up to as far in as
+        // tiled windows, about its middle.
+        #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
+        let (edge, width) = (
+            room::outer_gap() as f32,
+            (output.width as f32 - 2.0 * side).max(0.0),
+        );
+        let aimed = |bar: View<Message>, across: f32, height: f32| {
+            bar.least(across, height)
+                .most_across(across)
+                .align(Align::Center, Align::Fill)
+        };
         let height = self.height();
         match look {
             Look::Scheme => {
@@ -218,35 +230,44 @@ impl Bars {
                         .radius(height / 2.0);
                     plain_or_glass(style, island)
                 };
-                overlay([laid(Some(&island))])
-                    .least(0.0, height)
+                aimed(overlay([laid(Some(&island))]), width, height)
                     .margin(Sides {
                         top: FLOATING_PADDING,
-                        right: side,
+                        right: edge,
                         bottom: FLOATING_PADDING,
-                        left: side,
+                        left: edge,
                     })
                     .foreground(window.foreground)
                     .solid()
             }
             Look::FloatingBar => {
-                let bar = overlay([laid(None).margin(sides(ISLAND_SIDES))])
-                    .least(0.0, height)
-                    .radius(height / 2.0);
+                let bar = aimed(
+                    overlay([laid(None).margin(sides(ISLAND_SIDES))]),
+                    width,
+                    height,
+                )
+                .radius(height / 2.0);
                 overlay([plain_or_glass(style, bar).solid()]).margin(Sides {
                     top: FLOATING_PADDING,
-                    right: side,
+                    right: edge,
                     bottom: FLOATING_PADDING,
-                    left: side,
+                    left: edge,
                 })
             }
-            Look::Attached => attached(style, side, height, laid(None)),
+            Look::Attached => {
+                let flare = side.min(ATTACHED_RADIUS);
+                let bar = attached(style, flare, height, laid(None));
+                aimed(bar, width + 2.0 * flare, 0.0).margin(Sides {
+                    right: (edge - flare).max(0.0),
+                    left: (edge - flare).max(0.0),
+                    ..Sides::default()
+                })
+            }
         }
     }
 }
 
-fn attached(style: &Style, side: f32, height: f32, lanes: View<Message>) -> View<Message> {
-    let flare = side.min(ATTACHED_RADIUS);
+fn attached(style: &Style, flare: f32, height: f32, lanes: View<Message>) -> View<Message> {
     let radii = [0.0, 0.0, ATTACHED_RADIUS, ATTACHED_RADIUS];
     let (fill, foreground) = if style.glass {
         let glass = style.glass(Tier::Bar);
@@ -274,18 +295,22 @@ fn attached(style: &Style, side: f32, height: f32, lanes: View<Message>) -> View
         );
     }
     body.push(lanes.margin(sides(ATTACHED_SIDES)));
-    let body = overlay(body).least(0.0, height).expand(true, false).solid();
-    row([
-        flare_view(flare, fill, true),
+    // Over each other, the flares at the ends: in a row the body would be
+    // given all it takes, past the room there is.
+    let body = overlay(body)
+        .least(0.0, height)
+        .margin(Sides {
+            right: flare,
+            left: flare,
+            ..Sides::default()
+        })
+        .solid();
+    overlay([
+        flare_view(flare, fill, true).align(Align::Start, Align::Start),
         body,
-        flare_view(flare, fill, false),
+        flare_view(flare, fill, false).align(Align::End, Align::Start),
     ])
     .foreground(foreground)
-    .margin(Sides {
-        right: side - flare,
-        left: side - flare,
-        ..Sides::default()
-    })
 }
 
 fn plain_or_glass(style: &Style, part: View<Message>) -> View<Message> {
@@ -316,9 +341,7 @@ fn flare_view(width: f32, fill: Color, start: bool) -> View<Message> {
         segments.push(Segment::Line(x, 1.0 - angle.sin()));
     }
     segments.push(Segment::Close);
-    path(segments, Trace::Fill(Paint::Color(fill)))
-        .least(width, width)
-        .align(Align::Fill, Align::Start)
+    path(segments, Trace::Fill(Paint::Color(fill))).least(width, width)
 }
 
 fn depth(style: &Style) -> BoxShadow {
