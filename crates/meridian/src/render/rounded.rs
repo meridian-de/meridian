@@ -233,6 +233,7 @@ pub struct RoundedRect {
     area: Rectangle<f64, Logical>,
     color: [f32; 4],
     bottom: Option<[f32; 4]>,
+    angle: f64,
     radii: Radii,
     alpha: f32,
     hollow: Option<[f64; 4]>,
@@ -258,6 +259,7 @@ impl RoundedRect {
             area,
             color,
             bottom: None,
+            angle: 90.0,
             radii,
             alpha,
             hollow: None,
@@ -269,6 +271,16 @@ impl RoundedRect {
     pub fn shaded_to(self, bottom: [f32; 4]) -> Self {
         Self {
             bottom: Some(bottom),
+            ..self
+        }
+    }
+
+    /// Shading from its color to `end`, premultiplied, along `angle`
+    /// degrees: 0 from left to right, 90 from top to bottom.
+    pub fn shaded_along(self, end: [f32; 4], angle: f64) -> Self {
+        Self {
+            bottom: Some(end),
+            angle,
             ..self
         }
     }
@@ -300,6 +312,10 @@ impl RoundedRect {
         let params = rounded_rect::Params {
             color: self.color,
             bottom: self.bottom.unwrap_or(self.color),
+            direction: {
+                let (down, across) = self.angle.to_radians().sin_cos();
+                [across as f32, down as f32]
+            },
             shape_size: [dst.size.w as f32, dst.size.h as f32],
             radii: radii.params(),
             hollow: f32::from(u8::from(self.hollow.is_some())),
@@ -444,5 +460,50 @@ mod tests {
         assert_eq!(area, 98 * 78 - 4 * 10 * 10);
         assert!(!element.opaque.iter().any(|rect| rect.contains((10, 10))));
         assert!(!element.opaque.iter().any(|rect| rect.contains((0, 40))));
+    }
+
+    fn shaded(angle: f64) -> impl Fn(i32, i32) -> [u8; 3] {
+        use crate::{backend::gpu::Gpu, geometry::Size, renderer, scene};
+        const SIZE: (i32, i32) = (100, 50);
+        let mut gpu = Gpu::any().expect("a GPU");
+        let area = Rectangle::from_size((100.0, 50.0).into());
+        let element = RoundedRect::new(Id::new(), area, [1.0, 0.0, 0.0, 1.0], Radii::all(0.0), 1.0)
+            .shaded_along([0.0, 0.0, 1.0, 1.0], angle)
+            .element(Scale::from(1.0));
+        let texture = renderer::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
+        scene::draw_into(
+            &mut gpu.renderer,
+            &texture,
+            vec![element],
+            Size::from(SIZE),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("drawn");
+        let image = renderer::read(
+            &mut gpu.renderer,
+            &texture,
+            Rectangle::from_size(Size::from(SIZE)),
+        )
+        .expect("read back");
+        move |x, y| {
+            let at = usize::try_from((y * SIZE.0 + x) * 4).expect("within");
+            [image.pixels[at], image.pixels[at + 1], image.pixels[at + 2]]
+        }
+    }
+
+    #[test]
+    fn a_shape_shades_from_corner_to_corner_along_its_angle() {
+        let across = shaded(0.0);
+        assert!(across(0, 25)[0] > 0xF0 && across(99, 25)[2] > 0xF0);
+        assert_eq!(across(50, 0), across(50, 49), "the same all the way down");
+        let down = shaded(90.0);
+        assert!(down(50, 0)[0] > 0xF0 && down(50, 49)[2] > 0xF0);
+        assert_eq!(down(0, 25), down(99, 25), "the same all the way across");
+        // Diagonally, its corners are its ends, the top right further
+        // along than the bottom left.
+        let diagonal = shaded(45.0);
+        assert!(diagonal(0, 0)[0] > 0xF0 && diagonal(99, 49)[2] > 0xF0);
+        assert!(diagonal(99, 0)[2] > diagonal(0, 49)[2]);
     }
 }
