@@ -18,6 +18,7 @@ use crate::{
     presentation::Presented,
     render::{lamp::Lamp, shadow::SliceIds, snapshot::Reshaped},
     scene::{self, Id},
+    settings::WindowBorder,
     tiling::{Fit, TILED, Tile},
     titlebar::{self, Titlebar},
     workspaces::WorkspaceId,
@@ -187,6 +188,8 @@ pub struct ElementIds {
     /// overview's strip or the switcher, when it is kept out of captures.
     pub blackout: Id,
     pub blackout_picture: Id,
+    /// Its border focused, then not.
+    pub border: [Id; 2],
 }
 
 impl Default for ElementIds {
@@ -198,6 +201,7 @@ impl Default for ElementIds {
             buttons: std::array::from_fn(|_| Id::new()),
             blackout: Id::new(),
             blackout_picture: Id::new(),
+            border: [Id::new(), Id::new()],
         }
     }
 }
@@ -727,6 +731,24 @@ impl Window {
             return true;
         };
         (point.x - x).hypot(point.y - y) <= radius
+    }
+
+    /// How wide its part of `border` is: none unless it is round with
+    /// Meridian's shadow.
+    pub fn border_width(&self, border: Option<WindowBorder>) -> i32 {
+        border
+            .filter(|_| self.gets_shadow() && !self.square())
+            .map_or(0, |border| border.width)
+    }
+
+    /// Its frame with its border around it.
+    pub fn bordered_frame(&self, border: Option<WindowBorder>) -> Rectangle<i32, Logical> {
+        let width = self.border_width(border);
+        let frame = self.frame();
+        Rectangle::new(
+            frame.loc - Point::from((width, width)),
+            frame.size + Size::from((2 * width, 2 * width)),
+        )
     }
 
     /// Square, without a shadow: fullscreen or covering an output, or

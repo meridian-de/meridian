@@ -2,7 +2,7 @@ mod support;
 
 use meridian::{
     control::{Image, PointerAction, Request, Shot, Switch, WindowInfo},
-    settings::{ButtonLayout, TileGaps},
+    settings::{BorderGradient, ButtonLayout, TileGaps, WindowBorder},
 };
 
 use support::{
@@ -326,4 +326,131 @@ fn the_outline_of_a_frame_is_one_pixel_of_the_output_when_it_is_scaled() {
         line + 6 <= next,
         "the first pixel out of the frame is its outline, {line} then {next}"
     );
+}
+
+const GREEN: [u8; 3] = [0x00, 0xFF, 0x00];
+
+fn plain(color: [f32; 4]) -> BorderGradient {
+    BorderGradient {
+        start: color,
+        end: color,
+        angle: 0.0,
+    }
+}
+
+fn bordered(width: i32, colored: bool) -> Session {
+    Session::configured(|config| {
+        config.desktop.look.border = Some(WindowBorder {
+            width,
+            colors: colored.then(|| [plain([0.0, 1.0, 0.0, 1.0]), plain([0.0, 0.0, 1.0, 1.0])]),
+        });
+    })
+}
+
+#[test]
+fn a_border_of_the_width_set_lies_around_the_focused_window() {
+    let session = bordered(2, true);
+    let (_client, window) = open(&session, Decorations::Server);
+    session.settle();
+    let window = session.window(window.id);
+    let image = session.screenshot();
+    let (middle, bottom) = (window.x + window.width / 2, window.y + window.height);
+    assert_color(&image, (middle, bottom), GREEN);
+    assert_color(&image, (middle, bottom + 1), GREEN);
+    assert!(!close_to(image.pixel(middle, bottom + 2), GREEN));
+    assert_color(&image, (window.x - 1, window.y + window.height / 2), GREEN);
+    assert_color(&image, (middle, bottom - 1), RED);
+}
+
+#[test]
+fn the_other_windows_take_their_own_border() {
+    let session = bordered(1, true);
+    let (_first_client, first) = open(&session, Decorations::Server);
+    session.move_window(first.id, 40, 40);
+    let (_second_client, second) = open(&session, Decorations::Server);
+    session.move_window(second.id, 500, 300);
+    session.settle();
+    let first = session.window(first.id);
+    let image = session.screenshot();
+    let below = (first.x + first.width / 2, first.y + first.height);
+    assert!(!first.focused);
+    assert_color(&image, below, [0x00, 0x00, 0xFF]);
+}
+
+fn below_a_window(border: bool) -> [u8; 3] {
+    let session = Session::configured(|config| {
+        config.desktop.look.border = border.then_some(WindowBorder {
+            width: 1,
+            colors: None,
+        });
+    });
+    let (_client, window) = open(&session, Decorations::Server);
+    session.settle();
+    let window = session.window(window.id);
+    session
+        .screenshot()
+        .pixel(window.x + window.width / 2, window.y + window.height)
+}
+
+#[test]
+fn the_neutral_border_is_a_faint_grey_in_the_light_style() {
+    let (line, shaded) = (below_a_window(true), below_a_window(false));
+    let [r, g, b] = line;
+    assert!(r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2, "grey: {line:?}");
+    // A little darker than the shadow there alone.
+    assert!(darker(line, shaded), "{line:?} over {shaded:?}");
+    assert!(r + 0x30 > shaded[0], "faint: {line:?} over {shaded:?}");
+}
+
+#[test]
+fn a_tile_is_made_smaller_for_its_border_to_fit_its_place() {
+    let session = bordered(2, true);
+    let (_client, window) = open(&session, Decorations::Server);
+    session.drag((window.x + window.width / 2, window.y + 20), (0, 300));
+    session.settle();
+    let (width, height) = session.size;
+    let window = session.window(window.id);
+    assert_eq!(
+        (window.x, window.y, window.width, window.height),
+        (10, 10, (width - 16) / 2 - 4 - 4, height - 20)
+    );
+    assert_color(&session.screenshot(), (8, height / 2), GREEN);
+}
+
+#[test]
+fn a_square_tile_has_no_border_and_fills_its_place() {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.tile_gaps = TileGaps::default();
+        config.desktop.look.border = Some(WindowBorder {
+            width: 2,
+            colors: Some([plain([0.0, 1.0, 0.0, 1.0]); 2]),
+        });
+    });
+    let (_client, window) = open(&session, Decorations::Server);
+    session.drag((window.x + window.width / 2, window.y + 20), (0, 300));
+    session.settle();
+    let (width, height) = session.size;
+    let window = session.window(window.id);
+    assert_eq!(
+        (window.x, window.y, window.width, window.height),
+        (0, 0, width / 2, height)
+    );
+    assert_color(&session.screenshot(), (width / 2 - 1, height - 1), RED);
+}
+
+#[test]
+fn nothing_shows_between_a_round_corner_and_its_border() {
+    let session = bordered(1, true);
+    let (_client, window) = open(&session, Decorations::Server);
+    session.settle();
+    let window = session.window(window.id);
+    let image = session.screenshot();
+    let corner = (window.x + window.width - 1, window.y + window.height - 1);
+    let across: Vec<[u8; 3]> = (0..24)
+        .map(|back| image.pixel(corner.0 - back, corner.1 - back))
+        .rev()
+        .take_while(|&[red, green, _]| red >= green)
+        .collect();
+    assert!(across.first() == Some(&[0xFF, 0, 0]), "{across:?}");
+    assert!(across.iter().all(|&[_, _, blue]| blue <= 2), "{across:?}");
 }

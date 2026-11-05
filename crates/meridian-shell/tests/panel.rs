@@ -607,7 +607,7 @@ fn length((start, end): (i32, i32)) -> i32 {
 
 #[test]
 fn windows_fill_the_room_below_it() {
-    let panel = Panel::start();
+    let panel = Panel::start_with(&[("org/meridian/appearance", "window-borders", "false")]);
     let compositor = panel.session.compositor();
     // Maximized, tiled over what the panel leaves, 8 pixels kept around it.
     let (_big, ids) = panel.open("big", 1);

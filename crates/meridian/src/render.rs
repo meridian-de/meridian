@@ -46,7 +46,7 @@ use crate::{
     overview::{self, CardShown, Overview, WorkspaceThumbnail},
     performance,
     scene::{self, Draw, Element, Id, Pixels, Sampled},
-    settings::{BACKDROP, Look},
+    settings::{BACKDROP, Look, WindowBorder},
     shell::output_area,
     snap_layouts::{self, SnapLayouts},
     state::{Closing, DragIcon, Shell},
@@ -840,7 +840,45 @@ impl<'a> Painter<'a> {
         self.surfaces(window, &framing);
         // One drawn as a card casts none, as cards do.
         if window.gets_shadow() && pose.round > 0.0 && self.rounded.is_none() {
+            self.border(window, &framing);
             self.shadow(window, &framing);
+        }
+    }
+
+    fn border(&mut self, window: &Window, framing: &Framing) {
+        let Some(border) = self.look.border else {
+            return;
+        };
+        let width = f64::from(border.width) * framing.decor;
+        let frame = framing.pose.frame;
+        let area = Rectangle::new(
+            frame.loc - self.place.origin.to_f64() - Point::from((width, width)),
+            frame.size + Size::from((2.0 * width, 2.0 * width)),
+        );
+        let radii = Radii::all(framing.radius() + width);
+        // Its inside runs a pixel under the window's edge: met edge to edge,
+        // what lies behind would show between their smoothed curves.
+        let tucked = 1.0 / self.place.scale.x;
+        let alpha = framing.pose.alpha * framing.pose.round as f32;
+        let looks = match border.colors {
+            None => [
+                (WindowBorder::neutral(self.look.dark), 1.0),
+                (WindowBorder::neutral(self.look.dark), 0.0),
+            ],
+            Some([focused, others]) => {
+                let in_use = window.in_use.value(self.now) as f32;
+                [(focused, in_use), (others, 1.0 - in_use)]
+            }
+        };
+        for ((gradient, share), id) in looks.into_iter().zip(window.ids.border) {
+            if share <= 0.0 {
+                continue;
+            }
+            self.shape(
+                RoundedRect::new(id, area, gradient.start, radii, alpha * share)
+                    .shaded_along(gradient.end, gradient.angle)
+                    .hollowed([width + tucked; 4]),
+            );
         }
     }
 
@@ -864,6 +902,7 @@ impl<'a> Painter<'a> {
             pose.alpha,
         ));
         if window.gets_shadow() && pose.round > 0.0 {
+            self.border(window, &framing);
             self.shadow(window, &framing);
         }
     }

@@ -988,11 +988,17 @@ impl State {
 
     pub(crate) fn keep_tiles(&mut self, ids: &[WindowId]) {
         let gaps = self.shell.desktop.behaviour.tile_gaps;
+        let border = self.shell.desktop.look.border;
         for &id in ids {
             let Some(window) = self.shell.window_mut(id) else {
                 continue;
             };
+            let width = window.border_width(border);
             let asked = window.asked_frame();
+            let asked = Rectangle::new(
+                asked.loc - Point::from((width, width)),
+                asked.size + Size::from((2 * width, 2 * width)),
+            );
             if let Fit::Tiled { output, tile } = &mut window.fit {
                 *tile = Tile::at(asked, usable_area(output), gaps);
             }
@@ -1077,6 +1083,7 @@ impl State {
         } else {
             TileGaps::default()
         };
+        let border = self.shell.desktop.look.border;
         let made_up = self.made_up_floating(id);
         let Some(window) = self.shell.window_mut(id) else {
             return;
@@ -1088,9 +1095,16 @@ impl State {
         };
         window.gapped = window.fit != Fit::Floating && gaps != TileGaps::default();
         window.tell_states();
+        // Its border fits its place, around it.
+        let width = window.border_width(border);
         let area = match &window.fullscreen_on {
             Some(output) => Some(area_above_keys(output)),
-            None => window.fit.area(gaps),
+            None => window.fit.area(gaps).map(|area| {
+                Rectangle::new(
+                    area.loc + Point::from((width, width)),
+                    area.size - Size::from((2 * width, 2 * width)),
+                )
+            }),
         };
         let (location, size) = match (area, window.floating.or(made_up)) {
             (Some(area), _) => (area.loc, Some(area.size)),

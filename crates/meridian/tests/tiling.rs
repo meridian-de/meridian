@@ -8,7 +8,7 @@ use std::{thread, time::Duration};
 
 use meridian::{
     control::{PointerAction, Request, Switch, WindowInfo},
-    settings::{Animations, TileGaps, WindowButton},
+    settings::{Animations, TileGaps, WindowBorder, WindowButton},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
@@ -956,4 +956,47 @@ fn a_tile_preview_growing_on_glass_blurs_what_is_behind_it_once() {
         "blurred again in {blurring} frames: {frames:?}"
     );
     session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+}
+
+#[test]
+fn bordered_tiles_side_by_side_resize_together() {
+    const BORDER: i32 = 2;
+    let session = Session::configured(|config| {
+        config.desktop.look.border = Some(WindowBorder {
+            width: BORDER,
+            colors: None,
+        });
+    });
+    let (_left_client, left, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    let (_right_client, right) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(right.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (WIDTH - 1, 300));
+    session.settle();
+    let (x, y, width, height) = tile((0, 3), (0, 6));
+    let inside = |(x, y, width, height): (i32, i32, i32, i32)| {
+        (
+            x + BORDER,
+            y + BORDER,
+            width - 2 * BORDER,
+            height - 2 * BORDER,
+        )
+    };
+    let beside = inside(tile((3, 6), (0, 6)));
+    assert_eq!(
+        frame(&session.window(left.id)),
+        inside((x, y, width, height))
+    );
+    assert_eq!(frame(&session.window(right.id)), beside);
+
+    session.drag((x + width + 3, HEIGHT / 2), (x + width + 63, HEIGHT / 2));
+    session.settle();
+    let (x, y, width, height) = inside((x, y, width, height));
+    assert_eq!(frame(&session.window(left.id)), (x, y, width + 60, height));
+    assert_eq!(
+        frame(&session.window(right.id)),
+        (beside.0 + 60, beside.1, beside.2 - 60, beside.3)
+    );
 }

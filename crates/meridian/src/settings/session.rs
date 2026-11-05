@@ -17,8 +17,8 @@ use gio::prelude::*;
 use tracing::warn;
 
 use super::{
-    AccelProfile, ButtonLayout, ClickMethod, Desktop, Hinting, Input, KeyRepeat, KeyboardLayout,
-    MinimizeEffect, Placement, SendEvents, Shading, WorkspaceCount,
+    AccelProfile, BorderGradient, ButtonLayout, ClickMethod, Desktop, Hinting, Input, KeyRepeat,
+    KeyboardLayout, MinimizeEffect, Placement, SendEvents, Shading, WindowBorder, WorkspaceCount,
     displays::{self, Layout},
     parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
@@ -423,6 +423,7 @@ impl Store {
             if appearance.string("minimize-effect") == "magic-lamp" {
                 desktop.animations.minimize = MinimizeEffect::MagicLamp;
             }
+            look.border = window_border(appearance);
         }
         look.accent =
             meridian_accent::from_settings(self.interface.as_ref(), self.appearance.as_ref());
@@ -595,6 +596,40 @@ fn read_night_light(displays: &gio::Settings) -> super::NightLight {
         from: displays.uint("night-light-from"),
         to: displays.uint("night-light-to"),
     }
+}
+
+fn window_border(appearance: &gio::Settings) -> Option<WindowBorder> {
+    let installed = appearance
+        .settings_schema()
+        .is_some_and(|schema| schema.has_key("window-borders"));
+    if !installed || !appearance.boolean("window-borders") {
+        return None;
+    }
+    let gradient = |key: &str| {
+        let value = appearance.value(key);
+        let (start, end, angle) = value.get::<(String, String, u32)>().unwrap_or_else(|| {
+            warn!(
+                "the window border colours in {key} are not {}",
+                value.type_()
+            );
+            Default::default()
+        });
+        let grey = [0.47, 0.46, 0.48, 1.0];
+        BorderGradient {
+            start: parse_color(&start).unwrap_or(grey),
+            end: parse_color(&end).unwrap_or(grey),
+            angle: f64::from(angle % 360),
+        }
+    };
+    Some(WindowBorder {
+        width: appearance.int("window-border-width").clamp(1, 4),
+        colors: (!appearance.boolean("window-border-default")).then(|| {
+            [
+                gradient("window-border-focused"),
+                gradient("window-border-others"),
+            ]
+        }),
+    })
 }
 
 fn read_layouts(value: &glib::Variant) -> Vec<Layout> {

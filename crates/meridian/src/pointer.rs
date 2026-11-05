@@ -581,6 +581,7 @@ impl State {
         point: Point<f64, Logical>,
         reach: i32,
     ) -> Option<(WindowId, Edges)> {
+        let border = self.shell.desktop.look.border;
         for window in self
             .shell
             .windows
@@ -589,6 +590,8 @@ impl State {
             .filter(|window| self.shell.shows(window))
         {
             let frame = window.frame();
+            // From outside its border, which resizes it too.
+            let reach = reach + window.border_width(border);
             let outer = Rectangle::new(
                 frame.loc - Point::from((reach, reach)),
                 frame.size + (2 * reach, 2 * reach).into(),
@@ -720,8 +723,17 @@ impl State {
             .map(|other| (other.id, other.frame()))
             .collect();
         let gap = self.shell.desktop.behaviour.tile_gaps.inner;
+        let border = self.shell.desktop.look.border;
+        // Their borders meet across the room between them.
+        let bordered: Vec<(WindowId, Rectangle<i32, Logical>)> = tiles
+            .iter()
+            .filter_map(|&(tile, _)| {
+                let window = self.shell.window(tile)?;
+                Some((tile, window.bordered_frame(border)))
+            })
+            .collect();
         Some(
-            along_edges(id, edges, &tiles, gap)
+            along_edges(id, edges, &bordered, gap)
                 .into_iter()
                 .filter_map(|(other, edges)| {
                     let &(_, frame) = tiles.iter().find(|&&(tile, _)| tile == other)?;

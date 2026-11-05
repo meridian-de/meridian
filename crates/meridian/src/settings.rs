@@ -213,6 +213,9 @@ pub struct Look {
     pub cursor_theme: String,
     pub cursor_size: u32,
     pub hinting: Hinting,
+    /// The line around round windows; none without settings that ask
+    /// for one.
+    pub border: Option<WindowBorder>,
 }
 
 impl Default for Look {
@@ -228,8 +231,45 @@ impl Default for Look {
             cursor_theme: String::new(),
             cursor_size: 0,
             hinting: Hinting::default(),
+            border: None,
         }
     }
+}
+
+/// The line drawn around round windows' content.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowBorder {
+    /// In logical pixels.
+    pub width: i32,
+    /// The focused window's and the others', or none for the style's
+    /// neutral one on every window.
+    pub colors: Option<[BorderGradient; 2]>,
+}
+
+impl WindowBorder {
+    /// The neutral line of the style, premultiplied: dark on light, light
+    /// on dark, faint either way.
+    pub fn neutral(dark: bool) -> BorderGradient {
+        let color = if dark {
+            [0.12, 0.12, 0.12, 0.12]
+        } else {
+            [0.0, 0.0, 0.0, 0.12]
+        };
+        BorderGradient {
+            start: color,
+            end: color,
+            angle: 0.0,
+        }
+    }
+}
+
+/// Colors a border shades through, premultiplied, from `start` to `end`
+/// along `angle` degrees: 0 from left to right, 90 from top to bottom.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BorderGradient {
+    pub start: [f32; 4],
+    pub end: [f32; 4],
+    pub angle: f64,
 }
 
 /// How far glyph outlines are fitted to the pixel grid.

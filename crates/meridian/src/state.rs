@@ -981,8 +981,11 @@ impl State {
             self.follow_window_rules(&previous.window_rules);
         }
         let behaviour = &self.shell.desktop.behaviour;
+        let width =
+            |border: Option<crate::settings::WindowBorder>| border.map(|border| border.width);
         if previous.behaviour.tile_gaps != behaviour.tile_gaps
             || previous.behaviour.edge_tiling != behaviour.edge_tiling
+            || width(previous.look.border) != width(self.shell.desktop.look.border)
         {
             self.retile();
         }

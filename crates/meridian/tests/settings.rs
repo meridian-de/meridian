@@ -456,7 +456,14 @@ fn minimized_windows_draw_on_for_docks_when_set() {
 }
 
 fn left_half(behaviour: &[(&str, &str)]) -> (i32, i32, i32, i32) {
-    let keyfile = Keyfile::new(&[("org/meridian/behaviour", behaviour)]);
+    left_half_of(&[
+        ("org/meridian/behaviour", behaviour),
+        ("org/meridian/appearance", &[("window-borders", "false")]),
+    ])
+}
+
+fn left_half_of(groups: &[(&str, &[(&str, &str)])]) -> (i32, i32, i32, i32) {
+    let keyfile = Keyfile::new(groups);
     let session = keyfile.session();
     let (_client, window) = session.open_window(Solid::new("tiled", 0xFF0000).size(300, 200));
     session.move_window(window.id, 300, 200);
@@ -487,4 +494,20 @@ fn with_gaps_a_tile_keeps_a_pixel_of_room_at_least() {
     ];
     // An odd pixel between tiles goes to the one on the right.
     assert_eq!(left_half(&room), (1, 1, width / 2 - 1, height - 2));
+}
+
+#[test]
+fn a_tile_makes_room_for_the_border_set() {
+    let (_, height) = support::SIZE;
+    let border = [
+        ("window-borders", "true"),
+        ("window-border-width", "3"),
+        ("window-border-default", "false"),
+    ];
+    let room = [("window-gaps", "true")];
+    let (x, y, _, tall) = left_half_of(&[
+        ("org/meridian/appearance", &border),
+        ("org/meridian/behaviour", &room),
+    ]);
+    assert_eq!((x, y, tall), (11, 11, height - 22));
 }
