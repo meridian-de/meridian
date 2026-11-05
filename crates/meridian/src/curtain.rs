@@ -81,7 +81,7 @@ impl State {
             curtain.drawn = now;
             return;
         }
-        let wallpaper = self.shell.picture_uri.is_none() || self.shell.picture.is_some();
+        let wallpaper = self.shell.picture_uri == self.shell.wallpaper.uri;
         let desktop = self.shell.outputs.iter().any(|output| {
             map_of(output)
                 .layers()

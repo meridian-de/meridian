@@ -5,11 +5,14 @@
 
 mod support;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use meridian::{
     config::BackendKind,
-    control::Shot,
+    control::{Request, Response, Shot},
     settings::{Placement, Shading, Wallpaper},
 };
 use tempfile::TempDir;
@@ -299,6 +302,27 @@ fn a_changed_picture_fades_in_over_the_one_before() {
     };
     wait_until(between, "red and blue at once");
     desk.screen_shows(&[((10, 10), BLUE)]);
+}
+
+#[test]
+fn a_picture_for_the_style_not_in_use_draws_nothing() {
+    let desk = Desk::on(Session::configured(|config| {
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.1;
+    }));
+    let blue = desk.picture("blue.png", 10, 10, |_, _| [0x00, 0x00, 0xFF, 0xFF]);
+    desk.show(&desk.red(), Placement::Zoomed);
+    desk.screen_shows(&[((10, 10), RED)]);
+    desk.session.settle();
+    desk.set(|wallpaper| wallpaper.dark_picture = format!("file://{}", blue.display()));
+    let idle = desk
+        .session
+        .ask(Request::WaitIdle {
+            timeout: Duration::from_secs(2),
+        })
+        .recv()
+        .unwrap();
+    assert!(matches!(idle, Response::Done), "still drawing: {idle:?}");
 }
 
 #[test]

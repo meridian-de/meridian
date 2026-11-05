@@ -9,7 +9,7 @@ use tracing::warn;
 
 use crate::{
     animation::{Animated, Spring},
-    settings::Animations,
+    settings::{Animations, Wallpaper},
 };
 
 /// A decoded picture, straight RGBA, row after row: what the GPU takes.
@@ -55,6 +55,29 @@ fn rows(bytes: &[u8], width: u32, height: u32, stride: u32) -> Vec<u8> {
         .flat_map(|line| &line[..row.min(line.len())])
         .copied()
         .collect()
+}
+
+/// The wallpaper as drawn: the settings it is drawn from and the picture
+/// they show, which change together once that picture is decoded.
+#[derive(Debug, Clone, Default)]
+pub struct Shown {
+    pub look: Wallpaper,
+    /// The URI of the picture, none for no picture.
+    pub uri: Option<String>,
+    /// None as well when the picture at `uri` cannot be shown.
+    pub picture: Option<Arc<Picture>>,
+}
+
+impl Shown {
+    /// Whether it is drawn as `other` is, whatever pictures the settings
+    /// name for the style not in use.
+    pub fn draws_as(&self, other: &Self) -> bool {
+        let same_picture = match (&self.picture, &other.picture) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (one, other) => one.is_none() && other.is_none(),
+        };
+        same_picture && self.look.draws_as(&other.look)
+    }
 }
 
 /// The wallpaper as it was, fading away over the one replacing it.

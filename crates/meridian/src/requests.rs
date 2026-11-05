@@ -315,7 +315,8 @@ impl State {
             .windows
             .iter()
             .any(|window| self.shell.shows(window) && !window.caught_up());
-        let decoding = self.backend.gpu().assets.theme_icons.coming();
+        let decoding =
+            self.backend.gpu().assets.theme_icons.coming() || self.shell.decoding_wallpaper();
         for (asked, deadline, reply) in idle {
             if reply.abandoned() {
                 continue;

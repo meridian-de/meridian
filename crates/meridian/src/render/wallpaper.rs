@@ -74,7 +74,7 @@ impl PartialEq for Painted {
             (one, other) => one.is_none() && other.is_none(),
         };
         same_picture
-            && self.wallpaper == other.wallpaper
+            && self.wallpaper.draws_as(&other.wallpaper)
             && self.area == other.area
             && self.bounds == other.bounds
             && self.size == other.size

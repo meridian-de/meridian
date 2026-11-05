@@ -259,9 +259,9 @@ pub struct Shell {
     pub x11_menus: Vec<crate::xwayland::X11Window>,
     /// Apps' text fields and the input method typing into them.
     pub text_input: TextInput,
-    /// The wallpaper's picture: the one shown, and the URI of the one
-    /// wanted, which replaces it once loaded.
-    pub picture: Option<Arc<Picture>>,
+    /// The wallpaper as drawn, and the URI of the picture wanted, which
+    /// takes its place once decoded.
+    pub wallpaper: wallpaper::Shown,
     pub picture_uri: Option<String>,
     /// The wallpaper as it was, fading into the one it changed to.
     pub wallpaper_fade: Option<wallpaper::Fade>,
@@ -363,6 +363,10 @@ impl Shell {
         let mut cursor = Cursor::default();
         cursor.set_theme(&desktop.look.cursor_theme, desktop.look.cursor_size);
         Self {
+            wallpaper: wallpaper::Shown {
+                look: desktop.look.wallpaper.clone(),
+                ..wallpaper::Shown::default()
+            },
             desktop,
             workspaces,
             scratchpad: Scratchpad::default(),
@@ -428,9 +432,23 @@ impl Shell {
                 .is_some_and(|locked| locked.coming(Instant::now()))
     }
 
-    /// Fades the wallpaper as drawn into the one it is changing to.
-    pub fn fade_wallpaper(&mut self) {
-        self.wallpaper_fade = wallpaper::Fade::new(Instant::now(), self.desktop.animations);
+    /// Draws the wallpaper as set, with the picture at `uri`, fading into
+    /// it when it is drawn otherwise than before.
+    pub fn show_wallpaper(&mut self, uri: Option<String>, picture: Option<Arc<Picture>>) {
+        let shown = wallpaper::Shown {
+            look: self.desktop.look.wallpaper.clone(),
+            uri,
+            picture,
+        };
+        if !shown.draws_as(&self.wallpaper) {
+            self.wallpaper_fade = wallpaper::Fade::new(Instant::now(), self.desktop.animations);
+        }
+        self.wallpaper = shown;
+    }
+
+    /// Whether the picture wanted is still being decoded.
+    pub fn decoding_wallpaper(&self) -> bool {
+        self.picture_uri != self.wallpaper.uri
     }
 
     /// Dims the windows a modal dialog blocks, and clears those none does
@@ -639,8 +657,7 @@ impl State {
                 if let channel::Event::Msg((uri, picture)) = event
                     && state.shell.picture_uri.as_ref() == Some(&uri)
                 {
-                    state.shell.picture = picture;
-                    state.shell.fade_wallpaper();
+                    state.shell.show_wallpaper(Some(uri), picture);
                 }
             })
             .map_err(|error| anyhow::anyhow!("listening for wallpapers: {error}"))?;
@@ -936,9 +953,6 @@ impl State {
         }
         self.fade_restyle(&desktop.look);
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);
-        if previous.look.wallpaper != self.shell.desktop.look.wallpaper {
-            self.shell.fade_wallpaper();
-        }
         self.load_wallpaper();
         let look = &self.shell.desktop.look;
         self.shell
@@ -1036,13 +1050,19 @@ impl State {
     fn load_wallpaper(&mut self) {
         let look = &self.shell.desktop.look;
         let wanted = look.wallpaper.picture_uri(look.dark).map(str::to_owned);
-        if wanted == self.shell.picture_uri {
-            return;
-        }
+        let asked = wanted != self.shell.picture_uri;
         self.shell.picture_uri.clone_from(&wanted);
         match wanted {
-            Some(uri) => wallpaper::load(uri, self.pictures.clone()),
-            None => self.shell.picture = None,
+            Some(uri) if Some(&uri) != self.shell.wallpaper.uri.as_ref() => {
+                if asked {
+                    wallpaper::load(uri, self.pictures.clone());
+                }
+            }
+            Some(uri) => {
+                let picture = self.shell.wallpaper.picture.clone();
+                self.shell.show_wallpaper(Some(uri), picture);
+            }
+            None => self.shell.show_wallpaper(None, None),
         }
     }
 

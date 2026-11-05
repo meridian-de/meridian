@@ -295,6 +295,19 @@ impl Wallpaper {
         };
         (!uri.is_empty() && self.placement != Placement::None).then_some(uri)
     }
+
+    /// Whether a picture is drawn on it as on `other`, the pictures named
+    /// aside.
+    #[expect(
+        clippy::float_cmp,
+        reason = "colours read from the settings, the same when unchanged"
+    )]
+    pub fn draws_as(&self, other: &Self) -> bool {
+        self.primary == other.primary
+            && self.secondary == other.secondary
+            && self.shading == other.shading
+            && self.placement == other.placement
+    }
 }
 
 /// How the colors of a wallpaper meet.

@@ -1309,9 +1309,6 @@ impl<'a> Painter<'a> {
             ringed,
             overview.content(self.now) as f32,
         );
-        let look = &shell.desktop.look;
-        let picture =
-            (shell.picture.as_ref()).filter(|_| look.wallpaper.picture_uri(look.dark).is_some());
         let glass = shell.desktop.glass;
         let cards = overview.cards(output, self.now);
         let backing = wallpaper::backing(
@@ -1319,8 +1316,8 @@ impl<'a> Painter<'a> {
             &self.assets.wallpaper,
             glass,
             output,
-            &look.wallpaper,
-            picture,
+            &shell.wallpaper.look,
+            shell.wallpaper.picture.as_ref(),
             bounds,
             cards.iter().map(|card| card.index + 1).max().unwrap_or(0),
         )
@@ -1499,18 +1496,14 @@ impl<'a> Painter<'a> {
     }
 
     fn wallpaper(&mut self, output: &Output, shell: &Shell, bounds: Rectangle<i32, Logical>) {
-        let look = &shell.desktop.look;
-        let wallpaper = &look.wallpaper;
-        let picture =
-            (shell.picture.as_ref()).filter(|_| wallpaper.picture_uri(look.dark).is_some());
         let fading = shell.wallpaper_fade.and_then(|fade| fade.alpha(self.now));
         match wallpaper::elements(
             self.renderer,
             &self.assets.wallpaper,
             output,
             self.place.scale,
-            wallpaper,
-            picture,
+            &shell.wallpaper.look,
+            shell.wallpaper.picture.as_ref(),
             bounds,
             fading,
         ) {
