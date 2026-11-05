@@ -137,6 +137,8 @@ pub(crate) struct Layout {
     /// It keeps a corner at a point of the room it is given, in place of
     /// being aligned in it.
     pub(crate) corner: Option<Corner>,
+    pub(crate) gives_way: Option<u32>,
+    pub(crate) for_left_out: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -726,6 +728,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) turned: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
+    pub(crate) left_out: Option<Rc<dyn Fn(Vec<usize>) -> M>>,
     pub(crate) insensitive: bool,
     pub(crate) spills: bool,
     pub(crate) inert: bool,
@@ -771,6 +774,7 @@ impl<M> Default for Handlers<M> {
             turned: None,
             sized: None,
             placed: None,
+            left_out: None,
             insensitive: false,
             spills: false,
             inert: false,
@@ -1254,6 +1258,25 @@ impl<M> View<M> {
     #[must_use]
     pub fn clamp(mut self, most: f32, tightening: f32) -> Self {
         self.layout.clamp = Some((most, tightening));
+        self
+    }
+
+    /// In a row that is the start, middle or end of a centered row, or is
+    /// in one of them, it is left out while the centered row is short of
+    /// the least room its views take: those of the lowest `rank` first,
+    /// across all three, until what is left fits.
+    #[must_use]
+    pub fn gives_way(mut self, rank: u32) -> Self {
+        self.layout.gives_way = Some(rank);
+        self
+    }
+
+    /// In a row, it shows in place of the views of the row left out as
+    /// they give way, and only while any are; the row takes no room for it
+    /// otherwise.
+    #[must_use]
+    pub fn for_left_out(mut self) -> Self {
+        self.layout.for_left_out = true;
         self
     }
 
@@ -1880,6 +1903,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_placed(mut self, placed: impl Fn(Placed) -> M + 'static) -> Self {
         self.handlers.placed = Some(Rc::new(placed));
+        self
+    }
+
+    /// Has the component told what `left_out` makes of which of its
+    /// children, by their place among them, give way for want of room, as
+    /// it shows and each time that changes.
+    #[must_use]
+    pub fn on_left_out(mut self, left_out: impl Fn(Vec<usize>) -> M + 'static) -> Self {
+        self.handlers.left_out = Some(Rc::new(left_out));
         self
     }
 

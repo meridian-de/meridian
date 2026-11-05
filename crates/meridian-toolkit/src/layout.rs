@@ -155,7 +155,12 @@ impl<M> Node<M> {
                 spacing,
                 homogeneous,
             } => {
-                let count = self.children.len();
+                // What stands for views left out takes no room of its own.
+                let count = self
+                    .children
+                    .iter()
+                    .filter(|child| !child.layout.for_left_out)
+                    .count();
                 if count == 0 {
                     return (0.0, 0.0);
                 }
@@ -164,6 +169,7 @@ impl<M> Node<M> {
                     let measures = self
                         .children
                         .iter_mut()
+                        .filter(|child| !child.layout.for_left_out)
                         .map(|child| child.measure(axis, for_size, typesetter));
                     if homogeneous {
                         let (least, natural) = measures.fold((0.0, 0.0), largest);
@@ -176,7 +182,14 @@ impl<M> Node<M> {
                 } else {
                     let sizes = match for_size {
                         Some(room) => self
-                            .distribute(along, room, None, spacing, homogeneous, typesetter)
+                            .distribute(
+                                along,
+                                room,
+                                None,
+                                (spacing, homogeneous),
+                                |child| !child.layout.for_left_out,
+                                typesetter,
+                            )
                             .into_iter()
                             .map(Some)
                             .collect(),
@@ -184,6 +197,7 @@ impl<M> Node<M> {
                     };
                     self.children
                         .iter_mut()
+                        .filter(|child| !child.layout.for_left_out)
                         .zip(sizes)
                         .map(|(child, size)| child.measure(axis, size, typesetter))
                         .fold((0.0, 0.0), largest)
@@ -245,11 +259,22 @@ impl<M> Node<M> {
     }
 
     fn allocate_centred(&mut self, whole: Place, typesetter: &mut Typesetter) {
-        let measures: Vec<(f32, f32)> = self
+        let mut measures: Vec<(f32, f32)> = self
             .children
             .iter_mut()
             .map(|child| child.measure(Axis::Across, Some(whole.height), typesetter))
             .collect();
+        let mut rows: Vec<Option<&mut Self>> =
+            self.children.iter_mut().map(Self::giving_way).collect();
+        for row in rows.iter_mut().flatten() {
+            row.leave_out(&[]);
+        }
+        if measures.iter().map(|measure| measure.0).sum::<f32>() > whole.width {
+            let freed = leave_out_to_fit(&mut rows, &measures, whole.width, typesetter);
+            for (measure, freed) in measures.iter_mut().zip(freed) {
+                *measure = (measure.0 - freed.0, measure.1 - freed.1);
+            }
+        }
         for (child, (start, end)) in self
             .children
             .iter_mut()
@@ -262,6 +287,56 @@ impl<M> Node<M> {
             };
             child.allocate(place, typesetter);
         }
+    }
+
+    fn giving_way(&mut self) -> Option<&mut Self> {
+        let holds = matches!(self.shown, Shown::Boxed { .. })
+            && self
+                .children
+                .iter()
+                .any(|child| child.layout.gives_way.is_some() || child.layout.for_left_out);
+        if holds {
+            return Some(self);
+        }
+        self.children.iter_mut().find_map(Self::giving_way)
+    }
+
+    fn leave_out(&mut self, left: &[usize]) {
+        for (at, child) in self.children.iter_mut().enumerate() {
+            child.left_out = if child.layout.for_left_out {
+                left.is_empty()
+            } else {
+                left.contains(&at)
+            };
+        }
+    }
+
+    fn freed_by(&mut self, left: &[usize], typesetter: &mut Typesetter) -> (f32, f32) {
+        let Shown::Boxed { spacing, .. } = self.shown else {
+            return (0.0, 0.0);
+        };
+        if left.is_empty() {
+            return (0.0, 0.0);
+        }
+        let mut freed = (spacing * left.len() as f32, spacing * left.len() as f32);
+        for (at, child) in self.children.iter_mut().enumerate() {
+            let sign = if child.layout.for_left_out {
+                -1.0
+            } else if left.contains(&at) {
+                1.0
+            } else {
+                continue;
+            };
+            let (least, natural) = child.measure(Axis::Across, None, typesetter);
+            let spaced = if child.layout.for_left_out {
+                spacing
+            } else {
+                0.0
+            };
+            freed.0 += sign * (least + spaced);
+            freed.1 += sign * (natural + spaced);
+        }
+        freed
     }
 
     fn allocate_columns(
@@ -300,11 +375,11 @@ impl<M> Node<M> {
         along: Axis,
         room: f32,
         across: Option<f32>,
-        spacing: f32,
-        homogeneous: bool,
+        (spacing, homogeneous): (f32, bool),
+        is_in: impl Fn(&Self) -> bool,
         typesetter: &mut Typesetter,
     ) -> Vec<f32> {
-        let count = self.children.len();
+        let count = self.children.iter().filter(|child| is_in(child)).count();
         let free = (room - spacing * count.saturating_sub(1) as f32).max(0.0);
         if homogeneous {
             return vec![free / count as f32; count];
@@ -312,11 +387,13 @@ impl<M> Node<M> {
         let measures: Vec<(f32, f32)> = self
             .children
             .iter_mut()
+            .filter(|child| is_in(child))
             .map(|child| child.measure(along, across, typesetter))
             .collect();
         let expand: Vec<bool> = self
             .children
             .iter()
+            .filter(|child| is_in(child))
             .map(|child| child.expands(along))
             .collect();
         share(free, &measures, &expand)
@@ -568,9 +645,20 @@ impl<M> Node<M> {
                     Axis::Across => (width, height),
                     Axis::Down => (height, width),
                 };
-                let sizes =
-                    self.distribute(along, room, Some(across), spacing, homogeneous, typesetter);
-                for (child, (start, end)) in self.children.iter_mut().zip(edges(&sizes, spacing)) {
+                let sizes = self.distribute(
+                    along,
+                    room,
+                    Some(across),
+                    (spacing, homogeneous),
+                    |child| !child.left_out,
+                    typesetter,
+                );
+                for (child, (start, end)) in self
+                    .children
+                    .iter_mut()
+                    .filter(|child| !child.left_out)
+                    .zip(edges(&sizes, spacing))
+                {
                     let place = match along {
                         Axis::Across => Place {
                             x: start,
@@ -906,6 +994,51 @@ fn share(free: f32, measures: &[(f32, f32)], expand: &[bool]) -> Vec<f32> {
         }
     }
     sizes
+}
+
+/// Leaves out of `rows`, those holding views that give way in a centered
+/// row's start, middle and end measured as `measures`, those views of the
+/// lowest rank first until the three take no more than `room` at least:
+/// how much less each then takes, least and natural.
+fn leave_out_to_fit<M>(
+    rows: &mut [Option<&mut Node<M>>],
+    measures: &[(f32, f32)],
+    room: f32,
+    typesetter: &mut Typesetter,
+) -> Vec<(f32, f32)> {
+    let mut giving: Vec<(u32, usize, usize)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(lane, row)| Some((lane, row.as_deref()?)))
+        .flat_map(|(lane, row)| {
+            row.children
+                .iter()
+                .enumerate()
+                .filter_map(move |(at, child)| Some((child.layout.gives_way?, lane, at)))
+        })
+        .collect();
+    giving.sort_unstable();
+    let mut left: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
+    let mut freed = vec![(0.0, 0.0); rows.len()];
+    let mut least: f32 = measures.iter().map(|measure| measure.0).sum();
+    for (_, lane, at) in giving {
+        if least <= room {
+            break;
+        }
+        let Some(row) = rows[lane].as_deref_mut() else {
+            continue;
+        };
+        left[lane].push(at);
+        let now = row.freed_by(&left[lane], typesetter);
+        least -= now.0 - freed[lane].0;
+        freed[lane] = now;
+    }
+    for (row, left) in rows.iter_mut().zip(&left) {
+        if let Some(row) = row {
+            row.leave_out(left);
+        }
+    }
+    freed
 }
 
 /// Where a start, a middle and an end measured as `measures` start and
@@ -1244,6 +1377,82 @@ mod tests {
             [(0.0, 300.0), (300.0, 50.0), (500.0, 100.0)],
             "beside the start"
         );
+    }
+
+    fn crowded(width: f32) -> Node<Vec<usize>> {
+        let piece = |rank: Option<u32>| {
+            let piece = empty().least(40.0, 10.0).align(Align::Start, Align::Center);
+            match rank {
+                Some(rank) => piece.gives_way(rank),
+                None => piece,
+            }
+        };
+        let start = row([
+            piece(None),
+            piece(Some(2)),
+            piece(Some(0)),
+            empty().least(20.0, 10.0).for_left_out(),
+        ])
+        .spacing(2.0)
+        .on_left_out(|left| left)
+        .align(Align::Start, Align::Center);
+        let middle = empty()
+            .least(50.0, 10.0)
+            .align(Align::Center, Align::Center);
+        let end = row([piece(Some(1)), piece(None)])
+            .spacing(2.0)
+            .align(Align::End, Align::Center);
+        laid_out(centred_row(start, middle, end), width, 10.0)
+    }
+
+    fn shown_in(node: &Node<Vec<usize>>, lane: usize) -> Vec<(f32, f32)> {
+        node.children[lane]
+            .children
+            .iter()
+            .filter(|child| !child.left_out)
+            .map(|child| (child.place.x, child.place.width))
+            .collect()
+    }
+
+    #[test]
+    fn a_centred_row_short_of_room_leaves_out_what_gives_way_lowest_rank_first() {
+        // 124 + 50 + 82 across at least.
+        let roomy = crowded(256.0);
+        assert_eq!(
+            shown_in(&roomy, 0),
+            [(0.0, 40.0), (42.0, 40.0), (84.0, 40.0)]
+        );
+        let mut told = Vec::new();
+        let mut node = crowded(240.0);
+        node.tell_laid_out(&mut told);
+        assert_eq!(told, [vec![2]], "the lowest rank goes first");
+        assert_eq!(
+            shown_in(&node, 0),
+            [(0.0, 40.0), (42.0, 40.0), (84.0, 20.0)],
+            "what stands for it is in its place"
+        );
+        assert_eq!(shown_in(&node, 2).len(), 2);
+        let node = crowded(200.0);
+        assert_eq!(shown_in(&node, 0).len(), 3);
+        assert_eq!(shown_in(&node, 2), [(0.0, 40.0)], "then the end's");
+        let node = crowded(150.0);
+        assert_eq!(shown_in(&node, 0), [(0.0, 40.0), (42.0, 20.0)]);
+    }
+
+    #[test]
+    fn what_stands_for_views_left_out_takes_no_room_while_none_are() {
+        let node = laid_out(
+            row([
+                empty::<()>().least(40.0, 10.0),
+                empty().least(20.0, 10.0).for_left_out(),
+            ])
+            .spacing(2.0)
+            .align(Align::Start, Align::Start),
+            200.0,
+            10.0,
+        );
+        assert!((node.place.width - 40.0).abs() < f32::EPSILON);
+        assert!(node.children[1].left_out);
     }
 
     #[test]

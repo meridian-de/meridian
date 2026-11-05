@@ -61,6 +61,7 @@ pub(crate) enum Shown<M> {
 impl<M> Shown<M> {
     pub(crate) fn shows(&self, child: &Node<M>) -> bool {
         match self {
+            _ if child.left_out => false,
             Self::Stack { shown, .. } => child.key == Some(*shown),
             _ => true,
         }
@@ -365,6 +366,8 @@ pub(crate) struct Node<M> {
     /// room it takes.
     pub(crate) measured: Vec<(Axis, Option<f32>, (f32, f32))>,
     pub(crate) told_size: Option<(f32, f32)>,
+    pub(crate) left_out: bool,
+    pub(crate) told_left_out: Option<Vec<usize>>,
     pub(crate) told_place: Option<Placed>,
     pub(crate) slide: Option<Slide>,
     pub(crate) kept: Option<Box<dyn Any>>,
@@ -444,6 +447,19 @@ impl<M> Node<M> {
             self.told_size = Some(size);
             told.push(sized(size.0, size.1));
         }
+        if let Some(left_out) = &self.handlers.left_out {
+            let left: Vec<usize> = self
+                .children
+                .iter()
+                .enumerate()
+                .filter(|(_, child)| child.left_out && !child.layout.for_left_out)
+                .map(|(at, _)| at)
+                .collect();
+            if self.told_left_out.as_ref() != Some(&left) {
+                told.push(left_out(left.clone()));
+                self.told_left_out = Some(left);
+            }
+        }
         if let (Shown::Scroll(scrolled), Some(scrolled_to)) =
             (&mut self.shown, &self.handlers.scrolled)
             && scrolled.told.map(f32::to_bits) != Some(scrolled.offset.to_bits())
@@ -479,6 +495,7 @@ impl<M> Node<M> {
             kind => (kind, None),
         };
         let (shown, children) = split(kind);
+        let left_out = view.layout.for_left_out;
         Self {
             key: view.key,
             shown,
@@ -504,6 +521,8 @@ impl<M> Node<M> {
             dropped: Vec::new(),
             measured: Vec::new(),
             told_size: None,
+            left_out,
+            told_left_out: None,
             told_place: None,
             slide: None,
             kept,
