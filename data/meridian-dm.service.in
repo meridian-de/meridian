@@ -1,7 +1,7 @@
 [Unit]
 Description=Meridian display manager
-After=systemd-user-sessions.service plymouth-quit-wait.service getty@tty1.service
-Conflicts=getty@tty1.service
+After=systemd-user-sessions.service plymouth-quit-wait.service getty@tty1.service kmsconvt@tty1.service
+Conflicts=getty@tty1.service kmsconvt@tty1.service
 # With no login screen, a text login rather than nothing.
 OnFailure=getty@tty1.service
 
