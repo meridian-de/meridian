@@ -346,6 +346,12 @@ mod appearance {
     const SHOW_ALL: (i32, i32) = (598, 773);
     // On the toast a picture removed tells of.
     const UNDO: (i32, i32) = (530, 2105);
+    // In a window of the usual size, Show All four steps of the wheel
+    // down, and three more down, the Dark toggle of the header kept at the
+    // top, and the pair's tile.
+    const SCROLLED_SHOW_ALL: (i32, i32) = (597, 479);
+    const PINNED_DARK: (i32, i32) = (847, 71);
+    const SCROLLED_PAIR: (i32, i32) = (410, 301);
     const PICTURE_DIFFERS: (i32, i32) = (840, 669);
     // In the Background group's header while the switch is on.
     const DARK_PICTURE: (i32, i32) = (849, 495);
@@ -838,6 +844,52 @@ mod appearance {
             close_to(settings.pixel(pair.0, pair.1), RED)
                 && close_to(settings.pixel(TILE_X[0], THIRD_TILES_Y), GREEN)
         });
+    }
+
+    #[test]
+    fn the_background_header_stays_over_the_grid_scrolled() {
+        let wallpapers = std::cell::OnceCell::new();
+        let set = std::cell::OnceCell::new();
+        let settings = Settings::prepared(builder(), |session| {
+            let _ = wallpapers.set(install_wallpapers(session));
+            let folder = session.directory().join("data/backgrounds");
+            for (name, color) in [
+                ("red", RED),
+                ("blue", BLUE),
+                ("yellow", YELLOW),
+                ("grey", GREY),
+            ] {
+                picture(&folder.join(format!("{name}.png")), color);
+            }
+            // A picture of its own for each style, for the toggle to show.
+            let elsewhere = session.directory().join("elsewhere");
+            let day = picture(&elsewhere.join("day.png"), YELLOW);
+            let night = picture(&elsewhere.join("night.png"), GREEN);
+            for (key, uri) in [("picture-uri", &day), ("picture-uri-dark", &night)] {
+                let mut command = session.command("gsettings");
+                command.args(["set", BACKGROUND, key, uri]);
+                assert!(command.status().unwrap().success());
+            }
+            let _ = set.set(day);
+        })
+        .at(Page::Appearance);
+        let (_, night, _) = wallpapers.get().unwrap();
+        let compositor = settings.session.compositor();
+        let scroll = |steps| {
+            compositor.move_pointer(600, 600);
+            compositor.scroll(0.0, steps);
+            compositor.settle();
+        };
+        scroll(4.0);
+        settings.click(SCROLLED_SHOW_ALL.0, SCROLLED_SHOW_ALL.1);
+        scroll(3.0);
+        settings.click(PINNED_DARK.0, PINNED_DARK.1);
+        settings.click(SCROLLED_PAIR.0, SCROLLED_PAIR.1);
+        settings.wait_value(BACKGROUND, "picture-uri-dark", &quoted(night));
+        assert_eq!(
+            settings.get(BACKGROUND, "picture-uri"),
+            quoted(set.get().unwrap())
+        );
     }
 
     #[test]

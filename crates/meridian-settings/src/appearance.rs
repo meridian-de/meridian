@@ -13,7 +13,8 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
-    Align, BoxShadow, CarryPhase, Dropped, Paint, Sender, Sides, View, action_row, boxed_list,
+    Align, BoxShadow, CarryPhase, Dropped, HEADING_FONT, Paint, Placed, Sender, Sides, View,
+    action_row, boxed_list,
     canvas::Point,
     color_chooser, color_of, column, combo_row, empty, expander_row, hex, icon, label, overlay,
     parse_hex, picture, preferences_group, preferences_page, row, slider,
@@ -60,6 +61,7 @@ const CONTENT: f32 = 554.0;
 const TILE_LEAST: f32 = 140.0;
 const TILE_SPACING: f32 = 12.0;
 const FEW_LINES: usize = 2;
+const PINNED_HEIGHT: f32 = 52.0;
 const CARD_SPACING: f32 = 18.0;
 const WINDOW: (f32, f32) = (76.0, 52.0);
 const WINDOW_HEADER: f32 = 10.0;
@@ -89,6 +91,8 @@ pub enum Message {
     Color(u32),
     CloseColor,
     Buttons(Option<usize>, Option<bool>),
+    PagePlaced(Placed),
+    BackgroundPlaced(Placed),
 }
 
 struct Removed {
@@ -113,6 +117,8 @@ struct Appearance {
     choosing_color: bool,
     removed: Option<Removed>,
     all: bool,
+    page_at: Option<Placed>,
+    background_at: Option<Placed>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
@@ -133,6 +139,8 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         choosing_color: false,
         removed: None,
         all: false,
+        page_at: None,
+        background_at: None,
     };
     page.list(1);
     Box::new(Appearance { listing: 1, ..page })
@@ -718,17 +726,10 @@ impl Appearance {
         let pictures = preferences_group(
             gettext("Background"),
             "",
-            self.dark.styles(
-                style,
-                differ,
-                [
-                    gettext("The picture of the light style"),
-                    gettext("The picture of the dark style"),
-                ],
-                |dark| Shown::Appearance(Message::Shown(dark)),
-            ),
+            self.styles(style, differ),
             std::iter::once(tiles).chain(all),
         )
+        .on_placed(|placed| Shown::Appearance(Message::BackgroundPlaced(placed)))
         .key("background");
         let position = choices(
             ui,
@@ -782,6 +783,47 @@ impl Appearance {
         ])
         .spacing(12.0)
         .key("background-section")
+    }
+
+    fn styles(&self, style: &Style, differ: bool) -> Option<View<Shown>> {
+        self.dark.styles(
+            style,
+            differ,
+            [
+                gettext("The picture of the light style"),
+                gettext("The picture of the dark style"),
+            ],
+            |dark| Shown::Appearance(Message::Shown(dark)),
+        )
+    }
+
+    /// The Background group's header kept at the top of the page while
+    /// its own is scrolled away and its tiles are still in sight, so that
+    /// which style they change stays in sight too.
+    fn pinned_header(&self, style: &Style) -> Option<View<Shown>> {
+        let (page, group) = (self.page_at?, self.background_at?);
+        if group.y >= page.y || group.y + group.height <= page.y + PINNED_HEIGHT {
+            return None;
+        }
+        let toggle = self.styles(style, self.differ())?;
+        let header = row([
+            label(gettext("Background"))
+                .font(HEADING_FONT)
+                .align(Align::Start, Align::Center)
+                .expand(true, false),
+            toggle.align(Align::End, Align::Center),
+        ])
+        .margin(Sides {
+            left: group.x - page.x,
+            right: page.x + page.width - group.x - group.width,
+            ..Sides::default()
+        })
+        .least(0.0, PINNED_HEIGHT - 1.0);
+        Some(
+            column([header, empty().least(0.0, 1.0).fill(Paint::Current(0.1))])
+                .fill(style.dialog.background)
+                .align(Align::Fill, Align::Start),
+        )
     }
 
     fn shell_group(ui: &Ui, style: &Style, appearance: &gio::Settings) -> View<Shown> {
@@ -1085,6 +1127,8 @@ impl Page for Appearance {
                 }
             }
             &Message::All(all) => self.all = all,
+            &Message::PagePlaced(placed) => self.page_at = Some(placed),
+            &Message::BackgroundPlaced(placed) => self.background_at = Some(placed),
             Message::Differs => {
                 if let Some(dark_in_use) = self.dark.flip(self.differ()) {
                     self.merge(dark_in_use);
@@ -1143,7 +1187,14 @@ impl Page for Appearance {
         if let Some(interface) = &self.interface {
             sections.push(self.motion_group(ui, style, interface));
         }
-        preferences_page(sections)
+        let page = preferences_page(sections)
+            .on_placed(|placed| Shown::Appearance(Message::PagePlaced(placed)));
+        overlay([
+            page.key("page"),
+            self.pinned_header(style)
+                .unwrap_or_else(empty)
+                .key("pinned"),
+        ])
     }
 
     fn showing(&mut self, shown: bool) {
