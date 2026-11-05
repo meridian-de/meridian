@@ -2432,11 +2432,12 @@ fn glass() -> Dock {
 }
 
 fn plate_top(dock: &Dock, image: &Image) -> i32 {
-    // In the column looked down, above the plate: a window's shadow
-    // there is not the plate.
-    let backdrop = color_of(image.pixel(dock.width / 2 + 6, dock.usable_bottom() - 30));
+    // Where the column looked down steps from one row to the next: a
+    // shadow above the plate, the dock's or a window's, darkens a little
+    // a row, and light glass can be as close to the backdrop as that.
+    let x = dock.width / 2 + 6;
     (dock.usable_bottom() - 20..dock.height)
-        .find(|&y| !close_to(image.pixel(dock.width / 2 + 6, y), backdrop, 12))
+        .find(|&y| !close_to(image.pixel(x, y), color_of(image.pixel(x, y - 1)), 8))
         .expect("the plate's top")
 }
 
