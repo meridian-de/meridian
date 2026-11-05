@@ -25,7 +25,7 @@ use crate::{
     dark_choice::DarkChoice,
     rows::{Choice, choices, installed_settings, switch, text_button, time, write},
     wallpapers,
-    window::{Message as Shown, Page, Ui},
+    window::{Message as Shown, Page, Toast, Ui},
 };
 
 const ACCENTS: [(&str, &str, u32); 9] = [
@@ -78,6 +78,10 @@ pub enum Message {
     Add,
     Added(Rc<[PathBuf]>),
     Remove(String),
+    /// The pictures set back as they were before the last removal.
+    Undo,
+    /// The picture removed, at this URI, put in the trash.
+    Forget(String),
     All(bool),
     Differs,
     Shown(bool),
@@ -85,6 +89,11 @@ pub enum Message {
     Color(u32),
     CloseColor,
     Buttons(Option<usize>, Option<bool>),
+}
+
+struct Removed {
+    uri: String,
+    set: (String, String),
 }
 
 struct Appearance {
@@ -102,6 +111,7 @@ struct Appearance {
     decoders: Rc<RefCell<usize>>,
     dark: DarkChoice,
     choosing_color: bool,
+    removed: Option<Removed>,
     all: bool,
 }
 
@@ -121,6 +131,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         decoders: Rc::default(),
         dark: DarkChoice::default(),
         choosing_color: false,
+        removed: None,
         all: false,
     };
     page.list(1);
@@ -170,10 +181,13 @@ impl Appearance {
     }
 
     fn shown(&self) -> Vec<Wallpaper> {
+        let removed = self.removed.as_ref().map(|removed| removed.uri.as_str());
         let mut shown: Vec<Wallpaper> = self
             .listed
             .iter()
-            .flat_map(|listed| listed.iter().cloned())
+            .flat_map(|listed| listed.iter())
+            .filter(|wallpaper| Some(wallpaper.light.as_str()) != removed)
+            .cloned()
             .collect();
         let (light, dark) = self.set();
         if !light.is_empty() && !self.covered_by(&shown) {
@@ -304,20 +318,53 @@ impl Appearance {
         });
     }
 
-    fn remove(&self, uri: &str) {
-        if let Err(error) = gio::File::for_uri(uri).delete(gio::Cancellable::NONE) {
-            tracing::warn!("cannot remove the picture {uri}: {error}");
+    fn remove(&mut self, uri: &str) {
+        self.forget();
+        let Some(background) = &self.background else {
             return;
-        }
+        };
+        let set = (
+            background.string("picture-uri").to_string(),
+            background.string("picture-uri-dark").to_string(),
+        );
         let (light, dark) = self.set();
-        if light == uri || dark == uri {
-            let kept = |set: String| if set == uri { String::new() } else { set };
-            let (light, dark) = (kept(light), kept(dark));
-            match (light.is_empty(), dark.is_empty()) {
-                (true, false) => self.set_picture(&dark, &dark),
-                (false, true) => self.set_picture(&light, &light),
-                _ => self.set_picture(&light, &dark),
-            }
+        match (light == uri, dark == uri) {
+            (true, true) => wallpapers::reset(background),
+            (true, false) => self.set_picture(&dark, &dark),
+            (false, true) => self.set_picture(&light, &light),
+            (false, false) => {}
+        }
+        self.removed = Some(Removed {
+            uri: uri.to_owned(),
+            set,
+        });
+        self.sender.send(Shown::ToastWith(Rc::new(Toast {
+            text: gettext("Picture removed"),
+            action: Some((gettext("Undo"), Shown::Appearance(Message::Undo))),
+            gone: Some(Shown::Appearance(Message::Forget(uri.to_owned()))),
+        })));
+    }
+
+    fn forget(&mut self) {
+        let Some(removed) = self.removed.take() else {
+            return;
+        };
+        if let Err(error) = gio::File::for_uri(&removed.uri).trash(gio::Cancellable::NONE) {
+            tracing::warn!(
+                "cannot move the picture {} to the trash: {error}",
+                removed.uri
+            );
+        }
+        self.listing += 1;
+        self.list(self.listing);
+    }
+
+    fn undo(&mut self) {
+        if let Some(Removed {
+            set: (light, dark), ..
+        }) = self.removed.take()
+        {
+            self.set_picture(&light, &dark);
         }
     }
 
@@ -1026,10 +1073,16 @@ impl Page for Appearance {
                     self.add(paths.to_vec());
                 }
             }
-            Message::Remove(uri) => {
-                self.remove(uri);
-                self.listing += 1;
-                self.list(self.listing);
+            Message::Remove(uri) => self.remove(uri),
+            Message::Undo => self.undo(),
+            Message::Forget(uri) => {
+                if self
+                    .removed
+                    .as_ref()
+                    .is_some_and(|removed| removed.uri == *uri)
+                {
+                    self.forget();
+                }
             }
             &Message::All(all) => self.all = all,
             Message::Differs => {
@@ -1091,6 +1144,12 @@ impl Page for Appearance {
             sections.push(self.motion_group(ui, style, interface));
         }
         preferences_page(sections)
+    }
+
+    fn showing(&mut self, shown: bool) {
+        if !shown {
+            self.forget();
+        }
     }
 
     fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {

@@ -344,6 +344,8 @@ mod appearance {
     const SECOND_TILES_Y: i32 = 697;
     const THIRD_TILES_Y: i32 = 819;
     const SHOW_ALL: (i32, i32) = (598, 773);
+    // On the toast a picture removed tells of.
+    const UNDO: (i32, i32) = (530, 2105);
     const PICTURE_DIFFERS: (i32, i32) = (840, 669);
     // In the Background group's header while the switch is on.
     const DARK_PICTURE: (i32, i32) = (849, 495);
@@ -759,7 +761,7 @@ mod appearance {
     }
 
     #[test]
-    fn a_picture_added_is_removed() {
+    fn a_picture_removed_is_brought_back_or_put_in_the_trash() {
         let added = std::cell::OnceCell::new();
         let settings = Settings::prepared(builder(), |session| {
             let path = session.directory().join("data/backgrounds/mine.png");
@@ -773,13 +775,30 @@ mod appearance {
         })
         .tall(TALL_HEIGHT)
         .at(Page::Appearance);
-        wait_until("its tile", || {
-            close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
-        });
+        let path = added.get().unwrap();
+        let mine = quoted(&format!("file://{}", path.display()));
+        let tile = || close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW);
+        wait_until("its tile", tile);
         settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
-        settings.wait_value(BACKGROUND, "picture-uri", "''");
-        assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), "''");
-        assert!(!added.get().unwrap().exists());
+        // The pictures the system sets take its place.
+        wait_until("another picture set", || {
+            settings.get(BACKGROUND, "picture-uri") != mine
+        });
+        wait_until("its tile to go", || !tile());
+        assert!(path.exists(), "deleted while it can be brought back");
+        settings.click(UNDO.0, UNDO.1);
+        settings.wait_value(BACKGROUND, "picture-uri", &mine);
+        assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), mine);
+        wait_until("its tile back", tile);
+        settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
+        wait_until("its tile to go again", || !tile());
+        // Leaving the page is the last chance to bring it back.
+        settings.open(Page::Themes);
+        let trashed = settings
+            .session
+            .directory()
+            .join("data/Trash/files/mine.png");
+        wait_until("it in the trash", || !path.exists() && trashed.exists());
     }
 
     #[test]
