@@ -32,6 +32,9 @@ const FIELD_TOP: f32 = 24.0;
 const TOGGLE: f32 = 34.0;
 const TOGGLE_RADIUS: f32 = 9.0;
 const TOGGLE_PADDING: f32 = 3.0;
+/// Either side of what a toggle shows: a 16 px icon fills the least
+/// width, and text gets as much room.
+const TOGGLE_SIDES: f32 = 9.0;
 const MENU_RADIUS: f32 = 12.0;
 const MENU_WIDTH: f32 = 120.0;
 const SEARCHED_MENU_WIDTH: f32 = 280.0;
@@ -723,6 +726,11 @@ pub fn toggle_group<M: Clone>(
         .into_iter()
         .enumerate()
         .map(|(at, (content, tooltip, pressed))| {
+            let content = content.margin(Sides {
+                left: TOGGLE_SIDES,
+                right: TOGGLE_SIDES,
+                ..Sides::default()
+            });
             let toggle = overlay([content.align(Align::Center, Align::Center)])
                 .least(TOGGLE, TOGGLE - 2.0 * TOGGLE_PADDING)
                 .radius(TOGGLE_RADIUS - TOGGLE_PADDING)
