@@ -502,6 +502,7 @@ pub fn spin_row<M: Clone + 'static>(
             .accessible_name(step_name(name))
             .least(SPIN_BUTTON, SPIN_BUTTON)
             .radius(SPIN_BUTTON / 2.0)
+            .align(Align::Center, Align::Center)
             .fill(Paint::Current(0.1))
             .hovered_fill(Paint::Current(0.15))
             .pressed_fill(Paint::Current(0.3))
@@ -766,7 +767,41 @@ pub fn toggle_group<M: Clone>(
 
 #[cfg(test)]
 mod tests {
-    use super::Steps;
+    use meridian_style::{Choices, Style};
+
+    use super::{SPIN_BUTTON, Steps, spin_row};
+    use crate::{draw::drawn, tree::Node, view::Key};
+
+    fn keyed<M>(node: &Node<M>, key: Key) -> Option<&Node<M>> {
+        if node.key == Some(key) {
+            return Some(node);
+        }
+        node.children.iter().find_map(|child| keyed(child, key))
+    }
+
+    #[test]
+    fn a_spin_rows_buttons_are_round_in_a_row_of_two_lines() {
+        let style = Style::new(Choices::default());
+        let row = spin_row(
+            &style,
+            "Room Between Tiled Windows",
+            "In pixels",
+            "8",
+            8.0,
+            Steps::new(0.0, 48.0, 1.0),
+            |_| (),
+            |_| (),
+        );
+        let node = drawn(row, 600.0, 200.0);
+        for name in ["list-remove-symbolic", "list-add-symbolic"] {
+            let button = keyed(&node, Key::of(name)).expect(name);
+            assert_eq!(
+                (button.place.width, button.place.height),
+                (SPIN_BUTTON, SPIN_BUTTON),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     #[expect(clippy::float_cmp, reason = "whole numbers")]
