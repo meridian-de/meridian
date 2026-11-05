@@ -293,9 +293,14 @@ pub fn alert<M: Clone>(
     .modal()
 }
 
-/// A toast along the bottom of the window telling `text`, closed by its
-/// button telling `dismissed`.
-pub fn toast<M: Clone>(text: impl Into<String>, dismissed: M) -> View<M> {
+/// A toast along the bottom of the window telling `text`, with a button
+/// of `action`'s label telling its message when there is one, closed by
+/// its button telling `dismissed`.
+pub fn toast<M: Clone>(
+    text: impl Into<String>,
+    action: Option<(String, M)>,
+    dismissed: M,
+) -> View<M> {
     let close = overlay([icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)])
         .accessible_name(gettext("Close"))
         .least(28.0, 28.0)
@@ -304,18 +309,34 @@ pub fn toast<M: Clone>(text: impl Into<String>, dismissed: M) -> View<M> {
         .pressed_fill(Paint::Current(0.3))
         .on_press(dismissed)
         .key("close");
-    let toast = overlay([row([
-        label(text)
-            .wrap()
-            .align(Align::Start, Align::Center)
-            .expand(true, false)
+    let action = action.map(|(text, pressed)| {
+        overlay([label(text)
+            .font(HEADING_FONT)
+            .align(Align::Center, Align::Center)
             .margin(Sides {
-                left: 6.0,
-                right: 6.0,
+                left: 10.0,
+                right: 10.0,
                 ..Sides::default()
-            }),
-        close,
-    ])
+            })])
+        .least(0.0, 28.0)
+        .radius(14.0)
+        .hovered_fill(Paint::Current(0.15))
+        .pressed_fill(Paint::Current(0.3))
+        .on_press(pressed)
+        .key("action")
+    });
+    let toast = overlay([row([label(text)
+        .wrap()
+        .align(Align::Start, Align::Center)
+        .expand(true, false)
+        .margin(Sides {
+            left: 6.0,
+            right: 6.0,
+            ..Sides::default()
+        })]
+    .into_iter()
+    .chain(action)
+    .chain([close]))
     .spacing(6.0)
     .margin(Sides {
         top: 6.0,

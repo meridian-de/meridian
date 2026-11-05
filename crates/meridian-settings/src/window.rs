@@ -409,6 +409,15 @@ impl Ui {
     }
 }
 
+/// Something done, told for a moment along the bottom of the window.
+pub struct Toast {
+    pub text: String,
+    /// The label of its button, and what pressing it tells.
+    pub action: Option<(String, Message)>,
+    /// Told once it goes without its button pressed.
+    pub gone: Option<Message>,
+}
+
 #[derive(Clone)]
 pub enum Message {
     /// The page of this name, as other apps open it.
@@ -439,9 +448,12 @@ pub enum Message {
     /// The compositor took back the shortcuts the page shown kept, with
     /// these modifiers held.
     ShortcutsTakenBack(Modifiers),
-    /// Something done told for a moment, and its going.
+    /// Something done told for a moment, the same with a button, its
+    /// going, and its button pressed, by its count.
     Toast(String),
+    ToastWith(Rc<Toast>),
     ToastGone(u64),
+    ToastAction(u64),
     /// What was typed in a field is read, or dropped.
     Undraft(String),
     /// An expander row opened or closed.
@@ -491,7 +503,7 @@ pub struct Settings {
     ui: Ui,
     asked: Option<Rc<Asked>>,
     asked_secret: Secret,
-    toast: Option<(u64, String)>,
+    toast: Option<(u64, Rc<Toast>)>,
     toasts: u64,
     toast_timer: Option<Timer>,
     buttons: ButtonLayout,
@@ -500,6 +512,23 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Takes away toast `count` if it shows, telling what its button does
+    /// when it was `pressed`, and otherwise what it tells once gone.
+    fn end_toast(&mut self, count: u64, pressed: bool) {
+        let Some((_, ended)) = self.toast.take_if(|(shown, _)| *shown == count) else {
+            return;
+        };
+        self.toast_timer = None;
+        let told = if pressed {
+            ended.action.as_ref().map(|(_, told)| told)
+        } else {
+            ended.gone.as_ref()
+        };
+        if let Some(told) = told {
+            self.update(told.clone());
+        }
+    }
+
     pub fn new(sender: Sender<Message>, held: gio::ApplicationHoldGuard, display: Display) -> Self {
         let mut settings = Self {
             pages: in_order().map(|_| None).collect(),
@@ -750,23 +779,24 @@ impl Component for Settings {
                     self.ui.editing = None;
                 }
             }
-            Message::Toast(text) => {
+            Message::Toast(text) => self.update(Message::ToastWith(Rc::new(Toast {
+                text,
+                action: None,
+                gone: None,
+            }))),
+            Message::ToastWith(toast) => {
+                if let Some((replaced, _)) = self.toast {
+                    self.end_toast(replaced, false);
+                }
                 self.toasts += 1;
-                self.toast = Some((self.toasts, text));
+                self.toast = Some((self.toasts, toast));
                 self.toast_timer = Some(
                     self.sender
                         .after(TOAST_FOR, Message::ToastGone(self.toasts)),
                 );
             }
-            Message::ToastGone(count) => {
-                if self
-                    .toast
-                    .as_ref()
-                    .is_some_and(|(shown, _)| *shown == count)
-                {
-                    self.toast = None;
-                }
-            }
+            Message::ToastGone(count) => self.end_toast(count, false),
+            Message::ToastAction(count) => self.end_toast(count, true),
             Message::Undraft(id) => {
                 self.ui.drafts.remove(&id);
             }
@@ -850,8 +880,13 @@ impl Component for Settings {
             layers.push(shade(style, None).key("asked shade"));
             layers.push(self.question(style, asked).key("asked"));
         }
-        if let Some((count, text)) = &self.toast {
-            layers.push(toast(text.clone(), Message::ToastGone(*count)).key(("toast", *count)));
+        if let Some((count, shown)) = &self.toast {
+            let action = (shown.action.as_ref())
+                .map(|(label, _)| (label.clone(), Message::ToastAction(*count)));
+            layers.push(
+                toast(shown.text.clone(), action, Message::ToastGone(*count))
+                    .key(("toast", *count)),
+            );
         }
         let keeps_keys = self.pages[self.shown]
             .as_ref()
