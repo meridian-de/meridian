@@ -2171,6 +2171,39 @@ fn the_system_monitor_in_the_dock_opens_its_card() {
 }
 
 #[test]
+fn the_system_monitor_in_the_dock_is_in_line_with_the_icons() {
+    const TILE: u32 = 0x1c_1c_20;
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/meridian/dock",
+        "applets",
+        "['trash', 'system-monitor']",
+    ));
+    pause(1000);
+    dock.settle();
+    let (left, right) = dock.plate_ends();
+    let quarter = (right - left) / 4;
+    let image = dock.screenshot();
+    let top = dock.dock_centre().1 - 40;
+    // Where what is drawn in column `x` starts and ends, between the
+    // plate's top and bottom edges.
+    let span = |x: i32, drawn: &dyn Fn([u8; 3]) -> bool| {
+        let plate: Vec<i32> = (top..dock.height)
+            .filter(|&y| close_to(image.pixel(x, y), CARD, 8))
+            .collect();
+        let shown: Vec<i32> = (plate[0]..plate[plate.len() - 1])
+            .filter(|&y| drawn(image.pixel(x, y)))
+            .collect();
+        (shown[0], shown[shown.len() - 1])
+    };
+    let trash = span(left + quarter, &|pixel| !close_to(pixel, CARD, 8));
+    let tile = span(right - quarter, &|pixel| close_to(pixel, TILE, 6));
+    assert!(
+        (tile.0 + tile.1 - trash.0 - trash.1).abs() <= 4,
+        "the tile spans {tile:?}, the Trash {trash:?}"
+    );
+}
+
+#[test]
 fn now_playing_in_the_dock_shows_what_plays() {
     let dock = Dock::start_with(Dock::builder().setting(
         "org/meridian/dock",

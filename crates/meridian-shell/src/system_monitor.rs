@@ -243,18 +243,16 @@ pub fn tile<M: 'static>(choice: &Choice, history: &VecDeque<Sample>, size: f32) 
             resource.color(&Readings::DARK),
         )
     });
-    column(graphs)
-        .spacing(TILE_SPACING)
-        .margin(Sides {
-            top: above,
-            right: beside,
-            bottom: above,
-            left: beside,
-        })
-        .least(size, size)
-        .fill(TILE)
-        .radius(size * TILE_ROUNDING)
-        .clip()
+    overlay([column(graphs).spacing(TILE_SPACING).margin(Sides {
+        top: above,
+        right: beside,
+        bottom: above,
+        left: beside,
+    })])
+    .least(size, size)
+    .fill(TILE)
+    .radius(size * TILE_ROUNDING)
+    .clip()
 }
 
 /// What the tile shows, in words, for its name over it.
