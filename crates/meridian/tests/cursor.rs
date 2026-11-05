@@ -364,3 +364,43 @@ fn frames_of_an_output_show_the_cursor_only_where_asked_for() {
     let bare = without.take().image();
     assert_eq!(count(&drawn(&bare, at, BLUE)), 0, "a cursor in the frame");
 }
+
+#[test]
+fn the_room_between_tiles_shows_they_resize_there_over_a_window_behind() {
+    let session = Session::start();
+    let (_behind_client, behind) =
+        session.open_window(Solid::new("behind", 0xFF0000).size(400, 300));
+    let (width, height) = support::SIZE;
+    session.move_window(behind.id, width / 2 - 200, height / 2 - 150);
+    session.settle();
+    let side = (width / 2 - 204, height / 2);
+    point_at(&session, side);
+    session.settle();
+    let resize = cursor_at(&session, side);
+    assert!(count(&resize) > 10, "no cursor on the side of a window");
+
+    let (_left_client, left) = session.open_window(Solid::new("left", 0x0000FF).size(300, 200));
+    session.move_window(left.id, 300, 200);
+    session.settle();
+    session.drag((450, 220), (0, 300));
+    session.settle();
+    let (_right_client, right) = session.open_window(Solid::new("right", 0x00FF00).size(300, 200));
+    session.move_window(right.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (width - 1, 300));
+    session.settle();
+    let left = session.window(left.id);
+    let between = (left.x + left.width + 4, height / 2);
+    // Shaded by the tiles' shadows.
+    let [red, green, blue] = session.screenshot().pixel(between.0, between.1);
+    assert!(
+        red > 0x80 && green < 0x20 && blue < 0x20,
+        "the window behind not seen between the tiles"
+    );
+    point_at(&session, between);
+    session.settle();
+    // Its edge blends a little otherwise over the window behind.
+    let got = cursor_at(&session, between);
+    let differing = got.iter().zip(&resize).filter(|(a, b)| a != b).count();
+    assert!(differing < 8, "{differing} pixels unlike the resize cursor");
+}

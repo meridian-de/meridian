@@ -238,14 +238,8 @@ impl State {
     pub(crate) fn repoint(&mut self, time: InputTime) {
         self.release_closed_menus(time);
         let location = self.shell.pointer;
-        // Taken by an app, the pointer is over nothing here.
-        let focus = if self.input_capture.taken() {
-            None
-        } else {
-            self.surface_under(location)
-        };
+        let (focus, edge) = self.pointed_at(location);
         if !self.seat.pointer.is_grabbed() {
-            let edge = self.edge_under(location, focus.is_some());
             self.shell.cursor.hold(edge.map(Edges::cursor));
         }
         self.pointer_motion(focus, location, time);
@@ -260,7 +254,7 @@ impl State {
         if self.seat.pointer.is_grabbed() || self.input_capture.taken() {
             return;
         }
-        let under = self.surface_under(self.shell.pointer);
+        let (under, _) = self.pointed_at(self.shell.pointer);
         if under.as_ref() != self.seat.pointer.focus_hit() {
             self.repoint(InputTime::now());
         }
@@ -555,8 +549,28 @@ impl State {
         if finger { FINGER_BORDER } else { BORDER }
     }
 
-    fn edge_under(&self, point: Point<f64, Logical>, on_surface: bool) -> Option<Edges> {
-        if on_surface || self.locked() || self.overview_active() {
+    fn pointed_at(&self, point: Point<f64, Logical>) -> (Option<SurfaceHit>, Option<Edges>) {
+        if self.input_capture.taken() {
+            return (None, None);
+        }
+        let edges = (!self.seat.pointer.is_grabbed())
+            .then(|| self.edge_under(point))
+            .flatten();
+        match edges {
+            Some(edges) => (None, Some(edges)),
+            None => (self.surface_under(point), None),
+        }
+    }
+
+    fn edge_under(&self, point: Point<f64, Logical>) -> Option<Edges> {
+        let taken = self.locked()
+            || self.overview_active()
+            || self.switcher_shown()
+            || self.shell.method_popup_under(point).is_some()
+            || self.shell.x11_menu_under(point).is_some()
+            || self.snap_layouts_under(point)
+            || self.layer_above(point).is_some();
+        if taken {
             return None;
         }
         self.resize_target_at(point, BORDER).map(|(_, edges)| edges)
