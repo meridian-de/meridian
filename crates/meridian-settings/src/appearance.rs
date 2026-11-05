@@ -13,18 +13,18 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
-    Align, BoxShadow, CarryPhase, Dropped, HEADING_FONT, Paint, Placed, Sender, Sides, View,
+    Align, BoxShadow, CarryPhase, Dropped, HEADING_FONT, Paint, Placed, Sender, Sides, Steps, View,
     action_row, boxed_list,
     canvas::Point,
     color_chooser, color_of, column, combo_row, empty, expander_row, hex, icon, label, overlay,
-    parse_hex, picture, preferences_group, preferences_page, row, slider,
+    parse_hex, picture, preferences_group, preferences_page, row, slider, spin_button,
     style::{DISABLED, Style},
 };
 
 use crate::{
     chooser,
     dark_choice::DarkChoice,
-    rows::{Choice, choices, installed_settings, switch, text_button, time, write},
+    rows::{Choice, choices, installed_settings, spin, switch, text_button, time, write},
     wallpapers,
     window::{Message as Shown, Page, Toast, Ui},
 };
@@ -87,12 +87,24 @@ pub enum Message {
     All(bool),
     Differs,
     Shown(bool),
-    ChooseColor,
+    ChooseColor(Chosen),
     Color(u32),
     CloseColor,
     Buttons(Option<usize>, Option<bool>),
     PagePlaced(Placed),
     BackgroundPlaced(Placed),
+}
+
+/// What a color chosen in the dialog goes to: the background, or the start
+/// or end of a border's gradient that `key` holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chosen {
+    Background,
+    Border { key: &'static str, end: bool },
+}
+
+fn gradient(settings: &gio::Settings, key: &str) -> (String, String, u32) {
+    settings.value(key).get().unwrap_or_default()
 }
 
 struct Removed {
@@ -114,7 +126,7 @@ struct Appearance {
     decoding: Rc<RefCell<HashSet<String>>>,
     decoders: Rc<RefCell<usize>>,
     dark: DarkChoice,
-    choosing_color: bool,
+    choosing_color: Option<Chosen>,
     removed: Option<Removed>,
     all: bool,
     page_at: Option<Placed>,
@@ -136,7 +148,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         decoding: Rc::default(),
         decoders: Rc::default(),
         dark: DarkChoice::default(),
-        choosing_color: false,
+        choosing_color: None,
         removed: None,
         all: false,
         page_at: None,
@@ -772,7 +784,7 @@ impl Appearance {
                 gettext("Around a picture that does not fill the display, or without one"),
                 [],
                 [swatch],
-                Some(Shown::Appearance(Message::ChooseColor)),
+                Some(Shown::Appearance(Message::ChooseColor(Chosen::Background))),
             )
             .key("color"),
         ];
@@ -897,7 +909,7 @@ impl Appearance {
         .key("shell")
     }
 
-    fn windows_group(ui: &Ui, style: &Style, wm: &gio::Settings) -> View<Shown> {
+    fn windows_group(&self, ui: &Ui, style: &Style, wm: &gio::Settings) -> View<Shown> {
         // The rows offer three sets of buttons on either side. A layout
         // written elsewhere shows as the set it comes closest to, and is
         // only rewritten when one of the rows is changed.
@@ -912,7 +924,7 @@ impl Appearance {
         } else {
             usize::from(layout.contains("minimize"))
         };
-        let rows = vec![
+        let mut rows = vec![
             combo_row(
                 style,
                 gettext("Titlebar Buttons"),
@@ -952,6 +964,7 @@ impl Appearance {
             )
             .key("button-side"),
         ];
+        rows.extend(self.borders_row(ui, style));
         preferences_group(
             gettext("Windows"),
             "",
@@ -959,6 +972,65 @@ impl Appearance {
             [boxed_list(style, false, None, rows)],
         )
         .key("windows")
+    }
+
+    fn borders_row(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        const BORDERS: &str = "window-borders";
+        let appearance = self
+            .appearance
+            .as_ref()
+            .filter(|appearance| has_key(appearance, BORDERS))?;
+        let on = appearance.boolean(BORDERS);
+        let expanded = ui.is_expanded(BORDERS);
+        let enable = if on {
+            Shown::Write(appearance.clone(), BORDERS, false.to_variant())
+        } else {
+            Shown::Both(Rc::from([
+                Shown::Write(appearance.clone(), BORDERS, true.to_variant()),
+                Shown::Expand(BORDERS.to_owned(), true),
+            ]))
+        };
+        let own = !appearance.boolean("window-border-default");
+        let colors = |key, title: String| {
+            let row = gradient_row(ui, style, appearance, key, title);
+            if own {
+                row
+            } else {
+                row.sensitive(false).opacity(DISABLED)
+            }
+        };
+        Some(
+            expander_row(
+                style,
+                gettext("Window Borders"),
+                "",
+                [],
+                expanded,
+                Shown::Expand(BORDERS.to_owned(), !expanded),
+                Some((on, enable)),
+                [
+                    switch(
+                        style,
+                        appearance,
+                        "window-border-default",
+                        gettext("Default Colors"),
+                        String::new(),
+                    ),
+                    spin(
+                        ui,
+                        style,
+                        appearance,
+                        "window-border-width",
+                        gettext("Width"),
+                        "",
+                        Steps::new(1.0, 4.0, 1.0),
+                    ),
+                    colors("window-border-focused", gettext("Focused Window")),
+                    colors("window-border-others", gettext("Other Windows")),
+                ],
+            )
+            .key(BORDERS),
+        )
     }
 
     fn motion_group(&self, ui: &Ui, style: &Style, interface: &gio::Settings) -> View<Shown> {
@@ -1032,7 +1104,7 @@ impl Page for Appearance {
                 self.want_thumbnails();
                 return;
             }
-            Shown::Escape if self.choosing_color => &Message::CloseColor,
+            Shown::Escape if self.choosing_color.is_some() => &Message::CloseColor,
             _ => return,
         };
         match message {
@@ -1135,15 +1207,24 @@ impl Page for Appearance {
                 }
             }
             &Message::Shown(dark) => self.dark.show(dark),
-            Message::ChooseColor => self.choosing_color = true,
-            &Message::Color(color) => {
-                self.choosing_color = false;
+            &Message::ChooseColor(chosen) => self.choosing_color = Some(chosen),
+            &Message::Color(color) => match self.choosing_color.take() {
                 // The compositor reads the color as #rrggbb and nothing else.
-                if let Some(background) = &self.background {
-                    write(background, "primary-color", &hex(color).to_variant());
+                Some(Chosen::Background) => {
+                    if let Some(background) = &self.background {
+                        write(background, "primary-color", &hex(color).to_variant());
+                    }
                 }
-            }
-            Message::CloseColor => self.choosing_color = false,
+                Some(Chosen::Border { key, end }) => {
+                    if let Some(appearance) = &self.appearance {
+                        let (mut start, mut finish, angle) = gradient(appearance, key);
+                        *(if end { &mut finish } else { &mut start }) = hex(color);
+                        write(appearance, key, &(start, finish, angle).to_variant());
+                    }
+                }
+                None => {}
+            },
+            Message::CloseColor => self.choosing_color = None,
             &Message::Buttons(set, left) => {
                 let (Some(wm), Some(set), Some(left)) = (&self.wm, set, left) else {
                     return;
@@ -1182,7 +1263,7 @@ impl Page for Appearance {
             sections.push(Self::shell_group(ui, style, appearance));
         }
         if let Some(wm) = &self.wm {
-            sections.push(Self::windows_group(ui, style, wm));
+            sections.push(self.windows_group(ui, style, wm));
         }
         if let Some(interface) = &self.interface {
             sections.push(self.motion_group(ui, style, interface));
@@ -1204,13 +1285,16 @@ impl Page for Appearance {
     }
 
     fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
-        if !self.choosing_color {
-            return None;
-        }
-        let current = self
-            .background
-            .as_ref()
-            .and_then(|background| parse_hex(&background.string("primary-color")));
+        let current = match self.choosing_color? {
+            Chosen::Background => self
+                .background
+                .as_ref()
+                .and_then(|background| parse_hex(&background.string("primary-color"))),
+            Chosen::Border { key, end } => self.appearance.as_ref().and_then(|appearance| {
+                let (start, finish, _) = gradient(appearance, key);
+                parse_hex(if end { &finish } else { &start })
+            }),
+        };
         let text = ui
             .draft(DRAFT)
             .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
@@ -1229,6 +1313,70 @@ impl Page for Appearance {
             Shown::Appearance(Message::CloseColor),
         ))
     }
+}
+
+fn gradient_row(
+    ui: &Ui,
+    style: &Style,
+    settings: &gio::Settings,
+    key: &'static str,
+    title: String,
+) -> View<Shown> {
+    let (start, end, angle) = gradient(settings, key);
+    let swatch = |text: &str, end: bool| {
+        empty()
+            .least(24.0, 24.0)
+            .radius(12.0)
+            .fill(parse_hex(text).map_or([0.0; 4], color_of))
+            .border(1.0, Paint::Current(0.15))
+            .accessible_name(if end {
+                gettext("End Color")
+            } else {
+                gettext("Start Color")
+            })
+            .on_press(Shown::Appearance(Message::ChooseColor(Chosen::Border {
+                key,
+                end,
+            })))
+            .align(Align::Center, Align::Center)
+            .key(("swatch", end))
+    };
+    let id = format!("{key}:angle");
+    let text = ui
+        .draft(&id)
+        .map_or_else(|| angle.to_string(), str::to_owned);
+    let (written, edited) = (settings.clone(), id.clone());
+    let angle = spin_button(
+        &text,
+        f64::from(angle),
+        Steps::new(0.0, 359.0, 15.0).wrapping(),
+        move |text| Shown::Draft(edited.clone(), text),
+        move |angle| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "an angle within its steps"
+            )]
+            let angle = angle.round() as u32;
+            let (start, end, _) = gradient(&written, key);
+            Shown::Both(Rc::from([
+                Shown::Write(written.clone(), key, (start, end, angle).to_variant()),
+                Shown::Undraft(id.clone()),
+            ]))
+        },
+    )
+    .accessible_name(gettext("Angle"))
+    .align(Align::Center, Align::Center)
+    .key("angle");
+    action_row(
+        style,
+        title,
+        "",
+        [],
+        [swatch(&start, false), swatch(&end, true), angle],
+        None,
+    )
+    .key(key)
 }
 
 fn outlined(

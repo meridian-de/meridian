@@ -362,9 +362,9 @@ mod appearance {
     const SHELL_DARK_SWITCH: (i32, i32) = (840, 1118);
     const TITLEBAR_BUTTONS: i32 = 1235;
     const BUTTON_PLACEMENT: i32 = 1290;
-    const ANIMATIONS_SWITCH: (i32, i32) = (839, 1409);
-    const SPEED_END: (i32, i32) = (850, 1463);
-    const MINIMIZE_EFFECT: i32 = 1518;
+    const ANIMATIONS_SWITCH: (i32, i32) = (839, 1464);
+    const SPEED_END: (i32, i32) = (850, 1518);
+    const MINIMIZE_EFFECT: i32 = 1573;
     // On the Themes and Fonts pages.
     const ICONS: i32 = 96;
     const GTK_3: i32 = 151;
@@ -982,6 +982,56 @@ mod appearance {
             "org.gnome.desktop.wm.preferences",
             "button-layout",
             "'close,minimize:appmenu'",
+        );
+    }
+
+    const BORDERS: i32 = 1345;
+    const BORDERS_SWITCH: i32 = 812;
+    const DEFAULT_COLORS: i32 = 1400;
+    const WIDER: (i32, i32) = (848, 1453);
+    const FOCUSED_END: (i32, i32) = (724, 1508);
+    const FOCUSED_TURNED: (i32, i32) = (848, 1508);
+    const PALETTE_RED: (i32, i32) = (480, 1064);
+
+    #[test]
+    fn no_window_borders() {
+        let settings = settings();
+        settings.click(BORDERS_SWITCH, BORDERS);
+        settings.wait_value(APPEARANCE, "window-borders", "false");
+    }
+
+    #[test]
+    fn a_border_of_its_own_for_the_focused_window() {
+        let settings = settings();
+        settings.click(ROW_X, BORDERS);
+        settings.click(SWITCH_X, DEFAULT_COLORS);
+        settings.wait_value(APPEARANCE, "window-border-default", "false");
+        settings.click(WIDER.0, WIDER.1);
+        settings.wait_value(APPEARANCE, "window-border-width", "2");
+        settings.click(FOCUSED_TURNED.0, FOCUSED_TURNED.1);
+        settings.wait_value(
+            APPEARANCE,
+            "window-border-focused",
+            "('#3584e4', '#9141ac', uint32 60)",
+        );
+        settings.click(FOCUSED_END.0, FOCUSED_END.1);
+        settings.click(PALETTE_RED.0, PALETTE_RED.1);
+        wait_until("the end colour picked", || {
+            let gradient = settings.get(APPEARANCE, "window-border-focused");
+            gradient.starts_with("('#3584e4', '#") && !gradient.contains("9141ac")
+        });
+    }
+
+    #[test]
+    fn the_colours_wait_for_default_colours_to_be_off() {
+        let settings = settings();
+        settings.click(ROW_X, BORDERS);
+        settings.session.compositor().settle();
+        settings.click(FOCUSED_TURNED.0, FOCUSED_TURNED.1);
+        settings.session.compositor().settle();
+        assert_eq!(
+            settings.get(APPEARANCE, "window-border-focused"),
+            "('#3584e4', '#9141ac', uint32 45)"
         );
     }
 
