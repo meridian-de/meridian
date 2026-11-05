@@ -19,7 +19,7 @@ mod tray;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
-use meridian_applets::{BuiltIn, Placement};
+use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     App, Component, Output, Sender, Surface, Timer,
@@ -256,6 +256,8 @@ enum Message {
     Middle(String, String),
     Secondary(String, String),
     Beside(String),
+    LeftOut(String, Lane, Vec<String>),
+    More(String, Lane),
     Wheel(String, f32),
     Rested(String, String),
     Switcher(switcher::Event),
@@ -275,6 +277,15 @@ enum Message {
 struct Spot {
     output: String,
     instance: String,
+}
+
+impl Spot {
+    fn more(output: &str, lane: Lane) -> Self {
+        Self {
+            output: output.to_owned(),
+            instance: format!("#more-{}", lane.name()),
+        }
+    }
 }
 
 struct Bars {
@@ -297,6 +308,7 @@ struct Bars {
     recorded: Option<Timer>,
     privacy: Privacy,
     open: Option<Spot>,
+    left_out: HashMap<(String, Lane), Vec<String>>,
     monitors: HashMap<String, system_monitor::Choice>,
     readings: Option<monitor::Following>,
     looks: HashMap<String, now_playing::Look>,
@@ -347,6 +359,7 @@ impl Bars {
             recorded: None,
             privacy: Privacy::default(),
             open: None,
+            left_out: HashMap::new(),
             monitors: HashMap::new(),
             readings: None,
             looks: HashMap::new(),
@@ -435,10 +448,31 @@ impl Bars {
 
     fn places(&self, spot: &Spot) -> bool {
         self.placed.get(&spot.output).is_some_and(|placed| {
-            placed
-                .iter()
-                .any(|placement| placement.instance == spot.instance)
+            placed.iter().any(|placement| {
+                placement.instance == spot.instance
+                    || Spot::more(&spot.output, placement.lane) == *spot
+            })
         })
+    }
+
+    fn left_out(&mut self, output: String, lane: Lane, left: Vec<String>) {
+        if left.is_empty() && self.open.as_ref() == Some(&Spot::more(&output, lane)) {
+            self.menu_closed();
+        }
+        if left.is_empty() {
+            self.left_out.remove(&(output, lane));
+        } else {
+            self.left_out.insert((output, lane), left);
+        }
+    }
+
+    fn more(&mut self, output: &str, lane: Lane) {
+        let spot = Spot::more(output, lane);
+        if self.open.as_ref() == Some(&spot) {
+            self.menu_closed();
+        } else {
+            self.open(spot);
+        }
     }
 
     fn follow_built_ins(&mut self, placed: &[String]) {
@@ -778,6 +812,8 @@ impl Component for Bars {
             }
             Message::Rested(output, name) => dots::go_to(&self.shell.wayland, &output, &name),
             Message::Beside(output) => self.open_center(Some(&output)),
+            Message::LeftOut(output, lane, left) => self.left_out(output, lane, left),
+            Message::More(output, lane) => self.more(&output, lane),
             Message::Switcher(event) => self.switcher_heard(event),
             Message::MenuClosed => self.menu_closed(),
             Message::Chose(choice) => self.chose(choice),

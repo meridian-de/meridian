@@ -8,7 +8,7 @@ use meridian_toolkit::{
     Align, Anchor, BoxShadow, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Segment,
     Sides, Spring, Surface, Trace, View,
     canvas::{Color, Point},
-    centred_row, empty, layer, overlay, path, row,
+    centred_row, empty, layer, overlay, path,
     style::{Style, Tier},
     tier_glass,
 };
@@ -131,13 +131,7 @@ impl Bars {
             ..LayerOptions::default()
         };
         let placed: &[Placement] = self.placed.get(&output.name).map_or(&[], Vec::as_slice);
-        let lanes = Lane::ALL.map(|lane| {
-            let applets = self.applets(style, look, output, lane, placed);
-            // Solid, a press on an applet never reaches the bar under it.
-            (!applets.is_empty()).then(|| {
-                row(applets.into_iter().map(View::solid)).align(Align::Start, Align::Center)
-            })
-        });
+        let lanes = Lane::ALL.map(|lane| self.lane(style, look, output, lane, placed));
         let bar = self.body(style, look, output, lanes);
         let root = if look.casts() {
             overlay([bar]).margin(Sides {

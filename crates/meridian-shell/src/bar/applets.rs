@@ -8,8 +8,8 @@ use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, MenuItem, Output, Side, Sides, Spring, View, icon, label, menu, overlay, row,
-    style::Style,
+    Align, MENU_PADDING, MenuItem, Output, Side, Sides, Spring, View, icon, label, menu, menu_card,
+    overlay, row, style::Style,
 };
 
 use super::{Bars, Message, Spot, dots, look::Look, privacy::is_streamed};
@@ -52,6 +52,14 @@ const PRIVACY_PADDING: Sides = Sides {
     left: 8.0,
 };
 const PILL_HEIGHT: f32 = 24.0;
+const KEPT: &[&str] = &[
+    "search",
+    "control-center",
+    "privacy",
+    "workspaces",
+    "workspace-dots",
+];
+const LEFT_OUT_SPACING: f32 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Choice {
@@ -93,51 +101,152 @@ impl From<&serde_json::Value> for Layouts {
 }
 
 impl Bars {
-    pub(super) fn applets(
+    pub(super) fn lane(
         &self,
         style: &Style,
         look: Look,
         output: &Output,
         lane: Lane,
         placed: &[Placement],
-    ) -> Vec<View<Message>> {
+    ) -> Option<View<Message>> {
         let on_glass = style.glass && look.glass();
-        let in_lane = || {
-            placed
-                .iter()
-                .filter(move |placement| placement.lane == lane)
-        };
+        let in_lane: Vec<&Placement> = placed
+            .iter()
+            .filter(|placement| placement.lane == lane)
+            .collect();
         let mut shown: Vec<View<Message>> = Vec::new();
+        // The instance of each in `shown`.
+        let mut instances: Vec<Option<String>> = Vec::new();
         if lane == Lane::Center {
-            shown.extend(in_lane().filter_map(|placement| {
-                (placement.kind() == "privacy")
+            for placement in &in_lane {
+                if let Some(privacy) = (placement.kind() == "privacy")
                     .then(|| self.privacy_pill(style, placed, is_streamed(&output.name)))
                     .flatten()
-                    .map(|privacy| {
+                {
+                    shown.push(
                         privacy
                             .margin(PRIVACY_MARGIN)
                             .align(Align::Start, Align::Center)
                             .opacity(0.0)
                             .sensitive(false)
-                            .key(format!("balance:{}", placement.instance))
-                    })
-            }));
+                            .key(format!("balance:{}", placement.instance)),
+                    );
+                    instances.push(None);
+                }
+            }
         }
-        shown.extend(in_lane().filter_map(|placement| {
+        let mut gives_way = false;
+        for (at, placement) in in_lane.iter().enumerate() {
             let spot = Spot {
                 output: output.name.clone(),
                 instance: placement.instance.clone(),
             };
+            let Some(applet) = self.applet(style, on_glass, &spot, placement, placed) else {
+                continue;
+            };
             // Each glides to where it goes as one beside it grows or
             // shrinks, the workspaces as they change.
-            self.applet(style, on_glass, &spot, placement, placed)
-                .map(|applet| {
-                    overlay([applet])
-                        .animate(Spring::SWIFT)
-                        .key(&placement.instance)
+            let mut applet = overlay([applet])
+                .animate(Spring::SWIFT)
+                .key(&placement.instance);
+            if !KEPT.contains(&placement.kind()) {
+                applet = applet.gives_way(rank(lane, at, in_lane.len()));
+                gives_way = true;
+            }
+            shown.push(applet);
+            instances.push(Some(placement.instance.clone()));
+        }
+        if instances.iter().all(Option::is_none) {
+            return None;
+        }
+        if gives_way {
+            // At the lane's inner end, where its applets leave from.
+            let more = self.more_view(style, on_glass, output, lane, placed);
+            let at = if lane == Lane::End { 0 } else { shown.len() };
+            shown.insert(at, more);
+            instances.insert(at, None);
+        }
+        let name = output.name.clone();
+        Some(
+            // Solid, a press on an applet never reaches the bar under it.
+            row(shown.into_iter().map(View::solid))
+                .on_left_out(move |left| {
+                    Message::LeftOut(
+                        name.clone(),
+                        lane,
+                        left.iter()
+                            .filter_map(|&at| instances.get(at).cloned().flatten())
+                            .collect(),
+                    )
                 })
-        }));
-        shown
+                .align(Align::Start, Align::Center),
+        )
+    }
+
+    fn more_view(
+        &self,
+        style: &Style,
+        on_glass: bool,
+        output: &Output,
+        lane: Lane,
+        placed: &[Placement],
+    ) -> View<Message> {
+        let spot = Spot::more(&output.name, lane);
+        let left: &[String] = self
+            .left_out
+            .get(&(output.name.clone(), lane))
+            .map_or(&[], Vec::as_slice);
+        let open = self.open.as_ref().is_some_and(|open| {
+            *open == spot || (open.output == output.name && left.contains(&open.instance))
+        });
+        let button = bar_button(
+            style,
+            on_glass,
+            icon("view-more-horizontal-symbolic", ICON).align(Align::Center, Align::Center),
+            ICON_SIDES,
+            open,
+            self.button_height(),
+        )
+        .on_press(Message::More(output.name.clone(), lane))
+        .opens_menu()
+        .tooltip(gettext("More Applets"))
+        .for_left_out()
+        .key(&spot.instance);
+        if !open || left.is_empty() {
+            return button;
+        }
+        let listed = placed
+            .iter()
+            .filter(|placement| placement.lane == lane && left.contains(&placement.instance))
+            .filter_map(|placement| {
+                let spot = Spot {
+                    output: output.name.clone(),
+                    instance: placement.instance.clone(),
+                };
+                self.applet(style, true, &spot, placement, placed)
+                    .map(|applet| applet.key(&placement.instance))
+            });
+        button
+            .popover(
+                Side::Bottom,
+                menu_card(style, row(listed).spacing(LEFT_OUT_SPACING)),
+            )
+            .popover_offset(0.0, MENU_GAP)
+            .on_popover_dismissed(Message::MenuClosed)
+    }
+
+    pub(super) fn menu_gap(&self, spot: &Spot) -> f32 {
+        if self.is_left_out(spot) {
+            MENU_PADDING + MENU_GAP
+        } else {
+            MENU_GAP
+        }
+    }
+
+    pub(super) fn is_left_out(&self, spot: &Spot) -> bool {
+        self.left_out
+            .iter()
+            .any(|((output, _), left)| *output == spot.output && left.contains(&spot.instance))
     }
 
     fn applet(
@@ -277,7 +386,7 @@ impl Bars {
         }
         button
             .popover(Side::Bottom, card())
-            .popover_offset(0.0, MENU_GAP)
+            .popover_offset(0.0, self.menu_gap(spot))
             .on_popover_dismissed(Message::MenuClosed)
     }
 
@@ -524,7 +633,7 @@ impl Bars {
         {
             button = button
                 .popover(Side::Bottom, popup)
-                .popover_offset(0.0, MENU_GAP)
+                .popover_offset(0.0, self.menu_gap(spot))
                 .on_popover_dismissed(Message::MenuClosed);
         }
         Some(button)
@@ -532,6 +641,10 @@ impl Bars {
 
     pub(super) fn pressed(&mut self, spot: Spot) {
         let kind = meridian_applets::kind(&spot.instance).to_owned();
+        // What opens elsewhere closes the card it was pressed on.
+        if matches!(kind.as_str(), "clipboard" | "record") && self.is_left_out(&spot) {
+            self.menu_closed();
+        }
         match kind.as_str() {
             "search" => self.application.activate_action(search_card::ACTION, None),
             "clipboard" => self.application.activate_action("clipboard-history", None),
@@ -626,6 +739,19 @@ pub(super) fn bar_button(
     .focusable(false)
     .margin(BUTTON_MARGIN)
     .align(Align::Start, Align::Center)
+}
+
+fn rank(lane: Lane, at: usize, count: usize) -> u32 {
+    let inward = u32::try_from(match lane {
+        Lane::End => at,
+        Lane::Start | Lane::Center => count - 1 - at,
+    })
+    .unwrap_or(u32::MAX / 4);
+    match lane {
+        Lane::End => 2 * inward,
+        Lane::Start => 2 * inward + 1,
+        Lane::Center => u32::MAX / 2 + inward,
+    }
 }
 
 fn toggled(style: &Style, button: View<Message>, on: bool) -> View<Message> {

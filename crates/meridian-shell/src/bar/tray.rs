@@ -619,7 +619,7 @@ impl Bars {
                         Side::Bottom,
                         menu_card(style, row(icons).spacing(BEHIND_SPACING)),
                     )
-                    .popover_offset(0.0, MENU_GAP)
+                    .popover_offset(0.0, self.menu_gap(spot))
                     .on_popover_dismissed(Message::MenuClosed);
             }
             buttons.push(chevron.key(CHEVRON_ITEM));
@@ -685,7 +685,7 @@ impl Bars {
             Some(MENU_WIDTH),
             &|picked| Message::Tray(Event::Menu(picked)),
         );
-        let below = if behind {
+        let below = if behind || self.is_left_out(spot) {
             MENU_PADDING + MENU_GAP
         } else {
             MENU_GAP

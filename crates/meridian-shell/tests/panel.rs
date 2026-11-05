@@ -1491,6 +1491,75 @@ fn a_bar_set_narrower_than_its_applets_widens_to_hold_them() {
 }
 
 #[test]
+fn a_bar_short_of_room_holds_what_leaves_it_on_a_card() {
+    let width = 400;
+    let panel = Panel::start_in(
+        Panel::builder()
+            .size(width, 640)
+            .setting(
+                PANEL,
+                "layouts",
+                "{'': [('start', 'search'), ('start', 'clock'), ('start', 'clock#2'), \
+                 ('start', 'clock#3'), ('end', 'control-center')]}",
+            )
+            .setting("org/gnome/desktop/interface", "clock-show-date", "true"),
+    );
+    let compositor = panel.session.compositor();
+    compositor.settle();
+    wait_until("the Control Center's card from the bar's end", || {
+        compositor.click(width - 20, 16);
+        compositor.settle();
+        panel.menu_top(width - 20).is_some()
+    });
+    compositor.tap("Escape");
+    wait_until("the card to close", || panel.menu_top(width - 20).is_none());
+    // The light marks along the bar before its end, the last of which,
+    // a few pixels apart, is the button for what left.
+    let image = panel.screenshot();
+    let y = panel.usable_top() / 2;
+    let light: Vec<i32> = (0..width - 60)
+        .filter(|&x| {
+            image
+                .pixel(x, y)
+                .iter()
+                .map(|&channel| u32::from(channel))
+                .sum::<u32>()
+                > 3 * 90
+        })
+        .collect();
+    let mut more = vec![*light.last().expect("marks on the bar")];
+    for &x in light.iter().rev().skip(1) {
+        if more[more.len() - 1] - x > 8 {
+            break;
+        }
+        more.push(x);
+    }
+    let x = i32::midpoint(more[0], more[more.len() - 1]);
+    assert!(more[0] - more[more.len() - 1] < 24, "a button, not a clock");
+    let mut top = None;
+    wait_until("the card of what left", || {
+        compositor.click(x, 16);
+        compositor.settle();
+        top = panel.menu_top(x);
+        top.is_some()
+    });
+    let top = top.expect("a card");
+    let (left, right) = panel.card_ends(top + 10);
+    let middle = i32::midpoint(left, right);
+    let image = panel.screenshot();
+    let bottom = (top..top + 100)
+        .find(|&y| !Panel::on_card(&image, middle, y))
+        .expect("the card to end");
+    compositor.click(middle, i32::midpoint(top, bottom));
+    wait_until("the calendar under the card", || {
+        let image = panel.screenshot();
+        Panel::on_card(&image, middle, top + 4)
+            && !Panel::on_card(&image, middle, bottom + 4)
+            && (bottom + 20..bottom + 60).any(|y| Panel::on_card(&image, middle, y))
+    });
+}
+
+#[test]
 fn the_bar_places_the_applets_as_the_layout_has_them() {
     let panel = Panel::start();
     let compositor = panel.session.compositor();
