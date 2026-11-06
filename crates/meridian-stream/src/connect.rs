@@ -473,7 +473,7 @@ struct Listening {
 struct Signal {
     since: Instant,
     got: u64,
-    missed: u64,
+    lost: u64,
     round_trip_us: Option<u64>,
     bars: Option<u32>,
 }
@@ -483,24 +483,24 @@ impl Signal {
         Self {
             since: now,
             got: 0,
-            missed: 0,
+            lost: 0,
             round_trip_us: None,
             bars: None,
         }
     }
 
-    fn changed(&mut self, now: Instant, got: u64, missed: u64) -> Option<u32> {
+    fn changed(&mut self, now: Instant, got: u64, lost: u64) -> Option<u32> {
         if now.duration_since(self.since) < SIGNAL_EVERY {
             return None;
         }
         self.since = now;
-        let (got_now, missed_now) = (got - self.got, missed - self.missed);
-        (self.got, self.missed) = (got, missed);
+        let (got_now, lost_now) = (got - self.got, lost - self.lost);
+        (self.got, self.lost) = (got, lost);
         let round_trip = self.round_trip_us?;
-        let lost = if got_now + missed_now == 0 {
+        let lost = if got_now + lost_now == 0 {
             0.0
         } else {
-            missed_now as f64 / (got_now + missed_now) as f64
+            lost_now as f64 / (got_now + lost_now) as f64
         };
         let below = SIGNAL_BARS
             .iter()
@@ -527,7 +527,9 @@ impl Listening {
             good: self.good.last().copied(),
             lost: self.lost,
             shards_got: self.assembler.got,
-            shards_missed: self.assembler.missed,
+            shards_lost: self.assembler.lost,
+            shards_repaired: self.assembler.repaired,
+            shards_given_up: self.assembler.given_up,
             sent_us: self.last_sent_us,
             came_us: self.last_came_us,
         }
@@ -707,8 +709,8 @@ impl Listening {
             if let Some(word) = self.control.due(now) {
                 self.send(&word)?;
             }
-            let (got, missed) = (self.assembler.got, self.assembler.missed);
-            if let Some(bars) = self.signal.changed(now, got, missed) {
+            let (got, lost) = (self.assembler.got, self.assembler.lost);
+            if let Some(bars) = self.signal.changed(now, got, lost) {
                 self.tell_player(FromNetwork::Signal(bars));
             }
             if leaving && self.control.is_settled() {
@@ -1601,10 +1603,10 @@ fn open_log(path: Option<&Path>) -> Result<Option<io::BufWriter<std::fs::File>>,
 mod tests {
     use super::*;
 
-    fn bars_after(signal: &mut Signal, round_trip_us: u64, got: u64, missed: u64) -> Option<u32> {
+    fn bars_after(signal: &mut Signal, round_trip_us: u64, got: u64, lost: u64) -> Option<u32> {
         signal.round_trip_us = Some(round_trip_us);
         let now = signal.since + SIGNAL_EVERY;
-        signal.changed(now, signal.got + got, signal.missed + missed)
+        signal.changed(now, signal.got + got, signal.lost + lost)
     }
 
     #[test]

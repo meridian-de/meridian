@@ -1,7 +1,10 @@
 //! A picture cut into shards that each fit a datagram, with enough recovery
 //! shards that a few lost on the way can be worked out again.
 
-use std::{collections::BTreeMap, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 use reed_solomon_simd::{ReedSolomonDecoder, ReedSolomonEncoder};
 
@@ -87,14 +90,31 @@ pub struct Whole {
     pub last: Instant,
 }
 
+#[derive(Clone, Copy)]
+struct Tally {
+    sent: u16,
+    came: u16,
+}
+
 /// Puts pictures together from the shards that arrive, in their order. What
 /// has passed a picture lost is given up on by the caller, through `give_up`.
+///
+/// Shards are counted three ways: those lost on the way, the picture's own
+/// among them that its recovery shards made up for, and those of pictures
+/// given up on. A picture's shards keep their order nearly always, so how
+/// many of them were lost is known once a picture two after it has started:
+/// its last ones may have been lost too.
 #[derive(Default)]
 pub struct Assembler {
     coming: BTreeMap<u32, Coming>,
+    finished: BTreeSet<u32>,
+    tallies: BTreeMap<u32, Tally>,
+    tallied_before: u32,
     next: u32,
     pub got: u64,
-    pub missed: u64,
+    pub lost: u64,
+    pub repaired: u64,
+    pub given_up: u64,
 }
 
 impl Assembler {
@@ -116,10 +136,14 @@ impl Assembler {
             && originals + recovery <= MOST_SHARDS
             && usize::from(header.index) < originals + recovery
             && header.bytes as usize <= originals * SHARD_BYTES;
-        if !shape_is_sound || header.number < self.next {
+        if !shape_is_sound {
             return Ok(None);
         }
         self.got += 1;
+        self.tally(header.number, header.originals + header.recovery);
+        if header.number < self.next || self.finished.contains(&header.number) {
+            return Ok(None);
+        }
         if !self.coming.contains_key(&header.number) && self.coming.len() >= MOST_COMING {
             self.coming.pop_first();
         }
@@ -146,6 +170,12 @@ impl Assembler {
         let Some(coming) = self.coming.remove(&header.number) else {
             return Ok(None);
         };
+        let own = coming.shards.range(..header.originals).count();
+        self.repaired += (coming.originals - own) as u64;
+        self.finished.insert(header.number);
+        while self.finished.len() > MOST_COMING {
+            self.finished.pop_first();
+        }
         Ok(Some(Whole {
             number: header.number,
             refers_to: coming.refers_to,
@@ -156,6 +186,23 @@ impl Assembler {
             last: coming.last,
             bytes: restored(&coming)?,
         }))
+    }
+
+    fn tally(&mut self, number: u32, sent: u16) {
+        if number < self.tallied_before {
+            return;
+        }
+        let tally = self
+            .tallies
+            .entry(number)
+            .or_insert(Tally { sent, came: 0 });
+        tally.came = tally.came.saturating_add(1).min(tally.sent);
+        self.tallied_before = self.tallied_before.max(number.saturating_sub(1));
+        let known = self.tallies.split_off(&self.tallied_before);
+        let settled = std::mem::replace(&mut self.tallies, known);
+        for tally in settled.into_values() {
+            self.lost += u64::from(tally.sent - tally.came);
+        }
     }
 
     /// Whether anything of a picture has come.
@@ -170,13 +217,15 @@ impl Assembler {
         Some((*number, coming.last))
     }
 
-    /// Stops waiting for pictures before `number`, counting what they missed.
+    /// Stops waiting for pictures before `number`, counting what they were
+    /// short of.
     pub fn give_up_before(&mut self, number: u32) {
         let kept = self.coming.split_off(&number);
         for coming in self.coming.values() {
-            self.missed += (coming.originals - coming.shards.len()) as u64;
+            self.given_up += (coming.originals - coming.shards.len()) as u64;
         }
         self.coming = kept;
+        self.finished = self.finished.split_off(&number);
         self.next = self.next.max(number);
     }
 
@@ -301,7 +350,7 @@ mod tests {
         assert!(assembler.is_coming(3));
         assembler.give_up_before(4);
         assert!(!assembler.is_coming(3));
-        assert!(assembler.missed > 0);
+        assert!(assembler.given_up > 0);
     }
 
     #[test]
@@ -325,6 +374,37 @@ mod tests {
         assert_eq!(assembler.coming.len(), MOST_COMING);
         assert!(!assembler.is_coming(0));
         assert!(assembler.is_coming(MOST_COMING as u32 * 2 - 1));
+    }
+
+    #[test]
+    fn a_picture_whole_before_the_one_ahead_counts_none_of_its_own_as_given_up() {
+        let mut assembler = Assembler::default();
+        assert!(deliver(&mut assembler, 0, 70_000, 0.1, |at| at % 2 == 0).is_none());
+        let short = assembler.coming[&0].originals - assembler.coming[&0].shards.len();
+        // Picture 1 is whole from its own shards; its recovery shards follow.
+        assert!(deliver(&mut assembler, 1, 70_000, 0.1, |_| false).is_some());
+        assembler.done_with(1);
+        assert_eq!(assembler.given_up, short as u64);
+    }
+
+    #[test]
+    fn shards_lost_on_the_way_are_counted_apart_from_those_given_up() {
+        let mut assembler = Assembler::default();
+        let (originals, recovery) = counts(70_000, 0.25);
+        // Two of its own lost and made up for, and one recovery shard.
+        let lost = |at: usize| at == 3 || at == 7 || at == originals + 1;
+        assert!(deliver(&mut assembler, 0, 70_000, 0.25, lost).is_some());
+        assembler.done_with(0);
+        // Known once the next picture has started coming, as the last of a
+        // picture's shards may be lost too.
+        deliver(&mut assembler, 2, 100, 0.1, |_| false);
+        assert_eq!(assembler.repaired, 2);
+        assert_eq!(assembler.given_up, 0);
+        assert_eq!(assembler.lost, 3);
+        assert_eq!(
+            assembler.got,
+            (originals + recovery - 3 + counts(100, 0.1).0 + counts(100, 0.1).1) as u64
+        );
     }
 
     #[test]

@@ -11,7 +11,9 @@ use super::wire::Report;
 
 const QUEUED_TOO_LONG_US: i64 = 8_000;
 const QUEUED_LITTLE_US: i64 = 3_000;
-const SHARDS_LOST_TOO_MANY: f32 = 0.02;
+const SHARDS_GIVEN_UP_TOO_MANY: f32 = 0.02;
+const SHARDS_LOST_MANY: f32 = 0.01;
+const LOSS_COUNTS_FOR: Duration = Duration::from_secs(2);
 const BACK_OFF: f64 = 0.85;
 const CREEP: f64 = 1.05;
 const CREEP_EVERY: Duration = Duration::from_millis(250);
@@ -30,8 +32,10 @@ pub struct RateControl {
     /// The delays of pictures lately, against when each was measured, for the
     /// shortest of them.
     delays: VecDeque<(Instant, i64)>,
+    losses: VecDeque<(Instant, u64, u64)>,
     last_got: u64,
-    last_missed: u64,
+    last_lost: u64,
+    last_given_up: u64,
     lossy: bool,
 }
 
@@ -43,8 +47,10 @@ impl RateControl {
             calm_until: now,
             last_creep: now,
             delays: VecDeque::new(),
+            losses: VecDeque::new(),
             last_got: 0,
-            last_missed: 0,
+            last_lost: 0,
+            last_given_up: 0,
             lossy: false,
         }
     }
@@ -99,17 +105,29 @@ impl RateControl {
         let queued = delay - self.delays.front().map_or(delay, |(_, shortest)| *shortest);
 
         let got = report.shards_got.saturating_sub(self.last_got);
-        let missed = report.shards_missed.saturating_sub(self.last_missed);
-        (self.last_got, self.last_missed) = (report.shards_got, report.shards_missed);
-        let lost = if got + missed == 0 {
-            0.0
-        } else {
-            missed as f32 / (got + missed) as f32
-        };
-        if missed > 0 {
-            self.lossy = lost > SHARDS_LOST_TOO_MANY / 2.0;
+        let lost = report.shards_lost.saturating_sub(self.last_lost);
+        let given_up = report.shards_given_up.saturating_sub(self.last_given_up);
+        (self.last_got, self.last_lost, self.last_given_up) = (
+            report.shards_got,
+            report.shards_lost,
+            report.shards_given_up,
+        );
+        self.losses.push_back((now, got, lost));
+        while self
+            .losses
+            .front()
+            .is_some_and(|(at, _, _)| now.duration_since(*at) > LOSS_COUNTS_FOR)
+        {
+            self.losses.pop_front();
         }
-        if queued > QUEUED_TOO_LONG_US || lost > SHARDS_LOST_TOO_MANY {
+        let (got_lately, lost_lately) = self
+            .losses
+            .iter()
+            .fold((0, 0), |(got, lost), (_, more, less)| {
+                (got + more, lost + less)
+            });
+        self.lossy = share(lost_lately, got_lately) > SHARDS_LOST_MANY;
+        if queued > QUEUED_TOO_LONG_US || share(given_up, got) > SHARDS_GIVEN_UP_TOO_MANY {
             self.back_off(now);
         } else if queued < QUEUED_LITTLE_US
             && now >= self.calm_until
@@ -122,18 +140,27 @@ impl RateControl {
     }
 }
 
+fn share(part: u64, rest: u64) -> f32 {
+    if part + rest == 0 {
+        0.0
+    } else {
+        part as f32 / (part + rest) as f32
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const START: u64 = 40_000_000;
 
-    fn report(delay_us: u64, got: u64, missed: u64) -> Report {
+    fn report(delay_us: u64, got: u64, given_up: u64) -> Report {
         Report {
             sent_us: 1_000_000,
             came_us: 1_000_000 + delay_us,
             shards_got: got,
-            shards_missed: missed,
+            shards_given_up: given_up,
+            shards_lost: given_up,
             ..Report::default()
         }
     }
@@ -171,6 +198,36 @@ mod tests {
         assert!((rate.overhead() - OVERHEAD_CALM).abs() < f32::EPSILON);
         rate.report(&report(1000, 90, 10), now);
         assert!(rate.bits() < START);
+        assert!((rate.overhead() - OVERHEAD_LOSSY).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn recovery_shards_go_back_to_calm_once_nothing_is_lost_for_a_while() {
+        let mut now = Instant::now();
+        let mut rate = RateControl::new(START, START * 2, now);
+        rate.report(&report(1000, 90, 10), now);
+        assert!((rate.overhead() - OVERHEAD_LOSSY).abs() < f32::EPSILON);
+        for at in 1..=300 {
+            now += Duration::from_millis(11);
+            rate.report(&report(1000, 90 + at * 30, 10), now);
+        }
+        assert!((rate.overhead() - OVERHEAD_CALM).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn shards_lost_and_made_up_for_send_more_to_recover_from_without_backing_off() {
+        let now = Instant::now();
+        let mut rate = RateControl::new(START, START * 2, now);
+        rate.report(
+            &Report {
+                shards_got: 95,
+                shards_lost: 5,
+                shards_repaired: 5,
+                ..report(1000, 0, 0)
+            },
+            now,
+        );
+        assert_eq!(rate.bits(), START);
         assert!((rate.overhead() - OVERHEAD_LOSSY).abs() < f32::EPSILON);
     }
 

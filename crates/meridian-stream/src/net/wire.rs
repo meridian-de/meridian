@@ -21,7 +21,7 @@ pub const AUDIO: u8 = 9;
 pub const RUMBLE: u8 = 10;
 
 /// What this end speaks.
-pub const VERSION: u16 = 7;
+pub const VERSION: u16 = 8;
 pub const CODEC_H265: u32 = 1;
 
 /// The part of a shard before its bytes.
@@ -99,9 +99,13 @@ pub struct Report {
     /// The newest picture lost on the way, until it hears one that does not
     /// need it.
     pub lost: Option<u32>,
-    /// Shards it got and missed so far.
+    /// Shards so far: those that came, those lost on the way, those of a
+    /// picture's own lost and made up for by its recovery shards, and those
+    /// a picture given up on was short of.
     pub shards_got: u64,
-    pub shards_missed: u64,
+    pub shards_lost: u64,
+    pub shards_repaired: u64,
+    pub shards_given_up: u64,
     /// The newest shard's times: when it was sent on the sender's clock, when
     /// it came on this one's.
     pub sent_us: u64,
@@ -115,7 +119,9 @@ impl Report {
         out.extend_from_slice(&self.good.unwrap_or(0).to_le_bytes());
         out.extend_from_slice(&self.lost.unwrap_or(0).to_le_bytes());
         out.extend_from_slice(&self.shards_got.to_le_bytes());
-        out.extend_from_slice(&self.shards_missed.to_le_bytes());
+        out.extend_from_slice(&self.shards_lost.to_le_bytes());
+        out.extend_from_slice(&self.shards_repaired.to_le_bytes());
+        out.extend_from_slice(&self.shards_given_up.to_le_bytes());
         out.extend_from_slice(&self.sent_us.to_le_bytes());
         out.extend_from_slice(&self.came_us.to_le_bytes());
     }
@@ -132,7 +138,9 @@ impl Report {
             good: (flags & 1 != 0).then_some(good),
             lost: (flags & 2 != 0).then_some(lost),
             shards_got: reader.u64()?,
-            shards_missed: reader.u64()?,
+            shards_lost: reader.u64()?,
+            shards_repaired: reader.u64()?,
+            shards_given_up: reader.u64()?,
             sent_us: reader.u64()?,
             came_us: reader.u64()?,
         })
@@ -684,6 +692,9 @@ mod tests {
             good: None,
             lost: Some(9),
             shards_got: 10,
+            shards_lost: 3,
+            shards_repaired: 2,
+            shards_given_up: 1,
             ..Report::default()
         };
         let mut out = Vec::new();
