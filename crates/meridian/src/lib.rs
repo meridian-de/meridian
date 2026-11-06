@@ -98,6 +98,7 @@ mod toplevel_tag;
 mod toplevels;
 mod touch;
 mod touch_gestures;
+mod trail;
 mod typeset;
 mod user_data;
 mod viewporter;

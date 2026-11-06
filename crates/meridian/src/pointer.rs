@@ -66,6 +66,7 @@ impl State {
     pub(crate) fn pointer_moved(&mut self, location: Point<f64, Logical>, time: InputTime) {
         self.seat_used();
         self.shell.pointer = location;
+        self.trail.push(time.instant(), location);
         if self.switcher_shown() {
             self.switcher_hover(location);
         } else if self.overview_active() {

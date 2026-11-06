@@ -1,6 +1,8 @@
 //! What input comes as: when it happened, keys and buttons going down and
 //! up, and scrolling.
 
+use std::time::{Duration, Instant};
+
 use rustix::time::{ClockId, clock_gettime};
 use wayland_server::protocol::wl_pointer;
 
@@ -31,6 +33,13 @@ impl InputTime {
 
     pub fn micros(self) -> u64 {
         self.0
+    }
+
+    /// The same time as an `Instant`, which counts the same clock.
+    pub fn instant(self) -> Instant {
+        let ago = Duration::from_micros(Self::now().0.saturating_sub(self.0));
+        let now = Instant::now();
+        now.checked_sub(ago).unwrap_or(now)
     }
 }
 

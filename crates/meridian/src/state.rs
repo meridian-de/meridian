@@ -113,6 +113,7 @@ pub struct State {
     pub(crate) fifo_surfaces: usize,
     pub(crate) unfinished: Vec<Client>,
     pointer_drawn: Point<f64, Logical>,
+    pub(crate) trail: crate::trail::Trail,
     pointer_told: Point<f64, Logical>,
     early_frame: bool,
     pub backend: Backend,
@@ -745,6 +746,7 @@ impl State {
             timed_wake: None,
             unfinished: Vec::new(),
             pointer_drawn: Point::default(),
+            trail: crate::trail::Trail::default(),
             pointer_told: Point::default(),
             fifo_surfaces: 0,
             early_frame: false,
@@ -1409,7 +1411,9 @@ impl State {
             leads: self.cursor_leads(),
             moved: pointer_moved,
         };
+        let resampled = self.resample_drag(now);
         let changed = self.backend.render(&mut self.shell, now, asked, pointing);
+        self.put_back_drag(resampled);
         if let Err(error) = self.backend.gpu_mut().renderer.flush() {
             tracing::warn!("the GPU did not take the frame's work: {error}");
         }
