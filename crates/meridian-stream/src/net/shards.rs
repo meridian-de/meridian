@@ -9,7 +9,7 @@ use std::{
 use reed_solomon_simd::{ReedSolomonDecoder, ReedSolomonEncoder};
 
 use super::{
-    DATAGRAM, LEAST_DATAGRAM,
+    DATAGRAM,
     wire::{Repair, ShardHeader},
 };
 
@@ -44,12 +44,23 @@ pub fn counts(bytes: usize, overhead: f32, shard: usize) -> (usize, usize) {
     (originals, recovery)
 }
 
-/// The shards of a picture: its own, then those to recover them from.
+/// How long each of a picture's shards is, of `bytes` cut in as few shards
+/// of at most `most` as hold it: as long as those few need, so that a small
+/// picture and its recovery shards go in small datagrams, not each in one
+/// as long as any.
+fn fitted(bytes: usize, most: usize) -> usize {
+    let originals = bytes.div_ceil(most).max(1);
+    bytes.div_ceil(originals).next_multiple_of(2).clamp(2, most)
+}
+
+/// The shards of a picture, each at most `most` long: its own, then those
+/// to recover them from.
 ///
 /// # Errors
 /// When it is too large to send.
-pub fn cut(picture: &[u8], overhead: f32, shard: usize) -> Result<Vec<Vec<u8>>, ShardError> {
-    let (originals, recovery) = counts(picture.len(), overhead, shard);
+pub fn cut(picture: &[u8], overhead: f32, most: usize) -> Result<Vec<Vec<u8>>, ShardError> {
+    let (originals, recovery) = counts(picture.len(), overhead, most);
+    let shard = fitted(picture.len(), most);
     if originals + recovery > MOST_SHARDS {
         return Err(ShardError::TooLarge(picture.len()));
     }
@@ -146,7 +157,7 @@ impl Assembler {
         let originals = usize::from(header.originals);
         let recovery = usize::from(header.recovery);
         let shard = bytes.len();
-        let shape_is_sound = (shard_bytes(LEAST_DATAGRAM)..=SHARD_BYTES).contains(&shard)
+        let shape_is_sound = (2..=SHARD_BYTES).contains(&shard)
             && shard.is_multiple_of(2)
             && originals >= 1
             && originals + recovery <= MOST_SHARDS
@@ -346,6 +357,7 @@ pub fn headers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::LEAST_DATAGRAM;
 
     fn picture(length: usize) -> Vec<u8> {
         (0..length).map(|at| (at * 31 % 251) as u8).collect()
@@ -473,6 +485,28 @@ mod tests {
             .enumerate()
             .filter(|(at, _)| at % 7 != 3)
             .find_map(|(_, (header, shard))| assembler.take(&header, shard, now).unwrap());
+        assert_eq!(whole.map(|whole| whole.bytes), Some(content));
+    }
+
+    #[test]
+    fn a_small_picture_goes_in_shards_its_own_size() {
+        let content = picture(300);
+        let shards = cut(&content, 0.1, SHARD_BYTES).unwrap();
+        assert!(shards.iter().all(|shard| shard.len() == 300), "{shards:?}");
+        let evenly = cut(&picture(SHARD_BYTES + 1), 0.1, SHARD_BYTES).unwrap();
+        // Two shards of half as much each, not one whole and one of a byte.
+        assert!(
+            evenly
+                .iter()
+                .all(|shard| shard.len() <= SHARD_BYTES / 2 + 2)
+        );
+        let mut assembler = Assembler::default();
+        let counted = counts(content.len(), 0.1, SHARD_BYTES);
+        let now = Instant::now();
+        let whole = headers(0, None, false, content.len(), 0, 0, counted)
+            .zip(&shards)
+            .skip(1)
+            .find_map(|(header, shard)| assembler.take(&header, shard, now).unwrap());
         assert_eq!(whole.map(|whole| whole.bytes), Some(content));
     }
 
