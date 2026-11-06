@@ -563,7 +563,8 @@ impl Listening {
             return Ok(());
         }
         self.last_sent_us = header.sent_us;
-        self.last_came_us = clock_us();
+        self.last_came_us =
+            clock_us().saturating_sub(Instant::now().duration_since(now).as_micros() as u64);
         if self
             .newest_seen
             .is_none_or(|(newest, _)| header.number > newest)
@@ -703,15 +704,15 @@ impl Listening {
         let mut last_input_said = Instant::now();
         let mut leaving = false;
         loop {
-            match self.link.socket.recv_from(&mut datagram) {
-                Ok((length, from)) if from == self.way.pc => {
+            match net::receive(&self.link.socket, &mut datagram) {
+                Ok((length, from, came)) if from == self.way.pc => {
                     if let [wire::SEALED, sealed @ ..] = &datagram[..length]
                         && let Some(read) = self.way.channel.open(sealed, &mut plain)
                     {
                         heard = Instant::now();
                         let plain = &plain[..read];
                         match plain.first() {
-                            Some(&wire::SHARD) => self.take_shard(plain, heard)?,
+                            Some(&wire::SHARD) => self.take_shard(plain, came)?,
                             Some(&wire::PONG) => self.heard_pong(plain),
                             Some(&wire::AUDIO) => {
                                 if let Some(speakers) = &mut self.speakers {
@@ -1090,6 +1091,7 @@ impl Reaching<'_> {
 fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
     let socket = UdpSocket::bind(("0.0.0.0", cli.port))?;
     net::tune(&socket, net::Carries::Urgent);
+    net::stamp_arrivals(&socket);
     let socket = Arc::new(socket);
     let identity = Identity::load()?;
     let panel = panel::read(cli.on.as_deref())?;
