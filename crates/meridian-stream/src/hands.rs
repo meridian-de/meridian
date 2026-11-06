@@ -75,6 +75,7 @@ pub struct Link {
     pub socket: Arc<UdpSocket>,
     way: Arc<Mutex<Way>>,
     pub sending: Arc<Mutex<Sending>>,
+    nudge: Arc<OwnedFd>,
 }
 
 /// Where the PC is and the channel to it, for one connection.
@@ -85,12 +86,33 @@ pub struct Way {
 }
 
 impl Link {
-    pub fn new(socket: Arc<UdpSocket>, way: Way) -> Self {
-        Self {
+    /// # Errors
+    /// When there is no eventfd to wake the listening thread with.
+    pub fn new(socket: Arc<UdpSocket>, way: Way) -> io::Result<Self> {
+        Ok(Self {
             socket,
             way: Arc::new(Mutex::new(way)),
             sending: Arc::new(Mutex::new(Sending::default())),
-        }
+            nudge: Arc::new(eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?),
+        })
+    }
+
+    /// Wakes the thread listening to the PC.
+    pub fn nudge(&self) {
+        let _ = rustix::io::write(&*self.nudge, &1_u64.to_ne_bytes());
+    }
+
+    /// What wakes the thread listening to the PC, once read from.
+    pub fn nudged(&self) -> &OwnedFd {
+        &self.nudge
+    }
+
+    /// Whether any input sent is not known to have been heard.
+    pub fn has_unheard(&self) -> bool {
+        self.sending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .has_unheard()
     }
 
     /// The connection as it is now.
@@ -116,6 +138,8 @@ impl Link {
             .datagram(clock_us());
         if let Some(plain) = plain {
             self.say(&plain);
+            // Until it is heard, it is said again from there.
+            self.nudge();
         }
     }
 

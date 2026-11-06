@@ -12,7 +12,7 @@ use std::{
     sync::{
         Arc, PoisonError,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, Sender, SyncSender},
+        mpsc::{self, Receiver, SyncSender},
     },
     thread,
     time::{Duration, Instant},
@@ -30,6 +30,7 @@ use rustix::{
 };
 
 use crate::{
+    connect::ToPc,
     hands::Link,
     net::{
         input::Input,
@@ -115,7 +116,7 @@ impl RumbleTold {
 ///
 /// # Errors
 /// When the thread cannot be started.
-pub fn follow(link: Link, taken: Arc<AtomicBool>, said: Sender<Message>) -> io::Result<RumbleTold> {
+pub fn follow(link: Link, taken: Arc<AtomicBool>, said: ToPc) -> io::Result<RumbleTold> {
     let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
     let (sent, rumbles) = mpsc::sync_channel(MOST_RUMBLES_WAITING);
     let told = RumbleTold {
@@ -182,7 +183,7 @@ impl Rumbling {
 struct Following {
     link: Link,
     taken: Arc<AtomicBool>,
-    said: Sender<Message>,
+    said: ToPc,
     open: HashMap<u8, (PathBuf, Device)>,
     next: u8,
     rumbles: Receiver<Rumble>,

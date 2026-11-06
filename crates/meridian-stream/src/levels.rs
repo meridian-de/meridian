@@ -6,14 +6,15 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
-    io,
-    sync::mpsc::Sender,
-    thread,
+    io, thread,
 };
 
 use gio::prelude::*;
 
-use crate::net::wire::{Level, Message};
+use crate::{
+    connect::ToPc,
+    net::wire::{Level, Message},
+};
 
 const DAEMON: &str = "org.meridian.Daemon";
 const AUDIO_PATH: &str = "/org/meridian/Audio";
@@ -60,7 +61,7 @@ impl Following {
     ///
     /// # Errors
     /// When the thread cannot be started.
-    pub fn start(told: Sender<Message>) -> io::Result<Self> {
+    pub fn start(told: ToPc) -> io::Result<Self> {
         let context = glib::MainContext::new();
         let running = context.clone();
         let thread = thread::Builder::new()
@@ -100,7 +101,7 @@ impl Drop for Following {
 struct Followed {
     bus: gio::DBusConnection,
     main_loop: glib::MainLoop,
-    told: Sender<Message>,
+    told: ToPc,
     audio: Option<Audio>,
     screen: Option<Screen>,
 }
@@ -176,7 +177,7 @@ fn all_of(bus: &gio::DBusConnection, path: &str, interface: &str) -> Option<glib
     }
 }
 
-fn follow(context: &glib::MainContext, told: Sender<Message>) -> Result<(), glib::Error> {
+fn follow(context: &glib::MainContext, told: ToPc) -> Result<(), glib::Error> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
     // Followed from before the levels are read, for a change in between to be
     // heard: it waits for the loop, which runs once they are.

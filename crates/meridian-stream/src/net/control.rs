@@ -76,6 +76,16 @@ impl Control {
         Some(out)
     }
 
+    /// When [`Self::due`] has something to send next, if it will have.
+    pub fn due_at(&self, now: Instant) -> Option<Instant> {
+        match &self.out {
+            Some((_, Some(went))) => Some(*went + AGAIN_AFTER),
+            Some((_, None)) => Some(now),
+            None if self.owe_answer || !self.waiting.is_empty() => Some(now),
+            None => None,
+        }
+    }
+
     /// Whether everything said has been heard.
     pub fn is_settled(&self) -> bool {
         self.out.is_none() && self.waiting.is_empty()
@@ -88,6 +98,21 @@ mod tests {
 
     fn word(left: u8) -> Message {
         Message::WrongPassword { left }
+    }
+
+    #[test]
+    fn something_is_due_until_heard_and_again_after_a_while() {
+        let (mut a, mut b) = (Control::default(), Control::default());
+        let now = Instant::now();
+        assert_eq!(a.due_at(now), None);
+        a.send(&word(1));
+        assert_eq!(a.due_at(now), Some(now));
+        let sent = a.due(now).unwrap();
+        assert_eq!(a.due_at(now), Some(now + AGAIN_AFTER));
+        b.heard(&sent);
+        assert_eq!(b.due_at(now), Some(now), "word of it is owed");
+        a.heard(&b.due(now).unwrap());
+        assert_eq!(a.due_at(now), None);
     }
 
     #[test]

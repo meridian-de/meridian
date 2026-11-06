@@ -21,7 +21,8 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine};
 use meridian_video::nal;
 use rustix::{
-    event::{EventfdFlags, PollFlags, eventfd},
+    event::{EventfdFlags, PollFd, PollFlags, eventfd, poll},
+    io::Errno,
     termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr},
 };
 use wayland_client::protocol::wl_output::Transform;
@@ -489,6 +490,24 @@ struct Signal {
     bars: Option<u32>,
 }
 
+/// Messages for the PC, for the thread listening to it to send, which each
+/// wakes.
+#[derive(Clone)]
+pub struct ToPc {
+    sender: Sender<Message>,
+    link: Link,
+}
+
+impl ToPc {
+    /// # Errors
+    /// When the thread listening to the PC is gone.
+    pub fn send(&self, message: Message) -> Result<(), mpsc::SendError<Message>> {
+        self.sender.send(message)?;
+        self.link.nudge();
+        Ok(())
+    }
+}
+
 impl Signal {
     fn new(now: Instant) -> Self {
         Self {
@@ -695,7 +714,6 @@ impl Listening {
     }
 
     fn run(&mut self) -> Result<ConnectError, ConnectError> {
-        self.link.socket.set_read_timeout(Some(LOOK_EVERY))?;
         let mut datagram = [0; 2048];
         let mut plain = [0; net::DATAGRAM];
         let mut heard = Instant::now();
@@ -704,7 +722,9 @@ impl Listening {
         let mut last_input_said = Instant::now();
         let mut leaving = false;
         loop {
-            match net::receive(&self.link.socket, &mut datagram) {
+            let now = Instant::now();
+            let due = self.next_due(now, last_ping, last_loss_said, last_input_said, leaving);
+            match self.receive(due.saturating_duration_since(now), &mut datagram) {
                 Ok((length, from, came)) if from == self.way.pc => {
                     if let [wire::SEALED, sealed @ ..] = &datagram[..length]
                         && let Some(read) = self.way.channel.open(sealed, &mut plain)
@@ -789,6 +809,61 @@ impl Listening {
             if leaving && self.control.is_settled() {
                 return Ok(ConnectError::Left);
             }
+        }
+    }
+
+    fn next_due(
+        &self,
+        now: Instant,
+        last_ping: Option<Instant>,
+        last_loss_said: Instant,
+        last_input_said: Instant,
+        leaving: bool,
+    ) -> Instant {
+        let mut due = last_ping.map_or(now, |last| last + PING_EVERY);
+        if self.picture_on_its_way() || leaving {
+            due = due.min(now + LOOK_EVERY);
+        }
+        if self.lost.is_some() {
+            due = due.min(last_loss_said + LOSS_AGAIN_EVERY);
+        }
+        if self.link.has_unheard() {
+            due = due.min(last_input_said + INPUT_AGAIN_EVERY);
+        }
+        self.control.due_at(now).map_or(due, |at| due.min(at))
+    }
+
+    fn picture_on_its_way(&self) -> bool {
+        self.assembler.oldest().is_some()
+            || !self.whole.is_empty()
+            || self.repair_asked.is_some()
+            || self
+                .newest_seen
+                .is_some_and(|(newest, _)| newest >= self.expected)
+    }
+
+    fn receive(
+        &self,
+        longest: Duration,
+        datagram: &mut [u8],
+    ) -> io::Result<(usize, SocketAddr, Instant)> {
+        let nudged = self.link.nudged();
+        let mut fds = [
+            PollFd::new(&*self.link.socket, PollFlags::IN),
+            PollFd::new(nudged, PollFlags::IN),
+        ];
+        let timeout = rustix::event::Timespec::try_from(longest).ok();
+        match poll(&mut fds, timeout.as_ref()) {
+            Ok(_) | Err(Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+        if fds[1].revents().contains(PollFlags::IN) {
+            let _ = rustix::io::read(nudged, &mut [0; 8]);
+        }
+        if fds[0].revents().contains(PollFlags::IN) {
+            net::receive(&self.link.socket, datagram)
+        } else {
+            Err(io::ErrorKind::WouldBlock.into())
         }
     }
 
@@ -1110,7 +1185,7 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
         lines: lines.as_ref(),
     };
     let mut reached = reaching.reach(&mut || Ok(()))?;
-    let link = Link::new(Arc::clone(&socket), reached.way.clone());
+    let link = Link::new(Arc::clone(&socket), reached.way.clone())?;
     let (mut player, mut kept) = Player::open(cli, &reached, link)?;
     // Pictures go from the network to the decoder and the screen on this
     // thread and the one listening, input on the hands' thread: behind
@@ -1195,10 +1270,18 @@ impl Player {
             Arc::clone(&taken),
         )?;
         let (asks, said) = mpsc::channel();
+        let asks = ToPc {
+            sender: asks,
+            link: link.clone(),
+        };
         let levels = levels::Following::start(asks.clone())
             .inspect_err(|error| tracing::warn!("the levels here do not follow the PC's: {error}"))
             .ok();
         let (pads_said, pads) = mpsc::channel();
+        let pads_said = ToPc {
+            sender: pads_said,
+            link: link.clone(),
+        };
         let rumbles = pads::follow(link.clone(), taken, pads_said)
             .inspect_err(|error| tracing::warn!("gamepads here stay here: {error}"))
             .ok();
@@ -1436,7 +1519,7 @@ struct Player {
     _levels: Option<levels::Following>,
     steering: Steering,
     trying: Option<Trial>,
-    asks: Sender<Message>,
+    asks: ToPc,
     status: bool,
     rgb: bool,
     size: (u32, u32),

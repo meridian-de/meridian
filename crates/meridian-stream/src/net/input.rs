@@ -159,6 +159,11 @@ pub struct Sending {
 }
 
 impl Sending {
+    /// Whether any input sent is not known to have been heard.
+    pub fn has_unheard(&self) -> bool {
+        !self.unheard.is_empty()
+    }
+
     pub fn push(&mut self, input: Input) {
         if self.unheard.len() >= MOVES_KEPT_UNHEARD
             && self
