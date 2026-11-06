@@ -53,7 +53,8 @@ const XR24: u32 = u32::from_le_bytes(*b"XR24");
 /// waits up to this long for the game's next frame instead of breaking its
 /// pace.
 const GAME_HOLD: Duration = Duration::from_millis(33);
-/// How long a frame queued may take to show before it is taken as lost.
+/// How long after its commit was made a frame may take to show before it
+/// is taken as lost.
 const LOST_FLIP: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -107,11 +108,6 @@ pub(super) struct Pending {
 }
 
 impl Pending {
-    /// Whether it should have shown by `now`.
-    pub fn lost(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.at) > LOST_FLIP
-    }
-
     /// When the last of the fences it waits on signaled, if all did.
     pub fn fenced(&self) -> Option<Instant> {
         self.fences
@@ -438,6 +434,17 @@ impl Screen {
     /// done.
     pub fn wait_for_commits(&self) {
         self.commits.idle();
+    }
+
+    /// The frame queued, if the display never showed it: a while has gone
+    /// by since its commit was made with no flip told. Not while the commit
+    /// is still being made, as a modeset can take long: a flip told then
+    /// would be taken for the frame after it, and every flip after that
+    /// for the one after its own.
+    pub fn lost(&self, now: Instant) -> Option<&Pending> {
+        let pending = self.pending.as_ref().filter(|_| self.queued)?;
+        let made = self.commits.made_by(pending.serial)?;
+        (now.saturating_duration_since(made) > LOST_FLIP).then_some(pending)
     }
 
     /// Lets go of the frame queued, which the display will not show.

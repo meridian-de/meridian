@@ -142,6 +142,22 @@ pub(super) struct Committer {
     thread: Option<thread::JoinHandle<()>>,
     tid: Option<i32>,
     handed: Arc<(Mutex<usize>, Condvar)>,
+    done: Arc<Mutex<Option<Done>>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Done {
+    serial: u64,
+    at: Instant,
+}
+
+impl Done {
+    fn now(serial: u64) -> Self {
+        Self {
+            serial,
+            at: Instant::now(),
+        }
+    }
 }
 
 impl Committer {
@@ -153,6 +169,8 @@ impl Committer {
         let (jobs, received) = mpsc::channel::<Job>();
         let (tell, told) = mpsc::sync_channel(1);
         let counted = Arc::clone(&handed);
+        let done = Arc::new(Mutex::new(None));
+        let thread_done = Arc::clone(&done);
         let thread_card = Arc::clone(&card);
         let spawned = thread::Builder::new()
             .name("commits".to_owned())
@@ -163,6 +181,7 @@ impl Committer {
                         hold.wait_and_move(&mut job.request);
                     }
                     let committed = thread_card.commit(&job.request, job.how);
+                    *lock(&thread_done) = Some(Done::now(job.serial));
                     if let Some(hold) = job.hold.as_ref().filter(|_| committed.is_err()) {
                         hold.forget();
                     }
@@ -198,6 +217,7 @@ impl Committer {
             thread,
             tid,
             handed,
+            done,
         }
     }
 
@@ -218,7 +238,9 @@ impl Committer {
         let serial = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
         let (count, _) = &*self.handed;
         let Some(jobs) = &self.jobs else {
-            self.card.commit(&request, how)?;
+            let committed = self.card.commit(&request, how);
+            *lock(&self.done) = Some(Done::now(serial));
+            committed?;
             return Ok(serial);
         };
         if let Some(hold) = &hold {
@@ -235,12 +257,23 @@ impl Committer {
         if let Err(mpsc::SendError(job)) = jobs.send(job) {
             *count.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
             let committed = self.card.commit(&job.request, job.how);
+            *lock(&self.done) = Some(Done::now(serial));
             if let Some(hold) = &job.hold {
                 hold.forget();
             }
             committed?;
         }
         Ok(serial)
+    }
+
+    /// By when the commit numbered `serial` was made, the card taking it or
+    /// not; none while it is still to be made. A blocking commit returns
+    /// once the display shows it, which a modeset that powers a panel off
+    /// and on again can take a second or more to.
+    pub fn made_by(&self, serial: u64) -> Option<Instant> {
+        lock(&self.done)
+            .filter(|done| done.serial >= serial)
+            .map(|done| done.at)
     }
 
     /// Waits a while at most for the thread to be done with the commits

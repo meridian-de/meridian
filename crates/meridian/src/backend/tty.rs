@@ -666,13 +666,10 @@ impl Tty {
     pub fn takes_frame(&self) -> bool {
         !self.session.is_active()
             || (self.screens.is_empty() && self.virtuals.is_empty())
-            || self.screens.iter().any(|screen| {
-                !screen.queued
-                    || screen
-                        .pending
-                        .as_ref()
-                        .is_some_and(|pending| pending.lost(Instant::now()))
-            })
+            || self
+                .screens
+                .iter()
+                .any(|screen| !screen.queued || screen.lost(Instant::now()).is_some())
             || self.virtuals.iter().any(|display| !display.is_queued())
     }
 
@@ -913,9 +910,7 @@ impl Tty {
             // A frame the display never showed is let go of, for the next to
             // take its place; the kernel refuses it while that one is still
             // on its way.
-            if screen.queued
-                && let Some(pending) = screen.pending.as_ref().filter(|pending| pending.lost(now))
-            {
+            if let Some(pending) = screen.lost(now) {
                 let unsignalled = pending.unsignalled();
                 warn!(
                     "{} never showed the frame queued {:?} ago ({}), waiting on {unsignalled:?}",
