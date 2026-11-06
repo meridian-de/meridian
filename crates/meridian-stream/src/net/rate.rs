@@ -34,7 +34,7 @@ const RISE_NEAR: f64 = 0.01;
 const NEAR_CUT: f64 = 0.9;
 const CUT_REMEMBERED_FOR: Duration = Duration::from_secs(10);
 const SHORTEST_FOR: Duration = Duration::from_secs(10);
-const LEAST_BITS: u64 = 2_000_000;
+const LEAST_BITS: u64 = 250_000;
 
 const TELL_UNDER: f64 = 0.92;
 const TELL_OVER: f64 = 1.15;
@@ -387,6 +387,17 @@ mod tests {
             bits.iter().all(|&bits| (bits as f64) < capacity * 1.05),
             "{bits:?}"
         );
+    }
+
+    #[test]
+    fn a_link_thinner_than_a_few_megabits_is_followed_down_too() {
+        let start = 4_500_000;
+        let mut link = Link::new();
+        let mut rate = RateControl::new(start, start * 2, PERIOD, link.start);
+        let capacity = 1.5e6;
+        run(&mut rate, &mut link, 90, capacity, |_| 0.0);
+        let bits = run(&mut rate, &mut link, 90, capacity, |_| 0.0);
+        assert!(bits.iter().all(|&bits| (bits as f64) < capacity), "{bits:?}");
     }
 
     #[test]
