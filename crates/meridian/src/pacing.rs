@@ -84,6 +84,14 @@ impl State {
             let Some(left) = due.checked_sub(clock::now()).filter(|left| !left.is_zero()) else {
                 return;
             };
+            state.backend.log_event(
+                "timed",
+                format_args!(
+                    "surface={} in={:.3}",
+                    surface.id().protocol_id(),
+                    left.as_secs_f64() * 1000.0
+                ),
+            );
             let barrier = Barrier::new(false);
             add_blocker(surface, barrier.clone());
             state.timed.push(Timed {
@@ -91,9 +99,8 @@ impl State {
                 due,
                 barrier,
             });
-            if let Some(wake) = wake_for(left, Instant::now(), state.refresh()) {
-                state.frame_at(wake);
-            }
+            let wake = wake_for(left, Instant::now(), state.refresh());
+            state.come_back_for_timed(wake);
         });
     }
 
@@ -143,7 +150,9 @@ impl State {
 
     pub(crate) fn come_back_for_timed(&mut self, wake: Option<Instant>) {
         match wake {
-            Some(wake) if wake > Instant::now() => self.frame_at(wake),
+            Some(wake) if wake > Instant::now() => {
+                self.timed_wake = Some(self.timed_wake.map_or(wake, |at| at.min(wake)));
+            }
             Some(_) => self.queue_frame(),
             None => {}
         }

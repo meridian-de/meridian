@@ -109,6 +109,7 @@ pub struct State {
     frame_asked: Option<Instant>,
     pub(crate) hidden_told: Instant,
     pub(crate) timed: Vec<crate::pacing::Timed>,
+    pub(crate) timed_wake: Option<Instant>,
     pub(crate) fifo_surfaces: usize,
     pub(crate) unfinished: Vec<Client>,
     pointer_drawn: Point<f64, Logical>,
@@ -741,6 +742,7 @@ impl State {
             frame_asked: None,
             hidden_told: Instant::now(),
             timed: Vec::new(),
+            timed_wake: None,
             unfinished: Vec::new(),
             pointer_drawn: Point::default(),
             pointer_told: Point::default(),
@@ -1192,6 +1194,7 @@ impl State {
         let kept = [
             self.backend.kept_until(),
             self.shell.canvas_pictures_until(),
+            self.timed_wake,
         ];
         let deadline = [due, most.map(|most| now + most)]
             .into_iter()
@@ -1219,6 +1222,10 @@ impl State {
             self.backend.pointer_moved(&self.shell, leads);
         }
         let now = Instant::now();
+        if self.timed_wake.is_some_and(|at| at <= now) {
+            self.timed_wake = None;
+            self.queue_frame();
+        }
         self.backend.let_go_of_kept(now);
         self.shell.let_go_of_canvas_pictures(now);
         // Woken early for the frame due, what came meanwhile is drawn in it.
