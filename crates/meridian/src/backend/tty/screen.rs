@@ -201,6 +201,7 @@ pub(super) struct CursorPlane {
     swapchain: Swapchain,
     targets: Vec<Texture>,
     images: Vec<Vec<OutputElement>>,
+    turn: Transform,
     fence: Option<vulkan::Ended>,
 }
 
@@ -1260,6 +1261,7 @@ impl Screen {
         self.cursor = Some(CursorPlane {
             plane,
             images: vec![Vec::new(); swapchain.len()],
+            turn: Transform::Normal,
             targets: targets.into_iter().flatten().collect(),
             swapchain,
             fence: None,
@@ -1267,22 +1269,27 @@ impl Screen {
     }
 
     /// Puts the cursor `painted` shows on its plane where it can go there:
-    /// in SDR, on a display not turned, fitting the plane's buffers, and
-    /// not while pictures taken of the display want it in them.
+    /// in SDR, fitting the plane's buffers, and not while pictures taken of
+    /// the display want it in them. The plane is not turned with the
+    /// display, so on a turned one the image is drawn turned into it.
     /// Whether it did, for the rest to be drawn without it.
     pub fn place_cursor(&mut self, gpu: &mut Gpu, painted: &Painted) -> bool {
         self.wanted_cursor = CursorShown::Off;
         let shown = &painted.elements[painted.cursor.clone()];
-        if shown.is_empty()
-            || self.captured == Some(true)
-            || self.target != Target::SDR
-            || self.output.current_transform() != Transform::Normal
-        {
+        if shown.is_empty() || self.captured == Some(true) || self.target != Target::SDR {
             return false;
         }
+        let Some(mode) = self.wanted.mode else {
+            return false;
+        };
+        let turn = self.output.current_transform();
         let Some(cursor) = &mut self.cursor else {
             return false;
         };
+        if cursor.turn != turn {
+            cursor.images.iter_mut().for_each(Vec::clear);
+            cursor.turn = turn;
+        }
         let Some(area) = shown
             .iter()
             .map(|element| element.geometry)
@@ -1291,7 +1298,11 @@ impl Screen {
             return false;
         };
         let (width, height) = cursor.swapchain.size();
-        if area.size.w > width.cast_signed() || area.size.h > height.cast_signed() {
+        let side = turn.transform_size(Size::<i32, Physical>::from((
+            width.cast_signed(),
+            height.cast_signed(),
+        )));
+        if area.size.w > side.w || area.size.h > side.h {
             return false;
         }
         let origin = Point::default() - area.loc;
@@ -1318,8 +1329,8 @@ impl Screen {
                     .iter()
                     .map(|element| element.clone().moved(origin))
                     .collect(),
-                Size::from((width.cast_signed(), height.cast_signed())),
-                Transform::Normal,
+                side,
+                turn,
                 [0.0; 4],
             );
             match drawn {
@@ -1332,7 +1343,9 @@ impl Screen {
             cursor.images[slot] = image;
             slot
         };
-        self.wanted_cursor = CursorShown::At(slot, area.loc);
+        let (across, down) = mode.size();
+        let display = Size::from((i32::from(across), i32::from(down)));
+        self.wanted_cursor = CursorShown::At(slot, on_panel(area.loc, side, turn, display));
         true
     }
 
@@ -1663,4 +1676,65 @@ fn import_all(gpu: &mut Gpu, swapchain: &Swapchain) -> anyhow::Result<Vec<Option
 
 pub(super) fn raw(handle: impl Into<u32>) -> u64 {
     u64::from(handle.into())
+}
+
+fn on_panel(
+    at: Point<i32, Physical>,
+    side: Size<i32, Physical>,
+    turn: Transform,
+    display: Size<i32, Physical>,
+) -> Point<i32, Physical> {
+    let shown = turn.transform_size(display);
+    turn.invert()
+        .transform_rect_in(Rectangle::new(at, side), &shown)
+        .loc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cursor_is_where_a_turned_display_shows_the_pixels_drawn_into_it() {
+        let panel = Size::<i32, Physical>::from((1800, 2880));
+        let side = Size::<i32, Physical>::from((64, 48));
+        let turns = [
+            Transform::Normal,
+            Transform::_90,
+            Transform::_180,
+            Transform::_270,
+            Transform::Flipped,
+            Transform::Flipped90,
+            Transform::Flipped180,
+            Transform::Flipped270,
+        ];
+        for turn in turns {
+            let shown = turn.transform_size(panel);
+            let drawn = turn.transform_size(side);
+            for at in [(-6, -2), (0, 0), (700, 300), (shown.w - 10, shown.h - 5)] {
+                let at = Point::<i32, Physical>::from(at);
+                let placed = on_panel(at, drawn, turn, panel);
+                for corner in [(0, 0), (drawn.w, 0), (0, drawn.h), (drawn.w, drawn.h)] {
+                    let corner = Point::<i32, Physical>::from(corner);
+                    let whole = turn.invert().transform_point_in(at + corner, &shown);
+                    let within = turn.invert().transform_point_in(corner, &drawn);
+                    assert_eq!(
+                        whole,
+                        placed + within,
+                        "{turn:?} at {at:?}, corner {corner:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cursor_on_a_display_not_turned_is_where_it_is_drawn() {
+        let at = Point::<i32, Physical>::from((-6, 40));
+        let side = Size::from((64, 64));
+        assert_eq!(
+            on_panel(at, side, Transform::Normal, Size::from((2880, 1800))),
+            at
+        );
+    }
 }
