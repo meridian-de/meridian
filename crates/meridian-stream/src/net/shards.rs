@@ -8,11 +8,17 @@ use std::{
 
 use reed_solomon_simd::{ReedSolomonDecoder, ReedSolomonEncoder};
 
-use super::{DATAGRAM, wire::ShardHeader};
+use super::{DATAGRAM, LEAST_DATAGRAM, wire::ShardHeader};
 
 const SEALING: usize = 1 + 8 + super::secure::TAG;
-/// A picture's bytes in one shard: even, as the coding needs.
-pub const SHARD_BYTES: usize = (DATAGRAM - SEALING - ShardHeader::SIZE) & !1;
+/// A picture's bytes in one shard of a datagram `datagram` long: even, as the
+/// coding needs.
+pub const fn shard_bytes(datagram: usize) -> usize {
+    (datagram - SEALING - ShardHeader::SIZE) & !1
+}
+
+/// The most of a picture's bytes in one shard.
+pub const SHARD_BYTES: usize = shard_bytes(DATAGRAM);
 const MOST_SHARDS: usize = 32_000;
 /// Pictures still coming at once: past this the oldest is hopeless anyway, and
 /// memory is not the PC's to fill.
@@ -29,8 +35,8 @@ pub enum ShardError {
 /// How many shards a picture of `bytes` takes, and how many recovery shards
 /// go with them for `overhead` more: at least one, and enough for a run of
 /// lost ones on a small picture.
-pub fn counts(bytes: usize, overhead: f32) -> (usize, usize) {
-    let originals = bytes.div_ceil(SHARD_BYTES).max(1);
+pub fn counts(bytes: usize, overhead: f32, shard: usize) -> (usize, usize) {
+    let originals = bytes.div_ceil(shard).max(1);
     let recovery = ((originals as f32 * overhead).ceil() as usize).max(2);
     (originals, recovery)
 }
@@ -39,23 +45,23 @@ pub fn counts(bytes: usize, overhead: f32) -> (usize, usize) {
 ///
 /// # Errors
 /// When it is too large to send.
-pub fn cut(picture: &[u8], overhead: f32) -> Result<Vec<Vec<u8>>, ShardError> {
-    let (originals, recovery) = counts(picture.len(), overhead);
+pub fn cut(picture: &[u8], overhead: f32, shard: usize) -> Result<Vec<Vec<u8>>, ShardError> {
+    let (originals, recovery) = counts(picture.len(), overhead, shard);
     if originals + recovery > MOST_SHARDS {
         return Err(ShardError::TooLarge(picture.len()));
     }
     let mut shards: Vec<Vec<u8>> = picture
-        .chunks(SHARD_BYTES)
+        .chunks(shard)
         .map(|chunk| {
-            let mut shard = vec![0; SHARD_BYTES];
-            shard[..chunk.len()].copy_from_slice(chunk);
-            shard
+            let mut whole = vec![0; shard];
+            whole[..chunk.len()].copy_from_slice(chunk);
+            whole
         })
         .collect();
     if shards.is_empty() {
-        shards.push(vec![0; SHARD_BYTES]);
+        shards.push(vec![0; shard]);
     }
-    let mut encoder = ReedSolomonEncoder::new(originals, recovery, SHARD_BYTES)?;
+    let mut encoder = ReedSolomonEncoder::new(originals, recovery, shard)?;
     for shard in &shards {
         encoder.add_original_shard(shard)?;
     }
@@ -70,6 +76,7 @@ struct Coming {
     bytes: usize,
     originals: usize,
     recovery: usize,
+    shard: usize,
     told_us: u64,
     after_input: u32,
     first_sent_us: u64,
@@ -133,11 +140,17 @@ impl Assembler {
     ) -> Result<Option<Whole>, ShardError> {
         let originals = usize::from(header.originals);
         let recovery = usize::from(header.recovery);
-        let shape_is_sound = bytes.len() == SHARD_BYTES
+        let shard = bytes.len();
+        let shape_is_sound = (shard_bytes(LEAST_DATAGRAM)..=SHARD_BYTES).contains(&shard)
+            && shard.is_multiple_of(2)
             && originals >= 1
             && originals + recovery <= MOST_SHARDS
             && usize::from(header.index) < originals + recovery
-            && header.bytes as usize <= originals * SHARD_BYTES;
+            && header.bytes as usize <= originals * shard
+            && self
+                .coming
+                .get(&header.number)
+                .is_none_or(|coming| coming.shard == shard);
         if !shape_is_sound {
             return Ok(None);
         }
@@ -155,6 +168,7 @@ impl Assembler {
             bytes: header.bytes as usize,
             originals,
             recovery,
+            shard,
             told_us: header.told_us,
             after_input: header.after_input,
             first_sent_us: header.sent_us,
@@ -241,19 +255,20 @@ impl Assembler {
 
 fn restored(coming: &Coming) -> Result<Vec<u8>, ShardError> {
     let originals = u16::try_from(coming.originals).unwrap_or(u16::MAX);
-    let mut bytes = vec![0; coming.originals * SHARD_BYTES];
+    let shard_bytes = coming.shard;
+    let mut bytes = vec![0; coming.originals * shard_bytes];
     let mut lost = false;
     for index in 0..originals {
         match coming.shards.get(&index) {
             Some(shard) => {
-                let at = usize::from(index) * SHARD_BYTES;
-                bytes[at..at + SHARD_BYTES].copy_from_slice(shard);
+                let at = usize::from(index) * shard_bytes;
+                bytes[at..at + shard_bytes].copy_from_slice(shard);
             }
             None => lost = true,
         }
     }
     if lost {
-        let mut decoder = ReedSolomonDecoder::new(coming.originals, coming.recovery, SHARD_BYTES)?;
+        let mut decoder = ReedSolomonDecoder::new(coming.originals, coming.recovery, shard_bytes)?;
         for (index, shard) in &coming.shards {
             let index = usize::from(*index);
             if index < coming.originals {
@@ -264,8 +279,8 @@ fn restored(coming: &Coming) -> Result<Vec<u8>, ShardError> {
         }
         let result = decoder.decode()?;
         for (index, shard) in result.restored_original_iter() {
-            let at = index * SHARD_BYTES;
-            bytes[at..at + SHARD_BYTES].copy_from_slice(shard);
+            let at = index * shard_bytes;
+            bytes[at..at + shard_bytes].copy_from_slice(shard);
         }
     }
     bytes.truncate(coming.bytes);
@@ -312,8 +327,8 @@ mod tests {
         lost: impl Fn(usize) -> bool,
     ) -> Option<Whole> {
         let content = picture(length);
-        let shards = cut(&content, overhead).unwrap();
-        let counted = counts(length, overhead);
+        let shards = cut(&content, overhead, SHARD_BYTES).unwrap();
+        let counted = counts(length, overhead, SHARD_BYTES);
         let now = Instant::now();
         let mut whole = None;
         for (at, (header, shard)) in headers(number, None, false, length, 0, 0, counted)
@@ -394,7 +409,7 @@ mod tests {
     #[test]
     fn shards_lost_on_the_way_are_counted_apart_from_those_given_up() {
         let mut assembler = Assembler::default();
-        let (originals, recovery) = counts(70_000, 0.25);
+        let (originals, recovery) = counts(70_000, 0.25, SHARD_BYTES);
         // Two of its own lost and made up for, and one recovery shard.
         let lost = |at: usize| at == 3 || at == 7 || at == originals + 1;
         assert!(deliver(&mut assembler, 0, 70_000, 0.25, lost).is_some());
@@ -407,8 +422,48 @@ mod tests {
         assert_eq!(assembler.lost, 3);
         assert_eq!(
             assembler.got,
-            (originals + recovery - 3 + counts(100, 0.1).0 + counts(100, 0.1).1) as u64
+            (originals + recovery - 3
+                + counts(100, 0.1, SHARD_BYTES).0
+                + counts(100, 0.1, SHARD_BYTES).1) as u64
         );
+    }
+
+    #[test]
+    fn a_picture_cut_for_the_least_datagram_comes_back_whole() {
+        let shard = shard_bytes(LEAST_DATAGRAM);
+        let content = picture(30_000);
+        let counted = counts(content.len(), 0.2, shard);
+        let shards = cut(&content, 0.2, shard).unwrap();
+        let mut assembler = Assembler::default();
+        let now = Instant::now();
+        let whole = headers(0, None, false, content.len(), 0, 0, counted)
+            .zip(&shards)
+            .enumerate()
+            .filter(|(at, _)| at % 7 != 3)
+            .find_map(|(_, (header, shard))| assembler.take(&header, shard, now).unwrap());
+        assert_eq!(whole.map(|whole| whole.bytes), Some(content));
+    }
+
+    #[test]
+    fn a_shard_of_another_size_than_its_picture_s_is_not_taken() {
+        let mut assembler = Assembler::default();
+        let now = Instant::now();
+        let mut headers = headers(0, None, false, 2000, 0, 0, (2, 2));
+        let first = headers.next().unwrap();
+        assert!(
+            assembler
+                .take(&first, &vec![1; SHARD_BYTES], now)
+                .unwrap()
+                .is_none()
+        );
+        let small = vec![1; shard_bytes(LEAST_DATAGRAM)];
+        assert!(
+            assembler
+                .take(&headers.next().unwrap(), &small, now)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(assembler.coming[&0].shards.len(), 1);
     }
 
     #[test]

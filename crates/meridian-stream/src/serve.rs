@@ -37,7 +37,7 @@ use crate::{
         rate::RateControl,
         recovery::{Plan, Recovery},
         secure::{self, Channel, SESSION},
-        shards::ShardError,
+        shards::{self, ShardError},
         steer::Steer,
         wire::{self, Level, Message, Quality, Report, WantedDisplay},
     },
@@ -127,6 +127,7 @@ struct Talking {
 
 struct Active {
     address: SocketAddr,
+    shard_bytes: usize,
     channel: Arc<Channel>,
     control: Control,
     source: FrameSource,
@@ -631,8 +632,13 @@ impl Server<'_> {
         let awake = at_pc::keep_awake()
             .inspect_err(|error| tracing::warn!("the PC may sleep under the stream: {error}"))
             .ok();
+        let datagram = net::datagram_to(address);
+        if datagram < net::DATAGRAM {
+            tracing::info!("datagrams to {address} carry {datagram} bytes, as the way there does");
+        }
         self.active = Some(Active {
             address,
+            shard_bytes: shards::shard_bytes(datagram),
             channel,
             control: talking.control,
             source,
@@ -800,6 +806,7 @@ impl Server<'_> {
             told_us,
             after_input,
             overhead: active.rate.overhead(),
+            shard_bytes: active.shard_bytes,
             pace: self
                 .cli
                 .pace

@@ -24,8 +24,11 @@ pub const PORT: u16 = 47_990;
 /// Where a PC waits while it shows a pairing code, apart from any stream.
 pub const PAIR_PORT: u16 = PORT + 1;
 
-/// Kept below what any home network or tunnel over it carries.
+/// The most a datagram carries: below what any home network carries.
 pub const DATAGRAM: usize = 1400;
+/// The least, where the way to the other machine carries less: what any
+/// tunnel that carries the internet's least, IPv6's 1280, still takes.
+pub const LEAST_DATAGRAM: usize = 1200;
 
 /// What a socket carries, for the class its datagrams are marked with: a
 /// Wi-Fi network queues each class apart, the urgent ahead of the rest.
@@ -49,6 +52,48 @@ impl Carries {
 }
 
 const SOCKET_BUFFER: libc::c_int = 8 << 20;
+
+/// How long a datagram to `peer` can be and go whole: within what the route
+/// there carries, as a tunnel carries less than the network under it.
+pub fn datagram_to(peer: std::net::SocketAddr) -> usize {
+    let carried = || -> io::Result<usize> {
+        let probe = UdpSocket::bind(if peer.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        })?;
+        // Connecting sends nothing; it only finds the route.
+        probe.connect(peer)?;
+        let (level, name, headers) = if peer.is_ipv4() {
+            (libc::IPPROTO_IP, libc::IP_MTU, 20 + 8)
+        } else {
+            (libc::IPPROTO_IPV6, libc::IPV6_MTU, 40 + 8)
+        };
+        let mut mtu: libc::c_int = 0;
+        let mut length = size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: the socket is open and both out values live through the call.
+        let result = unsafe {
+            libc::getsockopt(
+                probe.as_raw_fd(),
+                level,
+                name,
+                (&raw mut mtu).cast(),
+                &raw mut length,
+            )
+        };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(usize::try_from(mtu).unwrap_or(0).saturating_sub(headers))
+    };
+    match carried() {
+        Ok(carried) => carried.clamp(LEAST_DATAGRAM, DATAGRAM),
+        Err(error) => {
+            tracing::debug!("the route to {peer} carries what it may: {error}");
+            DATAGRAM
+        }
+    }
+}
 
 /// Sets what a socket is given by the network and the kernel, for what it
 /// `carries`. Each is only asked for: the kernel may hold it to less.

@@ -40,6 +40,9 @@ pub struct Picture {
     /// How much of its shards can be lost, and how fast they go out.
     pub overhead: f32,
     pub pace: u64,
+    /// Bytes of the picture in each shard, for each to go in a datagram the
+    /// way to the client carries whole.
+    pub shard_bytes: usize,
     pub bits: u64,
     /// The rate the encoder was last told.
     pub told: u64,
@@ -131,7 +134,7 @@ impl Sending {
                 .refers_to
                 .map_or_else(|| "-".to_owned(), |to| to.to_string()),
             picture.stream.len(),
-            shards::counts(picture.stream.len(), picture.overhead).1,
+            shards::counts(picture.stream.len(), picture.overhead, picture.shard_bytes).1,
             (encoded_us - picture.told_us) as f64 / 1000.0,
             took.as_secs_f64() * 1000.0,
             picture.bits,
@@ -150,8 +153,8 @@ impl Sending {
     }
 
     fn send(&mut self, picture: &Picture) -> Result<(usize, Duration), ServeError> {
-        let cut = shards::cut(&picture.stream, picture.overhead)?;
-        let counts = shards::counts(picture.stream.len(), picture.overhead);
+        let cut = shards::cut(&picture.stream, picture.overhead, picture.shard_bytes)?;
+        let counts = shards::counts(picture.stream.len(), picture.overhead, picture.shard_bytes);
         let headers = shards::headers(
             picture.number,
             picture.refers_to,
