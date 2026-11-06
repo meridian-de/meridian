@@ -20,10 +20,7 @@ use calloop::{
     timer::{TimeoutAction, Timer},
 };
 use wayland_protocols::{
-    wp::{
-        keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
-        presentation_time::server::wp_presentation_feedback::Kind as Shown,
-    },
+    wp::keyboard_shortcuts_inhibit::zv1::server::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
     xdg::toplevel_drag::v1::server::xdg_toplevel_drag_v1::XdgToplevelDragV1,
 };
 use wayland_server::{
@@ -60,6 +57,7 @@ use crate::{
     pointer::HotCorner,
     presentation::{Presented, Refresh},
     priority::Priority,
+    protocols::presentation_time::wp_presentation_feedback::Kind as Shown,
     render::snapshot::Snapshot,
     scratchpad::Scratchpad,
     screen_time::{self, ScreenTime},
@@ -1593,6 +1591,9 @@ impl State {
             .filter(|output| taking.contains(output))
         {
             let mut feedback = Presented::new(output);
+            if let Some(window) = self.shell.refresh_follows(output) {
+                feedback.paced_by(window.wl_surface());
+            }
             for (window, _) in told
                 .iter()
                 .filter(|(_, home)| home.as_ref() == Some(output))

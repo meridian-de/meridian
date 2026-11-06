@@ -180,6 +180,16 @@ impl Shell {
             .filter(|window| window.fullscreen() || window.covering.is_some())
     }
 
+    /// The window whose frames a display's refresh follows where it varies:
+    /// the one covering it in front, while neither the overview nor the lock
+    /// is shown.
+    pub fn refresh_follows(&self, output: &Output) -> Option<&Window> {
+        if self.overview.is_some() || self.locked.is_some() {
+            return None;
+        }
+        self.covering_in_front(output)
+    }
+
     /// Whether a window is out of sight under the window covering a
     /// display in front: on that display, below it, and that window drawn
     /// opaque all over.

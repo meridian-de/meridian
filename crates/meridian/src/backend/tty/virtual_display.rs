@@ -5,7 +5,6 @@
 use std::time::{Duration, Instant};
 
 use meridian_vulkan::{self as vulkan, Ended};
-use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
 
 use super::pacing::{DrawnFor, Lead, callback_time, deadline, sequence_at, shown_at};
 use crate::{
@@ -13,6 +12,7 @@ use crate::{
     clock,
     outputs::Output,
     presentation::{Presented, Refresh},
+    protocols::presentation_time::wp_presentation_feedback::Kind,
     state::{FRAME, refresh_period},
 };
 

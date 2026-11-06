@@ -397,14 +397,13 @@ impl State {
     /// draws again. Answers when to look again.
     pub(crate) fn follow_refresh_rates(&mut self, now: Instant) -> Option<Instant> {
         let always = self.shell.desktop.variable_refresh_rate_always;
-        let desktop = self.shell.overview.is_none() && self.shell.locked.is_none();
         let mut again: Option<Instant> = None;
         for index in 0..self.heads.len() {
             let head = &self.heads[index];
             let output = head.output.clone();
-            let still_at = desktop
-                .then(|| self.shell.covering_in_front(&output))
-                .flatten()
+            let still_at = self
+                .shell
+                .refresh_follows(&output)
                 .filter(|window| content_of(window.wl_surface()) != Type::Photo)
                 .map(|window| window.committed + STILL);
             let drawing = still_at.filter(|&at| now < at);

@@ -101,6 +101,17 @@ fn an_update_superseded_before_it_is_shown_is_told_discarded() {
 }
 
 #[track_caller]
+#[test]
+fn an_update_shown_where_nothing_refreshes_is_told_at_no_rate() {
+    let session = Session::start();
+    let (client, _) = session.open_window(Solid::new("video", 0x3060C0).with_input());
+    session.settle();
+    let shown = pacing::commit_asking_rate(&surface(&client));
+    assert_eq!(shown.presented, 1, "{shown:?}");
+    let rates = pacing::Kind::FixedRate | pacing::Kind::VariableRate;
+    assert!(!shown.kinds[0].intersects(rates), "{shown:?}");
+}
+
 fn assert_ended(error: Option<ProtocolError>, interface: &str, code: u32) {
     let error = error.expect("the client ended");
     assert_eq!(

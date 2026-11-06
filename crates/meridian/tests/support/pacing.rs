@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_client::{
-    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
+    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, WEnum,
     backend::{WaylandError, protocol::ProtocolError},
     globals::GlobalListContents,
     protocol::{
@@ -18,10 +18,31 @@ use wayland_protocols::wp::{
         wp_commit_timer_v1::WpCommitTimerV1, wp_commit_timing_manager_v1::WpCommitTimingManagerV1,
     },
     fifo::v1::client::{wp_fifo_manager_v1::WpFifoManagerV1, wp_fifo_v1::WpFifoV1},
-    presentation_time::client::{
-        wp_presentation::WpPresentation,
-        wp_presentation_feedback::{self, WpPresentationFeedback},
-    },
+};
+
+mod protocol {
+    #![allow(
+        clippy::wildcard_imports,
+        reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
+    )]
+
+    use wayland_client;
+    use wayland_client::protocol::*;
+
+    pub mod __interfaces {
+        use wayland_client::backend as wayland_backend;
+        use wayland_client::protocol::__interfaces::*;
+        wayland_scanner::generate_interfaces!("../../protocols/presentation-time.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_client_code!("../../protocols/presentation-time.xml");
+}
+
+pub use protocol::wp_presentation_feedback::Kind;
+use protocol::{
+    wp_presentation::WpPresentation,
+    wp_presentation_feedback::{self, WpPresentationFeedback},
 };
 
 use super::{handoff::beside, turns::Turns};
@@ -38,6 +59,8 @@ pub struct Shown {
     /// When each shown was, on the presentation clock, and the refresh
     /// told with it.
     pub times: Vec<(Duration, Duration)>,
+    /// How each shown was.
+    pub kinds: Vec<Kind>,
 }
 
 /// Commits `count` updates to `surface`, each waiting for the one before
@@ -142,6 +165,18 @@ pub fn commit_asking(surface: &WlSurface) -> Shown {
     let (globals, mut queue) = beside::<Shown>(surface);
     let handle = queue.handle();
     let presentation: WpPresentation = globals.bind(&handle, 1..=1, ()).expect("wp_presentation");
+    presentation.feedback(surface, &handle, ());
+    surface.commit();
+    wait_shown(&mut queue, 1)
+}
+
+/// Commits an update to `surface` asking to hear of it as the third
+/// version of presentation-time tells, with the rate it was shown at.
+pub fn commit_asking_rate(surface: &WlSurface) -> Shown {
+    let _turn = Turns::of(surface).hold();
+    let (globals, mut queue) = beside::<Shown>(surface);
+    let handle = queue.handle();
+    let presentation: WpPresentation = globals.bind(&handle, 3..=3, ()).expect("wp_presentation");
     presentation.feedback(surface, &handle, ());
     surface.commit();
     wait_shown(&mut queue, 1)
@@ -281,6 +316,7 @@ impl Dispatch<WpPresentationFeedback, ()> for Shown {
                 tv_sec_lo,
                 tv_nsec,
                 refresh,
+                flags,
                 ..
             } => {
                 let seconds = (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo);
@@ -288,6 +324,10 @@ impl Dispatch<WpPresentationFeedback, ()> for Shown {
                     Duration::new(seconds, tv_nsec),
                     Duration::from_nanos(refresh.into()),
                 ));
+                shown.kinds.push(match flags {
+                    WEnum::Value(kind) => kind,
+                    WEnum::Unknown(bits) => Kind::from_bits_retain(bits),
+                });
                 shown.presented += 1;
             }
             wp_presentation_feedback::Event::Discarded => shown.discarded += 1,

@@ -3,12 +3,9 @@
 
 use std::time::Duration;
 
-use wayland_protocols::wp::presentation_time::server::{
-    wp_presentation::{self, WpPresentation},
-    wp_presentation_feedback::{self, Kind, WpPresentationFeedback},
-};
 use wayland_server::{
-    Client, DataInit, DisplayHandle, New, Resource, Weak, protocol::wl_surface::WlSurface,
+    Client, DataInit, DisplayHandle, New, Resource, Weak, backend::ObjectId,
+    protocol::wl_surface::WlSurface,
 };
 
 use crate::{
@@ -18,11 +15,18 @@ use crate::{
     },
     dispatch::{Binds, Requests},
     outputs::{Output, WeakOutput},
+    protocols::presentation_time::{
+        wp_presentation::{self, WpPresentation},
+        wp_presentation_feedback::{self, Kind, WpPresentationFeedback},
+    },
     state::State,
 };
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const VARIABLE_SINCE: u32 = 2;
+/// The version from which a presentation is told as aligned to a fixed
+/// refresh rate, or as timed by the surface's own updates.
+const RATE_SINCE: u32 = 3;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, WpPresentation, _>(VERSION, Presentation);
@@ -74,20 +78,36 @@ pub(crate) fn asked(states: &SurfaceData) -> bool {
 #[derive(Debug)]
 pub struct Presented {
     output: WeakOutput,
-    taken: Vec<(Weak<WlSurface>, WpPresentationFeedback)>,
+    pacing: Option<ObjectId>,
+    taken: Vec<Taken>,
+}
+
+#[derive(Debug)]
+struct Taken {
+    surface: Weak<WlSurface>,
+    feedback: WpPresentationFeedback,
+    paces: bool,
 }
 
 impl Presented {
     pub fn new(output: &Output) -> Self {
         Self {
             output: output.downgrade(),
+            pacing: None,
             taken: Vec::new(),
         }
+    }
+
+    /// Has the updates of `root`'s tree, taken after, told as what the
+    /// display's refresh follows where it varies.
+    pub fn paced_by(&mut self, root: &WlSurface) {
+        self.pacing = Some(root.id());
     }
 
     /// Takes what the surfaces of `root`'s tree asked to hear of their
     /// updates as they stand.
     pub fn take(&mut self, root: &WlSurface) {
+        let paces = self.pacing.as_ref() == Some(&root.id());
         with_surface_tree_downward(
             root,
             &(),
@@ -95,11 +115,11 @@ impl Presented {
             |surface, states, ()| {
                 let mut feedbacks = states.cached_state.get::<Feedbacks>();
                 let taken = std::mem::take(&mut feedbacks.current().0);
-                self.taken.extend(
-                    taken
-                        .into_iter()
-                        .map(|feedback| (surface.downgrade(), feedback)),
-                );
+                self.taken.extend(taken.into_iter().map(|feedback| Taken {
+                    surface: surface.downgrade(),
+                    feedback,
+                    paces,
+                }));
             },
             |_, _, ()| true,
         );
@@ -112,7 +132,12 @@ impl Presented {
             return;
         };
         let (seconds, nanoseconds) = (time.as_secs(), time.subsec_nanos());
-        for (surface, feedback) in self.taken.drain(..) {
+        for Taken {
+            surface,
+            feedback,
+            paces,
+        } in self.taken.drain(..)
+        {
             // What a surface destroyed meanwhile committed was never shown.
             let Some(client) = surface.upgrade().ok().and_then(|surface| surface.client()) else {
                 feedback.discarded();
@@ -133,7 +158,7 @@ impl Presented {
                 u32::try_from(period.as_nanos()).unwrap_or(u32::MAX),
                 (sequence >> 32) as u32,
                 sequence as u32,
-                flags,
+                flags | rate(refresh, flags, paces, feedback.version()),
             );
         }
     }
@@ -142,17 +167,28 @@ impl Presented {
 impl Presented {
     /// Tells that the frame will never be shown.
     pub fn discarded(mut self) {
-        for (_, feedback) in self.taken.drain(..) {
-            feedback.discarded();
+        for taken in self.taken.drain(..) {
+            taken.feedback.discarded();
         }
     }
 }
 
 impl Drop for Presented {
     fn drop(&mut self) {
-        for (_, feedback) in self.taken.drain(..) {
-            feedback.discarded();
+        for taken in self.taken.drain(..) {
+            taken.feedback.discarded();
         }
+    }
+}
+
+fn rate(refresh: Refresh, flags: Kind, paces: bool, version: u32) -> Kind {
+    if version < RATE_SINCE || !flags.contains(Kind::Vsync) {
+        return Kind::empty();
+    }
+    match refresh {
+        Refresh::Fixed(period) if !period.is_zero() => Kind::FixedRate,
+        Refresh::Variable(period) if paces && !period.is_zero() => Kind::VariableRate,
+        Refresh::Fixed(_) | Refresh::Variable(_) => Kind::empty(),
     }
 }
 
@@ -212,5 +248,47 @@ impl Requests<WpPresentationFeedback> for Asked {
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, State>,
     ) {
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PERIOD: Duration = Duration::from_micros(16_667);
+    const FLIPPED: Kind = Kind::Vsync.union(Kind::HwClock).union(Kind::HwCompletion);
+
+    #[test]
+    fn a_frame_flipped_at_a_fixed_rate_is_told_on_its_grid_from_the_third_version() {
+        assert_eq!(
+            rate(Refresh::Fixed(PERIOD), FLIPPED, false, 3),
+            Kind::FixedRate
+        );
+        assert_eq!(
+            rate(Refresh::Fixed(PERIOD), FLIPPED, false, 2),
+            Kind::empty()
+        );
+    }
+
+    #[test]
+    fn where_the_rate_varies_only_the_surfaces_it_follows_are_told_they_set_it() {
+        let variable = Refresh::Variable(PERIOD);
+        assert_eq!(rate(variable, FLIPPED, true, 3), Kind::VariableRate);
+        assert_eq!(rate(variable, FLIPPED, false, 3), Kind::empty());
+        assert_eq!(rate(variable, FLIPPED, true, 2), Kind::empty());
+    }
+
+    #[test]
+    fn a_frame_torn_in_or_only_foreseen_is_told_at_no_rate() {
+        let torn = FLIPPED - Kind::Vsync;
+        assert_eq!(rate(Refresh::Fixed(PERIOD), torn, false, 3), Kind::empty());
+        assert_eq!(
+            rate(Refresh::Variable(PERIOD), torn, true, 3),
+            Kind::empty()
+        );
+        assert_eq!(
+            rate(Refresh::Fixed(PERIOD), Kind::empty(), false, 3),
+            Kind::empty()
+        );
     }
 }

@@ -40,7 +40,6 @@ use meridian_kms::{
     drm::control::{ModeTypeFlags, PlaneType, connector, crtc, plane},
 };
 use tracing::{info, warn};
-use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
 use wayland_server::DisplayHandle;
 
 use self::{
@@ -70,7 +69,10 @@ use crate::{
     night_light,
     outputs::{Mode, Output, PhysicalProperties, Subpixel, gamma::Ramps},
     presentation::{Presented, Refresh},
-    protocols::frames::meridian_output_frames_v1::MeridianOutputFramesV1,
+    protocols::{
+        frames::meridian_output_frames_v1::MeridianOutputFramesV1,
+        presentation_time::wp_presentation_feedback::Kind,
+    },
     render::target::Target,
     seat::keyboard::LedState,
     settings::Input,
