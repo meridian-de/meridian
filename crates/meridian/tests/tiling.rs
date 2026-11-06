@@ -733,6 +733,38 @@ fn a_tiled_window_maximized_and_put_back_goes_back_to_its_tile() {
 }
 
 #[test]
+fn put_back_from_maximized_a_tile_meets_the_one_grown_beside_it() {
+    let session = Session::start();
+    let (_left_client, left, grip) = open(&session);
+    session.drag(grip, (0, HEIGHT / 2));
+    session.settle();
+    let (_right_client, right) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(right.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (WIDTH - 1, HEIGHT / 2));
+    session.settle();
+    session.maximize(left.id, Switch::On);
+    session.settle();
+    session.focus(right.id);
+    session.settle();
+    let (x, y, width, height) = tile((3, 6), (0, 6));
+    session.drag((x - 3, HEIGHT / 2), (x - 103, HEIGHT / 2));
+    session.settle();
+    assert_eq!(
+        frame(&session.window(right.id)),
+        (x - 100, y, width + 100, height)
+    );
+
+    session.maximize(left.id, Switch::Off);
+    session.settle();
+    let (left_x, left_y, left_width, left_height) = tile((0, 3), (0, 6));
+    assert_eq!(
+        frame(&session.window(left.id)),
+        (left_x, left_y, left_width - 100, left_height)
+    );
+}
+
+#[test]
 fn without_room_around_tiles_a_tiled_window_maximized_and_put_back_goes_back_to_its_tile() {
     let session = Session::start();
     session.change_settings(|desktop| desktop.behaviour.tile_gaps = TileGaps::default());

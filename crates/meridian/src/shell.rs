@@ -953,7 +953,7 @@ impl State {
             (Fit::Maximized { output, from }, false) => match from {
                 Some(tile) => Fit::Tiled {
                     output: output.clone(),
-                    tile: *tile,
+                    tile: self.tile_beside(id, output, *tile),
                 },
                 None => Fit::Floating,
             },
@@ -1039,7 +1039,15 @@ impl State {
         } else {
             None
         };
-        let fit = window.fit.clone();
+        // Back in its tile, it takes the room the tiles beside it leave by
+        // now.
+        let fit = match &window.fit {
+            Fit::Tiled { output: on, tile } if window.fullscreen() && !fullscreen => Fit::Tiled {
+                output: on.clone(),
+                tile: self.tile_beside(id, on, *tile),
+            },
+            fit => fit.clone(),
+        };
         self.arrange(id, fit, output);
     }
 
