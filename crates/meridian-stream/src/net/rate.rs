@@ -15,7 +15,7 @@ use std::{
 };
 
 use super::{
-    shards,
+    shards::{self, Recovery},
     wire::{Arrival, Report},
 };
 
@@ -50,8 +50,14 @@ const LOSS_COUNTS_FOR: Duration = Duration::from_secs(2);
 const CALM_AFTER_LOSS_CUT: Duration = Duration::from_millis(400);
 const LOSS_CUT: f64 = 0.85;
 
-const OVERHEAD_CALM: f32 = 0.12;
-const OVERHEAD_LOSSY: f32 = 0.30;
+const CALM: Recovery = Recovery {
+    share: 0.12,
+    least: 1,
+};
+const LOSSY: Recovery = Recovery {
+    share: 0.30,
+    least: 2,
+};
 
 pub struct RateControl {
     bits: u64,
@@ -107,13 +113,10 @@ impl RateControl {
         self.bits
     }
 
-    /// How much more than a picture to send to get it through what is lost.
-    pub fn overhead(&self) -> f32 {
-        if self.lossy {
-            OVERHEAD_LOSSY
-        } else {
-            OVERHEAD_CALM
-        }
+    /// The recovery shards to send with a picture to get it through what is
+    /// lost.
+    pub fn overhead(&self) -> Recovery {
+        if self.lossy { LOSSY } else { CALM }
     }
 
     /// A picture was given up on.
@@ -450,10 +453,10 @@ mod tests {
         let start = 4_500_000;
         let mut link = Link::new();
         let mut rate = RateControl::new(start, start * 2, PERIOD, SHARD, link.start);
-        let capacity = 2e6;
-        // A window moving, its pictures under a shard each, which go with two
-        // recovery shards: three times their bytes. Over the last second, as
-        // the rate rises to the link and is cut again.
+        let capacity = 1.2e6;
+        // A window moving, its pictures under a shard each, which go with a
+        // recovery shard: twice their bytes. Over the last second, as the
+        // rate rises to the link and is cut again.
         let mut sent = 0.0;
         for at in 0..360 {
             let (report, heard) = link.send(&rate, capacity, 900 * 8, 0.0);
@@ -555,10 +558,10 @@ mod tests {
     fn pictures_given_up_on_cut_the_rate_and_send_more_to_recover_from() {
         let now = Instant::now();
         let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, now);
-        assert!((rate.overhead() - OVERHEAD_CALM).abs() < f32::EPSILON);
+        assert_eq!(rate.overhead(), CALM);
         rate.report(&losses(90, 10, 10), now);
         assert!(rate.bits() < START);
-        assert!((rate.overhead() - OVERHEAD_LOSSY).abs() < f32::EPSILON);
+        assert_eq!(rate.overhead(), LOSSY);
     }
 
     #[test]
@@ -566,12 +569,12 @@ mod tests {
         let mut now = Instant::now();
         let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, now);
         rate.report(&losses(90, 10, 10), now);
-        assert!((rate.overhead() - OVERHEAD_LOSSY).abs() < f32::EPSILON);
+        assert_eq!(rate.overhead(), LOSSY);
         for at in 1..=300 {
             now += PERIOD;
             rate.report(&losses(90 + at * 30, 10, 10), now);
         }
-        assert!((rate.overhead() - OVERHEAD_CALM).abs() < f32::EPSILON);
+        assert_eq!(rate.overhead(), CALM);
     }
 
     #[test]
@@ -586,7 +589,16 @@ mod tests {
             now,
         );
         assert_eq!(rate.bits(), START);
-        assert!((rate.overhead() - OVERHEAD_LOSSY).abs() < f32::EPSILON);
+        assert_eq!(rate.overhead(), LOSSY);
+    }
+
+    #[test]
+    fn a_small_picture_goes_with_one_recovery_shard_until_shards_are_lost() {
+        let now = Instant::now();
+        let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, now);
+        assert_eq!(shards::counts(300, rate.overhead(), SHARD), (1, 1));
+        rate.report(&losses(100, 5, 0), now);
+        assert_eq!(shards::counts(300, rate.overhead(), SHARD), (1, 2));
     }
 
     #[test]

@@ -42,7 +42,7 @@ pub struct Picture {
     pub told_us: u64,
     pub after_input: u32,
     /// How much of its shards can be lost, and how fast they go out.
-    pub overhead: f32,
+    pub overhead: shards::Recovery,
     pub pace: u64,
     /// Bytes of the picture in each shard, for each to go in a datagram the
     /// way to the client carries whole.

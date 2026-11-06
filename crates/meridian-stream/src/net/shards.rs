@@ -35,13 +35,20 @@ pub enum ShardError {
     Coding(#[from] reed_solomon_simd::Error),
 }
 
+/// The recovery shards that go with a picture's own: a `share` of them more,
+/// and at least `least`, enough for a run of lost ones on a small picture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Recovery {
+    pub share: f32,
+    pub least: usize,
+}
+
 /// How many shards a picture of `bytes` takes, and how many recovery shards
-/// go with them for `overhead` more: at least one, and enough for a run of
-/// lost ones on a small picture.
-pub fn counts(bytes: usize, overhead: f32, shard: usize) -> (usize, usize) {
+/// go with them.
+pub fn counts(bytes: usize, recovery: Recovery, shard: usize) -> (usize, usize) {
     let originals = bytes.div_ceil(shard).max(1);
-    let recovery = ((originals as f32 * overhead).ceil() as usize).max(2);
-    (originals, recovery)
+    let recovering = ((originals as f32 * recovery.share).ceil() as usize).max(recovery.least);
+    (originals, recovering)
 }
 
 /// How long each of a picture's shards is, of `bytes` cut in as few shards
@@ -53,21 +60,21 @@ fn fitted(bytes: usize, most: usize) -> usize {
     bytes.div_ceil(originals).next_multiple_of(2).clamp(2, most)
 }
 
-/// The bytes a picture of `bytes` goes in, with its recovery shards for
-/// `overhead` more, each shard at most `most` long in a datagram of its own.
-pub fn sent_bytes(bytes: usize, overhead: f32, most: usize) -> usize {
-    let (originals, recovery) = counts(bytes, overhead, most);
-    (originals + recovery) * (fitted(bytes, most) + SEALING + ShardHeader::SIZE)
+/// The bytes a picture of `bytes` goes in, with its `recovery` shards, each
+/// shard at most `most` long in a datagram of its own.
+pub fn sent_bytes(bytes: usize, recovery: Recovery, most: usize) -> usize {
+    let (originals, recovering) = counts(bytes, recovery, most);
+    (originals + recovering) * (fitted(bytes, most) + SEALING + ShardHeader::SIZE)
 }
 
 /// The bytes of a picture of `bytes` that got through, of which `came` of
 /// its shards came: all it went in once enough came to make it whole, its
 /// recovery shards coming after those, and only those that came of one
 /// left short.
-pub fn bytes_through(bytes: usize, came: u16, overhead: f32, most: usize) -> usize {
-    let (originals, _) = counts(bytes, overhead, most);
+pub fn bytes_through(bytes: usize, came: u16, recovery: Recovery, most: usize) -> usize {
+    let (originals, _) = counts(bytes, recovery, most);
     if usize::from(came) >= originals {
-        sent_bytes(bytes, overhead, most)
+        sent_bytes(bytes, recovery, most)
     } else {
         usize::from(came) * (fitted(bytes, most) + SEALING + ShardHeader::SIZE)
     }
@@ -76,12 +83,12 @@ pub fn bytes_through(bytes: usize, came: u16, overhead: f32, most: usize) -> usi
 /// The most bytes a picture can have and go, as [`sent_bytes`] counts, in
 /// `budget`. One just over a whole number of shards can take less than one
 /// just under, its shards each shorter, so every count of them is tried.
-pub fn fitting(budget: usize, overhead: f32, most: usize) -> usize {
+pub fn fitting(budget: usize, recovery: Recovery, most: usize) -> usize {
     let around = SEALING + ShardHeader::SIZE;
     (1..=budget / most + 1)
         .filter_map(|originals| {
-            let (_, recovery) = counts(originals * most, overhead, most);
-            let shard = (budget / (originals + recovery)).saturating_sub(around) & !1;
+            let (_, recovering) = counts(originals * most, recovery, most);
+            let shard = (budget / (originals + recovering)).saturating_sub(around) & !1;
             let bytes = originals * shard.min(most);
             // Fewer bytes go in fewer shards, as counted for another count.
             (originals == 1 || bytes > (originals - 1) * most).then_some(bytes)
@@ -95,10 +102,10 @@ pub fn fitting(budget: usize, overhead: f32, most: usize) -> usize {
 ///
 /// # Errors
 /// When it is too large to send.
-pub fn cut(picture: &[u8], overhead: f32, most: usize) -> Result<Vec<Vec<u8>>, ShardError> {
-    let (originals, recovery) = counts(picture.len(), overhead, most);
+pub fn cut(picture: &[u8], recovery: Recovery, most: usize) -> Result<Vec<Vec<u8>>, ShardError> {
+    let (originals, recovering) = counts(picture.len(), recovery, most);
     let shard = fitted(picture.len(), most);
-    if originals + recovery > MOST_SHARDS {
+    if originals + recovering > MOST_SHARDS {
         return Err(ShardError::TooLarge(picture.len()));
     }
     let mut shards: Vec<Vec<u8>> = picture
@@ -112,7 +119,7 @@ pub fn cut(picture: &[u8], overhead: f32, most: usize) -> Result<Vec<Vec<u8>>, S
     if shards.is_empty() {
         shards.push(vec![0; shard]);
     }
-    let mut encoder = ReedSolomonEncoder::new(originals, recovery, shard)?;
+    let mut encoder = ReedSolomonEncoder::new(originals, recovering, shard)?;
     for shard in &shards {
         encoder.add_original_shard(shard)?;
     }
@@ -421,7 +428,11 @@ mod tests {
     use super::*;
     use crate::net::LEAST_DATAGRAM;
 
-    const OVERHEAD_SOME: f32 = 0.12;
+    const OVERHEAD_SOME: Recovery = kept(0.12);
+
+    const fn kept(share: f32) -> Recovery {
+        Recovery { share, least: 2 }
+    }
 
     fn picture(length: usize) -> Vec<u8> {
         (0..length).map(|at| (at * 31 % 251) as u8).collect()
@@ -431,7 +442,7 @@ mod tests {
         assembler: &mut Assembler,
         number: u32,
         length: usize,
-        overhead: f32,
+        overhead: Recovery,
         lost: impl Fn(usize) -> bool,
     ) -> Option<Whole> {
         let content = picture(length);
@@ -455,7 +466,7 @@ mod tests {
     #[test]
     fn a_picture_with_nothing_lost_comes_out_whole() {
         let mut assembler = Assembler::default();
-        let whole = deliver(&mut assembler, 0, 70_000, 0.2, |_| false).unwrap();
+        let whole = deliver(&mut assembler, 0, 70_000, kept(0.2), |_| false).unwrap();
         assert_eq!(whole.bytes, picture(70_000));
     }
 
@@ -463,7 +474,7 @@ mod tests {
     fn a_picture_comes_back_from_recovery_shards() {
         let mut assembler = Assembler::default();
         // Every tenth shard, and a run of four in a row.
-        let whole = deliver(&mut assembler, 0, 70_000, 0.25, |at| {
+        let whole = deliver(&mut assembler, 0, 70_000, kept(0.25), |at| {
             at % 10 == 0 || (20..24).contains(&at)
         })
         .unwrap();
@@ -473,7 +484,7 @@ mod tests {
     #[test]
     fn too_many_lost_leaves_it_coming() {
         let mut assembler = Assembler::default();
-        assert!(deliver(&mut assembler, 3, 70_000, 0.1, |at| at % 2 == 0).is_none());
+        assert!(deliver(&mut assembler, 3, 70_000, kept(0.1), |at| at % 2 == 0).is_none());
         assert!(assembler.is_coming(3));
         assembler.give_up_before(4);
         assert!(!assembler.is_coming(3));
@@ -483,7 +494,7 @@ mod tests {
     #[test]
     fn a_small_picture_still_has_shards_to_lose() {
         let mut assembler = Assembler::default();
-        let whole = deliver(&mut assembler, 0, 10, 0.1, |at| at == 0).unwrap();
+        let whole = deliver(&mut assembler, 0, 10, kept(0.1), |at| at == 0).unwrap();
         assert_eq!(whole.bytes, picture(10));
     }
 
@@ -506,10 +517,10 @@ mod tests {
     #[test]
     fn a_picture_whole_before_the_one_ahead_counts_none_of_its_own_as_given_up() {
         let mut assembler = Assembler::default();
-        assert!(deliver(&mut assembler, 0, 70_000, 0.1, |at| at % 2 == 0).is_none());
+        assert!(deliver(&mut assembler, 0, 70_000, kept(0.1), |at| at % 2 == 0).is_none());
         let short = assembler.coming[&0].originals - assembler.coming[&0].shards.len();
         // Picture 1 is whole from its own shards; its recovery shards follow.
-        assert!(deliver(&mut assembler, 1, 70_000, 0.1, |_| false).is_some());
+        assert!(deliver(&mut assembler, 1, 70_000, kept(0.1), |_| false).is_some());
         assembler.done_with(1);
         assert_eq!(assembler.given_up, short as u64);
     }
@@ -517,22 +528,22 @@ mod tests {
     #[test]
     fn shards_lost_on_the_way_are_counted_apart_from_those_given_up() {
         let mut assembler = Assembler::default();
-        let (originals, recovery) = counts(70_000, 0.25, SHARD_BYTES);
+        let (originals, recovery) = counts(70_000, kept(0.25), SHARD_BYTES);
         // Two of its own lost and made up for, and one recovery shard.
         let lost = |at: usize| at == 3 || at == 7 || at == originals + 1;
-        assert!(deliver(&mut assembler, 0, 70_000, 0.25, lost).is_some());
+        assert!(deliver(&mut assembler, 0, 70_000, kept(0.25), lost).is_some());
         assembler.done_with(0);
         // Known once the next picture has started coming, as the last of a
         // picture's shards may be lost too.
-        deliver(&mut assembler, 2, 100, 0.1, |_| false);
+        deliver(&mut assembler, 2, 100, kept(0.1), |_| false);
         assert_eq!(assembler.repaired, 2);
         assert_eq!(assembler.given_up, 0);
         assert_eq!(assembler.lost, 3);
         assert_eq!(
             assembler.got,
             (originals + recovery - 3
-                + counts(100, 0.1, SHARD_BYTES).0
-                + counts(100, 0.1, SHARD_BYTES).1) as u64
+                + counts(100, kept(0.1), SHARD_BYTES).0
+                + counts(100, kept(0.1), SHARD_BYTES).1) as u64
         );
     }
 
@@ -540,8 +551,8 @@ mod tests {
     fn a_picture_cut_for_the_least_datagram_comes_back_whole() {
         let shard = shard_bytes(LEAST_DATAGRAM);
         let content = picture(30_000);
-        let counted = counts(content.len(), 0.2, shard);
-        let shards = cut(&content, 0.2, shard).unwrap();
+        let counted = counts(content.len(), kept(0.2), shard);
+        let shards = cut(&content, kept(0.2), shard).unwrap();
         let mut assembler = Assembler::default();
         let now = Instant::now();
         let whole = headers(0, None, false, content.len(), 0, 0, counted)
@@ -555,7 +566,7 @@ mod tests {
     #[test]
     fn what_fits_a_budget_goes_in_it_and_nothing_much_larger_would() {
         for bytes in [0, 1, 300, 1399, 1400, 1401, 2800, 30_000, 250_000] {
-            for overhead in [OVERHEAD_SOME, 0.3] {
+            for overhead in [OVERHEAD_SOME, kept(0.3)] {
                 let sent = sent_bytes(bytes, overhead, SHARD_BYTES);
                 let fits = fitting(sent, overhead, SHARD_BYTES);
                 assert!(fits >= bytes, "{bytes}: {fits} in {sent}");
@@ -565,17 +576,17 @@ mod tests {
         // A small picture's two recovery shards make it cost three times its
         // size, a large one's barely more than its share.
         assert_eq!(
-            sent_bytes(300, 0.1, SHARD_BYTES),
+            sent_bytes(300, kept(0.1), SHARD_BYTES),
             3 * (300 + SEALING + ShardHeader::SIZE)
         );
-        assert!(sent_bytes(100_000, 0.1, SHARD_BYTES) < 100_000 * 6 / 5);
+        assert!(sent_bytes(100_000, kept(0.1), SHARD_BYTES) < 100_000 * 6 / 5);
     }
 
     #[test]
     fn a_picture_left_short_tells_how_many_of_its_shards_came() {
         let mut assembler = Assembler::default();
-        let (originals, _) = counts(30_000, 0.1, SHARD_BYTES);
-        assert!(deliver(&mut assembler, 0, 30_000, 0.1, |at| at >= 5).is_none());
+        let (originals, _) = counts(30_000, kept(0.1), SHARD_BYTES);
+        assert!(deliver(&mut assembler, 0, 30_000, kept(0.1), |at| at >= 5).is_none());
         let came = assembler.came(0).unwrap();
         assert_eq!((came.bytes, came.shards), (30_000, 5));
         assert!(usize::from(came.shards) < originals);
@@ -585,9 +596,9 @@ mod tests {
     #[test]
     fn a_small_picture_goes_in_shards_its_own_size() {
         let content = picture(300);
-        let shards = cut(&content, 0.1, SHARD_BYTES).unwrap();
+        let shards = cut(&content, kept(0.1), SHARD_BYTES).unwrap();
         assert!(shards.iter().all(|shard| shard.len() == 300), "{shards:?}");
-        let evenly = cut(&picture(SHARD_BYTES + 1), 0.1, SHARD_BYTES).unwrap();
+        let evenly = cut(&picture(SHARD_BYTES + 1), kept(0.1), SHARD_BYTES).unwrap();
         // Two shards of half as much each, not one whole and one of a byte.
         assert!(
             evenly
@@ -595,7 +606,7 @@ mod tests {
                 .all(|shard| shard.len() <= SHARD_BYTES / 2 + 2)
         );
         let mut assembler = Assembler::default();
-        let counted = counts(content.len(), 0.1, SHARD_BYTES);
+        let counted = counts(content.len(), kept(0.1), SHARD_BYTES);
         let now = Instant::now();
         let whole = headers(0, None, false, content.len(), 0, 0, counted)
             .zip(&shards)
@@ -629,10 +640,10 @@ mod tests {
     #[test]
     fn a_picture_short_of_shards_asks_for_as_many_as_it_lacks() {
         let mut assembler = Assembler::default();
-        let (originals, recovery) = counts(70_000, 0.1, SHARD_BYTES);
+        let (originals, recovery) = counts(70_000, kept(0.1), SHARD_BYTES);
         // Its last originals and all recovery shards lost but one.
         let lost = |at: usize| (originals - 4..originals + recovery - 1).contains(&at);
-        assert!(deliver(&mut assembler, 0, 70_000, 0.1, lost).is_none());
+        assert!(deliver(&mut assembler, 0, 70_000, kept(0.1), lost).is_none());
         let missing = assembler.missing(0).unwrap();
         assert_eq!(
             missing,
@@ -645,8 +656,8 @@ mod tests {
     fn shards_sent_again_make_a_picture_whole_and_hide_nothing_lost() {
         let mut assembler = Assembler::default();
         let content = picture(30_000);
-        let counted = counts(content.len(), 0.1, SHARD_BYTES);
-        let shards = cut(&content, 0.1, SHARD_BYTES).unwrap();
+        let counted = counts(content.len(), kept(0.1), SHARD_BYTES);
+        let shards = cut(&content, kept(0.1), SHARD_BYTES).unwrap();
         let headers: Vec<_> = headers(0, None, false, content.len(), 0, 0, counted).collect();
         let start = Instant::now();
         let (originals, recovery) = counted;
@@ -675,7 +686,7 @@ mod tests {
         assert_eq!(whole.last, start, "the time it took the first sending");
         assert_eq!(assembler.came_again, 2);
         assembler.done_with(0);
-        deliver(&mut assembler, 2, 100, 0.1, |_| false);
+        deliver(&mut assembler, 2, 100, kept(0.1), |_| false);
         assert_eq!(assembler.lost, (2 + recovery) as u64);
     }
 
@@ -683,6 +694,6 @@ mod tests {
     fn a_picture_given_up_on_is_not_taken_again() {
         let mut assembler = Assembler::default();
         assembler.done_with(5);
-        assert!(deliver(&mut assembler, 5, 100, 0.1, |_| false).is_none());
+        assert!(deliver(&mut assembler, 5, 100, kept(0.1), |_| false).is_none());
     }
 }
