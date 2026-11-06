@@ -696,6 +696,33 @@ fn an_edge_between_quarters_moves_the_whole_way_down_the_screen() {
     }
 }
 
+#[test]
+fn a_corner_dragged_moves_both_edges_with_a_tile_across_one() {
+    let session = Session::start();
+    let (_main_client, main, grip) = open(&session);
+    session.drag(grip, (0, HEIGHT / 2));
+    session.settle();
+    let (_client, quarter) = session.open_window(Solid::new("quarter", 0x00FF00).size(300, 200));
+    session.move_window(quarter.id, 600, 400);
+    session.settle();
+    session.drag((750, 420), (WIDTH - 1, 10));
+    session.settle();
+    let (half, corner) = (tile((0, 3), (0, 6)), tile((3, 6), (0, 3)));
+    assert_eq!(frame(&session.window(quarter.id)), corner);
+
+    let (x, y, width, height) = corner;
+    session.drag((x - 3, y + height + 3), (x + 37, y + height + 43));
+    session.settle();
+    assert_eq!(
+        frame(&session.window(main.id)),
+        (half.0, half.1, half.2 + 40, half.3)
+    );
+    assert_eq!(
+        frame(&session.window(quarter.id)),
+        (x + 40, y, width - 40, height + 40)
+    );
+}
+
 fn open_bar(session: &Session) -> Running {
     let bar = session.open(Solid::new("bar", 0x202020).size(200, 30).layered(Layered {
         anchor: Anchor::Top,

@@ -705,22 +705,15 @@ impl State {
         let Some(following) = self.tiles_following(id, edges) else {
             return Some((edges, Vec::new()));
         };
-        let kept = following
-            .iter()
-            .find(|&&(other, ..)| other == id)
-            .map(|&(_, edges, _)| edges);
-        if let Some(kept) = kept {
-            let neighbours = following
-                .into_iter()
-                .filter(|&(other, ..)| other != id)
-                .collect();
-            return Some((kept, neighbours));
-        }
-        // Resized on its own, a tile keeps its edges against the output's
-        // there.
+        // A tile keeps its edges against the output's there; the others
+        // follow the pointer, with the tiles across them or free.
         let tile = self.shell.window(id)?.tile()?;
-        let edges = tile.inner(edges);
-        (edges != Edges::default()).then_some((edges, Vec::new()))
+        let free = tile.inner(edges);
+        let neighbours: Vec<Following> = following
+            .into_iter()
+            .filter(|&(other, ..)| other != id)
+            .collect();
+        (free != Edges::default()).then_some((free, neighbours))
     }
 
     fn tiles_following(&self, id: WindowId, edges: Edges) -> Option<Vec<Following>> {
