@@ -647,12 +647,18 @@ pub struct Speakers {
     decoder: opus::Decoder,
     playout: Arc<Mutex<Playout>>,
     next: Option<u32>,
-    stop: pipewire::channel::Sender<()>,
+    told: pipewire::channel::Sender<ToSpeakers>,
+    resting: Arc<AtomicBool>,
+}
+
+enum ToSpeakers {
+    Wake,
+    Stop,
 }
 
 impl Drop for Speakers {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
+        let _ = self.told.send(ToSpeakers::Stop);
     }
 }
 
@@ -664,12 +670,13 @@ impl Speakers {
     pub fn start() -> Result<Self, SoundError> {
         let decoder = opus::Decoder::new(RATE as u32, opus::Channels::Stereo)?;
         let playout = Arc::new(Mutex::new(Playout::default()));
-        let (stop, stopping) = pipewire::channel::channel();
-        let played = Arc::clone(&playout);
+        let resting = Arc::new(AtomicBool::new(false));
+        let (told, telling) = pipewire::channel::channel();
+        let (played, rests) = (Arc::clone(&playout), Arc::clone(&resting));
         thread::Builder::new()
             .name("speakers".to_owned())
             .spawn(move || {
-                if let Err(error) = run_speakers(played, stopping) {
+                if let Err(error) = run_speakers(played, rests, telling) {
                     tracing::warn!("the PC's sound does not play here: {error}");
                 }
             })?;
@@ -677,7 +684,8 @@ impl Speakers {
             decoder,
             playout,
             next: None,
-            stop,
+            told,
+            resting,
         })
     }
 
@@ -720,12 +728,16 @@ impl Speakers {
         }
         self.play(packet);
         self.next = Some(number + 1);
+        if self.resting.swap(false, Ordering::AcqRel) {
+            let _ = self.told.send(ToSpeakers::Wake);
+        }
     }
 }
 
 fn run_speakers(
     playout: Arc<Mutex<Playout>>,
-    stopping: pipewire::channel::Receiver<()>,
+    resting: Arc<AtomicBool>,
+    telling: pipewire::channel::Receiver<ToSpeakers>,
 ) -> Result<(), SoundError> {
     pipewire::init();
     let main_loop = MainLoopRc::new(None)?;
@@ -748,6 +760,8 @@ fn run_speakers(
     // This runs on the graph's real-time thread, where a late answer is a gap
     // heard as a click: reuses a single preallocated buffer.
     let mut samples = vec![0.0f32; PACKET * 8 * CHANNELS];
+    let pulled = Arc::clone(&playout);
+    let mut draining = false;
     let _listener = stream
         .add_local_listener()
         .process(move |stream, ()| {
@@ -767,10 +781,17 @@ fn run_speakers(
             // stream ahead of it, and run out what is kept for the network.
             let frames = (bytes.len() / stride).min(frames_wanted).min(PACKET * 8);
             let samples = &mut samples[..frames * CHANNELS];
-            playout
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .pull(samples);
+            let rests = {
+                let mut playout = pulled.lock().unwrap_or_else(PoisonError::into_inner);
+                playout.pull(samples);
+                playout.rests()
+            };
+            // Fed silence, the stream keeps the graph waking every cycle for
+            // nothing; drained, it goes inactive until sound comes again.
+            if rests && !draining {
+                let _ = stream.flush(true);
+            }
+            draining = rests;
             for (bytes, sample) in bytes.chunks_exact_mut(size_of::<f32>()).zip(samples.iter()) {
                 bytes.copy_from_slice(&sample.to_le_bytes());
             }
@@ -778,6 +799,19 @@ fn run_speakers(
             *chunk.offset_mut() = 0;
             *chunk.stride_mut() = STRIDE;
             *chunk.size_mut() = (frames * stride) as u32;
+        })
+        .drained(move |stream, ()| {
+            resting.store(true, Ordering::Release);
+            let rests = playout
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .rests();
+            if !rests && resting.swap(false, Ordering::AcqRel) {
+                // Sound came while it drained, and nothing woke it.
+                let _ = stream.flush(false);
+            } else if let Err(error) = stream.set_active(false) {
+                tracing::debug!("the speakers cannot rest: {error}");
+            }
         })
         .register()?;
     let format = format();
@@ -789,7 +823,15 @@ fn run_speakers(
         &mut [format],
     )?;
     let quitting = main_loop.clone();
-    let _stopping = stopping.attach(main_loop.loop_(), move |()| quitting.quit());
+    let woken = stream.clone();
+    let _telling = telling.attach(main_loop.loop_(), move |told| match told {
+        ToSpeakers::Wake => {
+            if let Err(error) = woken.set_active(true) {
+                tracing::debug!("the speakers cannot wake: {error}");
+            }
+        }
+        ToSpeakers::Stop => quitting.quit(),
+    });
     main_loop.run();
     Ok(())
 }

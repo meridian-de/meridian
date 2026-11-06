@@ -18,6 +18,7 @@ const EVENING_EVERY: usize = 100;
 const TOO_FAR: usize = 150 * MS;
 const STARVED_FOR_LESS_THAN: usize = 100 * MS;
 const STEADY_FOR: usize = 30 * RATE;
+const REST_AFTER: usize = RATE;
 
 #[derive(Debug)]
 pub struct Playout {
@@ -28,6 +29,7 @@ pub struct Playout {
     since_evened: usize,
     since_short: usize,
     starved: Option<usize>,
+    quiet: usize,
 }
 
 impl Default for Playout {
@@ -39,6 +41,7 @@ impl Default for Playout {
             since_evened: 0,
             since_short: 0,
             starved: None,
+            quiet: 0,
         }
     }
 }
@@ -48,8 +51,17 @@ impl Playout {
         self.samples.len() / CHANNELS
     }
 
+    /// Whether nothing has come to play for long enough that the speakers need
+    /// not be fed silence any more.
+    pub const fn rests(&self) -> bool {
+        self.quiet >= REST_AFTER
+    }
+
     /// Takes in samples as they arrive.
     pub fn push(&mut self, samples: &[f32]) {
+        if !samples.is_empty() {
+            self.quiet = 0;
+        }
         if let Some(starved) = self.starved.take()
             && starved < STARVED_FOR_LESS_THAN
         {
@@ -75,6 +87,9 @@ impl Playout {
             self.starved = None;
         }
         for frame in out.chunks_exact_mut(CHANNELS) {
+            if self.samples.is_empty() {
+                self.quiet = self.quiet.saturating_add(1);
+            }
             if !self.playing {
                 frame.fill(0.0);
                 if let Some(starved) = &mut self.starved {
@@ -194,6 +209,23 @@ mod tests {
         let before = playout.frames();
         pulled(&mut playout, EVENING_EVERY);
         assert_eq!(before - playout.frames(), EVENING_EVERY - 1);
+    }
+
+    #[test]
+    fn the_speakers_rest_a_while_after_sound_stops_and_not_before() {
+        let mut playout = Playout::default();
+        pulled(&mut playout, REST_AFTER - 1);
+        assert!(!playout.rests());
+        pulled(&mut playout, 1);
+        assert!(playout.rests(), "nothing ever came");
+        playout.push(&counting(1, START));
+        assert!(!playout.rests());
+        let played = pulled(&mut playout, START * 2);
+        let ran_out = played.iter().rposition(|&sample| sample != 0.0).unwrap() / CHANNELS + 1;
+        pulled(&mut playout, ran_out + REST_AFTER - START * 2 - 1);
+        assert!(!playout.rests());
+        pulled(&mut playout, 1);
+        assert!(playout.rests(), "a second after it stopped");
     }
 
     #[test]
