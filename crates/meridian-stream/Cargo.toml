@@ -33,7 +33,7 @@ pipewire = { workspace = true, features = ["v1_2_0"] }
 reed-solomon-simd = "3.1"
 reis.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "process", "stdio", "system", "termios", "time"] }
-snow = "0.10"
+snow = { version = "0.10", features = ["ring-accelerated"] }
 spake2 = "0.4"
 thiserror.workspace = true
 tracing.workspace = true
