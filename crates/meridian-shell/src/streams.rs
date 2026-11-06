@@ -396,6 +396,9 @@ fn why_it_ended(said: &str) -> String {
             gettext("Another device took the stream over.")
         }
         ("bye", "stopped on the PC") => gettext("The stream was stopped on the PC."),
+        ("bye", "the two machines do not speak the same version") => {
+            gettext("This device and the PC run different versions. Update both to the same one.")
+        }
         ("bye", why) => gettext_f("The PC ended the stream: {why}", &[("why", why)]),
         (_, why) => gettext_f("The stream failed: {why}", &[("why", why)]),
     }
