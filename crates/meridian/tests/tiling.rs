@@ -527,6 +527,40 @@ fn dropped_at_a_side_a_window_takes_the_room_a_wider_half_leaves() {
 }
 
 #[test]
+fn touching_tiles_resize_from_a_strip_centred_where_they_meet() {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.tile_gaps = TileGaps::default();
+    });
+    let (_left_client, left, grip) = open(&session);
+    session.drag(grip, (0, HEIGHT / 2));
+    session.settle();
+    let (_right_client, right) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(right.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (WIDTH - 1, HEIGHT / 2));
+    session.settle();
+    let seam = WIDTH / 2;
+    assert_eq!(frame(&session.window(left.id)), (0, 0, seam, HEIGHT));
+    assert!(session.window(right.id).focused);
+
+    // Into the one on top, beside where they meet.
+    session.drag((seam + 3, HEIGHT / 2), (seam + 33, HEIGHT / 2));
+    session.settle();
+    assert_eq!(frame(&session.window(left.id)), (0, 0, seam + 30, HEIGHT));
+    assert_eq!(
+        frame(&session.window(right.id)),
+        (seam + 30, 0, WIDTH - seam - 30, HEIGHT)
+    );
+
+    // Further into the one below, past the strip, the press is its own.
+    let seam = seam + 30;
+    session.click(seam - 8, HEIGHT / 2);
+    session.settle();
+    assert!(session.window(left.id).focused);
+    assert_eq!(frame(&session.window(left.id)), (0, 0, seam, HEIGHT));
+}
+
+#[test]
 fn a_click_beside_a_tile_at_the_screen_s_edge_goes_to_the_window_behind() {
     let session = Session::start();
     let (_behind_client, behind) =

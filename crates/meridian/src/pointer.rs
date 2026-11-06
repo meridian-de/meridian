@@ -582,7 +582,16 @@ impl State {
         reach: i32,
     ) -> Option<(WindowId, Edges)> {
         let border = self.shell.desktop.look.border;
-        let inner = self.shell.desktop.behaviour.tile_gaps.inner;
+        let tiles: Vec<(WindowId, Option<&Output>, Rectangle<f64, Logical>)> = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| window.tile().is_some() && self.shell.shows(window))
+            .map(|window| {
+                let frame = window.bordered_frame(border).to_f64();
+                (window.id, window.filling(), frame)
+            })
+            .collect();
         for window in self
             .shell
             .windows
@@ -590,15 +599,17 @@ impl State {
             .rev()
             .filter(|window| self.shell.shows(window))
         {
+            let is_tile = window.tile().is_some();
+            if is_tile {
+                let edges = self.seam_edges(window, &tiles, point, reach);
+                if edges != Edges::default() {
+                    return self
+                        .resized_edges(window.id, edges)
+                        .map(|(edges, _)| (window.id, edges));
+                }
+            }
             let frame = window.frame();
-            // A tile's reaches halfway across the room between tiles, for
-            // all of a wide room to resize them; and from outside its
-            // border, which resizes it too.
-            let reach = if window.tile().is_some() {
-                reach.max(inner - inner / 2)
-            } else {
-                reach
-            };
+            // From outside its border, which resizes it too.
             let reach = reach + window.border_width(border);
             let outer = Rectangle::new(
                 frame.loc - Point::from((reach, reach)),
@@ -610,6 +621,14 @@ impl State {
             if window.holds(point) || window.fills() || self.shell.modal_child(window.id).is_some()
             {
                 return None;
+            }
+            // Over a tile beside it, only the strip along the room between
+            // them resizes them, which is not here.
+            let over_tile = tiles
+                .iter()
+                .any(|&(other, _, frame)| other != window.id && frame.contains(point));
+            if is_tile && over_tile {
+                continue;
             }
             let (x, y) = (point.x, point.y);
             let (left, top) = (f64::from(frame.loc.x), f64::from(frame.loc.y));
@@ -632,6 +651,61 @@ impl State {
                 .map(|(edges, _)| (window.id, edges));
         }
         None
+    }
+
+    fn seam_edges(
+        &self,
+        window: &Window,
+        tiles: &[(WindowId, Option<&Output>, Rectangle<f64, Logical>)],
+        point: Point<f64, Logical>,
+        reach: i32,
+    ) -> Edges {
+        let mut edges = Edges::default();
+        let Some(&(_, on, frame)) = tiles.iter().find(|&&(id, ..)| id == window.id) else {
+            return edges;
+        };
+        let gap = f64::from(self.shell.desktop.behaviour.tile_gaps.inner);
+        let half = gap.max(f64::from(reach)) / 2.0;
+        let apart = gap + f64::from(tiling::SLACK);
+        // From `end` of one to `start` of the other, along `along` from
+        // `from` to `to`.
+        let in_room = |end: f64, start: f64, at: f64, (from, to): (f64, f64), along: f64| {
+            (0.0..=apart).contains(&(start - end))
+                && (at - f64::midpoint(end, start)).abs() <= half
+                && (from - half..=to + half).contains(&along)
+        };
+        let (left, top) = (frame.loc.x, frame.loc.y);
+        let (right, bottom) = (left + frame.size.w, top + frame.size.h);
+        for &(other, other_on, beside) in tiles {
+            if other == window.id || other_on != on {
+                continue;
+            }
+            let (other_left, other_top) = (beside.loc.x, beside.loc.y);
+            let (other_right, other_bottom) =
+                (other_left + beside.size.w, other_top + beside.size.h);
+            let level = top < other_bottom && other_top < bottom;
+            let above = left < other_right && other_left < right;
+            let (x, y) = (point.x, point.y);
+            if level {
+                edges.right |= in_room(right, other_left, x, (top, bottom), y);
+                edges.left |= in_room(other_right, left, x, (top, bottom), y);
+            }
+            if above {
+                edges.bottom |= in_room(bottom, other_top, y, (left, right), x);
+                edges.top |= in_room(other_bottom, top, y, (left, right), x);
+            }
+        }
+        // Near its end, a corner, as along any window's border.
+        let corner = f64::from(CORNER);
+        if edges.left || edges.right {
+            edges.top |= point.y < top + corner;
+            edges.bottom |= point.y >= bottom - corner;
+        }
+        if edges.top || edges.bottom {
+            edges.left |= point.x < left + corner;
+            edges.right |= point.x >= right - corner;
+        }
+        edges
     }
 
     pub(crate) fn start_move(&mut self, id: WindowId, serial: Serial, start: Point<f64, Logical>) {

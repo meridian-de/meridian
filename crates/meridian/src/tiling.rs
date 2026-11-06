@@ -470,7 +470,7 @@ impl Snapping {
     }
 }
 
-const SLACK: i32 = 4;
+pub(crate) const SLACK: i32 = 4;
 
 /// The tiles among `tiles` that follow `edges` of the one `dragged` being
 /// dragged, `gap` apart: those across each edge, and those along it on
