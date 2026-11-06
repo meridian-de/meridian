@@ -39,7 +39,7 @@ use crate::{
         secure::{self, Channel, SESSION},
         shards::{self, ShardError},
         steer::Steer,
-        wire::{self, Level, Message, Quality, Report, WantedDisplay},
+        wire::{self, Level, Message, Quality, Repair, Report, WantedDisplay},
     },
     password,
     picture_sending::{Picture, PictureSending},
@@ -406,6 +406,11 @@ impl Server<'_> {
                         self.reports = None;
                     }
                     active.report(&report);
+                }
+            }
+            Some(&wire::REPAIR) => {
+                if let Some(repair) = Repair::read(plain) {
+                    self.pictures.repair(repair);
                 }
             }
             Some(&wire::CONTROL) => match active.control.heard(plain) {

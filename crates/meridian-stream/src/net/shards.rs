@@ -8,7 +8,10 @@ use std::{
 
 use reed_solomon_simd::{ReedSolomonDecoder, ReedSolomonEncoder};
 
-use super::{DATAGRAM, LEAST_DATAGRAM, wire::ShardHeader};
+use super::{
+    DATAGRAM, LEAST_DATAGRAM,
+    wire::{Repair, ShardHeader},
+};
 
 const SEALING: usize = 1 + 8 + super::secure::TAG;
 /// A picture's bytes in one shard of a datagram `datagram` long: even, as the
@@ -124,6 +127,8 @@ pub struct Assembler {
     pub lost: u64,
     pub repaired: u64,
     pub given_up: u64,
+    /// Shards that came again, asked for.
+    pub came_again: u64,
 }
 
 impl Assembler {
@@ -155,7 +160,13 @@ impl Assembler {
             return Ok(None);
         }
         self.got += 1;
-        self.tally(header.number, header.originals + header.recovery);
+        // Shards sent again would hide what was lost of the first sending,
+        // and stretch how long the picture took to arrive.
+        if header.again {
+            self.came_again += 1;
+        } else {
+            self.tally(header.number, header.originals + header.recovery);
+        }
         if header.number < self.next || self.finished.contains(&header.number) {
             return Ok(None);
         }
@@ -176,7 +187,9 @@ impl Assembler {
             first: now,
             last: now,
         });
-        coming.last = now;
+        if !header.again {
+            coming.last = now;
+        }
         coming
             .shards
             .entry(header.index)
@@ -227,6 +240,24 @@ impl Assembler {
     #[cfg(test)]
     pub fn is_coming(&self, number: u32) -> bool {
         self.coming.contains_key(&number)
+    }
+
+    /// As many of picture `number`'s shards as it is short of, of those not
+    /// come, its own first: none when it is not coming, or it is short of
+    /// more than can be asked for at once.
+    pub fn missing(&self, number: u32) -> Option<Vec<u16>> {
+        let coming = self.coming.get(&number)?;
+        let short = coming.originals.checked_sub(coming.shards.len())?;
+        if short == 0 || short > Repair::MOST {
+            return None;
+        }
+        let all = u16::try_from(coming.originals + coming.recovery).ok()?;
+        Some(
+            (0..all)
+                .filter(|index| !coming.shards.contains_key(index))
+                .take(short)
+                .collect(),
+        )
     }
 
     /// When the newest shard of the oldest picture still coming arrived.
@@ -301,6 +332,7 @@ pub fn headers(
         number,
         refers_to,
         refines,
+        again: false,
         bytes: bytes as u32,
         index: index as u16,
         originals: originals as u16,
@@ -464,6 +496,59 @@ mod tests {
                 .is_none()
         );
         assert_eq!(assembler.coming[&0].shards.len(), 1);
+    }
+
+    #[test]
+    fn a_picture_short_of_shards_asks_for_as_many_as_it_lacks() {
+        let mut assembler = Assembler::default();
+        let (originals, recovery) = counts(70_000, 0.1, SHARD_BYTES);
+        // Its last originals and all recovery shards lost but one.
+        let lost = |at: usize| (originals - 4..originals + recovery - 1).contains(&at);
+        assert!(deliver(&mut assembler, 0, 70_000, 0.1, lost).is_none());
+        let missing = assembler.missing(0).unwrap();
+        assert_eq!(
+            missing,
+            (originals as u16 - 4..originals as u16 - 1).collect::<Vec<_>>()
+        );
+        assert_eq!(assembler.missing(1), None);
+    }
+
+    #[test]
+    fn shards_sent_again_make_a_picture_whole_and_hide_nothing_lost() {
+        let mut assembler = Assembler::default();
+        let content = picture(30_000);
+        let counted = counts(content.len(), 0.1, SHARD_BYTES);
+        let shards = cut(&content, 0.1, SHARD_BYTES).unwrap();
+        let headers: Vec<_> = headers(0, None, false, content.len(), 0, 0, counted).collect();
+        let start = Instant::now();
+        let (originals, recovery) = counted;
+        for at in 0..originals - 2 {
+            assert!(
+                assembler
+                    .take(&headers[at], &shards[at], start)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let late = start + std::time::Duration::from_millis(5);
+        let mut whole = None;
+        for index in assembler.missing(0).unwrap() {
+            let header = ShardHeader {
+                again: true,
+                ..headers[usize::from(index)]
+            };
+            whole = assembler
+                .take(&header, &shards[usize::from(index)], late)
+                .unwrap()
+                .or(whole);
+        }
+        let whole = whole.unwrap();
+        assert_eq!(whole.bytes, content);
+        assert_eq!(whole.last, start, "the time it took the first sending");
+        assert_eq!(assembler.came_again, 2);
+        assembler.done_with(0);
+        deliver(&mut assembler, 2, 100, 0.1, |_| false);
+        assert_eq!(assembler.lost, (2 + recovery) as u64);
     }
 
     #[test]

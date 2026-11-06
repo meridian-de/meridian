@@ -509,6 +509,39 @@ fn a_loss_too_much_to_recover_from_goes_around_without_a_key_picture() {
     assert!(around > 0, "{lines:#?}");
 }
 
+#[test]
+fn shards_lost_on_the_way_are_sent_again_when_asked_for() {
+    if !can_check_passwords() {
+        return;
+    }
+    let (pc, client) = (Machine::start("pc"), Machine::start("client"));
+    pair(&pc, &client, free_port());
+    let window = Window::open(pc.session.compositor(), "stream");
+    window.paint(0xff0000);
+    pc.session.compositor().settle();
+    let port = free_port();
+    let _serving = serve(&pc, port, &["--lose-hundredths", "1000"]);
+    thread::sleep(Duration::from_millis(200));
+    let _connecting = connect(&client, port, &[], RIGHT);
+    thread::sleep(Duration::from_millis(500));
+    for step in 0..150 {
+        window.paint_speckled(step + 1);
+        thread::sleep(Duration::from_millis(16));
+    }
+    window.paint(0x0000ff);
+    wait_for_colour(&pc, &client, [0, 0, 255]);
+    let repairs = lines_with(&pc.data.join("serve.log"), "repair");
+    let sent: usize = repairs
+        .iter()
+        .filter_map(|line| {
+            line.split(' ')
+                .find_map(|part| part.strip_prefix("shards="))
+        })
+        .filter_map(|shards| shards.parse::<usize>().ok())
+        .sum();
+    assert!(sent > 0, "{repairs:#?}");
+}
+
 struct Streaming {
     pc: Machine,
     client: Machine,

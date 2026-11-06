@@ -19,6 +19,7 @@ pub const INPUT_HEARD: u8 = 7;
 pub const STEER: u8 = 8;
 pub const AUDIO: u8 = 9;
 pub const RUMBLE: u8 = 10;
+pub const REPAIR: u8 = 11;
 
 /// What this end speaks.
 pub const VERSION: u16 = 8;
@@ -33,6 +34,8 @@ pub struct ShardHeader {
     /// Whether it is a frame already sent coded again finer, which no
     /// refresh of the display drew and none waits for.
     pub refines: bool,
+    /// Whether it is sent again, asked for by the client.
+    pub again: bool,
     /// How long the picture is.
     pub bytes: u32,
     pub index: u16,
@@ -53,7 +56,11 @@ impl ShardHeader {
     pub fn write(&self, out: &mut Vec<u8>) {
         out.push(SHARD);
         out.extend_from_slice(&self.number.to_le_bytes());
-        out.push(u8::from(self.refers_to.is_some()) | u8::from(self.refines) << 1);
+        out.push(
+            u8::from(self.refers_to.is_some())
+                | u8::from(self.refines) << 1
+                | u8::from(self.again) << 2,
+        );
         out.extend_from_slice(&self.refers_to.unwrap_or(0).to_le_bytes());
         out.extend_from_slice(&self.bytes.to_le_bytes());
         out.extend_from_slice(&self.index.to_le_bytes());
@@ -78,6 +85,7 @@ impl ShardHeader {
                 number,
                 refers_to: (kind & 1 != 0).then_some(refers_to),
                 refines: kind & 2 != 0,
+                again: kind & 4 != 0,
                 bytes: reader.u32()?,
                 index: reader.u16()?,
                 originals: reader.u16()?,
@@ -88,6 +96,43 @@ impl ShardHeader {
             },
             reader.0,
         ))
+    }
+}
+
+/// Shards of a picture a client asks for again, short of them while there
+/// is still time for them to come.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repair {
+    pub number: u32,
+    pub indices: Vec<u16>,
+}
+
+impl Repair {
+    /// The most shards asked for at once: one datagram's worth.
+    pub const MOST: usize = 256;
+
+    pub fn write(&self, out: &mut Vec<u8>) {
+        out.push(REPAIR);
+        out.extend_from_slice(&self.number.to_le_bytes());
+        let indices = &self.indices[..self.indices.len().min(Self::MOST)];
+        out.extend_from_slice(&(indices.len() as u16).to_le_bytes());
+        for index in indices {
+            out.extend_from_slice(&index.to_le_bytes());
+        }
+    }
+
+    pub fn read(plain: &[u8]) -> Option<Self> {
+        let mut reader = Reader(plain);
+        if reader.u8()? != REPAIR {
+            return None;
+        }
+        let number = reader.u32()?;
+        let count = usize::from(reader.u16()?);
+        if count > Self::MOST {
+            return None;
+        }
+        let indices = (0..count).map(|_| reader.u16()).collect::<Option<_>>()?;
+        Some(Self { number, indices })
     }
 }
 
@@ -700,11 +745,27 @@ mod tests {
     }
 
     #[test]
+    fn a_repair_reads_as_it_was_written_and_asks_for_so_many_at_most() {
+        let repair = Repair {
+            number: 41,
+            indices: vec![3, 9, 200],
+        };
+        let mut out = Vec::new();
+        repair.write(&mut out);
+        assert_eq!(Repair::read(&out), Some(repair));
+        let mut out = vec![REPAIR, 0, 0, 0, 0];
+        out.extend_from_slice(&(Repair::MOST as u16 + 1).to_le_bytes());
+        out.resize(out.len() + 2 * (Repair::MOST + 1), 0);
+        assert_eq!(Repair::read(&out), None);
+    }
+
+    #[test]
     fn a_shard_reads_as_it_was_written() {
         let header = ShardHeader {
             number: 7,
             refers_to: Some(5),
             refines: true,
+            again: true,
             bytes: 1234,
             index: 3,
             originals: 4,

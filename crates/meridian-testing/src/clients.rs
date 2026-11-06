@@ -170,8 +170,42 @@ where
             }
         }
     }
+    buffer_of(shm, (width, height), &pixels, handle)
+}
+
+fn speckled<D>(
+    shm: &WlShm,
+    (width, height): (i32, i32),
+    seed: u32,
+    handle: &QueueHandle<D>,
+) -> WlBuffer
+where
+    D: Dispatch<WlShmPool, ()> + Dispatch<WlBuffer, ()> + 'static,
+{
+    let mut x = seed | 1;
+    let pixels: Vec<u8> = (0..(width * height).unsigned_abs())
+        .flat_map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            (0xFF00_0000 | x).to_le_bytes()
+        })
+        .collect();
+    buffer_of(shm, (width, height), &pixels, handle)
+}
+
+fn buffer_of<D>(
+    shm: &WlShm,
+    (width, height): (i32, i32),
+    pixels: &[u8],
+    handle: &QueueHandle<D>,
+) -> WlBuffer
+where
+    D: Dispatch<WlShmPool, ()> + Dispatch<WlBuffer, ()> + 'static,
+{
+    let stride = width * 4;
     let mut file = tempfile::tempfile().expect("a file for shared memory");
-    file.write_all(&pixels).expect("the pixels written");
+    file.write_all(pixels).expect("the pixels written");
     let pool = shm.create_pool(file.as_fd(), stride * height, handle, ());
     let buffer = pool.create_buffer(
         0,
@@ -500,6 +534,16 @@ impl Window {
         let (width, height) = canvas.size;
         self.show(
             &solid(&self.shm, canvas.size, color, &self.handle),
+            (0, 0, width, height),
+        );
+    }
+
+    /// Paints every pixel of it a color of its own, from `seed`.
+    pub fn paint_speckled(&self, seed: u32) {
+        let canvas = self.canvas.lock().expect("the canvas");
+        let (width, height) = canvas.size;
+        self.show(
+            &speckled(&self.shm, canvas.size, seed, &self.handle),
             (0, 0, width, height),
         );
     }

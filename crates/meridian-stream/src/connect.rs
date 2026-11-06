@@ -44,7 +44,8 @@ use crate::{
         shards::{Assembler, ShardError},
         steer::{Steering, refreshes_a_picture},
         wire::{
-            self, Arrival, Message, Quality, Reader, Report, Rumble, ShardHeader, WantedDisplay,
+            self, Arrival, Message, Quality, Reader, Repair, Report, Rumble, ShardHeader,
+            WantedDisplay,
         },
     },
     pads::{self, RumbleTold},
@@ -72,6 +73,10 @@ const LOOK_EVERY: Duration = Duration::from_millis(2);
 /// this long after the next one started will not be finished.
 const NEXT_PICTURE_STARTED_FOR: Duration = Duration::from_millis(4);
 const NOTHING_MORE_FOR: Duration = Duration::from_millis(30);
+const TRAIN_ENDED_FOR: Duration = Duration::from_millis(3);
+/// The most a picture is waited for once shards of it were asked for again:
+/// less than the PC keeps them.
+const MOST_REPAIR_WAIT: Duration = Duration::from_millis(60);
 /// How far ahead of the one awaited a picture can be: seconds of a display's
 /// fastest rate, more than a stream goes without being heard.
 const MOST_AHEAD: u32 = 4096;
@@ -465,6 +470,7 @@ struct Listening {
     last_sent_us: u64,
     last_came_us: u64,
     last_arrival: Option<Arrival>,
+    repair_asked: Option<(u32, Instant)>,
     offset_us: i64,
     quickest_ping_us: u64,
     signal: Signal,
@@ -616,7 +622,22 @@ impl Listening {
             let stopped = self.assembler.oldest().is_some_and(|(oldest, last)| {
                 oldest == expected && now.duration_since(last) >= NOTHING_MORE_FOR
             });
+            let train_ended = self
+                .newest_seen
+                .is_some_and(|(newest, _)| newest > expected)
+                || self.assembler.oldest().is_some_and(|(oldest, last)| {
+                    oldest == expected && now.duration_since(last) >= TRAIN_ENDED_FOR
+                });
+            if train_ended && self.ask_again(expected, now)? {
+                return Ok(());
+            }
             if !passed && !stopped {
+                return Ok(());
+            }
+            let waits_for_repair = self.repair_asked.is_some_and(|(number, asked)| {
+                number == expected && now.duration_since(asked) < self.repair_wait()
+            });
+            if waits_for_repair {
                 return Ok(());
             }
             tracing::debug!(picture = expected, "a picture was lost on the way");
@@ -625,6 +646,27 @@ impl Listening {
             self.assembler.done_with(expected);
             self.report()?;
         }
+    }
+
+    fn ask_again(&mut self, number: u32, now: Instant) -> Result<bool, ConnectError> {
+        if self.repair_asked.is_some_and(|(asked, _)| asked == number)
+            || self.signal.round_trip_us.is_none()
+        {
+            return Ok(false);
+        }
+        let Some(indices) = self.assembler.missing(number) else {
+            return Ok(false);
+        };
+        let mut out = Vec::with_capacity(8 + 2 * indices.len());
+        Repair { number, indices }.write(&mut out);
+        self.send(&out)?;
+        self.repair_asked = Some((number, now));
+        Ok(true)
+    }
+
+    fn repair_wait(&self) -> Duration {
+        let trip = Duration::from_micros(self.signal.round_trip_us.unwrap_or(0));
+        (trip * 3 / 2 + Duration::from_millis(2)).min(MOST_REPAIR_WAIT)
     }
 
     fn listen(&mut self) -> ConnectError {
@@ -906,6 +948,7 @@ fn start_listening(
         last_sent_us: 0,
         last_came_us: 0,
         last_arrival: None,
+        repair_asked: None,
         offset_us: 0,
         quickest_ping_us: u64::MAX,
         signal: Signal::new(Instant::now()),
