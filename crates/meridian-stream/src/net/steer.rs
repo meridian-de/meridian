@@ -19,7 +19,11 @@ use super::wire::{Reader, STEER};
 const EVERY: Duration = Duration::from_secs(2);
 const FEWEST: usize = 40;
 const MARGIN_US: i64 = 500;
-const STRAGGLERS_ONE_IN: usize = 50;
+/// One picture may come too late for the place chosen in this many refreshes: a
+/// place that no picture misses at all is often much later than need be. Each
+/// one shows the picture before it a refresh longer, so this keeps that under
+/// 10 ms a second at any rate and however many refreshes a picture takes.
+const REFRESHES_A_STRAGGLER: u64 = 100;
 const MOST_AT_ONCE_US: i64 = 3000;
 /// What is known of the compositor's need is forgotten this fast, for it to be
 /// found again should it have become less.
@@ -68,14 +72,16 @@ pub struct Steering {
     measured_period_ns: f64,
 }
 
-fn time_to_spare(waits: &[i64], need: i64, period: i64) -> Option<i64> {
+fn time_to_spare(waits: &[i64], need: i64, period: i64, refreshes: u64) -> Option<i64> {
     let mut spare: Vec<i64> = waits
         .iter()
         .map(|&wait| (wait - need).rem_euclid(period))
         .collect();
     spare.sort_unstable();
     let count = spare.len();
-    let stragglers = count / STRAGGLERS_ONE_IN;
+    let stragglers = usize::try_from(refreshes / REFRESHES_A_STRAGGLER)
+        .unwrap_or(usize::MAX)
+        .min(count.saturating_sub(1));
     let (quiet, first) = (0..count)
         .map(|from| {
             let to = from + stragglers + 1;
@@ -156,7 +162,8 @@ impl Steering {
 
     /// What to tell the PC, once enough has been seen.
     pub fn due(&mut self, now: Instant) -> Option<Steer> {
-        if now.duration_since(self.from) < EVERY {
+        let looked = now.duration_since(self.from);
+        if looked < EVERY {
             return None;
         }
         self.from = now;
@@ -173,7 +180,10 @@ impl Steering {
             .max(longest - period)
             .clamp(0, shortest.max(0));
         self.need_us = need;
-        let later = time_to_spare(&waits, need, period).map_or(0, |spare| move_for(spare, period));
+        let seen = u64::try_from(looked.as_micros() / u128::from(period.unsigned_abs().max(1)))
+            .unwrap_or(u64::MAX);
+        let later =
+            time_to_spare(&waits, need, period, seen).map_or(0, |spare| move_for(spare, period));
         Some(Steer {
             period_ns: period_ns.saturating_mul(refreshes),
             shift_ns: i32::try_from(later * 1000).unwrap_or(0),
@@ -288,6 +298,30 @@ mod tests {
         let (_, longest, shifts) = settle_with(5000, waits);
         assert!(shifts[20..].iter().all(|&shift| shift == 0), "{shifts:?}");
         assert!(longest < NEED + 3000 + PERIOD_US, "{longest}");
+    }
+
+    /// What `count` pictures over `refreshes` have to spare: a bunch with 6 to
+    /// 8 ms each, and `late` of them come 2 ms after the last of it.
+    fn spare_with(count: usize, late: usize, refreshes: u64) -> Option<i64> {
+        let bunch = i64::try_from(count - late).unwrap();
+        let waits: Vec<i64> = (0..bunch)
+            .map(|at| 6000 + at * 2000 / bunch)
+            .chain(std::iter::repeat_n(4000, late))
+            .collect();
+        time_to_spare(&waits, 0, PERIOD_US, refreshes)
+    }
+
+    #[test]
+    fn a_picture_may_come_too_late_once_a_hundred_refreshes() {
+        // Two seconds at 90 Hz: one late picture is let go, not two or three.
+        assert_eq!(spare_with(180, 1, 180), Some(6000));
+        assert_eq!(spare_with(180, 2, 180), Some(4000));
+        assert_eq!(spare_with(180, 3, 180), Some(4000));
+        // Half as many pictures over as many refreshes: still one.
+        assert_eq!(spare_with(90, 1, 180), Some(6000));
+        // Two seconds at 144 Hz: two, not three.
+        assert_eq!(spare_with(288, 2, 288), Some(6000));
+        assert_eq!(spare_with(288, 3, 288), Some(4000));
     }
 
     #[test]
