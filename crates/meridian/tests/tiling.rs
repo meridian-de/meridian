@@ -527,6 +527,26 @@ fn dropped_at_a_side_a_window_takes_the_room_a_wider_half_leaves() {
 }
 
 #[test]
+fn dropped_where_a_narrowed_tile_lies_a_window_goes_over_it() {
+    let session = Session::start();
+    let (_left_client, left, grip) = open(&session);
+    session.drag(grip, (0, HEIGHT / 2));
+    session.settle();
+    let (x, y, width, height) = tile((0, 3), (0, 6));
+    session.drag((x + width + 3, HEIGHT / 2), (x + width - 97, HEIGHT / 2));
+    session.settle();
+    let narrowed = (x, y, width - 100, height);
+    assert_eq!(frame(&session.window(left.id)), narrowed);
+
+    let (_client, window) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(window.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (0, HEIGHT / 2));
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), narrowed);
+}
+
+#[test]
 fn a_tile_resized_keeps_its_edges_against_the_screen() {
     let session = Session::start();
     let (_client, window, grip) = open(&session);

@@ -180,8 +180,9 @@ impl Tile {
 
     /// Cut back so as not to cover those of `others` it would share an
     /// edge with: from the side of one reaching across all of it, as far as
-    /// that one's edge. One covering all of it, it covers as it is. Then
-    /// grown to meet those facing it across the room they leave.
+    /// that one's edge, never off an edge of the output it was put against.
+    /// One covering all of it, it covers as it is. Then grown to meet those
+    /// facing it across the room they leave.
     #[must_use]
     pub fn beside(mut self, others: impl IntoIterator<Item = Self>) -> Self {
         let others: Vec<Self> = others.into_iter().collect();
@@ -199,17 +200,11 @@ impl Tile {
                 && other.bottom.share() >= self.bottom.share();
             let mut cut = self;
             if across && !down {
-                if other.top.share() > self.top.share() {
-                    cut.bottom = other.top;
-                } else {
-                    cut.top = other.bottom;
-                }
+                (cut.top, cut.bottom) =
+                    cut_along((self.top, self.bottom), (other.top, other.bottom));
             } else if down && !across {
-                if other.left.share() > self.left.share() {
-                    cut.right = other.left;
-                } else {
-                    cut.left = other.right;
-                }
+                (cut.left, cut.right) =
+                    cut_along((self.left, self.right), (other.left, other.right));
             }
             if cut.left.share() < cut.right.share() && cut.top.share() < cut.bottom.share() {
                 self = cut;
@@ -278,6 +273,27 @@ impl Tile {
             bottom: edges.bottom && self.bottom.share() < 1.0,
             centred: false,
         }
+    }
+}
+
+fn cut_along((from, to): (Cut, Cut), (start, end): (Cut, Cut)) -> (Cut, Cut) {
+    let (at_start, at_end) = (from.share() <= 0.0, to.share() >= 1.0);
+    if at_start && !at_end {
+        if start.share() > from.share() {
+            (from, start)
+        } else {
+            (from, end)
+        }
+    } else if at_end && !at_start {
+        if end.share() < to.share() {
+            (end, to)
+        } else {
+            (start, to)
+        }
+    } else if start.share() > from.share() {
+        (from, start)
+    } else {
+        (end, to)
     }
 }
 
@@ -722,6 +738,26 @@ mod tests {
             Tile::TOP_LEFT.beside([below]),
             Tile::LEFT.down(Cut::START, Cut::of(6, 10))
         );
+    }
+
+    #[test]
+    fn a_half_dropped_where_a_narrower_tile_lies_against_that_edge_goes_over_it() {
+        let narrow = Tile::across(Cut::START, Cut::of(4, 10));
+        let beside = Tile::across(Cut::of(4, 10), Cut::END);
+        assert_eq!(Tile::LEFT.beside([narrow]), narrow);
+        assert_eq!(Tile::LEFT.beside([narrow, beside]), narrow);
+        let narrow_right = Tile::across(Cut::of(6, 10), Cut::END);
+        assert_eq!(Tile::RIGHT.beside([narrow_right]), narrow_right);
+        // Short of the edge, the room between it and the edge.
+        let inside = Tile::across(Cut::of(6, 10), Cut::of(8, 10));
+        assert_eq!(
+            Tile::RIGHT.beside([inside]),
+            Tile::across(Cut::of(8, 10), Cut::END)
+        );
+        let quarter = Tile::LEFT.down(Cut::START, Cut::of(1, 2));
+        let narrow_quarter =
+            Tile::across(Cut::START, Cut::of(4, 10)).down(Cut::START, Cut::of(1, 2));
+        assert_eq!(quarter.beside([narrow_quarter]), narrow_quarter);
     }
 
     #[test]
