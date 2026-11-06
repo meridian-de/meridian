@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-06 00:11+0200\n"
+"POT-Creation-Date: 2026-11-06 08:24+0200\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -786,7 +786,7 @@ msgstr ""
 #: crates/meridian-settings/src/wifi.rs:359
 #: crates/meridian-settings/src/wifi.rs:440
 #: crates/meridian-settings/src/window_rules.rs:755
-#: crates/meridian-stream/src/connect.rs:1158
+#: crates/meridian-stream/src/connect.rs:1174
 msgid "Cancel"
 msgstr ""
 
@@ -1403,7 +1403,7 @@ msgstr ""
 #: crates/meridian-shell/src/dock/menus.rs:167
 #: crates/meridian-shell/src/screenshot/bars.rs:202
 #: crates/meridian-shell/src/window_menu.rs:204
-#: crates/meridian-stream/src/connect.rs:1321
+#: crates/meridian-stream/src/connect.rs:1337
 #: crates/meridian-toolkit/src/dialog.rs:110
 #: crates/meridian-toolkit/src/dialog.rs:313
 #: crates/meridian-toolkit/src/preferences.rs:113
@@ -3998,7 +3998,7 @@ msgstr ""
 
 #: crates/meridian-settings/src/streaming.rs:614
 #: crates/meridian-settings/src/streaming.rs:870
-#: crates/meridian-stream/src/connect.rs:1321
+#: crates/meridian-stream/src/connect.rs:1337
 msgid "Connect"
 msgstr ""
 
@@ -4535,7 +4535,7 @@ msgid "Autostart"
 msgstr ""
 
 #: crates/meridian-settings/src/window.rs:320
-#: crates/meridian-shell/src/streams.rs:421
+#: crates/meridian-shell/src/streams.rs:424
 #: crates/meridian-stream/src/at_pc.rs:96
 msgid "Streaming"
 msgstr ""
@@ -5057,7 +5057,7 @@ msgid "{pc} · Lost"
 msgstr ""
 
 #: crates/meridian-shell/src/bar/control_center/stream.rs:134
-#: crates/meridian-stream/src/connect.rs:1159
+#: crates/meridian-stream/src/connect.rs:1175
 msgid "Disconnect"
 msgstr ""
 
@@ -5452,7 +5452,7 @@ msgid "_Connect"
 msgstr ""
 
 #: crates/meridian-shell/src/streams.rs:317
-#: crates/meridian-stream/src/connect.rs:1155
+#: crates/meridian-stream/src/connect.rs:1171
 #, rust-format
 msgid "Disconnect from {pc}?"
 msgstr ""
@@ -5491,17 +5491,22 @@ msgstr ""
 msgid "The stream was stopped on the PC."
 msgstr ""
 
-#: crates/meridian-shell/src/streams.rs:413
+#: crates/meridian-shell/src/streams.rs:414
+msgid ""
+"This device and the PC run different versions. Update both to the same one."
+msgstr ""
+
+#: crates/meridian-shell/src/streams.rs:416
 #, rust-format
 msgid "The PC ended the stream: {why}"
 msgstr ""
 
-#: crates/meridian-shell/src/streams.rs:414
+#: crates/meridian-shell/src/streams.rs:417
 #, rust-format
 msgid "The stream failed: {why}"
 msgstr ""
 
-#: crates/meridian-shell/src/streams.rs:424
+#: crates/meridian-shell/src/streams.rs:427
 #, rust-format
 msgid "No stream from {pc}"
 msgstr ""
@@ -5583,7 +5588,7 @@ msgstr ""
 msgid "Refuse"
 msgstr ""
 
-#: crates/meridian-stream/src/connect.rs:1317
+#: crates/meridian-stream/src/connect.rs:1333
 #, rust-format
 msgid "The connection to {pc} was lost"
 msgstr ""
