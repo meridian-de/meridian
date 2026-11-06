@@ -26,18 +26,14 @@ use meridian_kms::{
 };
 use tracing::warn;
 
-use crate::geometry::{Physical, Point};
+use crate::{
+    clock,
+    geometry::{Physical, Point},
+};
 
 /// How long a commit made on the loop waits at most for the thread to be
 /// done with those handed to it.
 const IDLE_WAIT: Duration = Duration::from_secs(1);
-/// How long before a held commit's time its thread wakes, to sleep the
-/// rest. A sleep long enough for the CPU's deepest idle state wakes as late
-/// as leaving it takes: on the tablet's SD870 (891 us declared, its cluster
-/// powered off with it) one sleep in ten over 6 ms woke 0.75-1.2 ms late,
-/// and none under 6 ms more than 0.45. The rest, this short, is slept in a
-/// shallow state.
-const WAKE_EARLY: Duration = Duration::from_millis(2);
 
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
@@ -103,7 +99,7 @@ impl CursorFeed {
 
 impl Hold {
     fn wait_and_move(&self, request: &mut Request) {
-        if let Some(early) = self.until.checked_sub(WAKE_EARLY) {
+        if let Some(early) = self.until.checked_sub(clock::WAKE_EARLY) {
             sleep_until(early);
         }
         sleep_until(self.until);

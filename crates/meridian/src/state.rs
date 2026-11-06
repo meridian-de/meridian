@@ -1198,9 +1198,17 @@ impl State {
             .chain(kept)
             .flatten()
             .min();
+        // A frame's deadline is slept to in two steps, the last short enough
+        // not to oversleep.
+        let early = due
+            .filter(|&due| deadline == Some(due))
+            .and_then(|due| due.checked_sub(clock::WAKE_EARLY))
+            .filter(|&early| early > now);
         event_loop
             .dispatch(
-                deadline.map(|deadline| deadline.saturating_duration_since(now)),
+                early
+                    .or(deadline)
+                    .map(|wake| wake.saturating_duration_since(now)),
                 self,
             )
             .context("running the event loop")?;
@@ -1213,7 +1221,9 @@ impl State {
         let now = Instant::now();
         self.backend.let_go_of_kept(now);
         self.shell.let_go_of_canvas_pictures(now);
-        if deadline.is_none_or(|deadline| now < deadline) {
+        // Woken early for the frame due, what came meanwhile is drawn in it.
+        let woke_early = early.is_some_and(|early| now >= early);
+        if !woke_early && deadline.is_none_or(|deadline| now < deadline) {
             self.queue_frame();
         }
         if self.next_frame.is_some_and(|due| due <= now) && self.backend.takes_frame() {
