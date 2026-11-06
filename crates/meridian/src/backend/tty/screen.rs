@@ -789,10 +789,16 @@ impl Screen {
             turn.transform_size(Size::<i32, Physical>::from((size.w, size.h))),
         );
         let element = elements.first()?;
-        let Draw::Texture(sampled) = &element.draw else {
+        let (Draw::Texture(sampled), Some(held)) = (&element.draw, element.held.as_ref()) else {
+            tracing::trace!(
+                output = self.output.name(),
+                kind = element.kind(),
+                geometry = ?element.geometry,
+                alpha = element.alpha,
+                "the topmost element is no client's buffer, so the frame is drawn"
+            );
             return None;
         };
-        let held = element.held.as_ref()?;
         let dmabuf = &held.dmabuf;
         let format = dmabuf.format();
         let opaque = OPAQUE_FOURCCS.contains(&format.fourcc)
