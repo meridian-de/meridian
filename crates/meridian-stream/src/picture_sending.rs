@@ -13,7 +13,7 @@ use std::{
 
 use crate::{
     net::{
-        self,
+        self, Carries,
         secure::Channel,
         shards,
         wire::{Repair, ShardHeader},
@@ -235,9 +235,14 @@ impl Sending {
             plain.clear();
             header.write(&mut plain);
             plain.extend_from_slice(shard);
-            if let Err(error) =
-                send_sealed(&self.socket, sent.address, &sent.channel, &plain, &mut out)
-            {
+            if let Err(error) = send_sealed(
+                &self.socket,
+                sent.address,
+                &sent.channel,
+                &plain,
+                &mut out,
+                Carries::Pictures,
+            ) {
                 tracing::warn!("cannot send shards again: {error}");
                 return;
             }
@@ -331,6 +336,7 @@ impl Sending {
                 &picture.channel,
                 &plain,
                 &mut out,
+                Carries::Pictures,
             )?;
             sent_bytes += out.len() as u64;
         }

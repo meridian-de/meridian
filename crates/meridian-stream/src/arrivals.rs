@@ -23,7 +23,7 @@ use rustix::{
 use crate::{
     emulate::Emulation,
     net::{
-        self,
+        self, Carries,
         input::{self, Input, Receiving},
         secure::Channel,
         wire::{self, PadDescription, Reader},
@@ -286,6 +286,7 @@ impl Reading {
                 &live.channel,
                 &rumble.to_bytes(),
                 &mut self.scratch,
+                Carries::Urgent,
             ) {
                 tracing::debug!("cannot tell the client of a rumble: {error}");
             }
@@ -387,6 +388,7 @@ impl Reading {
             &live.channel,
             &heard,
             &mut self.scratch,
+            Carries::Urgent,
         )
     }
 
@@ -403,6 +405,7 @@ impl Reading {
             &live.channel,
             &pong,
             &mut self.scratch,
+            Carries::Urgent,
         )
     }
 }

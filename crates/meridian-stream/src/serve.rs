@@ -31,7 +31,7 @@ use crate::{
     encode::{Asked, EncodeError, Encoder, RunError, Took},
     frames::{self, Frame, FrameSource, FramesError},
     net::{
-        self,
+        self, Carries,
         control::Control,
         identity::{Identity, IdentityError},
         rate::RateControl,
@@ -204,16 +204,22 @@ pub(crate) fn send_sealed(
     channel: &Channel,
     plain: &[u8],
     out: &mut Vec<u8>,
+    carries: Carries,
 ) -> Result<(), ServeError> {
     out.clear();
     out.push(wire::SEALED);
     channel.seal(plain, out)?;
-    send_datagram(socket, to, out)
+    send_datagram(socket, to, out, carries)
 }
 
-fn send_datagram(socket: &UdpSocket, to: SocketAddr, datagram: &[u8]) -> Result<(), ServeError> {
+fn send_datagram(
+    socket: &UdpSocket,
+    to: SocketAddr,
+    datagram: &[u8],
+    carries: Carries,
+) -> Result<(), ServeError> {
     loop {
-        match socket.send_to(datagram, to) {
+        match net::send_to(socket, to, datagram, carries) {
             Ok(_) => return Ok(()),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_micros(100));
@@ -293,7 +299,7 @@ impl Server<'_> {
 
     fn first_message(&mut self, message: &[u8], from: SocketAddr) -> Result<(), ServeError> {
         if let Some(Pending::Greeting(_, second)) = self.pending.get(&from) {
-            return send_datagram(&self.socket, from, second);
+            return send_datagram(&self.socket, from, second, Carries::Urgent);
         }
         if !self.greetings.one_more(Instant::now()) {
             return Ok(());
@@ -324,7 +330,7 @@ impl Server<'_> {
         second.resize(2 + secure::NOISE_MESSAGE, 0);
         let written = noise.write_message(&[], &mut second[2..])?;
         second.truncate(2 + written);
-        send_datagram(&self.socket, from, &second)?;
+        send_datagram(&self.socket, from, &second, Carries::Urgent)?;
         self.pending
             .insert(from, Pending::Greeting(Box::new(noise), second));
         Ok(())
@@ -589,8 +595,8 @@ impl Server<'_> {
                 "another device took the stream over".to_owned(),
             ));
             if let Some(word) = old.control.due(Instant::now()) {
-                let mut out = Vec::new();
-                send_sealed(&self.socket, old.address, &old.channel, &word, &mut out)?;
+                let (mut out, socket, urgent) = (Vec::new(), &self.socket, Carries::Urgent);
+                send_sealed(socket, old.address, &old.channel, &word, &mut out, urgent)?;
             }
         }
         let wanted = talking.wanted.unwrap_or(WantedDisplay {
@@ -719,7 +725,14 @@ impl Server<'_> {
                 continue;
             };
             if let Some(word) = talking.control.due(now) {
-                send_sealed(&self.socket, *address, &talking.channel, &word, &mut out)?;
+                send_sealed(
+                    &self.socket,
+                    *address,
+                    &talking.channel,
+                    &word,
+                    &mut out,
+                    Carries::Urgent,
+                )?;
             }
             let said_all = talking.tries_left == 0 && talking.control.is_settled();
             if said_all || now.duration_since(talking.heard) > SILENCE {
@@ -738,6 +751,7 @@ impl Server<'_> {
                 &active.channel,
                 &word,
                 &mut out,
+                Carries::Urgent,
             )?;
         }
         Ok(())
@@ -752,7 +766,7 @@ impl Server<'_> {
             .last_knock
             .is_none_or(|last| last.elapsed() >= KNOCK_EVERY);
         if due && self.active.is_none() && !self.pending.contains_key(&to) {
-            send_datagram(&self.socket, to, &[wire::KNOCK])?;
+            send_datagram(&self.socket, to, &[wire::KNOCK], Carries::Urgent)?;
             self.last_knock = Some(Instant::now());
         }
         Ok(())
@@ -841,6 +855,7 @@ impl Server<'_> {
                     &active.channel,
                     &word,
                     &mut out,
+                    Carries::Urgent,
                 ) {
                     tracing::debug!("the last word did not go out: {error}");
                 }

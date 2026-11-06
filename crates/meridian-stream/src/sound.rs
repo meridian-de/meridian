@@ -49,6 +49,7 @@ use pipewire::{
 
 use crate::{
     net::{
+        Carries,
         playout::{CHANNELS, Playout, RATE},
         secure::Channel,
         wire::{AUDIO, Level, Reader},
@@ -386,6 +387,7 @@ impl Encoding {
                         &self.listener.channel,
                         &plain,
                         &mut self.scratch,
+                        Carries::Urgent,
                     ) {
                         tracing::debug!("cannot send sound: {error}");
                     }
