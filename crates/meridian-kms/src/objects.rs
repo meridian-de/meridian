@@ -132,8 +132,9 @@ impl Device {
 
         let mut connectors = Vec::new();
         for &handle in resources.connectors() {
-            // Without forcing a probe: the kernel probes on hotplug, and a
-            // probe can take a display's link down for a moment.
+            // Without forcing a probe, which can take a display's link down
+            // for a moment: a connector about to be driven is probed alone
+            // (`probe_modes`).
             let info = card
                 .get_connector(handle, false)
                 .map_err(|error| KmsError::Call("reading a connector", error))?;
@@ -205,6 +206,19 @@ impl Device {
             crtcs,
             planes,
         })
+    }
+
+    /// The modes a connector's display has, probed for: reading it without
+    /// gives what the kernel last probed for, which can be the one mode it
+    /// was lit in at boot.
+    ///
+    /// # Errors
+    /// When the card cannot be read.
+    pub fn probe_modes(&self, handle: connector::Handle) -> Result<Vec<Mode>, KmsError> {
+        self.card()
+            .get_connector(handle, true)
+            .map(|info| info.modes().to_vec())
+            .map_err(|error| KmsError::Call("probing a connector", error))
     }
 
     fn formats_in(&self, props: &Props, name: &str) -> Option<Vec<Format>> {

@@ -1228,7 +1228,7 @@ impl Tty {
     }
 
     fn scan(&mut self) -> (Vec<Output>, Vec<Output>) {
-        let objects = match self.device.objects() {
+        let mut objects = match self.device.objects() {
             Ok(objects) => objects,
             Err(error) => {
                 warn!("cannot list the displays: {error}");
@@ -1250,6 +1250,20 @@ impl Tty {
             }
         }
         self.lend_out(&objects);
+        for connector in &mut objects.connectors {
+            let driven = self
+                .screens
+                .iter()
+                .any(|screen| screen.connector.handle == connector.handle);
+            if !connector.connected || connector.non_desktop() || driven {
+                continue;
+            }
+            match self.device.probe_modes(connector.handle) {
+                Ok(modes) if !modes.is_empty() => connector.modes = modes,
+                Ok(_) => {}
+                Err(error) => warn!("{} keeps the modes last probed: {error}", connector.name),
+            }
+        }
         let undriven: Vec<&Connector> = objects
             .connectors
             .iter()
