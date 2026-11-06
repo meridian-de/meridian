@@ -30,7 +30,7 @@ use super::{
     },
     committer::{Committer, CursorFeed, Hold},
     overlay::{OnPlane, Overlay, Promotions},
-    pacing::{DrawnFor, direct_lead, fence_deadline},
+    pacing::{DrawnFor, Grid, direct_lead, fence_deadline},
     picture::{Picture, unchanged},
     yuv,
 };
@@ -289,10 +289,11 @@ pub(super) struct Screen {
     pub picture: Picture,
     /// The refresh the last frame was drawn or held for.
     pub drawn_for: DrawnFor,
-    /// When the display last refreshed, and the refresh's sequence where
-    /// its event said.
+    /// When the display last refreshed, on its grid, and the refresh's
+    /// sequence where its event said.
     pub refreshed: Instant,
     pub sequence: Option<u64>,
+    pub grid: Grid,
     /// When it last showed a frame queued on it, since it was lit.
     pub flipped: Option<Instant>,
     /// When a frame was first asked for since it last took one.
@@ -371,6 +372,7 @@ impl Screen {
             drawn_for: DrawnFor::default(),
             refreshed: now,
             sequence: None,
+            grid: Grid::default(),
             flipped: None,
             asked: None,
             told: None,

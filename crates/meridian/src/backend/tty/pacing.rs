@@ -1,7 +1,10 @@
 //! When a display's next frame is drawn and when it is shown, from when
 //! it last refreshed.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 /// Margin a frame's drawing starts ahead of its refresh beyond the longest
 /// recent draw, and the least lead there is. The draw is CPU time; the GPU,
@@ -170,6 +173,79 @@ pub(super) fn direct_lead(period: Duration) -> Lead {
     Lead {
         ahead,
         least: ahead,
+    }
+}
+
+/// How many refreshes back the flips a display's grid is fitted to reach.
+const GRID_SPAN: u32 = 64;
+
+/// A display's refreshes, placed by the flips it told of lately. The time a
+/// flip event carries can be off its refresh: on the tablet's msm they lie
+/// in a band 0.75 ms wide, enough for a client timing its frames 0.5 ms
+/// ahead of a refresh by one flip to be a refresh late by the next. Each
+/// refresh is placed where the flips of the last [`GRID_SPAN`] refreshes
+/// put it on average, whole periods apart; after a longer rest, where its
+/// own flip does. The periods between flips are counted from their times:
+/// msm's vblank count stands still while its interrupt is off, 6 across a
+/// rest of 34 refreshes.
+#[derive(Debug, Default)]
+pub(super) struct Grid {
+    heard: VecDeque<Instant>,
+    period: Duration,
+}
+
+impl Grid {
+    /// Where the refresh whose flip was told at `at` lies on the grid of a
+    /// display refreshing every `period`.
+    pub fn place(&mut self, at: Instant, period: Duration) -> Instant {
+        if period != self.period {
+            self.heard.clear();
+            self.period = period;
+        }
+        if period.is_zero() {
+            return at;
+        }
+        let reach = period * GRID_SPAN;
+        self.heard
+            .retain(|&time| time <= at && at.duration_since(time) < reach);
+        self.heard.push_back(at);
+        let period = nanos(period);
+        let sum: i128 = self
+            .heard
+            .iter()
+            .map(|&time| {
+                let before = -apart(time, at);
+                let periods = (before + period / 2) / period;
+                periods * period - before
+            })
+            .sum();
+        let count = i128::try_from(self.heard.len()).unwrap_or(1);
+        shifted(at, sum / count)
+    }
+
+    /// Flips that come as soon as a frame is ready say nothing of a grid.
+    pub fn forget(&mut self) {
+        self.heard.clear();
+    }
+}
+
+fn nanos(span: Duration) -> i128 {
+    i128::try_from(span.as_nanos()).unwrap_or(i128::MAX)
+}
+
+fn apart(at: Instant, from: Instant) -> i128 {
+    match at.checked_duration_since(from) {
+        Some(later) => nanos(later),
+        None => -nanos(from - at),
+    }
+}
+
+fn shifted(at: Instant, by: i128) -> Instant {
+    let span = Duration::from_nanos(u64::try_from(by.unsigned_abs()).unwrap_or(u64::MAX));
+    if by >= 0 {
+        at.checked_add(span).unwrap_or(at)
+    } else {
+        at.checked_sub(span).unwrap_or(at)
     }
 }
 
@@ -893,5 +969,49 @@ mod tests {
         shown_after(&mut wake, &mut at, 20 * MS, 3 * MS);
         assert_eq!(wake.expected(at + 100 * MS), 2 * MS);
         assert_eq!(wake.expected(at + 4 * MS), MS);
+    }
+
+    #[test]
+    fn a_refresh_is_placed_where_the_flips_before_it_put_it_on_average() {
+        let start = Instant::now();
+        let mut grid = Grid::default();
+        let off = [-300, 300, -100, 100, -250, 250, 0, -50, 50];
+        let mut placed = start;
+        // Every other refresh flips, as while something moves at half rate.
+        for (refresh, &off) in (0_u32..128).step_by(2).zip(off.iter().cycle()) {
+            placed = grid.place(shifted(start + PERIOD * refresh, off * 1000), PERIOD);
+        }
+        let truth = start + PERIOD * 126;
+        assert!(
+            apart(placed, truth).abs() < 30_000,
+            "{:?}",
+            apart(placed, truth)
+        );
+    }
+
+    #[test]
+    fn after_a_rest_longer_than_the_grid_reaches_a_refresh_is_where_its_flip_says() {
+        let start = Instant::now();
+        let mut grid = Grid::default();
+        for refresh in 0..10 {
+            grid.place(start + PERIOD * refresh, PERIOD);
+        }
+        let later = start + PERIOD * 500 + MS / 2;
+        assert_eq!(grid.place(later, PERIOD), later);
+        let sooner = start + PERIOD * 5;
+        assert_eq!(
+            Grid::default().place(sooner, PERIOD),
+            sooner,
+            "nothing heard before"
+        );
+    }
+
+    #[test]
+    fn a_grid_starts_over_at_another_period() {
+        let start = Instant::now();
+        let mut grid = Grid::default();
+        grid.place(start, PERIOD);
+        let at = start + 3 * MS;
+        assert_eq!(grid.place(at, PERIOD / 2), at);
     }
 }

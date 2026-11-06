@@ -1792,14 +1792,20 @@ impl State {
             }
             screen.shown();
             let now = Instant::now();
-            screen.refreshed = if monotonic {
+            let stamped = if monotonic {
                 now.checked_sub(clock::now().saturating_sub(flip.time))
                     .unwrap_or(now)
             } else {
                 now
             };
-            screen.sequence = Some(u64::from(flip.sequence));
             let period = refresh_period(&screen.output).unwrap_or(FRAME);
+            screen.refreshed = if screen.following() {
+                screen.grid.forget();
+                stamped
+            } else {
+                screen.grid.place(stamped, period)
+            };
+            screen.sequence = Some(u64::from(flip.sequence));
             let late = screen
                 .flip
                 .aimed
@@ -1820,7 +1826,7 @@ impl State {
             if let Some(log) = &mut tty.log
                 && let Err(error) = log.write(
                     &screen.output.name(),
-                    screen.refreshed,
+                    stamped,
                     Some(flip.sequence),
                     &screen.flip,
                     game,
@@ -1832,10 +1838,11 @@ impl State {
             }
             if let Some(feedback) = screen.feedback.take() {
                 let refresh = screen.refresh();
-                let (time, flags) = if monotonic {
-                    (flip.time, Kind::Vsync | Kind::HwClock | Kind::HwCompletion)
+                let time = clock::of(screen.refreshed);
+                let flags = if monotonic {
+                    Kind::Vsync | Kind::HwClock | Kind::HwCompletion
                 } else {
-                    (clock::now(), Kind::Vsync | Kind::HwCompletion)
+                    Kind::Vsync | Kind::HwCompletion
                 };
                 // Shown from its own buffer, the covering window is all
                 // there is to see.
