@@ -1517,7 +1517,7 @@ impl Player {
     fn decode(&mut self) -> Result<(), ConnectError> {
         while let Some(next) = self.queue.front() {
             let mut sets = nal::ParameterSets::default();
-            sets.hear(nal::Codec::H265, &next.bytes);
+            sets.hear_ahead(nal::Codec::H265, &next.bytes);
             let told = sets.sps.as_deref().and_then(nal::h265_size);
             if let Some(told) = told
                 && self.decoder.is_some()

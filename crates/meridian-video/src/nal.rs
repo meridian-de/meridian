@@ -17,6 +17,14 @@ impl Codec {
             Self::H265 => (first >> 1) & 0x3f,
         }
     }
+
+    fn is_picture(self, unit: &[u8]) -> bool {
+        let kind = self.unit_type(unit);
+        match self {
+            Self::H264 => (1..=5).contains(&kind),
+            Self::H265 => kind < 32,
+        }
+    }
 }
 
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
@@ -34,14 +42,28 @@ impl ParameterSets {
     /// too.
     pub fn hear(&mut self, codec: Codec, stream: &[u8]) {
         for unit in units(stream) {
-            let kept = match (codec, codec.unit_type(unit)) {
-                (Codec::H265, 32) => &mut self.vps,
-                (Codec::H264, 7) | (Codec::H265, 33) => &mut self.sps,
-                (Codec::H264, 8) | (Codec::H265, 34) => &mut self.pps,
-                _ => continue,
-            };
-            *kept = Some(unit.to_vec());
+            self.take(codec, unit);
         }
+    }
+
+    /// Takes in the parameter sets ahead of the first picture in `stream`,
+    /// where a picture's own come, without reading the picture through.
+    pub fn hear_ahead(&mut self, codec: Codec, stream: &[u8]) {
+        let mut next = start_after(stream, 0);
+        while let Some(start) = next.filter(|&start| !codec.is_picture(&stream[start..])) {
+            next = start_after(stream, start);
+            self.take(codec, unit_at(stream, start, next));
+        }
+    }
+
+    fn take(&mut self, codec: Codec, unit: &[u8]) {
+        let kept = match (codec, codec.unit_type(unit)) {
+            (Codec::H265, 32) => &mut self.vps,
+            (Codec::H264, 7) | (Codec::H265, 33) => &mut self.sps,
+            (Codec::H264, 8) | (Codec::H265, 34) => &mut self.pps,
+            _ => return,
+        };
+        *kept = Some(unit.to_vec());
     }
 
     /// The sets as they start an Annex B stream.
@@ -65,32 +87,36 @@ impl ParameterSets {
     }
 }
 
-/// The NAL units of an Annex B stream, without their start codes.
+/// The NAL units of an Annex B stream, without their start codes, found
+/// as they are asked for.
 pub fn units(stream: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let mut starts = Vec::new();
-    let mut at = 0;
-    while at + 3 <= stream.len() {
-        if stream[at..at + 3] == [0, 0, 1] {
-            starts.push(at + 3);
-            at += 3;
-        } else {
-            at += 1;
-        }
-    }
-    let ends: Vec<usize> = starts
-        .iter()
-        .skip(1)
-        .map(|&next| next - 3)
-        .chain(std::iter::once(stream.len()))
-        .collect();
-    starts.into_iter().zip(ends).map(move |(start, end)| {
-        // A four byte start code, or trailing zeros, end in zeros.
-        let mut end = end;
-        while end > start && stream[end - 1] == 0 {
-            end -= 1;
-        }
-        &stream[start..end]
+    let mut next = start_after(stream, 0);
+    std::iter::from_fn(move || {
+        let start = next?;
+        next = start_after(stream, start);
+        Some(unit_at(stream, start, next))
     })
+}
+
+fn unit_at(stream: &[u8], start: usize, next: Option<usize>) -> &[u8] {
+    // A four byte start code, or trailing zeros, end in zeros.
+    let mut end = next.map_or(stream.len(), |next| next - 3);
+    while end > start && stream[end - 1] == 0 {
+        end -= 1;
+    }
+    &stream[start..end]
+}
+
+fn start_after(stream: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    while let Some(one) = stream.get(at + 2..)?.iter().position(|&byte| byte == 1) {
+        let one = at + 2 + one;
+        if stream[one - 2] == 0 && stream[one - 1] == 0 {
+            return Some(one + 1);
+        }
+        at = one - 1;
+    }
+    None
 }
 
 /// Where each picture of an Annex B H.265 stream lies in it, with the parameter
@@ -389,6 +415,17 @@ mod tests {
     #[test]
     fn the_size_of_a_sequence_is_read_cropped() {
         assert_eq!(h265_size(SPS), Some((256, 128)));
+    }
+
+    #[test]
+    fn only_the_sets_ahead_of_a_picture_are_heard_ahead() {
+        let slice: &[u8] = &[0x26, 0x01, 0xaf];
+        let later: &[u8] = &[0x42, 0x01, 0x07];
+        let mut sets = ParameterSets::default();
+        sets.hear_ahead(Codec::H265, &annex_b(&[VPS, PPS, slice, later]));
+        assert_eq!(sets.vps.as_deref(), Some(VPS));
+        assert_eq!(sets.pps.as_deref(), Some(PPS));
+        assert_eq!(sets.sps, None);
     }
 
     #[test]
