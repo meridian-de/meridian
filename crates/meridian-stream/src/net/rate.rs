@@ -79,6 +79,7 @@ pub struct RateControl {
     last_given_up: u64,
     calm_until: Instant,
     lossy: bool,
+    queueing: bool,
 }
 
 impl RateControl {
@@ -106,6 +107,7 @@ impl RateControl {
             last_given_up: 0,
             calm_until: now,
             lossy: false,
+            queueing: false,
         }
     }
 
@@ -156,15 +158,13 @@ impl RateControl {
 
     /// Takes in a report.
     pub fn report(&mut self, report: &Report, now: Instant) {
-        self.count_losses(report, now);
-        let Some(arrival) = report.arrival else {
-            return;
-        };
-        if self.last_number.is_some_and(|last| arrival.number <= last) {
-            return;
+        if let Some(arrival) = report.arrival
+            && self.last_number.is_none_or(|last| arrival.number > last)
+        {
+            self.last_number = Some(arrival.number);
+            self.arrived(&arrival, now);
         }
-        self.last_number = Some(arrival.number);
-        self.arrived(&arrival, now);
+        self.count_losses(report, now);
     }
 
     fn arrived(&mut self, arrival: &Arrival, now: Instant) {
@@ -187,6 +187,7 @@ impl RateControl {
             .cast_signed();
 
         let overran = queued > self.period_us / 2 || queued + busy > self.period_us;
+        self.queueing = overran;
         if overran {
             let sent = shards::bytes_through(
                 arrival.bytes as usize,
@@ -285,7 +286,8 @@ impl RateControl {
             report.shards_lost,
             report.shards_given_up,
         );
-        self.losses.push_back((now, got, lost));
+        self.losses
+            .push_back((now, got, if self.queueing { 0 } else { lost }));
         while self
             .losses
             .front()
@@ -329,6 +331,7 @@ mod tests {
         free_us: f64,
         base_us: f64,
         got: u64,
+        lost: u64,
     }
 
     impl Link {
@@ -339,6 +342,7 @@ mod tests {
                 free_us: 0.0,
                 base_us: 1500.0,
                 got: 0,
+                lost: 0,
             }
         }
 
@@ -370,11 +374,13 @@ mod tests {
             let first_came = starts + self.base_us + jitter_us + each * 8.0 / capacity * 1e6;
             let last_came = done + self.base_us + jitter_us;
             self.got += came as u64;
+            self.lost += (originals + recovery - came) as u64;
             let whole = came >= originals;
             let report = Report {
                 good: whole.then_some(number),
                 lost: (!whole).then_some(number),
                 shards_got: self.got,
+                shards_lost: self.lost,
                 arrival: (came > 0).then(|| Arrival {
                     number,
                     first_sent_us: at_us as u64 + 1_000_000,
@@ -526,6 +532,26 @@ mod tests {
         assert!((rate.bits() as f64) < thin, "{}", rate.bits());
         let bits = run(&mut rate, &mut link, 720, 120e6, |_| 0.0);
         assert_eq!(bits.last(), Some(&(START * 2)), "{bits:?}");
+    }
+
+    #[test]
+    fn shards_a_full_link_drops_send_no_more_recovery_shards() {
+        let start = 4_500_000;
+        let mut link = Link::new();
+        let mut rate = RateControl::new(start, start * 2, PERIOD, SHARD, link.start);
+        run(&mut rate, &mut link, 270, 120e6, |_| 0.0);
+        let thin = 1e6;
+        let mut sent = 0.0;
+        for at in 0..270 {
+            let (report, heard) = link.send(&rate, thin, 5_000 * 8, 0.0);
+            rate.report(&report, heard);
+            assert_eq!(rate.overhead(), CALM, "picture {at}");
+            if at >= 90 {
+                let picture = (rate.bits() / 90).min(5_000 * 8) as usize / 8;
+                sent += shards::sent_bytes(picture, rate.overhead(), SHARD) as f64 * 8.0 / 2.0;
+            }
+        }
+        assert!(sent < thin, "{sent} bits a second sent");
     }
 
     #[test]
