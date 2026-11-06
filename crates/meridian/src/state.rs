@@ -60,7 +60,6 @@ use crate::{
     pointer::HotCorner,
     presentation::{Presented, Refresh},
     priority::Priority,
-    realtime,
     render::snapshot::Snapshot,
     scratchpad::Scratchpad,
     screen_time::{self, ScreenTime},
@@ -811,7 +810,8 @@ impl State {
         spawner::raise_open_files();
         let system_bus = session::bus_address(&config.environment, gio::BusType::System);
         if config.realtime {
-            realtime::start(system_bus.clone());
+            let address = system_bus.clone();
+            meridian_realtime::start(Arc::new(move || session::system_bus(address.as_deref())));
         }
         // Otherwise only on a system bus of its own, as in tests.
         if (config.accelerometer || system_bus.is_some())
@@ -1174,7 +1174,7 @@ impl State {
         most: Option<Duration>,
     ) -> anyhow::Result<()> {
         let now = Instant::now();
-        realtime::keep();
+        meridian_realtime::keep();
         // While every display is about to show a frame, the next waits for
         // one to say it has; the deadline after that is only there in case
         // none ever does.

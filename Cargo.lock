@@ -2565,6 +2565,7 @@ dependencies = [
  "meridian-kms",
  "meridian-malloc",
  "meridian-motion",
+ "meridian-realtime",
  "meridian-style",
  "meridian-testing",
  "meridian-text",
@@ -2962,6 +2963,17 @@ dependencies = [
  "wayland-protocols",
  "wayland-scanner",
  "zeroize",
+]
+
+[[package]]
+name = "meridian-realtime"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "libc",
+ "rustix 1.1.5",
+ "tracing",
 ]
 
 [[package]]

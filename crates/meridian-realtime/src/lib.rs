@@ -1,18 +1,18 @@
-//! The compositor's loop run ahead of every app: realtime scheduling for its
-//! thread, asked of rtkit on the system bus, so input and frames wait for
-//! nothing the apps run. At the lowest realtime priority, below audio's.
+//! A loop run ahead of everything else on the machine: realtime scheduling
+//! for its thread, asked of rtkit on the system bus, so that what it waits
+//! for, input and frames, waits for nothing else. At the lowest realtime
+//! priority, below audio's.
 //!
-//! The GPU driver's own threads, which the loop hands its drawing to and
-//! waits on every frame, are asked for with it: left behind the apps, they
-//! would hold the loop up behind them anyway. So are the threads the
-//! displays' frames are committed from, which join as displays come.
+//! The threads the loop hands its work to and waits on are asked for with
+//! it: left behind, they would hold the loop up anyway. Those of the GPU
+//! driver are found by their names; others join as they start.
 //!
 //! A realtime thread that never sleeps would hold its CPU from everything
 //! else. The kernel counts how long each runs without sleeping; at a soft
 //! limit the loop and the threads with it go back to normal scheduling,
 //! well before the hard limit, where the kernel would kill them, and ask
 //! again a little later, later each time one keeps running too long. Back
-//! to normal, the loop still runs ahead of the apps at a raised nice level,
+//! to normal, the loop still runs ahead of the rest at a raised nice level,
 //! which realtime scheduling keeps for it.
 //!
 //! rtkit takes realtime scheduling back without a signal when its watchdog
@@ -27,7 +27,7 @@
 
 use std::{
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
     },
     thread,
@@ -38,9 +38,10 @@ use gio::prelude::*;
 use rustix::process::{Resource, Rlimit};
 use tracing::{info, warn};
 
-use crate::session;
-
 const RTKIT: &str = "org.freedesktop.RealtimeKit1";
+
+/// What connects to the system bus rtkit is asked on, each time it is.
+pub type SystemBus = Arc<dyn Fn() -> Option<gio::DBusConnection> + Send + Sync>;
 
 const PRIORITY: u32 = 1;
 
@@ -90,7 +91,7 @@ enum Answer {
 
 struct Keeper {
     threads: Vec<i32>,
-    address: Option<String>,
+    bus: SystemBus,
     asking: bool,
     had: bool,
     due: bool,
@@ -101,8 +102,8 @@ struct Keeper {
 }
 
 /// Asks for realtime scheduling for the calling thread, the loop's, on the
-/// system bus at `address`, or the system's own with none.
-pub fn start(address: Option<String>) {
+/// system bus `bus` connects to.
+pub fn start(bus: SystemBus) {
     if let Err(error) = limit_time(HARD) {
         warn!("the loop is not realtime: the time it may run is not limited: {error}");
         return;
@@ -122,7 +123,7 @@ pub fn start(address: Option<String>) {
     let now = Instant::now();
     *keeper() = Some(Keeper {
         threads: threads.clone(),
-        address: address.clone(),
+        bus: Arc::clone(&bus),
         asking: true,
         had: false,
         due: false,
@@ -131,7 +132,7 @@ pub fn start(address: Option<String>) {
         ran_long: None,
         refused: 0,
     });
-    ask(&threads, address);
+    ask(&threads, bus);
 }
 
 /// Has thread `tid` run at realtime priority with the loop, asked for as
@@ -230,7 +231,7 @@ pub fn keep() {
     if keeper.due && !has {
         keeper.due = false;
         keeper.asking = true;
-        ask(&keeper.threads, keeper.address.clone());
+        ask(&keeper.threads, Arc::clone(&keeper.bus));
     }
 }
 
@@ -257,7 +258,7 @@ fn limit_time(hard: u64) -> rustix::io::Result<()> {
     Ok(())
 }
 
-fn ask(threads: &[i32], address: Option<String>) {
+fn ask(threads: &[i32], bus: SystemBus) {
     let threads: Vec<u64> = threads
         .iter()
         .map(|tid| u64::from(tid.unsigned_abs()))
@@ -265,8 +266,7 @@ fn ask(threads: &[i32], address: Option<String>) {
     let asked = thread::Builder::new()
         .name("realtime".to_owned())
         .spawn(move || {
-            let answer = session::system_bus(address.as_deref())
-                .map_or(Answer::Absent, |bus| ask_rtkit(&bus, &threads));
+            let answer = bus().map_or(Answer::Absent, |bus| ask_rtkit(&bus, &threads));
             answered(answer);
         });
     if let Err(error) = asked {

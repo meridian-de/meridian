@@ -19,8 +19,6 @@ use calloop::channel::Sender;
 use meridian_kms::{Card, Commit, KmsError, Request, drm::control::crtc};
 use tracing::warn;
 
-use crate::realtime;
-
 /// How long a commit made on the loop waits at most for the thread to be
 /// done with those handed to it.
 const IDLE_WAIT: Duration = Duration::from_secs(1);
@@ -82,7 +80,7 @@ impl Committer {
             Ok(thread) => {
                 let tid = told.recv().ok();
                 if let Some(tid) = tid {
-                    realtime::join(tid);
+                    meridian_realtime::join(tid);
                 }
                 (Some(jobs), Some(thread), tid)
             }
@@ -150,7 +148,7 @@ impl Committer {
 impl Drop for Committer {
     fn drop(&mut self) {
         if let Some(tid) = self.tid {
-            realtime::leave(tid);
+            meridian_realtime::leave(tid);
         }
         self.jobs = None;
         if let Some(thread) = self.thread.take() {
