@@ -532,9 +532,12 @@ pub fn start(
         .spawn(move || {
             // Kept for as long as the window has what they asked for.
             let _kept = (inhibiting, inhibitor, seat);
+            let tid = rustix::thread::gettid().as_raw_nonzero().get();
+            meridian_realtime::join(tid);
             if run(&connection, queue, &mut hands, &from_pc, &wake).is_err() {
                 tracing::warn!("lost the compositor following the hands");
             }
+            meridian_realtime::leave(tid);
         })?;
     Ok(told)
 }

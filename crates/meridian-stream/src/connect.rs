@@ -956,7 +956,10 @@ fn start_listening(
         wake,
     };
     thread::spawn(move || {
+        let tid = rustix::thread::gettid().as_raw_nonzero().get();
+        meridian_realtime::join(tid);
         let ended = listening.listen();
+        meridian_realtime::leave(tid);
         let Listening {
             pictures,
             wake,
@@ -1090,6 +1093,12 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
     let mut reached = reaching.reach(&mut || Ok(()))?;
     let link = Link::new(Arc::clone(&socket), reached.way.clone());
     let (mut player, mut kept) = Player::open(cli, &reached, link)?;
+    // Pictures go from the network to the decoder and the screen on this
+    // thread and the one listening, input on the hands' thread: behind
+    // whatever else runs here, each picture would wait for it.
+    meridian_realtime::start(Arc::new(|| {
+        gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).ok()
+    }));
     loop {
         player.begin(cli, &reached, &panel);
         let from_network = start_listening(
@@ -1290,6 +1299,7 @@ impl Player {
             }
             self.decode()?;
             self.try_size();
+            meridian_realtime::keep();
             self.wait(wake)?;
             self.follow_window()?;
         }
