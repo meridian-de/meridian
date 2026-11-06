@@ -53,6 +53,30 @@ fn fitted(bytes: usize, most: usize) -> usize {
     bytes.div_ceil(originals).next_multiple_of(2).clamp(2, most)
 }
 
+/// The bytes a picture of `bytes` goes in, with its recovery shards for
+/// `overhead` more, each shard at most `most` long in a datagram of its own.
+pub fn sent_bytes(bytes: usize, overhead: f32, most: usize) -> usize {
+    let (originals, recovery) = counts(bytes, overhead, most);
+    (originals + recovery) * (fitted(bytes, most) + SEALING + ShardHeader::SIZE)
+}
+
+/// The most bytes a picture can have and go, as [`sent_bytes`] counts, in
+/// `budget`. One just over a whole number of shards can take less than one
+/// just under, its shards each shorter, so every count of them is tried.
+pub fn fitting(budget: usize, overhead: f32, most: usize) -> usize {
+    let around = SEALING + ShardHeader::SIZE;
+    (1..=budget / most + 1)
+        .filter_map(|originals| {
+            let (_, recovery) = counts(originals * most, overhead, most);
+            let shard = (budget / (originals + recovery)).saturating_sub(around) & !1;
+            let bytes = originals * shard.min(most);
+            // Fewer bytes go in fewer shards, as counted for another count.
+            (originals == 1 || bytes > (originals - 1) * most).then_some(bytes)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// The shards of a picture, each at most `most` long: its own, then those
 /// to recover them from.
 ///
@@ -359,6 +383,8 @@ mod tests {
     use super::*;
     use crate::net::LEAST_DATAGRAM;
 
+    const OVERHEAD_SOME: f32 = 0.12;
+
     fn picture(length: usize) -> Vec<u8> {
         (0..length).map(|at| (at * 31 % 251) as u8).collect()
     }
@@ -486,6 +512,22 @@ mod tests {
             .filter(|(at, _)| at % 7 != 3)
             .find_map(|(_, (header, shard))| assembler.take(&header, shard, now).unwrap());
         assert_eq!(whole.map(|whole| whole.bytes), Some(content));
+    }
+
+    #[test]
+    fn what_fits_a_budget_goes_in_it_and_nothing_much_larger_would() {
+        for bytes in [0, 1, 300, 1399, 1400, 1401, 2800, 30_000, 250_000] {
+            for overhead in [OVERHEAD_SOME, 0.3] {
+                let sent = sent_bytes(bytes, overhead, SHARD_BYTES);
+                let fits = fitting(sent, overhead, SHARD_BYTES);
+                assert!(fits >= bytes, "{bytes}: {fits} in {sent}");
+                assert!(sent_bytes(fits, overhead, SHARD_BYTES) <= sent, "{bytes}");
+            }
+        }
+        // A small picture's two recovery shards make it cost three times its
+        // size, a large one's barely more than its share.
+        assert_eq!(sent_bytes(300, 0.1, SHARD_BYTES), 3 * (300 + SEALING + ShardHeader::SIZE));
+        assert!(sent_bytes(100_000, 0.1, SHARD_BYTES) < 100_000 * 6 / 5);
     }
 
     #[test]

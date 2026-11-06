@@ -14,7 +14,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::wire::{Arrival, Report};
+use super::{
+    shards,
+    wire::{Arrival, Report},
+};
 
 const OVERRUNS_TO_CUT: u32 = 3;
 const QUEUED_LITTLE_US: i64 = 2_000;
@@ -53,6 +56,7 @@ pub struct RateControl {
     bits: u64,
     most: u64,
     period_us: i64,
+    shard: usize,
     delays: VecDeque<(Instant, i64)>,
     through: VecDeque<(u64, u32)>,
     last_number: Option<u32>,
@@ -72,13 +76,14 @@ pub struct RateControl {
 
 impl RateControl {
     /// From `start` bits a second, never more than `most`, for pictures every
-    /// `period`.
-    pub fn new(start: u64, most: u64, period: Duration, now: Instant) -> Self {
+    /// `period` in shards of at most `shard` bytes.
+    pub fn new(start: u64, most: u64, period: Duration, shard: usize, now: Instant) -> Self {
         let bits = start.min(most);
         Self {
             bits,
             most,
             period_us: i64::try_from(period.as_micros()).unwrap_or(i64::MAX).max(1),
+            shard,
             delays: VecDeque::new(),
             through: VecDeque::new(),
             last_number: None,
@@ -179,8 +184,11 @@ impl RateControl {
 
         let overran = queued > self.period_us / 2 || queued + busy > self.period_us;
         if overran {
-            self.through
-                .push_back((arrival.last_came_us, arrival.bytes));
+            let sent = shards::sent_bytes(arrival.bytes as usize, self.overhead(), self.shard);
+            self.through.push_back((
+                arrival.last_came_us,
+                u32::try_from(sent).unwrap_or(u32::MAX),
+            ));
             let over = u64::try_from(GOT_THROUGH_OVER.as_micros()).unwrap_or(u64::MAX);
             while self
                 .through
@@ -200,7 +208,9 @@ impl RateControl {
             if self.overruns >= OVERRUNS_TO_CUT {
                 self.overruns = 0;
                 if let Some(through) = self.got_through() {
-                    self.cut_to((through as f64 * BELOW_WHAT_GOT_THROUGH) as u64, now);
+                    let bits =
+                        self.pictures_going_in((through as f64 * BELOW_WHAT_GOT_THROUGH) as u64);
+                    self.cut_to(bits, now);
                 }
                 self.draining_until = now + DRAINING;
             }
@@ -210,6 +220,17 @@ impl RateControl {
         if queued < QUEUED_LITTLE_US {
             self.rise(now);
         }
+    }
+
+    fn pictures_going_in(&self, sent: u64) -> u64 {
+        let period_us = self.period_us.unsigned_abs();
+        let budget = sent * period_us / 8 / 1_000_000;
+        let picture = shards::fitting(
+            usize::try_from(budget).unwrap_or(usize::MAX),
+            self.overhead(),
+            self.shard,
+        );
+        picture as u64 * 8 * 1_000_000 / period_us
     }
 
     fn got_through(&self) -> Option<u64> {
@@ -287,6 +308,7 @@ mod tests {
 
     const START: u64 = 20_000_000;
     const PERIOD: Duration = Duration::from_micros(11_111);
+    const SHARD: usize = shards::SHARD_BYTES;
 
     struct Link {
         start: Instant,
@@ -318,10 +340,11 @@ mod tests {
         ) -> (Report, Instant) {
             let at_us = f64::from(self.sent) * PERIOD.as_micros() as f64;
             let bytes = (rate.bits() / 90).min(needs) / 8;
+            let sent = shards::sent_bytes(bytes as usize, rate.overhead(), SHARD) as f64;
             let pace = rate.bits() as f64 * 4.0;
-            let sending_us = bytes as f64 * 8.0 / pace * 1e6;
+            let sending_us = sent * 8.0 / pace * 1e6;
             let starts = self.free_us.max(at_us);
-            let on_link_us = bytes as f64 * 8.0 / capacity * 1e6;
+            let on_link_us = sent * 8.0 / capacity * 1e6;
             let done = (starts + on_link_us).max(at_us + sending_us);
             self.free_us = done;
             let first_came = starts + self.base_us + jitter_us + 1400.0 * 8.0 / capacity * 1e6;
@@ -364,7 +387,7 @@ mod tests {
     #[test]
     fn a_link_with_room_raises_the_rate_to_the_most_in_seconds() {
         let mut link = Link::new();
-        let mut rate = RateControl::new(START, START * 2, PERIOD, link.start);
+        let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, link.start);
         let bits = run(&mut rate, &mut link, 180, 200e6, |_| 0.0);
         assert_eq!(bits.last(), Some(&(START * 2)));
     }
@@ -372,7 +395,7 @@ mod tests {
     #[test]
     fn a_link_cut_to_a_third_is_followed_within_a_few_pictures() {
         let mut link = Link::new();
-        let mut rate = RateControl::new(START, START * 2, PERIOD, link.start);
+        let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, link.start);
         run(&mut rate, &mut link, 270, 120e6, |_| 0.0);
         assert_eq!(rate.bits(), START * 2);
         let capacity = START as f64 * 2.0 / 3.0;
@@ -393,17 +416,41 @@ mod tests {
     fn a_link_thinner_than_a_few_megabits_is_followed_down_too() {
         let start = 4_500_000;
         let mut link = Link::new();
-        let mut rate = RateControl::new(start, start * 2, PERIOD, link.start);
+        let mut rate = RateControl::new(start, start * 2, PERIOD, SHARD, link.start);
         let capacity = 1.5e6;
         run(&mut rate, &mut link, 90, capacity, |_| 0.0);
         let bits = run(&mut rate, &mut link, 90, capacity, |_| 0.0);
-        assert!(bits.iter().all(|&bits| (bits as f64) < capacity), "{bits:?}");
+        assert!(
+            bits.iter().all(|&bits| (bits as f64) < capacity),
+            "{bits:?}"
+        );
+    }
+
+    #[test]
+    fn small_pictures_filling_a_thin_link_are_cut_to_what_their_shards_take_of_it() {
+        let start = 4_500_000;
+        let mut link = Link::new();
+        let mut rate = RateControl::new(start, start * 2, PERIOD, SHARD, link.start);
+        let capacity = 2e6;
+        // A window moving, its pictures under a shard each, which go with two
+        // recovery shards: three times their bytes.
+        for _ in 0..270 {
+            let (report, heard) = link.send(&rate, capacity, 900 * 8, 0.0);
+            rate.report(&report, heard);
+        }
+        let picture = (rate.bits() / 90 / 8) as usize;
+        let sent = shards::sent_bytes(picture, rate.overhead(), SHARD) as f64 * 8.0 * 90.0;
+        assert!(
+            (capacity * 0.6..capacity).contains(&sent),
+            "{} bits a second of pictures, {sent} sent",
+            rate.bits()
+        );
     }
 
     #[test]
     fn arrivals_spread_by_a_few_milliseconds_never_cut_the_rate() {
         let mut link = Link::new();
-        let mut rate = RateControl::new(START, START * 2, PERIOD, link.start);
+        let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, link.start);
         // Up to four milliseconds late, in no order.
         let bits = run(&mut rate, &mut link, 900, 200e6, |at| {
             f64::from(at * 37 % 41) * 100.0
@@ -415,7 +462,7 @@ mod tests {
     #[test]
     fn after_a_cut_the_rate_comes_back_near_it_slowly() {
         let mut link = Link::new();
-        let mut rate = RateControl::new(START, START * 4, PERIOD, link.start);
+        let mut rate = RateControl::new(START, START * 4, PERIOD, SHARD, link.start);
         let capacity = START as f64 * 1.5;
         run(&mut rate, &mut link, 900, capacity, |_| 0.0);
         // Over ten seconds it stays near what the link takes, never far over.
@@ -431,7 +478,7 @@ mod tests {
     #[test]
     fn the_encoder_hears_of_falls_at_once_and_of_rises_gathered() {
         let now = Instant::now();
-        let mut rate = RateControl::new(START, START * 2, PERIOD, now);
+        let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, now);
         assert_eq!(rate.tell_encoder(now), None);
         rate.bits = START * 105 / 100;
         assert_eq!(rate.tell_encoder(now + TELL_RISES_EVERY), None);
@@ -457,7 +504,7 @@ mod tests {
     #[test]
     fn pictures_given_up_on_cut_the_rate_and_send_more_to_recover_from() {
         let now = Instant::now();
-        let mut rate = RateControl::new(START, START * 2, PERIOD, now);
+        let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, now);
         assert!((rate.overhead() - OVERHEAD_CALM).abs() < f32::EPSILON);
         rate.report(&losses(90, 10, 10), now);
         assert!(rate.bits() < START);
@@ -467,7 +514,7 @@ mod tests {
     #[test]
     fn recovery_shards_go_back_to_calm_once_nothing_is_lost_for_a_while() {
         let mut now = Instant::now();
-        let mut rate = RateControl::new(START, START * 2, PERIOD, now);
+        let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, now);
         rate.report(&losses(90, 10, 10), now);
         assert!((rate.overhead() - OVERHEAD_LOSSY).abs() < f32::EPSILON);
         for at in 1..=300 {
@@ -480,7 +527,7 @@ mod tests {
     #[test]
     fn shards_lost_and_made_up_for_send_more_to_recover_from_without_cutting() {
         let now = Instant::now();
-        let mut rate = RateControl::new(START, START * 2, PERIOD, now);
+        let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, now);
         rate.report(
             &Report {
                 shards_repaired: 5,
@@ -495,7 +542,7 @@ mod tests {
     #[test]
     fn it_never_goes_below_what_shows_a_picture_at_all() {
         let mut now = Instant::now();
-        let mut rate = RateControl::new(START, START, PERIOD, now);
+        let mut rate = RateControl::new(START, START, PERIOD, SHARD, now);
         for _ in 0..200 {
             now += CALM_AFTER_LOSS_CUT;
             rate.lost_a_picture(now);

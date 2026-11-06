@@ -656,7 +656,7 @@ impl Server<'_> {
             sound_away,
             to_try: 0,
             recovery: Recovery::default(),
-            rate: RateControl::new(1, 1, Duration::from_secs(1), now),
+            rate: RateControl::new(1, 1, Duration::from_secs(1), shards::SHARD_BYTES, now),
             told_bits: 0,
             refinement: Refinement::default(),
             kept_frame: None,
@@ -1087,6 +1087,7 @@ impl Active {
             start,
             start * MOST_OVER_START,
             Duration::from_secs(1) / rate.max(1),
+            self.shard_bytes,
             Instant::now(),
         );
         encoder.set_rate(start);
