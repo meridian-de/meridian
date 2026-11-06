@@ -27,12 +27,32 @@ pub const PAIR_PORT: u16 = PORT + 1;
 /// Kept below what any home network or tunnel over it carries.
 pub const DATAGRAM: usize = 1400;
 
-const DSCP_VIDEO: libc::c_int = 0x88;
+/// What a socket carries, for the class its datagrams are marked with: a
+/// Wi-Fi network queues each class apart, the urgent ahead of the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Carries {
+    /// Pictures, and what goes with them: AF41, the video queue.
+    Pictures,
+    /// Only small datagrams that cannot wait, input and what is said of
+    /// pictures that came: EF, the voice queue where the mapping of RFC 8325
+    /// is used and the video queue where the class's first bits are.
+    Urgent,
+}
+
+impl Carries {
+    fn class(self) -> libc::c_int {
+        match self {
+            Self::Pictures => 34 << 2,
+            Self::Urgent => 46 << 2,
+        }
+    }
+}
+
 const SOCKET_BUFFER: libc::c_int = 8 << 20;
 
-/// Sets what a socket carrying pictures is given by the network and the kernel.
-/// Each is only asked for: the kernel may hold it to less.
-pub fn tune(socket: &UdpSocket) {
+/// Sets what a socket is given by the network and the kernel, for what it
+/// `carries`. Each is only asked for: the kernel may hold it to less.
+pub fn tune(socket: &UdpSocket, carries: Carries) {
     let set = |level, name, value: libc::c_int, what: &str| {
         // SAFETY: the socket is open and the value lives through the call.
         let result = unsafe {
@@ -48,7 +68,12 @@ pub fn tune(socket: &UdpSocket) {
             tracing::debug!("cannot set {what}: {}", io::Error::last_os_error());
         }
     };
-    set(libc::IPPROTO_IP, libc::IP_TOS, DSCP_VIDEO, "the IP class");
+    set(
+        libc::IPPROTO_IP,
+        libc::IP_TOS,
+        carries.class(),
+        "the IP class",
+    );
     set(
         libc::SOL_SOCKET,
         libc::SO_SNDBUF,

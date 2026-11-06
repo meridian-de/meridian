@@ -1208,7 +1208,7 @@ enum EncodeFailure {
 pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
     let socket = UdpSocket::bind(("0.0.0.0", cli.port))?;
     socket.set_nonblocking(true)?;
-    net::tune(&socket);
+    net::tune(&socket, net::Carries::Pictures);
     tracing::info!("waiting on port {}", cli.port);
     let arrivals = Arrivals::start(&socket)?;
     let socket = Arc::new(socket);

@@ -1026,7 +1026,7 @@ impl Reaching<'_> {
 
 fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
     let socket = UdpSocket::bind(("0.0.0.0", cli.port))?;
-    net::tune(&socket);
+    net::tune(&socket, net::Carries::Urgent);
     let socket = Arc::new(socket);
     let identity = Identity::load()?;
     let panel = panel::read(cli.on.as_deref())?;
