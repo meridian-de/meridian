@@ -100,11 +100,21 @@ A key taken from a paired device still needs the password to connect.
 
 ## Getting the most from Wi-Fi
 
-Over Wi-Fi the machine's power saving costs more latency than anything else here,
-tens of milliseconds at the worst moments, and NetworkManager does not let a program
-change it for a connection in use. On the client it can be turned off for good with
-`wifi.powersave = 2` in a file under `/etc/NetworkManager/conf.d/`, for the battery it
-costs. The PC does best on a cable.
+The PC does best on a cable. The client does best on 5 or 6 GHz, on a channel
+without radar detection: an access point that hears radar on its channel has to
+leave it, and every device on it drops off while it moves, a stream with them.
+Where the access point offers airtime fairness, a slow device elsewhere in the house
+takes less of the stream's time. In a mesh, the client is best joined to the node
+the PC is wired to, as a hop between nodes over the air sends everything twice.
+
+A client's Wi-Fi power saving lets its radio sleep between beacons and the access
+point hold what comes for it meanwhile. While a stream is shown the client answers
+the PC several times a second, which can keep an adapter awake: on the tablet
+measured below, power saving on or off made no difference that could be measured.
+An adapter or access point that still holds pictures back costs tens of milliseconds
+at the worst moments, and NetworkManager does not let a program change power saving
+for a connection in use; it can be turned off for good with `wifi.powersave = 2` in
+a file under `/etc/NetworkManager/conf.d/`, for the battery it costs.
 
 Over Wi-Fi to a tablet with a Snapdragon 870 at 90 Hz from a PC with an RX 5700 XT,
 at half the panel's pixels, input took 28 ms to reach the screen (median, 37 ms at
