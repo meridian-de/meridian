@@ -41,6 +41,15 @@ pub struct Asked {
     pub due: Option<Instant>,
 }
 
+/// The pointer as the frame at hand is drawn: whether the cursor may show
+/// where it is ahead of the rest of the frame, and whether it moved since
+/// the frame before.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Pointing {
+    pub leads: bool,
+    pub moved: bool,
+}
+
 pub enum Backend {
     Headless(Box<Headless>),
     Nested(Box<Nested>),
@@ -228,11 +237,25 @@ impl Backend {
 
     /// Draws what changed on every output, and hands out the pictures
     /// waiting for a frame. The outputs whose picture changed.
-    pub fn render(&mut self, shell: &mut Shell, now: Instant, asked: Asked) -> Vec<Output> {
+    pub fn render(
+        &mut self,
+        shell: &mut Shell,
+        now: Instant,
+        asked: Asked,
+        pointing: Pointing,
+    ) -> Vec<Output> {
         match self {
             Self::Headless(headless) => headless.render(shell, now),
             Self::Nested(nested) => nested.render(shell, now),
-            Self::Tty(tty) => tty.render(shell, now, asked),
+            Self::Tty(tty) => tty.render(shell, now, asked, pointing),
+        }
+    }
+
+    /// The pointer moved, where the cursor may show ahead of the frame
+    /// drawn (`leads`).
+    pub fn pointer_moved(&mut self, shell: &Shell, leads: bool) {
+        if let Self::Tty(tty) = self {
+            tty.pointer_moved(shell, leads);
         }
     }
 

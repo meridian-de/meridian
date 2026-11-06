@@ -87,6 +87,16 @@ struct Place {
 }
 
 impl Place {
+    fn of(output: &Output) -> Self {
+        Self {
+            origin: output.current_location(),
+            scale: Scale::from(output.current_scale()),
+            area: output.current_mode().map(|mode| {
+                Rectangle::from_size(output.current_transform().transform_size(mode.size))
+            }),
+        }
+    }
+
     fn physical(&self, point: Point<f64, Logical>) -> Point<f64, Physical> {
         (point - self.origin.to_f64()).to_physical(self.scale)
     }
@@ -183,13 +193,7 @@ pub fn output_elements(
         .map(|window| window.dimmed.value(now) as f32)
         .collect();
     let windows_ids: Vec<WindowId> = shell.windows.iter().map(|window| window.id).collect();
-    let place = Place {
-        origin: output.current_location(),
-        scale: Scale::from(output.current_scale()),
-        area: output
-            .current_mode()
-            .map(|mode| Rectangle::from_size(output.current_transform().transform_size(mode.size))),
-    };
+    let place = Place::of(output);
     assets.glyphs.prepare(shell.desktop.look.hinting);
     assets.theme_icons.prepare(&shell.desktop.look.icon_theme);
     let mut painter = Painter::new(
@@ -405,6 +409,33 @@ pub fn output_elements(
         elements: painter.finished(),
         cursor,
         wallpaper,
+    }
+}
+
+/// The pointer's image as `output_elements` paints it over `output` at
+/// `now`, and nothing else.
+pub fn cursor_elements(
+    renderer: &mut Renderer,
+    assets: &Assets,
+    output: &Output,
+    target: &Target,
+    shell: &Shell,
+    now: Instant,
+) -> Painted {
+    let mut painter = Painter::new(
+        renderer,
+        assets,
+        (&shell.desktop.look, &shell.typesetter),
+        target,
+        Place::of(output),
+        now,
+    );
+    painter.cursor(&shell.cursor, shell.pointer);
+    let elements = painter.finished();
+    Painted {
+        cursor: 0..elements.len(),
+        wallpaper: elements.len(),
+        elements,
     }
 }
 

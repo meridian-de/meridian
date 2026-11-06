@@ -784,6 +784,17 @@ impl Gpu {
         self.elements_of(output, target, shell, now, cursor, None, panes)
     }
 
+    /// The cursor alone as an output shows it at `now`.
+    pub fn cursor_elements(
+        &mut self,
+        output: &Output,
+        target: &Target,
+        shell: &Shell,
+        now: Instant,
+    ) -> Painted {
+        render::cursor_elements(&mut self.renderer, &self.assets, output, target, shell, now)
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "the output, what it shows and what it is drawn in"

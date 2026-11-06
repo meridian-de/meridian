@@ -56,7 +56,7 @@ use self::{
     virtual_display::{Queued, VirtualDisplay},
 };
 use super::{
-    Asked, Backend,
+    Asked, Backend, Pointing,
     flip_log::{Flip, FlipLog},
     gpu::{Capture, Gpu, captured_on},
     memory::MemoryScreen,
@@ -873,7 +873,13 @@ impl Tty {
         clippy::too_many_lines,
         reason = "each display drawn, held or left dark, and its captures handed out"
     )]
-    pub fn render(&mut self, shell: &mut Shell, now: Instant, asked: Asked) -> Vec<Output> {
+    pub fn render(
+        &mut self,
+        shell: &mut Shell,
+        now: Instant,
+        asked: Asked,
+        pointing: Pointing,
+    ) -> Vec<Output> {
         let mut changed = Vec::new();
         let active = self.session.is_active();
         let animating = shell.animating();
@@ -903,6 +909,7 @@ impl Tty {
             if let Some(first) = asked.first {
                 screen.asked = Some(screen.asked.map_or(first, |kept| kept.min(first)));
             }
+            screen.pointing = pointing;
             // A frame the display never showed is let go of, for the next to
             // take its place; the kernel refuses it while that one is still
             // on its way.
@@ -1068,6 +1075,7 @@ impl Tty {
                     due: asked.due,
                     lead: Some(lead.ahead),
                     hitch: None,
+                    moved: None,
                     held: screen.hold.take(),
                     direct,
                     torn: direct && screen.torn,
@@ -1113,6 +1121,26 @@ impl Tty {
             self.keep_gpu_awake(now + period);
         }
         changed
+    }
+
+    /// The pointer moved: a commit held back for the cursor puts it where
+    /// the pointer is now, while it may lead the frame (`leads`).
+    pub fn pointer_moved(&mut self, shell: &Shell, leads: bool) {
+        if !leads {
+            return;
+        }
+        for screen in &self.screens {
+            if !screen.holds_for_cursor() {
+                continue;
+            }
+            // As the frame held back drew it, an animated cursor showing the
+            // same image.
+            let at = screen.drawn_for.refresh().unwrap_or_else(Instant::now);
+            let painted = self
+                .gpu
+                .cursor_elements(&screen.output, &screen.target, shell, at);
+            screen.follow_cursor(&painted);
+        }
     }
 
     /// Hands the GPU a run with nothing to draw when the pointer or a
@@ -1793,6 +1821,7 @@ impl State {
             if game {
                 screen.rhythm.shown(screen.refreshed);
             }
+            screen.flip.moved = screen.take_cursor_moved();
             if let Some(log) = &mut tty.log
                 && let Err(error) = log.write(
                     &screen.output.name(),

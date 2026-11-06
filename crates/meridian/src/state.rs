@@ -31,7 +31,9 @@ use wayland_server::{
 
 use crate::{
     animation::{Kind, Motion, Pose, Spring},
-    backend::{Asked, Backend, flip_log::FlipLog, headless::Headless, nested::Nested, tty::Tty},
+    backend::{
+        Asked, Backend, Pointing, flip_log::FlipLog, headless::Headless, nested::Nested, tty::Tty,
+    },
     capture::Captures,
     clock,
     config::{BackendKind, Config, SettingsSource},
@@ -110,6 +112,7 @@ pub struct State {
     pub(crate) fifo_surfaces: usize,
     pub(crate) unfinished: Vec<Client>,
     pointer_drawn: Point<f64, Logical>,
+    pointer_told: Point<f64, Logical>,
     early_frame: bool,
     pub backend: Backend,
     pub shell: Shell,
@@ -740,6 +743,7 @@ impl State {
             timed: Vec::new(),
             unfinished: Vec::new(),
             pointer_drawn: Point::default(),
+            pointer_told: Point::default(),
             fifo_surfaces: 0,
             early_frame: false,
             shell: Shell {
@@ -1201,6 +1205,11 @@ impl State {
             )
             .context("running the event loop")?;
         self.waking.look();
+        if self.shell.pointer != self.pointer_told {
+            self.pointer_told = self.shell.pointer;
+            let leads = self.cursor_leads();
+            self.backend.pointer_moved(&self.shell, leads);
+        }
         let now = Instant::now();
         self.backend.let_go_of_kept(now);
         self.shell.let_go_of_canvas_pictures(now);
@@ -1289,6 +1298,13 @@ impl State {
         self.pointer_drawn = self.shell.pointer;
     }
 
+    fn cursor_leads(&self) -> bool {
+        self.seat.pointer.pressed().is_empty()
+            && matches!(self.seat.pointer.grab(), None | Some(PointerGrab::Menus))
+            && self.shell.drag_icon.is_none()
+            && !self.seat.touch.holds_window()
+    }
+
     fn still(&self) -> bool {
         !self.shell.animating()
             && self.shell.pointer == self.pointer_drawn
@@ -1362,6 +1378,7 @@ impl State {
                 clients: clients.load(Ordering::Relaxed),
             });
         let timing = self.release_timed_updates(now);
+        let pointer_moved = self.shell.pointer != self.pointer_drawn;
         self.take_while_still();
         if self.backend.showing() {
             self.tell_taken();
@@ -1371,7 +1388,11 @@ impl State {
         self.backend.gpu_mut().cleanup();
         let captured = self.captured_outputs();
         self.backend.captured(&captured);
-        let changed = self.backend.render(&mut self.shell, now, asked);
+        let pointing = Pointing {
+            leads: self.cursor_leads(),
+            moved: pointer_moved,
+        };
+        let changed = self.backend.render(&mut self.shell, now, asked, pointing);
         if let Err(error) = self.backend.gpu_mut().renderer.flush() {
             tracing::warn!("the GPU did not take the frame's work: {error}");
         }

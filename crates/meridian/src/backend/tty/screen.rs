@@ -5,6 +5,10 @@
 use std::{
     os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -18,14 +22,15 @@ use tracing::warn;
 
 use super::{
     super::{
+        Pointing,
         flip_log::Flip,
         gpu::{Capture, Frames, Gpu},
         rhythm::Rhythm,
         signal::{HdrInfo, OutputMetadata},
     },
-    committer::Committer,
+    committer::{Committer, CursorFeed, Hold},
     overlay::{OnPlane, Overlay, Promotions},
-    pacing::DrawnFor,
+    pacing::{DrawnFor, direct_lead, fence_deadline},
     picture::{Picture, unchanged},
     yuv,
 };
@@ -238,6 +243,11 @@ pub(super) struct Screen {
     promotions: Promotions,
     wanted_cursor: CursorShown,
     committed_cursor: CursorShown,
+    feed: Arc<CursorFeed>,
+    /// The pointer as the frame at hand is drawn. Where the cursor may lead
+    /// the frame, a commit waits until just before its refresh for the
+    /// cursor to go where the pointer is by then.
+    pub pointing: Pointing,
     pub wanted: Signal,
     committed: Option<Signal>,
     /// A frame is waiting for the display to show it.
@@ -334,6 +344,8 @@ impl Screen {
             torn: false,
             wanted_cursor: CursorShown::Off,
             committed_cursor: CursorShown::Unknown,
+            feed: Arc::default(),
+            pointing: Pointing::default(),
             wanted: Signal {
                 mode: Some(mode),
                 ..Signal::default()
@@ -438,6 +450,7 @@ impl Screen {
         }
         self.queued_game = false;
         self.feedback = None;
+        self.feed.take_made();
         if let Some(swapchain) = &mut self.swapchain {
             swapchain.forget_queued();
         }
@@ -665,7 +678,7 @@ impl Screen {
         drawing: Drawing,
     ) -> bool {
         let signal_changed = self.committed.as_ref() != Some(&self.wanted);
-        let cursor_changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
+        let cursor_moves = self.moves_cursor(drawing.at);
         let overlays_changed = self.overlays.iter().any(Overlay::changed);
         // A client's buffer shown as it is gives way to the swapchain's.
         let from_client = self.direct_shown.is_some();
@@ -692,7 +705,8 @@ impl Screen {
         let changed = !drawn.is_empty();
         self.submitted = None;
         self.areas = logging.then(|| super::picture::areas(&drawn));
-        if !changed && !signal_changed && !cursor_changed && !overlays_changed && !from_client {
+        let shows = changed || cursor_moves || overlays_changed || from_client;
+        if !shows && !signal_changed {
             return false;
         }
         let ended = if changed {
@@ -732,7 +746,7 @@ impl Screen {
             Primary::Kept
         };
         let fence = ended.as_ref().and_then(vulkan::Ended::sync_file);
-        let committed = self.commit(device, &primary, fence, modeset, false);
+        let committed = self.commit(device, &primary, fence, modeset, false, Some(drawing.at));
         let Some(swapchain) = &mut self.swapchain else {
             return false;
         };
@@ -750,7 +764,7 @@ impl Screen {
                 }
                 self.torn = false;
                 self.proven = true;
-                changed || cursor_changed || overlays_changed || from_client
+                shows
             }
             Err(error) => {
                 if changed {
@@ -886,11 +900,11 @@ impl Screen {
                 (Primary::Client(next), Some(shown)) => next.laid_out_as(shown),
                 _ => false,
             };
-        let mut committed = self.commit(device, &primary, None, false, immediate);
+        let mut committed = self.commit(device, &primary, None, false, immediate, None);
         if immediate && let Err(error) = &committed {
             tracing::info!("{} waits for the refresh: {error}", self.output.name());
             self.async_refused = true;
-            committed = self.commit(device, &primary, None, false, false);
+            committed = self.commit(device, &primary, None, false, false, None);
         }
         match committed {
             Ok(()) => {
@@ -1126,6 +1140,7 @@ impl Screen {
         fence: Option<BorrowedFd<'_>>,
         modeset: bool,
         immediate: bool,
+        shown: Option<Instant>,
     ) -> Result<(), KmsError> {
         let framebuffer = match primary {
             Primary::Kept => None,
@@ -1197,9 +1212,16 @@ impl Screen {
         };
         // Refused here, the caller can still show the frame otherwise.
         device.check(&request, how)?;
+        let hold = shown.and_then(|shown| self.hold_for(shown, modeset || immediate));
+        if hold.is_some()
+            && let Some(fence) = &fence
+            && let Some(by) = self.fence_deadline()
+        {
+            want_signalled_by(fence.as_fd(), by);
+        }
         let serial = self
             .commits
-            .commit(request, how, (blobs, fence, cursor_fence))?;
+            .commit(request, how, (blobs, fence, cursor_fence), hold)?;
         self.cursor_queued();
         for overlay in &mut self.overlays {
             overlay.queued_now();
@@ -1219,6 +1241,100 @@ impl Screen {
             Primary::Client(scanned) => Queued::Client(scanned.clone()),
         };
         Ok(())
+    }
+
+    fn hold_for(&self, shown: Instant, at_once: bool) -> Option<Hold> {
+        if at_once || !self.pointing.leads || self.wanted.vrr {
+            return None;
+        }
+        let CursorShown::At(..) = self.wanted_cursor else {
+            return None;
+        };
+        let cursor = self.cursor.as_ref()?;
+        let period = refresh_period(&self.output)?;
+        let until = shown.checked_sub(direct_lead(period).ahead)?;
+        if until <= Instant::now() {
+            return None;
+        }
+        let props = &cursor.plane.props;
+        Some(Hold {
+            until,
+            plane: cursor.plane.handle.into(),
+            x: props.handle("CRTC_X")?,
+            y: props.handle("CRTC_Y")?,
+            feed: Arc::clone(&self.feed),
+        })
+    }
+
+    fn moves_cursor(&self, shown: Instant) -> bool {
+        let changed = self.cursor.is_some() && self.committed_cursor != self.wanted_cursor;
+        let follows = self.pointing.moved && self.hold_for(shown, self.modeset()).is_some();
+        changed || follows
+    }
+
+    fn fence_deadline(&self) -> Option<Instant> {
+        let mode = self.wanted.mode?;
+        let period = refresh_period(&self.output)?;
+        let (_, active) = mode.size();
+        let (sync_start, _, lines) = mode.vsync();
+        Some(fence_deadline(
+            Instant::now(),
+            self.refreshed,
+            period,
+            (active.min(sync_start), lines),
+        ))
+    }
+
+    /// Whether a commit is held back for the pointer to move the cursor.
+    pub fn holds_for_cursor(&self) -> bool {
+        self.feed.waiting()
+    }
+
+    /// Tells the commit held back where the cursor `painted` shows goes on
+    /// the panel, the pointer having moved since its frame, while the plane
+    /// holds that image for it.
+    pub fn follow_cursor(&self, painted: &Painted) {
+        let CursorShown::At(slot, _) = self.wanted_cursor else {
+            return;
+        };
+        let (Some(cursor), Some(mode)) = (&self.cursor, self.wanted.mode) else {
+            return;
+        };
+        let shown = &painted.elements[painted.cursor.clone()];
+        let Some(area) = shown
+            .iter()
+            .map(|element| element.geometry)
+            .reduce(Rectangle::merge)
+        else {
+            return;
+        };
+        let origin = Point::default() - area.loc;
+        let image: Vec<OutputElement> = shown
+            .iter()
+            .map(|element| element.bare().moved(origin))
+            .collect();
+        let turn = self.output.current_transform();
+        if cursor.turn != turn || !unchanged(&cursor.images[slot], &image) {
+            return;
+        }
+        let (width, height) = cursor.swapchain.size();
+        let side = turn.transform_size(Size::<i32, Physical>::from((
+            width.cast_signed(),
+            height.cast_signed(),
+        )));
+        let (across, down) = mode.size();
+        let display = Size::from((i32::from(across), i32::from(down)));
+        self.feed.moved(on_panel(area.loc, side, turn, display));
+    }
+
+    /// When the commit shown was made, if it was held back for the cursor,
+    /// which shows where it moved it.
+    pub fn take_cursor_moved(&mut self) -> Option<Instant> {
+        let made = self.feed.take_made()?;
+        if let (Some(at), CursorShown::At(slot, _)) = (made.cursor, self.committed_cursor) {
+            self.committed_cursor = CursorShown::At(slot, at);
+        }
+        Some(made.at)
     }
 
     fn cursor_off(&mut self, device: &Device) -> Result<(), KmsError> {
@@ -1678,6 +1794,21 @@ fn import_all(gpu: &mut Gpu, swapchain: &Swapchain) -> anyhow::Result<Vec<Option
             Ok(Some(texture))
         })
         .collect()
+}
+
+fn want_signalled_by(sync_file: BorrowedFd<'_>, by: Instant) {
+    static UNSUPPORTED: AtomicBool = AtomicBool::new(false);
+    if UNSUPPORTED.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Err(error) = vulkan::set_deadline(sync_file, by) {
+        if error.raw_os_error() == Some(libc::ENOTTY) {
+            UNSUPPORTED.store(true, Ordering::Relaxed);
+            tracing::info!("fences take no deadlines here: {error}");
+        } else {
+            warn!("a frame's fence took no deadline: {error}");
+        }
+    }
 }
 
 pub(super) fn raw(handle: impl Into<u32>) -> u64 {

@@ -30,7 +30,7 @@ pub use renderer::{
     UPLOADS, wait_for,
 };
 pub use shader::{Params, Shader, put, put_mat3};
-pub use sync::{Access, export_sync_file, import_sync_file, signalled_at};
+pub use sync::{Access, export_sync_file, import_sync_file, set_deadline, signalled_at};
 
 pub use ash::vk;
 

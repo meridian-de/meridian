@@ -10,7 +10,7 @@ use std::{os::fd::AsFd, sync::Arc};
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
     Affine, Dmabuf, DmabufFormat, Encoding, Filter, Matrix, Params, Plane, Region, Renderer,
-    Shader, Standard, Texture, VulkanError, put, put_mat3, signalled_at, vk,
+    Shader, Standard, Texture, VulkanError, put, put_mat3, set_deadline, signalled_at, vk,
 };
 use support::{Gpu, gpu};
 
@@ -244,6 +244,25 @@ fn a_sync_file_says_when_it_signalled() {
     let signalled = signalled_at(readback.sync_file().expect("a sync file")).expect("a time");
     assert!(before <= signalled, "{before:?} {signalled:?}");
     assert!(signalled <= std::time::Instant::now());
+}
+
+#[test]
+fn a_sync_file_takes_a_deadline_before_and_after_it_signals() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (40, 24);
+    let target = renderer
+        .create_texture(ABGR, size, "test")
+        .expect("a target");
+    clear(&mut renderer, &target, [0.0, 1.0, 0.0, 1.0]);
+    let readback = renderer
+        .read(&target, region(size))
+        .expect("the texture is read back");
+    let sync_file = readback.sync_file().expect("a sync file");
+    let soon = std::time::Instant::now() + std::time::Duration::from_millis(5);
+    set_deadline(sync_file, soon).expect("a deadline taken while it runs");
+    readback.rgba().expect("the copy ends");
+    set_deadline(sync_file, soon).expect("a deadline taken once it ended");
 }
 
 #[test]

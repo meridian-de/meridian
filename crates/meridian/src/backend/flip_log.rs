@@ -49,6 +49,9 @@ pub struct Flip {
     /// refreshes that went by without it, once it was and that is half a
     /// period or more.
     pub hitch: Option<(Duration, u32)>,
+    /// When its commit was made, where it was held back for the cursor to
+    /// go where the pointer had moved by then.
+    pub moved: Option<Instant>,
     /// Why what changed in it waited for a later frame, if it did.
     pub held: Option<&'static str>,
     /// When the window covering the display last committed, if one does.
@@ -83,6 +86,7 @@ impl Flip {
             due: None,
             lead: None,
             hitch: None,
+            moved: None,
             held: None,
             committed: None,
             changes: None,
@@ -122,7 +126,7 @@ impl FlipLog {
         let at =
             |at: Option<Instant>| at.map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
         let line = format!(
-            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} due={} lead={} asked={} late={} hitch={:.3} skipped={} game={} held={} commit={} plane={} unfinished={} areas={} drew={} changed={}\n",
+            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} due={} lead={} asked={} late={} hitch={:.3} skipped={} moved={} game={} held={} commit={} plane={} unfinished={} areas={} drew={} changed={}\n",
             ms(shown),
             ms(flip.frame),
             ms(flip.started),
@@ -152,6 +156,7 @@ impl FlipLog {
             flip.hitch
                 .map_or(0.0, |(hitch, _)| hitch.as_secs_f64() * 1000.0),
             flip.hitch.map_or(0, |(_, skipped)| skipped),
+            at(flip.moved),
             u8::from(game),
             flip.held.unwrap_or("-"),
             at(flip.committed),

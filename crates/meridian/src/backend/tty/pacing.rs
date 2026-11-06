@@ -173,6 +173,20 @@ pub(super) fn direct_lead(period: Duration) -> Lead {
     }
 }
 
+pub(super) fn fence_deadline(
+    now: Instant,
+    refreshed: Instant,
+    period: Duration,
+    blank: (u16, u16),
+) -> Instant {
+    let last = callback_time(now, refreshed, period, false, None);
+    let (start, lines) = blank;
+    if lines == 0 {
+        return last;
+    }
+    last + period * u32::from(start) / u32::from(lines)
+}
+
 /// Rests told apart: under 1 ms, 1-2, 2-4 and on, doubling, the last for
 /// 256 ms and over.
 const RESTS: usize = 10;
@@ -278,6 +292,22 @@ mod tests {
     const MS: Duration = Duration::from_millis(1);
     /// 144 Hz.
     const PERIOD: Duration = Duration::from_nanos(6_944_444);
+
+    #[test]
+    fn a_frame_committed_before_the_blank_is_wanted_by_its_start_and_in_it_at_once() {
+        let refreshed = Instant::now();
+        let blank = (1080, 1125);
+        let start = |refresh: u32| refreshed + PERIOD * refresh + PERIOD * 1080 / 1125;
+        assert_eq!(
+            fence_deadline(refreshed + PERIOD / 2, refreshed, PERIOD, blank),
+            start(0)
+        );
+        let in_blank = refreshed + PERIOD * 99 / 100;
+        assert_eq!(fence_deadline(in_blank, refreshed, PERIOD, blank), start(0));
+        assert!(start(0) < in_blank);
+        let later = refreshed + PERIOD * 3 + PERIOD / 4;
+        assert_eq!(fence_deadline(later, refreshed, PERIOD, blank), start(3));
+    }
 
     #[test]
     fn a_frame_drawn_right_after_a_refresh_is_shown_at_the_next() {

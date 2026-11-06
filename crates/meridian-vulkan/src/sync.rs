@@ -85,6 +85,41 @@ pub fn import_sync_file(
 }
 
 #[repr(C)]
+struct Deadline {
+    deadline_ns: u64,
+    pad: u64,
+}
+
+const SET_DEADLINE: ioctl::Opcode = opcode::write::<Deadline>(b'>', 5);
+
+/// Tells the drivers behind `sync_file`'s fences it is wanted signaled by
+/// `at`: one that raises its GPU's clock for work running late does so for
+/// this work too.
+///
+/// # Errors
+/// When the kernel has no such ioctl (before 6.6) or the descriptor is no
+/// sync file.
+pub fn set_deadline(sync_file: BorrowedFd<'_>, at: Instant) -> io::Result<()> {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let now = Duration::new(
+        u64::try_from(now.tv_sec).unwrap_or_default(),
+        u32::try_from(now.tv_nsec).unwrap_or_default(),
+    );
+    let at = match at.checked_duration_since(Instant::now()) {
+        Some(ahead) => now + ahead,
+        None => now.saturating_sub(Instant::now().saturating_duration_since(at)),
+    };
+    let deadline = Deadline {
+        deadline_ns: u64::try_from(at.as_nanos()).unwrap_or(u64::MAX),
+        pad: 0,
+    };
+    // SAFETY: SYNC_IOC_SET_DEADLINE is _IOW('>', 5) over this structure,
+    // which the kernel only reads.
+    unsafe { ioctl::ioctl(sync_file, Setter::<SET_DEADLINE, Deadline>::new(deadline)) }?;
+    Ok(())
+}
+
+#[repr(C)]
 struct FenceInfo {
     obj_name: [u8; 32],
     driver_name: [u8; 32],
