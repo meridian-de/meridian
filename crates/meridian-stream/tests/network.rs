@@ -517,10 +517,14 @@ fn shards_lost_on_the_way_are_sent_again_when_asked_for() {
     let (pc, client) = (Machine::start("pc"), Machine::start("client"));
     pair(&pc, &client, free_port());
     let window = Window::open(pc.session.compositor(), "stream");
-    window.paint(0xff0000);
+    window.paint_speckled(1);
     pc.session.compositor().settle();
     let port = free_port();
-    let _serving = serve(&pc, port, &["--lose-hundredths", "1000"]);
+    let _serving = serve(
+        &pc,
+        port,
+        &["--lose-hundredths", "3300", "--bits", "40000000"],
+    );
     thread::sleep(Duration::from_millis(200));
     let _connecting = connect(&client, port, &[], RIGHT);
     thread::sleep(Duration::from_millis(500));

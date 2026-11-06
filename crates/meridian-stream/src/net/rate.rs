@@ -184,7 +184,12 @@ impl RateControl {
 
         let overran = queued > self.period_us / 2 || queued + busy > self.period_us;
         if overran {
-            let sent = shards::sent_bytes(arrival.bytes as usize, self.overhead(), self.shard);
+            let sent = shards::bytes_through(
+                arrival.bytes as usize,
+                arrival.shards,
+                self.overhead(),
+                self.shard,
+            );
             self.through.push_back((
                 arrival.last_came_us,
                 u32::try_from(sent).unwrap_or(u32::MAX),
@@ -309,6 +314,7 @@ mod tests {
     const START: u64 = 20_000_000;
     const PERIOD: Duration = Duration::from_micros(11_111);
     const SHARD: usize = shards::SHARD_BYTES;
+    const QUEUE_US: f64 = 50_000.0;
 
     struct Link {
         start: Instant,
@@ -340,26 +346,35 @@ mod tests {
         ) -> (Report, Instant) {
             let at_us = f64::from(self.sent) * PERIOD.as_micros() as f64;
             let bytes = (rate.bits() / 90).min(needs) / 8;
-            let sent = shards::sent_bytes(bytes as usize, rate.overhead(), SHARD) as f64;
+            let (originals, recovery) = shards::counts(bytes as usize, rate.overhead(), SHARD);
+            let each = shards::sent_bytes(bytes as usize, rate.overhead(), SHARD) as f64
+                / (originals + recovery) as f64;
+            let starts = self.free_us.max(at_us);
+            let room = (QUEUE_US - (starts - at_us)) * capacity / 8e6;
+            let came = ((room / each).floor().max(0.0) as usize).min(originals + recovery);
+            let number = self.sent;
+            self.sent += 1;
+            let sent = came as f64 * each;
             let pace = rate.bits() as f64 * 4.0;
             let sending_us = sent * 8.0 / pace * 1e6;
-            let starts = self.free_us.max(at_us);
             let on_link_us = sent * 8.0 / capacity * 1e6;
             let done = (starts + on_link_us).max(at_us + sending_us);
             self.free_us = done;
-            let first_came = starts + self.base_us + jitter_us + 1400.0 * 8.0 / capacity * 1e6;
+            let first_came = starts + self.base_us + jitter_us + each * 8.0 / capacity * 1e6;
             let last_came = done + self.base_us + jitter_us;
-            self.sent += 1;
-            self.got += bytes / 1400 + 1;
+            self.got += came as u64;
+            let whole = came >= originals;
             let report = Report {
-                good: Some(self.sent - 1),
+                good: whole.then_some(number),
+                lost: (!whole).then_some(number),
                 shards_got: self.got,
-                arrival: Some(Arrival {
-                    number: self.sent - 1,
+                arrival: (came > 0).then(|| Arrival {
+                    number,
                     first_sent_us: at_us as u64 + 1_000_000,
                     first_came_us: first_came as u64 + 5_000_000,
                     last_came_us: last_came as u64 + 5_000_000,
                     bytes: u32::try_from(bytes).unwrap(),
+                    shards: u16::try_from(came).unwrap(),
                 }),
                 ..Report::default()
             };
@@ -444,6 +459,21 @@ mod tests {
             (capacity * 0.6..capacity).contains(&sent),
             "{} bits a second of pictures, {sent} sent",
             rate.bits()
+        );
+    }
+
+    #[test]
+    fn a_link_too_thin_for_any_picture_to_come_whole_is_followed_down() {
+        let mut link = Link::new();
+        let mut rate = RateControl::new(START, START, PERIOD, SHARD, link.start);
+        run(&mut rate, &mut link, 90, 200e6, |_| 0.0);
+        // Under a third of the rate: pictures of many shards lose most of
+        // them once the queue is full, and none comes whole.
+        let capacity = START as f64 / 3.5;
+        let bits = run(&mut rate, &mut link, 45, capacity, |_| 0.0);
+        assert!(
+            bits.iter().skip(20).all(|&bits| (bits as f64) < capacity),
+            "{bits:?}"
         );
     }
 

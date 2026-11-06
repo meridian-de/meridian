@@ -430,6 +430,7 @@ struct Arrived {
     first_sent_us: u64,
     first_us: u64,
     last_us: u64,
+    shards: u16,
 }
 
 enum FromNetwork {
@@ -582,6 +583,7 @@ impl Listening {
                     first_sent_us: whole.first_sent_us,
                     first_us: self.last_came_us - since(whole.first),
                     last_us: self.last_came_us - since(whole.last),
+                    shards: whole.shards,
                     bytes: whole.bytes,
                 },
             );
@@ -607,6 +609,7 @@ impl Listening {
                         first_came_us: arrived.first_us,
                         last_came_us: arrived.last_us,
                         bytes: u32::try_from(arrived.bytes.len()).unwrap_or(u32::MAX),
+                        shards: arrived.shards,
                     });
                     self.pass_on(arrived);
                 }
@@ -641,6 +644,20 @@ impl Listening {
                 return Ok(());
             }
             tracing::debug!(picture = expected, "a picture was lost on the way");
+            // What came of it still tells how full the link is, when on a
+            // link far too thin for the rate nothing comes whole.
+            if let Some(came) = self.assembler.came(expected) {
+                let now_us = clock_us();
+                let since = |at: Instant| now.duration_since(at).as_micros() as u64;
+                self.last_arrival = Some(Arrival {
+                    number: expected,
+                    first_sent_us: came.first_sent_us,
+                    first_came_us: now_us - since(came.first),
+                    last_came_us: now_us - since(came.last),
+                    bytes: u32::try_from(came.bytes).unwrap_or(u32::MAX),
+                    shards: came.shards,
+                });
+            }
             self.lost = Some(expected);
             self.expected += 1;
             self.assembler.done_with(expected);

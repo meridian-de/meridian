@@ -60,6 +60,19 @@ pub fn sent_bytes(bytes: usize, overhead: f32, most: usize) -> usize {
     (originals + recovery) * (fitted(bytes, most) + SEALING + ShardHeader::SIZE)
 }
 
+/// The bytes of a picture of `bytes` that got through, of which `came` of
+/// its shards came: all it went in once enough came to make it whole, its
+/// recovery shards coming after those, and only those that came of one
+/// left short.
+pub fn bytes_through(bytes: usize, came: u16, overhead: f32, most: usize) -> usize {
+    let (originals, _) = counts(bytes, overhead, most);
+    if usize::from(came) >= originals {
+        sent_bytes(bytes, overhead, most)
+    } else {
+        usize::from(came) * (fitted(bytes, most) + SEALING + ShardHeader::SIZE)
+    }
+}
+
 /// The most bytes a picture can have and go, as [`sent_bytes`] counts, in
 /// `budget`. One just over a whole number of shards can take less than one
 /// just under, its shards each shorter, so every count of them is tried.
@@ -135,6 +148,18 @@ pub struct Whole {
     pub first_sent_us: u64,
     pub first: Instant,
     pub last: Instant,
+    /// How many of its shards came by the time it was whole.
+    pub shards: u16,
+}
+
+/// How a picture still coming came so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Came {
+    pub bytes: usize,
+    pub first_sent_us: u64,
+    pub first: Instant,
+    pub last: Instant,
+    pub shards: u16,
 }
 
 #[derive(Clone, Copy)]
@@ -250,6 +275,7 @@ impl Assembler {
             first_sent_us: coming.first_sent_us,
             first: coming.first,
             last: coming.last,
+            shards: u16::try_from(coming.shards.len()).unwrap_or(u16::MAX),
             bytes: restored(&coming)?,
         }))
     }
@@ -314,6 +340,18 @@ impl Assembler {
     }
 
     /// Marks everything up to and including `number` as dealt with.
+    /// How picture `number`, still coming, came so far.
+    pub fn came(&self, number: u32) -> Option<Came> {
+        let coming = self.coming.get(&number)?;
+        Some(Came {
+            bytes: coming.bytes,
+            first_sent_us: coming.first_sent_us,
+            first: coming.first,
+            last: coming.last,
+            shards: u16::try_from(coming.shards.len()).unwrap_or(u16::MAX),
+        })
+    }
+
     pub fn done_with(&mut self, number: u32) {
         self.give_up_before(number.saturating_add(1));
     }
@@ -526,8 +564,22 @@ mod tests {
         }
         // A small picture's two recovery shards make it cost three times its
         // size, a large one's barely more than its share.
-        assert_eq!(sent_bytes(300, 0.1, SHARD_BYTES), 3 * (300 + SEALING + ShardHeader::SIZE));
+        assert_eq!(
+            sent_bytes(300, 0.1, SHARD_BYTES),
+            3 * (300 + SEALING + ShardHeader::SIZE)
+        );
         assert!(sent_bytes(100_000, 0.1, SHARD_BYTES) < 100_000 * 6 / 5);
+    }
+
+    #[test]
+    fn a_picture_left_short_tells_how_many_of_its_shards_came() {
+        let mut assembler = Assembler::default();
+        let (originals, _) = counts(30_000, 0.1, SHARD_BYTES);
+        assert!(deliver(&mut assembler, 0, 30_000, 0.1, |at| at >= 5).is_none());
+        let came = assembler.came(0).unwrap();
+        assert_eq!((came.bytes, came.shards), (30_000, 5));
+        assert!(usize::from(came.shards) < originals);
+        assert_eq!(assembler.came(1), None);
     }
 
     #[test]
