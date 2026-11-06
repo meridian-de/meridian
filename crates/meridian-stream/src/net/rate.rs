@@ -34,7 +34,8 @@ const STILL_AFTER_CUT: Duration = Duration::from_millis(500);
 const RISE_EVERY: Duration = Duration::from_millis(100);
 const RISE_FAR: f64 = 1.06;
 const RISE_NEAR: f64 = 0.01;
-const NEAR_CUT: f64 = 0.9;
+const NEAR_UNDER: f64 = 0.9;
+const NEAR_OVER: f64 = 1.1;
 const CUT_REMEMBERED_FOR: Duration = Duration::from_secs(10);
 const SHORTEST_FOR: Duration = Duration::from_secs(10);
 const LEAST_BITS: u64 = 250_000;
@@ -122,15 +123,15 @@ impl RateControl {
 
     fn loss_cut(&mut self, now: Instant) {
         if now >= self.calm_until {
-            self.cut_to((self.bits as f64 * LOSS_CUT) as u64, now);
+            self.cut_to((self.bits as f64 * LOSS_CUT) as u64, self.bits, now);
             self.calm_until = now + CALM_AFTER_LOSS_CUT;
         }
     }
 
-    fn cut_to(&mut self, bits: u64, now: Instant) {
+    fn cut_to(&mut self, bits: u64, took: u64, now: Instant) {
         if bits < self.bits {
             self.bits = bits.max(LEAST_BITS);
-            self.cut = Some((now, self.bits));
+            self.cut = Some((now, took));
             self.last_rise = now;
         }
     }
@@ -215,7 +216,7 @@ impl RateControl {
                 if let Some(through) = self.got_through() {
                     let bits =
                         self.pictures_going_in((through as f64 * BELOW_WHAT_GOT_THROUGH) as u64);
-                    self.cut_to(bits, now);
+                    self.cut_to(bits, self.pictures_going_in(through), now);
                 }
                 self.draining_until = now + DRAINING;
             }
@@ -223,7 +224,7 @@ impl RateControl {
         }
         self.overruns = 0;
         if queued < QUEUED_LITTLE_US {
-            self.rise(now);
+            self.rise(arrival.bytes, now);
         }
     }
 
@@ -251,7 +252,7 @@ impl RateControl {
         Some(bytes * 8 * 1_000_000 / took)
     }
 
-    fn rise(&mut self, now: Instant) {
+    fn rise(&mut self, bytes: u32, now: Instant) {
         let cut = self
             .cut
             .filter(|(at, _)| now.duration_since(*at) < CUT_REMEMBERED_FOR);
@@ -261,9 +262,12 @@ impl RateControl {
             return;
         }
         self.last_rise = now;
-        let near = cut.filter(|(_, bits)| self.bits as f64 >= *bits as f64 * NEAR_CUT);
+        let carried = f64::from(bytes) * 8.0 * 1e6 / self.period_us as f64;
+        let near = cut.filter(|(_, took)| {
+            self.bits as f64 >= *took as f64 * NEAR_UNDER && carried <= *took as f64 * NEAR_OVER
+        });
         let raised = match near {
-            Some((_, bits)) => self.bits + (bits as f64 * RISE_NEAR) as u64,
+            Some((_, took)) => self.bits + (took as f64 * RISE_NEAR) as u64,
             None => (self.bits as f64 * RISE_FAR) as u64,
         };
         self.bits = (raised + 1).min(self.most);
@@ -448,13 +452,17 @@ mod tests {
         let mut rate = RateControl::new(start, start * 2, PERIOD, SHARD, link.start);
         let capacity = 2e6;
         // A window moving, its pictures under a shard each, which go with two
-        // recovery shards: three times their bytes.
-        for _ in 0..270 {
+        // recovery shards: three times their bytes. Over the last second, as
+        // the rate rises to the link and is cut again.
+        let mut sent = 0.0;
+        for at in 0..360 {
             let (report, heard) = link.send(&rate, capacity, 900 * 8, 0.0);
             rate.report(&report, heard);
+            if at >= 270 {
+                let picture = (rate.bits() / 90 / 8) as usize;
+                sent += shards::sent_bytes(picture, rate.overhead(), SHARD) as f64 * 8.0;
+            }
         }
-        let picture = (rate.bits() / 90 / 8) as usize;
-        let sent = shards::sent_bytes(picture, rate.overhead(), SHARD) as f64 * 8.0 * 90.0;
         assert!(
             (capacity * 0.6..capacity).contains(&sent),
             "{} bits a second of pictures, {sent} sent",
@@ -503,6 +511,18 @@ mod tests {
             bits.iter().all(|&bits| (bits as f64) < capacity * 1.2),
             "{bits:?}"
         );
+    }
+
+    #[test]
+    fn a_link_back_whole_after_a_step_down_is_taken_up_again_in_seconds() {
+        let mut link = Link::new();
+        let mut rate = RateControl::new(START, START * 2, PERIOD, SHARD, link.start);
+        run(&mut rate, &mut link, 270, 120e6, |_| 0.0);
+        let thin = START as f64 / 6.0;
+        run(&mut rate, &mut link, 270, thin, |_| 0.0);
+        assert!((rate.bits() as f64) < thin, "{}", rate.bits());
+        let bits = run(&mut rate, &mut link, 720, 120e6, |_| 0.0);
+        assert_eq!(bits.last(), Some(&(START * 2)), "{bits:?}");
     }
 
     #[test]
