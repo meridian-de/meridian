@@ -625,7 +625,11 @@ impl State {
                 bottom: y >= bottom - corner,
                 centred: false,
             };
-            return Some((window.id, edges));
+            // Where it resizes by none of them, the press goes to what
+            // lies behind.
+            return self
+                .resized_edges(window.id, edges)
+                .map(|(edges, _)| (window.id, edges));
         }
         None
     }
@@ -669,29 +673,8 @@ impl State {
         edges: Edges,
         start: Point<f64, Logical>,
     ) -> Option<ResizeGrab> {
-        let window = self.shell.window(id).filter(|window| !window.fills())?;
-        let mut edges = edges;
-        let mut neighbours = Vec::new();
-        if let Some(following) = self.tiles_following(id, edges) {
-            let kept = following
-                .iter()
-                .find(|&&(other, ..)| other == id)
-                .map(|&(_, edges, _)| edges);
-            if let Some(kept) = kept {
-                edges = kept;
-                neighbours = following
-                    .into_iter()
-                    .filter(|&(other, ..)| other != id)
-                    .collect();
-            } else {
-                // Resized on its own, a tile keeps its edges against the
-                // output's there.
-                edges = window.tile().map_or(edges, |tile| tile.inner(edges));
-                if edges == Edges::default() {
-                    return None;
-                }
-            }
-        }
+        self.shell.window(id).filter(|window| !window.fills())?;
+        let (mut edges, neighbours) = self.resized_edges(id, edges)?;
         for &(neighbour, edges, grabbed) in &neighbours {
             if let Some(window) = self.shell.window_mut(neighbour) {
                 window.resize_anchor = Some((edges, grabbed));
@@ -716,6 +699,28 @@ impl State {
             grabbed,
             neighbours,
         })
+    }
+
+    fn resized_edges(&self, id: WindowId, edges: Edges) -> Option<(Edges, Vec<Following>)> {
+        let Some(following) = self.tiles_following(id, edges) else {
+            return Some((edges, Vec::new()));
+        };
+        let kept = following
+            .iter()
+            .find(|&&(other, ..)| other == id)
+            .map(|&(_, edges, _)| edges);
+        if let Some(kept) = kept {
+            let neighbours = following
+                .into_iter()
+                .filter(|&(other, ..)| other != id)
+                .collect();
+            return Some((kept, neighbours));
+        }
+        // Resized on its own, a tile keeps its edges against the output's
+        // there.
+        let tile = self.shell.window(id)?.tile()?;
+        let edges = tile.inner(edges);
+        (edges != Edges::default()).then_some((edges, Vec::new()))
     }
 
     fn tiles_following(&self, id: WindowId, edges: Edges) -> Option<Vec<Following>> {
