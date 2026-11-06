@@ -371,6 +371,41 @@ fn windows_tiled_side_by_side_resize_together() {
 }
 
 #[test]
+fn tiles_resize_together_from_the_middle_of_a_wide_room_between_them() {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.tile_gaps = TileGaps {
+            inner: 40,
+            outer: GAP,
+        };
+    });
+    let (_left_client, left, grip) = open(&session);
+    session.drag(grip, (0, 300));
+    session.settle();
+    let (_right_client, right) = session.open_window(Solid::new("beside", 0x00FF00).size(300, 200));
+    session.move_window(right.id, 600, 300);
+    session.settle();
+    session.drag((750, 320), (WIDTH - 1, 300));
+    session.settle();
+    let (before, beside) = (
+        frame(&session.window(left.id)),
+        frame(&session.window(right.id)),
+    );
+    assert_eq!(beside.0 - (before.0 + before.2), 40);
+
+    let middle = before.0 + before.2 + 20;
+    session.drag((middle, HEIGHT / 2), (middle + 60, HEIGHT / 2));
+    session.settle();
+    assert_eq!(
+        frame(&session.window(left.id)),
+        (before.0, before.1, before.2 + 60, before.3)
+    );
+    assert_eq!(
+        frame(&session.window(right.id)),
+        (beside.0 + 60, beside.1, beside.2 - 60, beside.3)
+    );
+}
+
+#[test]
 fn tiled_from_the_keyboard_a_window_takes_the_room_a_resized_tile_leaves() {
     let session = Session::start();
     let (_left_client, left, grip) = open(&session);

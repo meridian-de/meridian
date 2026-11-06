@@ -582,6 +582,7 @@ impl State {
         reach: i32,
     ) -> Option<(WindowId, Edges)> {
         let border = self.shell.desktop.look.border;
+        let inner = self.shell.desktop.behaviour.tile_gaps.inner;
         for window in self
             .shell
             .windows
@@ -590,7 +591,14 @@ impl State {
             .filter(|window| self.shell.shows(window))
         {
             let frame = window.frame();
-            // From outside its border, which resizes it too.
+            // A tile's reaches halfway across the room between tiles, for
+            // all of a wide room to resize them; and from outside its
+            // border, which resizes it too.
+            let reach = if window.tile().is_some() {
+                reach.max(inner - inner / 2)
+            } else {
+                reach
+            };
             let reach = reach + window.border_width(border);
             let outer = Rectangle::new(
                 frame.loc - Point::from((reach, reach)),
