@@ -33,6 +33,14 @@ use headless::Headless;
 use nested::Nested;
 use tty::Tty;
 
+/// When the frame at hand was asked for: first since the last, and the
+/// time it was to be drawn at.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Asked {
+    pub first: Option<Instant>,
+    pub due: Option<Instant>,
+}
+
 pub enum Backend {
     Headless(Box<Headless>),
     Nested(Box<Nested>),
@@ -220,11 +228,11 @@ impl Backend {
 
     /// Draws what changed on every output, and hands out the pictures
     /// waiting for a frame. The outputs whose picture changed.
-    pub fn render(&mut self, shell: &mut Shell, now: Instant) -> Vec<Output> {
+    pub fn render(&mut self, shell: &mut Shell, now: Instant, asked: Asked) -> Vec<Output> {
         match self {
             Self::Headless(headless) => headless.render(shell, now),
             Self::Nested(nested) => nested.render(shell, now),
-            Self::Tty(tty) => tty.render(shell, now),
+            Self::Tty(tty) => tty.render(shell, now, asked),
         }
     }
 

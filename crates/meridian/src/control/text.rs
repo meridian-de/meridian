@@ -689,6 +689,8 @@ pub fn encode(response: &Response) -> Value {
                     "gpu_ms": numbers.gpu.map(ms),
                     "input_ms": numbers.input.map(ms),
                     "late": numbers.late,
+                    "hitch_ms": numbers.hitch.as_secs_f64() * 1000.0,
+                    "skipped": numbers.skipped,
                 }
             })
         }
@@ -895,12 +897,16 @@ mod tests {
             gpu: None,
             input: Some((ms(12), ms(20))),
             late: 2,
+            hitch: ms(25),
+            skipped: 3,
         }));
         assert_eq!(told["performance"]["frames"], 60);
         assert_eq!(told["performance"]["drawing_ms"][1], 3.0);
         assert!(told["performance"]["gpu_ms"].is_null());
         assert_eq!(told["performance"]["input_ms"][0], 12.0);
         assert_eq!(told["performance"]["late"], 2);
+        assert_eq!(told["performance"]["hitch_ms"], 25.0);
+        assert_eq!(told["performance"]["skipped"], 3);
     }
 
     #[test]

@@ -287,6 +287,10 @@ pub(super) struct Screen {
     /// its event said.
     pub refreshed: Instant,
     pub sequence: Option<u64>,
+    /// When it last showed a frame queued on it, since it was lit.
+    pub flipped: Option<Instant>,
+    /// When a frame was first asked for since it last took one.
+    pub asked: Option<Instant>,
     /// The time frame callbacks on it last carried.
     pub told: Option<Instant>,
     pub rhythm: Rhythm,
@@ -359,6 +363,8 @@ impl Screen {
             drawn_for: DrawnFor::default(),
             refreshed: now,
             sequence: None,
+            flipped: None,
+            asked: None,
             told: None,
             rhythm: Rhythm::default(),
             longest,

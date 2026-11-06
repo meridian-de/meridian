@@ -34,7 +34,7 @@ use wayland_server::{
 
 use crate::{
     animation::{Kind, Motion, Pose, Spring},
-    backend::{Backend, flip_log::FlipLog, headless::Headless, nested::Nested, tty::Tty},
+    backend::{Asked, Backend, flip_log::FlipLog, headless::Headless, nested::Nested, tty::Tty},
     capture::Captures,
     clock,
     config::{BackendKind, Config, SettingsSource},
@@ -106,6 +106,7 @@ pub struct State {
     pub clients: Arc<AtomicUsize>,
     last_frame: Instant,
     next_frame: Option<Instant>,
+    frame_asked: Option<Instant>,
     pub(crate) hidden_told: Instant,
     pub(crate) timed: Vec<crate::pacing::Timed>,
     pub(crate) fifo_surfaces: usize,
@@ -736,6 +737,7 @@ impl State {
             clients: Arc::default(),
             last_frame: Instant::now(),
             next_frame: Some(Instant::now()),
+            frame_asked: None,
             hidden_told: Instant::now(),
             timed: Vec::new(),
             unfinished: Vec::new(),
@@ -1242,10 +1244,12 @@ impl State {
     }
 
     pub(crate) fn queue_frame(&mut self) {
+        let now = Instant::now();
         let due = self
-            .frame_due(Instant::now())
+            .frame_due(now)
             .unwrap_or(self.last_frame + self.refresh());
         self.frame_at(due);
+        self.frame_asked = Some(self.frame_asked.map_or(now, |asked| asked.min(now)));
     }
 
     fn frame_due(&self, now: Instant) -> Option<Instant> {
@@ -1255,6 +1259,7 @@ impl State {
 
     pub(crate) fn frame_at(&mut self, at: Instant) {
         self.next_frame = Some(self.next_frame.map_or(at, |due| due.min(at)));
+        self.frame_asked = Some(self.frame_asked.map_or(at, |asked| asked.min(at)));
     }
 
     pub(crate) fn frame_queued(&self) -> bool {
@@ -1322,7 +1327,10 @@ impl State {
         reason = "a frame's steps, before and after drawing, one after another"
     )]
     pub(crate) fn frame(&mut self) {
-        self.next_frame = None;
+        let asked = Asked {
+            first: self.frame_asked.take(),
+            due: self.next_frame.take(),
+        };
         self.carry_window();
         self.repick();
         self.shell.find_covering();
@@ -1365,7 +1373,7 @@ impl State {
         self.backend.gpu_mut().cleanup();
         let captured = self.captured_outputs();
         self.backend.captured(&captured);
-        let changed = self.backend.render(&mut self.shell, now);
+        let changed = self.backend.render(&mut self.shell, now, asked);
         if let Err(error) = self.backend.gpu_mut().renderer.flush() {
             tracing::warn!("the GPU did not take the frame's work: {error}");
         }

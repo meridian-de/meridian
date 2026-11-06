@@ -88,6 +88,26 @@ pub(super) fn sequence_at(last: u64, refreshed: Instant, at: Instant, period: Du
     last + u64::try_from(periods).unwrap_or(u64::MAX).max(1)
 }
 
+pub(super) fn hitch(
+    shown: Instant,
+    flipped: Option<Instant>,
+    asked: Option<Instant>,
+    aimed: Option<Instant>,
+    period: Duration,
+) -> Option<(Duration, u32)> {
+    let next = flipped.map(|flipped| flipped + period);
+    let expected = match (asked, next) {
+        (Some(asked), Some(next)) if asked < next => next,
+        _ => aimed?,
+    };
+    let late = shown.saturating_duration_since(expected);
+    if period.is_zero() || late < period / 2 {
+        return None;
+    }
+    let skipped = (late + period / 2).as_nanos() / period.as_nanos();
+    Some((late, u32::try_from(skipped).unwrap_or(u32::MAX)))
+}
+
 /// The refresh a display's last frame was drawn or held for, whether or
 /// not it changed anything, so that a frame asked for again with nothing
 /// new is not drawn for it twice. One that changed nothing gives way, once,
@@ -607,6 +627,60 @@ mod tests {
             shown_at(refreshed + 2 * MS, refreshed, PERIOD, true),
             refreshed + PERIOD
         );
+    }
+
+    #[test]
+    fn motion_kept_up_is_expected_at_the_refresh_after_the_last_flip() {
+        let flipped = Instant::now();
+        let asked = Some(flipped + PERIOD * 9 / 10);
+        // Drawn for the refresh after, with too little left for the next.
+        let aimed = Some(flipped + PERIOD * 2);
+        assert_eq!(
+            hitch(flipped + PERIOD * 2, Some(flipped), asked, aimed, PERIOD),
+            Some((PERIOD, 1))
+        );
+        assert_eq!(
+            hitch(flipped + PERIOD * 3, Some(flipped), asked, aimed, PERIOD),
+            Some((PERIOD * 2, 2))
+        );
+        assert_eq!(
+            hitch(
+                flipped + PERIOD,
+                Some(flipped),
+                asked,
+                Some(flipped + PERIOD),
+                PERIOD
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_frame_asked_for_after_a_rest_is_expected_at_the_refresh_it_was_drawn_for() {
+        let flipped = Instant::now();
+        let asked = Some(flipped + PERIOD * 99 / 10);
+        let aimed = flipped + PERIOD * 11;
+        assert_eq!(
+            hitch(aimed, Some(flipped), asked, Some(aimed), PERIOD),
+            None
+        );
+        assert_eq!(
+            hitch(aimed + PERIOD, Some(flipped), asked, Some(aimed), PERIOD),
+            Some((PERIOD, 1))
+        );
+        // Under VRR a frame after a rest has no refresh to be late for.
+        assert_eq!(
+            hitch(aimed + PERIOD, Some(flipped), asked, None, PERIOD),
+            None
+        );
+    }
+
+    #[test]
+    fn a_flip_off_the_grid_by_less_than_half_a_period_is_no_hitch() {
+        let flipped = Instant::now();
+        let asked = Some(flipped + MS);
+        let shown = flipped + PERIOD + PERIOD / 3;
+        assert_eq!(hitch(shown, Some(flipped), asked, None, PERIOD), None);
     }
 
     #[test]

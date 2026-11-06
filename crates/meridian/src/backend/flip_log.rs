@@ -4,12 +4,15 @@
 //! it finished since, into the file the config names, to see how frames
 //! are paced on the hardware and how input reaches them. Times are
 //! milliseconds since the log was opened, but list, planes, draw and kms:
-//! how long each part of a flip's drawing took, and the GPU's.
+//! how long each part of a flip's drawing took, and the GPU's; lead: how
+//! far ahead of its refresh the display's frames started; and hitch: how
+//! much later than it could have been the frame was shown, with skipped,
+//! the refreshes that went by without it.
 
 use std::{
     fs::File,
     io::{LineWriter, Write},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use tracing::warn;
@@ -36,6 +39,16 @@ pub struct Flip {
     pub fenced: Option<Instant>,
     /// The refresh it was drawn for; none under VRR.
     pub aimed: Option<Instant>,
+    /// When a frame was first asked for since the display last took one,
+    /// when the frame was due to start, and how far ahead of its refresh
+    /// the display's frames started then.
+    pub asked: Option<Instant>,
+    pub due: Option<Instant>,
+    pub lead: Option<Duration>,
+    /// How much later than it could have been it was shown, and the
+    /// refreshes that went by without it, once it was and that is half a
+    /// period or more.
+    pub hitch: Option<(Duration, u32)>,
     /// Why what changed in it waited for a later frame, if it did.
     pub held: Option<&'static str>,
     /// When the window covering the display last committed, if one does.
@@ -66,6 +79,10 @@ impl Flip {
             submitted: None,
             fenced: None,
             aimed: None,
+            asked: None,
+            due: None,
+            lead: None,
+            hitch: None,
             held: None,
             committed: None,
             changes: None,
@@ -105,7 +122,7 @@ impl FlipLog {
         let at =
             |at: Option<Instant>| at.map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
         let line = format!(
-            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} late={} game={} held={} commit={} plane={} unfinished={} areas={} drew={} changed={}\n",
+            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} due={} lead={} asked={} late={} hitch={:.3} skipped={} game={} held={} commit={} plane={} unfinished={} areas={} drew={} changed={}\n",
             ms(shown),
             ms(flip.frame),
             ms(flip.started),
@@ -125,7 +142,16 @@ impl FlipLog {
             ),
             at(flip.fenced),
             at(flip.aimed),
+            at(flip.due),
+            flip.lead.map_or_else(
+                || "-".to_owned(),
+                |lead| format!("{:.3}", lead.as_secs_f64() * 1000.0)
+            ),
+            at(flip.asked),
             u8::from(late),
+            flip.hitch
+                .map_or(0.0, |(hitch, _)| hitch.as_secs_f64() * 1000.0),
+            flip.hitch.map_or(0, |(_, skipped)| skipped),
             u8::from(game),
             flip.held.unwrap_or("-"),
             at(flip.committed),

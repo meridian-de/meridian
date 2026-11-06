@@ -1,6 +1,8 @@
 //! How frames come along: how many a second change the picture, how far
 //! apart they are drawn and shown, how many a display showed a refresh
-//! late, how long drawing one takes on the CPU and on the GPU, and how long
+//! late, how much later than they could have been they were shown and how
+//! many refreshes went by without one, how long drawing one takes on the
+//! CPU and on the GPU, and how long
 //! input waits to reach the screen. Shown, when asked, on a card at the top right of every
 //! output, under the zones layer surfaces keep, with how long the session
 //! has run, what is open in it and what draws it.
@@ -53,6 +55,8 @@ struct Frame {
     input: Option<Instant>,
     shown: Option<Instant>,
     late: bool,
+    hitch: Duration,
+    skipped: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,6 +65,8 @@ struct Summary {
     apart: (Duration, Duration),
     flips: Option<(Duration, Duration)>,
     late: usize,
+    hitch: Duration,
+    skipped: u32,
     drawing: (Duration, Duration),
     gpu: Option<(Duration, Duration)>,
     input: Option<(Duration, Duration)>,
@@ -142,6 +148,8 @@ impl Performance {
             input,
             shown: None,
             late: false,
+            hitch: Duration::ZERO,
+            skipped: 0,
         });
         while self
             .frames
@@ -153,11 +161,14 @@ impl Performance {
     }
 
     /// A display showed the last frame drawn at `at`, `late` when a
-    /// refresh or more after the one it was drawn for.
-    pub fn shown(&mut self, at: Instant, late: bool) {
+    /// refresh or more after the one it was drawn for, and with `hitch`,
+    /// how much later than it could have been and the refreshes that went
+    /// by without it, when that was half a period or more.
+    pub fn shown(&mut self, at: Instant, late: bool, hitch: Option<(Duration, u32)>) {
         if let Some(frame) = self.frames.back_mut().filter(|frame| frame.shown.is_none()) {
             frame.shown = Some(at);
             frame.late = late;
+            (frame.hitch, frame.skipped) = hitch.unwrap_or_default();
         }
     }
 
@@ -216,6 +227,8 @@ impl Performance {
             gpu: summary.gpu,
             input: summary.input,
             late: summary.late,
+            hitch: summary.hitch,
+            skipped: summary.skipped,
         }
     }
 
@@ -248,6 +261,8 @@ impl Performance {
             apart: spread(&apart),
             flips: (!flips.is_empty()).then(|| spread(&flips)),
             late: frames.iter().filter(|frame| frame.late).count(),
+            hitch: frames.iter().map(|frame| frame.hitch).sum(),
+            skipped: frames.iter().map(|frame| frame.skipped).sum(),
             drawing: spread(&drawing),
             gpu: (!gpu.is_empty()).then(|| spread(&gpu)),
             input: (!input.is_empty()).then(|| spread(&input)),
@@ -288,6 +303,12 @@ fn describe(summary: &Summary, session: &Session) -> String {
         }
     }
     let _ = write!(text, "\nlate  {:5}", summary.late);
+    let _ = write!(
+        text,
+        "\nhitch {:5.1} ms/s  skipped {}",
+        ms(summary.hitch),
+        summary.skipped
+    );
     let up = session.up.as_secs();
     let _ = write!(
         text,
@@ -351,7 +372,7 @@ mod tests {
         performance.input_seen(start + 3 * MS);
         performance.drawn(start + 5 * MS, start + 6 * MS, false);
         performance.drawn(start + 10 * MS, start + 12 * MS, true);
-        performance.shown(start + 20 * MS, false);
+        performance.shown(start + 20 * MS, false, None);
         performance.input_seen(start + 30 * MS);
         performance.drawn(start + 34 * MS, start + 36 * MS, true);
         let summary = performance.summary(start + 40 * MS);
@@ -383,7 +404,8 @@ mod tests {
         for (index, shown) in [(0, 7), (1, 21), (2, 28)] {
             let at = start + 7 * index * MS;
             performance.drawn(at, at + MS, true);
-            performance.shown(start + shown * MS, shown == 21);
+            let hitch = (shown == 21).then_some((7 * MS, 1));
+            performance.shown(start + shown * MS, shown == 21, hitch);
         }
         performance.drawn(start + 30 * MS, start + 31 * MS, true);
         let summary = performance.summary(start + 40 * MS);
@@ -392,9 +414,11 @@ mod tests {
             Some((Duration::from_micros(10_500), 14 * MS))
         );
         assert_eq!(summary.late, 1);
+        assert_eq!((summary.hitch, summary.skipped), (7 * MS, 1));
         let text = describe(&summary, &session());
         assert!(text.contains("shown  10.5 ms  max  14.0"), "{text}");
         assert!(text.contains("late      1"), "{text}");
+        assert!(text.contains("hitch   7.0 ms/s  skipped 1"), "{text}");
     }
 
     #[test]

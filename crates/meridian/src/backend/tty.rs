@@ -48,14 +48,16 @@ use self::{
     console::Console,
     lease::{Leases, Lendable},
     overlay::Overlay,
-    pacing::{Wake, callback_time, deadline, direct_lead, lead, sequence_at, shown_at},
+    pacing::{
+        Lead, Wake, callback_time, deadline, direct_lead, hitch, lead, sequence_at, shown_at,
+    },
     picture::{Picture, drew},
     screen::{Drawing, Screen, ScreenHdr},
     session::{Change, Session},
     virtual_display::{Queued, VirtualDisplay},
 };
 use super::{
-    Backend,
+    Asked, Backend,
     flip_log::{Flip, FlipLog},
     gpu::{Capture, Gpu, captured_on},
     memory::MemoryScreen,
@@ -684,20 +686,12 @@ impl Tty {
         let wait = self.wake.expected(now);
         let due = |screen: &Screen| {
             let period = refresh_period(&screen.output).unwrap_or(FRAME);
-            // A display that showed a client's buffer as it is last will
-            // likely do so again; when it draws after all, that frame is
-            // late, as one is that took longer than lately.
-            let lead = if screen.flip.direct {
-                direct_lead(period)
-            } else {
-                lead(draw, wait, period)
-            };
             deadline(
                 now,
                 screen.refreshed,
                 screen.drawn_for.refresh(),
                 period,
-                lead,
+                lead_of(screen, draw, wait, period),
                 screen.following(),
                 screen.queued,
             )
@@ -877,12 +871,14 @@ impl Tty {
         clippy::too_many_lines,
         reason = "each display drawn, held or left dark, and its captures handed out"
     )]
-    pub fn render(&mut self, shell: &mut Shell, now: Instant) -> Vec<Output> {
+    pub fn render(&mut self, shell: &mut Shell, now: Instant, asked: Asked) -> Vec<Output> {
         let mut changed = Vec::new();
         let active = self.session.is_active();
         let animating = shell.animating();
         let logging = self.log.is_some();
         let unfinished = std::mem::take(&mut self.waits_on_clients);
+        let longest_draw = shell.performance.longest_draw(now);
+        let wait = self.wake.expected(now);
         for screen in &mut self.screens {
             let shown =
                 shell.outputs.contains(&screen.output) && !shell.unlit.contains(&screen.output);
@@ -897,6 +893,9 @@ impl Tty {
                     }
                 }
                 continue;
+            }
+            if let Some(first) = asked.first {
+                screen.asked = Some(screen.asked.map_or(first, |kept| kept.min(first)));
             }
             // A frame the display never showed is let go of, for the next to
             // take its place; the kernel refuses it while that one is still
@@ -944,6 +943,7 @@ impl Tty {
             let clear = screen.target.color(shell.desktop.look.wallpaper.primary);
             let period = refresh_period(&screen.output).unwrap_or(FRAME);
             let following = screen.following();
+            let lead = lead_of(screen, longest_draw, wait, period);
             // Drawn as it will be when shown, so motion keeps an even pace
             // however late after a refresh drawing starts.
             let at = shown_at(now, screen.refreshed, period, following);
@@ -960,6 +960,7 @@ impl Tty {
                 screen.dark = false;
                 screen.forget_queued();
                 screen.forget_contents();
+                screen.flipped = None;
             }
             let covering = shell.covering_in_front(&screen.output);
             let game = covering.map(|window| (window.id, window.frames));
@@ -1052,6 +1053,10 @@ impl Tty {
                     fenced: None,
                     ended: Instant::now(),
                     aimed: (!following).then_some(at),
+                    asked: screen.asked,
+                    due: asked.due,
+                    lead: Some(lead.ahead),
+                    hitch: None,
                     held: screen.hold.take(),
                     direct,
                     torn: direct && screen.torn,
@@ -1072,6 +1077,7 @@ impl Tty {
             }
             if free {
                 screen.drawn_for.drawn(at, queued_or_held);
+                screen.asked = None;
             }
             self.gpu.hand_out_drawn(
                 &mut screen.captures,
@@ -1680,7 +1686,7 @@ impl State {
             warn!("the pacing log stops: {error}");
             tty.log = None;
         }
-        self.shell.performance.shown(tick.at, tick.late);
+        self.shell.performance.shown(tick.at, tick.late, None);
         if self.frame_queued() {
             self.queue_frame();
         }
@@ -1720,6 +1726,14 @@ impl State {
                 .flip
                 .aimed
                 .is_some_and(|aimed| screen.refreshed > aimed + period / 2);
+            screen.flip.hitch = hitch(
+                screen.refreshed,
+                screen.flipped,
+                screen.flip.asked,
+                screen.flip.aimed,
+                period,
+            );
+            screen.flipped = Some(screen.refreshed);
             let game = std::mem::take(&mut screen.queued_game);
             if game {
                 screen.rhythm.shown(screen.refreshed);
@@ -1758,10 +1772,10 @@ impl State {
                 };
                 feedback.presented(time, refresh, u64::from(flip.sequence), flags);
             }
-            shown = Some((screen.refreshed, late));
+            shown = Some((screen.refreshed, late, screen.flip.hitch));
         }
-        if let Some((refreshed, late)) = shown {
-            self.shell.performance.shown(refreshed, late);
+        if let Some((refreshed, late, hitch)) = shown {
+            self.shell.performance.shown(refreshed, late, hitch);
         }
         if self.frame_queued() {
             self.queue_frame();
@@ -1803,6 +1817,17 @@ impl Tty {
                 warn!("{} is left as it was: {error}", screen.output.name());
             }
         }
+    }
+}
+
+fn lead_of(screen: &Screen, draw: Option<Duration>, wait: Duration, period: Duration) -> Lead {
+    // A display that showed a client's buffer as it is last will likely do
+    // so again; when it draws after all, that frame is late, as one is that
+    // took longer than lately.
+    if screen.flip.direct {
+        direct_lead(period)
+    } else {
+        lead(draw, wait, period)
     }
 }
 
