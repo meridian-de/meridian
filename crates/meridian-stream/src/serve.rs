@@ -1231,6 +1231,12 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         opened_log(cli.log.as_ref())?,
     )?;
     let mut heart = Heart::start();
+    // Each picture goes from the compositor through the encoder to the network
+    // on this thread and the sending one, and input back through the one taking
+    // arrivals: behind whatever else runs on the PC, each would wait for it.
+    meridian_realtime::start(Arc::new(|| {
+        gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).ok()
+    }));
     let mut server = Server {
         cli,
         socket,
@@ -1261,6 +1267,7 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         server.stream_step();
         server.end_if_over();
         server.knock()?;
+        meridian_realtime::keep();
     }
 }
 

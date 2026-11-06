@@ -95,6 +95,8 @@ impl Arrivals {
         thread::Builder::new()
             .name("arrivals".to_owned())
             .spawn(move || {
+                let tid = rustix::thread::gettid().as_raw_nonzero().get();
+                meridian_realtime::join(tid);
                 Reading {
                     socket,
                     sent,
@@ -111,6 +113,7 @@ impl Arrivals {
                     pads_waited_on: Vec::new(),
                 }
                 .run();
+                meridian_realtime::leave(tid);
             })?;
         Ok(arrivals)
     }

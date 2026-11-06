@@ -91,6 +91,8 @@ impl PictureSending {
         thread::Builder::new()
             .name("picture sending".to_owned())
             .spawn(move || {
+                let tid = rustix::thread::gettid().as_raw_nonzero().get();
+                meridian_realtime::join(tid);
                 Sending {
                     socket,
                     lost_hundredths,
@@ -101,6 +103,7 @@ impl PictureSending {
                     kept: VecDeque::new(),
                 }
                 .run();
+                meridian_realtime::leave(tid);
             })?;
         Ok(Self { queue })
     }
