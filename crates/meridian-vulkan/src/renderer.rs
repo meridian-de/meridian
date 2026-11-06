@@ -1344,6 +1344,16 @@ impl Renderer {
         })
     }
 
+    /// Hands the GPU a run with what is recorded and not yet submitted, if
+    /// anything: a GPU that powers down as it rests stays up for a while.
+    ///
+    /// # Errors
+    /// When the GPU fails to run it.
+    pub fn keep_awake(&mut self) -> Result<(), VulkanError> {
+        let recording = self.begin()?;
+        self.submit(recording, false).map(drop)
+    }
+
     /// Submits the frames recorded and not yet submitted, then frees the
     /// dmabufs let go of, in time for the next frame.
     ///

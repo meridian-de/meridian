@@ -178,6 +178,10 @@ pub(super) fn direct_lead(period: Duration) -> Lead {
 const RESTS: usize = 10;
 /// The waits kept for each, the longest of them expected.
 const KEPT: usize = 4;
+/// How much longer than after the shortest rest a wait after a longer one
+/// has to be for frames drawn while something moves to be spared it, the
+/// GPU kept from that rest instead.
+const WORTH_KEEPING_AWAKE: Duration = Duration::from_millis(1);
 
 /// How long the GPU waits before it runs a frame handed to it, by how long
 /// it rested before: one that powered down wakes first (5.7 ms on the
@@ -222,6 +226,25 @@ impl Wake {
         let at = rested(rest);
         self.waits[at][self.next[at]] = Some(handed.saturating_sub(took));
         self.next[at] = (self.next[at] + 1) % KEPT;
+    }
+
+    /// Whether the GPU, handed nothing until `next`, would have rested long
+    /// enough by then to wait as it did after rests as long, which a frame
+    /// is better spared: it is kept from that rest.
+    pub fn rests_too_long_by(&self, next: Instant) -> bool {
+        if self.busy || self.rested_since.is_none() {
+            return false;
+        }
+        let shortest = (0..RESTS)
+            .find_map(|at| self.waits[at].iter().flatten().max().copied())
+            .unwrap_or_default();
+        self.expected(next) >= shortest + WORTH_KEEPING_AWAKE
+    }
+
+    /// The GPU was handed a run with nothing in it at `at`, which it is
+    /// done with at once: it rests from then on.
+    pub fn kept_awake(&mut self, at: Instant) {
+        self.rested_since = Some(self.rested_since.map_or(at, |since| since.max(at)));
     }
 
     /// How long a frame handed over now is expected to wait: the longest
@@ -803,6 +826,30 @@ mod tests {
         wake.gpu_took(MS);
         at += 9 * MS;
         assert_eq!(wake.expected(at + MS), MS);
+    }
+
+    #[test]
+    fn a_gpu_resting_into_a_wait_is_kept_from_it() {
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        assert!(!wake.rests_too_long_by(at), "nothing learned");
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        shown_after(&mut wake, &mut at, 100 * MS, 6 * MS);
+        shown_after(&mut wake, &mut at, MS, 2 * MS);
+        assert!(
+            !wake.rests_too_long_by(at + 40 * MS),
+            "a rest that did not cost a wait"
+        );
+        assert!(wake.rests_too_long_by(at + 70 * MS));
+        wake.kept_awake(at + 60 * MS);
+        assert!(!wake.rests_too_long_by(at + 70 * MS));
+        assert_eq!(wake.expected(at + 70 * MS), MS);
+        wake.handed();
+        assert!(
+            !wake.rests_too_long_by(at + 200 * MS),
+            "a frame on the GPU keeps it up"
+        );
     }
 
     #[test]

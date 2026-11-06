@@ -879,6 +879,10 @@ impl Tty {
         let unfinished = std::mem::take(&mut self.waits_on_clients);
         let longest_draw = shell.performance.longest_draw(now);
         let wait = self.wake.expected(now);
+        // The shortest period of the displays that flipped to a frame the
+        // GPU drew nothing of, and whether any frame gave the GPU work.
+        let mut moved_on_planes = None;
+        let mut handed = false;
         for screen in &mut self.screens {
             let shown =
                 shell.outputs.contains(&screen.output) && !shell.unlit.contains(&screen.output);
@@ -1043,6 +1047,11 @@ impl Tty {
                 queued_or_held = true;
                 if screen.submitted.is_some() {
                     self.wake.handed();
+                    handed = true;
+                } else if !direct {
+                    moved_on_planes = Some(
+                        moved_on_planes.map_or(period, |shortest: Duration| shortest.min(period)),
+                    );
                 }
                 screen.flip = Flip {
                     frame: now,
@@ -1095,8 +1104,38 @@ impl Tty {
                 screen.frames.newest(),
             );
         }
+        let before_virtuals = changed.len();
         self.render_virtuals(shell, now, &mut changed);
+        handed |= changed.len() > before_virtuals;
+        if let Some(period) = moved_on_planes.filter(|_| !handed) {
+            self.keep_gpu_awake(now + period);
+        }
         changed
+    }
+
+    /// Hands the GPU a run with nothing to draw when the pointer or a
+    /// window on a plane of its own moved and the GPU would otherwise rest
+    /// long enough by the next frame, at `next`, to wait to wake up for it:
+    /// frames that draw nothing come between those that do, and the lead
+    /// of every frame would have to cover the GPU waking up. Only while
+    /// something moves: a GPU that powers down raises its clock for the
+    /// first frame after a rest, which a run in the rest would forgo.
+    fn keep_gpu_awake(&mut self, next: Instant) {
+        if !self.wake.rests_too_long_by(next) {
+            return;
+        }
+        match self.gpu.renderer.keep_awake() {
+            Ok(()) => {
+                self.wake.kept_awake(Instant::now());
+                if let Some(log) = &mut self.log
+                    && let Err(error) = log.event("awake", format_args!(""))
+                {
+                    warn!("the pacing log stops: {error}");
+                    self.log = None;
+                }
+            }
+            Err(error) => warn!("the GPU was not kept from resting: {error}"),
+        }
     }
 
     fn connect(&mut self, objects: &Objects, connector: &Connector, crtc: &Crtc) -> Option<Output> {
