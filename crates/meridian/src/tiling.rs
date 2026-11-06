@@ -474,9 +474,9 @@ const SLACK: i32 = 4;
 
 /// The tiles among `tiles` that follow `edges` of the one `dragged` being
 /// dragged, `gap` apart: those across each edge, and those along it on
-/// either side as far as it runs on between them. Each with its own edges
-/// that follow; `dragged` among them with those of its edges that have
-/// tiles across, the only ones it keeps.
+/// either side as far as it runs on, lined up with them. Each with its
+/// own edges that follow; `dragged` among them with those of its edges
+/// that have tiles across.
 pub fn along_edges(
     dragged: WindowId,
     edges: Edges,
@@ -571,26 +571,29 @@ fn on_line(
     } else {
         (Vec::new(), vec![from])
     };
-    let beside = |index: usize, others: &[usize]| {
+    // Across from one of `others`, or lined up along the edge with one,
+    // `gap` or so apart.
+    let joined = |index: usize, others: &[usize], reach: i32| {
         let (start, end) = axis.span(tiles[index].1);
         others.iter().any(|&other| {
             let (other_start, other_end) = axis.span(tiles[other].1);
-            start < other_end && other_start < end
+            start < other_end + reach && other_start < end + reach
         })
     };
+    let along = gap + SLACK;
     loop {
         let mut grown = false;
         for (index, &(_, frame)) in tiles.iter().enumerate() {
             if !ends.contains(&index)
                 && (axis.end(frame) - line).abs() <= SLACK
-                && beside(index, &starts)
+                && (joined(index, &starts, 0) || joined(index, &ends, along))
             {
                 ends.push(index);
                 grown = true;
             }
             if !starts.contains(&index)
                 && (axis.start(frame) - line - gap).abs() <= SLACK
-                && beside(index, &ends)
+                && (joined(index, &ends, 0) || joined(index, &starts, along))
             {
                 starts.push(index);
                 grown = true;
@@ -813,6 +816,51 @@ mod tests {
         assert_eq!(
             along_edges(main, edges(false, true, false, true), &tiles, 8),
             [(main, right), (above, left), (below, left)]
+        );
+    }
+
+    #[test]
+    fn an_edge_between_quarters_carries_those_lined_up_along_it() {
+        let area = Rectangle::new((0, 0).into(), (1000, 800).into());
+        let gaps = TileGaps { inner: 8, outer: 8 };
+        let ids = [WindowId(1), WindowId(2), WindowId(3), WindowId(4)];
+        let tiles: Vec<(WindowId, Rectangle<i32, Logical>)> = ids
+            .into_iter()
+            .zip([
+                Tile::TOP_LEFT,
+                Tile::TOP_RIGHT,
+                Tile::BOTTOM_LEFT,
+                Tile::BOTTOM_RIGHT,
+            ])
+            .map(|(id, tile)| (id, tile.area(area, gaps)))
+            .collect();
+        let right = Edges {
+            right: true,
+            ..Edges::default()
+        };
+        let left = Edges {
+            left: true,
+            ..Edges::default()
+        };
+        let mut followed = along_edges(ids[0], right, &tiles, 8);
+        followed.sort_by_key(|&(id, _)| id);
+        assert_eq!(
+            followed,
+            [
+                (ids[0], right),
+                (ids[1], left),
+                (ids[2], right),
+                (ids[3], left)
+            ]
+        );
+        // Moved out of line, the lower two no longer follow.
+        let mut apart = tiles.clone();
+        apart[2].1.size.w -= 60;
+        apart[3].1.loc.x -= 60;
+        apart[3].1.size.w += 60;
+        assert_eq!(
+            along_edges(ids[0], right, &apart, 8),
+            [(ids[0], right), (ids[1], left)]
         );
     }
 

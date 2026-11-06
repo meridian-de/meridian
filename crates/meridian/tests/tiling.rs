@@ -647,6 +647,55 @@ fn resize_main_and_two_beside(session: &Session, [main, above, below]: [&WindowI
     );
 }
 
+fn four_quarters(session: &Session) -> Vec<(Running, WindowInfo)> {
+    let corners = [
+        ("top-left", 0xFF0000, (20, 0)),
+        ("top-right", 0x00FF00, (WIDTH - 20, 0)),
+        ("bottom-left", 0x0000FF, (20, HEIGHT - 1)),
+        ("bottom-right", 0xFFFF00, (WIDTH - 20, HEIGHT - 1)),
+    ];
+    corners
+        .into_iter()
+        .map(|(app_id, color, corner)| {
+            let (client, window) = session.open_window(Solid::new(app_id, color).size(300, 200));
+            session.move_window(window.id, 300, 200);
+            session.settle();
+            session.drag((450, 220), corner);
+            session.settle();
+            (client, window)
+        })
+        .collect()
+}
+
+#[test]
+fn an_edge_between_quarters_moves_the_whole_way_down_the_screen() {
+    let session = Session::start();
+    let windows = four_quarters(&session);
+    let quarters = [
+        tile((0, 3), (0, 3)),
+        tile((3, 6), (0, 3)),
+        tile((0, 3), (3, 6)),
+        tile((3, 6), (3, 6)),
+    ];
+    for ((_, window), quarter) in windows.iter().zip(quarters) {
+        assert_eq!(frame(&session.window(window.id)), quarter);
+    }
+    let (x, y, width, height) = quarters[0];
+    session.drag(
+        (x + width + 3, y + height / 2),
+        (x + width + 63, y + height / 2),
+    );
+    session.settle();
+    for ((_, window), (x, y, width, height)) in windows.iter().zip(quarters) {
+        let moved = if x < WIDTH / 2 {
+            (x, y, width + 60, height)
+        } else {
+            (x + 60, y, width - 60, height)
+        };
+        assert_eq!(frame(&session.window(window.id)), moved);
+    }
+}
+
 fn open_bar(session: &Session) -> Running {
     let bar = session.open(Solid::new("bar", 0x202020).size(200, 30).layered(Layered {
         anchor: Anchor::Top,
