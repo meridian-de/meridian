@@ -110,12 +110,30 @@ pub struct Report {
     /// it came on this one's.
     pub sent_us: u64,
     pub came_us: u64,
+    /// How the picture last passed on arrived.
+    pub arrival: Option<Arrival>,
+}
+
+/// How a picture's shards arrived: when the first to come was sent, on the
+/// sender's clock, when it and the last came, on the receiver's, and how many
+/// bytes the picture is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Arrival {
+    pub number: u32,
+    pub first_sent_us: u64,
+    pub first_came_us: u64,
+    pub last_came_us: u64,
+    pub bytes: u32,
 }
 
 impl Report {
     pub fn write(&self, out: &mut Vec<u8>) {
         out.push(REPORT);
-        out.push(u8::from(self.good.is_some()) | u8::from(self.lost.is_some()) << 1);
+        out.push(
+            u8::from(self.good.is_some())
+                | u8::from(self.lost.is_some()) << 1
+                | u8::from(self.arrival.is_some()) << 2,
+        );
         out.extend_from_slice(&self.good.unwrap_or(0).to_le_bytes());
         out.extend_from_slice(&self.lost.unwrap_or(0).to_le_bytes());
         out.extend_from_slice(&self.shards_got.to_le_bytes());
@@ -124,6 +142,12 @@ impl Report {
         out.extend_from_slice(&self.shards_given_up.to_le_bytes());
         out.extend_from_slice(&self.sent_us.to_le_bytes());
         out.extend_from_slice(&self.came_us.to_le_bytes());
+        let arrival = self.arrival.unwrap_or_default();
+        out.extend_from_slice(&arrival.number.to_le_bytes());
+        out.extend_from_slice(&arrival.first_sent_us.to_le_bytes());
+        out.extend_from_slice(&arrival.first_came_us.to_le_bytes());
+        out.extend_from_slice(&arrival.last_came_us.to_le_bytes());
+        out.extend_from_slice(&arrival.bytes.to_le_bytes());
     }
 
     pub fn read(plain: &[u8]) -> Option<Self> {
@@ -143,6 +167,16 @@ impl Report {
             shards_given_up: reader.u64()?,
             sent_us: reader.u64()?,
             came_us: reader.u64()?,
+            arrival: {
+                let arrival = Arrival {
+                    number: reader.u32()?,
+                    first_sent_us: reader.u64()?,
+                    first_came_us: reader.u64()?,
+                    last_came_us: reader.u64()?,
+                    bytes: reader.u32()?,
+                };
+                (flags & 4 != 0).then_some(arrival)
+            },
         })
     }
 }
@@ -695,6 +729,13 @@ mod tests {
             shards_lost: 3,
             shards_repaired: 2,
             shards_given_up: 1,
+            arrival: Some(Arrival {
+                number: 8,
+                first_sent_us: 1000,
+                first_came_us: 3000,
+                last_came_us: 4500,
+                bytes: 20_000,
+            }),
             ..Report::default()
         };
         let mut out = Vec::new();

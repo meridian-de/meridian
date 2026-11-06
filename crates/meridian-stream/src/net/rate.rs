@@ -1,25 +1,50 @@
-//! How many bits a second the link takes, worked out from what a client reports:
-//! backing off as soon as pictures start to queue or go missing, creeping up
-//! while neither happens.
+//! How many bits a second the link takes, worked out from how each picture
+//! arrived: cut to what got through once pictures start to queue, raised
+//! while they go through with time to spare.
+//!
+//! A picture's first shard waited behind what was sent before it for as long
+//! as its delay is over the shortest seen lately (the two clocks differ by an
+//! amount that stays the same, so only that difference means anything), and
+//! the link took from its first shard to its last to deliver it. Pictures
+//! that keep the link busy for longer than a picture's period queue up on
+//! the way, and what got through over those is what the link takes.
 
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
 
-use super::wire::Report;
+use super::wire::{Arrival, Report};
 
-const QUEUED_TOO_LONG_US: i64 = 8_000;
-const QUEUED_LITTLE_US: i64 = 3_000;
+const OVERRUNS_TO_CUT: u32 = 3;
+const QUEUED_LITTLE_US: i64 = 2_000;
+/// What got through counts for this long at most when the link is full.
+const GOT_THROUGH_OVER: Duration = Duration::from_millis(250);
+/// Of what got through, what is asked of the link after a cut, the rest
+/// left for the queue to drain.
+const BELOW_WHAT_GOT_THROUGH: f64 = 0.85;
+/// How long the queue is given to drain after a cut, before pictures that
+/// still queue count again.
+const DRAINING: Duration = Duration::from_millis(200);
+/// How long after a cut the rate is not raised.
+const STILL_AFTER_CUT: Duration = Duration::from_millis(500);
+const RISE_EVERY: Duration = Duration::from_millis(100);
+const RISE_FAR: f64 = 1.06;
+const RISE_NEAR: f64 = 0.01;
+const NEAR_CUT: f64 = 0.9;
+const CUT_REMEMBERED_FOR: Duration = Duration::from_secs(10);
+const SHORTEST_FOR: Duration = Duration::from_secs(10);
+const LEAST_BITS: u64 = 2_000_000;
+
+const TELL_UNDER: f64 = 0.92;
+const TELL_OVER: f64 = 1.15;
+const TELL_RISES_EVERY: Duration = Duration::from_secs(1);
+
 const SHARDS_GIVEN_UP_TOO_MANY: f32 = 0.02;
 const SHARDS_LOST_MANY: f32 = 0.01;
 const LOSS_COUNTS_FOR: Duration = Duration::from_secs(2);
-const BACK_OFF: f64 = 0.85;
-const CREEP: f64 = 1.05;
-const CREEP_EVERY: Duration = Duration::from_millis(250);
-const CALM_AFTER_BACK_OFF: Duration = Duration::from_millis(400);
-const SHORTEST_FOR: Duration = Duration::from_secs(10);
-const LEAST_BITS: u64 = 2_000_000;
+const CALM_AFTER_LOSS_CUT: Duration = Duration::from_millis(400);
+const LOSS_CUT: f64 = 0.85;
 
 const OVERHEAD_CALM: f32 = 0.12;
 const OVERHEAD_LOSSY: f32 = 0.30;
@@ -27,40 +52,53 @@ const OVERHEAD_LOSSY: f32 = 0.30;
 pub struct RateControl {
     bits: u64,
     most: u64,
-    calm_until: Instant,
-    last_creep: Instant,
-    /// The delays of pictures lately, against when each was measured, for the
-    /// shortest of them.
+    period_us: i64,
     delays: VecDeque<(Instant, i64)>,
+    through: VecDeque<(u64, u32)>,
+    last_number: Option<u32>,
+    overruns: u32,
+    cut: Option<(Instant, u64)>,
+    draining_until: Instant,
+    last_rise: Instant,
+    told: u64,
+    told_at: Instant,
     losses: VecDeque<(Instant, u64, u64)>,
     last_got: u64,
     last_lost: u64,
     last_given_up: u64,
+    calm_until: Instant,
     lossy: bool,
 }
 
 impl RateControl {
-    pub fn new(start: u64, most: u64, now: Instant) -> Self {
+    /// From `start` bits a second, never more than `most`, for pictures every
+    /// `period`.
+    pub fn new(start: u64, most: u64, period: Duration, now: Instant) -> Self {
+        let bits = start.min(most);
         Self {
-            bits: start.min(most),
+            bits,
             most,
-            calm_until: now,
-            last_creep: now,
+            period_us: i64::try_from(period.as_micros()).unwrap_or(i64::MAX).max(1),
             delays: VecDeque::new(),
+            through: VecDeque::new(),
+            last_number: None,
+            overruns: 0,
+            cut: None,
+            draining_until: now,
+            last_rise: now,
+            told: bits,
+            told_at: now,
             losses: VecDeque::new(),
             last_got: 0,
             last_lost: 0,
             last_given_up: 0,
+            calm_until: now,
             lossy: false,
         }
     }
 
     pub fn bits(&self) -> u64 {
         self.bits
-    }
-
-    pub fn most(&self) -> u64 {
-        self.most
     }
 
     /// How much more than a picture to send to get it through what is lost.
@@ -74,23 +112,54 @@ impl RateControl {
 
     /// A picture was given up on.
     pub fn lost_a_picture(&mut self, now: Instant) {
-        self.back_off(now);
+        self.loss_cut(now);
     }
 
-    fn back_off(&mut self, now: Instant) {
+    fn loss_cut(&mut self, now: Instant) {
         if now >= self.calm_until {
-            self.bits = ((self.bits as f64 * BACK_OFF) as u64).max(LEAST_BITS);
-            self.calm_until = now + CALM_AFTER_BACK_OFF;
-            self.last_creep = now;
+            self.cut_to((self.bits as f64 * LOSS_CUT) as u64, now);
+            self.calm_until = now + CALM_AFTER_LOSS_CUT;
         }
     }
 
-    /// Takes in a report: whether the rate changed.
-    pub fn report(&mut self, report: &Report, now: Instant) -> bool {
-        let before = self.bits;
-        // The clocks differ by some amount that stays the same, so only how
-        // far this is over the shortest means anything.
-        let delay = report.came_us.cast_signed() - report.sent_us.cast_signed();
+    fn cut_to(&mut self, bits: u64, now: Instant) {
+        if bits < self.bits {
+            self.bits = bits.max(LEAST_BITS);
+            self.cut = Some((now, self.bits));
+            self.last_rise = now;
+        }
+    }
+
+    /// The rate the encoder is to be told now, if any: each time it is told,
+    /// it starts over.
+    pub fn tell_encoder(&mut self, now: Instant) -> Option<u64> {
+        let bits = self.bits;
+        let fell = (bits as f64) < self.told as f64 * TELL_UNDER;
+        let rose = (bits as f64 >= self.told as f64 * TELL_OVER
+            || (bits == self.most && bits > self.told))
+            && now.duration_since(self.told_at) >= TELL_RISES_EVERY;
+        (fell || rose).then(|| {
+            self.told = bits;
+            self.told_at = now;
+            bits
+        })
+    }
+
+    /// Takes in a report.
+    pub fn report(&mut self, report: &Report, now: Instant) {
+        self.count_losses(report, now);
+        let Some(arrival) = report.arrival else {
+            return;
+        };
+        if self.last_number.is_some_and(|last| arrival.number <= last) {
+            return;
+        }
+        self.last_number = Some(arrival.number);
+        self.arrived(&arrival, now);
+    }
+
+    fn arrived(&mut self, arrival: &Arrival, now: Instant) {
+        let delay = arrival.first_came_us.cast_signed() - arrival.first_sent_us.cast_signed();
         while self
             .delays
             .front()
@@ -103,7 +172,78 @@ impl RateControl {
         }
         self.delays.push_back((now, delay));
         let queued = delay - self.delays.front().map_or(delay, |(_, shortest)| *shortest);
+        let busy = arrival
+            .last_came_us
+            .saturating_sub(arrival.first_came_us)
+            .cast_signed();
 
+        let overran = queued > self.period_us / 2 || queued + busy > self.period_us;
+        if overran {
+            self.through
+                .push_back((arrival.last_came_us, arrival.bytes));
+            let over = u64::try_from(GOT_THROUGH_OVER.as_micros()).unwrap_or(u64::MAX);
+            while self
+                .through
+                .front()
+                .is_some_and(|(came, _)| arrival.last_came_us.saturating_sub(*came) > over)
+            {
+                self.through.pop_front();
+            }
+        } else {
+            self.through.clear();
+        }
+        if now < self.draining_until {
+            return;
+        }
+        if overran {
+            self.overruns += 1;
+            if self.overruns >= OVERRUNS_TO_CUT {
+                self.overruns = 0;
+                if let Some(through) = self.got_through() {
+                    self.cut_to((through as f64 * BELOW_WHAT_GOT_THROUGH) as u64, now);
+                }
+                self.draining_until = now + DRAINING;
+            }
+            return;
+        }
+        self.overruns = 0;
+        if queued < QUEUED_LITTLE_US {
+            self.rise(now);
+        }
+    }
+
+    fn got_through(&self) -> Option<u64> {
+        let (from, _) = *self.through.front()?;
+        let (to, _) = *self.through.back()?;
+        let took = to.checked_sub(from).filter(|took| *took > 0)?;
+        let bytes: u64 = self
+            .through
+            .iter()
+            .skip(1)
+            .map(|(_, bytes)| u64::from(*bytes))
+            .sum();
+        Some(bytes * 8 * 1_000_000 / took)
+    }
+
+    fn rise(&mut self, now: Instant) {
+        let cut = self
+            .cut
+            .filter(|(at, _)| now.duration_since(*at) < CUT_REMEMBERED_FOR);
+        if cut.is_some_and(|(at, _)| now.duration_since(at) < STILL_AFTER_CUT)
+            || now.duration_since(self.last_rise) < RISE_EVERY
+        {
+            return;
+        }
+        self.last_rise = now;
+        let near = cut.filter(|(_, bits)| self.bits as f64 >= *bits as f64 * NEAR_CUT);
+        let raised = match near {
+            Some((_, bits)) => self.bits + (bits as f64 * RISE_NEAR) as u64,
+            None => (self.bits as f64 * RISE_FAR) as u64,
+        };
+        self.bits = (raised + 1).min(self.most);
+    }
+
+    fn count_losses(&mut self, report: &Report, now: Instant) {
         let got = report.shards_got.saturating_sub(self.last_got);
         let lost = report.shards_lost.saturating_sub(self.last_lost);
         let given_up = report.shards_given_up.saturating_sub(self.last_given_up);
@@ -127,16 +267,9 @@ impl RateControl {
                 (got + more, lost + less)
             });
         self.lossy = share(lost_lately, got_lately) > SHARDS_LOST_MANY;
-        if queued > QUEUED_TOO_LONG_US || share(given_up, got) > SHARDS_GIVEN_UP_TOO_MANY {
-            self.back_off(now);
-        } else if queued < QUEUED_LITTLE_US
-            && now >= self.calm_until
-            && now.duration_since(self.last_creep) >= CREEP_EVERY
-        {
-            self.bits = ((self.bits as f64 * CREEP) as u64 + 1).min(self.most);
-            self.last_creep = now;
+        if share(given_up, got) > SHARDS_GIVEN_UP_TOO_MANY {
+            self.loss_cut(now);
         }
-        self.bits != before
     }
 }
 
@@ -152,51 +285,170 @@ fn share(part: u64, rest: u64) -> f32 {
 mod tests {
     use super::*;
 
-    const START: u64 = 40_000_000;
+    const START: u64 = 20_000_000;
+    const PERIOD: Duration = Duration::from_micros(11_111);
 
-    fn report(delay_us: u64, got: u64, given_up: u64) -> Report {
+    struct Link {
+        start: Instant,
+        sent: u32,
+        free_us: f64,
+        base_us: f64,
+        got: u64,
+    }
+
+    impl Link {
+        fn new() -> Self {
+            Self {
+                start: Instant::now(),
+                sent: 0,
+                free_us: 0.0,
+                base_us: 1500.0,
+                got: 0,
+            }
+        }
+
+        /// Sends the next picture, of the rate's share up to what the content
+        /// needs, `jitter_us` added to when it arrives; what the client says.
+        fn send(
+            &mut self,
+            rate: &RateControl,
+            capacity: f64,
+            needs: u64,
+            jitter_us: f64,
+        ) -> (Report, Instant) {
+            let at_us = f64::from(self.sent) * PERIOD.as_micros() as f64;
+            let bytes = (rate.bits() / 90).min(needs) / 8;
+            let pace = rate.bits() as f64 * 4.0;
+            let sending_us = bytes as f64 * 8.0 / pace * 1e6;
+            let starts = self.free_us.max(at_us);
+            let on_link_us = bytes as f64 * 8.0 / capacity * 1e6;
+            let done = (starts + on_link_us).max(at_us + sending_us);
+            self.free_us = done;
+            let first_came = starts + self.base_us + jitter_us + 1400.0 * 8.0 / capacity * 1e6;
+            let last_came = done + self.base_us + jitter_us;
+            self.sent += 1;
+            self.got += bytes / 1400 + 1;
+            let report = Report {
+                good: Some(self.sent - 1),
+                shards_got: self.got,
+                arrival: Some(Arrival {
+                    number: self.sent - 1,
+                    first_sent_us: at_us as u64 + 1_000_000,
+                    first_came_us: first_came as u64 + 5_000_000,
+                    last_came_us: last_came as u64 + 5_000_000,
+                    bytes: u32::try_from(bytes).unwrap(),
+                }),
+                ..Report::default()
+            };
+            let heard = self.start + Duration::from_micros((last_came + self.base_us) as u64);
+            (report, heard)
+        }
+    }
+
+    fn run(
+        rate: &mut RateControl,
+        link: &mut Link,
+        pictures: u32,
+        capacity: f64,
+        jitter: impl Fn(u32) -> f64,
+    ) -> Vec<u64> {
+        (0..pictures)
+            .map(|at| {
+                let (report, heard) = link.send(rate, capacity, u64::MAX, jitter(at));
+                rate.report(&report, heard);
+                rate.bits()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_link_with_room_raises_the_rate_to_the_most_in_seconds() {
+        let mut link = Link::new();
+        let mut rate = RateControl::new(START, START * 2, PERIOD, link.start);
+        let bits = run(&mut rate, &mut link, 180, 200e6, |_| 0.0);
+        assert_eq!(bits.last(), Some(&(START * 2)));
+    }
+
+    #[test]
+    fn a_link_cut_to_a_third_is_followed_within_a_few_pictures() {
+        let mut link = Link::new();
+        let mut rate = RateControl::new(START, START * 2, PERIOD, link.start);
+        run(&mut rate, &mut link, 270, 120e6, |_| 0.0);
+        assert_eq!(rate.bits(), START * 2);
+        let capacity = START as f64 * 2.0 / 3.0;
+        let bits = run(&mut rate, &mut link, 30, capacity, |_| 0.0);
+        let under = bits.iter().position(|&bits| (bits as f64) < capacity);
+        // Three pictures overrun before the cut, and those queued before it
+        // was heard of take a few more to arrive.
+        assert!(under.is_some_and(|at| at <= 6), "{bits:?}");
+        // And it stays under while the queue drains.
+        let bits = run(&mut rate, &mut link, 90, capacity, |_| 0.0);
+        assert!(
+            bits.iter().all(|&bits| (bits as f64) < capacity * 1.05),
+            "{bits:?}"
+        );
+    }
+
+    #[test]
+    fn arrivals_spread_by_a_few_milliseconds_never_cut_the_rate() {
+        let mut link = Link::new();
+        let mut rate = RateControl::new(START, START * 2, PERIOD, link.start);
+        // Up to four milliseconds late, in no order.
+        let bits = run(&mut rate, &mut link, 900, 200e6, |at| {
+            f64::from(at * 37 % 41) * 100.0
+        });
+        assert!(bits.windows(2).all(|pair| pair[1] >= pair[0]), "{bits:?}");
+        assert_eq!(rate.bits(), START * 2);
+    }
+
+    #[test]
+    fn after_a_cut_the_rate_comes_back_near_it_slowly() {
+        let mut link = Link::new();
+        let mut rate = RateControl::new(START, START * 4, PERIOD, link.start);
+        let capacity = START as f64 * 1.5;
+        run(&mut rate, &mut link, 900, capacity, |_| 0.0);
+        // Over ten seconds it stays near what the link takes, never far over.
+        let bits = run(&mut rate, &mut link, 900, capacity, |_| 0.0);
+        let mean = bits.iter().sum::<u64>() as f64 / bits.len() as f64;
+        assert!(mean > capacity * 0.6 && mean < capacity, "{mean}");
+        assert!(
+            bits.iter().all(|&bits| (bits as f64) < capacity * 1.2),
+            "{bits:?}"
+        );
+    }
+
+    #[test]
+    fn the_encoder_hears_of_falls_at_once_and_of_rises_gathered() {
+        let now = Instant::now();
+        let mut rate = RateControl::new(START, START * 2, PERIOD, now);
+        assert_eq!(rate.tell_encoder(now), None);
+        rate.bits = START * 105 / 100;
+        assert_eq!(rate.tell_encoder(now + TELL_RISES_EVERY), None);
+        rate.bits = START * 12 / 10;
+        assert_eq!(rate.tell_encoder(now), None, "not so soon after the last");
+        assert_eq!(
+            rate.tell_encoder(now + TELL_RISES_EVERY),
+            Some(START * 12 / 10)
+        );
+        rate.bits = START;
+        assert_eq!(rate.tell_encoder(now + TELL_RISES_EVERY), Some(START));
+    }
+
+    fn losses(got: u64, lost: u64, given_up: u64) -> Report {
         Report {
-            sent_us: 1_000_000,
-            came_us: 1_000_000 + delay_us,
             shards_got: got,
+            shards_lost: lost,
             shards_given_up: given_up,
-            shards_lost: given_up,
             ..Report::default()
         }
     }
 
     #[test]
-    fn a_calm_link_creeps_up_to_the_most() {
-        let mut now = Instant::now();
-        let mut rate = RateControl::new(START, START * 2, now);
-        for at in 0..100 {
-            now += CREEP_EVERY;
-            rate.report(&report(500, at * 100, 0), now);
-        }
-        assert_eq!(rate.bits(), START * 2);
-    }
-
-    #[test]
-    fn a_queue_building_backs_off_once_for_a_while() {
+    fn pictures_given_up_on_cut_the_rate_and_send_more_to_recover_from() {
         let now = Instant::now();
-        let mut rate = RateControl::new(START, START * 2, now);
-        rate.report(&report(1000, 100, 0), now);
-        assert_eq!(rate.bits(), START);
-        rate.report(&report(1000 + 20_000, 200, 0), now);
-        let once = rate.bits();
-        assert!(once < START);
-        rate.report(&report(1000 + 20_000, 300, 0), now);
-        assert_eq!(rate.bits(), once, "not again so soon");
-        rate.report(&report(1000 + 20_000, 400, 0), now + CALM_AFTER_BACK_OFF);
-        assert!(rate.bits() < once);
-    }
-
-    #[test]
-    fn shards_lost_back_off_and_send_more_to_recover_from() {
-        let now = Instant::now();
-        let mut rate = RateControl::new(START, START * 2, now);
+        let mut rate = RateControl::new(START, START * 2, PERIOD, now);
         assert!((rate.overhead() - OVERHEAD_CALM).abs() < f32::EPSILON);
-        rate.report(&report(1000, 90, 10), now);
+        rate.report(&losses(90, 10, 10), now);
         assert!(rate.bits() < START);
         assert!((rate.overhead() - OVERHEAD_LOSSY).abs() < f32::EPSILON);
     }
@@ -204,26 +456,24 @@ mod tests {
     #[test]
     fn recovery_shards_go_back_to_calm_once_nothing_is_lost_for_a_while() {
         let mut now = Instant::now();
-        let mut rate = RateControl::new(START, START * 2, now);
-        rate.report(&report(1000, 90, 10), now);
+        let mut rate = RateControl::new(START, START * 2, PERIOD, now);
+        rate.report(&losses(90, 10, 10), now);
         assert!((rate.overhead() - OVERHEAD_LOSSY).abs() < f32::EPSILON);
         for at in 1..=300 {
-            now += Duration::from_millis(11);
-            rate.report(&report(1000, 90 + at * 30, 10), now);
+            now += PERIOD;
+            rate.report(&losses(90 + at * 30, 10, 10), now);
         }
         assert!((rate.overhead() - OVERHEAD_CALM).abs() < f32::EPSILON);
     }
 
     #[test]
-    fn shards_lost_and_made_up_for_send_more_to_recover_from_without_backing_off() {
+    fn shards_lost_and_made_up_for_send_more_to_recover_from_without_cutting() {
         let now = Instant::now();
-        let mut rate = RateControl::new(START, START * 2, now);
+        let mut rate = RateControl::new(START, START * 2, PERIOD, now);
         rate.report(
             &Report {
-                shards_got: 95,
-                shards_lost: 5,
                 shards_repaired: 5,
-                ..report(1000, 0, 0)
+                ..losses(95, 5, 0)
             },
             now,
         );
@@ -234,9 +484,9 @@ mod tests {
     #[test]
     fn it_never_goes_below_what_shows_a_picture_at_all() {
         let mut now = Instant::now();
-        let mut rate = RateControl::new(START, START, now);
+        let mut rate = RateControl::new(START, START, PERIOD, now);
         for _ in 0..200 {
-            now += CALM_AFTER_BACK_OFF;
+            now += CALM_AFTER_LOSS_CUT;
             rate.lost_a_picture(now);
         }
         assert_eq!(rate.bits(), LEAST_BITS);

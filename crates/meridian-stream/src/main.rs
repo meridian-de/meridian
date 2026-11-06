@@ -163,7 +163,8 @@ pub(crate) struct ServeArgs {
     /// The PAM service that checks the password.
     #[arg(long)]
     pub pam_service: Option<String>,
-    /// Where to write a line for each picture sent.
+    /// Where to write a line for each picture sent; one for each report
+    /// heard from the client goes beside it, with `.reports` added.
     #[arg(long)]
     pub log: Option<PathBuf>,
 }

@@ -43,7 +43,9 @@ use crate::{
         secure::{self, Channel, SESSION},
         shards::{Assembler, ShardError},
         steer::{Steering, refreshes_a_picture},
-        wire::{self, Message, Quality, Reader, Report, Rumble, ShardHeader, WantedDisplay},
+        wire::{
+            self, Arrival, Message, Quality, Reader, Report, Rumble, ShardHeader, WantedDisplay,
+        },
     },
     pads::{self, RumbleTold},
     panel::{self, Panel},
@@ -420,6 +422,7 @@ struct Arrived {
     refines: bool,
     told_us: u64,
     after_input: u32,
+    first_sent_us: u64,
     first_us: u64,
     last_us: u64,
 }
@@ -461,6 +464,7 @@ struct Listening {
     newest_seen: Option<(u32, Instant)>,
     last_sent_us: u64,
     last_came_us: u64,
+    last_arrival: Option<Arrival>,
     offset_us: i64,
     quickest_ping_us: u64,
     signal: Signal,
@@ -532,6 +536,7 @@ impl Listening {
             shards_given_up: self.assembler.given_up,
             sent_us: self.last_sent_us,
             came_us: self.last_came_us,
+            arrival: self.last_arrival,
         }
         .write(&mut out);
         self.send(&out)
@@ -568,6 +573,7 @@ impl Listening {
                     refines: whole.refines,
                     told_us: told_us.cast_unsigned(),
                     after_input: whole.after_input,
+                    first_sent_us: whole.first_sent_us,
                     first_us: self.last_came_us - since(whole.first),
                     last_us: self.last_came_us - since(whole.last),
                     bytes: whole.bytes,
@@ -589,6 +595,13 @@ impl Listening {
                         self.good.pop_first();
                     }
                     self.lost = None;
+                    self.last_arrival = Some(Arrival {
+                        number: arrived.number,
+                        first_sent_us: arrived.first_sent_us,
+                        first_came_us: arrived.first_us,
+                        last_came_us: arrived.last_us,
+                        bytes: u32::try_from(arrived.bytes.len()).unwrap_or(u32::MAX),
+                    });
                     self.pass_on(arrived);
                 }
                 self.expected += 1;
@@ -892,6 +905,7 @@ fn start_listening(
         newest_seen: None,
         last_sent_us: 0,
         last_came_us: 0,
+        last_arrival: None,
         offset_us: 0,
         quickest_ping_us: u64::MAX,
         signal: Signal::new(Instant::now()),

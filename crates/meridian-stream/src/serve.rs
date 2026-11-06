@@ -74,10 +74,6 @@ const MOST_PENDING: usize = 4;
 /// anyone can greet: more than this in a second wait for the next.
 const MOST_GREETINGS_A_SECOND: u32 = 32;
 const PICTURES_TRIED: u8 = 5;
-/// A rate this far above what the encoder was told is told to it. Each time it
-/// is told, its rate control starts over and spends less for a while, so the
-/// small steps the rate creeps up by are gathered.
-const TELL_ENCODER_ABOVE: f64 = 1.15;
 /// Pixels a picture with nothing in it takes a byte for: about a coding block.
 const EMPTY_PICTURE_PIXELS: u32 = 64 * 64;
 /// How often the display refreshes while the client does not show the stream
@@ -198,6 +194,7 @@ struct Server<'a> {
     pictures: PictureSending,
     arrivals: Arrivals,
     last_knock: Option<Instant>,
+    reports: Option<io::BufWriter<std::fs::File>>,
 }
 
 pub(crate) fn send_sealed(
@@ -401,6 +398,12 @@ impl Server<'_> {
         match plain.first() {
             Some(&wire::REPORT) => {
                 if let Some(report) = Report::read(plain) {
+                    if let Some(log) = &mut self.reports
+                        && let Err(error) = write_report(log, &report)
+                    {
+                        tracing::warn!("the log of reports stops: {error}");
+                        self.reports = None;
+                    }
                     active.report(&report);
                 }
             }
@@ -642,7 +645,7 @@ impl Server<'_> {
             sound_away,
             to_try: 0,
             recovery: Recovery::default(),
-            rate: RateControl::new(1, 1, now),
+            rate: RateControl::new(1, 1, Duration::from_secs(1), now),
             told_bits: 0,
             refinement: Refinement::default(),
             kept_frame: None,
@@ -1068,7 +1071,12 @@ impl Active {
         }
         let picture = encoder.picture();
         let start = bits.unwrap_or_else(|| start_rate(picture, rate));
-        self.rate = RateControl::new(start, start * MOST_OVER_START, Instant::now());
+        self.rate = RateControl::new(
+            start,
+            start * MOST_OVER_START,
+            Duration::from_secs(1) / rate.max(1),
+            Instant::now(),
+        );
         encoder.set_rate(start);
         self.told_bits = start;
         self.refinement = Refinement::default();
@@ -1123,28 +1131,39 @@ impl Active {
         let now = Instant::now();
         self.good = report.good.max(self.good);
         if self.recovery.report(report) {
-            let before = self.rate.bits();
             self.rate.lost_a_picture(now);
-            if self.rate.bits() != before {
-                self.rate_changed();
-            }
         }
-        if self.rate.report(report, now) {
-            self.rate_changed();
-        }
-    }
-
-    fn rate_changed(&mut self) {
-        let bits = self.rate.bits();
-        let risen_enough = bits as f64 >= self.told_bits as f64 * TELL_ENCODER_ABOVE
-            || (bits == self.rate.most() && bits != self.told_bits);
-        if (bits < self.told_bits || risen_enough)
+        self.rate.report(report, now);
+        if let Some(bits) = self.rate.tell_encoder(now)
             && let Some(encoder) = &mut self.encoder
         {
             encoder.set_rate(bits);
             self.told_bits = bits;
         }
     }
+}
+
+fn write_report(log: &mut impl io::Write, report: &Report) -> io::Result<()> {
+    let arrival = report.arrival.unwrap_or_default();
+    writeln!(
+        log,
+        "report at={} good={} got={} lost={} repaired={} given_up={} sent={} came={} n={} first_sent={} first_came={} last_came={} bytes={}",
+        clock_us(),
+        report
+            .good
+            .map_or_else(|| "-".to_owned(), |good| good.to_string()),
+        report.shards_got,
+        report.shards_lost,
+        report.shards_repaired,
+        report.shards_given_up,
+        report.sent_us,
+        report.came_us,
+        arrival.number,
+        arrival.first_sent_us,
+        arrival.first_came_us,
+        arrival.last_came_us,
+        arrival.bytes,
+    )
 }
 
 fn opened_log(path: Option<&PathBuf>) -> Result<Option<io::BufWriter<std::fs::File>>, ServeError> {
@@ -1209,6 +1228,12 @@ pub fn run(cli: &ServeArgs) -> Result<(), ServeError> {
         active: None,
         pictures,
         last_knock: None,
+        reports: opened_log(
+            cli.log
+                .as_ref()
+                .map(|log| log.with_added_extension("reports"))
+                .as_ref(),
+        )?,
         greetings: GreetingsLately {
             since: Instant::now(),
             answered: 0,
