@@ -13,6 +13,9 @@ const LEAST_LEAD: Duration = Duration::from_millis(3);
 /// How long after a refresh its flip is surely heard: on the tablet's msm
 /// within 0.3 ms.
 const FLIP_HEARD: Duration = Duration::from_millis(1);
+/// The lead of a frame that draws nothing, only putting a client's buffer
+/// on the display: listing what it shows and the commit.
+const DIRECT_LEAD: Duration = Duration::from_millis(2);
 
 pub(super) fn shown_at(
     now: Instant,
@@ -139,6 +142,14 @@ pub(super) fn lead(draw: Option<Duration>, wait: Duration, period: Duration) -> 
             ahead: most,
             least: most / 2,
         },
+    }
+}
+
+pub(super) fn direct_lead(period: Duration) -> Lead {
+    let ahead = DIRECT_LEAD.min(period.saturating_sub(FLIP_HEARD));
+    Lead {
+        ahead,
+        least: ahead,
     }
 }
 
@@ -495,6 +506,39 @@ mod tests {
             false,
         );
         assert_eq!(due, now, "what it needs is left");
+    }
+
+    #[test]
+    fn a_frame_drawing_nothing_is_still_shown_at_a_refresh_just_ahead() {
+        let refreshed = Instant::now();
+        let now = refreshed + PERIOD.saturating_sub(DIRECT_LEAD + MS / 2);
+        let next = refreshed + PERIOD;
+        let direct = deadline(
+            now,
+            refreshed,
+            None,
+            PERIOD,
+            direct_lead(PERIOD),
+            false,
+            false,
+        );
+        assert_eq!(
+            direct + DIRECT_LEAD,
+            next,
+            "for the refresh {:?} away",
+            next - now
+        );
+        // Drawn, with the GPU to wake, it is for the refresh after.
+        let drawn = deadline(
+            now,
+            refreshed,
+            None,
+            PERIOD,
+            lead(Some(MS), 5 * MS, PERIOD),
+            false,
+            false,
+        );
+        assert_eq!(drawn + lead(Some(MS), 5 * MS, PERIOD).ahead, next + PERIOD);
     }
 
     #[test]

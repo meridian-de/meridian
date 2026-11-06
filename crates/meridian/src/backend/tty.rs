@@ -48,7 +48,7 @@ use self::{
     console::Console,
     lease::{Leases, Lendable},
     overlay::Overlay,
-    pacing::{Wake, callback_time, deadline, lead, sequence_at, shown_at},
+    pacing::{Wake, callback_time, deadline, direct_lead, lead, sequence_at, shown_at},
     picture::{Picture, drew},
     screen::{Drawing, Screen, ScreenHdr},
     session::{Change, Session},
@@ -684,12 +684,20 @@ impl Tty {
         let wait = self.wake.expected(now);
         let due = |screen: &Screen| {
             let period = refresh_period(&screen.output).unwrap_or(FRAME);
+            // A display that showed a client's buffer as it is last will
+            // likely do so again; when it draws after all, that frame is
+            // late, as one is that took longer than lately.
+            let lead = if screen.flip.direct {
+                direct_lead(period)
+            } else {
+                lead(draw, wait, period)
+            };
             deadline(
                 now,
                 screen.refreshed,
                 screen.drawn_for.refresh(),
                 period,
-                lead(draw, wait, period),
+                lead,
                 screen.following(),
                 screen.queued,
             )
