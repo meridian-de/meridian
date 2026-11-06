@@ -41,6 +41,8 @@ pub struct Picture {
     pub overhead: f32,
     pub pace: u64,
     pub bits: u64,
+    /// The rate the encoder was last told.
+    pub told: u64,
 }
 
 pub struct PictureSending {
@@ -118,7 +120,7 @@ impl Sending {
         };
         writeln!(
             log,
-            "picture n={} key={} refines={} qp={} refers={} bytes={} shards={shards} encoded={:.3} sending={:.3} bits={}",
+            "picture n={} key={} refines={} qp={} refers={} bytes={} shards={shards} recovery={} encoded={:.3} sending={:.3} bits={} told={}",
             picture.number,
             u8::from(picture.key),
             u8::from(picture.refines),
@@ -129,9 +131,11 @@ impl Sending {
                 .refers_to
                 .map_or_else(|| "-".to_owned(), |to| to.to_string()),
             picture.stream.len(),
+            shards::counts(picture.stream.len(), picture.overhead).1,
             (encoded_us - picture.told_us) as f64 / 1000.0,
             took.as_secs_f64() * 1000.0,
             picture.bits,
+            picture.told,
         )?;
         log.flush()
     }

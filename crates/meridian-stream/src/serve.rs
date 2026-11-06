@@ -802,6 +802,7 @@ impl Server<'_> {
                 .pace
                 .unwrap_or_else(|| (bits * PACE_OVER_RATE).clamp(LEAST_PACE, MOST_PACE)),
             bits,
+            told: active.told_bits,
         };
         self.pictures.send(picture);
     }

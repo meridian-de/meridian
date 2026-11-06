@@ -149,6 +149,11 @@ impl Steering {
         self.measured_period_ns.round() as u32
     }
 
+    /// What a picture has lately been seen to need, from commit to the screen.
+    pub fn need_us(&self) -> i64 {
+        self.need_us
+    }
+
     /// What to tell the PC, once enough has been seen.
     pub fn due(&mut self, now: Instant) -> Option<Steer> {
         if now.duration_since(self.from) < EVERY {

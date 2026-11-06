@@ -1571,8 +1571,10 @@ impl Player {
             if let Some(log) = &mut self.log {
                 writeln!(
                     log,
-                    "steer period_ns={} shift_ns={}",
-                    steer.period_ns, steer.shift_ns
+                    "steer period_ns={} shift_ns={} need_us={}",
+                    steer.period_ns,
+                    steer.shift_ns,
+                    self.steering.need_us()
                 )?;
             }
         }
