@@ -2748,6 +2748,20 @@ mod panel_applets {
     }
 
     #[test]
+    fn moving_one_to_a_lane_from_its_menu() {
+        const SEARCH_MENU: (i32, i32) = (803, 727);
+        // In its menu.
+        const MOVE_TO_END: (i32, i32) = (790, 956);
+        let settings = settings();
+        settings.click_to_open(SEARCH_MENU.0, SEARCH_MENU.1);
+        settings.click(MOVE_TO_END.0, MOVE_TO_END.1);
+        wait_until("Search at the end", || {
+            let layout = layout(&settings);
+            layout.contains("('end', 'search')") && !layout.contains("('start', 'search')")
+        });
+    }
+
+    #[test]
     fn resetting_them() {
         const RESET_APPLETS: (i32, i32) = (802, 602);
         const RESET: (i32, i32) = (563, 800);

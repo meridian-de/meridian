@@ -14,10 +14,10 @@ use meridian_applets::{
 };
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Answer, Drag, DragPhase, Paint, Placed, Secret, Sender, Sides, Spring, Steps, Timer,
-    View, action_row, boxed_list, color_chooser, column, combo_row, dialog, empty, entry,
-    entry_row, hex, icon, label, overlay, parse_hex, picture, preferences_group, preferences_page,
-    row, spin_row,
+    Align, Answer, Drag, DragPhase, MenuItem, Paint, Placed, Secret, Sender, Side, Sides, Spring,
+    Steps, Timer, View, action_row, boxed_list, color_chooser, column, combo_row, dialog, empty,
+    entry, entry_row, hex, icon, label, menu, overlay, parse_hex, picture, preferences_group,
+    preferences_page, row, spin_row,
     style::{DISABLED, Style},
     switch_row, toggle_group,
 };
@@ -66,6 +66,11 @@ pub enum Message {
     Enable(String, String),
     Place(String),
     Remove(String),
+    /// An instance moved a place up, or down, in its lane, or past its
+    /// end into the next.
+    Step(String, bool),
+    /// An instance moved to the end of a lane of the panel, by its index.
+    ToLane(String, usize),
     /// A program's approval taken back, once asked and once answered.
     Revoke(String),
     RevokeNow(String),
@@ -682,6 +687,20 @@ impl Applets {
                 }
                 self.disable_unplaced();
             }
+            Message::Step(instance, up) => {
+                let groups = self.group_count();
+                self.change(ui, |placed| step(placed, groups, instance, *up));
+            }
+            Message::ToLane(instance, lane) => self.change(ui, |placed| {
+                if let Some(at) = placed.iter().position(|(_, kept)| kept == instance) {
+                    let (_, moved) = placed.remove(at);
+                    let end = placed
+                        .iter()
+                        .rposition(|(group, _)| group <= lane)
+                        .map_or(0, |last| last + 1);
+                    placed.insert(end, (*lane, moved));
+                }
+            }),
             Message::Revoke(id) => {
                 let name = self
                     .found_as_enabled(id)
@@ -903,6 +922,13 @@ impl Applets {
         });
     }
 
+    fn group_count(&self) -> usize {
+        match self.owner {
+            Owner::Panel => Lane::ALL.len(),
+            Owner::Dock => 1,
+        }
+    }
+
     /// The rows of the applets in each group, the one dragged lifted out
     /// and room opened where it would go.
     pub fn groups(&self, ui: &Ui, style: &Style) -> Vec<Vec<View<Shown>>> {
@@ -913,11 +939,8 @@ impl Applets {
                 .panel
                 .as_ref()
                 .is_some_and(|panel| Self::has_own_layout(panel, &connector));
-        let count = match self.owner {
-            Owner::Panel => Lane::ALL.len(),
-            Owner::Dock => 1,
-        };
-        let mut groups: Vec<Vec<View<Shown>>> = (0..count).map(|_| Vec::new()).collect();
+        let mut groups: Vec<Vec<View<Shown>>> =
+            (0..self.group_count()).map(|_| Vec::new()).collect();
         let dragging = self.dragging.as_ref();
         let slot =
             dragging.map(|dragging| Self::slot(dragging).unwrap_or((dragging.group, dragging.at)));
@@ -926,7 +949,10 @@ impl Applets {
                 continue;
             }
             if let Some(rows) = groups.get_mut(group) {
-                rows.push(self.row(style, &instance, editable));
+                let menu = ui
+                    .is_open(&menu_id(&instance))
+                    .then(|| self.row_menu(ui, style, &instance));
+                rows.push(self.row(style, &instance, editable, menu));
             }
         }
         if let (Some(dragging), Some((group, at))) = (dragging, slot)
@@ -943,7 +969,7 @@ impl Applets {
     /// The row dragged, where it is on the window.
     pub fn lifted(&self, style: &Style) -> Option<View<Shown>> {
         let dragging = self.dragging.as_ref()?;
-        let row = self.row(style, &dragging.instance, true);
+        let row = self.row(style, &dragging.instance, true, None);
         Some(
             boxed_list(style, false, None, [row])
                 .least(dragging.place.width, dragging.place.height)
@@ -956,7 +982,57 @@ impl Applets {
         )
     }
 
-    fn row(&self, style: &Style, instance: &str, editable: bool) -> View<Shown> {
+    fn row_menu(&self, ui: &Ui, style: &Style, instance: &str) -> View<Shown> {
+        let item = |label: String, message: Message| {
+            MenuItem::new(
+                label,
+                Shown::Both(Rc::from([Shown::Dismiss, self.told(message)])),
+            )
+        };
+        let placed = self.placed(&self.connector(ui));
+        let at = placed.iter().position(|(_, kept)| kept == instance);
+        let lane = at.map(|at| placed[at].0);
+        let in_lane = |range: &[(usize, String)]| {
+            lane.is_some_and(|lane| range.iter().any(|(kept, _)| *kept == lane))
+        };
+        let first = at.is_none_or(|at| lane == Some(0) && !in_lane(&placed[..at]));
+        let last =
+            at.is_none_or(|at| lane == Some(self.group_count() - 1) && !in_lane(&placed[at + 1..]));
+        let mut sections = vec![vec![
+            item(gettext("Move Up"), Message::Step(instance.to_owned(), true)).sensitive(!first),
+            item(
+                gettext("Move Down"),
+                Message::Step(instance.to_owned(), false),
+            )
+            .sensitive(!last),
+        ]];
+        if self.owner == Owner::Panel {
+            let lanes = [
+                gettext("Move to Start"),
+                gettext("Move to Centre"),
+                gettext("Move to End"),
+            ];
+            sections.push(
+                lanes
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, label)| {
+                        item(label, Message::ToLane(instance.to_owned(), index))
+                            .sensitive(lane != Some(index))
+                    })
+                    .collect(),
+            );
+        }
+        menu(style, sections)
+    }
+
+    fn row(
+        &self,
+        style: &Style,
+        instance: &str,
+        editable: bool,
+        menu: Option<View<Shown>>,
+    ) -> View<Shown> {
         let kind = meridian_applets::kind(instance);
         let offered = self.offered_as(kind);
         let title = offered
@@ -970,7 +1046,17 @@ impl Applets {
         if let Some(offered) = &offered {
             prefixes.push(applet_icon(&offered.icon));
         }
-        let mut suffixes = Vec::new();
+        let mut more = row_button(
+            "view-more-symbolic",
+            &gettext("Move"),
+            Shown::Open(menu_id(instance)),
+        );
+        if let Some(menu) = menu {
+            more = more
+                .popover(Side::Bottom, menu)
+                .on_popover_dismissed(Shown::Dismiss);
+        }
+        let mut suffixes = vec![more];
         if offered.is_some_and(|offered| {
             !offered.settings.is_empty()
                 || ["window", "show-apps", "minimized"].contains(&offered.id.as_str())
@@ -1487,6 +1573,51 @@ impl Applets {
     }
 }
 
+fn menu_id(instance: &str) -> String {
+    format!("applet-menu:{instance}")
+}
+
+fn step(placed: &mut Vec<(usize, String)>, groups: usize, instance: &str, up: bool) {
+    let Some(at) = placed.iter().position(|(_, kept)| kept == instance) else {
+        return;
+    };
+    let group = placed[at].0;
+    let beside = if up {
+        placed[..at].iter().rposition(|(kept, _)| *kept == group)
+    } else {
+        placed[at + 1..]
+            .iter()
+            .position(|(kept, _)| *kept == group)
+            .map(|after| at + 1 + after)
+    };
+    if let Some(beside) = beside {
+        placed.swap(at, beside);
+        return;
+    }
+    let next = if up {
+        group.checked_sub(1)
+    } else {
+        Some(group + 1).filter(|next| *next < groups)
+    };
+    let Some(next) = next else {
+        return;
+    };
+    let (_, moved) = placed.remove(at);
+    // Kept in the order of the groups.
+    let into = if up {
+        placed
+            .iter()
+            .rposition(|(kept, _)| *kept <= next)
+            .map_or(0, |last| last + 1)
+    } else {
+        placed
+            .iter()
+            .position(|(kept, _)| *kept >= next)
+            .unwrap_or(placed.len())
+    };
+    placed.insert(into, (next, moved));
+}
+
 fn applet_icon<M>(name: &str) -> View<M> {
     const SIZE: f32 = 16.0;
     if name.starts_with('/') {
@@ -1640,4 +1771,35 @@ pub fn launcher_icon_row(style: &Style, dock: &gio::Settings) -> View<Shown> {
         None,
     )
     .key("launcher-icon")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step;
+
+    fn placed(groups: &[(usize, &str)]) -> Vec<(usize, String)> {
+        groups
+            .iter()
+            .map(|&(group, instance)| (group, instance.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_step_goes_past_its_lane_into_the_next() {
+        let mut lanes = placed(&[(0, "a"), (0, "b"), (2, "c")]);
+        step(&mut lanes, 3, "a", false);
+        assert_eq!(lanes, placed(&[(0, "b"), (0, "a"), (2, "c")]));
+        step(&mut lanes, 3, "a", false);
+        assert_eq!(lanes, placed(&[(0, "b"), (1, "a"), (2, "c")]));
+        step(&mut lanes, 3, "a", false);
+        assert_eq!(lanes, placed(&[(0, "b"), (2, "a"), (2, "c")]));
+        step(&mut lanes, 3, "c", false);
+        assert_eq!(lanes, placed(&[(0, "b"), (2, "a"), (2, "c")]));
+        step(&mut lanes, 3, "c", true);
+        assert_eq!(lanes, placed(&[(0, "b"), (2, "c"), (2, "a")]));
+        step(&mut lanes, 3, "b", true);
+        assert_eq!(lanes, placed(&[(0, "b"), (2, "c"), (2, "a")]));
+        step(&mut lanes, 3, "c", true);
+        assert_eq!(lanes, placed(&[(0, "b"), (1, "c"), (2, "a")]));
+    }
 }
