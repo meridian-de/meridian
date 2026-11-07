@@ -62,6 +62,8 @@ const CHEVRON_ITEM: &str = "chevron";
 /// How large icons are looked for: large enough for a display at twice the
 /// scale.
 const LOOKED_UP: u32 = 32;
+const LARGEST_PIXMAP: i32 = 512;
+const MOST_MENU_ITEMS: usize = 500;
 const SIDES: f32 = 6.0;
 const BEHIND_SPACING: f32 = 2.0;
 const BEHIND_BUTTON: f32 = 24.0;
@@ -845,8 +847,8 @@ fn pixels_of(pixmaps: &[Pixmap], size: u32) -> Option<Icon> {
     let (width, height, pixels) = pixmaps
         .iter()
         .filter(|(width, height, pixels)| {
-            *width > 0
-                && *height > 0
+            (1..=LARGEST_PIXMAP).contains(width)
+                && (1..=LARGEST_PIXMAP).contains(height)
                 && usize::try_from(width * height * 4).is_ok_and(|needed| pixels.len() >= needed)
         })
         .min_by_key(|(width, _, _)| {
@@ -905,7 +907,7 @@ async fn menu_items(connection: &gio::DBusConnection, service: &str, path: &str)
 
 fn described_items(children: &[glib::Variant]) -> Vec<Value> {
     let mut items = Vec::new();
-    for child in children {
+    for child in children.iter().take(MOST_MENU_ITEMS) {
         let child = if child.type_() == glib::VariantTy::VARIANT {
             child.as_variant().unwrap_or_else(|| child.clone())
         } else {
@@ -1012,7 +1014,49 @@ fn flatpak_of(cgroup: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{flatpak_of, without_mnemonics};
+    use std::collections::HashMap;
+
+    use glib::prelude::*;
+
+    use super::{
+        Icon, LARGEST_PIXMAP, MOST_MENU_ITEMS, described_items, flatpak_of, pixels_of,
+        without_mnemonics,
+    };
+
+    #[test]
+    fn a_picture_too_large_to_hand_over_is_passed_over() {
+        let small = (16, 16, vec![0xff; 16 * 16 * 4]);
+        for (width, height) in [
+            (70_000, 70_000),
+            ((1 << 30) + 1, 1),
+            (LARGEST_PIXMAP + 1, 1),
+        ] {
+            assert!(
+                pixels_of(&[(width, height, vec![0xff; 4])], 32).is_none(),
+                "{width}x{height}"
+            );
+            assert!(matches!(
+                pixels_of(&[(width, height, vec![0xff; 4]), small.clone()], 32),
+                Some(Icon::Pixels(16, 16, _))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_menu_shows_no_more_than_its_most_items() {
+        let item = |id: i32| {
+            glib::Variant::from_variant(
+                &(
+                    id,
+                    HashMap::from([("label".to_owned(), "Item".to_variant())]),
+                    Vec::<glib::Variant>::new(),
+                )
+                    .to_variant(),
+            )
+        };
+        let children: Vec<glib::Variant> = (0..).take(MOST_MENU_ITEMS + 100).map(item).collect();
+        assert_eq!(described_items(&children).len(), MOST_MENU_ITEMS);
+    }
 
     #[test]
     fn a_flatpak_is_known_by_the_scope_it_runs_in() {
