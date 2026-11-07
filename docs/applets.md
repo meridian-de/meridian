@@ -200,9 +200,12 @@ first hears none of them, so it keeps working as it did.
     {"event": "online", "online": true}
     {"event": "resumed"}
     {"event": "visible", "visible": false}
+    {"event": "style", "scheme": "dark", "accent": "#3584e4"}
 
-`online` follows its settings as it starts, and comes again whenever the
-network starts or stops reaching the internet. `resumed` comes when the
+`online` and `style` follow its settings as it starts. `online` comes again
+whenever the network starts or stops reaching the internet, and `style`
+whenever the shell is drawn dark or light, or in another accent, so pictures
+can be drawn to match. `resumed` comes when the
 computer wakes from sleep, the moment to refresh what it shows, though the
 network may take a while longer to come back. `visible` comes when a window in
 front, as a fullscreen one, covers every panel or the dock showing it, and

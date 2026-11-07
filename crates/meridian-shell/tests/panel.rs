@@ -3300,6 +3300,57 @@ fn an_applet_for_the_second_protocol_hears_its_panel_covered() {
 }
 
 #[test]
+fn an_applet_for_the_second_protocol_hears_the_style() {
+    let (panel, folder) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/styled')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/styled': ('local', '')}",
+            ),
+        |session| {
+            let folder = put_applet(
+                session,
+                "styled",
+                "while read -r line; do echo \"$line\" >> events; done\n",
+            );
+            let manifest = folder.join("applet.ini");
+            let mut text = fs::read_to_string(&manifest).expect("the manifest");
+            text.push_str("Protocol=2\n");
+            fs::write(&manifest, text).expect("the manifest for the second protocol");
+            folder
+        },
+    );
+    let events = folder.join("events");
+    let style = |scheme: &str| {
+        read(&events).lines().any(|line| {
+            serde_json::from_str::<serde_json::Value>(line).is_ok_and(|event| {
+                event["event"] == "style"
+                    && event["scheme"] == scheme
+                    && event["accent"]
+                        .as_str()
+                        .is_some_and(|accent| accent.starts_with('#'))
+            })
+        })
+    };
+    wait_until("the dark style", || style("dark"));
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.gnome.desktop.interface",
+        "color-scheme",
+        "default",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the light style", || style("light"));
+}
+
+#[test]
 fn an_applet_that_keeps_ending_is_given_up_on() {
     let (_panel, folder) = with_applet(
         "ending",

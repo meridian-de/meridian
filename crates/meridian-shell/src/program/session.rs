@@ -1,10 +1,12 @@
-//! What happens in the session that programs written for the second
-//! protocol are told: the computer waking from sleep, and the network
-//! coming and going. Watched from the first such program on.
+//! What programs written for the second protocol are told of the session:
+//! whether the network reaches the internet, the style the shell is drawn
+//! in, and the computer waking from sleep. Watched from the first such
+//! program on.
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use gio::prelude::*;
+use meridian_toolkit::style::{Scheme, Session};
 use serde_json::{Value, json};
 
 const LOGIND: &str = "org.freedesktop.login1";
@@ -13,6 +15,8 @@ const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
 
 struct Watch {
     online: Cell<bool>,
+    style: RefCell<Value>,
+    looks: Session,
     waking: OnceCell<gio::SignalSubscription>,
 }
 
@@ -20,13 +24,16 @@ thread_local! {
     static WATCH: OnceCell<Watch> = const { OnceCell::new() };
 }
 
-/// Whether the network reaches the internet, as `{"event": "online"}`
-/// tells it, each change of it told with `tell` from now on, and each
-/// waking from sleep.
-pub fn online(tell: fn(&Value)) -> Value {
+/// What a program is told of the session as it starts: whether it is
+/// online, and the shell's style. Each change of either is told with
+/// `tell` from now on, and each waking from sleep.
+pub fn as_it_is(tell: fn(&Value)) -> [Value; 2] {
     WATCH.with(|watch| {
         let watch = watch.get_or_init(|| start(tell));
-        json!({"event": "online", "online": watch.online.get()})
+        [
+            json!({"event": "online", "online": watch.online.get()}),
+            watch.style.borrow().clone(),
+        ]
     })
 }
 
@@ -41,6 +48,18 @@ fn start(tell: fn(&Value)) -> Watch {
         });
         if changed {
             tell(&json!({"event": "online", "online": online}));
+        }
+    });
+    let looks = Session::open();
+    looks.connect_changed(move || {
+        let changed = WATCH.with(|watch| {
+            let watch = watch.get()?;
+            let style = style(&watch.looks);
+            let told = watch.style.replace(style.clone());
+            (told != style).then_some(style)
+        });
+        if let Some(style) = changed {
+            tell(&style);
         }
     });
     glib::spawn_future_local(async move {
@@ -72,10 +91,21 @@ fn start(tell: fn(&Value)) -> Watch {
     });
     Watch {
         online: Cell::new(reaches(&monitor)),
+        style: RefCell::new(style(&looks)),
+        looks,
         waking: OnceCell::new(),
     }
 }
 
 fn reaches(monitor: &gio::NetworkMonitor) -> bool {
     monitor.connectivity() == gio::NetworkConnectivity::Full
+}
+
+fn style(looks: &Session) -> Value {
+    let choices = looks.choices().for_shell();
+    let scheme = match choices.scheme {
+        Scheme::Dark => "dark",
+        Scheme::Light => "light",
+    };
+    json!({"event": "style", "scheme": scheme, "accent": format!("#{:06x}", choices.accent)})
 }
