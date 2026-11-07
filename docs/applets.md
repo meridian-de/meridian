@@ -185,8 +185,8 @@ from a checkout of the commit you approved, in
 `~/.local/state/meridian/applets`, deleted once no applet is enabled at it
 and nothing runs from it. Update fetches the repository and lists the
 new commits and the files they change, manifests and programs marked, with a
-warning when the repository rewrote its history; Show Changes opens the whole
-patch. Approving them moves every applet enabled from it to the newest commit.
+warning when the repository rewrote its history or its newest commit no longer
+has an applet you enabled from it; Show Changes opens the whole patch. Approving them moves every applet enabled from it to the newest commit.
 Nothing is fetched in the background.
 
 Applets are not sandboxed: they run as you, with your files and network.

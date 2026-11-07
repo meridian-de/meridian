@@ -3004,6 +3004,31 @@ mod panel_applets {
     }
 
     #[test]
+    fn an_update_leaving_an_applet_out_says_so() {
+        // Lower than in an update that keeps it, under what it says.
+        const APPROVE: (i32, i32) = (563, 895);
+        let settings =
+            Settings::prepared(Session::builder().size(1600, 1500), enabled_from_repository)
+                .tall(1500)
+                .at(Page::Panel);
+        let origin = settings.session.directory().join("origin");
+        std::fs::write(
+            origin.join("applet.ini"),
+            "[Applet]\nId=someone/clouds\nName=Clouds\nExec=run\n",
+        )
+        .expect("the manifest");
+        git(&origin, &["commit", "--quiet", "-am", "Clouds"]);
+        let newer = git(&origin, &["rev-parse", "HEAD"]).trim().to_owned();
+        settings.click_to_open(UPDATE_SOURCE.0, UPDATE_SOURCE.1);
+        settings.click(APPROVE.0, APPROVE.1);
+        settings.wait_value(
+            PANEL,
+            "enabled-applets",
+            &format!("{{'someone/weather': ('weather', '{newer}')}}"),
+        );
+    }
+
+    #[test]
     fn an_update_s_changes_are_shown_before_it_is_taken() {
         const SHOW_CHANGES: (i32, i32) = (479, 798);
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {

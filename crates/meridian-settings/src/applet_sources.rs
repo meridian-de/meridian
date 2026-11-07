@@ -182,17 +182,25 @@ impl Sources {
     }
 
     fn update_source(&self, source: Source) {
-        let sender = self.sender.clone();
+        let (sender, panel) = (self.sender.clone(), self.panel.clone());
         glib::spawn_future_local(async move {
             let folder = sources::clone_folder(&source.name);
             sender.send(Shown::Sources(Message::Fetching(source.name.clone(), true)));
             let fetched = if sources::head(&folder).is_some() {
-                sources::fetch(&folder).await
+                match sources::fetch(&folder).await {
+                    Ok(update) => match update.commits.first() {
+                        Some(newest) => left_out(&panel, &source.name, &folder, &newest.id)
+                            .await
+                            .map(|left| (update, left)),
+                        None => Ok((update, Vec::new())),
+                    },
+                    Err(error) => Err(error),
+                }
             } else {
                 sources::delete(folder.clone()).await;
                 let cloned = sources::clone(&source.location, &folder).await;
                 looked_again(&sender);
-                cloned.map(|_| Update::default())
+                cloned.map(|_| (Update::default(), Vec::new()))
             };
             sender.send(Shown::Sources(Message::Fetching(
                 source.name.clone(),
@@ -201,13 +209,13 @@ impl Sources {
             let failed = || gettext_f("Could Not Update “{source}”", &[("source", &source.name)]);
             let asked = match fetched {
                 Err(error) => Asked::failure(failed(), error.to_string()),
-                Ok(update) => match update.commits.first() {
+                Ok((update, left)) => match update.commits.first() {
                     None => Asked::new(
                         gettext_f("“{source}” Is Up to Date", &[("source", &source.name)]),
                         "",
                         vec![Reply::close(gettext("Close"))],
                     ),
-                    Some(newest) => update_question(&source.name, &newest.id, &update),
+                    Some(newest) => update_question(&source.name, &newest.id, &update, &left),
                 },
             };
             sender.send(Shown::Ask(Rc::new(asked)));
@@ -356,6 +364,50 @@ async fn move_source(
     Ok(())
 }
 
+async fn left_out(
+    panel: &gio::Settings,
+    name: &str,
+    folder: &Path,
+    commit: &str,
+) -> Result<Vec<String>, SourceError> {
+    let enabled: Vec<(String, String)> = program::enabled(panel)
+        .into_iter()
+        .filter(|(_, (source, _))| source == name)
+        .map(|(id, (_, at))| (id, at))
+        .collect();
+    if enabled.is_empty() {
+        return Ok(Vec::new());
+    }
+    let newest = sources::checkout_folder(name, commit);
+    sources::check_out(folder, commit, &newest).await?;
+    let (name, clone) = (name.to_owned(), folder.to_owned());
+    let read = gio::spawn_blocking(move || {
+        let offered: Vec<String> = (program::scan(&newest).into_iter())
+            .map(|manifest| manifest.id)
+            .collect();
+        // Named as where it runs from, or as the clone offers it still.
+        let named = |id: String, at: &str| {
+            [sources::checkout_folder(&name, at), clone.clone()]
+                .iter()
+                .find_map(|folder| {
+                    (program::scan(folder).into_iter())
+                        .find(|manifest| manifest.id == id)
+                        .map(|manifest| manifest.name)
+                })
+                .unwrap_or(id)
+        };
+        let mut left: Vec<String> = enabled
+            .into_iter()
+            .filter(|(id, _)| !offered.contains(id))
+            .map(|(id, at)| named(id, &at))
+            .collect();
+        left.sort();
+        left
+    })
+    .await;
+    Ok(read.unwrap_or_default())
+}
+
 #[derive(Debug, thiserror::Error)]
 enum ShowError {
     #[error(transparent)]
@@ -366,7 +418,7 @@ enum ShowError {
     Open(glib::Error),
 }
 
-fn update_question(source: &str, newest: &str, update: &Update) -> Asked {
+fn update_question(source: &str, newest: &str, update: &Update, left: &[String]) -> Asked {
     let more = |more: usize| {
         ngettext_f(
             "And {count} more",
@@ -410,6 +462,23 @@ fn update_question(source: &str, newest: &str, update: &Update) -> Asked {
     let mut body = gettext(
         "These commits are new. Its applets run as you: update only if you trust what they bring.",
     );
+    if !left.is_empty() {
+        let applets = left
+            .iter()
+            .map(|name| format!("“{name}”"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        body = format!(
+            "{}\n\n{body}",
+            ngettext_f(
+                "The newest commit has no {applets}, which stops running in every place it is.",
+                "The newest commit has none of {applets}, which stop running in every place they \
+                 are.",
+                u32::try_from(left.len()).unwrap_or(u32::MAX),
+                &[("applets", &applets)],
+            )
+        );
+    }
     if update.rewritten {
         body = format!(
             "{}\n\n{body}",
