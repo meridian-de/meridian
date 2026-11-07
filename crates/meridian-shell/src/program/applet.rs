@@ -11,15 +11,16 @@ use std::{
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Display, HEADING_FONT, KeptPicture, MenuItem, Paint, SMALL_FONT, Sender, Sides, Timer,
-    View, column, empty, fitted, icon, label, menu, menu_card, overlay, picture, progress, row,
-    slider,
+    Align, DEFAULT_FONT, Display, HEADING_FONT, KeptPicture, MenuItem, Paint, SMALL_FONT, Segment,
+    Sender, Sides, Timer, Trace, View, column, empty, fitted, icon, label, menu, menu_card,
+    overlay, path, picture, progress, row, slider, spinner,
     style::{DIM, Style},
     submenu, switch,
 };
 use serde_json::{Value, json};
 
-use super::Program;
+use super::{Level, Program};
+use crate::graph;
 
 /// Around what an applet's card holds, inside the card, and how wide it is
 /// at least.
@@ -30,6 +31,15 @@ const BUTTONS_SPACING: f32 = 8.0;
 const LIST_SPACING: f32 = 2.0;
 const ROW_SPACING: f32 = 12.0;
 const ROW_ICON: f32 = 16.0;
+const HEADING_ROW_ICON: f32 = 32.0;
+/// A value at the end of a row, its figures as wide as each other so that
+/// those of rows one under another line up.
+const VALUE_FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
+const GRAPH_HEIGHT: f32 = 40.0;
+const GUIDE_WIDTH: f32 = 1.0;
+const GUIDE_OPACITY: f32 = 0.4;
+const TITLE_BUTTON: f32 = 28.0;
+const TITLE_BUTTON_ICON: f32 = 16.0;
 const BUTTON: f32 = 34.0;
 const BUTTON_PADDING: Sides = Sides {
     top: 5.0,
@@ -305,7 +315,29 @@ impl<M: Clone + 'static> Applet<M> {
         let state = self.program.state();
         let card = state.card.as_ref()?;
         let mut shown = Vec::new();
-        if let Some(title) = card.get("title").and_then(Value::as_str) {
+        let title = card.get("title").and_then(Value::as_str);
+        let busy = card.get("busy").and_then(Value::as_bool) == Some(true);
+        let buttons = card
+            .get("title_buttons")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        if busy || !buttons.is_empty() {
+            let mut heading = vec![
+                label(title.unwrap_or_default())
+                    .font(HEADING_FONT)
+                    .expand(true, false)
+                    .align(Align::Start, Align::Center),
+            ];
+            if busy {
+                heading.push(spinner().align(Align::Center, Align::Center));
+            }
+            heading.extend(
+                buttons
+                    .iter()
+                    .map(|button| self.title_button(style, button)),
+            );
+            shown.push(row(heading).spacing(BUTTONS_SPACING).key("title"));
+        } else if let Some(title) = title {
             shown.push(
                 label(title)
                     .font(HEADING_FONT)
@@ -314,7 +346,13 @@ impl<M: Clone + 'static> Applet<M> {
             );
         }
         for (at, part) in parts(card).enumerate() {
-            if let Some(part_shown) = self.part(style, part) {
+            if let Some(mut part_shown) = self.part(style, part) {
+                if let Some(tip) = part.get("tooltip").and_then(Value::as_str) {
+                    part_shown = part_shown.tooltip(tip);
+                }
+                if let Some(alt) = part.get("alt").and_then(Value::as_str) {
+                    part_shown = part_shown.accessible_name(alt);
+                }
                 shown.push(part_shown.key((at, text(part, "type"), text(part, "id"))));
             }
         }
@@ -326,7 +364,13 @@ impl<M: Clone + 'static> Applet<M> {
         Some(match text(part, "type") {
             "row" => self.row(style, part),
             "slider" => self.slider(style, part),
-            "progress" => progress(style, number(part, "value", 0.0) as f32),
+            "progress" => progress(
+                level(part).map_or(style.accent.background, |level| {
+                    level.signal(style).background
+                }),
+                number(part, "value", 0.0) as f32,
+            ),
+            "graph" => graph_of(style, part),
             "image" => self.image(Path::new(text(part, "path"))),
             "buttons" => row(part
                 .get("buttons")
@@ -346,7 +390,8 @@ impl<M: Clone + 'static> Applet<M> {
                         let picked =
                             (self.wrap)(Event::Picked(id.clone(), text(item, "id").to_owned()));
                         overlay([
-                            words(text(item, "title"), text(item, "subtitle")).margin(ITEM_PADDING)
+                            words(text(item, "title"), DEFAULT_FONT, text(item, "subtitle"))
+                                .margin(ITEM_PADDING),
                         ])
                         .radius(ITEM_RADIUS)
                         .flat_control(style)
@@ -355,9 +400,12 @@ impl<M: Clone + 'static> Applet<M> {
             )
             .spacing(LIST_SPACING),
             kind if kind == "label" || part.get("text").is_some() => {
-                let shown = label(text(part, "text"))
+                let mut shown = label(text(part, "text"))
                     .wrap()
                     .align(Align::Start, Align::Center);
+                if let Some(level) = level(part) {
+                    shown = shown.foreground(level.signal(style).color);
+                }
                 match text(part, "style") {
                     "title" => shown.font(HEADING_FONT),
                     "dim" => shown.opacity(DIM),
@@ -370,19 +418,36 @@ impl<M: Clone + 'static> Applet<M> {
 
     fn row(&self, style: &Style, part: &Value) -> View<M> {
         let id = text(part, "id");
+        let heading = part.get("heading").and_then(Value::as_bool) == Some(true);
+        let (icon_size, title_font) = if heading {
+            (HEADING_ROW_ICON, HEADING_FONT)
+        } else {
+            (ROW_ICON, DEFAULT_FONT)
+        };
         let mut shown = Vec::new();
         match text(part, "icon") {
             "" => {}
             path if path.starts_with('/') => {
                 shown.push(
                     picture(path)
-                        .least(ROW_ICON, ROW_ICON)
+                        .least(icon_size, icon_size)
                         .align(Align::Center, Align::Center),
                 );
             }
-            name => shown.push(icon(name, ROW_ICON).align(Align::Center, Align::Center)),
+            name => shown.push(icon(name, icon_size).align(Align::Center, Align::Center)),
         }
-        shown.push(words(text(part, "title"), text(part, "subtitle")).expand(true, false));
+        shown.push(
+            words(text(part, "title"), title_font, text(part, "subtitle")).expand(true, false),
+        );
+        if let Some(value) = part.get("value").and_then(Value::as_str) {
+            let mut value = label(value)
+                .font(VALUE_FONT)
+                .align(Align::End, Align::Center);
+            if let Some(level) = level(part) {
+                value = value.foreground(level.signal(style).color);
+            }
+            shown.push(value);
+        }
         if let Some(active) = part.get("switch").and_then(Value::as_bool) {
             shown.push(
                 switch(style, active)
@@ -432,6 +497,21 @@ impl<M: Clone + 'static> Applet<M> {
         picture(path)
             .least(shown, tall)
             .align(Align::Center, Align::Center)
+    }
+
+    fn title_button(&self, style: &Style, button: &Value) -> View<M> {
+        let shown = overlay([
+            icon(text(button, "icon"), TITLE_BUTTON_ICON).align(Align::Center, Align::Center)
+        ])
+        .least(TITLE_BUTTON, TITLE_BUTTON)
+        .radius(TITLE_BUTTON / 2.0)
+        .flat_control(style)
+        .align(Align::Center, Align::Center)
+        .on_press((self.wrap)(Event::Pressed(text(button, "id").to_owned())));
+        match button.get("tooltip").and_then(Value::as_str) {
+            Some(tip) => shown.tooltip(tip),
+            None => shown,
+        }
     }
 
     fn button(&self, style: &Style, words: &str, id: &str) -> View<M> {
@@ -529,12 +609,9 @@ pub fn applet_card<M: 'static>(style: &Style, content: View<M>) -> View<M> {
 /// The meter a program draws under its icon, `width` across: how full in
 /// the signal it names, else in the color of the text, over a dim track.
 pub fn gauge<M: 'static>(style: &Style, gauge: super::Gauge, width: f32, height: f32) -> View<M> {
-    let paint = match gauge.level {
-        Some(super::Level::Success) => Paint::Color(style.success.color),
-        Some(super::Level::Warning) => Paint::Color(style.warning.color),
-        Some(super::Level::Error) => Paint::Color(style.error.color),
-        None => Paint::Current(1.0),
-    };
+    let paint = gauge.level.map_or(Paint::Current(1.0), |level| {
+        Paint::Color(level.signal(style).color)
+    });
     let bar = |share: f32| empty().least(width * share, height).radius(height / 2.0);
     overlay([
         bar(1.0).fill(Paint::Current(GAUGE_TRACK)),
@@ -545,8 +622,50 @@ pub fn gauge<M: 'static>(style: &Style, gauge: super::Gauge, width: f32, height:
     .least(width, height)
 }
 
-fn words<M>(title: &str, subtitle: &str) -> View<M> {
-    let mut lines = vec![label(title).wrap().align(Align::Start, Align::Center)];
+fn graph_of<M: 'static>(style: &Style, part: &Value) -> View<M> {
+    let values: Vec<f64> = part
+        .get("values")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_f64)
+        .collect();
+    let ceiling = part
+        .get("max")
+        .and_then(Value::as_f64)
+        .filter(|most| *most > 0.0)
+        .or_else(|| Some(values.iter().copied().fold(0.0, f64::max)).filter(|most| *most > 0.0))
+        .unwrap_or(1.0);
+    let color = level(part).map_or(style.accent.color, |level| level.signal(style).color);
+    let shown = graph::view(&values, ceiling, values.len(), GRAPH_HEIGHT, color);
+    let Some(guide) = part
+        .get("guide")
+        .and_then(Value::as_f64)
+        .filter(|guide| (0.0..=ceiling).contains(guide))
+    else {
+        return shown;
+    };
+    let across = 1.0 - (guide / ceiling) as f32;
+    overlay([
+        shown,
+        path(
+            vec![Segment::Move(0.0, across), Segment::Line(1.0, across)],
+            Trace::Line(GUIDE_WIDTH, Paint::Current(GUIDE_OPACITY)),
+        ),
+    ])
+}
+
+fn level(part: &Value) -> Option<Level> {
+    Level::of(part.get("level"))
+}
+
+fn words<M>(title: &str, font: &str, subtitle: &str) -> View<M> {
+    let mut lines = vec![
+        label(title)
+            .font(font)
+            .wrap()
+            .align(Align::Start, Align::Center),
+    ];
     if !subtitle.is_empty() {
         lines.push(
             label(subtitle)

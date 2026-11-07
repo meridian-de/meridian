@@ -153,14 +153,29 @@ other:
 
 | `type` | Fields |
 | --- | --- |
-| `label` | `text`, `style`: `title` or `dim` |
-| `row` | `icon`, `title`, `subtitle`, `id`, and `switch` (true or false) or `button` (its label) |
+| `label` | `text`, `style`: `title` or `dim`, `level` |
+| `row` | `icon`, `title`, `subtitle`, `id`, `value`, `level`, `heading`, and `switch` (true or false) or `button` (its label) |
 | `slider` | `id`, `value`, `min`, `max`, `step` |
-| `progress` | `value`, from 0 to 1 |
+| `progress` | `value`, from 0 to 1, `level` |
+| `graph` | `values`, the oldest first, `max`, `guide`, `level` |
 | `image` | `path` |
 | `buttons` | `buttons`: a list of `{"id", "label"}` |
 | `separator` | |
 | `list` | `id`, `items`: a list of `{"id", "title", "subtitle"}` |
+
+A row's `value`, such as `52%`, is drawn bold at its end, its figures as wide
+as each other so that the values of rows one under another line up. A
+`heading` row has a larger icon and a bold title. `level`, `success`,
+`warning` or `error`, draws a label's text, a row's value, a progress bar or
+a graph in that colour. A graph draws its values as a line up to `max`, or
+up to the highest of them, with a faint line across at `guide` when it has
+one. Any widget can have a `tooltip`, shown while the pointer rests on it,
+and `alt`, what a screen reader calls it, for an image or a graph.
+
+Beside the title, `"busy": true` turns a spinner while the program
+refreshes, and `title_buttons`, a list of `{"id", "icon", "tooltip"}`, are
+small round buttons told as buttons of their id are. A shell that draws all
+of these names `readouts` among the second protocol's features.
 
 A picture, as an icon or on a card, is read from a regular file and scaled
 down to 1024 pixels a side when it is larger. It is read again whenever the

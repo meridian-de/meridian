@@ -2944,6 +2944,130 @@ fn an_applet_that_is_a_program_shows_its_card_without_widgets_it_does_not_know()
     assert_eq!(height(), with_unknown);
 }
 
+fn open_card(panel: &Panel) -> i32 {
+    let compositor = panel.session.compositor();
+    wait_until("its card", || {
+        compositor.click(30, 16);
+        compositor.settle();
+        (0..20).any(|_| {
+            let open = panel.menu_top(30).is_some();
+            if !open {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            open
+        })
+    });
+    // Its widgets drawn, after the card's first frame.
+    std::thread::sleep(Duration::from_millis(300));
+    panel.menu_top(30).expect("a card")
+}
+
+#[test]
+fn an_applet_card_shows_levels_and_graphs() {
+    let (panel, _) = with_applet(
+        "levels",
+        "echo '{\"card\": {\"widgets\": [\
+         {\"type\": \"progress\", \"value\": 1.0, \"level\": \"error\"}, \
+         {\"type\": \"graph\", \"values\": [0.2, 0.9, 0.5, 1.0], \"level\": \"success\", \"guide\": 0.5}]}}'\n\
+         exec cat > /dev/null\n",
+    );
+    let top = open_card(&panel);
+    let (left, right) = panel.card_ends(top + 30);
+    let image = panel.screenshot();
+    let on_card = |signal: fn([u8; 3]) -> bool| {
+        (left..right).any(|x| (top..top + 150).any(|y| signal(image.pixel(x, y))))
+    };
+    assert!(
+        on_card(|[red, green, blue]| u16::from(red) > u16::from(green.max(blue)) + 80),
+        "no progress in the error's red"
+    );
+    assert!(
+        on_card(|[red, green, blue]| u16::from(green) > u16::from(red) + 60 && green > blue),
+        "no graph in the success's green"
+    );
+}
+
+#[test]
+fn an_applet_card_shows_a_row_s_value_and_buttons_by_its_title() {
+    let (panel, folder) = with_applet(
+        "readout",
+        "echo '{\"card\": {\"title\": \"T\", \"busy\": true, \
+         \"title_buttons\": [{\"id\": \"refresh\", \"icon\": \"view-refresh-symbolic\"}], \
+         \"widgets\": [{\"type\": \"row\", \"title\": \"i\", \"value\": \"WWWW\"}]}}'\n\
+         while read -r line; do echo \"$line\" >> events; done\n",
+    );
+    let events = folder.join("events");
+    wait_until("the applet running", || !read(&events).is_empty());
+    // Its spinner turning, the session never rests.
+    panel.session.compositor().click(30, 16);
+    wait_until("its card", || panel.menu_top(30).is_some());
+    std::thread::sleep(Duration::from_millis(300));
+    let top = panel.menu_top(30).expect("a card");
+    let (left, right) = panel.card_ends(top + 30);
+    let lines = panel.card_lines(30);
+    let [title_line, row_line] = lines[..] else {
+        panic!("the card's lines are {lines:?}");
+    };
+    let image = panel.screenshot();
+    // The runs of lit columns along `y`, give or take a few rows.
+    let runs = |y: i32, xs: std::ops::Range<i32>| {
+        let mut runs: Vec<(i32, i32)> = Vec::new();
+        for x in xs {
+            if (y - 6..y + 6).any(|y| Panel::lit(&image, x, y)) {
+                match runs.last_mut() {
+                    Some(run) if run.1 == x => run.1 = x + 1,
+                    _ => runs.push((x, x + 1)),
+                }
+            }
+        }
+        runs
+    };
+    let middle = left.midpoint(right);
+    let value = runs(row_line, middle..right);
+    assert!(
+        value.first().is_some_and(|run| run.0 > middle + 40),
+        "the value is not at the row's end: {value:?}"
+    );
+    let by_title = runs(title_line, middle..right);
+    // The button last; the spinner's arc, turning, can show as more runs.
+    let button = *by_title.last().expect("a button by the title");
+    assert!(
+        by_title[..by_title.len() - 1]
+            .iter()
+            .any(|run| run.1 > button.0 - 40),
+        "no spinner beside the button: {by_title:?}"
+    );
+    panel
+        .session
+        .compositor()
+        .click(button.0.midpoint(button.1), title_line);
+    wait_until("the button by the title heard", || {
+        read(&events).contains("{\"event\":\"card\",\"id\":\"refresh\"}")
+    });
+}
+
+#[test]
+fn an_applet_card_widget_shows_its_tooltip() {
+    let (panel, _) = with_applet(
+        "tip",
+        "echo '{\"card\": {\"widgets\": [\
+         {\"type\": \"label\", \"text\": \"Disk\", \"tooltip\": \"WWWWWWWW\"}]}}'\n\
+         exec cat > /dev/null\n",
+    );
+    let top = open_card(&panel);
+    let (left, right) = panel.card_ends(top + 30);
+    let line = panel.card_lines(30)[0];
+    let compositor = panel.session.compositor();
+    compositor.move_pointer(left + 30, line);
+    // White words under the label, where the card has none.
+    wait_until("the tooltip", || {
+        let image = panel.screenshot();
+        (line + 12..line + 120).any(|y| {
+            (left..right + 100).any(|x| image.pixel(x, y).iter().all(|&channel| channel > 235))
+        })
+    });
+}
+
 #[test]
 fn an_applet_started_again_while_its_card_shows_hears_it_opened() {
     let (panel, folder) = with_applet(

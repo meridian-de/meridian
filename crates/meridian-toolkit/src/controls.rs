@@ -192,13 +192,13 @@ pub fn battery<M>(style: &Style, charge: &Charge, height: f32) -> View<M> {
 }
 
 /// How far something has got, `fraction` of the way: a faint pill filled
-/// in the accent up to there.
-pub fn progress<M>(style: &Style, fraction: f32) -> View<M> {
+/// in `fill`, as the accent's or a signal's background, up to there.
+pub fn progress<M>(fill: Color, fraction: f32) -> View<M> {
     let round = PROGRESS / 2.0;
     overlay([empty()
         .share_across(fraction.clamp(0.0, 1.0))
         .radius(round)
-        .fill(style.accent.background)])
+        .fill(fill)])
     .least(PROGRESS_LEAST, PROGRESS)
     .radius(round)
     .fill(Paint::Current(PROGRESS_TRACK))

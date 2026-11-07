@@ -16,6 +16,7 @@ use std::{
 use gio::prelude::*;
 use meridian_applets::program::Manifest;
 use meridian_i18n::gettext_f;
+use meridian_toolkit::style::{Signal, Style};
 use serde_json::{Map, Value, json};
 
 mod applet;
@@ -40,7 +41,7 @@ const LONGEST_LINE: usize = 1 << 20;
 /// How far apart programs placed together start, those placed as the
 /// shell starts among them, so they do not all start up at once.
 const STARTED_APART: Duration = Duration::from_millis(100);
-const FEATURES: &[&str] = &["resumed", "online", "visible", "style", "gauge"];
+const FEATURES: &[&str] = &["resumed", "online", "visible", "style", "gauge", "readouts"];
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
@@ -285,17 +286,32 @@ impl Gauge {
             .get("gauge")
             .and_then(Value::as_f64)
             .filter(|share| share.is_finite())?;
-        let level = match drawn.get("level").and_then(Value::as_str) {
-            Some("success") => Some(Level::Success),
-            Some("warning") => Some(Level::Warning),
-            Some("error") => Some(Level::Error),
-            _ => None,
-        };
         #[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
         Some(Self {
             share: share.clamp(0.0, 1.0) as f32,
-            level,
+            level: Level::of(drawn.get("level")),
         })
+    }
+}
+
+impl Level {
+    /// The level `named` names, as a line writes it.
+    pub fn of(named: Option<&Value>) -> Option<Self> {
+        match named?.as_str()? {
+            "success" => Some(Self::Success),
+            "warning" => Some(Self::Warning),
+            "error" => Some(Self::Error),
+            _ => None,
+        }
+    }
+
+    /// The colors `style` draws it in.
+    pub fn signal(self, style: &Style) -> &Signal {
+        match self {
+            Self::Success => &style.success,
+            Self::Warning => &style.warning,
+            Self::Error => &style.error,
+        }
     }
 }
 
