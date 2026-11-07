@@ -19,9 +19,11 @@ use meridian_i18n::gettext_f;
 use serde_json::{Map, Value, json};
 
 mod applet;
+mod journal;
 mod scope;
 
 pub use applet::{Applet, Event, Picked, Popup, applet_card, described_menu};
+use journal::ErrorLog;
 use scope::Scope;
 
 /// How long it waits to start the program again after each end in a row.
@@ -179,6 +181,7 @@ pub struct Program {
     started: Cell<Option<Instant>>,
     breaks: Cell<u32>,
     error: RefCell<String>,
+    error_log: ErrorLog,
     /// How many lines it wrote that are no JSON objects since it started.
     bad_lines: Cell<usize>,
     card_shown: Cell<bool>,
@@ -210,6 +213,7 @@ impl Program {
             started: Cell::new(None),
             breaks: Cell::new(0),
             error: RefCell::default(),
+            error_log: ErrorLog::default(),
             bad_lines: Cell::new(0),
             card_shown: Cell::new(false),
             restart: RefCell::default(),
@@ -381,7 +385,7 @@ impl Program {
                         break;
                     };
                     if !line.trim().is_empty() {
-                        tracing::debug!("applet {}: {line}", program.instance);
+                        program.error_log.log(&program.instance, line.trim_end());
                         program
                             .error
                             .replace(cut(line.trim(), SHOWN_CHARS).to_owned());

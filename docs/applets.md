@@ -106,7 +106,9 @@ program ends, when the applet is removed, and when the shell stops.
 A program that ends is started again after a second, then after five. One that
 ends three times in a minute is left broken: its icon shows an error, and its
 tooltip and its menu the last line it wrote to standard error. Write errors
-there. The menu of a broken applet has Restart, and it is tried again by itself
+there: each line also goes to the journal under the instance, at most 100 a
+minute, so `journalctl --user -t someone/uptime` shows them. The menu of a
+broken applet has Restart, and it is tried again by itself
 after five minutes, then every half hour, for what it needs, such as the
 network, may not have been there yet.
 
