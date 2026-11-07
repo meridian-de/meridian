@@ -3037,6 +3037,52 @@ fn an_applet_that_is_a_program_shows_a_picture_as_its_icon() {
     });
 }
 
+#[test]
+fn an_applet_that_is_a_program_shows_its_manifest_s_icon_until_it_names_one() {
+    let (panel, ()) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/quiet')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/quiet': ('local', '')}",
+            ),
+        |session| {
+            let picture = session.directory().join("red.png");
+            meridian_testing::Image {
+                width: 64,
+                height: 64,
+                pixels: [0xE0, 0x20, 0x20, 0xFF].repeat(64 * 64),
+            }
+            .write_png(&picture)
+            .expect("the picture");
+            let folder = put_applet(session, "quiet", "exec cat > /dev/null\n");
+            fs::write(
+                folder.join("applet.ini"),
+                format!(
+                    "[Applet]\nId=someone/quiet\nName=Quiet\nIcon={}\nExec=run\n",
+                    picture.display()
+                ),
+            )
+            .expect("the manifest");
+        },
+    );
+    let compositor = panel.session.compositor();
+    wait_until("the manifest's red picture on the bar", || {
+        let shown = compositor.screenshot();
+        (4..60).any(|x| {
+            (4..28).any(|y| {
+                let [red, green, blue] = shown.pixel(x, y);
+                red > 200 && green < 80 && blue < 80
+            })
+        })
+    });
+}
+
 fn resident(pid: u32) -> u64 {
     fs::read_to_string(format!("/proc/{pid}/status"))
         .expect("the process's status")

@@ -47,8 +47,8 @@
 //!  ]}}
 //! ```
 //!
-//! An icon is a name from the icon theme or the path of a picture. A
-//! primary click opens the card while there is one, else the menu; a
+//! An icon is a name from the icon theme or the path of a picture; until
+//! the program names one, the manifest's shows. A primary click opens the card while there is one, else the menu; a
 //! secondary click opens the menu. What is done with it comes to the
 //! program's standard input, one JSON object a line:
 //!

@@ -184,8 +184,9 @@ impl Program {
         self.state.borrow()
     }
 
-    /// The icon it shows, an icon name or the path of a picture: a broken
-    /// one once it ended too often.
+    /// The icon it shows, an icon name or the path of a picture: its
+    /// manifest's until it names one, and a broken one once it ended too
+    /// often.
     pub fn icon(&self) -> String {
         let state = self.state();
         if state.broken.is_some() {
@@ -195,7 +196,7 @@ impl Program {
             .icon
             .clone()
             .filter(|icon| !icon.is_empty())
-            .unwrap_or_else(|| "application-x-executable".to_owned())
+            .unwrap_or_else(|| self.manifest.icon.clone())
     }
 
     /// What it says while the pointer rests on it.
