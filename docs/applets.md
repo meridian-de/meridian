@@ -137,6 +137,9 @@ other:
 | `separator` | |
 | `list` | `id`, `items`: a list of `{"id", "title", "subtitle"}` |
 
+A picture, as an icon or on a card, is read from a regular file and scaled
+down to 1024 pixels a side when it is larger.
+
 A widget of a type the shell does not know shows its `text` if it has one, and
 nothing otherwise, so a card written for a later shell still reads on an older
 one.

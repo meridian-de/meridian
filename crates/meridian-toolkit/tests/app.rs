@@ -2191,6 +2191,38 @@ fn a_picture_read_ahead_shows_from_its_first_frame_for_as_long_as_it_is_kept() {
         .unwrap();
 }
 
+#[test]
+fn a_picture_is_read_within_the_limit_and_from_files_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let wide = folder.path().join("wide.png");
+    write_png(&wide, 200, 100, |_| [0xFF, 0, 0, 0xFF]);
+    let pipe = folder.path().join("pipe.png");
+    rustix::fs::mkfifoat(
+        rustix::fs::CWD,
+        &pipe,
+        rustix::fs::Mode::from_raw_mode(0o600),
+    )
+    .unwrap();
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            display.limit_pictures(32);
+            let mut kept = Vec::new();
+            for (path, read) in [(&wide, true), (&pipe, false)] {
+                let told = Rc::new(Cell::new(None));
+                let ready = Rc::clone(&told);
+                kept.push(display.read_picture(path, move |read| ready.set(Some(read))));
+                run_until("the picture tried", || told.get().is_some());
+                assert_eq!(told.get(), Some(read), "{}", path.display());
+            }
+            assert_eq!(display.picture_size(&wide), Some((32, 16)));
+        })
+        .unwrap();
+}
+
 struct Dark;
 
 impl Component for Dark {

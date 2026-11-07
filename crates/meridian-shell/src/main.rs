@@ -63,6 +63,11 @@ use crate::{
     window_menu::WindowMenu,
 };
 
+/// How many pixels a side the pictures the shell reads from files are kept
+/// at most: covers, notifications' pictures and applets' are named by other
+/// programs, at any size, and shown a few hundred points across.
+const LARGEST_PICTURE: u32 = 1024;
+
 /// What the parts of the shell share.
 pub struct Shell {
     /// Where the parts drawn by Meridian's toolkit are shown.
@@ -138,6 +143,7 @@ fn main() -> glib::ExitCode {
                 return;
             }
         };
+        display.limit_pictures(LARGEST_PICTURE);
         let Some(wayland) = Wayland::new(&display) else {
             tracing::warn!("the shell needs the compositor's globals");
             return;
