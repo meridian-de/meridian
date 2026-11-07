@@ -65,6 +65,7 @@ pub struct ClipboardHistory {
     kept: Rc<Kept>,
     app: App<Card>,
     heard_lock: RefCell<Option<glib::JoinHandle<()>>>,
+    reading: RefCell<Option<glib::JoinHandle<()>>>,
     settings: Option<gio::Settings>,
 }
 
@@ -130,6 +131,7 @@ impl ClipboardHistory {
             kept: kept.expect("made with the card"),
             app,
             heard_lock: RefCell::default(),
+            reading: RefCell::default(),
             settings: motion::settings_if_installed(BEHAVIOUR)
                 .filter(|settings| motion::has_key(settings, KEY)),
         });
@@ -237,7 +239,7 @@ impl ClipboardHistory {
             return;
         };
         let weak: Weak<Self> = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
+        let read = glib::spawn_future_local(async move {
             let Some(text) = reading.await.filter(|text| !text.trim().is_empty()) else {
                 return;
             };
@@ -247,6 +249,11 @@ impl ClipboardHistory {
                 history.kept.keep(text);
             }
         });
+        // An app that never ends what it writes would otherwise hold a read
+        // open for every copy; one copied over is given up.
+        if let Some(before) = self.reading.replace(Some(read)) {
+            before.abort();
+        }
     }
 
     fn toggle(self: &Rc<Self>) {

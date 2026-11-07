@@ -1373,6 +1373,7 @@ impl Copier {
         let read = Arc::default();
         let client = CopierClient {
             read: Arc::clone(&read),
+            unended: Vec::new(),
         };
         let running = Running::spawn(connection, stream, queue, client);
         Self {
@@ -1385,7 +1386,7 @@ impl Copier {
     }
 
     pub fn copy(&self, text: &str) {
-        self.offer(text, &["text/plain;charset=utf-8", "text/plain"]);
+        self.offer(text, &["text/plain;charset=utf-8", "text/plain"], true);
     }
 
     /// Copies `text` marked as a password, as password managers do.
@@ -1397,13 +1398,24 @@ impl Copier {
                 "text/plain",
                 "x-kde-passwordManagerHint",
             ],
+            true,
         );
     }
 
-    fn offer(&self, text: &str, types: &[&str]) {
-        let source = self
-            .manager
-            .create_data_source(&self.handle, text.to_owned());
+    /// Copies `text`, and writes it to whoever reads it without ever
+    /// closing what it writes to, as an app that hangs does.
+    pub fn copy_unended(&self, text: &str) {
+        self.offer(text, &["text/plain;charset=utf-8", "text/plain"], false);
+    }
+
+    fn offer(&self, text: &str, types: &[&str], ends: bool) {
+        let source = self.manager.create_data_source(
+            &self.handle,
+            Copied {
+                text: text.to_owned(),
+                ends,
+            },
+        );
         for text_type in types {
             source.offer((*text_type).to_owned());
         }
@@ -1426,25 +1438,35 @@ impl Copier {
 
 struct CopierClient {
     read: Arc<Mutex<Vec<String>>>,
+    unended: Vec<std::fs::File>,
 }
 
-impl Dispatch<ExtDataControlSourceV1, String> for CopierClient {
+struct Copied {
+    text: String,
+    ends: bool,
+}
+
+impl Dispatch<ExtDataControlSourceV1, Copied> for CopierClient {
     fn event(
         client: &mut Self,
         source: &ExtDataControlSourceV1,
         event: ext_data_control_source_v1::Event,
-        text: &String,
+        copied: &Copied,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         match event {
             ext_data_control_source_v1::Event::Send { fd, .. } => {
-                let _ = std::fs::File::from(fd).write_all(text.as_bytes());
+                let mut written = std::fs::File::from(fd);
+                let _ = written.write_all(copied.text.as_bytes());
+                if !copied.ends {
+                    client.unended.push(written);
+                }
                 client
                     .read
                     .lock()
                     .expect("what was read")
-                    .push(text.clone());
+                    .push(copied.text.clone());
             }
             ext_data_control_source_v1::Event::Cancelled => source.destroy(),
             _ => {}

@@ -20,7 +20,7 @@ fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
 struct History {
     session: Session,
     copier: Copier,
-    _shell: Client,
+    shell: Client,
 }
 
 impl History {
@@ -36,7 +36,7 @@ impl History {
         Self {
             session,
             copier,
-            _shell: shell,
+            shell,
         }
     }
 
@@ -140,6 +140,39 @@ fn only_the_on_screen_keyboard_is_told_what_was_copied() {
     let refused = read_entries(&stranger).expect_err("a stranger was told");
     assert!(refused.matches(gio::DBusError::AccessDenied), "{refused}");
     assert_eq!(entries(&history.session), ["secret"]);
+}
+
+#[test]
+fn a_copy_never_written_whole_is_given_up_at_the_next() {
+    let history = History::start();
+    history.copy("first");
+    let fds = format!("/proc/{}/fd", history.shell.id());
+    let pipes = || {
+        std::fs::read_dir(&fds)
+            .expect("the shell's files")
+            .flatten()
+            .filter(|fd| {
+                std::fs::read_link(fd.path())
+                    .is_ok_and(|to| to.to_string_lossy().starts_with("pipe:"))
+            })
+            .count()
+    };
+    let before = pipes();
+    for at in 0..20 {
+        let text = format!("unended {at}");
+        history.copier.copy_unended(&text);
+        history.copier.wait_read(&text);
+    }
+    history.copy("last");
+    assert_eq!(
+        entries(&history.session).first().map(String::as_str),
+        Some("last")
+    );
+    let after = pipes();
+    assert!(
+        after <= before + 1,
+        "{before} pipes open before, {after} after"
+    );
 }
 
 #[test]
