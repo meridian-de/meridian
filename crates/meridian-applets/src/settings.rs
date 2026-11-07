@@ -21,8 +21,12 @@ pub enum Kind {
     Choice(Vec<(String, String)>),
     /// As "#rrggbb".
     Color,
-    /// The path of a file.
-    File,
+    /// The path of a file, or of a folder, chosen among those `filters`
+    /// match when there are any: globs, or MIME types, which have a slash.
+    File {
+        folder: bool,
+        filters: Vec<String>,
+    },
     /// A time zone identifier, such as "Asia/Tokyo"; empty for the local
     /// time.
     TimeZone,
@@ -70,7 +74,13 @@ impl Setting {
                 )
             }
             "color" => Kind::Color,
-            "file" => Kind::File,
+            "file" => Kind::File {
+                folder: keyfile.boolean(group, "Folder").unwrap_or(false),
+                filters: keyfile
+                    .string_list(group, "Filters")
+                    .map(|filters| filters.iter().map(ToString::to_string).collect())
+                    .unwrap_or_default(),
+            },
             "timezone" => Kind::TimeZone,
             _ => return None,
         };
@@ -278,6 +288,27 @@ mod tests {
             read("[Setting every]\nType=number\nMin=5\nMax=60\nDefault=600\n").expect("a setting");
         assert_eq!(every.default, 60.to_variant());
         assert!(read("[Setting odd]\nType=sound\n").is_none());
+    }
+
+    #[test]
+    fn a_file_setting_asks_for_a_file_or_a_folder_among_what_its_filters_match() {
+        let picture =
+            read("[Setting picture]\nType=file\nFilters=image/png;*.jpg;\n").expect("a setting");
+        assert_eq!(
+            picture.kind,
+            Kind::File {
+                folder: false,
+                filters: vec!["image/png".to_owned(), "*.jpg".to_owned()]
+            }
+        );
+        let folder = read("[Setting folder]\nType=file\nFolder=true\n").expect("a setting");
+        assert_eq!(
+            folder.kind,
+            Kind::File {
+                folder: true,
+                filters: Vec::new()
+            }
+        );
     }
 
     #[test]

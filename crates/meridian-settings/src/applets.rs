@@ -1194,16 +1194,27 @@ impl Applets {
                     Some(self.told(Message::Color(instance.clone(), key.clone()))),
                 )
             }
-            SettingKind::File => {
+            SettingKind::File { folder, filters } => {
                 let (sender, title) = (self.sender.clone(), setting.name.clone());
+                let (folder, filters) = (*folder, filters.clone());
+                let clear = (!text.is_empty()).then(|| {
+                    row_button(
+                        "edit-clear-symbolic",
+                        &gettext("Clear"),
+                        set("".to_variant()),
+                    )
+                });
                 let pressed = Shown::Choose(Rc::new(move || {
                     let (sender, title, set) = (sender.clone(), title.clone(), set.clone());
+                    let filters = filters.clone();
                     glib::spawn_future_local(async move {
+                        let patterns: Vec<&str> = filters.iter().map(String::as_str).collect();
+                        let named = [(title.as_str(), patterns.as_slice())];
                         let chosen = chooser::choose(chooser::Asked {
                             title: &title,
-                            folder: false,
+                            folder,
                             multiple: false,
-                            filters: &[],
+                            filters: if patterns.is_empty() { &[] } else { &named },
                         })
                         .await;
                         match chosen {
@@ -1216,7 +1227,7 @@ impl Applets {
                         }
                     });
                 }));
-                action_row(style, setting.name.clone(), text, [], [], Some(pressed))
+                action_row(style, setting.name.clone(), text, [], clear, Some(pressed))
             }
             SettingKind::TimeZone => {
                 let described = if text.is_empty() {

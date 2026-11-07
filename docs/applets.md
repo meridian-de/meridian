@@ -79,7 +79,7 @@ in the order the groups come:
 | `number` | a whole number | `Min`, `Max` (0 and 100 unless given) |
 | `choice` | one of `Choices` | `Choices=a;b;c;`, `ChoiceNames=A;B;C;` (translatable) |
 | `color` | `#rrggbb` | |
-| `file` | a path, chosen in a file dialog | |
+| `file` | a path, chosen in a file dialog, or empty | `Folder=true` for a folder, `Filters=image/png;*.jpg;` (globs or MIME types) |
 | `timezone` | an identifier such as `Asia/Tokyo`, empty for local time | |
 
 Every setting takes `Name` (translatable) and `Default`. A value kept that the

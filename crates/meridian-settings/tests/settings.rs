@@ -3091,6 +3091,51 @@ mod panel_applets {
     }
 
     #[test]
+    fn a_program_s_file_setting_is_cleared() {
+        const PICTURE_SETTINGS: (i32, i32) = (803, 727);
+        // At the end of its row, in its settings.
+        const CLEAR: (i32, i32) = (646, 772);
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/picture')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/picture': ('local', '')}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "applet-settings",
+                    "{'someone/picture': {'picture': <'/a/picture.png'>}}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/picture");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/picture\nName=Picture\nExec=run\n\n\
+                     [Setting picture]\nType=file\nName=Picture\nFilters=image/png;\n",
+                )
+                .expect("the manifest");
+            },
+        )
+        .tall(1500)
+        .at(Page::Panel);
+        settings.click_to_open(PICTURE_SETTINGS.0, PICTURE_SETTINGS.1);
+        settings.click(CLEAR.0, CLEAR.1);
+        settings.wait_value(
+            PANEL,
+            "applet-settings",
+            "{'someone/picture': {'picture': <''>}}",
+        );
+    }
+
+    #[test]
     fn an_applet_put_in_while_the_page_is_open() {
         let settings = Settings::prepared(
             Session::builder()
