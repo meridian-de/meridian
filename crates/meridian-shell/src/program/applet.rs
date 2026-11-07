@@ -163,13 +163,13 @@ impl<M: Clone + 'static> Applet<M> {
         self.open = Some(popup);
         self.submenu.clear();
         if popup == Popup::Card {
-            self.program.send(&json!({"event": "opened"}));
+            self.program.card_shown(true);
         }
     }
 
     pub fn closed(&mut self) {
         if self.open.take() == Some(Popup::Card) {
-            self.program.send(&json!({"event": "closed"}));
+            self.program.card_shown(false);
         }
         self.submenu.clear();
         self.sliding.clear();

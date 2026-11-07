@@ -2945,6 +2945,27 @@ fn an_applet_that_is_a_program_shows_its_card_without_widgets_it_does_not_know()
 }
 
 #[test]
+fn an_applet_started_again_while_its_card_shows_hears_it_opened() {
+    let (panel, folder) = with_applet(
+        "again",
+        "echo '{\"card\": {\"widgets\": [{\"type\": \"label\", \"text\": \"Hi\"}]}}'\n\
+         while read -r line; do echo \"$line\" >> events; case \"$line\" in *opened*) \
+         if [ ! -e restarted ]; then touch restarted; exit 1; fi;; esac; done\n",
+    );
+    let events = folder.join("events");
+    wait_until("the applet running", || !read(&events).is_empty());
+    let compositor = panel.session.compositor();
+    wait_until("its card", || {
+        compositor.click(30, 16);
+        compositor.settle();
+        panel.menu_top(30).is_some()
+    });
+    wait_until("told again its card shows", || {
+        read(&events).matches("{\"event\":\"opened\"}").count() == 2
+    });
+}
+
+#[test]
 fn an_applet_that_keeps_ending_is_given_up_on() {
     let (_panel, folder) = with_applet(
         "ending",

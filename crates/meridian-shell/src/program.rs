@@ -163,6 +163,7 @@ pub struct Program {
     error: RefCell<String>,
     /// How many lines it wrote that are no JSON objects since it started.
     bad_lines: Cell<usize>,
+    card_shown: Cell<bool>,
     restart: RefCell<Option<glib::SourceId>>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     noticing: Cell<bool>,
@@ -191,6 +192,7 @@ impl Program {
             breaks: Cell::new(0),
             error: RefCell::default(),
             bad_lines: Cell::new(0),
+            card_shown: Cell::new(false),
             restart: RefCell::default(),
             changed: RefCell::default(),
             noticing: Cell::new(false),
@@ -318,6 +320,15 @@ impl Program {
         self.process.replace(Some(process));
         let settings = self.settings.borrow().clone();
         self.send(&json!({"event": "settings", "settings": settings}));
+        if self.card_shown.get() {
+            self.send(&json!({"event": "opened"}));
+        }
+    }
+
+    /// Tells it its card shows, or no longer does.
+    pub fn card_shown(self: &Rc<Self>, shown: bool) {
+        self.card_shown.set(shown);
+        self.send(&json!({"event": if shown { "opened" } else { "closed" }}));
     }
 
     fn read_lines(self: &Rc<Self>, process: &gio::Subprocess) {
