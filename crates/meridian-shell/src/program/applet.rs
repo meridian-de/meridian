@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Display, HEADING_FONT, KeptPicture, MenuItem, Paint, SMALL_FONT, Sender, Sides, Timer,
     View, column, empty, fitted, icon, label, menu, menu_card, overlay, picture, progress, row,
@@ -47,6 +48,8 @@ const LINE: f32 = 0.15;
 /// Hold duration after releasing a slider before showing incoming values
 /// from the program, which can lag behind.
 const SLID_KEPT: Duration = Duration::from_millis(500);
+
+const RESTART: &str = "restart";
 
 /// What a program applet hears.
 #[derive(Debug, Clone)]
@@ -138,9 +141,10 @@ impl<M: Clone + 'static> Applet<M> {
     pub fn press(&self, button: u32) -> Option<Popup> {
         let (card, menu) = {
             let state = self.program.state();
+            let broken = state.broken.is_some();
             (
-                state.card.is_some() && state.broken.is_none(),
-                !state.menu.is_empty(),
+                state.card.is_some() && !broken,
+                broken || !state.menu.is_empty(),
             )
         };
         match button {
@@ -182,6 +186,12 @@ impl<M: Clone + 'static> Applet<M> {
                     .retain(|_, slid| slid.held || slid.at.elapsed() < SLID_KEPT);
             }
             Event::Menu(Picked::Submenu(path)) => self.submenu = path,
+            Event::Menu(Picked::Chose(id, _)) if self.program.state().broken.is_some() => {
+                if id == RESTART {
+                    self.program.restart();
+                }
+                return false;
+            }
             Event::Menu(Picked::Chose(id, checked)) => {
                 let mut told = json!({"event": "menu", "id": id});
                 if let Some(checked) = checked {
@@ -202,7 +212,7 @@ impl<M: Clone + 'static> Applet<M> {
         let state = self.program.state();
         match self.open {
             Some(Popup::Card) => state.card.is_some() && state.broken.is_none(),
-            Some(Popup::Menu) => !state.menu.is_empty(),
+            Some(Popup::Menu) => state.broken.is_some() || !state.menu.is_empty(),
             None => true,
         }
     }
@@ -213,9 +223,24 @@ impl<M: Clone + 'static> Applet<M> {
             Popup::Card => Some(applet_card(style, self.card(style)?)),
             Popup::Menu => {
                 let wrap = Rc::clone(&self.wrap);
+                let state = self.program.state();
+                // While broken, what went wrong and a way to start it again,
+                // the items it described going nowhere.
+                let broken = state.broken.as_ref().map(|error| {
+                    let said = if error.is_empty() {
+                        gettext("It stopped working")
+                    } else {
+                        error.clone()
+                    };
+                    vec![
+                        json!({"label": said, "enabled": false}),
+                        json!({"separator": true}),
+                        json!({"id": RESTART, "label": gettext("Restart")}),
+                    ]
+                });
                 Some(described_menu(
                     style,
-                    &self.program.state().menu,
+                    broken.as_deref().unwrap_or(&state.menu),
                     &self.submenu,
                     None,
                     &move |picked| wrap(Event::Menu(picked)),

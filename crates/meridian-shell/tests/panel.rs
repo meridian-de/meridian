@@ -2957,6 +2957,68 @@ fn an_applet_that_keeps_ending_is_given_up_on() {
 }
 
 #[test]
+fn a_broken_applet_comes_back_from_its_menu() {
+    let (panel, folder) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/flaky')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/flaky': ('local', '')}",
+            ),
+        |session| {
+            let folder = put_applet(
+                session,
+                "flaky",
+                "echo start >> starts\n\
+                 if [ -e fail ]; then echo 'no network' >&2; exit 1; fi\n\
+                 echo '{\"menu\": [{\"id\": \"fine\", \"label\": \"Fine\"}]}'\n\
+                 while read -r line; do echo \"$line\" >> events; done\n",
+            );
+            fs::write(folder.join("fail"), "").expect("the failure");
+            folder
+        },
+    );
+    let starts = folder.join("starts");
+    wait_until("three starts", || read(&starts).lines().count() == 3);
+    let compositor = panel.session.compositor();
+    let menu = || {
+        wait_until("its menu", || {
+            compositor.right_click(30, 16);
+            compositor.settle();
+            panel.menu_top(30).is_some()
+        });
+        let top = panel.menu_top(30).expect("a menu");
+        let (left, right) = panel.card_ends(top + 30);
+        let image = panel.screenshot();
+        // Right of its labels, clear of its round corners, from below its
+        // line between sections.
+        let bottom = (top + 10..top + 300)
+            .rev()
+            .find(|&y| Panel::on_card(&image, right - 20, y))
+            .expect("the menu's bottom")
+            + 1;
+        (left.midpoint(right), top, bottom)
+    };
+    fs::remove_file(folder.join("fail")).expect("what it lacked there");
+    let (x, _, bottom) = menu();
+    // Restart, its last item.
+    compositor.click(x, bottom - 28);
+    wait_until("a fourth start", || read(&starts).lines().count() == 4);
+    let events = folder.join("events");
+    wait_until("it running", || !read(&events).is_empty());
+    let (x, top, _) = menu();
+    compositor.click(x, top + 34);
+    wait_until("its own item heard", || {
+        read(&events).contains("{\"event\":\"menu\",\"id\":\"fine\"}")
+    });
+}
+
+#[test]
 fn an_applet_that_is_a_program_hears_its_settings() {
     let (panel, folder) = Panel::start_beside(
         Panel::builder()

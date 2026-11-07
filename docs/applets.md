@@ -98,7 +98,10 @@ it should take as the sign to exit.
 
 A program that ends is started again after a second, then after five. One that
 ends three times in a minute is left broken: its icon shows an error, and its
-tooltip the last line it wrote to standard error. Write errors there.
+tooltip and its menu the last line it wrote to standard error. Write errors
+there. The menu of a broken applet has Restart, and it is tried again by itself
+after five minutes, then every half hour, for what it needs, such as the
+network, may not have been there yet.
 
 ## What it shows
 

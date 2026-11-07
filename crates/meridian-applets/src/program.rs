@@ -76,7 +76,9 @@
 //! while there is neither card nor menu to open, or with the middle button.
 //! A program that ends is started again after a second, then five; one
 //! that ends three times in a minute is left broken, its icon showing so
-//! and its tooltip the last line it wrote to its standard error.
+//! and its tooltip and menu the last line it wrote to its standard error,
+//! its menu with Restart. A broken one is tried again after five minutes,
+//! then every half hour.
 
 use std::{
     collections::HashMap,

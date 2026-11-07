@@ -21,13 +21,13 @@ mod applet;
 pub use applet::{Applet, Event, Picked, Popup, applet_card, described_menu};
 
 /// How long it waits to start the program again after each end in a row.
-const BACKOFF: [Duration; 3] = [
-    Duration::from_secs(1),
-    Duration::from_secs(5),
-    Duration::from_secs(30),
-];
+const BACKOFF: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(5)];
 const ENDS_TO_BREAK: usize = 3;
 const BROKEN_WITHIN: Duration = Duration::from_mins(1);
+/// How long a broken one waits to be tried again the first time, as what
+/// it needs may not have been there yet, and each time after.
+const FIRST_RETRY: Duration = Duration::from_mins(5);
+const RETRY: Duration = Duration::from_mins(30);
 /// The longest line read from a program; one longer is passed over.
 const LONGEST_LINE: usize = 1 << 20;
 const LOGGED_BAD_LINES: usize = 3;
@@ -143,6 +143,10 @@ pub struct Program {
     queue: RefCell<VecDeque<String>>,
     writing: Cell<bool>,
     ends: RefCell<Vec<Instant>>,
+    /// When it last started, and how many times it was left broken since
+    /// it last ran a while.
+    started: Cell<Option<Instant>>,
+    breaks: Cell<u32>,
     error: RefCell<String>,
     /// How many lines it wrote that are no JSON objects since it started.
     bad_lines: Cell<usize>,
@@ -170,6 +174,8 @@ impl Program {
             queue: RefCell::default(),
             writing: Cell::new(false),
             ends: RefCell::default(),
+            started: Cell::new(None),
+            breaks: Cell::new(0),
             error: RefCell::default(),
             bad_lines: Cell::new(0),
             restart: RefCell::default(),
@@ -283,6 +289,7 @@ impl Program {
         self.queue.borrow_mut().clear();
         self.writing.set(false);
         self.bad_lines.set(0);
+        self.started.set(Some(Instant::now()));
         self.read_lines(&process);
         let weak = Rc::downgrade(self);
         let waited = process.clone();
@@ -357,6 +364,13 @@ impl Program {
 
     fn ended(self: &Rc<Self>) {
         let now = Instant::now();
+        if self
+            .started
+            .get()
+            .is_some_and(|started| now.duration_since(started) >= BROKEN_WITHIN)
+        {
+            self.breaks.set(0);
+        }
         let ends = {
             let mut ends = self.ends.borrow_mut();
             ends.retain(|end| now.duration_since(*end) < BROKEN_WITHIN);
@@ -371,17 +385,42 @@ impl Program {
             );
             self.state.borrow_mut().broken = Some(error);
             self.notify();
+            let breaks = self.breaks.get();
+            self.breaks.set(breaks + 1);
+            self.start_after(if breaks == 0 { FIRST_RETRY } else { RETRY });
             return;
         }
+        self.start_after(BACKOFF[(ends - 1).min(BACKOFF.len() - 1)]);
+    }
+
+    fn start_after(self: &Rc<Self>, wait: Duration) {
         let weak = Rc::downgrade(self);
-        let wait = BACKOFF[(ends - 1).min(BACKOFF.len() - 1)];
-        self.restart
-            .replace(Some(glib::timeout_add_local_once(wait, move || {
-                if let Some(program) = weak.upgrade() {
-                    program.restart.replace(None);
-                    program.spawn();
-                }
-            })));
+        let restart = glib::timeout_add_local_once(wait, move || {
+            if let Some(program) = weak.upgrade() {
+                program.restart.replace(None);
+                program.state.borrow_mut().broken = None;
+                program.notify();
+                program.spawn();
+            }
+        });
+        if let Some(earlier) = self.restart.replace(Some(restart)) {
+            earlier.remove();
+        }
+    }
+
+    /// Starts it again now, broken or not, as Restart in its menu asks.
+    pub fn restart(self: &Rc<Self>) {
+        if let Some(restart) = self.restart.take() {
+            restart.remove();
+        }
+        self.ends.borrow_mut().clear();
+        self.breaks.set(0);
+        self.state.borrow_mut().broken = None;
+        if let Some(process) = self.process.take() {
+            process.force_exit();
+        }
+        self.notify();
+        self.spawn();
     }
 
     /// Writes `event` to the program, as a line, after those before it;
