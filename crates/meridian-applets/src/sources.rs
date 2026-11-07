@@ -275,18 +275,36 @@ async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, SourceErr
     launcher.setenv("GIT_TERMINAL_PROMPT", "0", true);
     launcher.setenv("GIT_ASKPASS", "", true);
     launcher.unsetenv("SSH_ASKPASS");
-    launcher.setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes", true);
+    // A remote that stops sending ends the fetch; one that is slow but
+    // sends goes on, however long it takes.
+    launcher.setenv("GIT_HTTP_LOW_SPEED_LIMIT", "1000", true);
+    launcher.setenv("GIT_HTTP_LOW_SPEED_TIME", "30", true);
+    launcher.setenv(
+        "GIT_SSH_COMMAND",
+        "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 \
+         -o ServerAliveCountMax=4",
+        true,
+    );
     // Nothing that runs a command of the address, as ext:: does.
     launcher.setenv("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh", true);
+    // What is fetched is only what the commit holds, from where it was
+    // fetched.
+    launcher.setenv("GIT_LFS_SKIP_SMUDGE", "1", true);
     if let Some(folder) = folder {
         launcher.set_cwd(folder);
     }
-    // A link checked out could point out of what was approved: it is
-    // checked out as a file holding where it points.
     let mut command = vec![
         OsStr::new("git"),
+        // A link checked out could point out of what was approved: it is
+        // checked out as a file holding where it points.
         OsStr::new("-c"),
         OsStr::new("core.symlinks=false"),
+        // Programs the user's configuration names for their own
+        // repositories are not run on these.
+        OsStr::new("-c"),
+        OsStr::new("core.hooksPath=/dev/null"),
+        OsStr::new("-c"),
+        OsStr::new("core.fsmonitor=false"),
     ];
     command.extend_from_slice(args);
     let process = launcher.spawn(&command).map_err(SourceError::Run)?;
@@ -518,6 +536,71 @@ mod tests {
             let kind = std::fs::symlink_metadata(&checked_out).expect("the program");
             assert!(kind.is_file(), "{}", checked_out.display());
         }
+    }
+
+    #[test]
+    fn git_runs_no_hook_or_monitor_it_is_set_to() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempfile::tempdir().expect("a folder");
+        let origin = folder.path().join("origin");
+        std::fs::create_dir(&origin).expect("the origin");
+        run(&origin, &["init", "--quiet"]);
+        commit(&origin, "First");
+        let clone_into = folder.path().join("clone");
+        let context = glib::MainContext::new();
+        context
+            .block_on(clone(origin.to_str().expect("a path"), &clone_into))
+            .expect("a clone");
+        commit(&origin, "Second");
+        let new = context.block_on(fetch(&clone_into)).expect("a fetch");
+
+        let ran = folder.path().join("ran");
+        let hooks = folder.path().join("hooks");
+        std::fs::create_dir(&hooks).expect("the hooks");
+        let monitor = folder.path().join("monitor");
+        for (program, name) in [
+            (hooks.join("post-checkout"), "hook"),
+            (monitor.clone(), "monitor"),
+        ] {
+            std::fs::write(
+                &program,
+                format!("#!/bin/sh\necho {name} >> '{}'\n", ran.display()),
+            )
+            .expect("the program");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .expect("its mode");
+        }
+        let (hooks, monitor) = (
+            hooks.to_str().expect("a path"),
+            monitor.to_str().expect("a path"),
+        );
+        run(&clone_into, &["config", "core.hooksPath", hooks]);
+        run(&clone_into, &["config", "core.fsmonitor", monitor]);
+        context
+            .block_on(move_to(&clone_into, &new[0].id))
+            .expect("the update");
+        assert_eq!(std::fs::read_to_string(&ran).unwrap_or_default(), "");
+    }
+
+    #[test]
+    fn a_remote_that_never_answers_is_given_up() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("its address").port();
+        let folder = tempfile::tempdir().expect("a folder");
+        let into = folder.path().join("clone");
+        let (sender, cloned) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let url = format!("http://127.0.0.1:{port}/applets");
+            let _ = sender.send(
+                glib::MainContext::new()
+                    .block_on(clone(&url, &into))
+                    .is_err(),
+            );
+        });
+        let given_up = cloned.recv_timeout(std::time::Duration::from_mins(1));
+        assert_eq!(given_up.ok(), Some(true));
+        drop(listener);
     }
 
     #[test]
