@@ -36,9 +36,12 @@ use self::{
     parts::{TOP_BUTTON, TOP_SYMBOL, choice, page, top_button},
     sound::{KeyStep, Slider, volume_icon},
 };
+use meridian_applets::Placement;
+
 use super::{
     Bars, Message, Spot,
     applets::{FONT, ICON, MENU_GAP},
+    privacy::is_streamed,
 };
 use crate::{
     apps,
@@ -687,9 +690,23 @@ impl Bars {
         )));
     }
 
-    pub(super) fn center_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> View<Message> {
+    pub(super) fn center_view(
+        &self,
+        style: &Style,
+        on_glass: bool,
+        spot: &Spot,
+        placed: &[Placement],
+    ) -> View<Message> {
         let center = &self.center;
-        let mut indicators = self.network_indicators();
+        let mut indicators = Vec::new();
+        if !placed.iter().any(|placement| placement.kind() == "privacy") {
+            let streamed = is_streamed(&spot.output);
+            indicators.extend(
+                self.privacy_pill(style, streamed, self.stop_recording(placed))
+                    .map(|pill| pill.align(Align::Start, Align::Center)),
+            );
+        }
+        indicators.extend(self.network_indicators());
         indicators.extend(self.bluetooth_indicator());
         if let Some((level, silent)) = center.volume() {
             indicators

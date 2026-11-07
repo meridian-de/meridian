@@ -874,9 +874,15 @@ impl Component for Bars {
     }
 
     fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+        let chips = self
+            .outputs
+            .iter()
+            .filter(|output| self.covered.contains(&output.name))
+            .filter_map(|output| self.privacy_chip(style, output));
         self.outputs
             .iter()
             .map(|output| self.strip(style, output))
+            .chain(chips)
             .collect()
     }
 }

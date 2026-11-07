@@ -2579,6 +2579,78 @@ fn an_app_recording_sound_shows_beside_the_clock_until_it_stops() {
     });
 }
 
+fn warned_at(image: &Image, points: impl IntoIterator<Item = (i32, i32)>) -> bool {
+    points.into_iter().any(|(x, y)| {
+        let [r, g, b] = image.pixel(x, y);
+        r > 0xB0 && g > 0x70 && g < r && b < 0x40
+    })
+}
+
+#[test]
+fn without_privacy_on_the_bar_the_control_center_button_shows_what_apps_do() {
+    let panel = Panel::start_in(Panel::builder().setting(
+        PANEL,
+        "layouts",
+        "{'': [('start', 'search'), ('center', 'clock'), ('end', 'control-center')]}",
+    ));
+    let daemon = privacy(&panel);
+    std::thread::sleep(Duration::from_millis(500));
+    let at_end = || {
+        let image = panel.screenshot();
+        let width = i32::try_from(image.width).expect("a width");
+        warned_at(&image, (width - 240..width).map(|x| (x, 16)))
+    };
+    assert!(!at_end());
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", vec!["Recorder"].to_variant());
+    wait_until("the microphone on the Control Center button", at_end);
+    assert!(
+        warning_columns(&panel).is_empty(),
+        "a pill beside the clock"
+    );
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", Vec::<String>::new().to_variant());
+    wait_until("nothing on the Control Center button", || !at_end());
+}
+
+#[test]
+fn over_a_fullscreen_window_a_chip_shows_while_an_app_records() {
+    let panel = Panel::start();
+    let daemon = privacy(&panel);
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", vec!["Recorder"].to_variant());
+    wait_until("the microphone beside the clock", || {
+        !warning_columns(&panel).is_empty()
+    });
+    // At the top right corner of the display, under the bar's height.
+    let chip = || {
+        let image = panel.screenshot();
+        let width = i32::try_from(image.width).expect("a width");
+        warned_at(
+            &image,
+            (width - 100..width - 8).flat_map(|x| (8..28).map(move |y| (x, y))),
+        )
+    };
+    assert!(!chip(), "a chip over the bar");
+    let (_windows, ids) = panel.open("first", 1);
+    let compositor = panel.session.compositor();
+    compositor.fullscreen(ids[0], true);
+    wait_until("the chip over the window", chip);
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", Vec::<String>::new().to_variant());
+    wait_until("the chip gone with the microphone", || !chip());
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", vec!["Recorder"].to_variant());
+    wait_until("the chip again", chip);
+    compositor.fullscreen(ids[0], false);
+    wait_until("the chip gone with the window", || !chip());
+}
+
 const SHARING_PATH: &str = "/org/meridian/Sharing";
 const SHARING_XML: &str = r#"<node><interface name="org.meridian.Sharing">
   <method name="Stop"/>

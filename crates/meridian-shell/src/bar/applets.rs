@@ -8,8 +8,9 @@ use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, MENU_PADDING, MenuItem, Output, Paint, Side, Sides, Spring, View, empty, icon, label,
-    menu, menu_card, overlay, row, style::Style,
+    Align, Anchor, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING, MenuItem, Output,
+    Paint, Side, Sides, Spring, Surface, View, empty, icon, label, layer, menu, menu_card, overlay,
+    row, style::Style,
 };
 
 use super::{Bars, Message, Spot, dots, look::Look, privacy::is_streamed};
@@ -52,6 +53,9 @@ const PRIVACY_PADDING: Sides = Sides {
     left: 8.0,
 };
 const PILL_HEIGHT: f32 = 24.0;
+/// How far the chip over a fullscreen window is from the display's top
+/// right corner.
+const CHIP_MARGIN: i32 = 8;
 const KEPT: &[&str] = &[
     "search",
     "control-center",
@@ -123,7 +127,10 @@ impl Bars {
         if lane == Lane::Center {
             for placement in &in_lane {
                 if let Some(privacy) = (placement.kind() == "privacy")
-                    .then(|| self.privacy_pill(style, placed, is_streamed(&output.name)))
+                    .then(|| {
+                        let recording = self.stop_recording(placed);
+                        self.privacy_pill(style, is_streamed(&output.name), recording)
+                    })
                     .flatten()
                 {
                     shown.push(
@@ -355,7 +362,7 @@ impl Bars {
                 self.opening(spot, button(pill, NOW_PLAYING_SIDES), card)
             }
             "tray" => self.tray_view(style, on_glass, spot)?,
-            "control-center" => self.center_view(style, on_glass, spot),
+            "control-center" => self.center_view(style, on_glass, spot, placed),
             _ => self.program_view(style, on_glass, spot)?,
         };
         Some(shown)
@@ -521,7 +528,7 @@ impl Bars {
         placed: &[Placement],
     ) -> Option<View<Message>> {
         let streamed = is_streamed(&spot.output);
-        let mut pill = self.privacy_pill(style, placed, streamed)?;
+        let mut pill = self.privacy_pill(style, streamed, self.stop_recording(placed))?;
         if streamed || self.privacy.stoppable() {
             let mut items = Vec::new();
             if self.privacy.stoppable() {
@@ -545,19 +552,15 @@ impl Bars {
         )
     }
 
-    fn privacy_pill(
+    pub(super) fn privacy_pill(
         &self,
         style: &Style,
-        placed: &[Placement],
         streamed: bool,
+        recording: Option<View<Message>>,
     ) -> Option<View<Message>> {
         let privacy = &self.privacy;
         let mut icons = Vec::new();
-        let symbol = |name: &str, tooltip: String| {
-            icon(name, PRIVACY_ICON)
-                .align(Align::Center, Align::Center)
-                .tooltip(tooltip)
-        };
+        let symbol = privacy_icon;
         if !privacy.recording.is_empty() {
             icons.push(symbol(
                 "audio-input-microphone-symbolic",
@@ -585,13 +588,7 @@ impl Bars {
                 gettext("Controlled remotely"),
             ));
         }
-        let record_shows = placed.iter().any(|placement| placement.kind() == "record");
-        if self.recording && !record_shows {
-            icons.push(
-                symbol("media-playback-stop-symbolic", gettext("Stop Recording"))
-                    .on_press(Message::Chose(Choice::StopRecording)),
-            );
-        }
+        icons.extend(recording);
         if icons.is_empty() {
             return None;
         }
@@ -602,6 +599,33 @@ impl Bars {
                 .foreground(style.warning.foreground)
                 .focusable(false),
         )
+    }
+
+    pub(super) fn stop_recording(&self, placed: &[Placement]) -> Option<View<Message>> {
+        let record_shows = placed.iter().any(|placement| placement.kind() == "record");
+        (self.recording && !record_shows).then(|| {
+            privacy_icon("media-playback-stop-symbolic", gettext("Stop Recording"))
+                .on_press(Message::Chose(Choice::StopRecording))
+        })
+    }
+
+    pub(super) fn privacy_chip(&self, style: &Style, output: &Output) -> Option<Surface<Message>> {
+        let recording = self
+            .recording
+            .then(|| privacy_icon("media-record-symbolic", gettext("Recording the screen")));
+        let pill = self.privacy_pill(style, is_streamed(&output.name), recording)?;
+        let options = LayerOptions {
+            layer: Layer::Overlay,
+            anchor: Anchor::Top | Anchor::Right,
+            exclusive_zone: -1,
+            margins: [CHIP_MARGIN, CHIP_MARGIN, 0, 0],
+            keyboard: KeyboardInteractivity::None,
+            output: Some(output.name.clone()),
+            namespace: "privacy-chip".to_owned(),
+            passive: true,
+            ..LayerOptions::default()
+        };
+        Some(layer(format!("privacy-chip:{}", output.name), options, pill).fading(Spring::QUICK))
     }
 
     fn record_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> View<Message> {
@@ -850,4 +874,10 @@ fn rank(lane: Lane, at: usize, count: usize) -> u32 {
         Lane::Start => 2 * inward + 1,
         Lane::Center => u32::MAX / 2 + inward,
     }
+}
+
+fn privacy_icon(name: &str, tooltip: String) -> View<Message> {
+    icon(name, PRIVACY_ICON)
+        .align(Align::Center, Align::Center)
+        .tooltip(tooltip)
 }
