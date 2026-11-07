@@ -4,6 +4,7 @@
 
 pub mod folders;
 pub mod program;
+pub mod secrets;
 pub mod settings;
 pub mod sources;
 

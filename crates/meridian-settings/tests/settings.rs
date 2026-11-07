@@ -3323,6 +3323,202 @@ mod panel_applets {
     }
 
     #[test]
+    fn a_secret_setting_is_kept_in_the_keyring() {
+        use std::collections::HashMap;
+
+        use glib::{prelude::*, variant::ObjectPath};
+
+        const SERVICE_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Service">
+  <method name="OpenSession">
+    <arg type="s" direction="in"/><arg type="v" direction="in"/>
+    <arg type="v" direction="out"/><arg type="o" direction="out"/>
+  </method>
+  <method name="ReadAlias">
+    <arg type="s" direction="in"/><arg type="o" direction="out"/>
+  </method>
+  <method name="Unlock">
+    <arg type="ao" direction="in"/>
+    <arg type="ao" direction="out"/><arg type="o" direction="out"/>
+  </method>
+</interface></node>"#;
+        const COLLECTION_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Collection">
+  <method name="CreateItem">
+    <arg type="a{sv}" direction="in"/><arg type="(oayays)" direction="in"/>
+    <arg type="b" direction="in"/>
+    <arg type="o" direction="out"/><arg type="o" direction="out"/>
+  </method>
+</interface></node>"#;
+        const SESSION_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Session">
+  <method name="Close"/>
+</interface></node>"#;
+        const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
+        const OPENED: &str = "/org/freedesktop/secrets/session/s1";
+        // The secret's row, first in the applet's settings.
+        const TOKEN: (i32, i32) = (480, 772);
+        let path = |path: &str| ObjectPath::try_from(path).expect("a path");
+        let mut keyring = None;
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/weather')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/weather");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n\n\
+                     [Setting token]\nType=secret\nName=Token\n",
+                )
+                .expect("the manifest");
+                keyring = Some(
+                    Service::builder("org.freedesktop.secrets")
+                        .object("/org/freedesktop/secrets", SERVICE_XML, move |call| {
+                            Ok(Some(match call.method.as_str() {
+                                "OpenSession" => ("".to_variant(), path(OPENED)).to_variant(),
+                                "ReadAlias" => (path(LOGIN),).to_variant(),
+                                "Unlock" => (vec![path(LOGIN)], path("/")).to_variant(),
+                                _ => return Ok(None),
+                            }))
+                        })
+                        .object(LOGIN, COLLECTION_XML, move |_| {
+                            Ok(Some((path(&format!("{LOGIN}/1")), path("/")).to_variant()))
+                        })
+                        .object(OPENED, SESSION_XML, |_| Ok(None))
+                        .start(session.session_bus().address()),
+                );
+            },
+        )
+        .tall(1500);
+        let keyring = keyring.expect("the keyring");
+        let mut again = settings.session.command(SETTINGS);
+        again.args(["panel", "someone/weather"]);
+        assert!(again.status().expect("meridian-settings runs").success());
+        settings.session.compositor().settle();
+        settings.click_to_open(TOKEN.0, TOKEN.1);
+        settings.session.compositor().type_text("s3cret");
+        settings.keys(&["Return"]);
+        wait_until("the secret kept", || {
+            !keyring.calls_to("CreateItem").is_empty()
+        });
+        let created = keyring.calls_to("CreateItem").remove(0).parameters;
+        let properties: HashMap<String, glib::Variant> =
+            created.child_value(0).get().expect("its properties");
+        let attributes: HashMap<String, String> =
+            properties["org.freedesktop.Secret.Item.Attributes"]
+                .get()
+                .expect("its attributes");
+        assert_eq!(attributes["instance"], "someone/weather");
+        assert_eq!(attributes["key"], "token");
+        assert_eq!(attributes["xdg:schema"], "org.meridian.Applet");
+        let secret = created.child_value(1).child_value(2);
+        assert_eq!(secret.fixed_array::<u8>().expect("bytes"), b"s3cret");
+        wait_until("a mark of it kept", || {
+            settings
+                .get(PANEL, "applet-settings")
+                .contains("'token': <'kept ")
+        });
+        assert!(!settings.get(PANEL, "applet-settings").contains("s3cret"));
+    }
+
+    #[test]
+    fn a_program_removed_has_its_secrets_deleted() {
+        use std::collections::HashMap;
+
+        use glib::{prelude::*, variant::ObjectPath};
+
+        const SERVICE_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Service">
+  <method name="ReadAlias">
+    <arg type="s" direction="in"/><arg type="o" direction="out"/>
+  </method>
+  <method name="Unlock">
+    <arg type="ao" direction="in"/>
+    <arg type="ao" direction="out"/><arg type="o" direction="out"/>
+  </method>
+</interface></node>"#;
+        const COLLECTION_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Collection">
+  <method name="SearchItems">
+    <arg type="a{ss}" direction="in"/><arg type="ao" direction="out"/>
+  </method>
+</interface></node>"#;
+        const ITEM_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Item">
+  <method name="Delete"><arg type="o" direction="out"/></method>
+</interface></node>"#;
+        const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
+        const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
+        const REMOVE_WEATHER: (i32, i32) = (845, 727);
+        let path = |path: &str| ObjectPath::try_from(path).expect("a path");
+        let mut keyring = None;
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/weather')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "applet-settings",
+                    "{'someone/weather': {'token': <'kept 1'>}}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/weather");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n\n\
+                     [Setting token]\nType=secret\nName=Token\n",
+                )
+                .expect("the manifest");
+                keyring = Some(
+                    Service::builder("org.freedesktop.secrets")
+                        .object("/org/freedesktop/secrets", SERVICE_XML, move |call| {
+                            Ok(Some(match call.method.as_str() {
+                                "ReadAlias" => (path(LOGIN),).to_variant(),
+                                "Unlock" => (vec![path(LOGIN)], path("/")).to_variant(),
+                                _ => return Ok(None),
+                            }))
+                        })
+                        .object(LOGIN, COLLECTION_XML, move |call| {
+                            let (wanted,): (HashMap<String, String>,) =
+                                call.parameters.get().expect("attributes");
+                            let found = wanted.get("instance").map(String::as_str)
+                                == Some("someone/weather");
+                            let items = if found { vec![path(ITEM)] } else { Vec::new() };
+                            Ok(Some((items,).to_variant()))
+                        })
+                        .object(ITEM, ITEM_XML, move |_| Ok(Some((path("/"),).to_variant())))
+                        .start(session.session_bus().address()),
+                );
+            },
+        )
+        .tall(1500)
+        .at(Page::Panel);
+        let keyring = keyring.expect("the keyring");
+        settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
+        wait_until("its secret deleted", || {
+            keyring
+                .calls_to("Delete")
+                .iter()
+                .any(|call| call.path == ITEM)
+        });
+    }
+
+    #[test]
     fn a_program_s_own_icon_shows_on_its_row() {
         // Where the row of the applet placed is.
         const ROW_Y: i32 = 727;

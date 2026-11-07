@@ -15,6 +15,7 @@ glib = { workspace = true, features = ["v2_72"] }
 meridian-i18n.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

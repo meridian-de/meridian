@@ -14,9 +14,10 @@ use meridian_applets::{
 };
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Answer, Drag, DragPhase, Paint, Placed, Sender, Sides, Spring, Steps, Timer, View,
-    action_row, boxed_list, color_chooser, column, combo_row, dialog, empty, entry, entry_row, hex,
-    icon, label, overlay, parse_hex, picture, preferences_group, preferences_page, row, spin_row,
+    Align, Answer, Drag, DragPhase, Paint, Placed, Secret, Sender, Sides, Spring, Steps, Timer,
+    View, action_row, boxed_list, color_chooser, column, combo_row, dialog, empty, entry,
+    entry_row, hex, icon, label, overlay, parse_hex, picture, preferences_group, preferences_page,
+    row, spin_row,
     style::{DISABLED, Style},
     switch_row, toggle_group,
 };
@@ -75,6 +76,11 @@ pub enum Message {
     Set(String, String, Variant),
     Color(String, String),
     Zones(String, String),
+    /// A secret setting of an instance to be typed, by its name; the one
+    /// typed, to be kept in the keyring; and the one kept to be deleted.
+    AskSecret(String, String, String),
+    KeepSecret(String, String, Secret),
+    ClearSecret(String, String),
     Listed(Rc<[String]>),
     Search(String),
     Close,
@@ -428,6 +434,62 @@ impl Applets {
             .cloned()
     }
 
+    fn ask_secret(&self, instance: &str, key: &str, name: &str) {
+        let (owner, instance, key) = (self.owner, instance.to_owned(), key.to_owned());
+        self.sender.send(Shown::Ask(Rc::new(Asked {
+            field: Some(String::new()),
+            secret: true,
+            ..Asked::new(
+                name.to_owned(),
+                gettext("It is kept in your keyring, and only the applet is told it."),
+                vec![
+                    Reply::close(gettext("Cancel")),
+                    Reply::with_text(gettext("Save"), Answer::Suggested, move |secret| {
+                        Shown::Applets(
+                            owner,
+                            Message::KeepSecret(
+                                instance.clone(),
+                                key.clone(),
+                                Secret::from(secret),
+                            ),
+                        )
+                    }),
+                ],
+            )
+        })));
+    }
+
+    fn keep_secret(&self, instance: &str, key: &str, secret: Option<Secret>) {
+        let Some(panel) = self.panel.clone() else {
+            return;
+        };
+        let (sender, instance, key) = (self.sender.clone(), instance.to_owned(), key.to_owned());
+        let label = gettext_f(
+            "Applet setting “{key}” of {instance}",
+            &[("key", &key), ("instance", &instance)],
+        );
+        glib::spawn_future_local(async move {
+            let (kept, mark) = match &secret {
+                Some(secret) => (
+                    meridian_applets::secrets::store(&instance, &key, &label, secret.as_str())
+                        .await,
+                    applet_settings::secret_kept(),
+                ),
+                None => (
+                    meridian_applets::secrets::delete(&instance, Some(&key)).await,
+                    "".to_variant(),
+                ),
+            };
+            match kept {
+                Ok(()) => applet_settings::set(&panel, &instance, &key, &mark),
+                Err(error) => sender.send(Shown::Ask(Rc::new(Asked::failure(
+                    gettext("The Keyring Could Not Keep It"),
+                    error.message(),
+                )))),
+            }
+        });
+    }
+
     fn place(&self, ui: &Ui, kind: &str) {
         let lane = self.lane.map_or(0, Lane::index);
         self.change(ui, |placed| {
@@ -668,6 +730,11 @@ impl Applets {
                 self.disable_unplaced();
             }
             Message::Settings(instance) => self.open = Some(Open::Settings(instance.clone())),
+            Message::AskSecret(instance, key, name) => self.ask_secret(instance, key, name),
+            Message::KeepSecret(instance, key, secret) => {
+                self.keep_secret(instance, key, Some(secret.clone()));
+            }
+            Message::ClearSecret(instance, key) => self.keep_secret(instance, key, None),
             Message::Set(instance, key, value) => {
                 if let Some(panel) = &self.panel {
                     applet_settings::set(panel, instance, key, value);
@@ -1369,6 +1436,29 @@ impl Applets {
                     });
                 }));
                 action_row(style, setting.name.clone(), text, [], clear, Some(pressed))
+            }
+            SettingKind::Secret => {
+                let described = if text.is_empty() {
+                    gettext("Not Set")
+                } else {
+                    gettext("Kept in the Keyring")
+                };
+                let clear = (!text.is_empty()).then(|| {
+                    row_button(
+                        "edit-clear-symbolic",
+                        &gettext("Clear"),
+                        self.told(Message::ClearSecret(instance.clone(), key.clone())),
+                    )
+                });
+                let asked = Message::AskSecret(instance.clone(), key.clone(), setting.name.clone());
+                action_row(
+                    style,
+                    setting.name.clone(),
+                    described,
+                    [],
+                    clear,
+                    Some(self.told(asked)),
+                )
             }
             SettingKind::TimeZone => {
                 let described = if text.is_empty() {

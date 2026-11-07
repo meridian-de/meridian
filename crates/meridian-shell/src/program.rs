@@ -14,10 +14,11 @@ use std::{
 };
 
 use gio::prelude::*;
-use meridian_applets::{folders, program::Manifest};
+use meridian_applets::{folders, program::Manifest, settings::Kind as SettingKind};
 use meridian_i18n::gettext_f;
 use meridian_toolkit::style::{Signal, Style};
 use serde_json::{Map, Value, json};
+use zeroize::Zeroizing;
 
 mod applet;
 mod journal;
@@ -346,6 +347,13 @@ pub struct Program {
     visible: Cell<bool>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     opening: RefCell<Vec<Box<dyn Fn()>>>,
+    /// Its secret settings as the keyring keeps them, by key; whether they
+    /// were read since it was placed, for its program to be told its
+    /// settings only once they are; and the last time they were asked
+    /// for, whose answer alone is taken.
+    secrets: RefCell<HashMap<String, Zeroizing<String>>>,
+    secrets_read: Cell<bool>,
+    secrets_asked: Cell<u64>,
     noticing: Cell<bool>,
 }
 
@@ -370,8 +378,15 @@ impl Program {
             visible: Cell::new(true),
             changed: RefCell::default(),
             opening: RefCell::default(),
+            secrets: RefCell::default(),
+            secrets_read: Cell::new(true),
+            secrets_asked: Cell::new(0),
             noticing: Cell::new(false),
         });
+        if !program.secret_marks(&program.settings.borrow()).is_empty() {
+            program.secrets_read.set(false);
+            program.read_secrets();
+        }
         process.instances.borrow_mut().push(Rc::downgrade(&program));
         RUNNING_FROM.with_borrow_mut(|running| {
             *running.entry(process.manifest.folder.clone()).or_default() += 1;
@@ -481,7 +496,7 @@ impl Program {
 
     /// Tells it what its settings are now, as `panel` keeps them, unless
     /// it was told so already.
-    pub fn take_settings(&self, panel: &gio::Settings) {
+    pub fn take_settings(self: &Rc<Self>, panel: &gio::Settings) {
         let settings = settings_json(&meridian_applets::settings::values(
             panel,
             &self.instance,
@@ -490,12 +505,68 @@ impl Program {
         if *self.settings.borrow() == settings {
             return;
         }
+        let kept_again = self.secret_marks(&settings) != self.secret_marks(&self.settings.borrow());
         self.settings.replace(settings);
-        self.send(&self.settings_event());
+        // Told once what the keyring keeps now is read.
+        if kept_again {
+            self.read_secrets();
+        } else {
+            self.send(&self.settings_event());
+        }
+    }
+
+    fn secret_marks(&self, settings: &Value) -> Vec<String> {
+        self.process
+            .manifest
+            .settings
+            .iter()
+            .filter(|setting| setting.kind == SettingKind::Secret)
+            .filter_map(|setting| settings.get(&setting.key)?.as_str())
+            .filter(|marked| !marked.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn read_secrets(self: &Rc<Self>) {
+        let asked = self.secrets_asked.get() + 1;
+        self.secrets_asked.set(asked);
+        let (weak, instance) = (Rc::downgrade(self), self.instance.clone());
+        glib::spawn_future_local(async move {
+            let read = meridian_applets::secrets::read(&instance).await;
+            let Some(program) = weak
+                .upgrade()
+                .filter(|program| program.secrets_asked.get() == asked)
+            else {
+                return;
+            };
+            let read = read.unwrap_or_else(|error| {
+                tracing::warn!("the secrets of {instance} could not be read: {error}");
+                HashMap::new()
+            });
+            program.secrets.replace(read);
+            let process = &program.process;
+            if program.secrets_read.replace(true) {
+                program.send(&program.settings_event());
+            } else if process.held.replace(false) {
+                process.spawn();
+            } else if process.process.borrow().is_some() {
+                program.introduce();
+            }
+        });
     }
 
     fn settings_event(&self) -> Value {
-        let mut event = json!({"event": "settings", "settings": *self.settings.borrow()});
+        let mut settings = self.settings.borrow().clone();
+        let secrets = self.secrets.borrow();
+        for setting in &self.process.manifest.settings {
+            if setting.kind == SettingKind::Secret {
+                let secret = secrets
+                    .get(&setting.key)
+                    .map_or("", |secret| secret.as_str());
+                settings[&setting.key] = json!(secret);
+            }
+        }
+        let mut event = json!({"event": "settings", "settings": settings});
         if self.process.manifest.shared {
             event["place"] = json!(self.place);
         }
@@ -503,6 +574,9 @@ impl Program {
     }
 
     fn introduce(&self) {
+        if !self.secrets_read.get() {
+            return;
+        }
         self.send(&self.settings_event());
         if self.card_shown.get() {
             self.send(&json!({"event": "opened"}));
@@ -572,6 +646,7 @@ struct Process {
     /// Whether what it showed was cut since it started.
     cut: Cell<bool>,
     restart: RefCell<Option<glib::SourceId>>,
+    held: Cell<bool>,
 }
 
 impl Process {
@@ -611,6 +686,7 @@ impl Process {
             bad_lines: Cell::new(0),
             cut: Cell::new(false),
             restart: RefCell::default(),
+            held: Cell::new(false),
         });
         PROCESSES.with_borrow_mut(|processes| {
             processes.retain(|process| process.strong_count() > 0);
@@ -628,6 +704,14 @@ impl Process {
     }
 
     fn spawn(self: &Rc<Self>) {
+        if self
+            .instances()
+            .iter()
+            .any(|program| !program.secrets_read.get())
+        {
+            self.held.set(true);
+            return;
+        }
         let launcher = gio::SubprocessLauncher::new(
             gio::SubprocessFlags::STDIN_PIPE
                 | gio::SubprocessFlags::STDOUT_PIPE

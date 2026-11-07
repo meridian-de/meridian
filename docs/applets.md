@@ -83,9 +83,15 @@ in the order the groups come:
 | `color` | `#rrggbb` | |
 | `file` | a path, chosen in a file dialog, or empty | `Folder=true` for a folder, `Filters=image/png;*.jpg;` (globs or MIME types) |
 | `timezone` | an identifier such as `Asia/Tokyo`, empty for local time | |
+| `secret` | a password or a token, empty while none is kept | |
 
 Every setting takes `Name` (translatable) and `Default`. A value kept that the
 setting does not take, a number out of range say, is replaced by the default.
+
+A `secret` is typed in Settings and kept in your keyring, never in the
+settings of the session, and is not shown again; it has no default. The
+program is told it only in its settings, and it is deleted from the keyring
+once the instance is taken away.
 
 ## Running
 

@@ -3258,6 +3258,143 @@ fn an_applet_s_notification_opens_its_card() {
     wait_until("its card", || panel.menu_top(30).is_some());
 }
 
+const SECRET_SERVICE_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Service">
+  <method name="OpenSession">
+    <arg type="s" direction="in"/><arg type="v" direction="in"/>
+    <arg type="v" direction="out"/><arg type="o" direction="out"/>
+  </method>
+  <method name="ReadAlias">
+    <arg type="s" direction="in"/><arg type="o" direction="out"/>
+  </method>
+  <method name="Unlock">
+    <arg type="ao" direction="in"/>
+    <arg type="ao" direction="out"/><arg type="o" direction="out"/>
+  </method>
+  <method name="GetSecrets">
+    <arg type="ao" direction="in"/><arg type="o" direction="in"/>
+    <arg type="a{o(oayays)}" direction="out"/>
+  </method>
+</interface></node>"#;
+const SECRET_COLLECTION_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Collection">
+  <method name="SearchItems">
+    <arg type="a{ss}" direction="in"/><arg type="ao" direction="out"/>
+  </method>
+</interface></node>"#;
+const SECRET_SESSION_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Session">
+  <method name="Close"/>
+</interface></node>"#;
+const SECRET_ITEM_XML: &str = r#"<node><interface name="org.freedesktop.Secret.Item">
+  <property name="Attributes" type="a{ss}" access="read"/>
+</interface></node>"#;
+
+fn keyring(
+    session: &Session,
+    instance: &str,
+    key: &str,
+    secret: std::sync::Arc<std::sync::Mutex<String>>,
+) -> Service {
+    use glib::variant::ObjectPath;
+    const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
+    const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
+    const OPENED: &str = "/org/freedesktop/secrets/session/s1";
+    let path = |path: &str| ObjectPath::try_from(path).expect("a path");
+    let attributes = HashMap::from([
+        ("xdg:schema".to_owned(), "org.meridian.Applet".to_owned()),
+        ("instance".to_owned(), instance.to_owned()),
+        ("key".to_owned(), key.to_owned()),
+    ]);
+    let searched = attributes.clone();
+    Service::builder("org.freedesktop.secrets")
+        .object(
+            "/org/freedesktop/secrets",
+            SECRET_SERVICE_XML,
+            move |call| {
+                Ok(Some(match call.method.as_str() {
+                    "OpenSession" => ("".to_variant(), path(OPENED)).to_variant(),
+                    "ReadAlias" => (path(LOGIN),).to_variant(),
+                    "Unlock" => (vec![path(LOGIN)], path("/")).to_variant(),
+                    "GetSecrets" => {
+                        let secret = secret.lock().expect("the secret").as_bytes().to_vec();
+                        let kept = (path(OPENED), Vec::<u8>::new(), secret, "text/plain");
+                        (HashMap::from([(path(ITEM), kept)]),).to_variant()
+                    }
+                    _ => return Ok(None),
+                }))
+            },
+        )
+        .object(LOGIN, SECRET_COLLECTION_XML, move |call| {
+            let (wanted,): (HashMap<String, String>,) = call.parameters.get().expect("attributes");
+            let found = wanted
+                .iter()
+                .all(|(name, value)| searched.get(name) == Some(value));
+            let items = if found { vec![path(ITEM)] } else { Vec::new() };
+            Ok(Some((items,).to_variant()))
+        })
+        .object(OPENED, SECRET_SESSION_XML, |_| Ok(None))
+        .properties(
+            ITEM,
+            SECRET_ITEM_XML,
+            &[("Attributes", attributes.to_variant())],
+        )
+        .start(session.session_bus().address())
+}
+
+#[test]
+fn an_applet_is_told_its_secret_setting() {
+    let secret = std::sync::Arc::new(std::sync::Mutex::new("s3cret".to_owned()));
+    let kept = std::sync::Arc::clone(&secret);
+    let (panel, (folder, _keyring)) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/secret')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/secret': ('local', '')}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "applet-settings",
+                "{'someone/secret': {'token': <'kept 1'>}}",
+            ),
+        |session| {
+            let keyring = keyring(session, "someone/secret", "token", kept);
+            let folder = put_applet(
+                session,
+                "secret",
+                "while read -r line; do echo \"$line\" >> events; done\n",
+            );
+            let manifest = folder.join("applet.ini");
+            let mut written = fs::read_to_string(&manifest).expect("the manifest");
+            written.push_str("\n[Setting token]\nType=secret\nName=Token\n");
+            fs::write(&manifest, written).expect("the manifest with a secret");
+            (folder, keyring)
+        },
+    );
+    let events = folder.join("events");
+    wait_until("its settings", || read(&events).contains("settings"));
+    let heard = read(&events);
+    let first = heard.lines().next().expect("a first line");
+    assert!(first.contains("\"token\":\"s3cret\""), "first told {first}");
+    assert!(!heard.contains("kept 1"));
+    "n3w".clone_into(&mut secret.lock().expect("the secret"));
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "applet-settings",
+        "{'someone/secret': {'token': <'kept 2'>}}",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("told the secret kept anew", || {
+        read(&events).contains("\"token\":\"n3w\"")
+    });
+    assert!(!read(&events).contains("kept 2"));
+}
+
 #[test]
 fn an_applet_started_again_while_its_card_shows_hears_it_opened() {
     let (panel, folder) = with_applet(

@@ -30,6 +30,10 @@ pub enum Kind {
     /// A time zone identifier, such as "Asia/Tokyo"; empty for the local
     /// time.
     TimeZone,
+    /// A password or a token, kept in the keyring. What is kept here only
+    /// changes each time one is kept there, empty while none is, so that
+    /// the shell hears of it.
+    Secret,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +86,7 @@ impl Setting {
                     .unwrap_or_default(),
             },
             "timezone" => Kind::TimeZone,
+            "secret" => Kind::Secret,
             _ => return None,
         };
         let default = match &kind {
@@ -96,6 +101,7 @@ impl Setting {
                 .map(|(value, _)| value.clone())
                 .unwrap_or_default()
                 .to_variant(),
+            Kind::Secret => "".to_variant(),
             _ => default.to_variant(),
         };
         Some(Self {
@@ -234,13 +240,37 @@ pub fn set(settings: &gio::Settings, instance: &str, key: &str, value: &Variant)
     });
 }
 
-/// Forgets what `instance` kept, its settings and its folders, once it is
-/// no longer placed.
+/// Forgets what `instance` kept, its settings, its secrets and its
+/// folders, once it is no longer placed.
 pub fn forget(settings: &gio::Settings, instance: &str) {
+    let kept_secrets = kept(settings, instance).values().any(|value| {
+        value
+            .str()
+            .is_some_and(|marked| marked.starts_with(SECRET_KEPT))
+    });
     change(settings, |all| {
         all.remove(instance);
     });
     crate::folders::delete(instance);
+    if kept_secrets {
+        let instance = instance.to_owned();
+        glib::spawn_future_local(async move {
+            if let Err(error) = crate::secrets::delete(&instance, None).await {
+                tracing::warn!("the secrets of {instance} stay in the keyring: {error}");
+            }
+        });
+    }
+}
+
+/// How what is kept for a secret setting starts while the keyring keeps
+/// one.
+pub const SECRET_KEPT: &str = "kept ";
+
+/// What is kept for a secret setting once the keyring keeps a new one: a
+/// mark of when, never the secret.
+pub fn secret_kept() -> Variant {
+    let now = glib::real_time();
+    format!("{SECRET_KEPT}{now}").to_variant()
 }
 
 fn change(
