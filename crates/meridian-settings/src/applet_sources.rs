@@ -28,6 +28,7 @@ const MENU: &str = "add-source";
 pub enum Message {
     AddRepository,
     Added(String),
+    AddUnencrypted(String),
     AddFolder,
     Fetching(String, bool),
     Update(String),
@@ -71,7 +72,25 @@ impl Sources {
                 asked.field = Some("https://…".to_owned());
                 self.sender.send(Shown::Ask(Rc::new(asked)));
             }
-            Message::Added(url) => self.add_repository(url),
+            Message::Added(url) if sources::is_unencrypted(url) => {
+                self.sender.send(Shown::Ask(Rc::new(Asked::new(
+                    gettext("Add an Unencrypted Repository?"),
+                    gettext_f(
+                        "Applets from “{address}” come over a connection anyone on the way \
+                         can change, and an applet changed so runs as you.",
+                        &[("address", url)],
+                    ),
+                    vec![
+                        Reply::close(gettext("Cancel")),
+                        Reply::new(
+                            gettext("Add Anyway"),
+                            Answer::Destructive,
+                            Shown::Sources(Message::AddUnencrypted(url.clone())),
+                        ),
+                    ],
+                ))));
+            }
+            Message::Added(url) | Message::AddUnencrypted(url) => self.add_repository(url),
             Message::AddFolder => {
                 let (sender, panel) = (self.sender.clone(), self.panel.clone());
                 glib::spawn_future_local(async move {

@@ -173,7 +173,9 @@ Applets are found in sources, listed in Settings > Panel:
   which run as they are;
 - folders you add, each a folder of applets or itself one applet;
 - git repositories you add. A repository is cloned into
-  `~/.cache/meridian/applets`, without git ever asking for a password.
+  `~/.cache/meridian/applets`, without git ever asking for a password. One
+  at an `http://` or `git://` address, which anyone on the way could
+  change, is added after a warning.
 
 Being found does not run an applet. Enabling one asks once, showing where it
 comes from and, for a repository, the commit. Links in a repository are checked

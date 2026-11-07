@@ -2990,6 +2990,52 @@ mod panel_applets {
     }
 
     #[test]
+    fn an_unencrypted_repository_is_added_after_a_warning() {
+        const ADD_SOURCE: (i32, i32) = (859, 1312);
+        const ADD_REPOSITORY: (i32, i32) = (860, 1363);
+        const ADD_ANYWAY: (i32, i32) = (563, 828);
+        const ADDRESS: &str = "http://example.org/weather";
+        let session = Session::builder().size(1600, 1500).start();
+        let origin = session.directory().join("origin");
+        std::fs::create_dir_all(&origin).expect("the repository");
+        git(&origin, &["init", "--quiet"]);
+        commit_weather(&origin, "Weather");
+        // The address is fetched from the repository here.
+        let settings = Settings::launched(
+            session,
+            &[
+                ("GIT_CONFIG_COUNT", "1".to_owned()),
+                (
+                    "GIT_CONFIG_KEY_0",
+                    format!("url.{}.insteadOf", origin.display()),
+                ),
+                ("GIT_CONFIG_VALUE_0", ADDRESS.to_owned()),
+            ],
+        )
+        .tall(1500)
+        .at(Page::Panel);
+        settings.click_to_open(ADD_SOURCE.0, ADD_SOURCE.1);
+        settings.click_to_open(ADD_REPOSITORY.0, ADD_REPOSITORY.1);
+        settings.session.compositor().type_text(ADDRESS);
+        settings.keys(&["Return"]);
+        settings.wait_still();
+        assert_eq!(settings.get(PANEL, "applet-sources"), "@a{s(ss)} {}");
+        settings.click(ADD_ANYWAY.0, ADD_ANYWAY.1);
+        settings.wait_value(
+            PANEL,
+            "applet-sources",
+            &format!("{{'weather': ('git', '{ADDRESS}')}}"),
+        );
+        let clone = settings
+            .session
+            .directory()
+            .join("cache/meridian/applets/weather");
+        wait_until("the repository cloned", || {
+            clone.join("applet.ini").is_file()
+        });
+    }
+
+    #[test]
     fn the_focused_window_shown_without_its_icon() {
         const WINDOW_SETTINGS: (i32, i32) = (803, 838);
         // In its settings.

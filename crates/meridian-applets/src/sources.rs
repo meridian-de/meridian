@@ -184,6 +184,16 @@ pub fn is_commit(commit: &str) -> bool {
             .all(|character| character.is_ascii_hexdigit())
 }
 
+/// Whether the repository at `url` comes over a connection that anyone on
+/// the way can read and change.
+pub fn is_unencrypted(url: &str) -> bool {
+    let scheme = url
+        .trim_start()
+        .split_once("://")
+        .map_or("", |(scheme, _)| scheme);
+    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("git")
+}
+
 /// Where the repository of the source `name` is cloned.
 pub fn clone_folder(name: &str) -> PathBuf {
     glib::user_cache_dir()
@@ -528,6 +538,26 @@ mod tests {
             &format!("../{}", "a".repeat(37)),
         ] {
             assert!(!is_commit(commit), "{commit}");
+        }
+    }
+
+    #[test]
+    fn a_repository_over_plain_http_or_git_is_unencrypted() {
+        for url in [
+            "http://example.org/a",
+            "HTTP://example.org/a",
+            "git://example.org/a",
+        ] {
+            assert!(is_unencrypted(url), "{url}");
+        }
+        for url in [
+            "https://example.org/a",
+            "ssh://example.org/a",
+            "git@example.org:a",
+            "/home/someone/a",
+            "file:///home/someone/a",
+        ] {
+            assert!(!is_unencrypted(url), "{url}");
         }
     }
 
