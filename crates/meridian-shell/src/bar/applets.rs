@@ -269,6 +269,16 @@ impl Bars {
     ) -> Option<View<Message>> {
         let button =
             |content: View<Message>, sides: f32| self.button(style, on_glass, spot, content, sides);
+        // On, on a pill in the accent, and told on to screen readers.
+        let toggle = |content: View<Message>, on: bool| {
+            let pill = bar_pill(content, PROGRAM_SIDES, self.button_height());
+            let pill = if on {
+                pill.chosen(style, on_glass)
+            } else {
+                pill.bar_control(style, on_glass, self.open.as_ref() == Some(spot))
+            };
+            pressable(spot, placed_on_bar(pill)).toggled(on)
+        };
         let symbol = |name: &str| icon(name, ICON);
         let shown = match placement.kind() {
             "search" => button(symbol("system-search-symbolic"), ICON_SIDES)
@@ -310,23 +320,15 @@ impl Bars {
                 if !available {
                     return None;
                 }
-                toggled(
-                    style,
-                    button(symbol("input-keyboard-symbolic"), PROGRAM_SIDES),
-                    shown,
-                )
-                .tooltip(gettext("On-Screen Keyboard"))
+                toggle(symbol("input-keyboard-symbolic"), shown)
+                    .tooltip(gettext("On-Screen Keyboard"))
             }
             "keep-awake" => {
                 if !self.shell.wayland.can_inhibit_idle() {
                     return None;
                 }
-                toggled(
-                    style,
-                    button(
-                        symbol("preferences-desktop-screensaver-symbolic"),
-                        PROGRAM_SIDES,
-                    ),
+                toggle(
+                    symbol("preferences-desktop-screensaver-symbolic"),
                     self.shell.wayland.kept_awake(),
                 )
                 .tooltip(gettext("Keep the Screen On"))
@@ -338,8 +340,7 @@ impl Bars {
                 } else {
                     "preferences-system-notifications-symbolic"
                 };
-                toggled(style, button(symbol(name), PROGRAM_SIDES), quiet)
-                    .tooltip(gettext("Do Not Disturb"))
+                toggle(symbol(name), quiet).tooltip(gettext("Do Not Disturb"))
             }
             "record" => self.record_view(style, on_glass, spot),
             "system-monitor" => self.monitor_view(style, on_glass, spot, &placement.instance)?,
@@ -368,16 +369,15 @@ impl Bars {
         content: View<Message>,
         sides: f32,
     ) -> View<Message> {
-        bar_button(
+        let button = bar_button(
             style,
             on_glass,
             content,
             sides,
             self.open.as_ref() == Some(spot),
             self.button_height(),
-        )
-        .on_press(Message::Pressed(spot.output.clone(), spot.instance.clone()))
-        .on_middle_press(Message::Middle(spot.output.clone(), spot.instance.clone()))
+        );
+        pressable(spot, button)
     }
 
     pub(super) fn button_height(&self) -> f32 {
@@ -811,6 +811,16 @@ pub(super) fn bar_button(
     open: bool,
     tall: f32,
 ) -> View<Message> {
+    placed_on_bar(bar_pill(content, sides, tall).bar_control(style, on_glass, open))
+}
+
+fn pressable(spot: &Spot, button: View<Message>) -> View<Message> {
+    button
+        .on_press(Message::Pressed(spot.output.clone(), spot.instance.clone()))
+        .on_middle_press(Message::Middle(spot.output.clone(), spot.instance.clone()))
+}
+
+fn bar_pill(content: View<Message>, sides: f32, tall: f32) -> View<Message> {
     overlay([content
         .margin(Sides {
             top: 0.0,
@@ -821,10 +831,12 @@ pub(super) fn bar_button(
         .align(Align::Center, Align::Center)])
     .least(0.0, tall)
     .radius(tall / 2.0)
-    .bar_control(style, on_glass, open)
-    .focusable(false)
-    .margin(BUTTON_MARGIN)
-    .align(Align::Start, Align::Center)
+}
+
+fn placed_on_bar(pill: View<Message>) -> View<Message> {
+    pill.focusable(false)
+        .margin(BUTTON_MARGIN)
+        .align(Align::Start, Align::Center)
 }
 
 fn rank(lane: Lane, at: usize, count: usize) -> u32 {
@@ -837,13 +849,5 @@ fn rank(lane: Lane, at: usize, count: usize) -> u32 {
         Lane::End => 2 * inward,
         Lane::Start => 2 * inward + 1,
         Lane::Center => u32::MAX / 2 + inward,
-    }
-}
-
-fn toggled(style: &Style, button: View<Message>, on: bool) -> View<Message> {
-    if on {
-        button.foreground(style.accent.color)
-    } else {
-        button
     }
 }

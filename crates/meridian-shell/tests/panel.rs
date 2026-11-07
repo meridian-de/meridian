@@ -4349,6 +4349,28 @@ fn an_applet_that_is_a_program_shows_a_gauge_under_its_icon() {
     wait_until("the meter gone", || !gauge_shown());
 }
 
+#[test]
+fn a_toggle_on_sits_on_a_pill_in_the_accent() {
+    let panel = Panel::start_with(&[(
+        "org/meridian/panel",
+        "layouts",
+        "{'': [('start', 'keep-awake')]}",
+    )]);
+    let compositor = panel.session.compositor();
+    let accent = |image: &Image| {
+        (0..80)
+            .flat_map(|x| (2..30).map(move |y| (x, y)))
+            .filter(|&(x, y)| {
+                let [red, _, blue] = image.pixel(x, y);
+                u16::from(blue) > u16::from(red) + 80
+            })
+            .count()
+    };
+    assert!(accent(&panel.screenshot()) < 50, "in the accent while off");
+    compositor.click(20, 16);
+    wait_until("a pill in the accent", || accent(&panel.screenshot()) > 300);
+}
+
 fn resident(pid: u32) -> u64 {
     fs::read_to_string(format!("/proc/{pid}/status"))
         .expect("the process's status")
