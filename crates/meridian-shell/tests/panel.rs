@@ -3085,6 +3085,18 @@ fn an_applet_that_is_a_program_hears_its_settings() {
 
 #[test]
 fn an_applet_from_a_repository_runs_at_the_commit_approved() {
+    fn checked_out(folder: &std::path::Path) {
+        fs::create_dir_all(folder).expect("the checkout");
+        fs::write(
+            folder.join("applet.ini"),
+            "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n",
+        )
+        .expect("the manifest");
+        let run = folder.join("run");
+        fs::write(&run, "#!/bin/sh\ntouch ran\nexec cat > /dev/null\n").expect("the program");
+        fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).expect("the program runs");
+    }
+
     const FIRST: &str = "1111111111111111111111111111111111111111";
     const SECOND: &str = "2222222222222222222222222222222222222222";
     let (panel, checkouts) = Panel::start_beside(
@@ -3106,27 +3118,15 @@ fn an_applet_from_a_repository_runs_at_the_commit_approved() {
             ),
         |session| {
             let checkouts = session.directory().join("state/meridian/applets/weather");
-            for commit in [FIRST, SECOND] {
-                let folder = checkouts.join(commit);
-                fs::create_dir_all(&folder).expect("the checkout");
-                fs::write(
-                    folder.join("applet.ini"),
-                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n",
-                )
-                .expect("the manifest");
-                let run = folder.join("run");
-                fs::write(&run, "#!/bin/sh\ntouch ran\nexec cat > /dev/null\n")
-                    .expect("the program");
-                fs::set_permissions(&run, fs::Permissions::from_mode(0o755))
-                    .expect("the program runs");
-            }
+            checked_out(&checkouts.join(FIRST));
             checkouts
         },
     );
     wait_until("the first commit run", || {
         checkouts.join(FIRST).join("ran").is_file()
     });
-    assert!(!checkouts.join(SECOND).join("ran").exists());
+    // As Settings checks the next commit out, then moves the applet there.
+    checked_out(&checkouts.join(SECOND));
     let mut command = panel.session.command("gsettings");
     command.args([
         "set",
@@ -3138,6 +3138,82 @@ fn an_applet_from_a_repository_runs_at_the_commit_approved() {
     wait_until("the second commit run", || {
         checkouts.join(SECOND).join("ran").is_file()
     });
+    wait_until("the first commit's checkout deleted", || {
+        !checkouts.join(FIRST).exists()
+    });
+    assert!(checkouts.join(SECOND).is_dir());
+}
+
+fn git(folder: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.name=A", "-c", "user.email=a@example.org"])
+        .args(args)
+        .current_dir(folder)
+        .output()
+        .expect("git runs");
+    assert!(output.status.success(), "git {args:?}");
+    String::from_utf8(output.stdout).expect("git writes text")
+}
+
+#[test]
+fn an_applet_whose_checkout_is_gone_is_checked_out_again() {
+    let (_panel, checkout) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/weather')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "applet-sources",
+                "{'weather': ('git', 'https://example.org/weather.git')}",
+            ),
+        |session| {
+            let origin = session.directory().join("origin");
+            fs::create_dir_all(&origin).expect("the repository");
+            git(&origin, &["init", "--quiet"]);
+            fs::write(
+                origin.join("applet.ini"),
+                "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n",
+            )
+            .expect("the manifest");
+            fs::write(
+                origin.join("run"),
+                "#!/bin/sh\ntouch ran\nexec cat > /dev/null\n",
+            )
+            .expect("the program");
+            fs::set_permissions(origin.join("run"), fs::Permissions::from_mode(0o755))
+                .expect("the program runs");
+            git(&origin, &["add", "."]);
+            git(&origin, &["commit", "--quiet", "-m", "Weather"]);
+            let commit = git(&origin, &["rev-parse", "HEAD"]).trim().to_owned();
+            let clone = session.directory().join("cache/meridian/applets/weather");
+            fs::create_dir_all(clone.parent().expect("a parent")).expect("the cache");
+            git(
+                session.directory(),
+                &[
+                    "clone",
+                    "--quiet",
+                    origin.to_str().expect("a path"),
+                    clone.to_str().expect("a path"),
+                ],
+            );
+            let mut command = session.command("gsettings");
+            command.args([
+                "set",
+                "org.meridian.panel",
+                "enabled-applets",
+                &format!("{{'someone/weather': ('weather', '{commit}')}}"),
+            ]);
+            assert!(command.status().expect("gsettings runs").success());
+            session
+                .directory()
+                .join("state/meridian/applets/weather")
+                .join(commit)
+        },
+    );
+    wait_until("the checkout run", || checkout.join("ran").is_file());
 }
 
 #[test]

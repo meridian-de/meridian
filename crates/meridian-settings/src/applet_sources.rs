@@ -353,7 +353,6 @@ async fn move_source(
         sources::check_out(folder, commit, &sources::checkout_folder(name, commit)).await?;
     }
     program::move_enabled(panel, name, commit);
-    sources::remove_checkouts_but(name, commit).await;
     Ok(())
 }
 

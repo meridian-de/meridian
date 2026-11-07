@@ -2609,6 +2609,7 @@ dependencies = [
 name = "meridian-applets"
 version = "0.1.0"
 dependencies = [
+ "futures-channel",
  "gio",
  "glib",
  "meridian-i18n",

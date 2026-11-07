@@ -316,6 +316,26 @@ impl Places {
         found
     }
 
+    async fn check_out_missing(&self) {
+        let mut approved: Vec<(&str, &str)> = (self.enabled.values())
+            .map(|(source, commit)| (source.as_str(), commit.as_str()))
+            .collect();
+        approved.sort_unstable();
+        approved.dedup();
+        for (source, commit) in approved {
+            let from_repository =
+                (self.sources.iter()).any(|kept| kept.name == source && kept.kind == Kind::Git);
+            let into = sources::checkout_folder(source, commit);
+            if !from_repository || !sources::is_commit(commit) || into.is_dir() {
+                continue;
+            }
+            let clone = sources::clone_folder(source);
+            if let Err(error) = sources::check_out(&clone, commit, &into).await {
+                tracing::warn!("checking out {source} at {commit} again: {error}");
+            }
+        }
+    }
+
     /// The applets enabled, by id, as found where each was enabled from:
     /// the user's folder, a folder added, or a repository at the commit
     /// approved. Each folder is read once, off the main loop.
@@ -357,9 +377,11 @@ pub async fn found(settings: &gio::Settings) -> Vec<Found> {
         .unwrap_or_default()
 }
 
-/// [`Places::runnable`], read on a thread.
+/// [`Places::runnable`], read on a thread once what is approved from a
+/// repository and not checked out is checked out again.
 pub async fn runnable(settings: &gio::Settings) -> HashMap<String, Manifest> {
     let places = Places::of(settings);
+    places.check_out_missing().await;
     gio::spawn_blocking(move || places.runnable())
         .await
         .inspect_err(|_| tracing::warn!("reading the applets enabled failed; none run"))

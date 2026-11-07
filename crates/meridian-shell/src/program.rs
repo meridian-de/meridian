@@ -7,6 +7,7 @@
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -86,8 +87,21 @@ impl Enabled {
                 enabled.found.replace(found);
                 (enabled.changed)();
             }
+            remove_unused_checkouts(&panel).await;
         });
     }
+}
+
+thread_local! {
+    static RUNNING_FROM: RefCell<HashMap<PathBuf, usize>> = RefCell::default();
+}
+
+async fn remove_unused_checkouts(panel: &gio::Settings) {
+    let in_use = |checkout: &Path| {
+        RUNNING_FROM
+            .with_borrow(|running| running.keys().any(|folder| folder.starts_with(checkout)))
+    };
+    meridian_applets::sources::remove_unused_checkouts(panel, in_use).await;
 }
 
 impl Drop for Enabled {
@@ -196,6 +210,9 @@ impl Program {
             restart: RefCell::default(),
             changed: RefCell::default(),
             noticing: Cell::new(false),
+        });
+        RUNNING_FROM.with_borrow_mut(|running| {
+            *running.entry(program.manifest.folder.clone()).or_default() += 1;
         });
         program.spawn();
         program
@@ -496,6 +513,24 @@ impl Drop for Program {
         }
         if let Some(process) = self.process.take() {
             process.force_exit();
+        }
+        let last = RUNNING_FROM.with_borrow_mut(|running| {
+            let folder = &self.manifest.folder;
+            let count = running.get_mut(folder).map(|count| {
+                *count -= 1;
+                *count
+            });
+            if count == Some(0) {
+                running.remove(folder);
+            }
+            count == Some(0)
+        });
+        // What an update moved it from may be left unused.
+        if last
+            && let Some(panel) =
+                crate::motion::settings_if_installed(meridian_applets::PANEL_SCHEMA)
+        {
+            glib::spawn_future_local(async move { remove_unused_checkouts(&panel).await });
         }
     }
 }

@@ -7,10 +7,13 @@
 //! when a source is added or updated, and git never asks for a password.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     ffi::OsStr,
     path::{Path, PathBuf},
 };
+
+use futures_channel::oneshot;
 
 use gio::prelude::*;
 use glib::Variant;
@@ -214,17 +217,28 @@ pub fn checkout_folder(name: &str, commit: &str) -> PathBuf {
     checkouts_folder(name).join(commit)
 }
 
-/// Deletes the checkouts of the source `name` but the one at `commit`.
-pub async fn remove_checkouts_but(name: &str, commit: &str) {
-    if !is_name(name) {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(checkouts_folder(name)) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if entry.file_name() != OsStr::new(commit) {
-            delete(entry.path()).await;
+/// Deletes the checkouts no applet is enabled at and nothing runs from,
+/// as `in_use` tells of each: those an update left behind, or one made to
+/// look at an update not taken.
+pub async fn remove_unused_checkouts(settings: &gio::Settings, in_use: impl Fn(&Path) -> bool) {
+    let enabled = program::enabled(settings);
+    for source in sources(settings) {
+        if source.kind != Kind::Git {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(checkouts_folder(&source.name)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            // Not one being made, whose name is not a commit's yet.
+            let Some(commit) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let approved =
+                (enabled.values()).any(|(from, at)| *from == source.name && *at == commit);
+            if is_commit(&commit) && !approved && !in_use(&entry.path()) {
+                delete(entry.path()).await;
+            }
         }
     }
 }
@@ -307,6 +321,8 @@ pub enum SourceError {
     NoCommit(PathBuf),
     #[error("{}: no folder to check out in", .0.display())]
     NoFolder(PathBuf),
+    #[error("{}: not checked out", .0.display())]
+    NotCheckedOut(PathBuf),
 }
 
 fn folder_error(path: &Path) -> impl FnOnce(std::io::Error) -> SourceError {
@@ -553,8 +569,25 @@ pub async fn move_to(repository: &Path, commit: &str) -> Result<(), SourceError>
     .map(drop)
 }
 
+thread_local! {
+    static CHECKING_OUT: RefCell<HashMap<PathBuf, Vec<oneshot::Sender<()>>>> =
+        RefCell::default();
+}
+
+struct Making(PathBuf);
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        let waiting = CHECKING_OUT.with_borrow_mut(|making| making.remove(&self.0));
+        for told in waiting.unwrap_or_default() {
+            let _ = told.send(());
+        }
+    }
+}
+
 /// Checks `commit` of the clone at `repository` out into `into`, unless
-/// it is there already.
+/// it is there already. One asked for while it is being made waits for
+/// it, as both would make it in the same place.
 ///
 /// # Errors
 /// What git says when it cannot.
@@ -562,6 +595,25 @@ pub async fn check_out(repository: &Path, commit: &str, into: &Path) -> Result<(
     if into.is_dir() {
         return Ok(());
     }
+    let waiting = CHECKING_OUT.with_borrow_mut(|making| {
+        if let Some(waiting) = making.get_mut(into) {
+            let (told, done) = oneshot::channel();
+            waiting.push(told);
+            Some(done)
+        } else {
+            making.insert(into.to_owned(), Vec::new());
+            None
+        }
+    });
+    if let Some(done) = waiting {
+        let _ = done.await;
+        return if into.is_dir() {
+            Ok(())
+        } else {
+            Err(SourceError::NotCheckedOut(into.to_owned()))
+        };
+    }
+    let _making = Making(into.to_owned());
     let parent = into
         .parent()
         .ok_or_else(|| SourceError::NoFolder(into.to_owned()))?;
