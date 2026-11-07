@@ -3874,6 +3874,30 @@ fn an_applet_that_is_a_program_shows_its_label() {
     });
 }
 
+#[test]
+fn an_applet_that_is_a_program_shows_a_gauge_under_its_icon() {
+    let (panel, folder) = with_applet(
+        "gauge",
+        "echo '{\"icon\": {\"name\": \"weather-clear-symbolic\", \"gauge\": 1.0, \"level\": \"error\"}}'\n\
+         while [ ! -e plain ]; do sleep 0.05; done\n\
+         echo '{\"icon\": \"weather-clear-symbolic\"}'\n\
+         exec cat > /dev/null\n",
+    );
+    let compositor = panel.session.compositor();
+    let gauge_shown = || {
+        let shown = compositor.screenshot();
+        (4..60).any(|x| {
+            (16..32).any(|y| {
+                let [red, green, blue] = shown.pixel(x, y);
+                u16::from(red) > u16::from(green.max(blue)) + 80
+            })
+        })
+    };
+    wait_until("the red meter under the icon", gauge_shown);
+    fs::write(folder.join("plain"), "").expect("the sign to show no meter");
+    wait_until("the meter gone", || !gauge_shown());
+}
+
 fn resident(pid: u32) -> u64 {
     fs::read_to_string(format!("/proc/{pid}/status"))
         .expect("the process's status")

@@ -23,7 +23,7 @@ mod journal;
 mod scope;
 mod session;
 
-pub use applet::{Applet, Event, Picked, Popup, applet_card, described_menu};
+pub use applet::{Applet, Event, Picked, Popup, applet_card, described_menu, gauge};
 use journal::ErrorLog;
 use scope::Scope;
 
@@ -40,7 +40,7 @@ const LONGEST_LINE: usize = 1 << 20;
 /// How far apart programs placed together start, those placed as the
 /// shell starts among them, so they do not all start up at once.
 const STARTED_APART: Duration = Duration::from_millis(100);
-const FEATURES: &[&str] = &["resumed", "online", "visible", "style"];
+const FEATURES: &[&str] = &["resumed", "online", "visible", "style", "gauge"];
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
@@ -175,6 +175,8 @@ impl Drop for Enabled {
 pub struct State {
     /// An icon name, or the path of a picture.
     pub icon: Option<String>,
+    /// A meter drawn under the icon.
+    pub gauge: Option<Gauge>,
     pub label: String,
     /// Text as wide as the room kept for the label, so that its figures
     /// changing do not move what is beside it.
@@ -193,7 +195,16 @@ impl State {
         let mut changed = false;
         for (key, value) in update {
             changed |= match key.as_str() {
-                "icon" => put(&mut self.icon, value.as_str().map(str::to_owned)),
+                "icon" => {
+                    let (icon, gauge) = match value {
+                        Value::Object(drawn) => (
+                            drawn.get("name").and_then(Value::as_str).map(str::to_owned),
+                            Gauge::of(drawn),
+                        ),
+                        _ => (value.as_str().map(str::to_owned), None),
+                    };
+                    put(&mut self.icon, icon) | put(&mut self.gauge, gauge)
+                }
                 "label" => put(&mut self.label, text(value)),
                 "label_room" => put(&mut self.label_room, text(value)),
                 "tooltip" => put(&mut self.tooltip, text(value)),
@@ -250,6 +261,41 @@ fn cut_to_size(value: &mut Value) -> bool {
             cut
         }
         _ => false,
+    }
+}
+
+/// A meter the shell draws under a program's icon: how full it is, and
+/// the signal it is drawn in, if any.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gauge {
+    pub share: f32,
+    pub level: Option<Level>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Success,
+    Warning,
+    Error,
+}
+
+impl Gauge {
+    fn of(drawn: &Map<String, Value>) -> Option<Self> {
+        let share = drawn
+            .get("gauge")
+            .and_then(Value::as_f64)
+            .filter(|share| share.is_finite())?;
+        let level = match drawn.get("level").and_then(Value::as_str) {
+            Some("success") => Some(Level::Success),
+            Some("warning") => Some(Level::Warning),
+            Some("error") => Some(Level::Error),
+            _ => None,
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
+        Some(Self {
+            share: share.clamp(0.0, 1.0) as f32,
+            level,
+        })
     }
 }
 
@@ -336,6 +382,12 @@ impl Program {
             .clone()
             .filter(|icon| !icon.is_empty())
             .unwrap_or_else(|| self.process.manifest.icon.clone())
+    }
+
+    /// The meter it draws under its icon, unless it is broken.
+    pub fn gauge(&self) -> Option<Gauge> {
+        let state = self.state();
+        state.gauge.filter(|_| state.broken.is_none())
     }
 
     /// What it says while the pointer rests on it.
@@ -943,9 +995,9 @@ impl Lines {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    use super::{MOST_CHARS, MOST_ITEMS, MOST_WIDGETS, State, Waiting, fit};
+    use super::{Gauge, Level, MOST_CHARS, MOST_ITEMS, MOST_WIDGETS, State, Waiting, fit};
 
     #[test]
     fn what_a_program_shows_is_cut_to_the_most_the_shell_takes() {
@@ -1006,5 +1058,35 @@ mod tests {
         assert!(state.merge(update));
         assert!(!state.merge(update));
         assert!(state.merge(json!({"label": "19°"}).as_object().expect("an object")));
+    }
+
+    #[test]
+    fn a_gauge_is_kept_from_empty_to_full() {
+        let mut state = State::default();
+        let mut shown = |icon: Value| {
+            state.merge(json!({ "icon": icon }).as_object().expect("an object"));
+            (state.icon.clone(), state.gauge)
+        };
+        let full = shown(json!({"name": "disk-symbolic", "gauge": 1.7, "level": "warning"}));
+        assert_eq!(
+            full,
+            (
+                Some("disk-symbolic".to_owned()),
+                Some(Gauge {
+                    share: 1.0,
+                    level: Some(Level::Warning),
+                })
+            )
+        );
+        let unknown = shown(json!({"name": "disk-symbolic", "gauge": -1, "level": "loud"}));
+        assert_eq!(
+            unknown.1,
+            Some(Gauge {
+                share: 0.0,
+                level: None,
+            })
+        );
+        assert_eq!(shown(json!({"name": "disk-symbolic"})).1, None);
+        assert_eq!(shown(json!("disk-symbolic")).1, None);
     }
 }

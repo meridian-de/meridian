@@ -133,6 +133,16 @@ is past them is cut.
 | `menu` | A list of menu items |
 | `card` | A card, drawn in the shell's own look |
 
+The icon can also be an object with a meter under it, how full from 0 to 1,
+for a level such as a disk's or a battery's:
+
+    {"icon": {"name": "drive-harddisk-symbolic", "gauge": 0.82, "level": "warning"}}
+
+`level`, `success`, `warning` or `error`, draws the meter in that colour, and
+the colour of the text without one. A shell that speaks the second protocol
+names `gauge` among its features; an older one shows the manifest's icon in
+place of an object.
+
 A menu item is `{"id": "refresh", "label": "Refresh"}`, with `"checked": true`
 or `false` for a check item, `{"separator": true}`, or
 `{"label": "More", "submenu": [...]}`. An item with `"enabled": false` shows

@@ -45,6 +45,7 @@ const ITEM_PADDING: Sides = Sides {
 };
 const ITEM_RADIUS: f32 = 10.0;
 const LINE: f32 = 0.15;
+const GAUGE_TRACK: f32 = 0.25;
 /// Hold duration after releasing a slider before showing incoming values
 /// from the program, which can lag behind.
 const SLID_KEPT: Duration = Duration::from_millis(500);
@@ -523,6 +524,25 @@ fn described_sections<M>(
 /// `content` on a card as an applet's card is, from a bar or a dock.
 pub fn applet_card<M: 'static>(style: &Style, content: View<M>) -> View<M> {
     menu_card(style, overlay([content.margin(Sides::all(CARD_PADDING))]))
+}
+
+/// The meter a program draws under its icon, `width` across: how full in
+/// the signal it names, else in the color of the text, over a dim track.
+pub fn gauge<M: 'static>(style: &Style, gauge: super::Gauge, width: f32, height: f32) -> View<M> {
+    let paint = match gauge.level {
+        Some(super::Level::Success) => Paint::Color(style.success.color),
+        Some(super::Level::Warning) => Paint::Color(style.warning.color),
+        Some(super::Level::Error) => Paint::Color(style.error.color),
+        None => Paint::Current(1.0),
+    };
+    let bar = |share: f32| empty().least(width * share, height).radius(height / 2.0);
+    overlay([
+        bar(1.0).fill(Paint::Current(GAUGE_TRACK)),
+        bar(gauge.share)
+            .fill(paint)
+            .align(Align::Start, Align::Center),
+    ])
+    .least(width, height)
 }
 
 fn words<M>(title: &str, subtitle: &str) -> View<M> {

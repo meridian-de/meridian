@@ -70,10 +70,14 @@ impl Row {
         }
     }
 
-    pub(super) fn program_shown(&self, key: &str) -> Option<(Face, String, bool)> {
+    pub(super) fn program_shown(
+        &self,
+        key: &str,
+    ) -> Option<(Face, Option<program::Gauge>, String, bool)> {
         let program = self.programs.get(instance_of(key))?.program();
         Some((
             Face::named(program.icon()),
+            program.gauge(),
             program.tooltip(),
             program.state().urgent,
         ))

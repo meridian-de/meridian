@@ -10,11 +10,13 @@ use meridian_toolkit::{
     style::{Style, Tier},
 };
 
-use crate::apps::Face;
+use crate::{apps::Face, program};
 
 /// The app's icon over the corner of a minimized window's picture, or of a
 /// folder's, is this large beside an icon.
 pub(super) const BADGE_SIZE: f32 = 0.45;
+const GAUGE_WIDTH: f32 = 0.7;
+const GAUGE_HEIGHT: f32 = 0.07;
 /// A symbolic icon for Show Apps, in a square as large as an icon.
 const GLYPH_SIZE: f32 = 0.8;
 const PICTURE_FILL: f32 = 0.9;
@@ -75,6 +77,8 @@ pub(super) struct Item {
     pub badge: Option<Face>,
     /// A minimized window's picture.
     pub picture: Option<Image>,
+    /// The meter a program draws over the foot of its icon.
+    pub gauge: Option<program::Gauge>,
     pub app: Option<gio_unix::DesktopAppInfo>,
     pub pinned: bool,
     pub windows: Vec<u32>,
@@ -101,6 +105,7 @@ impl Item {
             face: Face::Named("application-x-executable".to_owned()),
             badge: None,
             picture: None,
+            gauge: None,
             app: None,
             pinned: false,
             windows: Vec::new(),
@@ -130,7 +135,7 @@ impl Item {
         image_size: f32,
         factor: f32,
     ) -> View<M> {
-        self.framed(style, factor, self.shown(image_size))
+        self.framed(style, factor, self.shown(style, image_size))
     }
 
     pub(super) fn framed<M: 'static>(&self, style: &Style, factor: f32, shown: View<M>) -> View<M> {
@@ -161,7 +166,7 @@ impl Item {
         }
     }
 
-    fn shown<M: 'static>(&self, size: f32) -> View<M> {
+    fn shown<M: 'static>(&self, style: &Style, size: f32) -> View<M> {
         let badge = |face: &Face| face.view(size * BADGE_SIZE).align(Align::End, Align::End);
         match (&self.picture, self.kind) {
             (Some(picture), Kind::Minimized) => {
@@ -186,6 +191,10 @@ impl Item {
             _ => {
                 let mut layers = vec![self.face.view(size)];
                 layers.extend(self.badge.as_ref().map(badge));
+                layers.extend(self.gauge.map(|gauge| {
+                    program::gauge(style, gauge, size * GAUGE_WIDTH, size * GAUGE_HEIGHT)
+                        .align(Align::Center, Align::End)
+                }));
                 overlay(layers).least(size, size)
             }
         }

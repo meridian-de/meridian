@@ -62,6 +62,7 @@ const KEPT: &[&str] = &[
 const LEFT_OUT_SPACING: f32 = 2.0;
 const URGENT_DOT: f32 = 4.0;
 const URGENT_DOT_GAP: f32 = 2.0;
+const GAUGE: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Choice {
@@ -654,6 +655,15 @@ impl Bars {
                     .offset(0.0, f32::midpoint(ICON, URGENT_DOT) + URGENT_DOT_GAP),
             ]),
             (true, _) => face.foreground(style.accent.color),
+        };
+        let face = match program.gauge() {
+            Some(gauge) => overlay([
+                face,
+                program::gauge(style, gauge, ICON, GAUGE)
+                    .align(Align::Center, Align::Center)
+                    .offset(0.0, f32::midpoint(ICON, GAUGE) + URGENT_DOT_GAP),
+            ]),
+            None => face,
         };
         let mut content = vec![face];
         let state = program.state();
