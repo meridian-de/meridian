@@ -3,10 +3,7 @@
 //! changes to them. What takes an administrator is authorized through
 //! polkit, which asks through Meridian's agent while the call waits.
 
-use std::{
-    ffi::{c_char, c_int, c_ulong, c_void},
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use gio::prelude::*;
 use glib::variant::ObjectPath;
@@ -16,6 +13,8 @@ use crate::{
     bus::{self, get},
     wallpapers::PictureError,
 };
+
+mod crypt;
 
 pub const SERVICE: &str = "org.freedesktop.Accounts";
 const PATH: &str = "/org/freedesktop/Accounts";
@@ -305,68 +304,13 @@ pub async fn shaped_picture(chosen: PathBuf) -> Result<PathBuf, PictureError> {
     .map_err(|_| PictureError::NotMade)?
 }
 
-#[link(name = "crypt")]
-#[expect(unsafe_code, reason = "libcrypt hashes passwords the system's way")]
-unsafe extern "C" {
-    fn crypt_gensalt_rn(
-        prefix: *const c_char,
-        count: c_ulong,
-        random: *const c_char,
-        random_size: c_int,
-        output: *mut c_char,
-        output_size: c_int,
-    ) -> *mut c_char;
-    fn crypt_rn(
-        phrase: *const c_char,
-        setting: *const c_char,
-        data: *mut c_void,
-        size: c_int,
-    ) -> *mut c_char;
-}
-
-const CRYPT_DATA: usize = 32768;
-const SETTING: usize = 256;
-
 fn crypted(password: &str) -> Option<String> {
     if password.contains('\0') {
         return None;
     }
     let mut phrase = Zeroizing::new(password.as_bytes().to_vec());
     phrase.push(0);
-    let (setting_size, data_size) = (
-        c_int::try_from(SETTING).ok()?,
-        c_int::try_from(CRYPT_DATA).ok()?,
-    );
-    let mut setting = [0u8; SETTING];
-    let mut data = Zeroizing::new(vec![0u8; CRYPT_DATA]);
-    // SAFETY: the buffers are as large as said; libcrypt takes its random
-    // bytes from the system when given none, picks its default method for a
-    // null prefix, and writes the hash into `data`, which it returns a
-    // pointer into or null on failure.
-    #[expect(unsafe_code, reason = "libcrypt hashes passwords the system's way")]
-    let hashed = unsafe {
-        let made = crypt_gensalt_rn(
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            0,
-            setting.as_mut_ptr().cast(),
-            setting_size,
-        );
-        if made.is_null() {
-            return None;
-        }
-        let hashed = crypt_rn(
-            phrase.as_ptr().cast(),
-            setting.as_ptr().cast(),
-            data.as_mut_ptr().cast(),
-            data_size,
-        );
-        if hashed.is_null() {
-            return None;
-        }
-        std::ffi::CStr::from_ptr(hashed).to_str().ok()?.to_owned()
-    };
+    let hashed = crypt::hash(&phrase)?;
     // A failed hash starts with '*'.
     hashed.starts_with('$').then_some(hashed)
 }
