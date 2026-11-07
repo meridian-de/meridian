@@ -244,6 +244,7 @@ enum Message {
     Enabled(Rc<Enabled>),
     Outputs(Vec<Output>),
     Made(String, WlSurface),
+    Shown,
     Keyboard(bool, bool),
     Layouts(Layouts),
     Recording(bool),
@@ -794,6 +795,7 @@ impl Component for Bars {
             }
             Message::Outputs(outputs) => self.outputs(outputs),
             Message::Made(output, surface) => self.made(output, &surface),
+            Message::Shown => program::shell_shown(),
             Message::Keyboard(available, shown) => self.keyboard = (available, shown),
             Message::Layouts(layouts) => self.layouts = layouts,
             Message::Recording(recording) => self.recording(recording),

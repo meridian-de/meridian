@@ -9,7 +9,7 @@ use std::{
     collections::{HashMap, VecDeque},
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
-    rc::Rc,
+    rc::{Rc, Weak},
     time::{Duration, Instant},
 };
 
@@ -36,6 +36,9 @@ const FIRST_RETRY: Duration = Duration::from_mins(5);
 const RETRY: Duration = Duration::from_mins(30);
 /// The longest line read from a program; one longer is passed over.
 const LONGEST_LINE: usize = 1 << 20;
+/// How far apart programs placed together start, those placed as the
+/// shell starts among them, so they do not all start up at once.
+const STARTED_APART: Duration = Duration::from_millis(100);
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
@@ -110,6 +113,41 @@ impl Enabled {
 
 thread_local! {
     static RUNNING_FROM: RefCell<HashMap<PathBuf, usize>> = RefCell::default();
+    static STARTS: RefCell<Starts> = RefCell::default();
+}
+
+#[derive(Default)]
+struct Starts {
+    shown: bool,
+    waiting: VecDeque<Weak<Program>>,
+    pacing: bool,
+}
+
+/// Lets the programs placed start, the shell's bar or dock having first
+/// shown.
+pub fn shell_shown() {
+    STARTS.with_borrow_mut(|starts| starts.shown = true);
+    start_next();
+}
+
+fn start_next() {
+    let next = STARTS.with_borrow_mut(|starts| {
+        if !starts.shown || starts.pacing {
+            return None;
+        }
+        let next =
+            std::iter::from_fn(|| starts.waiting.pop_front()).find_map(|waiting| waiting.upgrade());
+        starts.pacing = next.is_some();
+        next
+    });
+    let Some(program) = next else {
+        return;
+    };
+    program.spawn();
+    glib::timeout_add_local_once(STARTED_APART, || {
+        STARTS.with_borrow_mut(|starts| starts.pacing = false);
+        start_next();
+    });
 }
 
 async fn remove_unused_checkouts(panel: &gio::Settings) {
@@ -248,7 +286,7 @@ pub struct Program {
 
 impl Program {
     /// Runs the applet of `manifest` as `instance`, placed in `place`,
-    /// with `settings` sent to it first.
+    /// with `settings` sent to it first, in its turn.
     pub fn start(
         manifest: Manifest,
         instance: &str,
@@ -280,7 +318,8 @@ impl Program {
         RUNNING_FROM.with_borrow_mut(|running| {
             *running.entry(program.manifest.folder.clone()).or_default() += 1;
         });
-        program.spawn();
+        STARTS.with_borrow_mut(|starts| starts.waiting.push_back(Rc::downgrade(&program)));
+        start_next();
         program
     }
 

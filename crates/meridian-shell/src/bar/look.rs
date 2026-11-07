@@ -144,6 +144,7 @@ impl Bars {
         let name = output.name.clone();
         layer(&output.name, options, root)
             .on_made(move |surface| Message::Made(name.clone(), surface))
+            .on_shown(Message::Shown)
     }
 
     fn body(

@@ -3064,6 +3064,52 @@ fn an_applet_runs_in_a_scope_killed_with_it() {
 }
 
 #[test]
+fn applets_placed_together_start_apart() {
+    let names = ["first", "second", "third"];
+    let placed: Vec<String> = names
+        .iter()
+        .map(|name| format!("('start', 'someone/{name}')"))
+        .collect();
+    let enabled: Vec<String> = names
+        .iter()
+        .map(|name| format!("'someone/{name}': ('local', '')"))
+        .collect();
+    let (_panel, starts) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                &format!("{{'': [{}]}}", placed.join(", ")),
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                &format!("{{{}}}", enabled.join(", ")),
+            ),
+        |session| {
+            let starts = session.directory().join("starts");
+            for name in names {
+                put_applet(
+                    session,
+                    name,
+                    &format!("date +%s%N >> {}\nexec cat > /dev/null\n", starts.display()),
+                );
+            }
+            starts
+        },
+    );
+    wait_until("each started", || read(&starts).lines().count() == 3);
+    let times: Vec<u64> = read(&starts)
+        .lines()
+        .map(|line| line.parse().expect("a time"))
+        .collect();
+    // Two steps apart, each time read as its program got going, which a
+    // busy machine delays by tens of milliseconds.
+    let span = Duration::from_nanos(times[2].saturating_sub(times[0]));
+    assert!(span >= Duration::from_millis(120), "{span:?} from first to last");
+}
+
+#[test]
 fn an_applet_that_keeps_ending_is_given_up_on() {
     let (_panel, folder) = with_applet(
         "ending",

@@ -94,7 +94,9 @@ The program runs with its folder as the working directory, and with:
 
 It inherits the session's environment otherwise. It is started when placed on
 any display, stopped when removed, and stopped when standard input closes, which
-it should take as the sign to exit.
+it should take as the sign to exit. The applets placed when the shell starts
+start once the panel or the dock has first shown, a tenth of a second apart, as
+do several placed at once.
 
 Where systemd runs the user's services, each start is a scope of its own in
 `session-meridian\x2dapplets.slice`, beside the shell. The program and what it

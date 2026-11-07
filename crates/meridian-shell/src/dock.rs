@@ -869,7 +869,10 @@ impl Component for Row {
                 self.surface = Some(surface);
                 self.sent.clear();
             }
-            Message::Shown => self.shown = true,
+            Message::Shown => {
+                self.shown = true;
+                crate::program::shell_shown();
+            }
             Message::Arrived => {
                 self.arriving = false;
                 for item in &mut self.row {
