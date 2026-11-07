@@ -144,6 +144,7 @@ install:
     # first asks for them. systemd watches every part and starts it again.
     install -Dm644 data/meridian-session.target {{userunitdir}}/meridian-session.target
     install -Dm644 data/meridian-.service.d/part.conf {{userunitdir}}/meridian-.service.d/part.conf
+    install -Dm644 'data/session-meridian\x2dapplets.slice' '{{userunitdir}}/session-meridian\x2dapplets.slice'
     for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal meridian-stream; do {{paths}} data/$part.service.in > {{userunitdir}}/$part.service; done
     # Autostart entries an earlier install left would start them twice.
     rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
@@ -200,6 +201,7 @@ uninstall:
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
+    rm -f '{{userunitdir}}/session-meridian\x2dapplets.slice'
     for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal meridian-stream; do rm -f {{userunitdir}}/$part.service; done
     rm -f {{userunitdir}}/meridian-keyring.service
     for socket in meridian-keyring meridian-keyring-ssh; do rm -f {{userunitdir}}/$socket.socket {{userunitdir}}/sockets.target.wants/$socket.socket; done

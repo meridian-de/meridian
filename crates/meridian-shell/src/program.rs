@@ -7,6 +7,7 @@
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::{HashMap, VecDeque},
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
@@ -18,8 +19,10 @@ use meridian_i18n::gettext_f;
 use serde_json::{Map, Value, json};
 
 mod applet;
+mod scope;
 
 pub use applet::{Applet, Event, Picked, Popup, applet_card, described_menu};
+use scope::Scope;
 
 /// How long it waits to start the program again after each end in a row.
 const BACKOFF: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(5)];
@@ -167,6 +170,7 @@ pub struct Program {
     settings: RefCell<Value>,
     state: RefCell<State>,
     process: RefCell<Option<gio::Subprocess>>,
+    scope: RefCell<Option<Scope>>,
     queue: RefCell<VecDeque<String>>,
     writing: Cell<bool>,
     ends: RefCell<Vec<Instant>>,
@@ -199,6 +203,7 @@ impl Program {
             settings: RefCell::new(settings),
             state: RefCell::default(),
             process: RefCell::default(),
+            scope: RefCell::default(),
             queue: RefCell::default(),
             writing: Cell::new(false),
             ends: RefCell::default(),
@@ -310,7 +315,13 @@ impl Program {
         launcher.set_cwd(&self.manifest.folder);
         launcher.setenv("MERIDIAN_APPLET_INSTANCE", &self.instance, true);
         launcher.setenv("MERIDIAN_APPLET_PLACE", self.place, true);
-        let process = match launcher.spawn(&[self.manifest.exec.as_os_str()]) {
+        let scope = Scope::new();
+        let command = scope.as_ref().map_or_else(
+            || vec![self.manifest.exec.clone().into_os_string()],
+            |scope| scope.command(&self.instance, &self.manifest.exec),
+        );
+        let command: Vec<&OsStr> = command.iter().map(OsString::as_os_str).collect();
+        let process = match launcher.spawn(&command) {
             Ok(process) => process,
             Err(error) => {
                 self.error.replace(error.to_string());
@@ -331,10 +342,12 @@ impl Program {
                 && program.process.borrow().as_ref() == Some(&waited)
             {
                 program.process.replace(None);
+                program.scope.replace(None);
                 program.ended();
             }
         });
         self.process.replace(Some(process));
+        self.scope.replace(scope);
         let settings = self.settings.borrow().clone();
         self.send(&json!({"event": "settings", "settings": settings}));
         if self.card_shown.get() {
@@ -461,6 +474,7 @@ impl Program {
         if let Some(process) = self.process.take() {
             process.force_exit();
         }
+        self.scope.replace(None);
         self.notify();
         self.spawn();
     }

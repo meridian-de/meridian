@@ -1,0 +1,8 @@
+# The applets the shell runs, each in a scope of its own that holds its
+# memory limits. Beside the shell in session.slice, they give way to it.
+[Unit]
+Description=Meridian applets
+
+[Slice]
+CPUWeight=20
+TasksMax=64

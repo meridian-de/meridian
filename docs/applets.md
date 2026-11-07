@@ -96,6 +96,13 @@ It inherits the session's environment otherwise. It is started when placed on
 any display, stopped when removed, and stopped when standard input closes, which
 it should take as the sign to exit.
 
+Where systemd runs the user's services, each start is a scope of its own in
+`session-meridian\x2dapplets.slice`, beside the shell. The program and what it
+starts may use 256 MiB of memory, and are slowed past 128 MiB; all applets
+together have a fifth of the shell's share of the processor when it is short,
+and 64 processes and threads. Whatever is left in the scope is killed when the
+program ends, when the applet is removed, and when the shell stops.
+
 A program that ends is started again after a second, then after five. One that
 ends three times in a minute is left broken: its icon shows an error, and its
 tooltip and its menu the last line it wrote to standard error. Write errors

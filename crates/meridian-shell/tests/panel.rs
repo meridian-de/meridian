@@ -2965,6 +2965,104 @@ fn an_applet_started_again_while_its_card_shows_hears_it_opened() {
     });
 }
 
+/// Started again as it ends, then left broken once it ended three times in
+/// a minute.
+const SYSTEMD: &str = "org.freedesktop.systemd1";
+const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
+const SYSTEMD_XML: &str = r#"<node><interface name="org.freedesktop.systemd1.Manager">
+  <method name="KillUnit">
+    <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="i" direction="in"/>
+  </method>
+</interface></node>"#;
+
+#[test]
+fn an_applet_runs_in_a_scope_killed_with_it() {
+    let (panel, (folder, systemd)) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/scoped')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/scoped': ('local', '')}",
+            ),
+        |session| {
+            let starts = session.directory().join("starts");
+            let run = session.directory().join("bin/systemd-run");
+            fs::create_dir_all(run.parent().expect("a folder")).expect("the programs' folder");
+            fs::write(
+                &run,
+                format!(
+                    "#!/bin/sh\necho \"$@\" >> {}\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+                    starts.display()
+                ),
+            )
+            .expect("the stand-in for systemd-run");
+            fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).expect("it runs");
+            let manager = session.runtime().join("systemd/private");
+            fs::create_dir_all(manager.parent().expect("a folder")).expect("systemd's folder");
+            fs::write(&manager, "").expect("systemd's socket");
+            let systemd = Service::builder(SYSTEMD)
+                .object(SYSTEMD_PATH, SYSTEMD_XML, |_| Ok(None))
+                .start(session.session_bus().address());
+            let folder = put_applet(
+                session,
+                "scoped",
+                "if [ -e started ]; then cat > /dev/null; exit; fi\n\
+                 touch started\n\
+                 while [ ! -e end ]; do sleep 0.05; done\n",
+            );
+            (folder, systemd)
+        },
+    );
+    let killed = |unit: &str| {
+        systemd.calls_to("KillUnit").iter().any(|call| {
+            call.parameters.get::<(String, String, i32)>()
+                == Some((unit.to_owned(), "all".to_owned(), 9))
+        })
+    };
+    let unit = |start: &str| {
+        start
+            .split(' ')
+            .find_map(|word| word.strip_prefix("--unit="))
+            .expect("the scope named")
+            .to_owned()
+    };
+    let starts = panel.session.directory().join("starts");
+    wait_until("the program started", || !read(&starts).is_empty());
+    let first = unit(read(&starts).lines().next().expect("a start"));
+    assert!(!killed(&first));
+    fs::write(folder.join("end"), "").expect("the program told to end");
+    // A second earlier than the program is started again.
+    wait_until("the first scope killed", || killed(&first));
+    assert_eq!(read(&starts).lines().count(), 1);
+    wait_until("the program started again", || {
+        read(&starts).lines().count() == 2
+    });
+    let starts: Vec<String> = read(&starts).lines().map(str::to_owned).collect();
+    let second = unit(&starts[1]);
+    assert_ne!(first, second);
+    for start in &starts {
+        assert!(start.starts_with("--user --scope "), "{start}");
+        assert!(
+            start.contains(" --description=someone/scoped --slice=session-meridian\\x2dapplets.slice -p MemoryHigh=128M -p MemoryMax=256M "),
+            "{start}"
+        );
+        assert!(
+            start.ends_with(&format!(" -- {}", folder.join("run").display())),
+            "{start}"
+        );
+    }
+    assert!(!killed(&second));
+    let mut command = panel.session.command("gsettings");
+    command.args(["set", "org.meridian.panel", "layouts", "{'': []}"]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the second scope killed", || killed(&second));
+}
+
 #[test]
 fn an_applet_that_keeps_ending_is_given_up_on() {
     let (_panel, folder) = with_applet(
