@@ -68,6 +68,7 @@ up once Settings or the shell looks again, at the latest after a restart.
 | `Icon` | An icon name from the theme, shown until the program says otherwise. |
 | `Exec` | The program, a path inside the folder; required. One that leads out of the folder, by an absolute path, `..` or a link, leaves the applet out. |
 | `Places` | `panel;` (the default) or `panel;dock;`. |
+| `Instances` | `shared` runs one program for all the places the applet has, rather than one each; see below. |
 
 Each setting is a group `[Setting KEY]`, drawn as a row of the applet's settings
 in the order the groups come:
@@ -184,6 +185,23 @@ while someone looks.
 While the program reads nothing, the shell keeps only the newest settings and
 the newest value of each slider, in place of those before, and 64 other lines
 beside them; what comes after those is left out.
+
+## Shared by its instances
+
+With `Instances=shared`, one program runs for every instance of the applet,
+in the panel of each display and in the dock, and goes on while one is
+placed. It is told each instance by its settings, which then carry it and its
+place:
+
+    {"event": "settings", "instance": "someone/uptime#2", "place": "dock", "settings": {...}}
+
+Every event it hears carries `instance`, and an instance taken away is told:
+
+    {"event": "removed", "instance": "someone/uptime#2"}
+
+A line it writes with `"instance"` changes what that instance shows; one
+without changes them all. `MERIDIAN_APPLET_INSTANCE` and `MERIDIAN_APPLET_PLACE`
+are not set, and its scope and journal identifier are the applet's id.
 
 ## Sources and trust
 

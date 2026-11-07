@@ -3110,6 +3110,69 @@ fn applets_placed_together_start_apart() {
 }
 
 #[test]
+fn an_applet_shared_by_its_instances_runs_once() {
+    let (panel, folder) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/twin'), ('end', 'someone/twin#2')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/twin': ('local', '')}",
+            ),
+        |session| {
+            let folder = put_applet(
+                session,
+                "twin",
+                "echo start >> starts\n\
+                 echo '{\"instance\": \"someone/twin#2\", \"menu\": [{\"id\": \"a\", \"label\": \"A\"}]}'\n\
+                 echo '{\"icon\": \"weather-clear-symbolic\"}'\n\
+                 while read -r line; do echo \"$line\" >> events; done\n",
+            );
+            let manifest = folder.join("applet.ini");
+            let mut text = fs::read_to_string(&manifest).expect("the manifest");
+            text.push_str("Instances=shared\n");
+            fs::write(&manifest, text).expect("the manifest shared");
+            folder
+        },
+    );
+    let events = folder.join("events");
+    wait_until("both instances told", || {
+        let events = read(&events);
+        events.contains(
+            "{\"event\":\"settings\",\"instance\":\"someone/twin\",\"place\":\"panel\",\"settings\":{}}",
+        ) && events.contains(
+            "{\"event\":\"settings\",\"instance\":\"someone/twin#2\",\"place\":\"panel\",\"settings\":{}}",
+        )
+    });
+    let compositor = panel.session.compositor();
+    compositor.right_click(930, 16);
+    wait_until("the second's menu", || panel.menu_top(930).is_some());
+    compositor.key("Escape", KeyAction::Tap);
+    wait_until("the menu closed", || panel.menu_top(930).is_none());
+    compositor.right_click(30, 16);
+    wait_until("the first told of the click", || {
+        read(&events).contains("{\"button\":3,\"event\":\"click\",\"instance\":\"someone/twin\"}")
+    });
+    assert!(panel.menu_top(30).is_none());
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "layouts",
+        "{'': [('start', 'someone/twin')]}",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the second taken away", || {
+        read(&events).contains("{\"event\":\"removed\",\"instance\":\"someone/twin#2\"}")
+    });
+    assert_eq!(read(&folder.join("starts")).lines().count(), 1);
+}
+
+#[test]
 fn an_applet_that_keeps_ending_is_given_up_on() {
     let (_panel, folder) = with_applet(
         "ending",

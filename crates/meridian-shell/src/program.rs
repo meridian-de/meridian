@@ -1,7 +1,7 @@
 //! Applets that are programs, as the shell runs them: a process for each
-//! place one has, started again when it ends, whose lines of JSON on its
-//! standard output tell what it shows, and to whose standard input go lines
-//! telling what is done with it. What it shows is drawn in the shell's own
+//! place one has, or one for all of them, started again when it ends, whose
+//! lines of JSON on its standard output tell what it shows, and to whose
+//! standard input go lines telling what is done with it. What it shows is drawn in the shell's own
 //! look: an icon, a label and a tooltip, a menu and a card it describes.
 
 use std::{
@@ -114,6 +114,7 @@ impl Enabled {
 thread_local! {
     static RUNNING_FROM: RefCell<HashMap<PathBuf, usize>> = RefCell::default();
     static STARTS: RefCell<Starts> = RefCell::default();
+    static SHARED: RefCell<HashMap<PathBuf, Weak<Process>>> = RefCell::default();
 }
 
 #[derive(Default)]
@@ -272,14 +273,15 @@ pub struct Program {
 
 impl Program {
     /// Runs the applet of `manifest` as `instance`, placed in `place`,
-    /// with `settings` sent to it first, in its turn.
+    /// with `settings` sent to it first: in a program of its own started
+    /// in its turn, or in the one its instances share.
     pub fn start(
         manifest: Manifest,
         instance: &str,
         place: &'static str,
         settings: Value,
     ) -> Rc<Self> {
-        let process = Process::new(manifest, instance.to_owned());
+        let (process, fresh) = Process::of(manifest, instance);
         let program = Rc::new(Self {
             process: Rc::clone(&process),
             instance: instance.to_owned(),
@@ -294,8 +296,12 @@ impl Program {
         RUNNING_FROM.with_borrow_mut(|running| {
             *running.entry(process.manifest.folder.clone()).or_default() += 1;
         });
-        STARTS.with_borrow_mut(|starts| starts.waiting.push_back(Rc::downgrade(&process)));
-        start_next();
+        if fresh {
+            STARTS.with_borrow_mut(|starts| starts.waiting.push_back(Rc::downgrade(&process)));
+            start_next();
+        } else {
+            program.introduce();
+        }
         program
     }
 
@@ -378,13 +384,20 @@ impl Program {
         if *self.settings.borrow() == settings {
             return;
         }
-        self.settings.replace(settings.clone());
-        self.send(&json!({"event": "settings", "settings": settings}));
+        self.settings.replace(settings);
+        self.send(&self.settings_event());
+    }
+
+    fn settings_event(&self) -> Value {
+        let mut event = json!({"event": "settings", "settings": *self.settings.borrow()});
+        if self.process.manifest.shared {
+            event["place"] = json!(self.place);
+        }
+        event
     }
 
     fn introduce(&self) {
-        let settings = self.settings.borrow().clone();
-        self.send(&json!({"event": "settings", "settings": settings}));
+        self.send(&self.settings_event());
         if self.card_shown.get() {
             self.send(&json!({"event": "opened"}));
         }
@@ -402,10 +415,17 @@ impl Program {
         self.process.restart();
     }
 
-    /// Writes `event` to its program, as a line, after those before it;
-    /// while the program is not running, nothing is kept for it.
+    /// Writes `event` to its program, as a line, after those before it,
+    /// saying which instance it is about when the program runs for all of
+    /// them; while the program is not running, nothing is kept for it.
     pub fn send(&self, event: &Value) {
-        self.process.send(event);
+        if self.process.manifest.shared {
+            let mut event = event.clone();
+            event["instance"] = json!(self.instance);
+            self.process.send(&event);
+        } else {
+            self.process.send(event);
+        }
     }
 }
 
@@ -432,6 +452,25 @@ struct Process {
 }
 
 impl Process {
+    fn of(manifest: Manifest, instance: &str) -> (Rc<Self>, bool) {
+        if !manifest.shared {
+            return (Self::new(manifest, instance.to_owned()), true);
+        }
+        let folder = manifest.folder.clone();
+        if let Some(process) =
+            SHARED.with_borrow(|shared| shared.get(&folder).and_then(Weak::upgrade))
+        {
+            return (process, false);
+        }
+        let name = manifest.id.clone();
+        let process = Self::new(manifest, name);
+        SHARED.with_borrow_mut(|shared| {
+            shared.retain(|_, process| process.strong_count() > 0);
+            shared.insert(folder, Rc::downgrade(&process));
+        });
+        (process, true)
+    }
+
     fn new(manifest: Manifest, name: String) -> Rc<Self> {
         Rc::new(Self {
             manifest,
@@ -467,7 +506,9 @@ impl Process {
                 | gio::SubprocessFlags::STDERR_PIPE,
         );
         launcher.set_cwd(&self.manifest.folder);
-        if let Some(program) = self.instances().first() {
+        if !self.manifest.shared
+            && let Some(program) = self.instances().first()
+        {
             launcher.setenv("MERIDIAN_APPLET_INSTANCE", &program.instance, true);
             launcher.setenv("MERIDIAN_APPLET_PLACE", program.place, true);
         }
@@ -550,8 +591,12 @@ impl Process {
                         self.name
                     );
                 }
+                let named = update.remove("instance").filter(|_| self.manifest.shared);
                 for program in self.instances() {
-                    if program.state.borrow_mut().merge(&update) {
+                    let meant = named
+                        .as_ref()
+                        .is_none_or(|named| named.as_str() == Some(program.instance.as_str()));
+                    if meant && program.state.borrow_mut().merge(&update) {
                         program.notify_soon();
                     }
                 }
@@ -711,11 +756,13 @@ impl Waiting {
 }
 
 /// What `event` tells all of, so that a later one makes it stale: the
-/// settings, or a slider's value.
+/// settings of an instance, or the value of one of its sliders.
 fn stands_in(event: &Value) -> Option<String> {
     match event["event"].as_str()? {
-        "settings" => Some("settings".to_owned()),
-        "card" if event.get("value").is_some() => Some(format!("value {}", event["id"])),
+        "settings" => Some(format!("settings {}", event["instance"])),
+        "card" if event.get("value").is_some() => {
+            Some(format!("value {} {}", event["instance"], event["id"]))
+        }
         _ => None,
     }
 }
@@ -726,6 +773,11 @@ impl Drop for Program {
             .instances
             .borrow_mut()
             .retain(|program| program.strong_count() > 0);
+        // A program going on for its other instances stops showing it.
+        if self.process.manifest.shared && !self.process.instances.borrow().is_empty() {
+            self.process
+                .send(&json!({"event": "removed", "instance": self.instance}));
+        }
         let last = RUNNING_FROM.with_borrow_mut(|running| {
             let folder = &self.process.manifest.folder;
             let count = running.get_mut(folder).map(|count| {

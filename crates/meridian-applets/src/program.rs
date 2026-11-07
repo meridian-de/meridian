@@ -113,6 +113,9 @@ pub struct Manifest {
     /// The program, whose folder it runs in.
     pub exec: PathBuf,
     pub places: Vec<Place>,
+    /// Whether one shared process serves every instance (`Instances=shared`),
+    /// instead of one process per instance.
+    pub shared: bool,
     pub folder: PathBuf,
     /// What each instance can be set to, as its `[Setting <key>]` groups
     /// say.
@@ -198,6 +201,7 @@ impl Manifest {
             icon: string("Icon").unwrap_or_else(|| "application-x-executable-symbolic".to_owned()),
             exec,
             places,
+            shared: string("Instances").as_deref() == Some("shared"),
             folder: folder.to_owned(),
             settings: keyfile
                 .groups()
