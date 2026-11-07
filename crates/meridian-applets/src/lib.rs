@@ -188,6 +188,19 @@ pub fn placed_anywhere(
         })
 }
 
+/// Every instance placed: on the panel of each display, then in the dock.
+pub fn instances_anywhere(panel: &gio::Settings, dock: Option<&gio::Settings>) -> Vec<String> {
+    let mut instances: Vec<String> = layouts_from(&panel.value(LAYOUTS))
+        .into_values()
+        .flatten()
+        .map(|placement| placement.instance)
+        .collect();
+    if let Some(dock) = dock {
+        instances.extend(dock.strv(DOCK_APPLETS).iter().map(ToString::to_string));
+    }
+    instances
+}
+
 /// Takes every instance of `kind` off the panel of each display and out of
 /// the dock, and returns them.
 pub fn take_off_everywhere(

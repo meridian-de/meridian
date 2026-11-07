@@ -3533,6 +3533,154 @@ mod panel_applets {
     }
 
     #[test]
+    fn a_program_moved_to_the_dock_keeps_its_settings() {
+        const WEATHER_MENU: (i32, i32) = (761, 727);
+        // In its menu.
+        const MOVE_TO_DOCK: (i32, i32) = (749, 1009);
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/weather')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "applet-settings",
+                    "{'someone/weather': {'city': <'Lviv'>}}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/weather");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\nPlaces=panel;dock;\n\n\
+                     [Setting city]\nType=text\nName=City\nDefault=Kyiv\n",
+                )
+                .expect("the manifest");
+            },
+        )
+        .tall(1500)
+        .at(Page::Panel);
+        settings.click_to_open(WEATHER_MENU.0, WEATHER_MENU.1);
+        settings.click(MOVE_TO_DOCK.0, MOVE_TO_DOCK.1);
+        wait_until("the weather in the dock", || {
+            settings
+                .get("org.meridian.dock", "applets")
+                .contains("'someone/weather'")
+        });
+        assert!(!layout(&settings).contains("someone/weather"));
+        assert_eq!(
+            settings.get(PANEL, "applet-settings"),
+            "{'someone/weather': {'city': <'Lviv'>}}"
+        );
+    }
+
+    #[test]
+    fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
+        const WEATHER_MENU: (i32, i32) = (761, 727);
+        const MOVE_TO_DOCK: (i32, i32) = (749, 1009);
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/weather')], 'OTHER-1': [('end', 'someone/weather')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "applet-settings",
+                    "{'someone/weather': {'city': <'Lviv'>}}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/weather");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\nPlaces=panel;dock;\n\n\
+                     [Setting city]\nType=text\nName=City\nDefault=Kyiv\n",
+                )
+                .expect("the manifest");
+            },
+        )
+        .tall(1500)
+        .at(Page::Panel);
+        settings.click_to_open(WEATHER_MENU.0, WEATHER_MENU.1);
+        settings.click(MOVE_TO_DOCK.0, MOVE_TO_DOCK.1);
+        wait_until("another weather in the dock", || {
+            settings
+                .get("org.meridian.dock", "applets")
+                .contains("'someone/weather#2'")
+        });
+        let kept = settings.get(PANEL, "applet-settings");
+        assert!(
+            kept.contains("'someone/weather': {'city': <'Lviv'>}"),
+            "{kept}"
+        );
+        assert!(
+            kept.contains("'someone/weather#2': {'city': <'Lviv'>}"),
+            "{kept}"
+        );
+    }
+
+    #[test]
+    fn an_instance_removed_but_placed_elsewhere_keeps_its_settings() {
+        const REMOVE_WEATHER: (i32, i32) = (845, 727);
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/weather')], 'OTHER-1': [('end', 'someone/weather')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "applet-settings",
+                    "{'someone/weather': {'city': <'Lviv'>}}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/weather");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n\n\
+                     [Setting city]\nType=text\nName=City\nDefault=Kyiv\n",
+                )
+                .expect("the manifest");
+            },
+        )
+        .tall(1500)
+        .at(Page::Panel);
+        settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
+        wait_until("the weather gone from every display's layout", || {
+            !layout(&settings).contains("'': [('start'")
+        });
+        settings.wait_still();
+        assert_eq!(
+            settings.get(PANEL, "applet-settings"),
+            "{'someone/weather': {'city': <'Lviv'>}}"
+        );
+    }
+
+    #[test]
     fn a_program_s_own_icon_shows_on_its_row() {
         // Where the row of the applet placed is.
         const ROW_Y: i32 = 727;
