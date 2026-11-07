@@ -3597,6 +3597,18 @@ fn resident(pid: u32) -> u64 {
 }
 
 #[test]
+fn an_applet_writing_without_a_pause_leaves_the_shell_drawing() {
+    let (panel, _folder) = with_applet(
+        "talker",
+        "echo '{\"label\": \"T\", \"menu\": [{\"id\": \"a\", \"label\": \"A\"}]}'\n\
+         exec yes '{\"label\": \"T\"}'\n",
+    );
+    let compositor = panel.session.compositor();
+    compositor.right_click(30, 16);
+    wait_until("its menu", || panel.menu_top(30).is_some());
+}
+
+#[test]
 fn an_applet_that_is_a_program_writing_without_end_takes_no_memory_for_it() {
     let (panel, folder) = with_applet(
         "endless",

@@ -39,6 +39,10 @@ const LONGEST_LINE: usize = 1 << 20;
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
+/// What a program writes is read and taken in below drawing, so one
+/// writing without a pause cannot keep the shell from drawing; its pipe
+/// fills and holds it back instead.
+const READ_PRIORITY: glib::Priority = glib::Priority::LOW;
 /// How many lines wait to be written to a program that reads none, beside
 /// its newest settings and the newest value of each slider, which take
 /// the place of those before them.
@@ -420,9 +424,10 @@ impl Program {
     }
 
     fn read_lines(self: &Rc<Self>, process: &gio::Subprocess) {
+        let context = glib::MainContext::ref_thread_default();
         if let Some(stdout) = process.stdout_pipe() {
             let (mut lines, weak) = (Lines::new(stdout, &self.instance), Rc::downgrade(self));
-            glib::spawn_future_local(async move {
+            context.spawn_local_with_priority(READ_PRIORITY, async move {
                 while let Some(line) = lines.next().await {
                     let Some(program) = weak.upgrade() else {
                         break;
@@ -433,7 +438,7 @@ impl Program {
         }
         if let Some(stderr) = process.stderr_pipe() {
             let (mut lines, weak) = (Lines::new(stderr, &self.instance), Rc::downgrade(self));
-            glib::spawn_future_local(async move {
+            context.spawn_local_with_priority(READ_PRIORITY, async move {
                 while let Some(line) = lines.next().await {
                     let Some(program) = weak.upgrade() else {
                         break;
@@ -726,7 +731,7 @@ impl Lines {
             self.searched = self.read.len();
             let chunk = self
                 .stream
-                .read_bytes_future(CHUNK, glib::Priority::DEFAULT)
+                .read_bytes_future(CHUNK, READ_PRIORITY)
                 .await
                 .ok()?;
             if chunk.is_empty() {
