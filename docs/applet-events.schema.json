@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "An event an applet's program hears",
+  "description": "One JSON object a line on the program's standard input, as the second protocol has it. A program shared by its instances hears each event with the instance it is about.",
+  "type": "object",
+  "oneOf": [
+    {
+      "properties": {
+        "event": { "const": "settings" },
+        "settings": {
+          "type": "object",
+          "additionalProperties": { "type": ["string", "boolean", "integer"] }
+        },
+        "place": { "enum": ["panel", "dock"] }
+      },
+      "required": ["settings"],
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    },
+    {
+      "properties": {
+        "event": { "const": "click" },
+        "button": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["button"],
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    },
+    {
+      "properties": {
+        "event": { "const": "scroll" },
+        "dx": { "type": "number" },
+        "dy": { "type": "number" }
+      },
+      "required": ["dx", "dy"],
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    },
+    {
+      "properties": {
+        "event": { "const": "menu" },
+        "id": { "type": "string" },
+        "checked": { "type": "boolean" }
+      },
+      "required": ["id"],
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    },
+    {
+      "description": "A switch turned, a slider moved, an item of a list picked, or a button pressed, by the id of what is on the card.",
+      "properties": {
+        "event": { "const": "card" },
+        "id": { "type": "string" },
+        "active": { "type": "boolean" },
+        "value": { "type": "number" },
+        "item": { "type": "string" }
+      },
+      "required": ["id"],
+      "not": {
+        "anyOf": [
+          { "required": ["active", "value"] },
+          { "required": ["active", "item"] },
+          { "required": ["value", "item"] }
+        ]
+      },
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    },
+    {
+      "properties": {
+        "event": { "enum": ["opened", "closed", "resumed"] }
+      },
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    },
+    {
+      "properties": {
+        "event": { "const": "hello" },
+        "protocol": { "type": "integer", "minimum": 2 },
+        "features": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["protocol", "features"],
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    },
+    {
+      "properties": {
+        "event": { "const": "online" },
+        "online": { "type": "boolean" }
+      },
+      "required": ["online"],
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    },
+    {
+      "properties": {
+        "event": { "const": "visible" },
+        "visible": { "type": "boolean" }
+      },
+      "required": ["visible"],
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    },
+    {
+      "properties": {
+        "event": { "const": "style" },
+        "scheme": { "enum": ["dark", "light"] },
+        "accent": { "type": "string", "pattern": "^#[0-9a-f]{6}$" }
+      },
+      "required": ["scheme", "accent"],
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    },
+    {
+      "properties": {
+        "event": { "const": "removed" }
+      },
+      "required": ["instance"],
+      "$ref": "#/$defs/event",
+      "unevaluatedProperties": false
+    }
+  ],
+  "$defs": {
+    "event": {
+      "properties": {
+        "event": { "type": "string" },
+        "instance": { "type": "string" }
+      },
+      "required": ["event"]
+    }
+  }
+}

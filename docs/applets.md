@@ -162,6 +162,13 @@ program again, as Restart in its menu does, and `meridian applet log
 someone/uptime#2` shows what it wrote to standard error; words after the
 instance go to `journalctl`, `-f` to follow.
 
+The lines a program writes and the events it hears are described as JSON
+Schema (2020-12) in [applet-lines.schema.json](applet-lines.schema.json) and
+[applet-events.schema.json](applet-events.schema.json), for a program's tests
+to check what it writes, and what it is written to take, against them. They
+follow the second protocol, and refuse keys the shell does not know, so that a
+key spelled wrong shows.
+
 ## What it shows
 
 Each line on standard output is a JSON object, at most a mebibyte long, saying

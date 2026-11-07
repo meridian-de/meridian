@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A line an applet's program writes",
+  "description": "One JSON object a line on the program's standard output, saying what changed in what it shows, as the second protocol has it. A key left out stays as it was; null clears it.",
+  "type": "object",
+  "properties": {
+    "icon": {
+      "description": "An icon name, the absolute path of a picture, or an icon with a meter under it.",
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "gauge": { "type": "number", "minimum": 0, "maximum": 1 },
+            "level": { "$ref": "#/$defs/level" }
+          },
+          "required": ["name"],
+          "additionalProperties": false
+        },
+        { "type": "null" }
+      ]
+    },
+    "label": { "$ref": "#/$defs/text" },
+    "label_room": { "$ref": "#/$defs/text" },
+    "tooltip": { "$ref": "#/$defs/text" },
+    "urgent": { "type": ["boolean", "null"] },
+    "menu": {
+      "oneOf": [{ "$ref": "#/$defs/menu" }, { "type": "null" }]
+    },
+    "card": {
+      "oneOf": [{ "$ref": "#/$defs/card" }, { "type": "null" }]
+    },
+    "notify": {
+      "description": "A notification the shell posts, in place of the one before of the same id.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "summary": { "type": "string" },
+        "body": { "type": "string" },
+        "icon": { "type": "string" }
+      },
+      "required": ["summary"],
+      "additionalProperties": false
+    },
+    "instance": {
+      "description": "For a program shared by its instances, the one whose look the line changes; without it, it changes them all.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "text": { "type": ["string", "null"] },
+    "level": { "enum": ["success", "warning", "error"] },
+    "opens": {
+      "description": "What chosen, pressed or picked tells the program by its id, opens by its URI, or opens the applet's settings by the settings action.",
+      "anyOf": [
+        { "required": ["id"] },
+        { "required": ["uri"] },
+        { "required": ["action"] }
+      ]
+    },
+    "menu": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/menuItem" }
+    },
+    "menuItem": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "separator": { "const": true } },
+          "required": ["separator"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "label": { "type": "string" },
+            "submenu": { "$ref": "#/$defs/menu" },
+            "enabled": { "type": "boolean" }
+          },
+          "required": ["label", "submenu"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "uri": { "type": "string" },
+            "action": { "const": "settings" },
+            "label": { "type": "string" },
+            "checked": { "type": "boolean" },
+            "enabled": { "type": "boolean" }
+          },
+          "required": ["label"],
+          "$ref": "#/$defs/opens",
+          "unevaluatedProperties": false
+        }
+      ]
+    },
+    "card": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "busy": { "type": "boolean" },
+        "title_buttons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "uri": { "type": "string" },
+              "action": { "const": "settings" },
+              "icon": { "type": "string" },
+              "tooltip": { "type": "string" }
+            },
+            "required": ["icon"],
+            "$ref": "#/$defs/opens",
+            "unevaluatedProperties": false
+          }
+        },
+        "widgets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/widget" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "widget": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": { "const": "label" },
+            "text": { "type": "string" },
+            "style": { "enum": ["title", "dim"] },
+            "level": { "$ref": "#/$defs/level" }
+          },
+          "$ref": "#/$defs/widgetCommon",
+          "unevaluatedProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "row" },
+            "icon": { "type": "string" },
+            "title": { "type": "string" },
+            "subtitle": { "type": "string" },
+            "id": { "type": "string" },
+            "value": { "type": "string" },
+            "level": { "$ref": "#/$defs/level" },
+            "heading": { "type": "boolean" },
+            "switch": { "type": "boolean" },
+            "button": { "type": "string" }
+          },
+          "not": { "required": ["switch", "button"] },
+          "$ref": "#/$defs/widgetCommon",
+          "unevaluatedProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "slider" },
+            "id": { "type": "string" },
+            "value": { "type": "number" },
+            "min": { "type": "number" },
+            "max": { "type": "number" },
+            "step": { "type": "number", "minimum": 0 }
+          },
+          "$ref": "#/$defs/widgetCommon",
+          "unevaluatedProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "progress" },
+            "value": { "type": "number", "minimum": 0, "maximum": 1 },
+            "level": { "$ref": "#/$defs/level" }
+          },
+          "$ref": "#/$defs/widgetCommon",
+          "unevaluatedProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "graph" },
+            "values": { "type": "array", "items": { "type": "number" } },
+            "max": { "type": "number" },
+            "guide": { "type": "number" },
+            "level": { "$ref": "#/$defs/level" }
+          },
+          "$ref": "#/$defs/widgetCommon",
+          "unevaluatedProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "image" },
+            "path": { "type": "string" }
+          },
+          "required": ["path"],
+          "$ref": "#/$defs/widgetCommon",
+          "unevaluatedProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "buttons" },
+            "buttons": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "uri": { "type": "string" },
+                  "action": { "const": "settings" },
+                  "label": { "type": "string" }
+                },
+                "required": ["label"],
+                "$ref": "#/$defs/opens",
+                "unevaluatedProperties": false
+              }
+            }
+          },
+          "$ref": "#/$defs/widgetCommon",
+          "unevaluatedProperties": false
+        },
+        {
+          "properties": { "type": { "const": "separator" } },
+          "$ref": "#/$defs/widgetCommon",
+          "unevaluatedProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "list" },
+            "id": { "type": "string" },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "uri": { "type": "string" },
+                  "action": { "const": "settings" },
+                  "title": { "type": "string" },
+                  "subtitle": { "type": "string" }
+                },
+                "required": ["title"],
+                "$ref": "#/$defs/opens",
+                "unevaluatedProperties": false
+              }
+            }
+          },
+          "$ref": "#/$defs/widgetCommon",
+          "unevaluatedProperties": false
+        },
+        {
+          "description": "A widget of a type the shell does not know, as one written for a later shell: it shows its text, if it has one.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "not": {
+                "enum": ["label", "row", "slider", "progress", "graph", "image", "buttons", "separator", "list"]
+              }
+            },
+            "text": { "type": "string" }
+          },
+          "required": ["type"]
+        }
+      ]
+    },
+    "widgetCommon": {
+      "type": "object",
+      "properties": {
+        "tooltip": { "type": "string" },
+        "alt": { "type": "string" }
+      },
+      "required": ["type"]
+    }
+  }
+}
