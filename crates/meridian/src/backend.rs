@@ -20,6 +20,7 @@ use crate::{
     dmabuf::Feedback,
     geometry::{Physical, Size},
     outputs::{Mode, Output, gamma::Ramps},
+    performance::Draws,
     presentation::{Presented, Refresh},
     protocols::frames::meridian_output_frames_v1::MeridianOutputFramesV1,
     render::target::Target,
@@ -326,22 +327,24 @@ impl Backend {
     }
 
     /// Whether a frame drawn now could be shown: on displays that show
-    /// what is queued at their next refresh, while one has shown its last.
-    pub fn takes_frame(&self) -> bool {
+    /// what is queued at their next refresh, while one has shown its last,
+    /// or frames take longer than one at a time leaves them, as `draws`
+    /// tells.
+    pub fn takes_frame(&self, draws: Draws) -> bool {
         match self {
             Self::Headless(_) | Self::Nested(_) => true,
-            Self::Tty(tty) => tty.takes_frame(),
+            Self::Tty(tty) => tty.takes_frame(draws),
         }
     }
 
     /// When the next frame is best drawn, where displays refresh on a grid
-    /// of their own: late enough to be fresh, early enough for a frame
-    /// taking `draw` to make the refresh.
-    pub fn frame_due(&self, now: Instant, draw: Option<Duration>) -> Option<Instant> {
+    /// of their own: late enough to be fresh, early enough for frames
+    /// taking as long as `draws` tells to make the refresh.
+    pub fn frame_due(&self, now: Instant, draws: Draws) -> Option<Instant> {
         match self {
-            Self::Headless(headless) => headless.frame_due(now, draw),
+            Self::Headless(headless) => headless.frame_due(now, draws.longest),
             Self::Nested(_) => None,
-            Self::Tty(tty) => tty.frame_due(now, draw),
+            Self::Tty(tty) => tty.frame_due(now, draws),
         }
     }
 
@@ -383,6 +386,15 @@ impl Backend {
             Self::Headless(_) => false,
             Self::Nested(nested) => nested.awaits_frame_on(output),
             Self::Tty(tty) => tty.awaits_frame_on(output),
+        }
+    }
+
+    /// Whether a frame drawn now on an output follows one still to be shown
+    /// there, frames taking as long as `draws` tells.
+    pub fn draws_ahead_on(&self, output: &Output, draws: Draws) -> bool {
+        match self {
+            Self::Headless(_) | Self::Nested(_) => false,
+            Self::Tty(tty) => tty.draws_ahead_on(output, draws),
         }
     }
 

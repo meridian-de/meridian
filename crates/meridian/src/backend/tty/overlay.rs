@@ -74,6 +74,11 @@ impl Overlay {
         }
     }
 
+    /// Whether it shows nothing, as wanted and as committed.
+    pub fn is_off(&self) -> bool {
+        self.wanted.is_none() && matches!(self.committed, Committed::Off)
+    }
+
     /// Whether what is wanted differs from what was committed.
     pub fn changed(&self) -> bool {
         match (&self.wanted, &self.committed) {

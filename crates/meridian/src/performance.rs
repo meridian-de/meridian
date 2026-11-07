@@ -27,6 +27,9 @@ const REFRESH: Duration = Duration::from_millis(250);
 /// Input no frame answered within this long is taken to have changed
 /// nothing, preventing attribution to a later unrelated change.
 const UNANSWERED: Duration = Duration::from_millis(150);
+/// The draw most frames take is the longest once the one in this many that
+/// took longer are left out.
+const MOSTLY_OUT_OF: usize = 10;
 const FONT: &str = "Monospace 10";
 /// Text inset in the panel, and the panel's room from the usable area's
 /// corner; inset and rounded as the control center.
@@ -45,6 +48,19 @@ pub struct Performance {
     /// What the GPU took over work it finished since the last frame that
     /// changed the picture; none where it does not say.
     gpu: Option<Duration>,
+    mostly: Option<Duration>,
+}
+
+/// How long the frames that changed the picture over the last second took
+/// to draw, the GPU's part with it. A frame is shown only once the GPU is
+/// done too, which under load takes longer than the CPU.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Draws {
+    /// The longest; none when none did.
+    pub longest: Option<Duration>,
+    /// The longest once the tenth that took longer are left out: what one
+    /// frame long now and then does not change. None with fewer than ten.
+    pub mostly: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -57,6 +73,12 @@ struct Frame {
     late: bool,
     hitch: Duration,
     skipped: u32,
+}
+
+impl Frame {
+    fn took(&self) -> Duration {
+        self.drawing + self.gpu.unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -158,30 +180,50 @@ impl Performance {
         {
             self.frames.pop_front();
         }
+        let mut took: Vec<Duration> = self.frames.iter().map(Frame::took).collect();
+        let left_out = took.len() / MOSTLY_OUT_OF;
+        self.mostly =
+            (left_out > 0).then(|| *took.select_nth_unstable_by(left_out, |a, b| b.cmp(a)).1);
     }
 
-    /// A display showed the last frame drawn at `at`, `late` when a
-    /// refresh or more after the one it was drawn for, and with `hitch`,
-    /// how much later than it could have been and the refreshes that went
-    /// by without it, when that was half a period or more.
-    pub fn shown(&mut self, at: Instant, late: bool, hitch: Option<(Duration, u32)>) {
-        if let Some(frame) = self.frames.back_mut().filter(|frame| frame.shown.is_none()) {
+    /// A display showed the frame whose drawing for it ended at `drawn` at
+    /// `at`, `late` when a refresh or more after the one it was drawn for,
+    /// and with `hitch`, how much later than it could have been and the
+    /// refreshes that went by without it, when that was half a period or
+    /// more. The frame after it may have been drawn already.
+    pub fn shown(
+        &mut self,
+        drawn: Instant,
+        at: Instant,
+        late: bool,
+        hitch: Option<(Duration, u32)>,
+    ) {
+        if let Some(frame) = self
+            .frames
+            .iter_mut()
+            .find(|frame| frame.drawn >= drawn)
+            .filter(|frame| frame.shown.is_none())
+        {
             frame.shown = Some(at);
             frame.late = late;
             (frame.hitch, frame.skipped) = hitch.unwrap_or_default();
         }
     }
 
-    /// The longest a frame that changed the picture took to draw over the
-    /// last second, the GPU's part with it; none when none did. A frame is
-    /// shown only once the GPU is done too, which under load takes longer
-    /// than the CPU.
-    pub fn longest_draw(&self, now: Instant) -> Option<Duration> {
-        self.frames
+    pub fn draws(&self, now: Instant) -> Draws {
+        let longest = self
+            .frames
             .iter()
             .filter(|frame| now.saturating_duration_since(frame.drawn) <= SPAN)
-            .map(|frame| frame.drawing + frame.gpu.unwrap_or_default())
-            .max()
+            .map(Frame::took)
+            .max();
+        Draws {
+            longest,
+            mostly: self
+                .mostly
+                .zip(longest)
+                .map(|(mostly, longest)| mostly.min(longest)),
+        }
     }
 
     /// Writes the numbers down again, now and then, while shown, dark on a
@@ -372,11 +414,23 @@ mod tests {
         performance.input_seen(start + 3 * MS);
         performance.drawn(start + 5 * MS, start + 6 * MS, false);
         performance.drawn(start + 10 * MS, start + 12 * MS, true);
-        performance.shown(start + 20 * MS, false, None);
+        performance.shown(start + 12 * MS, start + 20 * MS, false, None);
         performance.input_seen(start + 30 * MS);
         performance.drawn(start + 34 * MS, start + 36 * MS, true);
         let summary = performance.summary(start + 40 * MS);
         assert_eq!(summary.input, Some((13 * MS, 20 * MS)));
+    }
+
+    #[test]
+    fn input_counts_until_its_frame_is_shown_with_the_next_drawn_already() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        performance.input_seen(start);
+        performance.drawn(start + MS, start + 8 * MS, true);
+        performance.drawn(start + 9 * MS, start + 16 * MS, true);
+        performance.shown(start + 8 * MS, start + 18 * MS, false, None);
+        let summary = performance.summary(start + 20 * MS);
+        assert_eq!(summary.input, Some((18 * MS, 18 * MS)));
     }
 
     #[test]
@@ -405,7 +459,7 @@ mod tests {
             let at = start + 7 * index * MS;
             performance.drawn(at, at + MS, true);
             let hitch = (shown == 21).then_some((7 * MS, 1));
-            performance.shown(start + shown * MS, shown == 21, hitch);
+            performance.shown(at + MS, start + shown * MS, shown == 21, hitch);
         }
         performance.drawn(start + 30 * MS, start + 31 * MS, true);
         let summary = performance.summary(start + 40 * MS);
@@ -445,9 +499,9 @@ mod tests {
         let summary = performance.summary(start + 20 * MS);
         assert_eq!(summary.flips, None);
         assert!(describe(&summary, &session()).contains("shown     -"));
-        assert_eq!(performance.longest_draw(start + 20 * MS), Some(3 * MS));
-        assert_eq!(performance.longest_draw(start + 1005 * MS), Some(2 * MS));
-        assert_eq!(performance.longest_draw(start + 1100 * MS), None);
+        assert_eq!(performance.draws(start + 20 * MS).longest, Some(3 * MS));
+        assert_eq!(performance.draws(start + 1005 * MS).longest, Some(2 * MS));
+        assert_eq!(performance.draws(start + 1100 * MS).longest, None);
     }
 
     #[test]
@@ -457,6 +511,25 @@ mod tests {
         performance.drawn(start, start + 2 * MS, true);
         performance.gpu_finished(Some(3 * MS));
         performance.drawn(start + 10 * MS, start + 11 * MS, true);
-        assert_eq!(performance.longest_draw(start + 20 * MS), Some(4 * MS));
+        assert_eq!(performance.draws(start + 20 * MS).longest, Some(4 * MS));
+    }
+
+    #[test]
+    fn most_draws_leave_out_the_tenth_that_took_longest() {
+        let start = Instant::now();
+        let mut performance = Performance::default();
+        let took = [20].into_iter().chain([5; 9]).chain([9; 9]);
+        let mut seen = Vec::new();
+        for (index, took) in (0..).zip(took) {
+            let at = start + 11 * MS * index;
+            performance.drawn(at, at + MS * took, true);
+            seen.push(performance.draws(at + MS * took));
+        }
+        assert_eq!(seen[8].mostly, None, "fewer than ten");
+        assert_eq!(
+            (seen[9].longest, seen[9].mostly),
+            (Some(20 * MS), Some(5 * MS))
+        );
+        assert_eq!(seen[18].mostly, Some(9 * MS));
     }
 }

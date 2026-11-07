@@ -6,6 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::performance::Draws;
+
 /// Margin a frame's drawing starts ahead of its refresh beyond the longest
 /// recent draw, and the least lead there is. The draw is CPU time; the GPU,
 /// the vertical blank and the commit come after it. Measured on an RX 5700
@@ -148,10 +150,7 @@ pub(super) struct Lead {
 }
 
 pub(super) fn lead(draw: Option<Duration>, wait: Duration, period: Duration) -> Lead {
-    // Under a period, for the frame before to be shown by the time drawing
-    // starts, with room for its flip to be heard; a quarter of a period at
-    // the fastest refresh rates.
-    let most = period.saturating_sub(FLIP_HEARD).max(period * 3 / 4);
+    let most = most_lead(period);
     let ahead = |draw: Duration| (draw * 3 / 2 + DRAW_MARGIN).max(LEAST_LEAD).min(most);
     match draw {
         Some(draw) => {
@@ -166,6 +165,23 @@ pub(super) fn lead(draw: Option<Duration>, wait: Duration, period: Duration) -> 
             least: most / 2,
         },
     }
+}
+
+fn most_lead(period: Duration) -> Duration {
+    period.saturating_sub(FLIP_HEARD).max(period * 3 / 4)
+}
+
+pub(super) fn ahead_lead(draws: Draws, wait: Duration, period: Duration) -> Option<Lead> {
+    let (draw, mostly) = (draws.longest?, draws.mostly?);
+    let most = most_lead(period);
+    (mostly + wait + DRAW_MARGIN > most).then(|| {
+        let alone = draw * 3 / 2 + DRAW_MARGIN;
+        let ahead = (alone + wait).min(period + most);
+        Lead {
+            ahead,
+            least: (alone / 2 + wait).min(ahead),
+        }
+    })
 }
 
 pub(super) fn direct_lead(period: Duration) -> Lead {
@@ -700,6 +716,35 @@ mod tests {
         assert_eq!(waking.least, 5 * MS / 2 + 4 * MS);
         let after_a_rest = lead(None, 4 * MS, sixty);
         assert_eq!(after_a_rest.ahead, sixty.saturating_sub(FLIP_HEARD));
+    }
+
+    fn draws(longest: u32, mostly: u32) -> Draws {
+        Draws {
+            longest: Some(longest * MS),
+            mostly: Some(mostly * MS),
+        }
+    }
+
+    #[test]
+    fn frames_fitting_in_the_most_lead_are_not_drawn_ahead() {
+        let ninety = Duration::from_micros(11_111);
+        assert_eq!(ahead_lead(Draws::default(), Duration::ZERO, ninety), None);
+        assert_eq!(ahead_lead(draws(8, 8), Duration::ZERO, ninety), None);
+        // Its wait for the GPU to wake counts too.
+        assert!(ahead_lead(draws(8, 8), MS, ninety).is_some());
+        // One long frame now and then is not enough.
+        assert_eq!(ahead_lead(draws(20, 6), Duration::ZERO, ninety), None);
+    }
+
+    #[test]
+    fn frames_longer_than_one_lead_gives_are_drawn_ahead_by_the_longest() {
+        let ninety = Duration::from_micros(11_111);
+        let ahead = ahead_lead(draws(12, 9), Duration::ZERO, ninety).unwrap();
+        assert_eq!(ahead.ahead, 20 * MS);
+        assert_eq!(ahead.least, 10 * MS);
+        // At most a period more than one frame at a time has.
+        let longest = ahead_lead(draws(20, 9), Duration::ZERO, ninety).unwrap();
+        assert_eq!(longest.ahead, ninety + ninety.saturating_sub(FLIP_HEARD));
     }
 
     #[test]

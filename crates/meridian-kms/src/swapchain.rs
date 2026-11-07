@@ -11,11 +11,15 @@ use gbm::{BufferObject, BufferObjectFlags};
 
 use crate::{Device, Format, KmsError, MOD_INVALID, MOD_LINEAR, framebuffer::close};
 
+/// How many buffers a display goes through: one shown, one queued for the
+/// next refresh, and one drawn into meanwhile, which may wait drawn for
+/// the refresh after.
 const SLOTS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Free,
+    Ahead,
     Queued,
     Shown,
 }
@@ -271,6 +275,34 @@ impl Swapchain {
         self.slots[index].state = State::Queued;
     }
 
+    /// The frame drawn into `index` waits for the one queued to be shown,
+    /// to be queued then.
+    pub fn ahead(&mut self, index: usize) {
+        self.frames += 1;
+        let slot = &mut self.slots[index];
+        slot.drawn = self.frames;
+        slot.state = State::Ahead;
+    }
+
+    /// The frame drawn ahead is queued.
+    pub fn queue_ahead(&mut self) {
+        for slot in &mut self.slots {
+            if slot.state == State::Ahead {
+                slot.state = State::Queued;
+            }
+        }
+    }
+
+    /// The frame drawn ahead will not be queued; what it holds is still
+    /// drawn.
+    pub fn forget_ahead(&mut self) {
+        for slot in &mut self.slots {
+            if slot.state == State::Ahead {
+                slot.state = State::Free;
+            }
+        }
+    }
+
     /// The frame drawn into `index` was not queued after all; what it holds
     /// is still drawn, a frame on.
     pub fn drawn(&mut self, index: usize) {
@@ -287,6 +319,7 @@ impl Swapchain {
         for slot in &mut self.slots {
             slot.state = match slot.state {
                 State::Queued => State::Shown,
+                State::Ahead => State::Ahead,
                 State::Shown | State::Free => State::Free,
             };
         }
@@ -296,7 +329,7 @@ impl Swapchain {
     /// display taken away: every buffer but the one shown is free.
     pub fn forget_queued(&mut self) {
         for slot in &mut self.slots {
-            if slot.state == State::Queued {
+            if matches!(slot.state, State::Queued | State::Ahead) {
                 slot.state = State::Free;
             }
         }

@@ -1187,7 +1187,7 @@ impl State {
         // one to say it has; the deadline after that is only there in case
         // none ever does.
         let due = self.next_frame.map(|due| {
-            if self.backend.takes_frame() {
+            if self.backend.takes_frame(self.shell.performance.draws(now)) {
                 due
             } else {
                 self.frame_due(now).unwrap_or(now + self.refresh())
@@ -1235,7 +1235,9 @@ impl State {
         if !woke_early && deadline.is_none_or(|deadline| now < deadline) {
             self.queue_frame();
         }
-        if self.next_frame.is_some_and(|due| due <= now) && self.backend.takes_frame() {
+        if self.next_frame.is_some_and(|due| due <= now)
+            && self.backend.takes_frame(self.shell.performance.draws(now))
+        {
             self.frame();
         }
         self.warm_pictures();
@@ -1279,8 +1281,8 @@ impl State {
     }
 
     fn frame_due(&self, now: Instant) -> Option<Instant> {
-        let draw = self.shell.performance.longest_draw(now);
-        self.backend.frame_due(now, draw)
+        let draws = self.shell.performance.draws(now);
+        self.backend.frame_due(now, draws)
     }
 
     pub(crate) fn frame_at(&mut self, at: Instant) {
@@ -1317,7 +1319,7 @@ impl State {
         self.pointer_drawn = self.shell.pointer;
     }
 
-    fn cursor_leads(&self) -> bool {
+    pub(crate) fn cursor_leads(&self) -> bool {
         self.seat.pointer.pressed().is_empty()
             && matches!(self.seat.pointer.grab(), None | Some(PointerGrab::Menus))
             && self.shell.drag_icon.is_none()
@@ -1494,7 +1496,8 @@ impl State {
                 state.queue_frame();
                 state.next_frame.is_some_and(|due| due <= Instant::now())
             };
-            if state.backend.takes_frame() && due {
+            let draws = state.shell.performance.draws(Instant::now());
+            if state.backend.takes_frame(draws) && due {
                 // Input and replies reach clients before the frame is drawn.
                 state.flush();
                 state.frame();
@@ -1503,11 +1506,14 @@ impl State {
     }
 
     fn tell_taken(&mut self) {
+        let draws = self.shell.performance.draws(Instant::now());
         let taking: Vec<Output> = self
             .shell
             .outputs
             .iter()
-            .filter(|output| !self.backend.awaits_frame_on(output))
+            .filter(|output| {
+                !self.backend.awaits_frame_on(output) || self.backend.draws_ahead_on(output, draws)
+            })
             .cloned()
             .collect();
         let times: Vec<(Output, Duration)> = taking

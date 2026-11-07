@@ -48,7 +48,8 @@ use self::{
     lease::{Leases, Lendable},
     overlay::Overlay,
     pacing::{
-        Lead, Wake, callback_time, deadline, direct_lead, hitch, lead, sequence_at, shown_at,
+        Lead, Wake, ahead_lead, callback_time, deadline, direct_lead, hitch, lead, sequence_at,
+        shown_at,
     },
     picture::{Picture, drew},
     screen::{Drawing, Screen, ScreenHdr},
@@ -68,6 +69,7 @@ use crate::{
     geometry::{Physical, Size, Transform},
     night_light,
     outputs::{Mode, Output, PhysicalProperties, Subpixel, gamma::Ramps},
+    performance::Draws,
     presentation::{Presented, Refresh},
     protocols::{
         frames::meridian_output_frames_v1::MeridianOutputFramesV1,
@@ -662,22 +664,34 @@ impl Tty {
         self.log.is_some()
     }
 
-    /// Whether a frame drawn now could be queued on some display.
-    pub fn takes_frame(&self) -> bool {
+    /// Whether a frame drawn now could be queued on some display, or drawn
+    /// to follow the one queued, frames taking as long as `draws` tells.
+    pub fn takes_frame(&self, draws: Draws) -> bool {
+        let now = Instant::now();
+        let wait = self.wake.expected(now);
         !self.session.is_active()
             || (self.screens.is_empty() && self.virtuals.is_empty())
-            || self
-                .screens
-                .iter()
-                .any(|screen| !screen.queued || screen.lost(Instant::now()).is_some())
+            || self.screens.iter().any(|screen| {
+                !screen.queued
+                    || screen.lost(now).is_some()
+                    || ahead_of(screen, draws, wait).is_some()
+            })
             || self.virtuals.iter().any(|display| !display.is_queued())
+    }
+
+    /// Whether a frame drawn now on an output's display is drawn to follow
+    /// the one queued there, frames taking as long as `draws` tells.
+    pub fn draws_ahead_on(&self, output: &Output, draws: Draws) -> bool {
+        let wait = self.wake.expected(Instant::now());
+        self.screen(output)
+            .is_some_and(|screen| ahead_of(screen, draws, wait).is_some())
     }
 
     /// When the next frame is to be drawn: at the earliest deadline of the
     /// lit displays free to take one, else of those waiting to show one.
-    /// `draw` is the longest a frame took to draw lately, if one was drawn;
-    /// what the GPU is expected to wait after its rest is added to it.
-    pub fn frame_due(&self, now: Instant, draw: Option<Duration>) -> Option<Instant> {
+    /// `draws` tells how long frames took to draw lately; what the GPU is
+    /// expected to wait after its rest is added to it.
+    pub fn frame_due(&self, now: Instant, draws: Draws) -> Option<Instant> {
         if !self.session.is_active() {
             return None;
         }
@@ -690,16 +704,17 @@ impl Tty {
                 screen.refreshed,
                 screen.drawn_for.refresh(),
                 period,
-                lead_of(screen, draw, wait, period),
+                ahead_of(screen, draws, wait)
+                    .unwrap_or_else(|| lead_of(screen, draws.longest, wait, period)),
                 screen.following(),
                 screen.queued,
             )
         };
         let lit_virtuals = || self.virtuals.iter().filter(|display| !display.dark);
         let due_virtual =
-            |display: &VirtualDisplay| display.due(now, |period| lead(draw, wait, period));
+            |display: &VirtualDisplay| display.due(now, |period| lead(draws.longest, wait, period));
         lit()
-            .filter(|screen| !screen.queued)
+            .filter(|screen| !screen.queued || ahead_of(screen, draws, wait).is_some())
             .map(due)
             .chain(
                 lit_virtuals()
@@ -770,7 +785,10 @@ impl Tty {
             .find(|screen| screen.output == *output && screen.queued)
         {
             Some(screen) => {
-                screen.feedback = Some(feedback);
+                match &mut screen.ahead {
+                    Some(ahead) => ahead.feedback = Some(feedback),
+                    None => screen.feedback = Some(feedback),
+                }
                 None
             }
             None => Some(feedback),
@@ -882,7 +900,7 @@ impl Tty {
         let animating = shell.animating();
         let logging = self.log.is_some();
         let unfinished = std::mem::take(&mut self.waits_on_clients);
-        let longest_draw = shell.performance.longest_draw(now);
+        let draws = shell.performance.draws(now);
         let wait = self.wake.expected(now);
         // The shortest period of the displays that flipped to a frame the
         // GPU drew nothing of, and whether any frame gave the GPU work.
@@ -934,8 +952,14 @@ impl Tty {
                 screen.forget_queued();
             }
             // Its last frame not shown yet, a display draws nothing now: what
-            // it would show, glass blurred and all, is only for captures.
-            if screen.queued && !screen.dark && screen.captures.is_empty() {
+            // it would show, glass blurred and all, is only for captures. But
+            // while most frames take longer than one at a time leaves them,
+            // one is drawn to follow it.
+            let ahead = screen
+                .queued
+                .then(|| ahead_of(screen, draws, wait))
+                .flatten();
+            if screen.queued && ahead.is_none() && !screen.dark && screen.captures.is_empty() {
                 continue;
             }
             if screen.fourcc().is_none() {
@@ -951,10 +975,14 @@ impl Tty {
             let clear = screen.target.color(shell.desktop.look.wallpaper.primary);
             let period = refresh_period(&screen.output).unwrap_or(FRAME);
             let following = screen.following();
-            let lead = lead_of(screen, longest_draw, wait, period);
+            let lead = ahead.unwrap_or_else(|| lead_of(screen, draws.longest, wait, period));
             // Drawn as it will be when shown, so motion keeps an even pace
             // however late after a refresh drawing starts.
             let at = shown_at(now, screen.refreshed, period, following);
+            let at = match ahead {
+                Some(_) => at.max(screen.flip.aimed.unwrap_or(at)) + period,
+                None => at,
+            };
             let mut painted = self.gpu.output_elements(
                 &screen.output,
                 &screen.target,
@@ -985,7 +1013,7 @@ impl Tty {
                 .flatten();
             let free = !screen.queued;
             let drew = logging.then(|| drew(&painted.elements));
-            let direct;
+            let mut direct = false;
             let mut placed = None;
             let mut queued_or_held = held.is_some();
             if let Some((due, reason)) = held {
@@ -1004,7 +1032,18 @@ impl Tty {
                     warn!("the pacing log stops: {error}");
                     self.log = None;
                 }
-            } else if free && !unchanged && {
+            } else if ahead.is_some() && !unchanged && covering.is_none() && {
+                let on_plane = screen.place_cursor(&mut self.gpu, &painted);
+                let cursor = (!painted.cursor.is_empty()).then_some(!on_plane);
+                let elements = if on_plane {
+                    painted.without_cursor()
+                } else {
+                    std::mem::take(&mut painted.elements)
+                };
+                placed = Some(Instant::now());
+                let drawing = Drawing { at, cursor };
+                screen.queue_ahead(&mut self.gpu, elements, clear, logging, drawing)
+            } || free && !unchanged && {
                 let on_plane = screen.place_cursor(&mut self.gpu, &painted);
                 let cursor = (!painted.cursor.is_empty()).then_some(!on_plane);
                 let elements = if on_plane {
@@ -1057,7 +1096,7 @@ impl Tty {
                         moved_on_planes.map_or(period, |shortest: Duration| shortest.min(period)),
                     );
                 }
-                screen.flip = Flip {
+                let flip = Flip {
                     frame: now,
                     started,
                     listed,
@@ -1080,18 +1119,26 @@ impl Tty {
                     committed,
                     changes: logging.then(|| picture.changes(&screen.picture)),
                 };
-                if game.map(|(id, _)| id) != screen.game.map(|(id, _)| id) {
-                    screen.rhythm.forget();
+                match &mut screen.ahead {
+                    Some(follows) if ahead.is_some() => follows.flip = flip,
+                    _ => {
+                        screen.flip = flip;
+                        if game.map(|(id, _)| id) != screen.game.map(|(id, _)| id) {
+                            screen.rhythm.forget();
+                        }
+                        screen.queued_game = game.is_some() && game != screen.game;
+                        screen.game = game;
+                        screen.queued_at = now;
+                    }
                 }
-                screen.queued_game = game.is_some() && game != screen.game;
-                screen.game = game;
-                screen.queued_at = now;
                 screen.picture = picture;
                 changed.push(screen.output.clone());
             }
-            if free {
+            if free || ahead.is_some() && queued_or_held {
                 screen.drawn_for.drawn(at, queued_or_held);
                 screen.asked = None;
+            } else if ahead.is_some() {
+                screen.ahead_tried = true;
             }
             self.gpu.hand_out_drawn(
                 &mut screen.captures,
@@ -1130,7 +1177,11 @@ impl Tty {
             }
             // As the frame held back drew it, an animated cursor showing the
             // same image.
-            let at = screen.drawn_for.refresh().unwrap_or_else(Instant::now);
+            let at = screen
+                .flip
+                .aimed
+                .or_else(|| screen.drawn_for.refresh())
+                .unwrap_or_else(Instant::now);
             let painted = self
                 .gpu
                 .cursor_elements(&screen.output, &screen.target, shell, at);
@@ -1764,7 +1815,9 @@ impl State {
             warn!("the pacing log stops: {error}");
             tty.log = None;
         }
-        self.shell.performance.shown(tick.at, tick.late, None);
+        self.shell
+            .performance
+            .shown(tick.flip.ended, tick.at, tick.late, None);
         if self.frame_queued() {
             self.queue_frame();
         }
@@ -1858,10 +1911,18 @@ impl State {
                 };
                 feedback.presented(time, refresh, u64::from(flip.sequence), flags);
             }
-            shown = Some((screen.refreshed, late, screen.flip.hitch));
+            let drawn = screen.flip.ended;
+            let hitch = screen.flip.hitch;
+            let followed = tty.session.is_active() && screen.commit_ahead(&tty.device);
+            shown = Some((drawn, screen.refreshed, late, hitch, followed));
         }
-        if let Some((refreshed, late, hitch)) = shown {
-            self.shell.performance.shown(refreshed, late, hitch);
+        if let Some((drawn, refreshed, late, hitch, followed)) = shown {
+            self.shell.performance.shown(drawn, refreshed, late, hitch);
+            // Its commit held back, the cursor goes where the pointer is.
+            if followed {
+                let leads = self.cursor_leads();
+                self.backend.pointer_moved(&self.shell, leads);
+            }
         }
         if self.frame_queued() {
             self.queue_frame();
@@ -1904,6 +1965,14 @@ impl Tty {
             }
         }
     }
+}
+
+fn ahead_of(screen: &Screen, draws: Draws, wait: Duration) -> Option<Lead> {
+    let period = refresh_period(&screen.output).unwrap_or(FRAME);
+    screen
+        .draws_ahead()
+        .then(|| ahead_lead(draws, wait, period))
+        .flatten()
 }
 
 fn lead_of(screen: &Screen, draw: Option<Duration>, wait: Duration, period: Duration) -> Lead {

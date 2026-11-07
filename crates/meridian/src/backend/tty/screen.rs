@@ -197,6 +197,18 @@ pub struct Drawing {
     pub cursor: Option<bool>,
 }
 
+pub(super) struct Ahead {
+    slot: usize,
+    target: Texture,
+    ended: vulkan::Ended,
+    drawing: Drawing,
+    transform: Transform,
+    /// How it came to be, for the pacing log once it is shown.
+    pub flip: Flip,
+    /// What clients asked to hear of it.
+    pub feedback: Option<Presented>,
+}
+
 pub(super) struct CursorPlane {
     pub plane: Plane,
     swapchain: Swapchain,
@@ -252,6 +264,11 @@ pub(super) struct Screen {
     pub pending: Option<Pending>,
     /// What clients asked to hear of that frame, told once it is shown.
     pub feedback: Option<Presented>,
+    /// The frame drawn to follow it.
+    pub ahead: Option<Ahead>,
+    /// One was to be drawn and nothing had changed: what changes next is
+    /// drawn once that frame is shown, for the refresh after it.
+    pub ahead_tried: bool,
     /// The buffers a window covering the display is best handed over in:
     /// those its primary plane shows as they are first.
     pub scanout: Option<Feedback>,
@@ -351,6 +368,8 @@ impl Screen {
             queued: false,
             pending: None,
             feedback: None,
+            ahead: None,
+            ahead_tried: false,
             scanout: None,
             dark: false,
             gamma: None,
@@ -427,7 +446,9 @@ impl Screen {
     pub fn forget_contents(&mut self) {
         self.damage.reset();
         self.frames.forget();
+        self.ahead = None;
         if let Some(swapchain) = &mut self.swapchain {
+            swapchain.forget_ahead();
             swapchain.forget_contents();
         }
     }
@@ -459,6 +480,8 @@ impl Screen {
         }
         self.queued_game = false;
         self.feedback = None;
+        self.ahead = None;
+        self.ahead_tried = false;
         self.feed.take_made();
         if let Some(swapchain) = &mut self.swapchain {
             swapchain.forget_queued();
@@ -506,6 +529,7 @@ impl Screen {
     pub fn shown(&mut self) {
         self.queued = false;
         self.pending = None;
+        self.ahead_tried = false;
         match std::mem::replace(&mut self.primary_queued, Queued::Kept) {
             Queued::Kept => {}
             Queued::Swapchain => self.direct_shown = None,
@@ -600,6 +624,7 @@ impl Screen {
                     continue;
                 }
                 self.retired = self.swapchain.replace(swapchain).or(self.retired.take());
+                self.ahead = None;
                 self.targets = targets;
                 self.frames.forget();
                 self.damage.reset();
@@ -631,6 +656,7 @@ impl Screen {
             })
             .collect::<Result<Vec<_>, _>>()?;
         self.retired = self.swapchain.replace(swapchain).or(self.retired.take());
+        self.ahead = None;
         self.targets = targets;
         self.frames.forget();
         self.damage.reset();
@@ -793,6 +819,139 @@ impl Screen {
                 if !self.proven && error.os_error() == Some(libc::EINVAL) {
                     self.refused.push(swapchain.format());
                     self.swapchain = None;
+                }
+                false
+            }
+        }
+    }
+
+    /// Whether a frame may be drawn now for the refresh after the one a
+    /// frame is queued for: at a fixed rate, with the signal as committed,
+    /// no window covering the display, a composited queued frame instead of a
+    /// client's buffer, no overlays in use, and nothing taking pictures of
+    /// the display, all of which only a frame drawn after it is shown may
+    /// change.
+    pub fn draws_ahead(&self) -> bool {
+        self.queued
+            && self.ahead.is_none()
+            && !self.ahead_tried
+            && !self.dark
+            && !self.following()
+            && self.game.is_none()
+            && self.committed.as_ref() == Some(&self.wanted)
+            && !matches!(self.primary_queued, Queued::Client(_))
+            && self.direct_shown.is_none()
+            && self.overlays.iter().all(Overlay::is_off)
+            && self.captures.is_empty()
+            && self.captured.is_none()
+            && self
+                .swapchain
+                .as_ref()
+                .is_some_and(|swapchain| !swapchain.is_in_memory())
+    }
+
+    /// Draws what changed into a free buffer for the refresh after the one
+    /// a frame is queued for, to be committed once that one is shown:
+    /// whether there was anything to draw.
+    pub fn queue_ahead(
+        &mut self,
+        gpu: &mut Gpu,
+        elements: Vec<OutputElement>,
+        clear: [f32; 4],
+        logging: bool,
+        drawing: Drawing,
+    ) -> bool {
+        let Some(swapchain) = &self.swapchain else {
+            return false;
+        };
+        let Some((slot, age)) = swapchain.acquire() else {
+            return false;
+        };
+        let Some(target) = self.targets.get(slot).cloned().flatten() else {
+            return false;
+        };
+        let transform = self.output.current_transform();
+        let (width, height) = target.size();
+        let size =
+            transform.transform_size(Size::from((width.cast_signed(), height.cast_signed())));
+        let drawn = self.damage.changed_frame(elements, size, age, clear);
+        if drawn.is_empty() {
+            return false;
+        }
+        self.areas = logging.then(|| super::picture::areas(&drawn));
+        let rendered = gpu
+            .renderer
+            .frame(&target, (width, height))
+            .and_then(|mut frame| {
+                scene::draw(&mut frame, &drawn, size, transform, clear)?;
+                frame.finish()
+            });
+        let ended = match rendered {
+            Ok(ended) => ended,
+            Err(error) => {
+                warn!("{} could not be drawn: {error}", self.output.name());
+                self.damage.reset();
+                return false;
+            }
+        };
+        self.submitted = Some(Instant::now());
+        if let Some(swapchain) = &mut self.swapchain {
+            swapchain.ahead(slot);
+        }
+        self.ahead = Some(Ahead {
+            slot,
+            target,
+            ended,
+            drawing,
+            transform,
+            flip: Flip::new(Instant::now()),
+            feedback: None,
+        });
+        true
+    }
+
+    /// The frame queued was shown: commits the one drawn ahead of it, unless
+    /// the display or its signal changed since. Whether it did.
+    pub fn commit_ahead(&mut self, device: &Device) -> bool {
+        let Some(ahead) = self.ahead.take() else {
+            return false;
+        };
+        let Some(swapchain) = &mut self.swapchain else {
+            return false;
+        };
+        if self.queued || self.dark || self.committed.as_ref() != Some(&self.wanted) {
+            swapchain.forget_ahead();
+            return false;
+        }
+        let primary = Primary::Slot(ahead.slot);
+        let fence = ahead.ended.sync_file();
+        let committed = self.commit(
+            device,
+            &primary,
+            fence,
+            false,
+            false,
+            Some(ahead.drawing.at),
+        );
+        let Some(swapchain) = &mut self.swapchain else {
+            return false;
+        };
+        match committed {
+            Ok(()) => {
+                swapchain.queue_ahead();
+                self.keep_frame(&ahead.target, ahead.drawing, false, ahead.transform);
+                self.flip = ahead.flip;
+                self.feedback = ahead.feedback;
+                self.torn = false;
+                true
+            }
+            Err(error) => {
+                swapchain.forget_ahead();
+                if !std::mem::replace(&mut self.failing, true) {
+                    warn!(
+                        "{} did not take the frame drawn ahead: {error}",
+                        self.output.name()
+                    );
                 }
                 false
             }
@@ -1301,9 +1460,10 @@ impl Screen {
 
     /// Tells the commit held back where the cursor `painted` shows goes on
     /// the panel, the pointer having moved since its frame, while the plane
-    /// holds that image for it.
+    /// holds that image for it. That is the image committed: a frame drawn
+    /// ahead meanwhile may want another.
     pub fn follow_cursor(&self, painted: &Painted) {
-        let CursorShown::At(slot, _) = self.wanted_cursor else {
+        let CursorShown::At(slot, _) = self.committed_cursor else {
             return;
         };
         let (Some(cursor), Some(mode)) = (&self.cursor, self.wanted.mode) else {
