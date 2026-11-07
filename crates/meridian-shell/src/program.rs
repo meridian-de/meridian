@@ -116,21 +116,34 @@ pub struct State {
 }
 
 impl State {
-    fn merge(&mut self, update: &Map<String, Value>) {
+    fn merge(&mut self, update: &Map<String, Value>) -> bool {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let mut changed = false;
         for (key, value) in update {
-            match key.as_str() {
-                "icon" => self.icon = value.as_str().map(str::to_owned),
-                "label" => self.label = text(value),
-                "label_room" => self.label_room = text(value),
-                "tooltip" => self.tooltip = text(value),
-                "urgent" => self.urgent = value.as_bool().unwrap_or(false),
-                "menu" => self.menu = value.as_array().cloned().unwrap_or_default(),
-                "card" => self.card = Some(value.clone()).filter(Value::is_object),
-                _ => {}
-            }
+            changed |= match key.as_str() {
+                "icon" => put(&mut self.icon, value.as_str().map(str::to_owned)),
+                "label" => put(&mut self.label, text(value)),
+                "label_room" => put(&mut self.label_room, text(value)),
+                "tooltip" => put(&mut self.tooltip, text(value)),
+                "urgent" => put(&mut self.urgent, value.as_bool().unwrap_or(false)),
+                "menu" => put(
+                    &mut self.menu,
+                    value.as_array().cloned().unwrap_or_default(),
+                ),
+                "card" => put(&mut self.card, Some(value.clone()).filter(Value::is_object)),
+                _ => false,
+            };
         }
+        changed
     }
+}
+
+fn put<T: PartialEq>(field: &mut T, value: T) -> bool {
+    if *field == value {
+        return false;
+    }
+    *field = value;
+    true
 }
 
 pub struct Program {
@@ -340,8 +353,9 @@ impl Program {
     fn take_in(self: &Rc<Self>, line: &str) {
         match serde_json::from_str::<Value>(line) {
             Ok(Value::Object(update)) => {
-                self.state.borrow_mut().merge(&update);
-                self.notify_soon();
+                if self.state.borrow_mut().merge(&update) {
+                    self.notify_soon();
+                }
             }
             Ok(_) => self.bad_line("a line that is no object", line),
             Err(error) => self.bad_line(&error.to_string(), line),
@@ -554,5 +568,22 @@ impl Lines {
             }
             self.read.extend_from_slice(&chunk);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::State;
+
+    #[test]
+    fn a_line_saying_what_shows_already_changes_nothing() {
+        let mut state = State::default();
+        let line = json!({"label": "18°", "menu": [{"id": "refresh"}], "card": {"widgets": []}});
+        let update = line.as_object().expect("an object");
+        assert!(state.merge(update));
+        assert!(!state.merge(update));
+        assert!(state.merge(json!({"label": "19°"}).as_object().expect("an object")));
     }
 }
