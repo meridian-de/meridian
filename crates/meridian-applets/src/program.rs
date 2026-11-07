@@ -329,7 +329,7 @@ impl Places {
                     continue;
                 };
                 match source.kind {
-                    Kind::Git if commit.is_empty() => continue,
+                    Kind::Git if !sources::is_commit(commit) => continue,
                     Kind::Git => sources::checkout_folder(&source.name, commit),
                     Kind::Folder => source.folder(),
                 }

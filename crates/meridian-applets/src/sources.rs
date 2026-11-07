@@ -55,6 +55,10 @@ pub fn sources(settings: &gio::Settings) -> Vec<Source> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(name, (kind, location))| {
+            if !is_name(&name) {
+                tracing::warn!("passing over the applet source named {name:?}");
+                return None;
+            }
             let kind = match kind.as_str() {
                 GIT => Kind::Git,
                 FOLDER => Kind::Folder,
@@ -131,6 +135,9 @@ pub fn add(settings: &gio::Settings, kind: Kind, location: &str) -> Source {
 /// Takes the source `name` away, with its applets, then deletes what was
 /// fetched for it.
 pub async fn remove(settings: &gio::Settings, name: &str) {
+    if !is_name(name) {
+        return;
+    }
     let mut kept = sources(settings);
     kept.retain(|source| source.name != name);
     keep(settings, &kept);
@@ -157,6 +164,26 @@ pub async fn delete(folder: PathBuf) {
     }
 }
 
+/// Whether `name` can name a source and its folders: letters, digits,
+/// "-", "_" and ".", but first. Names are kept in the settings, where
+/// anything can be written, and folders named after them are deleted.
+pub fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character))
+}
+
+/// Whether `commit` is a commit's whole id, as an applet's folder is named
+/// after.
+pub fn is_commit(commit: &str) -> bool {
+    matches!(commit.len(), 40 | 64)
+        && commit
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+}
+
 /// Where the repository of the source `name` is cloned.
 pub fn clone_folder(name: &str) -> PathBuf {
     glib::user_cache_dir()
@@ -179,6 +206,9 @@ pub fn checkout_folder(name: &str, commit: &str) -> PathBuf {
 
 /// Deletes the checkouts of the source `name` but the one at `commit`.
 pub async fn remove_checkouts_but(name: &str, commit: &str) {
+    if !is_name(name) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(checkouts_folder(name)) else {
         return;
     };
@@ -477,6 +507,27 @@ mod tests {
         for checked_out in [clone_into.join("run"), approved.join("run")] {
             let kind = std::fs::symlink_metadata(&checked_out).expect("the program");
             assert!(kind.is_file(), "{}", checked_out.display());
+        }
+    }
+
+    #[test]
+    fn a_name_or_commit_that_could_lead_out_of_its_folder_is_none() {
+        for name in ["weather", "weather-2", "a.b_c"] {
+            assert!(is_name(name), "{name}");
+        }
+        for name in ["", ".", "..", ".hidden", "a/b", "a b"] {
+            assert!(!is_name(name), "{name}");
+        }
+        assert!(is_commit(&"a1".repeat(20)));
+        assert!(is_commit(&"0f".repeat(32)));
+        for commit in [
+            "",
+            "..",
+            "a1b2",
+            &"g".repeat(40),
+            &format!("../{}", "a".repeat(37)),
+        ] {
+            assert!(!is_commit(commit), "{commit}");
         }
     }
 
