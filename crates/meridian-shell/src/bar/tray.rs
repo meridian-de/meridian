@@ -309,6 +309,8 @@ impl Bars {
                 }
             }
             Event::Menu(Picked::Chose(id, _)) => self.icon_menu_chose(&id),
+            // The items read from an icon's menu carry no URI.
+            Event::Menu(Picked::Open(_)) => {}
             // Behind the chevron, its card stays.
             Event::MenuClosed if self.tray.behind_shown => self.tray.menu = None,
             Event::MenuClosed => self.menu_closed(),

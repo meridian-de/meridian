@@ -41,7 +41,9 @@ const LONGEST_LINE: usize = 1 << 20;
 /// How far apart programs placed together start, those placed as the
 /// shell starts among them, so they do not all start up at once.
 const STARTED_APART: Duration = Duration::from_millis(100);
-const FEATURES: &[&str] = &["resumed", "online", "visible", "style", "gauge", "readouts"];
+const FEATURES: &[&str] = &[
+    "resumed", "online", "visible", "style", "gauge", "readouts", "links",
+];
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;

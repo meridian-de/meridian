@@ -148,6 +148,13 @@ or `false` for a check item, `{"separator": true}`, or
 `{"label": "More", "submenu": [...]}`. An item with `"enabled": false` shows
 dimmed and cannot be chosen.
 
+A menu item, a button, a button by a card's title or an item of a list with
+`"uri"` in place of an id opens it with what opens it, a web page in the
+browser say, and closes the menu or the card; the program is not told. The
+shell starts what opens it with an activation token, so its window comes to
+the front. A shell that does this names `links` among the second protocol's
+features.
+
 A card is `{"title": "...", "widgets": [...]}`, its widgets one under the
 other:
 

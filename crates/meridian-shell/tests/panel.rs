@@ -3068,6 +3068,93 @@ fn an_applet_card_widget_shows_its_tooltip() {
     });
 }
 
+fn browser(session: &Session) -> PathBuf {
+    let opened = session.directory().join("opened");
+    let applications = session.directory().join("data/applications");
+    fs::create_dir_all(&applications).expect("the folder of apps");
+    fs::write(
+        applications.join("org.example.Browser.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Browser\n\
+             Exec=sh -c \"echo $1 ${{XDG_ACTIVATION_TOKEN:-none}} >> {}\" browser %u\n\
+             MimeType=x-scheme-handler/https;\nStartupNotify=true\n",
+            opened.display()
+        ),
+    )
+    .expect("the browser installed");
+    fs::write(
+        session.directory().join("config/mimeapps.list"),
+        "[Default Applications]\nx-scheme-handler/https=org.example.Browser.desktop\n",
+    )
+    .expect("the browser made the default");
+    opened
+}
+
+fn with_applet_and_browser(name: &str, script: &str) -> (Panel, PathBuf) {
+    Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                &format!("{{'': [('start', 'someone/{name}')]}}"),
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                &format!("{{'someone/{name}': ('local', '')}}"),
+            ),
+        |session| {
+            put_applet(session, name, script);
+            browser(session)
+        },
+    )
+}
+
+#[track_caller]
+fn wait_opened(opened: &std::path::Path, uri: &str) {
+    wait_until(&format!("{uri} opened"), || !read(opened).is_empty());
+    let said = read(opened);
+    let (shown, token) = said.trim().split_once(' ').expect("a URI and a token");
+    assert_eq!(shown, uri);
+    assert_ne!(token, "none", "started without an activation token");
+}
+
+#[test]
+fn an_applet_card_button_opens_its_uri() {
+    let (panel, opened) = with_applet_and_browser(
+        "link",
+        "echo '{\"card\": {\"widgets\": [{\"type\": \"buttons\", \
+         \"buttons\": [{\"label\": \"Go\", \"uri\": \"https://example.org/a\"}]}]}}'\n\
+         exec cat > /dev/null\n",
+    );
+    let top = open_card(&panel);
+    let (left, right) = panel.card_ends(top + 30);
+    let line = panel.card_lines(30)[0];
+    panel.session.compositor().click(left.midpoint(right), line);
+    wait_opened(&opened, "https://example.org/a");
+    wait_until("the card closed", || panel.menu_top(30).is_none());
+}
+
+#[test]
+fn an_applet_menu_item_opens_its_uri() {
+    let (panel, opened) = with_applet_and_browser(
+        "menulink",
+        "echo '{\"menu\": [{\"label\": \"Site\", \"uri\": \"https://example.org/b\"}]}'\n\
+         exec cat > /dev/null\n",
+    );
+    let compositor = panel.session.compositor();
+    wait_until("its menu", || {
+        compositor.click(30, 16);
+        compositor.settle();
+        panel.menu_top(30).is_some()
+    });
+    let top = panel.menu_top(30).expect("a menu");
+    let (left, right) = panel.card_ends(top + 20);
+    compositor.click(left.midpoint(right), top + 20);
+    wait_opened(&opened, "https://example.org/b");
+    wait_until("the menu closed", || panel.menu_top(30).is_none());
+}
+
 #[test]
 fn an_applet_started_again_while_its_card_shows_hears_it_opened() {
     let (panel, folder) = with_applet(

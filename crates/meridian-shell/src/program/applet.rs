@@ -75,6 +75,8 @@ pub enum Event {
     Slid(String, f64, bool),
     Pressed(String),
     Picked(String, String),
+    /// A button or an item with a URI pressed: the shell opens it.
+    Open(String),
     /// A slider let go of a while ago shows what the program tells.
     Settled,
     /// The wheel turned over it, by whole notches rightward and down.
@@ -89,6 +91,8 @@ pub enum Picked {
     Submenu(Vec<usize>),
     /// The item of an id chosen, a check item turned on or off.
     Chose(String, Option<bool>),
+    /// An item with a URI chosen.
+    Open(String),
 }
 
 /// What a program applet opens.
@@ -215,6 +219,10 @@ impl<M: Clone + 'static> Applet<M> {
             Event::Slid(id, value, held) => self.slid(id, value, held),
             Event::Pressed(id) => self.tell_card(&id, json!({})),
             Event::Picked(id, item) => self.tell_card(&id, json!({"item": item})),
+            Event::Open(uri) | Event::Menu(Picked::Open(uri)) => {
+                crate::apps::open_uri(&uri);
+                return false;
+            }
             Event::Scrolled(dx, dy) => {
                 self.program
                     .send(&json!({"event": "scroll", "dx": dx, "dy": dy}));
@@ -377,7 +385,11 @@ impl<M: Clone + 'static> Applet<M> {
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .map(|button| self.button(style, text(button, "label"), text(button, "id"))))
+                .map(|described| {
+                    let pressed =
+                        self.pressed(described, Event::Pressed(text(described, "id").to_owned()));
+                    button(style, text(described, "label"), pressed)
+                }))
             .spacing(BUTTONS_SPACING)
             .homogeneous(),
             "separator" => empty().least(0.0, 1.0).fill(Paint::Current(LINE)),
@@ -387,8 +399,8 @@ impl<M: Clone + 'static> Applet<M> {
                     .into_iter()
                     .flatten()
                     .map(|item| {
-                        let picked =
-                            (self.wrap)(Event::Picked(id.clone(), text(item, "id").to_owned()));
+                        let picked = self
+                            .pressed(item, Event::Picked(id.clone(), text(item, "id").to_owned()));
                         overlay([
                             words(text(item, "title"), DEFAULT_FONT, text(item, "subtitle"))
                                 .margin(ITEM_PADDING),
@@ -453,10 +465,14 @@ impl<M: Clone + 'static> Applet<M> {
                 switch(style, active)
                     .on_press((self.wrap)(Event::Switched(id.to_owned(), !active))),
             );
-        } else if let Some(pressed) = part.get("button").and_then(Value::as_str) {
+        } else if let Some(words) = part.get("button").and_then(Value::as_str) {
             shown.push(
-                self.button(style, pressed, id)
-                    .align(Align::End, Align::Center),
+                button(
+                    style,
+                    words,
+                    self.pressed(part, Event::Pressed(id.to_owned())),
+                )
+                .align(Align::End, Align::Center),
             );
         }
         row(shown).spacing(ROW_SPACING)
@@ -507,23 +523,18 @@ impl<M: Clone + 'static> Applet<M> {
         .radius(TITLE_BUTTON / 2.0)
         .flat_control(style)
         .align(Align::Center, Align::Center)
-        .on_press((self.wrap)(Event::Pressed(text(button, "id").to_owned())));
+        .on_press(self.pressed(button, Event::Pressed(text(button, "id").to_owned())));
         match button.get("tooltip").and_then(Value::as_str) {
             Some(tip) => shown.tooltip(tip),
             None => shown,
         }
     }
 
-    fn button(&self, style: &Style, words: &str, id: &str) -> View<M> {
-        overlay([label(words)
-            .font(HEADING_FONT)
-            .ellipsize()
-            .align(Align::Center, Align::Center)
-            .margin(BUTTON_PADDING)])
-        .least(0.0, BUTTON)
-        .radius(BUTTON / 2.0)
-        .control(style, true)
-        .on_press((self.wrap)(Event::Pressed(id.to_owned())))
+    fn pressed(&self, described: &Value, told: Event) -> M {
+        (self.wrap)(match described.get("uri").and_then(Value::as_str) {
+            Some(uri) => Event::Open(uri.to_owned()),
+            None => told,
+        })
     }
 }
 
@@ -584,6 +595,8 @@ fn described_sections<M>(
             let mut inner = path.to_vec();
             inner.push(at);
             MenuItem::new(label, picked(Picked::Submenu(inner))).opens_submenu()
+        } else if let Some(uri) = item.get("uri").and_then(Value::as_str) {
+            MenuItem::new(label, picked(Picked::Open(uri.to_owned())))
         } else {
             let id = text(item, "id").to_owned();
             match item.get("checked").and_then(Value::as_bool) {
@@ -620,6 +633,18 @@ pub fn gauge<M: 'static>(style: &Style, gauge: super::Gauge, width: f32, height:
             .align(Align::Start, Align::Center),
     ])
     .least(width, height)
+}
+
+fn button<M: 'static>(style: &Style, words: &str, pressed: M) -> View<M> {
+    overlay([label(words)
+        .font(HEADING_FONT)
+        .ellipsize()
+        .align(Align::Center, Align::Center)
+        .margin(BUTTON_PADDING)])
+    .least(0.0, BUTTON)
+    .radius(BUTTON / 2.0)
+    .control(style, true)
+    .on_press(pressed)
 }
 
 fn graph_of<M: 'static>(style: &Style, part: &Value) -> View<M> {
