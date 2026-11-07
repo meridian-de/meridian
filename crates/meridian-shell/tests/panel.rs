@@ -3234,6 +3234,51 @@ fn an_applet_that_is_a_program_shows_a_picture_as_its_icon() {
 }
 
 #[test]
+fn an_applet_that_is_a_program_with_a_picture_shows_it_asks_for_attention() {
+    let (panel, ()) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/urgent')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/urgent': ('local', '')}",
+            ),
+        |session| {
+            let picture = session.directory().join("red.png");
+            meridian_testing::Image {
+                width: 64,
+                height: 64,
+                pixels: [0xE0, 0x20, 0x20, 0xFF].repeat(64 * 64),
+            }
+            .write_png(&picture)
+            .expect("the picture");
+            put_applet(
+                session,
+                "urgent",
+                &format!(
+                    "echo '{{\"icon\": \"{}\", \"urgent\": true}}'\nexec cat > /dev/null\n",
+                    picture.display()
+                ),
+            );
+        },
+    );
+    let compositor = panel.session.compositor();
+    wait_until("the accent under the picture", || {
+        let shown = compositor.screenshot();
+        (4..60).any(|x| {
+            (20..32).any(|y| {
+                let [red, _, blue] = shown.pixel(x, y);
+                blue > 150 && u16::from(blue) > u16::from(red) + 80
+            })
+        })
+    });
+}
+
+#[test]
 fn an_applet_that_is_a_program_shows_its_manifest_s_icon_until_it_names_one() {
     let (panel, ()) = Panel::start_beside(
         Panel::builder()

@@ -8,8 +8,8 @@ use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, MENU_PADDING, MenuItem, Output, Side, Sides, Spring, View, icon, label, menu, menu_card,
-    overlay, row, style::Style,
+    Align, MENU_PADDING, MenuItem, Output, Paint, Side, Sides, Spring, View, empty, icon, label,
+    menu, menu_card, overlay, row, style::Style,
 };
 
 use super::{Bars, Message, Spot, dots, look::Look, privacy::is_streamed};
@@ -60,6 +60,8 @@ const KEPT: &[&str] = &[
     "workspace-dots",
 ];
 const LEFT_OUT_SPACING: f32 = 2.0;
+const URGENT_DOT: f32 = 4.0;
+const URGENT_DOT_GAP: f32 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Choice {
@@ -635,13 +637,23 @@ impl Bars {
     fn program_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
         let applet = self.programs.get(&spot.instance)?;
         let program = applet.program();
-        let face = apps::Face::named(program.icon())
-            .view(ICON)
-            .align(Align::Center, Align::Center);
-        let face = if program.state().urgent {
-            face.foreground(style.accent.color)
-        } else {
-            face
+        let named = apps::Face::named(program.icon());
+        let face = named.view(ICON).align(Align::Center, Align::Center);
+        // A symbolic icon asks for attention in the accent; a picture,
+        // which keeps its colors, with the dock's dot in the accent under
+        // it.
+        let face = match (program.state().urgent, named) {
+            (false, _) => face,
+            (true, apps::Face::Picture(_)) => overlay([
+                face,
+                empty()
+                    .least(URGENT_DOT, URGENT_DOT)
+                    .radius(URGENT_DOT / 2.0)
+                    .fill(Paint::Color(style.accent.color))
+                    .align(Align::Center, Align::Center)
+                    .offset(0.0, f32::midpoint(ICON, URGENT_DOT) + URGENT_DOT_GAP),
+            ]),
+            (true, _) => face.foreground(style.accent.color),
         };
         let mut content = vec![face];
         let state = program.state();
