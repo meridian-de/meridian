@@ -39,6 +39,10 @@ const LONGEST_LINE: usize = 1 << 20;
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
+/// How many lines wait to be written to a program that reads none, beside
+/// its newest settings and the newest value of each slider, which take
+/// the place of those before them.
+const MOST_WAITING: usize = 64;
 
 /// The applets enabled that can run, by id: looked for off the main loop,
 /// and again whenever which are enabled, or where from, changes.
@@ -173,7 +177,7 @@ pub struct Program {
     state: RefCell<State>,
     process: RefCell<Option<gio::Subprocess>>,
     scope: RefCell<Option<Scope>>,
-    queue: RefCell<VecDeque<String>>,
+    queue: RefCell<Waiting>,
     writing: Cell<bool>,
     ends: RefCell<Vec<Instant>>,
     /// When it last started, and how many times it was left broken since
@@ -494,7 +498,12 @@ impl Program {
         else {
             return;
         };
-        self.queue.borrow_mut().push_back(format!("{event}\n"));
+        if !self.queue.borrow_mut().push(event) {
+            tracing::warn!(
+                "applet {} reads nothing it is told; what it is told is left out",
+                self.instance
+            );
+        }
         if self.writing.replace(true) {
             return;
         }
@@ -504,7 +513,7 @@ impl Program {
                 let Some(program) = weak.upgrade() else {
                     return;
                 };
-                let Some(line) = program.queue.borrow_mut().pop_front() else {
+                let Some(line) = program.queue.borrow_mut().pop() else {
                     program.writing.set(false);
                     return;
                 };
@@ -521,6 +530,45 @@ impl Program {
                 }
             }
         });
+    }
+}
+
+#[derive(Default)]
+struct Waiting {
+    lines: VecDeque<(Option<String>, String)>,
+    /// Whether one was left out since it started.
+    full: bool,
+}
+
+impl Waiting {
+    fn push(&mut self, event: &Value) -> bool {
+        let stands_in = stands_in(event);
+        if stands_in.is_some() {
+            self.lines.retain(|(waiting, _)| *waiting != stands_in);
+        } else if self.lines.len() >= MOST_WAITING {
+            return std::mem::replace(&mut self.full, true);
+        }
+        self.lines.push_back((stands_in, format!("{event}\n")));
+        true
+    }
+
+    fn pop(&mut self) -> Option<String> {
+        self.lines.pop_front().map(|(_, line)| line)
+    }
+
+    fn clear(&mut self) {
+        self.lines.clear();
+        self.full = false;
+    }
+}
+
+/// What `event` tells all of, so that a later one makes it stale: the
+/// settings, or a slider's value.
+fn stands_in(event: &Value) -> Option<String> {
+    match event["event"].as_str()? {
+        "settings" => Some("settings".to_owned()),
+        "card" if event.get("value").is_some() => Some(format!("value {}", event["id"])),
+        _ => None,
     }
 }
 
@@ -639,7 +687,26 @@ impl Lines {
 mod tests {
     use serde_json::json;
 
-    use super::State;
+    use super::{State, Waiting};
+
+    #[test]
+    fn a_slider_s_newest_value_stands_in_for_those_before() {
+        let mut waiting = Waiting::default();
+        for value in [0.1, 0.2, 0.3] {
+            assert!(waiting.push(&json!({"event": "card", "id": "volume", "value": value})));
+            assert!(waiting.push(&json!({"event": "card", "id": "bass", "value": value / 2.0})));
+        }
+        assert!(waiting.push(&json!({"event": "card", "id": "go"})));
+        let lines: Vec<String> = std::iter::from_fn(|| waiting.pop()).collect();
+        assert_eq!(
+            lines,
+            [
+                "{\"event\":\"card\",\"id\":\"volume\",\"value\":0.3}\n",
+                "{\"event\":\"card\",\"id\":\"bass\",\"value\":0.15}\n",
+                "{\"event\":\"card\",\"id\":\"go\"}\n",
+            ]
+        );
+    }
 
     #[test]
     fn a_line_saying_what_shows_already_changes_nothing() {

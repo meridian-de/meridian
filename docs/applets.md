@@ -177,6 +177,10 @@ while there is neither a card nor a menu to open, and for the middle button.
 `opened` and `closed` follow the card, so the program can refresh what it shows
 while someone looks.
 
+While the program reads nothing, the shell keeps only the newest settings and
+the newest value of each slider, in place of those before, and 64 other lines
+beside them; what comes after those is left out.
+
 ## Sources and trust
 
 Applets are found in sources, listed in Settings > Panel:

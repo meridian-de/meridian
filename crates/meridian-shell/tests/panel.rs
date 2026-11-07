@@ -3182,6 +3182,81 @@ fn an_applet_that_is_a_program_hears_its_settings() {
 }
 
 #[test]
+fn an_applet_that_reads_nothing_is_kept_only_so_many_lines() {
+    let (panel, folder) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/deaf')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/deaf': ('local', '')}",
+            ),
+        |session| {
+            let folder = put_applet(session, "deaf", "exec python3 deaf.py\n");
+            // Its standard input holds a page, so the shell keeps the rest.
+            fs::write(
+                folder.join("deaf.py"),
+                "import fcntl, os, sys, time\n\
+                 fcntl.fcntl(0, 1031, 4096)\n\
+                 print('{\"label\": \"D\", \"menu\": [{\"id\": \"a\", \"label\": \"A\"}]}', \
+                 flush=True)\n\
+                 open('ready', 'w').close()\n\
+                 while not os.path.exists('go'):\n    time.sleep(0.05)\n\
+                 for line in sys.stdin:\n    open('events', 'a').write(line)\n",
+            )
+            .expect("the program");
+            let manifest = folder.join("applet.ini");
+            let mut text = fs::read_to_string(&manifest).expect("the manifest");
+            text.push_str("\n[Setting note]\nType=text\nName=Note\n");
+            fs::write(&manifest, text).expect("the manifest with a setting");
+            folder
+        },
+    );
+    wait_until("the program reading nothing", || {
+        folder.join("ready").exists()
+    });
+    let note = |count: usize| {
+        let mut command = panel.session.command("gsettings");
+        let value = format!("{count:02}").repeat(1000);
+        command.args([
+            "set",
+            "org.meridian.panel",
+            "applet-settings",
+            &format!("{{'someone/deaf': {{'note': <'{value}'>}}}}"),
+        ]);
+        assert!(command.status().expect("gsettings runs").success());
+    };
+    for count in 1..=10 {
+        note(count);
+    }
+    let compositor = panel.session.compositor();
+    compositor.move_pointer(30, 16);
+    compositor.settle();
+    for _ in 0..300 {
+        compositor.scroll(0.0, 1.0);
+    }
+    // Once its menu shows, every turn of the wheel before was told.
+    compositor.right_click(30, 16);
+    wait_until("its menu", || panel.menu_top(30).is_some());
+    note(11);
+    fs::write(folder.join("go"), "").expect("the program told to read");
+    let events = folder.join("events");
+    let newest = format!("\"note\":\"{}\"", "11".repeat(1000));
+    wait_until("the newest settings", || read(&events).contains(&newest));
+    std::thread::sleep(Duration::from_millis(500));
+    let events = read(&events);
+    let settings = events.matches("\"event\":\"settings\"").count();
+    let scrolls = events.matches("\"event\":\"scroll\"").count();
+    // A page of lines is in the pipe, and one more on its way into it.
+    assert!(settings <= 5, "{settings} settings");
+    assert!(scrolls <= 4096 / 38 + 1 + 64, "{scrolls} scrolls");
+}
+
+#[test]
 fn an_applet_from_a_repository_runs_at_the_commit_approved() {
     fn checked_out(folder: &std::path::Path) {
         fs::create_dir_all(folder).expect("the checkout");
