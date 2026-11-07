@@ -119,7 +119,7 @@ thread_local! {
 #[derive(Default)]
 struct Starts {
     shown: bool,
-    waiting: VecDeque<Weak<Program>>,
+    waiting: VecDeque<Weak<Process>>,
     pacing: bool,
 }
 
@@ -140,10 +140,10 @@ fn start_next() {
         starts.pacing = next.is_some();
         next
     });
-    let Some(program) = next else {
+    let Some(process) = next else {
         return;
     };
-    program.spawn();
+    process.spawn();
     glib::timeout_add_local_once(STARTED_APART, || {
         STARTS.with_borrow_mut(|starts| starts.pacing = false);
         start_next();
@@ -257,29 +257,15 @@ fn put<T: PartialEq>(field: &mut T, value: T) -> bool {
     true
 }
 
+/// An applet placed: what its program last said it shows there, and what
+/// it is told of what is done with it.
 pub struct Program {
-    manifest: Manifest,
+    process: Rc<Process>,
     instance: String,
     place: &'static str,
     settings: RefCell<Value>,
     state: RefCell<State>,
-    process: RefCell<Option<gio::Subprocess>>,
-    scope: RefCell<Option<Scope>>,
-    queue: RefCell<Waiting>,
-    writing: Cell<bool>,
-    ends: RefCell<Vec<Instant>>,
-    /// When it last started, and how many times it was left broken since
-    /// it last ran a while.
-    started: Cell<Option<Instant>>,
-    breaks: Cell<u32>,
-    error: RefCell<String>,
-    error_log: ErrorLog,
-    /// How many lines it wrote that are no JSON objects since it started.
-    bad_lines: Cell<usize>,
-    /// Whether what it showed was cut since it started.
-    cut: Cell<bool>,
     card_shown: Cell<bool>,
-    restart: RefCell<Option<glib::SourceId>>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     noticing: Cell<bool>,
 }
@@ -293,43 +279,33 @@ impl Program {
         place: &'static str,
         settings: Value,
     ) -> Rc<Self> {
+        let process = Process::new(manifest, instance.to_owned());
         let program = Rc::new(Self {
-            manifest,
+            process: Rc::clone(&process),
             instance: instance.to_owned(),
             place,
             settings: RefCell::new(settings),
             state: RefCell::default(),
-            process: RefCell::default(),
-            scope: RefCell::default(),
-            queue: RefCell::default(),
-            writing: Cell::new(false),
-            ends: RefCell::default(),
-            started: Cell::new(None),
-            breaks: Cell::new(0),
-            error: RefCell::default(),
-            error_log: ErrorLog::default(),
-            bad_lines: Cell::new(0),
-            cut: Cell::new(false),
             card_shown: Cell::new(false),
-            restart: RefCell::default(),
             changed: RefCell::default(),
             noticing: Cell::new(false),
         });
+        process.instances.borrow_mut().push(Rc::downgrade(&program));
         RUNNING_FROM.with_borrow_mut(|running| {
-            *running.entry(program.manifest.folder.clone()).or_default() += 1;
+            *running.entry(process.manifest.folder.clone()).or_default() += 1;
         });
-        STARTS.with_borrow_mut(|starts| starts.waiting.push_back(Rc::downgrade(&program)));
+        STARTS.with_borrow_mut(|starts| starts.waiting.push_back(Rc::downgrade(&process)));
         start_next();
         program
     }
 
     pub fn name(&self) -> &str {
-        &self.manifest.name
+        &self.process.manifest.name
     }
 
     /// The folder it runs in, another one for each commit approved.
     pub fn folder(&self) -> &std::path::Path {
-        &self.manifest.folder
+        &self.process.manifest.folder
     }
 
     pub fn state(&self) -> Ref<'_, State> {
@@ -348,7 +324,7 @@ impl Program {
             .icon
             .clone()
             .filter(|icon| !icon.is_empty())
-            .unwrap_or_else(|| self.manifest.icon.clone())
+            .unwrap_or_else(|| self.process.manifest.icon.clone())
     }
 
     /// What it says while the pointer rests on it.
@@ -393,17 +369,95 @@ impl Program {
 
     /// Tells it what its settings are now, as `panel` keeps them, unless
     /// it was told so already.
-    pub fn take_settings(self: &Rc<Self>, panel: &gio::Settings) {
+    pub fn take_settings(&self, panel: &gio::Settings) {
         let settings = settings_json(&meridian_applets::settings::values(
             panel,
             &self.instance,
-            &self.manifest.settings,
+            &self.process.manifest.settings,
         ));
         if *self.settings.borrow() == settings {
             return;
         }
         self.settings.replace(settings.clone());
         self.send(&json!({"event": "settings", "settings": settings}));
+    }
+
+    fn introduce(&self) {
+        let settings = self.settings.borrow().clone();
+        self.send(&json!({"event": "settings", "settings": settings}));
+        if self.card_shown.get() {
+            self.send(&json!({"event": "opened"}));
+        }
+    }
+
+    /// Tells it its card shows, or no longer does.
+    pub fn card_shown(&self, shown: bool) {
+        self.card_shown.set(shown);
+        self.send(&json!({"event": if shown { "opened" } else { "closed" }}));
+    }
+
+    /// Starts its program again now, broken or not, as Restart in its
+    /// menu asks.
+    pub fn restart(&self) {
+        self.process.restart();
+    }
+
+    /// Writes `event` to its program, as a line, after those before it;
+    /// while the program is not running, nothing is kept for it.
+    pub fn send(&self, event: &Value) {
+        self.process.send(event);
+    }
+}
+
+struct Process {
+    manifest: Manifest,
+    name: String,
+    instances: RefCell<Vec<Weak<Program>>>,
+    process: RefCell<Option<gio::Subprocess>>,
+    scope: RefCell<Option<Scope>>,
+    queue: RefCell<Waiting>,
+    writing: Cell<bool>,
+    ends: RefCell<Vec<Instant>>,
+    /// When it last started, and how many times it was left broken since
+    /// it last ran a while.
+    started: Cell<Option<Instant>>,
+    breaks: Cell<u32>,
+    error: RefCell<String>,
+    error_log: ErrorLog,
+    /// How many lines it wrote that are no JSON objects since it started.
+    bad_lines: Cell<usize>,
+    /// Whether what it showed was cut since it started.
+    cut: Cell<bool>,
+    restart: RefCell<Option<glib::SourceId>>,
+}
+
+impl Process {
+    fn new(manifest: Manifest, name: String) -> Rc<Self> {
+        Rc::new(Self {
+            manifest,
+            name,
+            instances: RefCell::default(),
+            process: RefCell::default(),
+            scope: RefCell::default(),
+            queue: RefCell::default(),
+            writing: Cell::new(false),
+            ends: RefCell::default(),
+            started: Cell::new(None),
+            breaks: Cell::new(0),
+            error: RefCell::default(),
+            error_log: ErrorLog::default(),
+            bad_lines: Cell::new(0),
+            cut: Cell::new(false),
+            restart: RefCell::default(),
+        })
+    }
+
+    fn instances(&self) -> Vec<Rc<Program>> {
+        self.instances
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect()
     }
 
     fn spawn(self: &Rc<Self>) {
@@ -413,12 +467,14 @@ impl Program {
                 | gio::SubprocessFlags::STDERR_PIPE,
         );
         launcher.set_cwd(&self.manifest.folder);
-        launcher.setenv("MERIDIAN_APPLET_INSTANCE", &self.instance, true);
-        launcher.setenv("MERIDIAN_APPLET_PLACE", self.place, true);
+        if let Some(program) = self.instances().first() {
+            launcher.setenv("MERIDIAN_APPLET_INSTANCE", &program.instance, true);
+            launcher.setenv("MERIDIAN_APPLET_PLACE", program.place, true);
+        }
         let scope = Scope::new();
         let command = scope.as_ref().map_or_else(
             || vec![self.manifest.exec.clone().into_os_string()],
-            |scope| scope.command(&self.instance, &self.manifest.exec),
+            |scope| scope.command(&self.name, &self.manifest.exec),
         );
         let command: Vec<&OsStr> = command.iter().map(OsString::as_os_str).collect();
         let process = match launcher.spawn(&command) {
@@ -439,52 +495,44 @@ impl Program {
         let waited = process.clone();
         glib::spawn_future_local(async move {
             let _ = waited.wait_future().await;
-            if let Some(program) = weak.upgrade()
-                && program.process.borrow().as_ref() == Some(&waited)
+            if let Some(running) = weak.upgrade()
+                && running.process.borrow().as_ref() == Some(&waited)
             {
-                program.process.replace(None);
-                program.scope.replace(None);
-                program.ended();
+                running.process.replace(None);
+                running.scope.replace(None);
+                running.ended();
             }
         });
         self.process.replace(Some(process));
         self.scope.replace(scope);
-        let settings = self.settings.borrow().clone();
-        self.send(&json!({"event": "settings", "settings": settings}));
-        if self.card_shown.get() {
-            self.send(&json!({"event": "opened"}));
+        for program in self.instances() {
+            program.introduce();
         }
-    }
-
-    /// Tells it its card shows, or no longer does.
-    pub fn card_shown(self: &Rc<Self>, shown: bool) {
-        self.card_shown.set(shown);
-        self.send(&json!({"event": if shown { "opened" } else { "closed" }}));
     }
 
     fn read_lines(self: &Rc<Self>, process: &gio::Subprocess) {
         let context = glib::MainContext::ref_thread_default();
         if let Some(stdout) = process.stdout_pipe() {
-            let (mut lines, weak) = (Lines::new(stdout, &self.instance), Rc::downgrade(self));
+            let (mut lines, weak) = (Lines::new(stdout, &self.name), Rc::downgrade(self));
             context.spawn_local_with_priority(READ_PRIORITY, async move {
                 while let Some(line) = lines.next().await {
-                    let Some(program) = weak.upgrade() else {
+                    let Some(running) = weak.upgrade() else {
                         break;
                     };
-                    program.take_in(&line);
+                    running.take_in(&line);
                 }
             });
         }
         if let Some(stderr) = process.stderr_pipe() {
-            let (mut lines, weak) = (Lines::new(stderr, &self.instance), Rc::downgrade(self));
+            let (mut lines, weak) = (Lines::new(stderr, &self.name), Rc::downgrade(self));
             context.spawn_local_with_priority(READ_PRIORITY, async move {
                 while let Some(line) = lines.next().await {
-                    let Some(program) = weak.upgrade() else {
+                    let Some(running) = weak.upgrade() else {
                         break;
                     };
                     if !line.trim().is_empty() {
-                        program.error_log.log(&program.instance, line.trim_end());
-                        program
+                        running.error_log.log(&running.name, line.trim_end());
+                        running
                             .error
                             .replace(cut(line.trim(), SHOWN_CHARS).to_owned());
                     }
@@ -493,17 +541,19 @@ impl Program {
         }
     }
 
-    fn take_in(self: &Rc<Self>, line: &str) {
+    fn take_in(&self, line: &str) {
         match serde_json::from_str::<Value>(line) {
             Ok(Value::Object(mut update)) => {
                 if fit(&mut update) && !self.cut.replace(true) {
                     tracing::warn!(
                         "applet {} shows more than the shell takes; the rest is cut",
-                        self.instance
+                        self.name
                     );
                 }
-                if self.state.borrow_mut().merge(&update) {
-                    self.notify_soon();
+                for program in self.instances() {
+                    if program.state.borrow_mut().merge(&update) {
+                        program.notify_soon();
+                    }
                 }
             }
             Ok(_) => self.bad_line("a line that is no object", line),
@@ -516,12 +566,19 @@ impl Program {
         self.bad_lines.set(count);
         if count <= LOGGED_BAD_LINES {
             let shown = cut(line, SHOWN_CHARS);
-            tracing::warn!("applet {}: {why}: {shown}", self.instance);
+            tracing::warn!("applet {}: {why}: {shown}", self.name);
         } else if count == LOGGED_BAD_LINES + 1 {
             tracing::warn!(
                 "applet {}: more lines that are no JSON objects, not logged",
-                self.instance
+                self.name
             );
+        }
+    }
+
+    fn show_broken(&self, broken: Option<&str>) {
+        for program in self.instances() {
+            program.state.borrow_mut().broken = broken.map(str::to_owned);
+            program.notify();
         }
     }
 
@@ -542,12 +599,8 @@ impl Program {
         };
         if ends >= ENDS_TO_BREAK {
             let error = self.error.borrow().clone();
-            tracing::warn!(
-                "applet {} keeps ending, the last error: {error}",
-                self.instance
-            );
-            self.state.borrow_mut().broken = Some(error);
-            self.notify();
+            tracing::warn!("applet {} keeps ending, the last error: {error}", self.name);
+            self.show_broken(Some(&error));
             let breaks = self.breaks.get();
             self.breaks.set(breaks + 1);
             self.start_after(if breaks == 0 { FIRST_RETRY } else { RETRY });
@@ -559,11 +612,10 @@ impl Program {
     fn start_after(self: &Rc<Self>, wait: Duration) {
         let weak = Rc::downgrade(self);
         let restart = glib::timeout_add_local_once(wait, move || {
-            if let Some(program) = weak.upgrade() {
-                program.restart.replace(None);
-                program.state.borrow_mut().broken = None;
-                program.notify();
-                program.spawn();
+            if let Some(process) = weak.upgrade() {
+                process.restart.replace(None);
+                process.show_broken(None);
+                process.spawn();
             }
         });
         if let Some(earlier) = self.restart.replace(Some(restart)) {
@@ -571,25 +623,21 @@ impl Program {
         }
     }
 
-    /// Starts it again now, broken or not, as Restart in its menu asks.
-    pub fn restart(self: &Rc<Self>) {
+    fn restart(self: &Rc<Self>) {
         if let Some(restart) = self.restart.take() {
             restart.remove();
         }
         self.ends.borrow_mut().clear();
         self.breaks.set(0);
-        self.state.borrow_mut().broken = None;
         if let Some(process) = self.process.take() {
             process.force_exit();
         }
         self.scope.replace(None);
-        self.notify();
+        self.show_broken(None);
         self.spawn();
     }
 
-    /// Writes `event` to the program, as a line, after those before it;
-    /// while it is not running, nothing is kept for it.
-    pub fn send(self: &Rc<Self>, event: &Value) {
+    fn send(self: &Rc<Self>, event: &Value) {
         let Some(stdin) = self
             .process
             .borrow()
@@ -601,7 +649,7 @@ impl Program {
         if !self.queue.borrow_mut().push(event) {
             tracing::warn!(
                 "applet {} reads nothing it is told; what it is told is left out",
-                self.instance
+                self.name
             );
         }
         if self.writing.replace(true) {
@@ -610,21 +658,21 @@ impl Program {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             loop {
-                let Some(program) = weak.upgrade() else {
+                let Some(process) = weak.upgrade() else {
                     return;
                 };
-                let Some(line) = program.queue.borrow_mut().pop() else {
-                    program.writing.set(false);
+                let Some(line) = process.queue.borrow_mut().pop() else {
+                    process.writing.set(false);
                     return;
                 };
-                drop(program);
+                drop(process);
                 if stdin
                     .write_all_future(line.into_bytes(), glib::Priority::DEFAULT)
                     .await
                     .is_err()
                 {
-                    if let Some(program) = weak.upgrade() {
-                        program.writing.set(false);
+                    if let Some(process) = weak.upgrade() {
+                        process.writing.set(false);
                     }
                     return;
                 }
@@ -674,14 +722,12 @@ fn stands_in(event: &Value) -> Option<String> {
 
 impl Drop for Program {
     fn drop(&mut self) {
-        if let Some(restart) = self.restart.take() {
-            restart.remove();
-        }
-        if let Some(process) = self.process.take() {
-            process.force_exit();
-        }
+        self.process
+            .instances
+            .borrow_mut()
+            .retain(|program| program.strong_count() > 0);
         let last = RUNNING_FROM.with_borrow_mut(|running| {
-            let folder = &self.manifest.folder;
+            let folder = &self.process.manifest.folder;
             let count = running.get_mut(folder).map(|count| {
                 *count -= 1;
                 *count
@@ -697,6 +743,17 @@ impl Drop for Program {
                 crate::motion::settings_if_installed(meridian_applets::PANEL_SCHEMA)
         {
             glib::spawn_future_local(async move { remove_unused_checkouts(&panel).await });
+        }
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        if let Some(restart) = self.restart.take() {
+            restart.remove();
+        }
+        if let Some(process) = self.process.take() {
+            process.force_exit();
         }
     }
 }
