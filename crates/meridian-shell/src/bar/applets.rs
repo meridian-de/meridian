@@ -643,9 +643,26 @@ impl Bars {
         } else {
             face
         };
+        let mut content = vec![face];
+        let state = program.state();
+        if !state.label.is_empty() {
+            let shown = |text: &str| label(text).font(FONT).align(Align::Start, Align::Center);
+            content.push(if state.label_room.is_empty() {
+                shown(&state.label)
+            } else {
+                overlay([shown(&state.label_room).opacity(0.0), shown(&state.label)])
+            });
+        }
+        drop(state);
         let (output, instance) = (spot.output.clone(), spot.instance.clone());
         let mut button = self
-            .button(style, on_glass, spot, face, PROGRAM_SIDES)
+            .button(
+                style,
+                on_glass,
+                spot,
+                row(content).spacing(WINDOW_SPACING),
+                PROGRAM_SIDES,
+            )
             .on_secondary_press(move |_, _| Message::Secondary(output.clone(), instance.clone()))
             .opens_menu()
             .tooltip(program.tooltip());

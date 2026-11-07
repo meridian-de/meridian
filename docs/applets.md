@@ -109,6 +109,7 @@ what changed. A key left out stays as it was; `null` clears it.
 | --- | --- |
 | `icon` | An icon name, or the absolute path of a picture |
 | `label` | Text beside the icon on the panel |
+| `label_room` | Text as wide as the room kept for the label, such as `100%`, so the button keeps its width as the label changes |
 | `tooltip` | Shown while the pointer rests on it |
 | `urgent` | `true` asks for attention |
 | `menu` | A list of menu items |

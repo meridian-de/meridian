@@ -48,7 +48,10 @@
 //! ```
 //!
 //! An icon is a name from the icon theme or the path of a picture; until
-//! the program names one, the manifest's shows. A primary click opens the card while there is one, else the menu; a
+//! the program names one, the manifest's shows. A label shows beside it on
+//! the panel; `label_room` is text as wide as the room kept for it, "100%"
+//! say, so that its figures changing do not move what is beside it. A
+//! primary click opens the card while there is one, else the menu; a
 //! secondary click opens the menu. What is done with it comes to the
 //! program's standard input, one JSON object a line:
 //!

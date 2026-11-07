@@ -102,6 +102,9 @@ pub struct State {
     /// An icon name, or the path of a picture.
     pub icon: Option<String>,
     pub label: String,
+    /// Text as wide as the room kept for the label, so that its figures
+    /// changing do not move what is beside it.
+    pub label_room: String,
     pub tooltip: String,
     pub urgent: bool,
     pub menu: Vec<Value>,
@@ -117,6 +120,7 @@ impl State {
             match key.as_str() {
                 "icon" => self.icon = value.as_str().map(str::to_owned),
                 "label" => self.label = text(value),
+                "label_room" => self.label_room = text(value),
                 "tooltip" => self.tooltip = text(value),
                 "urgent" => self.urgent = value.as_bool().unwrap_or(false),
                 "menu" => self.menu = value.as_array().cloned().unwrap_or_default(),

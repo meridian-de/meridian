@@ -3083,6 +3083,20 @@ fn an_applet_that_is_a_program_shows_its_manifest_s_icon_until_it_names_one() {
     });
 }
 
+#[test]
+fn an_applet_that_is_a_program_shows_its_label() {
+    let (panel, _) = with_applet(
+        "label",
+        "echo '{\"icon\": \"weather-clear-symbolic\", \"label\": \"WWWWWW\"}'\n\
+         exec cat > /dev/null\n",
+    );
+    let compositor = panel.session.compositor();
+    wait_until("the label beside the icon", || {
+        let shown = compositor.screenshot();
+        (60..120).any(|x| shown.pixel(x, 16).iter().all(|&channel| channel > 200))
+    });
+}
+
 fn resident(pid: u32) -> u64 {
     fs::read_to_string(format!("/proc/{pid}/status"))
         .expect("the process's status")
