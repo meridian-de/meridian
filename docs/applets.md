@@ -115,7 +115,9 @@ network, may not have been there yet.
 ## What it shows
 
 Each line on standard output is a JSON object, at most a mebibyte long, saying
-what changed. A key left out stays as it was; `null` clears it.
+what changed. A key left out stays as it was; `null` clears it. A card shows at
+most 200 widgets, a list or a menu 500 items, and a text 4096 characters; what
+is past them is cut.
 
 | Key | |
 | --- | --- |

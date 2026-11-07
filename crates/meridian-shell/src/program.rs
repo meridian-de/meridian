@@ -43,6 +43,9 @@ const CHUNK: usize = 64 * 1024;
 /// its newest settings and the newest value of each slider, which take
 /// the place of those before them.
 const MOST_WAITING: usize = 64;
+const MOST_WIDGETS: usize = 200;
+const MOST_ITEMS: usize = 500;
+const MOST_CHARS: usize = 4096;
 
 /// The applets enabled that can run, by id: looked for off the main loop,
 /// and again whenever which are enabled, or where from, changes.
@@ -161,6 +164,49 @@ impl State {
     }
 }
 
+fn fit(update: &mut Map<String, Value>) -> bool {
+    let mut cut = false;
+    if let Some(Value::Array(widgets)) = update
+        .get_mut("card")
+        .and_then(|card| card.get_mut("widgets"))
+    {
+        cut = widgets.len() > MOST_WIDGETS;
+        widgets.truncate(MOST_WIDGETS);
+    }
+    for value in update.values_mut() {
+        cut |= cut_to_size(value);
+    }
+    cut
+}
+
+fn cut_to_size(value: &mut Value) -> bool {
+    match value {
+        Value::String(text) => match text.char_indices().nth(MOST_CHARS) {
+            Some((at, _)) => {
+                text.truncate(at);
+                true
+            }
+            None => false,
+        },
+        Value::Array(items) => {
+            let mut cut = items.len() > MOST_ITEMS;
+            items.truncate(MOST_ITEMS);
+            for item in items {
+                cut |= cut_to_size(item);
+            }
+            cut
+        }
+        Value::Object(fields) => {
+            let mut cut = false;
+            for field in fields.values_mut() {
+                cut |= cut_to_size(field);
+            }
+            cut
+        }
+        _ => false,
+    }
+}
+
 fn put<T: PartialEq>(field: &mut T, value: T) -> bool {
     if *field == value {
         return false;
@@ -188,6 +234,8 @@ pub struct Program {
     error_log: ErrorLog,
     /// How many lines it wrote that are no JSON objects since it started.
     bad_lines: Cell<usize>,
+    /// Whether what it showed was cut since it started.
+    cut: Cell<bool>,
     card_shown: Cell<bool>,
     restart: RefCell<Option<glib::SourceId>>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
@@ -219,6 +267,7 @@ impl Program {
             error: RefCell::default(),
             error_log: ErrorLog::default(),
             bad_lines: Cell::new(0),
+            cut: Cell::new(false),
             card_shown: Cell::new(false),
             restart: RefCell::default(),
             changed: RefCell::default(),
@@ -340,6 +389,7 @@ impl Program {
         self.queue.borrow_mut().clear();
         self.writing.set(false);
         self.bad_lines.set(0);
+        self.cut.set(false);
         self.started.set(Some(Instant::now()));
         self.read_lines(&process);
         let weak = Rc::downgrade(self);
@@ -401,7 +451,13 @@ impl Program {
 
     fn take_in(self: &Rc<Self>, line: &str) {
         match serde_json::from_str::<Value>(line) {
-            Ok(Value::Object(update)) => {
+            Ok(Value::Object(mut update)) => {
+                if fit(&mut update) && !self.cut.replace(true) {
+                    tracing::warn!(
+                        "applet {} shows more than the shell takes; the rest is cut",
+                        self.instance
+                    );
+                }
                 if self.state.borrow_mut().merge(&update) {
                     self.notify_soon();
                 }
@@ -687,7 +743,39 @@ impl Lines {
 mod tests {
     use serde_json::json;
 
-    use super::{State, Waiting};
+    use super::{MOST_CHARS, MOST_ITEMS, MOST_WIDGETS, State, Waiting, fit};
+
+    #[test]
+    fn what_a_program_shows_is_cut_to_the_most_the_shell_takes() {
+        let long = "é".repeat(MOST_CHARS + 10);
+        let mut items: Vec<_> = (0..MOST_ITEMS + 10)
+            .map(|item| json!({"id": item.to_string()}))
+            .collect();
+        items[0]["label"] = json!(long);
+        let widgets: Vec<_> = (0..MOST_WIDGETS + 10)
+            .map(|_| json!({"type": "list", "items": items}))
+            .collect();
+        let mut update = json!({
+            "label": long,
+            "menu": [{"label": "More", "submenu": items}],
+            "card": {"widgets": widgets},
+        });
+        let update = update.as_object_mut().expect("an object");
+        assert!(fit(update));
+        let chars =
+            |value: &serde_json::Value| value.as_str().map_or(0, |text| text.chars().count());
+        assert_eq!(chars(&update["label"]), MOST_CHARS);
+        let submenu = update["menu"][0]["submenu"].as_array().expect("a submenu");
+        assert_eq!(submenu.len(), MOST_ITEMS);
+        assert_eq!(chars(&submenu[0]["label"]), MOST_CHARS);
+        let widgets = update["card"]["widgets"].as_array().expect("widgets");
+        assert_eq!(widgets.len(), MOST_WIDGETS);
+        assert_eq!(
+            widgets[0]["items"].as_array().map(Vec::len),
+            Some(MOST_ITEMS)
+        );
+        assert!(!fit(update));
+    }
 
     #[test]
     fn a_slider_s_newest_value_stands_in_for_those_before() {
