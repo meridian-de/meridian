@@ -3,7 +3,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::HashMap,
     hash::Hash,
     rc::{Rc, Weak},
     time::{Duration, Instant},
@@ -1873,7 +1873,7 @@ impl Drawn {
             let mut pictures = display.shared().pictures.borrow_mut();
             let mut asking = picture::Asking {
                 pictures: &mut pictures,
-                asked: HashSet::new(),
+                asked: HashMap::new(),
             };
             let mut drawing = Drawing {
                 typesetter: &mut *typesetter,

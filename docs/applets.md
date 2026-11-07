@@ -153,7 +153,9 @@ other:
 | `list` | `id`, `items`: a list of `{"id", "title", "subtitle"}` |
 
 A picture, as an icon or on a card, is read from a regular file and scaled
-down to 1024 pixels a side when it is larger.
+down to 1024 pixels a side when it is larger. It is read again whenever the
+file changes, written over or another put in its place, so a program can draw
+a picture it shows into the same file.
 
 A widget of a type the shell does not know shows its `text` if it has one, and
 nothing otherwise, so a card written for a later shell still reads on an older

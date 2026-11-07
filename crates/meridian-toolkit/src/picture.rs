@@ -3,7 +3,7 @@
 //! of the connection to draw for as long as one of them shows the picture.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::File,
     io::{self, Write},
     os::fd::AsFd,
@@ -11,6 +11,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
+use gio::prelude::*;
 use meridian_canvas::ImageId;
 use rustix::fs::MemfdFlags;
 use wayland_client::{
@@ -61,6 +62,11 @@ struct Kept {
     shown: usize,
     picture: Picture,
     waiting: Vec<Ready>,
+    generation: u64,
+    drawn: usize,
+    earlier: Vec<(u64, MeridianCanvasImageV1, usize)>,
+    again: Option<glib::JoinHandle<()>>,
+    _watch: Option<gio::FileMonitor>,
 }
 
 type Ready = Box<dyn FnOnce(bool)>;
@@ -100,14 +106,47 @@ impl Pictures {
         }
     }
 
-    fn shown(&mut self, before: &HashSet<PathBuf>, now: &HashSet<PathBuf>) {
-        for path in now.difference(before) {
-            if let Some(kept) = self.kept.get_mut(path) {
+    fn shown(&mut self, before: &HashMap<PathBuf, u64>, now: &HashMap<PathBuf, u64>) {
+        for (path, generation) in now {
+            let Some(kept) = self.kept.get_mut(path) else {
+                continue;
+            };
+            if !before.contains_key(path) {
                 kept.shown += 1;
             }
+            if before.get(path) != Some(generation) && kept.generation == *generation {
+                kept.drawn += 1;
+            }
         }
-        for path in before.difference(now) {
-            self.let_go(path);
+        for (path, generation) in before {
+            if now.get(path) != Some(generation) {
+                self.undrawn(path, *generation);
+            }
+            if !now.contains_key(path) {
+                self.let_go(path);
+            }
+        }
+    }
+
+    fn undrawn(&mut self, path: &Path, generation: u64) {
+        let Some(kept) = self.kept.get_mut(path) else {
+            return;
+        };
+        if kept.generation == generation {
+            kept.drawn = kept.drawn.saturating_sub(1);
+            return;
+        }
+        let Some(at) = kept
+            .earlier
+            .iter()
+            .position(|(earlier, ..)| *earlier == generation)
+        else {
+            return;
+        };
+        let surfaces = &mut kept.earlier[at].2;
+        *surfaces = surfaces.saturating_sub(1);
+        if *surfaces == 0 {
+            kept.earlier.remove(at).1.destroy();
         }
     }
 
@@ -119,26 +158,53 @@ impl Pictures {
         if kept.shown > 0 {
             return;
         }
-        match self.kept.remove(path).map(|kept| kept.picture) {
-            Some(Picture::Reading(reading)) => reading.abort(),
-            Some(Picture::Read { object, .. }) => object.destroy(),
-            Some(Picture::Unreadable) | None => {}
+        let Some(kept) = self.kept.remove(path) else {
+            return;
+        };
+        match kept.picture {
+            Picture::Reading(reading) => reading.abort(),
+            Picture::Read { object, .. } => object.destroy(),
+            Picture::Unreadable => {}
+        }
+        if let Some(again) = kept.again {
+            again.abort();
+        }
+        for (_, object, _) in kept.earlier {
+            object.destroy();
         }
     }
 
-    fn read(&self, path: &Path) -> Picture {
-        if self.shm.is_none() {
-            tracing::warn!("cannot hand {} over without wl_shm", path.display());
-            return Picture::Unreadable;
+    fn changed(&mut self, path: &Path) {
+        let Some(kept) = self.kept.get(path) else {
+            return;
+        };
+        let read = matches!(kept.picture, Picture::Read { .. });
+        let reading = self.read(path, read);
+        let Some(kept) = self.kept.get_mut(path) else {
+            return;
+        };
+        let earlier = if read {
+            kept.again.replace(reading)
+        } else {
+            match std::mem::replace(&mut kept.picture, Picture::Reading(reading)) {
+                Picture::Reading(earlier) => Some(earlier),
+                Picture::Read { .. } | Picture::Unreadable => None,
+            }
+        };
+        if let Some(earlier) = earlier {
+            earlier.abort();
         }
+    }
+
+    fn read(&self, path: &Path, again: bool) -> glib::JoinHandle<()> {
         let (shared, largest) = (self.shared.clone(), self.largest);
         let path = path.to_owned();
-        let reading = glib::MainContext::ref_thread_default().spawn_local(async move {
+        glib::MainContext::ref_thread_default().spawn_local(async move {
             let decoded = decode(&path, largest).await;
             let Some(shared) = shared.upgrade() else {
                 return;
             };
-            let (read, waiting) = shared.pictures.borrow_mut().decoded(&path, decoded);
+            let (read, waiting) = shared.pictures.borrow_mut().decoded(&path, decoded, again);
             shared.heard.borrow_mut().changed = true;
             let display = Display(shared);
             display.flush();
@@ -146,11 +212,15 @@ impl Pictures {
                 ready(read);
             }
             display.tell();
-        });
-        Picture::Reading(reading)
+        })
     }
 
-    fn decoded(&mut self, path: &Path, decoded: Result<Pixels, DecodeError>) -> (bool, Vec<Ready>) {
+    fn decoded(
+        &mut self,
+        path: &Path,
+        decoded: Result<Pixels, DecodeError>,
+        again: bool,
+    ) -> (bool, Vec<Ready>) {
         if !self.kept.contains_key(path) {
             return (false, Vec::new());
         }
@@ -171,23 +241,67 @@ impl Pictures {
         let Some(kept) = self.kept.get_mut(path) else {
             return (false, Vec::new());
         };
-        kept.picture = picture;
-        (read, std::mem::take(&mut kept.waiting))
+        if !again {
+            kept.picture = picture;
+            return (read, std::mem::take(&mut kept.waiting));
+        }
+        kept.again = None;
+        if !read {
+            return (false, Vec::new());
+        }
+        if let Picture::Read { object, .. } = std::mem::replace(&mut kept.picture, picture) {
+            if kept.drawn > 0 {
+                kept.earlier.push((kept.generation, object, kept.drawn));
+            } else {
+                object.destroy();
+            }
+        }
+        kept.generation += 1;
+        kept.drawn = 0;
+        (true, Vec::new())
     }
 
     fn kept(&mut self, path: &Path) -> &mut Kept {
         if !self.kept.contains_key(path) {
-            let picture = self.read(path);
+            let picture = if self.shm.is_none() {
+                tracing::warn!("cannot hand {} over without wl_shm", path.display());
+                Picture::Unreadable
+            } else {
+                Picture::Reading(self.read(path, false))
+            };
             self.kept.insert(
                 path.to_owned(),
                 Kept {
                     shown: 0,
                     picture,
                     waiting: Vec::new(),
+                    generation: 0,
+                    drawn: 0,
+                    earlier: Vec::new(),
+                    again: None,
+                    _watch: self.watch(path),
                 },
             );
         }
         self.kept.get_mut(path).expect("kept")
+    }
+
+    fn watch(&self, path: &Path) -> Option<gio::FileMonitor> {
+        let watch = gio::File::for_path(path)
+            .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+            .inspect_err(|error| tracing::debug!("{} is not watched: {error}", path.display()))
+            .ok()?;
+        let (shared, path) = (self.shared.clone(), path.to_owned());
+        watch.connect_changed(move |_, _, _, event| {
+            if matches!(
+                event,
+                gio::FileMonitorEvent::ChangesDoneHint | gio::FileMonitorEvent::Created
+            ) && let Some(shared) = shared.upgrade()
+            {
+                shared.pictures.borrow_mut().changed(&path);
+            }
+        });
+        Some(watch)
     }
 
     pub(crate) fn next_handle(&mut self) -> io::Result<ImageId> {
@@ -442,21 +556,27 @@ fn fitted((width, height): (u32, u32), largest: u32) -> Option<(u32, u32)> {
 
 #[derive(Default)]
 pub(crate) struct Shown {
-    paths: HashSet<PathBuf>,
+    paths: HashMap<PathBuf, u64>,
     shared: Weak<Shared>,
 }
 
 pub(crate) struct Asking<'a> {
     pub(crate) pictures: &'a mut Pictures,
-    pub(crate) asked: HashSet<PathBuf>,
+    pub(crate) asked: HashMap<PathBuf, u64>,
 }
 
 impl draw::Pictures for Asking<'_> {
     fn picture(&mut self, path: &Path) -> Option<(ImageId, (u32, u32))> {
-        if !self.asked.contains(path) {
-            self.asked.insert(path.to_owned());
+        let picture = self.pictures.picture(path);
+        if !self.asked.contains_key(path) {
+            let generation = self
+                .pictures
+                .kept
+                .get(path)
+                .map_or(0, |kept| kept.generation);
+            self.asked.insert(path.to_owned(), generation);
         }
-        self.pictures.picture(path)
+        picture
     }
 }
 
@@ -474,7 +594,7 @@ impl Shown {
 impl Shown {
     pub(crate) fn read(&self, display: &Display) -> bool {
         let pictures = display.shared().pictures.borrow();
-        self.paths.iter().all(|path| {
+        self.paths.keys().all(|path| {
             !matches!(
                 pictures.kept.get(path).map(|kept| &kept.picture),
                 Some(Picture::Reading(_))
@@ -489,7 +609,7 @@ impl Drop for Shown {
             shared
                 .pictures
                 .borrow_mut()
-                .shown(&self.paths, &HashSet::new());
+                .shown(&self.paths, &HashMap::new());
         }
     }
 }

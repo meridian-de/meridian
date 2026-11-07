@@ -1845,6 +1845,34 @@ fn a_picture_read_from_a_file_covers_its_place_cut_round() {
         .unwrap();
 }
 
+#[test]
+fn a_picture_whose_file_changes_is_drawn_anew() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("shown.png");
+    write_png(&path, 10, 10, |_| [0, 0xFF, 0, 0xFF]);
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Pictured { path: path.clone() });
+            let pixel = || compositor.screenshot().pixel(50, 50);
+            run_until("the green picture", || pixel() == [0, 0xFF, 0]);
+            let put = folder.path().join("put.png");
+            write_png(&put, 10, 10, |_| [0xFF, 0, 0, 0xFF]);
+            std::fs::rename(&put, &path).unwrap();
+            run_until("the red picture put in its place", || {
+                pixel() == [0xFF, 0, 0]
+            });
+            write_png(&path, 10, 10, |_| [0, 0, 0xFF, 0xFF]);
+            run_until("the picture written over in blue", || {
+                pixel() == [0, 0, 0xFF]
+            });
+        })
+        .unwrap();
+}
+
 #[derive(Debug, Clone)]
 enum Raising {
     Raise,
