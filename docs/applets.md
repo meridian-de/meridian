@@ -69,6 +69,7 @@ up once Settings or the shell looks again, at the latest after a restart.
 | `Exec` | The program, a path inside the folder; required. One that leads out of the folder, by an absolute path, `..` or a link, leaves the applet out. |
 | `Places` | `panel;` (the default) or `panel;dock;`. |
 | `Instances` | `shared` runs one program for all the places the applet has, rather than one each; see below. |
+| `Protocol` | The protocol it is written for, `1` unless it says; see below. One for a later protocol than the shell speaks is left out. |
 
 Each setting is a group `[Setting KEY]`, drawn as a row of the applet's settings
 in the order the groups come:
@@ -185,6 +186,16 @@ while someone looks.
 While the program reads nothing, the shell keeps only the newest settings and
 the newest value of each slider, in place of those before, and 64 other lines
 beside them; what comes after those is left out.
+
+## The second protocol
+
+A program whose manifest says `Protocol=2` is told first what the shell does
+beyond the first protocol, as names it can look for before relying on them:
+
+    {"event": "hello", "protocol": 2, "features": [...]}
+
+It then hears the events of the second protocol as well. One written for the
+first hears none of them, so it keeps working as it did.
 
 ## Shared by its instances
 

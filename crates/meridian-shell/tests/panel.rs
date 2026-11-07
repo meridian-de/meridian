@@ -3173,6 +3173,45 @@ fn an_applet_shared_by_its_instances_runs_once() {
 }
 
 #[test]
+fn an_applet_for_the_second_protocol_is_told_what_the_shell_does() {
+    let (_panel, folder) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/second'), ('start', 'someone/first')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/second': ('local', ''), 'someone/first': ('local', '')}",
+            ),
+        |session| {
+            let script = "while read -r line; do echo \"$line\" >> events; done\n";
+            put_applet(session, "first", script);
+            let folder = put_applet(session, "second", script);
+            let manifest = folder.join("applet.ini");
+            let mut text = fs::read_to_string(&manifest).expect("the manifest");
+            text.push_str("Protocol=2\n");
+            fs::write(&manifest, text).expect("the manifest for the second protocol");
+            folder
+        },
+    );
+    let events = folder.join("events");
+    wait_until("its settings", || read(&events).lines().count() == 2);
+    let told = read(&events);
+    let first: serde_json::Value =
+        serde_json::from_str(told.lines().next().expect("a line")).expect("an event");
+    assert_eq!(first["event"], "hello");
+    assert_eq!(first["protocol"], 2);
+    assert!(first["features"].is_array());
+    let other = folder.with_file_name("first").join("events");
+    wait_until("the other's settings", || !read(&other).is_empty());
+    assert!(read(&other).starts_with("{\"event\":\"settings\""));
+    assert!(!read(&other).contains("hello"));
+}
+
+#[test]
 fn an_applet_that_keeps_ending_is_given_up_on() {
     let (_panel, folder) = with_applet(
         "ending",

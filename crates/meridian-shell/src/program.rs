@@ -39,6 +39,7 @@ const LONGEST_LINE: usize = 1 << 20;
 /// How far apart programs placed together start, those placed as the
 /// shell starts among them, so they do not all start up at once.
 const STARTED_APART: Duration = Duration::from_millis(100);
+const FEATURES: &[&str] = &[];
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
@@ -546,6 +547,13 @@ impl Process {
         });
         self.process.replace(Some(process));
         self.scope.replace(scope);
+        if self.manifest.protocol >= 2 {
+            self.send(&json!({
+                "event": "hello",
+                "protocol": meridian_applets::program::PROTOCOL,
+                "features": FEATURES,
+            }));
+        }
         for program in self.instances() {
             program.introduce();
         }

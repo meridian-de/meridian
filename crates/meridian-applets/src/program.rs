@@ -102,6 +102,9 @@ pub const ENABLED: &str = "enabled-applets";
 pub const LOCAL_SOURCE: &str = "local";
 pub const MANIFEST: &str = "applet.ini";
 const GROUP: &str = "Applet";
+/// The protocol the shell speaks with programs; a manifest's `Protocol=`
+/// names the oldest it works with, the first unless it says.
+pub const PROTOCOL: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Manifest {
@@ -116,6 +119,8 @@ pub struct Manifest {
     /// Whether one shared process serves every instance (`Instances=shared`),
     /// instead of one process per instance.
     pub shared: bool,
+    /// The protocol it is written for.
+    pub protocol: u32,
     pub folder: PathBuf,
     /// What each instance can be set to, as its `[Setting <key>]` groups
     /// say.
@@ -137,14 +142,16 @@ pub enum ManifestError {
     Id { path: PathBuf, id: String },
     #[error("{}: the program {exec:?} is not in the applet's folder", .path.display())]
     Outside { path: PathBuf, exec: String },
+    #[error("{}: written for protocol {protocol:?}, the shell speaks {PROTOCOL}", .path.display())]
+    Protocol { path: PathBuf, protocol: String },
 }
 
 impl Manifest {
     /// The manifest in `folder`, translated as the locale has it.
     ///
     /// # Errors
-    /// When there is none, or it lacks an id, a name or a program, or the
-    /// id is not "author/name".
+    /// When there is none, or it lacks an id, a name or a program, the id
+    /// is not "author/name", or it is written for a later protocol.
     pub fn read(folder: &Path) -> Result<Self, ManifestError> {
         let path = folder.join(MANIFEST);
         let keyfile = glib::KeyFile::new();
@@ -176,6 +183,17 @@ impl Manifest {
         if !well_formed {
             return Err(ManifestError::Id { path, id });
         }
+        let protocol = match string("Protocol") {
+            None => 1,
+            Some(protocol) => protocol
+                .parse()
+                .ok()
+                .filter(|protocol| (1..=PROTOCOL).contains(protocol))
+                .ok_or(ManifestError::Protocol {
+                    path: path.clone(),
+                    protocol,
+                })?,
+        };
         let exec = string("Exec").ok_or_else(|| missing("Exec"))?;
         let exec = inside(folder, &exec).ok_or_else(|| ManifestError::Outside {
             path: path.clone(),
@@ -202,6 +220,7 @@ impl Manifest {
             exec,
             places,
             shared: string("Instances").as_deref() == Some("shared"),
+            protocol,
             folder: folder.to_owned(),
             settings: keyfile
                 .groups()
@@ -510,6 +529,30 @@ mod tests {
             Manifest::read(folder.path()),
             Err(ManifestError::Outside { .. })
         ));
+    }
+
+    #[test]
+    fn a_manifest_for_a_later_protocol_is_refused() {
+        let manifest = |protocol: &str| {
+            let folder = folder_with(&format!(
+                "[Applet]\nId=someone/x\nName=X\nExec=run\n{protocol}"
+            ));
+            Manifest::read(folder.path()).map(|manifest| manifest.protocol)
+        };
+        assert_eq!(manifest("").ok(), Some(1));
+        assert_eq!(
+            manifest(&format!("Protocol={PROTOCOL}\n")).ok(),
+            Some(PROTOCOL)
+        );
+        for later in [
+            format!("Protocol={}\n", PROTOCOL + 1),
+            "Protocol=two\n".to_owned(),
+        ] {
+            assert!(
+                matches!(manifest(&later), Err(ManifestError::Protocol { .. })),
+                "{later}"
+            );
+        }
     }
 
     #[test]
