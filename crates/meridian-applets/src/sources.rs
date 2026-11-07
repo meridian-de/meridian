@@ -241,7 +241,13 @@ async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, SourceErr
     if let Some(folder) = folder {
         launcher.set_cwd(folder);
     }
-    let mut command = vec![OsStr::new("git")];
+    // A link checked out could point out of what was approved: it is
+    // checked out as a file holding where it points.
+    let mut command = vec![
+        OsStr::new("git"),
+        OsStr::new("-c"),
+        OsStr::new("core.symlinks=false"),
+    ];
     command.extend_from_slice(args);
     let process = launcher.spawn(&command).map_err(SourceError::Run)?;
     let (out, err) = process
@@ -420,7 +426,7 @@ mod tests {
         run(&origin, &["init", "--quiet"]);
         commit(&origin, "First");
         let clone_into = folder.path().join("clone");
-        let context = glib::MainContext::default();
+        let context = glib::MainContext::new();
         let first = context
             .block_on(clone(origin.to_str().expect("a path"), &clone_into))
             .expect("a clone");
@@ -452,10 +458,33 @@ mod tests {
     }
 
     #[test]
+    fn a_link_in_a_repository_is_checked_out_as_a_file() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let origin = folder.path().join("origin");
+        std::fs::create_dir(&origin).expect("the origin");
+        run(&origin, &["init", "--quiet"]);
+        std::os::unix::fs::symlink("/bin/true", origin.join("run")).expect("a link");
+        commit(&origin, "Linked");
+        let clone_into = folder.path().join("clone");
+        let context = glib::MainContext::new();
+        let first = context
+            .block_on(clone(origin.to_str().expect("a path"), &clone_into))
+            .expect("a clone");
+        let approved = folder.path().join("checkouts").join(&first);
+        context
+            .block_on(check_out(&clone_into, &first, &approved))
+            .expect("a checkout");
+        for checked_out in [clone_into.join("run"), approved.join("run")] {
+            let kind = std::fs::symlink_metadata(&checked_out).expect("the program");
+            assert!(kind.is_file(), "{}", checked_out.display());
+        }
+    }
+
+    #[test]
     fn a_repository_that_is_not_there() {
         let folder = tempfile::tempdir().expect("a folder");
         let missing = folder.path().join("missing");
-        let result = glib::MainContext::default().block_on(clone(
+        let result = glib::MainContext::new().block_on(clone(
             missing.to_str().expect("a path"),
             &folder.path().join("clone"),
         ));

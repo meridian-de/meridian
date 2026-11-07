@@ -66,7 +66,7 @@ up once Settings or the shell looks again, at the latest after a restart.
 | `Name` | Shown in Settings and as the tooltip by default; required. `Name[de]=` and the like translate it. |
 | `Description` | Shown in the Add Applet list; translatable. |
 | `Icon` | An icon name from the theme, shown until the program says otherwise. |
-| `Exec` | The program, a path inside the folder; required. |
+| `Exec` | The program, a path inside the folder; required. One that leads out of the folder, by an absolute path, `..` or a link, leaves the applet out. |
 | `Places` | `panel;` (the default) or `panel;dock;`. |
 
 Each setting is a group `[Setting KEY]`, drawn as a row of the applet's settings
@@ -176,7 +176,9 @@ Applets are found in sources, listed in Settings > Panel:
   `~/.cache/meridian/applets`, without git ever asking for a password.
 
 Being found does not run an applet. Enabling one asks once, showing where it
-comes from and, for a repository, the commit. An applet from a repository runs
+comes from and, for a repository, the commit. Links in a repository are checked
+out as files holding where they point, so an approved commit runs only what it
+holds. An applet from a repository runs
 from a checkout of the commit you approved, in
 `~/.local/state/meridian/applets`. Update fetches the repository and lists the
 new commits; approving them moves every applet enabled from it to the newest

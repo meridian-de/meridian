@@ -19,7 +19,8 @@
 //! The id is the author and a name; placed more than once, each instance is
 //! the id and a number, "someone/weather#2". `Exec` is a path in the folder,
 //! run with the folder as its working directory, `MERIDIAN_APPLET_INSTANCE`
-//! set to the instance and `MERIDIAN_APPLET_PLACE` to "panel" or "dock".
+//! set to the instance and `MERIDIAN_APPLET_PLACE` to "panel" or "dock"; one
+//! that leads out of the folder, by `..` or a link, leaves the applet out.
 //! `Places` leaves out the dock unless it names it.
 //!
 //! The program writes what it shows to its standard output, one JSON
@@ -131,6 +132,8 @@ pub enum ManifestError {
     Missing { path: PathBuf, key: &'static str },
     #[error("{}: the id {id:?} is not author/name", .path.display())]
     Id { path: PathBuf, id: String },
+    #[error("{}: the program {exec:?} is not in the applet's folder", .path.display())]
+    Outside { path: PathBuf, exec: String },
 }
 
 impl Manifest {
@@ -171,6 +174,10 @@ impl Manifest {
             return Err(ManifestError::Id { path, id });
         }
         let exec = string("Exec").ok_or_else(|| missing("Exec"))?;
+        let exec = inside(folder, &exec).ok_or_else(|| ManifestError::Outside {
+            path: path.clone(),
+            exec: exec.clone(),
+        })?;
         let places = keyfile.string_list(GROUP, "Places").map_or_else(
             |_| vec![Place::Panel],
             |places| {
@@ -189,7 +196,7 @@ impl Manifest {
             name: localized("Name").ok_or_else(|| missing("Name"))?,
             description: localized("Description").unwrap_or_default(),
             icon: string("Icon").unwrap_or_else(|| "application-x-executable-symbolic".to_owned()),
-            exec: folder.join(exec),
+            exec,
             places,
             folder: folder.to_owned(),
             settings: keyfile
@@ -198,6 +205,28 @@ impl Manifest {
                 .filter_map(|group| Setting::read(&keyfile, group))
                 .collect(),
         })
+    }
+}
+
+/// The program `exec` names in `folder`, if it is there: a path relative to
+/// the folder, through nothing that leads out of it, a link included, so
+/// that approving a folder or a commit approves what runs.
+fn inside(folder: &Path, exec: &str) -> Option<PathBuf> {
+    let relative = Path::new(exec);
+    if !relative
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let exec = folder.join(relative);
+    match exec.canonicalize() {
+        Ok(real) => real
+            .starts_with(folder.canonicalize().ok()?)
+            .then_some(exec),
+        // Not there: it fails to start, saying so.
+        Err(_) if exec.symlink_metadata().is_err() => Some(exec),
+        Err(_) => None,
     }
 }
 
@@ -398,6 +427,31 @@ mod tests {
             let folder = folder_with(&format!("[Applet]\nId={id}\nName=X\nExec=run\n"));
             assert!(Manifest::read(folder.path()).is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn a_program_out_of_the_applet_s_folder_is_refused() {
+        let folder = folder_with("[Applet]\nId=someone/x\nName=X\nExec=run\n");
+        std::fs::write(folder.path().join("run"), "#!/bin/sh\n").expect("the program");
+        assert!(Manifest::read(folder.path()).is_ok());
+        for exec in ["/bin/true", "../run", "./../run"] {
+            std::fs::write(
+                folder.path().join(MANIFEST),
+                format!("[Applet]\nId=someone/x\nName=X\nExec={exec}\n"),
+            )
+            .expect("the manifest");
+            assert!(Manifest::read(folder.path()).is_err(), "{exec}");
+        }
+        std::os::unix::fs::symlink("/bin/true", folder.path().join("linked")).expect("a link");
+        std::fs::write(
+            folder.path().join(MANIFEST),
+            "[Applet]\nId=someone/x\nName=X\nExec=linked\n",
+        )
+        .expect("the manifest");
+        assert!(matches!(
+            Manifest::read(folder.path()),
+            Err(ManifestError::Outside { .. })
+        ));
     }
 
     #[test]
