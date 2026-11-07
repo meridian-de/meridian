@@ -157,7 +157,7 @@ impl Osd {
                 .send(Message::Song(title, artist, Cover::Picture(path)));
             return;
         }
-        let asked = self.read(url, &playing.desktop_entry, Some((title, artist)));
+        let asked = self.read(url, playing, Some((title, artist)));
         let weak = Rc::downgrade(self);
         glib::timeout_add_local_once(COVER_WAIT, move || {
             if let Some(osd) = weak.upgrade() {
@@ -190,10 +190,15 @@ impl Osd {
             self.app.sender().send(Message::Cover(Cover::None));
             return;
         }
-        self.read(playing.art_url.clone(), &playing.desktop_entry, None);
+        self.read(playing.art_url.clone(), playing, None);
     }
 
-    fn read(self: &Rc<Self>, url: String, entry: &str, song: Option<(String, String)>) -> u64 {
+    fn read(
+        self: &Rc<Self>,
+        url: String,
+        playing: &Playing,
+        song: Option<(String, String)>,
+    ) -> u64 {
         let asked = self.asked.get() + 1;
         self.asked.set(asked);
         self.reading.replace(Some(Reading {
@@ -204,9 +209,13 @@ impl Osd {
             read: Read::Waiting,
             fetching: None,
         }));
-        let (weak, entry) = (Rc::downgrade(self), entry.to_owned());
+        let (weak, entry, player) = (
+            Rc::downgrade(self),
+            playing.desktop_entry.clone(),
+            playing.player.clone(),
+        );
         let fetching = glib::spawn_future_local(async move {
-            let path = cover::of(&url, &entry).await;
+            let path = cover::of(&url, &entry, &player).await;
             let Some(osd) = weak.upgrade() else {
                 return;
             };

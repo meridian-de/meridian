@@ -3068,6 +3068,7 @@ dependencies = [
  "rrule",
  "rustix 1.1.5",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tracing",
  "tracing-subscriber",

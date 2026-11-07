@@ -112,6 +112,20 @@ fn named_like(app: &gio_unix::DesktopAppInfo, app_id: &str) -> bool {
     id.eq_ignore_ascii_case(app_id) || last.eq_ignore_ascii_case(app_id)
 }
 
+/// The Flatpak app a process of `cgroup` runs in, from the scope Flatpak
+/// starts each app in: app-flatpak-ID-NUMBER.scope.
+pub fn flatpak_of(cgroup: &str) -> Option<String> {
+    let scope = cgroup
+        .lines()
+        .find_map(|line| line.rsplit('/').next()?.strip_prefix("app-flatpak-"))?
+        .strip_suffix(".scope")?;
+    let (app, number) = scope.rsplit_once('-')?;
+    number
+        .chars()
+        .all(|digit| digit.is_ascii_digit())
+        .then(|| app.to_owned())
+}
+
 /// Whether `app` runs sandboxed, as Flatpak marks the entries it exports.
 pub fn sandboxed(app: &gio_unix::DesktopAppInfo) -> bool {
     app.has_key("X-Flatpak")
@@ -517,5 +531,24 @@ pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool) {
     };
     if let Err(error) = app.launch(&[], Some(&context)) {
         tracing::warn!("could not start {id}: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flatpak_of;
+
+    #[test]
+    fn a_flatpak_is_known_by_the_scope_it_runs_in() {
+        let cgroup = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/\
+                      app-flatpak-org.localsend.localsend_app-3625.scope\n";
+        assert_eq!(
+            flatpak_of(cgroup).as_deref(),
+            Some("org.localsend.localsend_app")
+        );
+        assert_eq!(
+            flatpak_of("0::/user.slice/user-1000.slice/session-2.scope\n"),
+            None
+        );
     }
 }

@@ -977,7 +977,7 @@ fn app_of(pid: u32) -> Option<String> {
     let process = Path::new("/proc").join(pid.to_string());
     if let Some(app) = fs::read_to_string(process.join("cgroup"))
         .ok()
-        .and_then(|cgroup| flatpak_of(&cgroup))
+        .and_then(|cgroup| crate::apps::flatpak_of(&cgroup))
     {
         return Some(app);
     }
@@ -1000,18 +1000,6 @@ fn app_of(pid: u32) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn flatpak_of(cgroup: &str) -> Option<String> {
-    let scope = cgroup
-        .lines()
-        .find_map(|line| line.rsplit('/').next()?.strip_prefix("app-flatpak-"))?
-        .strip_suffix(".scope")?;
-    let (app, number) = scope.rsplit_once('-')?;
-    number
-        .chars()
-        .all(|digit| digit.is_ascii_digit())
-        .then(|| app.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1019,8 +1007,7 @@ mod tests {
     use glib::prelude::*;
 
     use super::{
-        Icon, LARGEST_PIXMAP, MOST_MENU_ITEMS, described_items, flatpak_of, pixels_of,
-        without_mnemonics,
+        Icon, LARGEST_PIXMAP, MOST_MENU_ITEMS, described_items, pixels_of, without_mnemonics,
     };
 
     #[test]
@@ -1056,20 +1043,6 @@ mod tests {
         };
         let children: Vec<glib::Variant> = (0..).take(MOST_MENU_ITEMS + 100).map(item).collect();
         assert_eq!(described_items(&children).len(), MOST_MENU_ITEMS);
-    }
-
-    #[test]
-    fn a_flatpak_is_known_by_the_scope_it_runs_in() {
-        let cgroup = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/\
-                      app-flatpak-org.localsend.localsend_app-3625.scope\n";
-        assert_eq!(
-            flatpak_of(cgroup).as_deref(),
-            Some("org.localsend.localsend_app")
-        );
-        assert_eq!(
-            flatpak_of("0::/user.slice/user-1000.slice/session-2.scope\n"),
-            None
-        );
     }
 
     #[test]

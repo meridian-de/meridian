@@ -281,12 +281,18 @@ impl<M: Clone + 'static> Playback<M> {
         self.length = length;
         self.jumps = jumps;
         self.listed = self.players.list();
-        let (url, entry) = playing
+        let (url, entry, player) = playing
             .as_ref()
-            .map(|playing| (playing.art_url.clone(), playing.desktop_entry.clone()))
+            .map(|playing| {
+                (
+                    playing.art_url.clone(),
+                    playing.desktop_entry.clone(),
+                    playing.player.clone(),
+                )
+            })
             .unwrap_or_default();
         self.playing = playing;
-        self.follow_cover(url, entry);
+        self.follow_cover(url, entry, player);
         went_on
     }
 
@@ -310,7 +316,7 @@ impl<M: Clone + 'static> Playback<M> {
         }
     }
 
-    fn follow_cover(&mut self, url: String, entry: String) {
+    fn follow_cover(&mut self, url: String, entry: String, player: String) {
         if url == self.cover_url {
             return;
         }
@@ -325,7 +331,7 @@ impl<M: Clone + 'static> Playback<M> {
         }
         let (sender, wrap, tinted) = (self.sender.clone(), self.wrap, self.tinted);
         self.fetching = Some(glib::spawn_future_local(async move {
-            let path = cover::of(&url, &entry).await;
+            let path = cover::of(&url, &entry, &player).await;
             let color = match &path {
                 Some(path) if tinted => cover::color_of_file(path).await,
                 _ => None,

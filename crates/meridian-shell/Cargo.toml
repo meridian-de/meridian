@@ -48,6 +48,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 meridian-testing.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
