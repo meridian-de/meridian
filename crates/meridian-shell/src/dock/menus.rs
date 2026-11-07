@@ -103,7 +103,7 @@ impl Row {
             Choice::OpenFile(uri) => apps::open_uri(&uri),
             Choice::EmptyTrash => trash::empty_trash(&self.shell),
             Choice::Remove => self.remove_folder(key),
-            Choice::Eject => devices::eject(key),
+            Choice::Eject => devices::eject(&self.shell, key),
         }
     }
 

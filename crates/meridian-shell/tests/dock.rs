@@ -2057,6 +2057,39 @@ fn a_drive_plugged_in_joins_the_applets_opens_and_leaves_when_taken_out() {
     });
 }
 
+#[test]
+fn a_drive_that_cannot_be_taken_out_says_why() {
+    // Busy with a program run in it until it is taken out.
+    let dock = start_with_a_drive(
+        "(cd /media/USB && exec sleep 600) &
+         busy=$!
+         for wait in $(seq 600); do [ -e \"$1/unplug\" ] && break; sleep 0.1; done
+         kill $busy && wait $busy
+         umount /media/USB",
+    );
+    let before = dock.plate_ends();
+    fs::write(dock.session.directory().join("plug"), "").expect("the drive plugged in");
+    wait_until("the drive to join the dock", || dock.plate_ends() != before);
+    pause(1000);
+    dock.settle();
+
+    let compositor = dock.session.compositor();
+    // A banner under the bar, at its right end.
+    let banner = (dock.width - 110, 140);
+    let backdrop = dock.screenshot().pixel(banner.0, banner.1);
+    let (_, right) = dock.plate_ends();
+    compositor.right_click(right - 30, dock.dock_centre().1);
+    wait_until("the menu to open", || dock.card_width() > 0);
+    dock.settle();
+    let middle = dock.card_middle().expect("the drive's menu");
+    // Unmount, the second of its items, just over the dock.
+    compositor.click(middle, dock.dock_centre().1 - 71);
+    wait_until("a banner", || {
+        dock.screenshot().pixel(banner.0, banner.1) != backdrop
+    });
+    fs::write(dock.session.directory().join("unplug"), "").expect("the drive taken out");
+}
+
 struct Stack {
     dock: Dock,
     folder: PathBuf,
