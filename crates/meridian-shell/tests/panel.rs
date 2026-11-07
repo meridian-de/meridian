@@ -3043,6 +3043,34 @@ fn an_applet_that_is_a_program_writing_a_broken_line_is_still_heard() {
 }
 
 #[test]
+fn an_applet_that_is_a_program_printing_other_lines_floods_no_log() {
+    let (panel, _) = with_applet(
+        "chatty",
+        "for i in $(seq 100); do printf 'debug %0500d\\n' $i; done\n\
+         echo '{\"label\": \"After\", \"menu\": [{\"id\": \"after\", \"label\": \"After\"}]}'\n\
+         exec cat > /dev/null\n",
+    );
+    let compositor = panel.session.compositor();
+    let x = 30;
+    wait_until("its menu, from the line after", || {
+        compositor.right_click(x, 16);
+        let open = panel.menu_top(x).is_some();
+        if !open {
+            compositor.tap("Escape");
+        }
+        open
+    });
+    let logged: Vec<String> = panel
+        .shell
+        .heard()
+        .into_iter()
+        .filter(|line| line.contains("someone/chatty"))
+        .collect();
+    assert!(logged.len() <= 4, "{} lines logged", logged.len());
+    assert!(logged.iter().all(|line| line.len() < 400), "{logged:?}");
+}
+
+#[test]
 fn an_applet_that_is_a_program_shows_a_picture_as_its_icon() {
     let (panel, _) = Panel::start_beside(
         Panel::builder()

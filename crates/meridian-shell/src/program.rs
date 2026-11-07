@@ -30,6 +30,8 @@ const ENDS_TO_BREAK: usize = 3;
 const BROKEN_WITHIN: Duration = Duration::from_mins(1);
 /// The longest line read from a program; one longer is passed over.
 const LONGEST_LINE: usize = 1 << 20;
+const LOGGED_BAD_LINES: usize = 3;
+const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
 
 /// The applets enabled that can run, by id: looked for off the main loop,
@@ -142,6 +144,8 @@ pub struct Program {
     writing: Cell<bool>,
     ends: RefCell<Vec<Instant>>,
     error: RefCell<String>,
+    /// How many lines it wrote that are no JSON objects since it started.
+    bad_lines: Cell<usize>,
     restart: RefCell<Option<glib::SourceId>>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     noticing: Cell<bool>,
@@ -167,6 +171,7 @@ impl Program {
             writing: Cell::new(false),
             ends: RefCell::default(),
             error: RefCell::default(),
+            bad_lines: Cell::new(0),
             restart: RefCell::default(),
             changed: RefCell::default(),
             noticing: Cell::new(false),
@@ -277,6 +282,7 @@ impl Program {
         };
         self.queue.borrow_mut().clear();
         self.writing.set(false);
+        self.bad_lines.set(0);
         self.read_lines(&process);
         let weak = Rc::downgrade(self);
         let waited = process.clone();
@@ -315,7 +321,9 @@ impl Program {
                     };
                     if !line.trim().is_empty() {
                         tracing::debug!("applet {}: {line}", program.instance);
-                        program.error.replace(line.trim().to_owned());
+                        program
+                            .error
+                            .replace(cut(line.trim(), SHOWN_CHARS).to_owned());
                     }
                 }
             });
@@ -328,8 +336,22 @@ impl Program {
                 self.state.borrow_mut().merge(&update);
                 self.notify_soon();
             }
-            Ok(_) => tracing::warn!("applet {}: a line that is no object: {line}", self.instance),
-            Err(error) => tracing::warn!("applet {}: {error}: {line}", self.instance),
+            Ok(_) => self.bad_line("a line that is no object", line),
+            Err(error) => self.bad_line(&error.to_string(), line),
+        }
+    }
+
+    fn bad_line(&self, why: &str, line: &str) {
+        let count = self.bad_lines.get() + 1;
+        self.bad_lines.set(count);
+        if count <= LOGGED_BAD_LINES {
+            let shown = cut(line, SHOWN_CHARS);
+            tracing::warn!("applet {}: {why}: {shown}", self.instance);
+        } else if count == LOGGED_BAD_LINES + 1 {
+            tracing::warn!(
+                "applet {}: more lines that are no JSON objects, not logged",
+                self.instance
+            );
         }
     }
 
@@ -412,6 +434,12 @@ impl Drop for Program {
             process.force_exit();
         }
     }
+}
+
+fn cut(text: &str, most: usize) -> &str {
+    text.char_indices()
+        .nth(most)
+        .map_or(text, |(at, _)| &text[..at])
 }
 
 /// The settings of an applet, as JSON: strings, booleans and numbers.
