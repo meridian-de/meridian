@@ -308,6 +308,7 @@ struct Bars {
     recorded: Option<Timer>,
     privacy: Privacy,
     open: Option<Spot>,
+    window_menu: Option<crate::wayland::Window>,
     left_out: HashMap<(String, Lane), Vec<String>>,
     monitors: HashMap<String, system_monitor::Choice>,
     readings: Option<monitor::Following>,
@@ -359,6 +360,7 @@ impl Bars {
             recorded: None,
             privacy: Privacy::default(),
             open: None,
+            window_menu: None,
             left_out: HashMap::new(),
             monitors: HashMap::new(),
             readings: None,
@@ -625,6 +627,7 @@ impl Bars {
     }
 
     fn menu_closed(&mut self) {
+        self.window_menu = None;
         let Some(open) = self.open.take() else {
             return;
         };
@@ -642,6 +645,9 @@ impl Bars {
         self.menu_closed();
         if self.looks.contains_key(&spot.instance) {
             self.playback.opened();
+        }
+        if meridian_applets::kind(&spot.instance) == "window" {
+            self.window_menu = self.focused();
         }
         self.open = Some(spot);
         if self.center_open() {
@@ -687,8 +693,16 @@ impl Bars {
     fn run_action(&mut self, name: &str, confirmed: bool) {
         match (name, confirmed) {
             ("control-center", _) => self.open_center(None),
-            ("new-window", _) => self.new_window(),
-            ("quit-app", _) => self.quit_app(),
+            ("new-window", _) => {
+                if let Some(window) = self.focused() {
+                    self.new_window(&window);
+                }
+            }
+            ("quit-app", _) => {
+                if let Some(window) = self.focused() {
+                    self.quit_app(&window);
+                }
+            }
             ("settings", _) => apps::open_settings(),
             ("lock", _) => session::lock(),
             ("suspend", _) => session::call_logind("Suspend"),
@@ -728,25 +742,19 @@ impl Bars {
             .find(|window| window.activated)
     }
 
-    fn new_window(&self) {
-        if let Some(app) = self
-            .focused()
-            .and_then(|window| self.shell.apps.for_app_id(&window.app_id))
-        {
+    fn new_window(&self, window: &crate::wayland::Window) {
+        if let Some(app) = self.shell.apps.for_app_id(&window.app_id) {
             apps::launch(&app, true);
         }
     }
 
-    fn quit_app(&self) {
-        let Some(focused) = self.focused() else {
-            return;
-        };
+    fn quit_app(&self, quit: &crate::wayland::Window) {
         for window in self.shell.wayland.windows() {
             // A window without an app id stands for itself alone.
-            let of_app = if focused.app_id.is_empty() {
-                window.id == focused.id
+            let of_app = if quit.app_id.is_empty() {
+                window.id == quit.id
             } else {
-                window.app_id == focused.app_id
+                window.app_id == quit.app_id
             };
             if of_app {
                 self.shell.wayland.close(window.id);

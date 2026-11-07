@@ -654,6 +654,43 @@ fn quit_closes_every_window_of_the_focused_app() {
 }
 
 #[test]
+fn quit_in_the_window_menu_closes_the_app_it_names() {
+    let panel = Panel::start_with(&[(
+        PANEL,
+        "layouts",
+        "{'': [('start', 'window'), ('end', 'control-center')]}",
+    )]);
+    let compositor = panel.session.compositor();
+    let (_stray, stray) = panel.open("stray", 1);
+    let (_alpha, alpha) = panel.open(ALPHA, 2);
+    compositor.focus(alpha[0]);
+    compositor.settle();
+    // On its menu, right of its items' labels.
+    let x = 128;
+    wait_until("the window menu", || {
+        compositor.click(30, 16);
+        compositor.settle();
+        panel.menu_top(x).is_some()
+    });
+    compositor.focus(stray[0]);
+    compositor.settle();
+    let top = panel.menu_top(x).expect("the window menu open");
+    let image = panel.screenshot();
+    let bottom = (top..top + 200)
+        .find(|&y| !Panel::on_card(&image, x, y))
+        .expect("the menu's bottom");
+    // Quit, the last of its items.
+    compositor.click(70, bottom - 28);
+    wait_until("only the other app's window to stay", || {
+        compositor
+            .windows()
+            .iter()
+            .map(|window| window.app_id.as_str())
+            .eq(["stray"])
+    });
+}
+
+#[test]
 fn new_window_starts_the_focused_app_again() {
     let panel = Panel::start();
     let compositor = panel.session.compositor();

@@ -412,17 +412,7 @@ impl Bars {
 
     fn window_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
         let window = self.focused()?;
-        let app = self.shell.apps.for_app_id(&window.app_id);
-        let name = app.as_ref().map_or_else(
-            || {
-                if window.app_id.is_empty() {
-                    window.title.clone()
-                } else {
-                    window.app_id.clone()
-                }
-            },
-            |app| app.name().to_string(),
-        );
+        let (app, name) = self.app_of(&window);
         let shown_as = self.string("window-label", "title");
         let mut content = Vec::new();
         if self.flag("window-icon", true) {
@@ -446,17 +436,6 @@ impl Bars {
                     .align(Align::Start, Align::Center),
             );
         }
-        let mut items = Vec::new();
-        if app.is_some() {
-            items.push(MenuItem::new(
-                gettext("New Window"),
-                Message::Chose(Choice::NewWindow),
-            ));
-        }
-        items.push(MenuItem::new(
-            gettext_f("Quit {app}", &[("app", &name)]),
-            Message::Chose(Choice::Quit),
-        ));
         let button = self.button(
             style,
             on_glass,
@@ -464,7 +443,42 @@ impl Bars {
             row(content).spacing(WINDOW_SPACING),
             SIDES,
         );
-        Some(self.opening(spot, button, || menu(style, [items])))
+        Some(self.opening(spot, button, || {
+            let (app, name) = self
+                .window_menu
+                .as_ref()
+                .map_or((app, name), |opened_for| self.app_of(opened_for));
+            let mut items = Vec::new();
+            if app.is_some() {
+                items.push(MenuItem::new(
+                    gettext("New Window"),
+                    Message::Chose(Choice::NewWindow),
+                ));
+            }
+            items.push(MenuItem::new(
+                gettext_f("Quit {app}", &[("app", &name)]),
+                Message::Chose(Choice::Quit),
+            ));
+            menu(style, [items])
+        }))
+    }
+
+    fn app_of(
+        &self,
+        window: &crate::wayland::Window,
+    ) -> (Option<gio_unix::DesktopAppInfo>, String) {
+        let app = self.shell.apps.for_app_id(&window.app_id);
+        let name = app.as_ref().map_or_else(
+            || {
+                if window.app_id.is_empty() {
+                    window.title.clone()
+                } else {
+                    window.app_id.clone()
+                }
+            },
+            |app| app.name().to_string(),
+        );
+        (app, name)
     }
 
     fn layout_view(&self, style: &Style, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
@@ -705,10 +719,19 @@ impl Bars {
     }
 
     pub(super) fn chose(&mut self, choice: Choice) {
+        let window = self.window_menu.take();
         self.menu_closed();
         match choice {
-            Choice::NewWindow => self.new_window(),
-            Choice::Quit => self.quit_app(),
+            Choice::NewWindow => {
+                if let Some(window) = window {
+                    self.new_window(&window);
+                }
+            }
+            Choice::Quit => {
+                if let Some(window) = window {
+                    self.quit_app(&window);
+                }
+            }
             Choice::Layout(number) => session::tell_meridian(&format!("keyboard-layout {number}")),
             Choice::StopSharing => self.privacy.stop_sharing(),
             Choice::StopStreaming => session::tell_meridian("stop-stream"),
