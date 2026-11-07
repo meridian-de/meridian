@@ -3156,6 +3156,61 @@ fn an_applet_menu_item_opens_its_uri() {
 }
 
 #[test]
+fn an_applet_card_opens_its_settings() {
+    let (panel, opened) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/set')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/set': ('local', '')}",
+            ),
+        |session| {
+            put_applet(
+                session,
+                "set",
+                "echo '{\"card\": {\"title\": \"T\", \"title_buttons\": \
+                 [{\"icon\": \"emblem-system-symbolic\", \"action\": \"settings\"}], \
+                 \"widgets\": [{\"type\": \"label\", \"text\": \"x\"}]}}'\n\
+                 exec cat > /dev/null\n",
+            );
+            let opened = session.directory().join("opened");
+            let applications = session.directory().join("data/applications");
+            fs::create_dir_all(&applications).expect("the folder of apps");
+            fs::write(
+                applications.join("org.meridian.Settings.desktop"),
+                format!(
+                    "[Desktop Entry]\nType=Application\nName=Settings\n\
+                     Exec=sh -c \"echo $1 $2 ${{XDG_ACTIVATION_TOKEN:-none}} >> {}\" settings\n",
+                    opened.display()
+                ),
+            )
+            .expect("Settings installed");
+            opened
+        },
+    );
+    let top = open_card(&panel);
+    let (_, right) = panel.card_ends(top + 30);
+    let title_line = panel.card_lines(30)[0];
+    let image = panel.screenshot();
+    let button = (right / 2..right)
+        .rev()
+        .find(|&x| (title_line - 6..title_line + 6).any(|y| Panel::lit(&image, x, y)))
+        .expect("the button by the title");
+    panel.session.compositor().click(button - 6, title_line);
+    wait_until("Settings started", || !read(&opened).is_empty());
+    let said = read(&opened);
+    let words: Vec<&str> = said.split_whitespace().collect();
+    assert_eq!(words[..2], ["panel", "someone/set"]);
+    assert_ne!(words[2], "none", "started without an activation token");
+    wait_until("the card closed", || panel.menu_top(30).is_none());
+}
+
+#[test]
 fn an_applet_started_again_while_its_card_shows_hears_it_opened() {
     let (panel, folder) = with_applet(
         "again",

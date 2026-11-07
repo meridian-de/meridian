@@ -75,8 +75,8 @@ pub enum Event {
     Slid(String, f64, bool),
     Pressed(String),
     Picked(String, String),
-    /// A button or an item with a URI pressed: the shell opens it.
-    Open(String),
+    /// A button or an item the shell opens something for pressed.
+    Open(Opened),
     /// A slider let go of a while ago shows what the program tells.
     Settled,
     /// The wheel turned over it, by whole notches rightward and down.
@@ -91,8 +91,29 @@ pub enum Picked {
     Submenu(Vec<usize>),
     /// The item of an id chosen, a check item turned on or off.
     Chose(String, Option<bool>),
-    /// An item with a URI chosen.
-    Open(String),
+    /// An item the shell opens something for chosen.
+    Open(Opened),
+}
+
+/// What the shell opens for a button or an item, in place of telling the
+/// program it was pressed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opened {
+    Uri(String),
+    /// Settings, at the applet's own.
+    Settings,
+}
+
+impl Opened {
+    fn of(described: &Value) -> Option<Self> {
+        if text(described, "action") == "settings" {
+            return Some(Self::Settings);
+        }
+        described
+            .get("uri")
+            .and_then(Value::as_str)
+            .map(|uri| Self::Uri(uri.to_owned()))
+    }
 }
 
 /// What a program applet opens.
@@ -219,8 +240,14 @@ impl<M: Clone + 'static> Applet<M> {
             Event::Slid(id, value, held) => self.slid(id, value, held),
             Event::Pressed(id) => self.tell_card(&id, json!({})),
             Event::Picked(id, item) => self.tell_card(&id, json!({"item": item})),
-            Event::Open(uri) | Event::Menu(Picked::Open(uri)) => {
-                crate::apps::open_uri(&uri);
+            Event::Open(opened) | Event::Menu(Picked::Open(opened)) => {
+                match opened {
+                    Opened::Uri(uri) => crate::apps::open_uri(&uri),
+                    Opened::Settings => crate::apps::open_applet_settings(
+                        self.program.place(),
+                        self.program.instance(),
+                    ),
+                }
                 return false;
             }
             Event::Scrolled(dx, dy) => {
@@ -531,10 +558,7 @@ impl<M: Clone + 'static> Applet<M> {
     }
 
     fn pressed(&self, described: &Value, told: Event) -> M {
-        (self.wrap)(match described.get("uri").and_then(Value::as_str) {
-            Some(uri) => Event::Open(uri.to_owned()),
-            None => told,
-        })
+        (self.wrap)(Opened::of(described).map_or(told, Event::Open))
     }
 }
 
@@ -595,8 +619,8 @@ fn described_sections<M>(
             let mut inner = path.to_vec();
             inner.push(at);
             MenuItem::new(label, picked(Picked::Submenu(inner))).opens_submenu()
-        } else if let Some(uri) = item.get("uri").and_then(Value::as_str) {
-            MenuItem::new(label, picked(Picked::Open(uri.to_owned())))
+        } else if let Some(opened) = Opened::of(item) {
+            MenuItem::new(label, picked(Picked::Open(opened)))
         } else {
             let id = text(item, "id").to_owned();
             match item.get("checked").and_then(Value::as_bool) {

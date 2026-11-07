@@ -155,6 +155,11 @@ shell starts what opens it with an activation token, so its window comes to
 the front. A shell that does this names `links` among the second protocol's
 features.
 
+One with `"action": "settings"` opens the applet's settings in Settings, on
+the page of the panel or the dock it is placed in, and closes the menu or
+the card, so a card can have a button by its title for them; such a shell
+names `settings_action`.
+
 A card is `{"title": "...", "widgets": [...]}`, its widgets one under the
 other:
 

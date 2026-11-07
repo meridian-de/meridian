@@ -42,7 +42,14 @@ const LONGEST_LINE: usize = 1 << 20;
 /// shell starts among them, so they do not all start up at once.
 const STARTED_APART: Duration = Duration::from_millis(100);
 const FEATURES: &[&str] = &[
-    "resumed", "online", "visible", "style", "gauge", "readouts", "links",
+    "resumed",
+    "online",
+    "visible",
+    "style",
+    "gauge",
+    "readouts",
+    "links",
+    "settings_action",
 ];
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
@@ -376,6 +383,15 @@ impl Program {
 
     pub fn name(&self) -> &str {
         &self.process.manifest.name
+    }
+
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
+    /// "panel" or "dock".
+    pub fn place(&self) -> &'static str {
+        self.place
     }
 
     /// The folder it runs in, another one for each commit approved.

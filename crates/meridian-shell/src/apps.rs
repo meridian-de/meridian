@@ -162,21 +162,36 @@ pub fn open_settings() {
 
 /// Opens Settings at one of its pages, by the name its sidebar keeps it by.
 pub fn open_settings_page(page: &str) {
+    start_settings(&[page]);
+}
+
+/// Opens the settings of the applet `instance`, on the page of `place`,
+/// "panel" or "dock", where its applets are set.
+pub fn open_applet_settings(place: &str, instance: &str) {
+    start_settings(&[place, instance]);
+}
+
+fn start_settings(arguments: &[&str]) {
     let command = gio_unix::DesktopAppInfo::new("org.meridian.Settings.desktop")
         .and_then(|settings| settings.commandline());
     let Some(command) = command else {
         tracing::warn!("meridian-settings is not installed");
         return;
     };
-    // Field codes aside, as nothing is handed to it but the page.
+    // Field codes aside, as nothing is handed to it but the arguments.
     let command: Vec<String> = command
         .to_string_lossy()
         .split(' ')
         .filter(|word| !(word.len() == 2 && word.starts_with('%')))
         .map(str::to_owned)
-        .chain([page.to_owned()])
+        .chain(
+            arguments
+                .iter()
+                .map(|argument| glib::shell_quote(argument).to_string_lossy().into_owned()),
+        )
         .collect();
-    let Some(context) = launch_context(page) else {
+    let page = arguments.join(" ");
+    let Some(context) = launch_context(&page) else {
         return;
     };
     let started = gio::AppInfo::create_from_commandline(
