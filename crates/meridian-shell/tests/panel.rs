@@ -1547,6 +1547,38 @@ fn a_bar_set_narrower_than_its_applets_widens_to_hold_them() {
 }
 
 #[test]
+fn a_bar_made_narrower_keeps_its_applets_inside_it() {
+    let panel = Panel::start_with(&[
+        (PANEL, "style", "'floating-bar'"),
+        (PANEL, "width", "100"),
+        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    ]);
+    let compositor = panel.session.compositor();
+    let width = compositor.outputs()[0].width;
+    let y = panel.usable_top() / 2;
+    // The applets' dark ink outside the white bar, along its middle.
+    let outside = |image: &Image| {
+        let bar: Vec<i32> = (0..width).filter(|&x| on_bar(image, x, y)).collect();
+        let (Some(&start), Some(&end)) = (bar.first(), bar.last()) else {
+            return Vec::new();
+        };
+        (0..width)
+            .filter(|&x| (x < start || x > end) && image.pixel(x, y).iter().all(|&c| c < 90))
+            .collect::<Vec<i32>>()
+    };
+    for step in (30..100).rev().step_by(5) {
+        let mut command = panel.session.command("gsettings");
+        command.args(["set", "org.meridian.panel", "width", &step.to_string()]);
+        assert!(command.status().expect("gsettings runs").success());
+        let escaped = outside(&panel.screenshot());
+        assert!(
+            escaped.is_empty(),
+            "at {step}%, applets past the bar at {escaped:?}"
+        );
+    }
+}
+
+#[test]
 fn a_bar_short_of_room_holds_what_leaves_it_on_a_card() {
     let width = 400;
     let panel = Panel::start_in(
