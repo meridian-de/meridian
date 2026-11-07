@@ -168,6 +168,63 @@ pub fn set_layout(settings: &gio::Settings, connector: &str, placements: Vec<Pla
     }
 }
 
+/// Whether an instance that `picked` says of is placed: on the panel of any
+/// display, or in the dock.
+pub fn placed_anywhere(
+    panel: &gio::Settings,
+    dock: Option<&gio::Settings>,
+    picked: impl Fn(&str) -> bool,
+) -> bool {
+    layouts_from(&panel.value(LAYOUTS))
+        .values()
+        .flatten()
+        .any(|placement| picked(&placement.instance))
+        || dock.is_some_and(|dock| {
+            dock.strv(DOCK_APPLETS)
+                .iter()
+                .any(|instance| picked(instance))
+        })
+}
+
+/// Takes every instance of `kind` off the panel of each display and out of
+/// the dock, and returns them.
+pub fn take_off_everywhere(
+    panel: &gio::Settings,
+    dock: Option<&gio::Settings>,
+    kind_of: &str,
+) -> Vec<String> {
+    let mut taken = Vec::new();
+    let mut layouts = layouts_from(&panel.value(LAYOUTS));
+    for placements in layouts.values_mut() {
+        placements.retain(|placement| {
+            let keep = placement.kind() != kind_of;
+            if !keep {
+                taken.push(placement.instance.clone());
+            }
+            keep
+        });
+    }
+    if let Err(error) = panel.set_value(LAYOUTS, &layouts_to(&layouts)) {
+        tracing::warn!("keeping the panel layouts: {error}");
+    }
+    if let Some(dock) = dock {
+        let (gone, kept): (Vec<String>, Vec<String>) = dock
+            .strv(DOCK_APPLETS)
+            .iter()
+            .map(ToString::to_string)
+            .partition(|instance| kind(instance) == kind_of);
+        if !gone.is_empty()
+            && let Err(error) = dock.set_value(DOCK_APPLETS, &kept.to_variant())
+        {
+            tracing::warn!("keeping the dock's applets: {error}");
+        }
+        taken.extend(gone);
+    }
+    taken.sort();
+    taken.dedup();
+    taken
+}
+
 /// Where an applet can be placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {

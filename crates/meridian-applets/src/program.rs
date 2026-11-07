@@ -411,6 +411,23 @@ pub fn move_enabled(settings: &gio::Settings, source: &str, commit: &str) {
     }
 }
 
+/// Disables the applets enabled that are placed nowhere, on no display's
+/// panel and not in the dock, for placing one again to ask again.
+pub fn disable_unplaced(panel: &gio::Settings, dock: Option<&gio::Settings>) {
+    let mut enabled = enabled(panel);
+    let before = enabled.len();
+    enabled.retain(|id, _| {
+        crate::placed_anywhere(panel, dock, |instance| crate::kind(instance) == id)
+    });
+    if enabled.len() == before {
+        return;
+    }
+    let value: Variant = enabled.to_variant();
+    if let Err(error) = panel.set_value(ENABLED, &value) {
+        tracing::warn!("keeping the applets enabled: {error}");
+    }
+}
+
 /// Enables the applet `id` as approved: from a source, at a commit; with
 /// none, disables it.
 pub fn set_enabled(settings: &gio::Settings, id: &str, approved: Option<(&str, &str)>) {

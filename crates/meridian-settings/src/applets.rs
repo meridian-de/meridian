@@ -65,6 +65,9 @@ pub enum Message {
     Enable(String, String),
     Place(String),
     Remove(String),
+    /// A program's approval taken back, once asked and once answered.
+    Revoke(String),
+    RevokeNow(String),
     Reset,
     ResetNow,
     Settings(String),
@@ -392,6 +395,37 @@ impl Applets {
             meridian_applets::LAYOUTS,
             &meridian_applets::layouts_to(&layouts),
         );
+        self.disable_unplaced();
+    }
+
+    fn reset(&self, ui: &Ui) {
+        match self.owner {
+            Owner::Panel => {
+                if let Some(panel) = &self.panel {
+                    let (kept, _) = Self::layout(panel, &self.connector(ui));
+                    meridian_applets::set_layout(panel, &kept, meridian_applets::default_layout());
+                }
+            }
+            Owner::Dock => {
+                if let Some(dock) = &self.dock {
+                    dock.reset(meridian_applets::DOCK_APPLETS);
+                }
+            }
+        }
+    }
+
+    fn disable_unplaced(&self) {
+        if let Some(panel) = &self.panel {
+            program::disable_unplaced(panel, self.dock.as_ref());
+        }
+    }
+
+    fn found_as_enabled(&self, id: &str) -> Option<Found> {
+        let (source, _) = program::enabled(self.panel.as_ref()?).remove(id)?;
+        self.found
+            .iter()
+            .find(|found| found.manifest.id == id && found.source == source)
+            .cloned()
     }
 
     fn place(&self, ui: &Ui, kind: &str) {
@@ -584,6 +618,37 @@ impl Applets {
                 if let Some(panel) = &self.panel {
                     applet_settings::forget(panel, instance);
                 }
+                self.disable_unplaced();
+            }
+            Message::Revoke(id) => {
+                let name = self
+                    .found_as_enabled(id)
+                    .map_or_else(|| id.clone(), |found| found.manifest.name);
+                self.sender.send(Shown::Ask(Rc::new(Asked::new(
+                    gettext_f("Revoke “{applet}”?", &[("applet", &name)]),
+                    gettext(
+                        "It stops running and is taken off the panel and the dock, its settings \
+                         forgotten. Adding it again asks again whether it may run.",
+                    ),
+                    vec![
+                        Reply::close(gettext("Cancel")),
+                        Reply::new(
+                            gettext("Revoke"),
+                            Answer::Destructive,
+                            self.told(Message::RevokeNow(id.clone())),
+                        ),
+                    ],
+                ))));
+            }
+            Message::RevokeNow(id) => {
+                if let Some(panel) = &self.panel {
+                    program::set_enabled(panel, id, None);
+                    for instance in
+                        meridian_applets::take_off_everywhere(panel, self.dock.as_ref(), id)
+                    {
+                        applet_settings::forget(panel, &instance);
+                    }
+                }
             }
             Message::Reset => self.sender.send(Shown::Ask(Rc::new(Asked::new(
                 gettext("Reset the Applets?"),
@@ -597,23 +662,10 @@ impl Applets {
                     ),
                 ],
             )))),
-            Message::ResetNow => match self.owner {
-                Owner::Panel => {
-                    if let Some(panel) = &self.panel {
-                        let (kept, _) = Self::layout(panel, &self.connector(ui));
-                        meridian_applets::set_layout(
-                            panel,
-                            &kept,
-                            meridian_applets::default_layout(),
-                        );
-                    }
-                }
-                Owner::Dock => {
-                    if let Some(dock) = &self.dock {
-                        dock.reset(meridian_applets::DOCK_APPLETS);
-                    }
-                }
-            },
+            Message::ResetNow => {
+                self.reset(ui);
+                self.disable_unplaced();
+            }
             Message::Settings(instance) => self.open = Some(Open::Settings(instance.clone())),
             Message::Set(instance, key, value) => {
                 if let Some(panel) = &self.panel {
@@ -877,7 +929,62 @@ impl Applets {
         row.key(instance.to_owned())
     }
 
-    /// A group of applets reporting where it is laid out, for drags.
+    /// The programs approved to run, each with Revoke; none while there
+    /// are none.
+    pub fn approved_group(&self, style: &Style) -> Option<View<Shown>> {
+        let panel = self.panel.as_ref()?;
+        let mut approved: Vec<(String, String, String, String)> = program::enabled(panel)
+            .into_iter()
+            .map(|(id, (source, commit))| {
+                let found = (self.found.iter())
+                    .find(|found| found.manifest.id == id && found.source == source);
+                let (name, icon_name) = found.map_or_else(
+                    || (id.clone(), "application-x-executable-symbolic".to_owned()),
+                    |found| (found.manifest.name.clone(), found.manifest.icon.clone()),
+                );
+                let from = if source == program::LOCAL_SOURCE {
+                    gettext("From your applets folder")
+                } else if commit.is_empty() {
+                    gettext_f("From “{source}”", &[("source", &source)])
+                } else {
+                    gettext_f(
+                        "From “{source}” at {commit}",
+                        &[
+                            ("source", &source),
+                            ("commit", sources::Commit::short(&commit)),
+                        ],
+                    )
+                };
+                (name, from, icon_name, id)
+            })
+            .collect();
+        if approved.is_empty() {
+            return None;
+        }
+        approved.sort();
+        let revoke = gettext("Revoke");
+        let rows = approved.into_iter().map(|(name, from, icon_name, id)| {
+            let button = flat_button(
+                None,
+                Some(revoke.clone()),
+                &revoke,
+                self.told(Message::Revoke(id.clone())),
+            );
+            action_row(style, name, from, [icon(icon_name, 16.0)], [button], None).key(id)
+        });
+        Some(
+            preferences_group(
+                gettext("Approved Applets"),
+                gettext(
+                    "Programs you allowed to run; placing one again after it is revoked asks again",
+                ),
+                None,
+                Some(boxed_list(style, false, None, rows)),
+            )
+            .key("approved"),
+        )
+    }
+
     pub fn placed_group(&self, group: usize, content: View<Shown>) -> View<Shown> {
         let owner = self.owner;
         content.on_placed(move |spot| Shown::Applets(owner, Message::Group(group, spot)))

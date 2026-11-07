@@ -178,7 +178,10 @@ Applets are found in sources, listed in Settings > Panel:
   change, is added after a warning.
 
 Being found does not run an applet. Enabling one asks once, showing where it
-comes from and, for a repository, the commit. Links in a repository are checked
+comes from and, for a repository, the commit. Taking an applet off its last
+place, on the panel of every display and in the dock, takes the approval back,
+so placing it again asks again; Settings > Panel lists the applets approved,
+each with Revoke. Links in a repository are checked
 out as files holding where they point, so an approved commit runs only what it
 holds. An applet from a repository runs
 from a checkout of the commit you approved, in

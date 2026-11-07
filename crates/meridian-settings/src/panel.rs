@@ -221,6 +221,7 @@ impl Page for Panel {
         if let Some(sources) = &self.sources {
             groups.push(sources.group(ui, style));
         }
+        groups.extend(self.applets.approved_group(style));
         preferences_page(groups)
     }
 

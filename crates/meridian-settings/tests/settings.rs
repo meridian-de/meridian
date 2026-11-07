@@ -2846,6 +2846,70 @@ mod panel_applets {
         );
     }
 
+    fn weather_placed(instances: &[&str]) -> Settings {
+        let placed: Vec<String> = instances
+            .iter()
+            .map(|instance| format!("('center', '{instance}')"))
+            .collect();
+        Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    &format!("{{'': [{}]}}", placed.join(", ")),
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/weather");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n",
+                )
+                .expect("the manifest");
+            },
+        )
+        .tall(1500)
+        .at(Page::Panel)
+    }
+
+    #[test]
+    fn a_program_placed_nowhere_is_no_longer_approved() {
+        const REMOVE_WEATHER: (i32, i32) = (845, 778);
+        let settings = weather_placed(&["someone/weather"]);
+        settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
+        settings.wait_value(PANEL, "enabled-applets", "@a{s(ss)} {}");
+    }
+
+    #[test]
+    fn a_program_still_placed_stays_approved() {
+        const REMOVE_FIRST: (i32, i32) = (845, 778);
+        let settings = weather_placed(&["someone/weather", "someone/weather#2"]);
+        settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);
+        settings.wait_value(PANEL, "layouts", "{'': [('center', 'someone/weather#2')]}");
+        assert_eq!(
+            settings.get(PANEL, "enabled-applets"),
+            "{'someone/weather': ('local', '')}"
+        );
+    }
+
+    #[test]
+    fn a_program_revoked_is_taken_off() {
+        const REVOKE: (i32, i32) = (826, 1040);
+        // In the question.
+        const REVOKE_NOW: (i32, i32) = (563, 807);
+        let settings = weather_placed(&["someone/weather"]);
+        settings.click_to_open(REVOKE.0, REVOKE.1);
+        settings.click(REVOKE_NOW.0, REVOKE_NOW.1);
+        settings.wait_value(PANEL, "enabled-applets", "@a{s(ss)} {}");
+        assert_eq!(settings.get(PANEL, "layouts"), "{'': @a(ss) []}");
+    }
+
     #[test]
     fn adding_a_program_once_it_may_run() {
         // In the list of applets to add, after those of the shell, then in
