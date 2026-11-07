@@ -89,7 +89,22 @@ fn main() -> glib::ExitCode {
             return glib::ExitCode::FAILURE;
         };
         if let Some(page) = arguments.get(1) {
-            sender.send(Message::Show(page.to_string_lossy().into_owned()));
+            let page = page.to_string_lossy().into_owned();
+            // `meridian-settings panel someone/clock#2` opens an applet's
+            // settings over the page it is set on.
+            let owner = match page.as_str() {
+                "panel" => Some(applets::Owner::Panel),
+                "dock" => Some(applets::Owner::Dock),
+                _ => None,
+            };
+            sender.send(Message::Show(page));
+            if let (Some(owner), Some(instance)) = (owner, arguments.get(2)) {
+                let instance = instance.to_string_lossy().into_owned();
+                sender.send(Message::Applets(
+                    owner,
+                    applets::Message::Settings(instance),
+                ));
+            }
         }
         glib::ExitCode::SUCCESS
     });

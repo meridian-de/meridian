@@ -3277,6 +3277,49 @@ mod panel_applets {
         );
     }
 
+    #[test]
+    fn an_applet_named_on_the_command_line_has_its_settings_open() {
+        // In its settings, after its city and its units.
+        const ALERTS: (i32, i32) = (640, 828);
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/weather')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/weather");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n\n\
+                     [Setting city]\nType=text\nName=City\nDefault=Kyiv\n\n\
+                     [Setting units]\nType=choice\nName=Units\nChoices=metric;imperial;\n\n\
+                     [Setting alerts]\nType=switch\nName=Alerts\nDefault=true\n",
+                )
+                .expect("the manifest");
+            },
+        )
+        .tall(1500);
+        let mut again = settings.session.command(SETTINGS);
+        again.args(["panel", "someone/weather"]);
+        assert!(again.status().expect("meridian-settings runs").success());
+        settings.session.compositor().settle();
+        settings.click(ALERTS.0, ALERTS.1);
+        settings.wait_value(
+            PANEL,
+            "applet-settings",
+            "{'someone/weather': {'alerts': <false>}}",
+        );
+    }
+
     fn band(image: &meridian_testing::Image, top: i32, height: i32) -> Vec<[u8; 3]> {
         (top..top + height)
             .flat_map(|y| (380..700).map(move |x| (x, y)))
