@@ -15,6 +15,10 @@ fn instance_of(key: &str) -> &str {
     key.strip_prefix(PROGRAM_KEY).unwrap_or(key)
 }
 
+pub(super) fn wheeled(key: String) -> impl Fn(f32, f32) -> Message {
+    move |dx, dy| Message::Program(key.clone(), Event::Scrolled(dx, dy))
+}
+
 impl Row {
     pub(super) fn follow_programs(&mut self, placed: &[String]) {
         let enabled = self.enabled.clone();

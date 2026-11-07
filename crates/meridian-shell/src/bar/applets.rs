@@ -655,6 +655,7 @@ impl Bars {
         }
         drop(state);
         let (output, instance) = (spot.output.clone(), spot.instance.clone());
+        let wheeled = spot.instance.clone();
         let mut button = self
             .button(
                 style,
@@ -664,6 +665,9 @@ impl Bars {
                 PROGRAM_SIDES,
             )
             .on_secondary_press(move |_, _| Message::Secondary(output.clone(), instance.clone()))
+            .on_wheel(move |dx, dy| {
+                Message::Program(wheeled.clone(), program::Event::Scrolled(dx, dy))
+            })
             .opens_menu()
             .tooltip(program.tooltip());
         if self.open.as_ref() == Some(spot)

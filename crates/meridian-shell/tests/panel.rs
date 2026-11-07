@@ -2871,6 +2871,24 @@ fn an_applet_that_is_a_program_hears_what_is_done_with_it() {
 }
 
 #[test]
+fn an_applet_that_is_a_program_hears_the_wheel() {
+    let (panel, folder) = with_applet(
+        "wheel",
+        "echo '{\"icon\": \"weather-clear-symbolic\"}'\n\
+         while read -r line; do echo \"$line\" >> events; done\n",
+    );
+    let events = folder.join("events");
+    wait_until("the applet running", || !read(&events).is_empty());
+    let compositor = panel.session.compositor();
+    compositor.move_pointer(30, 16);
+    compositor.settle();
+    compositor.scroll(0.0, 1.0);
+    wait_until("the wheel heard", || {
+        read(&events).contains("{\"dx\":0.0,\"dy\":1.0,\"event\":\"scroll\"}")
+    });
+}
+
+#[test]
 fn an_applet_that_is_a_program_shows_its_card() {
     let (panel, folder) = with_applet(
         "card",

@@ -63,6 +63,8 @@ pub enum Event {
     Picked(String, String),
     /// A slider let go of a while ago shows what the program tells.
     Settled,
+    /// The wheel turned over it, by whole notches rightward and down.
+    Scrolled(f32, f32),
 }
 
 /// What is done with a menu described as a program describes its own.
@@ -192,6 +194,10 @@ impl<M: Clone + 'static> Applet<M> {
             Event::Slid(id, value, held) => self.slid(id, value, held),
             Event::Pressed(id) => self.tell_card(&id, json!({})),
             Event::Picked(id, item) => self.tell_card(&id, json!({"item": item})),
+            Event::Scrolled(dx, dy) => {
+                self.program
+                    .send(&json!({"event": "scroll", "dx": dx, "dy": dy}));
+            }
         }
         let state = self.program.state();
         match self.open {

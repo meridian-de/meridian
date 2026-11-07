@@ -4261,6 +4261,20 @@ fn an_applet_that_is_a_program_hears_a_click_in_the_dock() {
     });
 }
 
+#[test]
+fn an_applet_that_is_a_program_hears_the_wheel_in_the_dock() {
+    let (dock, events) = program_in_dock(r#"{"icon": "emblem-ok-symbolic", "tooltip": "Knock"}"#);
+    let (_, right) = dock.plate_ends();
+    let compositor = dock.session.compositor();
+    compositor.move_pointer(right - 30, dock.dock_centre().1);
+    compositor.settle();
+    compositor.scroll(0.0, 1.0);
+    wait_until("the wheel heard", || {
+        fs::read_to_string(&events)
+            .is_ok_and(|events| events.contains("{\"dx\":0.0,\"dy\":1.0,\"event\":\"scroll\"}"))
+    });
+}
+
 const MENU_FIRST_ITEM: i32 = 34;
 const MENU_ITEM: i32 = 44;
 const MENU_LINE: i32 = 9;

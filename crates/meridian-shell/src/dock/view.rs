@@ -16,7 +16,7 @@ use super::{
     hiding::Visibility,
     items::{self, Item, Kind},
     layout::{self, Laid, PLATE_PADDING, Slot},
-    shuffle,
+    programs, shuffle,
 };
 use crate::{room, wayland::Rect};
 
@@ -227,6 +227,9 @@ impl Row {
             .on_pointer(move |at| Message::Hovered(hovered.clone(), at.is_some()));
         if !item.name.is_empty() {
             inner = inner.accessible_name(item.name.clone());
+        }
+        if item.kind == Kind::Program {
+            inner = inner.on_wheel(programs::wheeled(item.key.clone()));
         }
         if matches!(item.kind, Kind::App | Kind::Minimized) {
             let key = item.key.clone();
