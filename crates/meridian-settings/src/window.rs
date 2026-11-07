@@ -58,6 +58,9 @@ pub struct Asked {
     pub heading: String,
     pub body: String,
     pub listing: Option<String>,
+    /// A button under what it lists, telling its message and leaving the
+    /// question open.
+    pub aside: Option<(String, Message)>,
     pub field: Option<String>,
     /// Its field holds a password, shown as dots and wiped as it goes.
     pub secret: bool,
@@ -109,6 +112,7 @@ impl Asked {
             heading: heading.into(),
             body: body.into(),
             listing: None,
+            aside: None,
             field: None,
             secret: false,
             answers,
@@ -661,6 +665,13 @@ impl Settings {
                 )
                 .grows_to(LISTING_HEIGHT)
                 .key("listing"),
+            );
+        }
+        if let Some((text, told)) = &asked.aside {
+            extra.push(
+                applets::flat_button(None, Some(text.clone()), text, told.clone())
+                    .align(Align::Center, Align::Start)
+                    .key("aside"),
             );
         }
         if let Some(placeholder) = &asked.field {

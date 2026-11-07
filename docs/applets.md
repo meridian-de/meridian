@@ -183,8 +183,10 @@ out as files holding where they point, so an approved commit runs only what it
 holds. An applet from a repository runs
 from a checkout of the commit you approved, in
 `~/.local/state/meridian/applets`. Update fetches the repository and lists the
-new commits; approving them moves every applet enabled from it to the newest
-commit. Nothing is fetched in the background.
+new commits and the files they change, manifests and programs marked, with a
+warning when the repository rewrote its history; Show Changes opens the whole
+patch. Approving them moves every applet enabled from it to the newest commit.
+Nothing is fetched in the background.
 
 Applets are not sandboxed: they run as you, with your files and network.
 Useful applets need that, and a sandbox from manifest permissions would mostly

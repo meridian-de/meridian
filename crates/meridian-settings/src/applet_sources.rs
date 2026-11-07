@@ -4,9 +4,11 @@
 
 use std::{path::Path, rc::Rc};
 
+use gio::prelude::*;
+
 use meridian_applets::{
     program,
-    sources::{self, Commit, Kind, Source, SourceError},
+    sources::{self, Commit, FileKind, Kind, Source, SourceError, Update},
 };
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
@@ -22,6 +24,7 @@ use crate::{
 };
 
 const LISTED: usize = 20;
+const LISTED_FILES: usize = 50;
 const MENU: &str = "add-source";
 
 #[derive(Clone)]
@@ -32,6 +35,7 @@ pub enum Message {
     AddFolder,
     Fetching(String, bool),
     Update(String),
+    ShowChanges(String, String),
     MoveTo(String, String),
     Remove(String),
     RemoveNow(String),
@@ -52,7 +56,7 @@ impl Sources {
         }
     }
 
-    pub fn update(&mut self, message: &Shown) {
+    pub fn update(&mut self, ui: &Ui, message: &Shown) {
         let Shown::Sources(message) = message else {
             return;
         };
@@ -126,6 +130,10 @@ impl Sources {
                     self.update_source(source);
                 }
             }
+            Message::ShowChanges(name, commit) => {
+                let launching = ui.display().map(meridian_toolkit::Display::launch_context);
+                self.show_changes(name, commit, launching);
+            }
             Message::MoveTo(name, commit) => self.move_to(name, commit),
             Message::Remove(name) => self.sender.send(Shown::Ask(Rc::new(Asked::new(
                 gettext_f("Remove “{source}”?", &[("source", name)]),
@@ -184,7 +192,7 @@ impl Sources {
                 sources::delete(folder.clone()).await;
                 let cloned = sources::clone(&source.location, &folder).await;
                 looked_again(&sender);
-                cloned.map(|_| Vec::new())
+                cloned.map(|_| Update::default())
             };
             sender.send(Shown::Sources(Message::Fetching(
                 source.name.clone(),
@@ -193,16 +201,40 @@ impl Sources {
             let failed = || gettext_f("Could Not Update “{source}”", &[("source", &source.name)]);
             let asked = match fetched {
                 Err(error) => Asked::failure(failed(), error.to_string()),
-                Ok(commits) => match commits.first() {
+                Ok(update) => match update.commits.first() {
                     None => Asked::new(
                         gettext_f("“{source}” Is Up to Date", &[("source", &source.name)]),
                         "",
                         vec![Reply::close(gettext("Close"))],
                     ),
-                    Some(newest) => update_question(&source.name, &newest.id, &commits),
+                    Some(newest) => update_question(&source.name, &newest.id, &update),
                 },
             };
             sender.send(Shown::Ask(Rc::new(asked)));
+        });
+    }
+
+    fn show_changes(&self, name: &str, commit: &str, launching: Option<gio::AppLaunchContext>) {
+        let sender = self.sender.clone();
+        let (name, commit) = (name.to_owned(), commit.to_owned());
+        glib::spawn_future_local(async move {
+            let shown = async {
+                let changes = sources::changes(&sources::clone_folder(&name), &commit).await?;
+                let into = glib::user_runtime_dir().join("meridian-settings");
+                std::fs::create_dir_all(&into).map_err(ShowError::Folder)?;
+                let path = into.join(format!("{name}-{}.diff", Commit::short(&commit)));
+                std::fs::write(&path, changes).map_err(ShowError::Folder)?;
+                let uri = gio::File::for_path(&path).uri();
+                gio::AppInfo::launch_default_for_uri_future(&uri, launching.as_ref())
+                    .await
+                    .map_err(ShowError::Open)
+            };
+            if let Err(error) = shown.await {
+                sender.send(Shown::Ask(Rc::new(Asked::failure(
+                    gettext("Could Not Show the Changes"),
+                    error.to_string(),
+                ))));
+            }
         });
     }
 
@@ -331,36 +363,85 @@ async fn move_source(
     Ok(())
 }
 
-fn update_question(name: &str, newest: &str, commits: &[Commit]) -> Asked {
-    let mut lines: Vec<String> = commits
-        .iter()
-        .take(LISTED)
-        .map(|commit| format!("{}  {}", Commit::short(&commit.id), commit.subject))
-        .collect();
-    if commits.len() > LISTED {
-        let more = commits.len() - LISTED;
-        lines.push(ngettext_f(
+#[derive(Debug, thiserror::Error)]
+enum ShowError {
+    #[error(transparent)]
+    Source(#[from] SourceError),
+    #[error("keeping the changes: {0}")]
+    Folder(#[source] std::io::Error),
+    #[error(transparent)]
+    Open(glib::Error),
+}
+
+fn update_question(source: &str, newest: &str, update: &Update) -> Asked {
+    let more = |more: usize| {
+        ngettext_f(
             "And {count} more",
             "And {count} more",
             u32::try_from(more).unwrap_or(u32::MAX),
             &[("count", &more.to_string())],
-        ));
+        )
+    };
+    let mut lines: Vec<String> = update
+        .commits
+        .iter()
+        .take(LISTED)
+        .map(|commit| format!("{}  {}", Commit::short(&commit.id), commit.subject))
+        .collect();
+    if update.commits.len() > LISTED {
+        lines.push(more(update.commits.len() - LISTED));
+    }
+    let count = update.files.len();
+    lines.push(String::new());
+    lines.push(ngettext_f(
+        "{count} file changed",
+        "{count} files changed",
+        u32::try_from(count).unwrap_or(u32::MAX),
+        &[("count", &count.to_string())],
+    ));
+    lines.extend(update.files.iter().take(LISTED_FILES).map(|file| {
+        let (added, removed) = file.lines.map_or_else(
+            || (String::new(), String::new()),
+            |(added, removed)| (format!("+{added}"), format!("−{removed}")),
+        );
+        let kind = match file.kind {
+            FileKind::Manifest => format!("  ({})", gettext("manifest")),
+            FileKind::Program => format!("  ({})", gettext("program")),
+            FileKind::Other => String::new(),
+        };
+        format!("{added:>6} {removed:>6}  {}{kind}", file.path)
+    }));
+    if count > LISTED_FILES {
+        lines.push(more(count - LISTED_FILES));
+    }
+    let mut body = gettext(
+        "These commits are new. Its applets run as you: update only if you trust what they bring.",
+    );
+    if update.rewritten {
+        body = format!(
+            "{}\n\n{body}",
+            gettext(
+                "The repository rewrote its history: the commit approved is gone from it, and \
+                 what is new may change what was approved before."
+            )
+        );
     }
     let mut asked = Asked::new(
-        gettext_f("Update “{source}”?", &[("source", name)]),
-        gettext(
-            "These commits are new. Its applets run as you: update only if you trust what they \
-             bring.",
-        ),
+        gettext_f("Update “{source}”?", &[("source", source)]),
+        body,
         vec![
             Reply::close(gettext("Cancel")),
             Reply::new(
                 gettext("Update"),
                 Answer::Suggested,
-                Shown::Sources(Message::MoveTo(name.to_owned(), newest.to_owned())),
+                Shown::Sources(Message::MoveTo(source.to_owned(), newest.to_owned())),
             ),
         ],
     );
     asked.listing = Some(lines.join("\n"));
+    asked.aside = Some((
+        gettext("Show Changes"),
+        Shown::Sources(Message::ShowChanges(source.to_owned(), newest.to_owned())),
+    ));
     asked
 }

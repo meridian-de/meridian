@@ -57,7 +57,7 @@ impl Page for Panel {
     fn update(&mut self, ui: &Ui, message: &Shown) {
         self.applets.update(ui, message);
         if let Some(sources) = &mut self.sources {
-            sources.update(message);
+            sources.update(ui, message);
         }
         let message = match message {
             Shown::Panel(message) => message,

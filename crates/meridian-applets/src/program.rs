@@ -100,7 +100,7 @@ use crate::{
 pub const ENABLED: &str = "enabled-applets";
 /// The source every user has: applets put in their data folder.
 pub const LOCAL_SOURCE: &str = "local";
-const MANIFEST: &str = "applet.ini";
+pub const MANIFEST: &str = "applet.ini";
 const GROUP: &str = "Applet";
 
 #[derive(Debug, Clone, PartialEq)]

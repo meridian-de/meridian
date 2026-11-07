@@ -2920,29 +2920,34 @@ mod panel_applets {
         );
     }
 
+    fn enabled_from_repository(session: &Session) {
+        let commit = with_repository(session);
+        let mut command = session.command("gsettings");
+        command.args(["set", PANEL, "applet-sources", &sources_of(session)]);
+        assert!(command.status().expect("gsettings runs").success());
+        let mut command = session.command("gsettings");
+        command.args([
+            "set",
+            PANEL,
+            "enabled-applets",
+            &format!("{{'someone/weather': ('weather', '{commit}')}}"),
+        ]);
+        assert!(command.status().expect("gsettings runs").success());
+    }
+
+    const UPDATE_SOURCE: (i32, i32) = (803, 1373);
+    // In the update's question.
+    const APPROVE_UPDATE: (i32, i32) = (563, 858);
+
     #[test]
     fn a_repository_updated_once_its_commits_are_approved() {
-        const UPDATE: (i32, i32) = (803, 1373);
-        const APPROVE: (i32, i32) = (563, 815);
-        let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
-            let commit = with_repository(session);
-            let mut command = session.command("gsettings");
-            command.args(["set", PANEL, "applet-sources", &sources_of(session)]);
-            assert!(command.status().expect("gsettings runs").success());
-            let mut command = session.command("gsettings");
-            command.args([
-                "set",
-                PANEL,
-                "enabled-applets",
-                &format!("{{'someone/weather': ('weather', '{commit}')}}"),
-            ]);
-            assert!(command.status().expect("gsettings runs").success());
-        })
-        .tall(1500)
-        .at(Page::Panel);
+        let settings =
+            Settings::prepared(Session::builder().size(1600, 1500), enabled_from_repository)
+                .tall(1500)
+                .at(Page::Panel);
         let newer = commit_weather(&settings.session.directory().join("origin"), "Weather 2");
-        settings.click_to_open(UPDATE.0, UPDATE.1);
-        settings.click(APPROVE.0, APPROVE.1);
+        settings.click_to_open(UPDATE_SOURCE.0, UPDATE_SOURCE.1);
+        settings.click(APPROVE_UPDATE.0, APPROVE_UPDATE.1);
         settings.wait_value(
             PANEL,
             "enabled-applets",
@@ -2953,6 +2958,58 @@ mod panel_applets {
             .directory()
             .join("state/meridian/applets/weather");
         assert!(checkouts.join(&newer).join("applet.ini").is_file());
+    }
+
+    #[test]
+    fn an_update_s_changes_are_shown_before_it_is_taken() {
+        const SHOW_CHANGES: (i32, i32) = (479, 798);
+        let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
+            enabled_from_repository(session);
+            let directory = session.directory();
+            let viewer = directory.join("viewer");
+            std::fs::write(
+                &viewer,
+                format!(
+                    "#!/bin/sh\ncp \"$1\" '{}'\n",
+                    directory.join("shown").display()
+                ),
+            )
+            .expect("the viewer");
+            std::fs::set_permissions(&viewer, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .expect("its mode");
+            let applications = directory.join("data/applications");
+            std::fs::create_dir_all(&applications).expect("the applications");
+            std::fs::write(
+                applications.join("viewer.desktop"),
+                format!(
+                    "[Desktop Entry]\nType=Application\nName=Viewer\nExec={} %f\n\
+                     MimeType=text/x-patch;\n",
+                    viewer.display()
+                ),
+            )
+            .expect("its entry");
+            std::fs::create_dir_all(directory.join("config")).expect("the configuration");
+            std::fs::write(
+                directory.join("config/mimeapps.list"),
+                "[Default Applications]\ntext/x-patch=viewer.desktop\n",
+            )
+            .expect("the default");
+        })
+        .tall(1500)
+        .at(Page::Panel);
+        let newer = commit_weather(&settings.session.directory().join("origin"), "Weather 2");
+        settings.click_to_open(UPDATE_SOURCE.0, UPDATE_SOURCE.1);
+        settings.click(SHOW_CHANGES.0, SHOW_CHANGES.1);
+        let shown = settings.session.directory().join("shown");
+        wait_until("the changes shown", || {
+            std::fs::read_to_string(&shown).is_ok_and(|shown| shown.contains("+Name=Weather 2"))
+        });
+        settings.click(APPROVE_UPDATE.0, APPROVE_UPDATE.1);
+        settings.wait_value(
+            PANEL,
+            "enabled-applets",
+            &format!("{{'someone/weather': ('weather', '{newer}')}}"),
+        );
     }
 
     #[test]

@@ -233,7 +233,53 @@ pub async fn remove_checkouts_but(name: &str, commit: &str) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
     pub id: String,
+    /// Its subject, cleaned for showing.
     pub subject: String,
+}
+
+/// What fetching a repository brought.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Update {
+    /// The commits the clone has not, the newest first.
+    pub commits: Vec<Commit>,
+    /// The files they change, those that run first.
+    pub files: Vec<ChangedFile>,
+    /// Whether the commit the clone is at is gone from the repository's
+    /// history: what was approved may have been changed under it.
+    pub rewritten: bool,
+}
+
+/// A file an update changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    /// Its path in the repository, cleaned for showing.
+    pub path: String,
+    /// The lines added and removed; none for a file that is not text.
+    pub lines: Option<(u64, u64)>,
+    pub kind: FileKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FileKind {
+    /// An applet's manifest.
+    Manifest,
+    /// A file that can be run, before or after.
+    Program,
+    Other,
+}
+
+/// `text` without the control characters and the marks that turn text
+/// around, which could make what is shown read otherwise than it is.
+pub fn cleaned(text: &str) -> String {
+    text.chars()
+        .filter(|&character| {
+            !character.is_control()
+                && !matches!(
+                    character,
+                    '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .collect()
 }
 
 impl Commit {
@@ -308,14 +354,21 @@ async fn git(folder: Option<&Path>, args: &[&OsStr]) -> Result<String, SourceErr
     ];
     command.extend_from_slice(args);
     let process = launcher.spawn(&command).map_err(SourceError::Run)?;
+    // Read as bytes: `-z` lists end each path with a NUL, where a C string
+    // would end, and a path need not be UTF-8.
     let (out, err) = process
-        .communicate_utf8_future(None)
+        .communicate_future(None)
         .await
         .map_err(SourceError::Run)?;
+    let text = |bytes: Option<glib::Bytes>| {
+        bytes
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default()
+    };
     if process.is_successful() {
-        Ok(out.map(String::from).unwrap_or_default())
+        Ok(text(out))
     } else {
-        let err = err.map(String::from).unwrap_or_default();
+        let err = text(err);
         Err(SourceError::Git(
             err.lines()
                 .rfind(|line| !line.trim().is_empty())
@@ -361,12 +414,12 @@ pub fn head(repository: &Path) -> Option<String> {
         .then(|| head.to_owned())
 }
 
-/// Fetches what is new for the clone at `repository`, and returns the
-/// commits it has not, the newest first.
+/// Fetches what is new for the clone at `repository`, and tells what it
+/// brings.
 ///
 /// # Errors
 /// What git says when it cannot.
-pub async fn fetch(repository: &Path) -> Result<Vec<Commit>, SourceError> {
+pub async fn fetch(repository: &Path) -> Result<Update, SourceError> {
     git(
         Some(repository),
         &["fetch".as_ref(), "--quiet".as_ref(), "origin".as_ref()],
@@ -381,16 +434,105 @@ pub async fn fetch(repository: &Path) -> Result<Vec<Commit>, SourceError> {
         ],
     )
     .await?;
-    Ok(log
+    let commits: Vec<Commit> = log
         .lines()
         .filter_map(|line| {
             let (id, subject) = line.split_once('\t')?;
             Some(Commit {
                 id: id.to_owned(),
-                subject: subject.to_owned(),
+                subject: cleaned(subject),
             })
         })
-        .collect())
+        .collect();
+    let Some(newest) = commits.first() else {
+        return Ok(Update::default());
+    };
+    let newest = newest.id.clone();
+    let files = changed_files(repository, &newest).await?;
+    let left_behind = git(
+        Some(repository),
+        &[
+            "rev-list".as_ref(),
+            "--count".as_ref(),
+            format!("{newest}..HEAD").as_ref(),
+        ],
+    )
+    .await?;
+    Ok(Update {
+        commits,
+        files,
+        rewritten: left_behind.trim() != "0",
+    })
+}
+
+async fn changed_files(repository: &Path, commit: &str) -> Result<Vec<ChangedFile>, SourceError> {
+    let between = |format: &'static str| {
+        [
+            "diff".as_ref(),
+            format.as_ref(),
+            "-z".as_ref(),
+            "--no-renames".as_ref(),
+            "--no-ext-diff".as_ref(),
+            "--no-textconv".as_ref(),
+            "HEAD".as_ref(),
+            OsStr::new(commit),
+        ]
+    };
+    let lines = git(Some(repository), &between("--numstat")).await?;
+    let modes = git(Some(repository), &between("--raw")).await?;
+    // Each file is "ADDED\tREMOVED\tPATH", NUL ended, with "-" for a file
+    // that is not text.
+    let mut counted: HashMap<&str, Option<(u64, u64)>> = HashMap::new();
+    for entry in lines.split('\0') {
+        let mut parts = entry.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        counted.insert(path, added.parse().ok().zip(removed.parse().ok()));
+    }
+    // Each file is ":OLD NEW OLD_ID NEW_ID STATUS", NUL, then its path.
+    let mut files: Vec<ChangedFile> = Vec::new();
+    let mut entries = modes.split('\0');
+    while let (Some(described), Some(path)) = (entries.next(), entries.next()) {
+        let runs = (described.trim_start_matches(':').split(' '))
+            .take(2)
+            .any(|mode| mode == "100755");
+        let manifest = Path::new(path).file_name() == Some(OsStr::new(program::MANIFEST));
+        files.push(ChangedFile {
+            path: cleaned(path),
+            lines: counted.get(path).copied().flatten(),
+            kind: if manifest {
+                FileKind::Manifest
+            } else if runs {
+                FileKind::Program
+            } else {
+                FileKind::Other
+            },
+        });
+    }
+    files.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.path.cmp(&b.path)));
+    Ok(files)
+}
+
+/// The whole difference between the clone at `repository` and `commit`,
+/// as a patch.
+///
+/// # Errors
+/// What git says when it cannot.
+pub async fn changes(repository: &Path, commit: &str) -> Result<String, SourceError> {
+    git(
+        Some(repository),
+        &[
+            "diff".as_ref(),
+            "--no-color".as_ref(),
+            "--no-ext-diff".as_ref(),
+            "--no-textconv".as_ref(),
+            "HEAD".as_ref(),
+            commit.as_ref(),
+        ],
+    )
+    .await
 }
 
 /// Moves the clone at `repository` to `commit`, one it has fetched.
@@ -489,7 +631,10 @@ mod tests {
             .block_on(clone(origin.to_str().expect("a path"), &clone_into))
             .expect("a clone");
         assert_eq!(head(&clone_into).as_deref(), Some(first.as_str()));
-        assert_eq!(context.block_on(fetch(&clone_into)).expect("a fetch"), []);
+        assert_eq!(
+            context.block_on(fetch(&clone_into)).expect("a fetch"),
+            Update::default()
+        );
 
         let approved = folder.path().join("checkouts").join(&first);
         context
@@ -499,7 +644,10 @@ mod tests {
         assert_eq!(manifest.name, "First");
 
         commit(&origin, "Second");
-        let new = context.block_on(fetch(&clone_into)).expect("a fetch");
+        let new = context
+            .block_on(fetch(&clone_into))
+            .expect("a fetch")
+            .commits;
         assert_eq!(new.len(), 1);
         assert_eq!(new[0].subject, "Second");
         assert_eq!(head(&clone_into).as_deref(), Some(first.as_str()));
@@ -539,6 +687,72 @@ mod tests {
     }
 
     #[test]
+    fn an_update_tells_what_it_changes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempfile::tempdir().expect("a folder");
+        let origin = folder.path().join("origin");
+        std::fs::create_dir(&origin).expect("the origin");
+        run(&origin, &["init", "--quiet"]);
+        std::fs::write(origin.join("run"), "#!/bin/sh\n").expect("the program");
+        std::fs::set_permissions(origin.join("run"), std::fs::Permissions::from_mode(0o755))
+            .expect("its mode");
+        commit(&origin, "First");
+        let clone_into = folder.path().join("clone");
+        let context = glib::MainContext::new();
+        context
+            .block_on(clone(origin.to_str().expect("a path"), &clone_into))
+            .expect("a clone");
+
+        std::fs::write(origin.join("run"), "#!/bin/sh\necho\necho\n").expect("the program");
+        std::fs::write(origin.join("logo.png"), [0, 159, 146, 150]).expect("a picture");
+        std::fs::write(origin.join("README"), "Weather\n").expect("a readme");
+        run(&origin, &["add", "."]);
+        run(
+            &origin,
+            &["commit", "--quiet", "-m", "Faster \u{202E}txt.exe\u{1b}[2J"],
+        );
+        let update = context.block_on(fetch(&clone_into)).expect("a fetch");
+        assert_eq!(update.commits[0].subject, "Faster txt.exe[2J");
+        let file = |path: &str, lines, kind| ChangedFile {
+            path: path.to_owned(),
+            lines,
+            kind,
+        };
+        assert_eq!(
+            update.files,
+            [
+                file("run", Some((2, 0)), FileKind::Program),
+                file("README", Some((1, 0)), FileKind::Other),
+                file("logo.png", None, FileKind::Other),
+            ]
+        );
+        assert!(!update.rewritten);
+        let newest = &update.commits[0].id;
+        let changes = context
+            .block_on(changes(&clone_into, newest))
+            .expect("the changes");
+        assert!(changes.contains("+Weather"), "{changes}");
+
+        context
+            .block_on(move_to(&clone_into, newest))
+            .expect("the update");
+        commit(&origin, "Second");
+        run(
+            &origin,
+            &["commit", "--quiet", "--amend", "-m", "Second, again"],
+        );
+        run(&origin, &["reset", "--quiet", "--hard", "HEAD~2"]);
+        commit(&origin, "Third");
+        let update = context.block_on(fetch(&clone_into)).expect("a fetch");
+        assert_eq!(
+            update.files[0],
+            file("applet.ini", Some((1, 1)), FileKind::Manifest)
+        );
+        assert!(update.rewritten);
+    }
+
+    #[test]
     fn git_runs_no_hook_or_monitor_it_is_set_to() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -553,7 +767,10 @@ mod tests {
             .block_on(clone(origin.to_str().expect("a path"), &clone_into))
             .expect("a clone");
         commit(&origin, "Second");
-        let new = context.block_on(fetch(&clone_into)).expect("a fetch");
+        let new = context
+            .block_on(fetch(&clone_into))
+            .expect("a fetch")
+            .commits;
 
         let ran = folder.path().join("ran");
         let hooks = folder.path().join("hooks");
