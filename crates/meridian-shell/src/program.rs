@@ -14,7 +14,7 @@ use std::{
 };
 
 use gio::prelude::*;
-use meridian_applets::program::Manifest;
+use meridian_applets::{folders, program::Manifest};
 use meridian_i18n::gettext_f;
 use meridian_toolkit::style::{Signal, Style};
 use serde_json::{Map, Value, json};
@@ -624,6 +624,14 @@ impl Process {
         {
             launcher.setenv("MERIDIAN_APPLET_INSTANCE", &program.instance, true);
             launcher.setenv("MERIDIAN_APPLET_PLACE", program.place, true);
+        }
+        match folders::make(&self.name) {
+            Ok(made) => {
+                for (variable, folder) in folders::VARIABLES.iter().zip(made) {
+                    launcher.setenv(variable, folder, true);
+                }
+            }
+            Err(error) => tracing::warn!("no folders of its own for {}: {error}", self.name),
         }
         let scope = Scope::new();
         let command = scope.as_ref().map_or_else(

@@ -234,11 +234,13 @@ pub fn set(settings: &gio::Settings, instance: &str, key: &str, value: &Variant)
     });
 }
 
-/// Forgets what `instance` kept, once it is no longer placed.
+/// Forgets what `instance` kept, its settings and its folders, once it is
+/// no longer placed.
 pub fn forget(settings: &gio::Settings, instance: &str) {
     change(settings, |all| {
         all.remove(instance);
     });
+    crate::folders::delete(instance);
 }
 
 fn change(

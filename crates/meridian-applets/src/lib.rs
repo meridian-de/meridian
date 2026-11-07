@@ -2,6 +2,7 @@
 //! placed one is. The shell draws them and Settings arranges them, both
 //! from what is kept here.
 
+pub mod folders;
 pub mod program;
 pub mod settings;
 pub mod sources;

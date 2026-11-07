@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     fs,
     os::unix::{fs::PermissionsExt, net::UnixStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -3208,6 +3208,29 @@ fn an_applet_card_opens_its_settings() {
     assert_eq!(words[..2], ["panel", "someone/set"]);
     assert_ne!(words[2], "none", "started without an activation token");
     wait_until("the card closed", || panel.menu_top(30).is_none());
+}
+
+#[test]
+fn an_applet_is_given_folders_of_its_own() {
+    let (panel, folder) = with_applet(
+        "own",
+        "echo \"$MERIDIAN_APPLET_CACHE\n$MERIDIAN_APPLET_STATE\n$MERIDIAN_APPLET_RUNTIME\" > told\n\
+         exec cat > /dev/null\n",
+    );
+    let told = folder.join("told");
+    wait_until("its folders told", || read(&told).lines().count() == 3);
+    let root = panel.session.directory();
+    let expected = [
+        root.join("cache/meridian/applet-cache/someone%2Fown"),
+        root.join("state/meridian/applet-state/someone%2Fown"),
+        root.join("runtime/meridian-applets/someone%2Fown"),
+    ];
+    for (line, expected) in read(&told).lines().zip(expected) {
+        assert_eq!(Path::new(line), expected);
+        let made = fs::metadata(line).expect("the folder made");
+        assert!(made.is_dir());
+        assert_eq!(made.permissions().mode() & 0o777, 0o700, "{line}");
+    }
 }
 
 #[test]

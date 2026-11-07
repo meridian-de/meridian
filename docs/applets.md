@@ -92,7 +92,12 @@ setting does not take, a number out of range say, is replaced by the default.
 The program runs with its folder as the working directory, and with:
 
 - `MERIDIAN_APPLET_INSTANCE`: the instance, as `someone/uptime#2`;
-- `MERIDIAN_APPLET_PLACE`: `panel` or `dock`.
+- `MERIDIAN_APPLET_PLACE`: `panel` or `dock`;
+- `MERIDIAN_APPLET_CACHE`, `MERIDIAN_APPLET_STATE` and
+  `MERIDIAN_APPLET_RUNTIME`: folders of the instance's own, for what it can
+  fetch again, what it keeps between runs, and what goes with the session.
+  Only you can open them. They are made before it starts and deleted once
+  the instance is taken away in Settings.
 
 It inherits the session's environment otherwise. It is started when placed on
 any display, stopped when removed, and stopped when standard input closes, which
@@ -265,7 +270,8 @@ Every event it hears carries `instance`, and an instance taken away is told:
 
 A line it writes with `"instance"` changes what that instance shows; one
 without changes them all. `MERIDIAN_APPLET_INSTANCE` and `MERIDIAN_APPLET_PLACE`
-are not set, and its scope and journal identifier are the applet's id.
+are not set, and its scope and journal identifier are the applet's id. Its
+folders are the applet's, deleted once it is placed nowhere.
 
 ## Sources and trust
 

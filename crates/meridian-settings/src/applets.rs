@@ -643,6 +643,7 @@ impl Applets {
             Message::RevokeNow(id) => {
                 if let Some(panel) = &self.panel {
                     program::set_enabled(panel, id, None);
+                    meridian_applets::folders::delete(id);
                     for instance in
                         meridian_applets::take_off_everywhere(panel, self.dock.as_ref(), id)
                     {

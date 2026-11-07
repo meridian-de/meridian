@@ -3278,6 +3278,51 @@ mod panel_applets {
     }
 
     #[test]
+    fn a_program_removed_has_its_folders_deleted() {
+        const REMOVE_WEATHER: (i32, i32) = (845, 727);
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/weather'), ('start', 'someone/weather#2')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/weather");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nExec=run\n",
+                )
+                .expect("the manifest");
+            },
+        )
+        .tall(1500)
+        .at(Page::Panel);
+        let states = settings
+            .session
+            .directory()
+            .join("state/meridian/applet-state");
+        let (state, other) = (
+            states.join("someone%2Fweather"),
+            states.join("someone%2Fweather%232"),
+        );
+        for folder in [&state, &other] {
+            std::fs::create_dir_all(folder).expect("a state folder");
+            std::fs::write(folder.join("kept"), "x").expect("what it kept");
+        }
+        settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
+        wait_until("its folder deleted", || !state.exists());
+        assert!(other.join("kept").exists());
+    }
+
+    #[test]
     fn a_program_s_own_icon_shows_on_its_row() {
         // Where the row of the applet placed is.
         const ROW_Y: i32 = 727;

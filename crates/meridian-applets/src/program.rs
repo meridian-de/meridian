@@ -458,7 +458,12 @@ pub fn disable_unplaced(panel: &gio::Settings, dock: Option<&gio::Settings>) {
     let mut enabled = enabled(panel);
     let before = enabled.len();
     enabled.retain(|id, _| {
-        crate::placed_anywhere(panel, dock, |instance| crate::kind(instance) == id)
+        let placed = crate::placed_anywhere(panel, dock, |instance| crate::kind(instance) == id);
+        // The folders a program shared by its instances had.
+        if !placed {
+            crate::folders::delete(id);
+        }
+        placed
     });
     if enabled.len() == before {
         return;
