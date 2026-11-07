@@ -288,17 +288,16 @@ impl<M: Clone + 'static> Applet<M> {
             );
         }
         for (at, part) in parts(card).enumerate() {
-            shown.push(
-                self.part(style, part)
-                    .key((at, text(part, "type"), text(part, "id"))),
-            );
+            if let Some(part_shown) = self.part(style, part) {
+                shown.push(part_shown.key((at, text(part, "type"), text(part, "id"))));
+            }
         }
         Some(column(shown).spacing(CARD_SPACING).least(CARD_LEAST, 0.0))
     }
 
-    fn part(&self, style: &Style, part: &Value) -> View<M> {
+    fn part(&self, style: &Style, part: &Value) -> Option<View<M>> {
         let id = text(part, "id").to_owned();
-        match text(part, "type") {
+        Some(match text(part, "type") {
             "row" => self.row(style, part),
             "slider" => self.slider(style, part),
             "progress" => progress(style, number(part, "value", 0.0) as f32),
@@ -329,7 +328,7 @@ impl<M: Clone + 'static> Applet<M> {
                     }),
             )
             .spacing(LIST_SPACING),
-            _ => {
+            kind if kind == "label" || part.get("text").is_some() => {
                 let shown = label(text(part, "text"))
                     .wrap()
                     .align(Align::Start, Align::Center);
@@ -339,7 +338,8 @@ impl<M: Clone + 'static> Applet<M> {
                     _ => shown,
                 }
             }
-        }
+            _ => return None,
+        })
     }
 
     fn row(&self, style: &Style, part: &Value) -> View<M> {

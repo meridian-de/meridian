@@ -134,6 +134,10 @@ other:
 | `separator` | |
 | `list` | `id`, `items`: a list of `{"id", "title", "subtitle"}` |
 
+A widget of a type the shell does not know shows its `text` if it has one, and
+nothing otherwise, so a card written for a later shell still reads on an older
+one.
+
 A primary click opens the card while there is one, else the menu; a secondary
 click opens the menu.
 

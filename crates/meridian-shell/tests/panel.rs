@@ -2910,6 +2910,41 @@ fn an_applet_that_is_a_program_shows_its_card() {
 }
 
 #[test]
+fn an_applet_that_is_a_program_shows_its_card_without_widgets_it_does_not_know() {
+    let (panel, folder) = with_applet(
+        "future",
+        "echo '{\"card\": {\"widgets\": [{\"type\": \"future\"}, \
+         {\"type\": \"buttons\", \"buttons\": [{\"id\": \"go\", \"label\": \"Go\"}]}]}}'\n\
+         while read -r line; do echo \"$line\" >> events; case \"$line\" in *closed*) \
+         echo '{\"card\": {\"widgets\": [{\"type\": \"buttons\", \
+         \"buttons\": [{\"id\": \"go\", \"label\": \"Go\"}]}]}}'; echo replaced >> events;; esac; done\n",
+    );
+    let events = folder.join("events");
+    wait_until("the applet running", || !read(&events).is_empty());
+    let compositor = panel.session.compositor();
+    let height = || {
+        wait_until("its card", || {
+            compositor.click(30, 16);
+            compositor.settle();
+            panel.menu_top(30).is_some()
+        });
+        let top = panel.menu_top(30).expect("a card");
+        let (left, _) = panel.card_ends(top + 30);
+        let image = panel.screenshot();
+        let bottom = (top + 30..top + 300)
+            .find(|&y| !Panel::on_card(&image, left + 14, y))
+            .expect("the card's bottom");
+        compositor.tap("Escape");
+        wait_until("the card to close", || panel.menu_top(30).is_none());
+        bottom - top
+    };
+    let with_unknown = height();
+    wait_until("the card without it", || read(&events).contains("replaced"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(height(), with_unknown);
+}
+
+#[test]
 fn an_applet_that_keeps_ending_is_given_up_on() {
     let (_panel, folder) = with_applet(
         "ending",

@@ -47,6 +47,9 @@
 //!  ]}}
 //! ```
 //!
+//! A widget of a type the shell does not know shows its `text` if it has
+//! one, else nothing.
+//!
 //! An icon is a name from the icon theme or the path of a picture; until
 //! the program names one, the manifest's shows. A label shows beside it on
 //! the panel; `label_room` is text as wide as the room kept for it, "100%"
