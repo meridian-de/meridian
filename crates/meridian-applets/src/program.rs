@@ -316,6 +316,7 @@ pub async fn found(settings: &gio::Settings) -> Vec<Found> {
     let places = Places::of(settings);
     gio::spawn_blocking(move || places.found())
         .await
+        .inspect_err(|_| tracing::warn!("looking for applets failed; none are offered"))
         .unwrap_or_default()
 }
 
@@ -324,6 +325,7 @@ pub async fn runnable(settings: &gio::Settings) -> HashMap<String, Manifest> {
     let places = Places::of(settings);
     gio::spawn_blocking(move || places.runnable())
         .await
+        .inspect_err(|_| tracing::warn!("reading the applets enabled failed; none run"))
         .unwrap_or_default()
 }
 
@@ -388,5 +390,27 @@ mod tests {
             let folder = folder_with(&format!("[Applet]\nId={id}\nName=X\nExec=run\n"));
             assert!(Manifest::read(folder.path()).is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn an_odd_setting_in_one_applet_leaves_the_others_found() {
+        let source = tempfile::tempdir().expect("a source");
+        for (name, setting) in [
+            ("good", ""),
+            ("odd", "[Setting every]\nType=number\nMin=10\nMax=5\n"),
+        ] {
+            let folder = source.path().join(name);
+            std::fs::create_dir(&folder).expect("an applet folder");
+            std::fs::write(
+                folder.join(MANIFEST),
+                format!("[Applet]\nId=someone/{name}\nName={name}\nExec=run\n{setting}"),
+            )
+            .expect("the manifest");
+        }
+        let found: Vec<String> = scan(source.path())
+            .into_iter()
+            .map(|manifest| manifest.id)
+            .collect();
+        assert_eq!(found, ["someone/good", "someone/odd"]);
     }
 }

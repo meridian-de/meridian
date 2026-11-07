@@ -47,10 +47,11 @@ impl Setting {
         let kind = match string("Type")?.as_str() {
             "text" => Kind::Text,
             "switch" => Kind::Switch,
-            "number" => Kind::Number(
-                keyfile.integer(group, "Min").unwrap_or(0),
-                keyfile.integer(group, "Max").unwrap_or(100),
-            ),
+            "number" => {
+                let min = keyfile.integer(group, "Min").unwrap_or(0);
+                let max = keyfile.integer(group, "Max").unwrap_or(100);
+                Kind::Number(min.min(max), min.max(max))
+            }
             "choice" => {
                 let values = keyfile.string_list(group, "Choices").ok()?;
                 let names = keyfile.locale_string_list(group, "ChoiceNames", None).ok();
@@ -277,6 +278,14 @@ mod tests {
             read("[Setting every]\nType=number\nMin=5\nMax=60\nDefault=600\n").expect("a setting");
         assert_eq!(every.default, 60.to_variant());
         assert!(read("[Setting odd]\nType=sound\n").is_none());
+    }
+
+    #[test]
+    fn a_number_whose_bounds_are_written_the_wrong_way_round_takes_them_in_order() {
+        let every =
+            read("[Setting every]\nType=number\nMin=60\nMax=5\nDefault=90\n").expect("a setting");
+        assert_eq!(every.kind, Kind::Number(5, 60));
+        assert_eq!(every.default, 60.to_variant());
     }
 
     #[test]
