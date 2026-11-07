@@ -122,7 +122,7 @@ A program that ends is started again after a second, then after five. One that
 ends three times in a minute is left broken: its icon shows an error, and its
 tooltip and its menu the last line it wrote to standard error. Write errors
 there: each line also goes to the journal under the instance, at most 100 a
-minute, so `journalctl --user -t someone/uptime` shows them. The menu of a
+minute, so `meridian applet log someone/uptime` shows them. The menu of a
 broken applet has Restart, and it is tried again by itself
 after five minutes, then every half hour, for what it needs, such as the
 network, may not have been there yet.
@@ -135,6 +135,32 @@ pick Restart. The shell does not follow the rest of the folder, as a program may
 write files there; keep what it writes in its own folders above instead. An
 applet from a repository runs from a checkout of the commit you approved, which
 does not change.
+
+## Trying it out
+
+`meridian applet check FOLDER` tells what keeps the applet in a folder from
+working as its manifest says: a manifest that cannot be read, a program that is
+missing or not executable, and what the shell would pass over without a word,
+such as a setting of an unknown type, a default it does not take, a place that
+is neither `panel` nor `dock`, or a relative icon that is not in the folder.
+
+`meridian applet run FOLDER` runs the program outside the bar, as the shell
+would (`--place dock` for the dock), and prints what each line it writes
+changes. It is told what the shell tells a program as it starts, its settings
+at their defaults; what you then type goes to it, a line each, as JSON or as
+the event's name and `key=value` words:
+
+    menu id=refresh
+    card id=volume value=0.55
+    {"event": "click", "button": 2}
+
+Ctrl+D closes its standard input, and Ctrl+C ends it. Its folders are its own
+for the run, deleted afterwards.
+
+For an applet placed, `meridian applet restart someone/uptime#2` starts its
+program again, as Restart in its menu does, and `meridian applet log
+someone/uptime#2` shows what it wrote to standard error; words after the
+instance go to `journalctl`, `-f` to follow.
 
 ## What it shows
 

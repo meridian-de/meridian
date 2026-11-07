@@ -105,6 +105,22 @@ const GROUP: &str = "Applet";
 /// The protocol the shell speaks with programs; a manifest's `Protocol=`
 /// names the oldest it works with, the first unless it says.
 pub const PROTOCOL: u32 = 2;
+/// The shell's action that starts an instance's program again, by the
+/// instance's name.
+pub const RESTART_ACTION: &str = "restart-applet";
+/// What the shell does beyond the first protocol, told to a program
+/// written for a later one as it starts.
+pub const FEATURES: &[&str] = &[
+    "resumed",
+    "online",
+    "visible",
+    "style",
+    "gauge",
+    "readouts",
+    "links",
+    "settings_action",
+    "notify",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Manifest {

@@ -114,6 +114,71 @@ impl Setting {
         })
     }
 
+    /// What is wrong with the group `[Setting <key>]` of a manifest: why
+    /// [`Setting::read`] leaves it out, or what it reads otherwise than
+    /// written.
+    pub fn faults(keyfile: &glib::KeyFile, group: &str) -> Vec<SettingFault> {
+        let Some(key) = group.strip_prefix("Setting ") else {
+            return Vec::new();
+        };
+        if key.trim().is_empty() {
+            return vec![SettingFault::NoKey];
+        }
+        let string = |name: &str| keyfile.string(group, name).ok().map(String::from);
+        let Some(kind) = string("Type") else {
+            return vec![SettingFault::NoType];
+        };
+        let mut faults = Vec::new();
+        let whole = |name: &'static str, faults: &mut Vec<SettingFault>| {
+            let written = string(name)?;
+            let number = written.trim().parse::<i32>().ok();
+            if number.is_none() {
+                faults.push(SettingFault::NotWhole(name, written));
+            }
+            number
+        };
+        let default = string("Default").filter(|default| !default.is_empty());
+        let taken = match kind.as_str() {
+            "text" | "file" | "timezone" => true,
+            "switch" => default
+                .as_deref()
+                .is_none_or(|default| ["true", "false"].contains(&default)),
+            "number" => {
+                let min = whole("Min", &mut faults).unwrap_or(0);
+                let max = whole("Max", &mut faults).unwrap_or(100);
+                default.as_deref().is_none_or(|default| {
+                    default
+                        .parse::<i32>()
+                        .is_ok_and(|number| (min.min(max)..=min.max(max)).contains(&number))
+                })
+            }
+            "choice" => match keyfile.string_list(group, "Choices") {
+                Ok(choices) if !choices.is_empty() => {
+                    if let Ok(names) = keyfile.locale_string_list(group, "ChoiceNames", None)
+                        && names.len() != choices.len()
+                    {
+                        faults.push(SettingFault::ChoiceNames(names.len(), choices.len()));
+                    }
+                    default
+                        .as_deref()
+                        .is_none_or(|default| choices.iter().any(|choice| choice == default))
+                }
+                _ => return vec![SettingFault::NoChoices],
+            },
+            "color" => default.as_deref().is_none_or(|default| {
+                default.strip_prefix('#').is_some_and(|hex| {
+                    hex.len() == 6 && hex.chars().all(|digit| digit.is_ascii_hexdigit())
+                })
+            }),
+            "secret" => default.is_none(),
+            _ => return vec![SettingFault::Type(kind)],
+        };
+        if !taken && let Some(default) = default {
+            faults.push(SettingFault::Default(default));
+        }
+        faults
+    }
+
     fn takes(&self, value: &Variant) -> bool {
         match &self.kind {
             Kind::Switch => value.get::<bool>().is_some(),
@@ -126,6 +191,28 @@ impl Setting {
             _ => value.str().is_some(),
         }
     }
+}
+
+/// What is wrong with a setting a manifest describes.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SettingFault {
+    #[error("it names no key")]
+    NoKey,
+    #[error("it has no Type, so it is left out")]
+    NoType,
+    #[error(
+        "its Type {0:?} is none of text, switch, number, choice, color, file, timezone and \
+         secret, so it is left out"
+    )]
+    Type(String),
+    #[error("it is a choice with no Choices, so it is left out")]
+    NoChoices,
+    #[error("it names {0} choices of {1}")]
+    ChoiceNames(usize, usize),
+    #[error("its {0} {1:?} is not a whole number")]
+    NotWhole(&'static str, String),
+    #[error("its Default {0:?} is not one it takes")]
+    Default(String),
 }
 
 /// The settings of the applets that come with the shell, by kind.
@@ -221,6 +308,22 @@ pub fn built_in_values(panel: Option<&gio::Settings>, instance: &str) -> Vec<(St
             .map(|spec| (spec.key, spec.default))
             .collect(),
     }
+}
+
+/// `values` as a program is told them, in JSON: strings, booleans and
+/// numbers.
+pub fn json(values: &[(String, Variant)]) -> serde_json::Value {
+    let settings = values.iter().map(|(key, value)| {
+        let value = if let Some(flag) = value.get::<bool>() {
+            serde_json::Value::from(flag)
+        } else if let Some(number) = value.get::<i32>() {
+            serde_json::Value::from(number)
+        } else {
+            serde_json::Value::from(value.str().unwrap_or_default())
+        };
+        (key.clone(), value)
+    });
+    serde_json::Value::Object(settings.collect())
 }
 
 /// The value of `key` among `values`.
@@ -320,6 +423,69 @@ mod tests {
             read("[Setting every]\nType=number\nMin=5\nMax=60\nDefault=600\n").expect("a setting");
         assert_eq!(every.default, 60.to_variant());
         assert!(read("[Setting odd]\nType=sound\n").is_none());
+    }
+
+    fn faults(group: &str) -> Vec<SettingFault> {
+        let keyfile = glib::KeyFile::new();
+        keyfile
+            .load_from_data(group, glib::KeyFileFlags::NONE)
+            .expect("a key file");
+        let name = keyfile.groups().first().expect("a group").to_string();
+        Setting::faults(&keyfile, &name)
+    }
+
+    #[test]
+    fn a_setting_left_out_or_read_otherwise_than_written_is_told_why() {
+        assert_eq!(
+            faults("[Setting units]\nType=choice\nChoices=metric;imperial;\nDefault=metric\n"),
+            []
+        );
+        assert_eq!(
+            faults("[Setting every]\nType=number\nMin=5\nMax=60\nDefault=30\n"),
+            []
+        );
+        assert_eq!(faults("[Setting odd]\nName=Odd\n"), [SettingFault::NoType]);
+        assert_eq!(
+            faults("[Setting odd]\nType=sound\n"),
+            [SettingFault::Type("sound".to_owned())]
+        );
+        assert_eq!(
+            faults("[Setting units]\nType=choice\n"),
+            [SettingFault::NoChoices]
+        );
+        assert_eq!(
+            faults(
+                "[Setting units]\nType=choice\nChoices=metric;imperial;\nChoiceNames=Metric;\n\
+                 Default=kelvin\n"
+            ),
+            [
+                SettingFault::ChoiceNames(1, 2),
+                SettingFault::Default("kelvin".to_owned())
+            ]
+        );
+        assert_eq!(
+            faults("[Setting every]\nType=number\nMin=five\nMax=60\nDefault=600\n"),
+            [
+                SettingFault::NotWhole("Min", "five".to_owned()),
+                SettingFault::Default("600".to_owned())
+            ]
+        );
+        assert_eq!(
+            faults("[Setting every]\nType=number\nMin=60\nMax=5\nDefault=10\n"),
+            []
+        );
+        assert_eq!(
+            faults("[Setting on]\nType=switch\nDefault=yes\n"),
+            [SettingFault::Default("yes".to_owned())]
+        );
+        assert_eq!(
+            faults("[Setting tint]\nType=color\nDefault=red\n"),
+            [SettingFault::Default("red".to_owned())]
+        );
+        assert_eq!(
+            faults("[Setting token]\nType=secret\nDefault=hunter2\n"),
+            [SettingFault::Default("hunter2".to_owned())]
+        );
     }
 
     #[test]

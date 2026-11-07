@@ -22,6 +22,7 @@ glycin.workspace = true
 gio.workspace = true
 drm-ffi.workspace = true
 gio-unix.workspace = true
+glib-unix.workspace = true
 glam = "0.33"
 glib = { workspace = true, features = ["v2_72"] }
 input = { version = "0.10", default-features = false, features = ["libinput_1_19", "udev"] }
@@ -30,6 +31,7 @@ libc.workspace = true
 libdisplay-info = { version = "0.3", features = ["v0_2"] }
 libseat = { version = "0.2", default-features = false }
 meridian-accent = { workspace = true, features = ["gio"] }
+meridian-applets.workspace = true
 meridian-canvas.workspace = true
 meridian-displays.workspace = true
 meridian-dmem.workspace = true
@@ -38,7 +40,7 @@ meridian-kms.workspace = true
 meridian-malloc.workspace = true
 meridian-motion.workspace = true
 meridian-realtime.workspace = true
-meridian-style.workspace = true
+meridian-style = { workspace = true, features = ["gio"] }
 meridian-text.workspace = true
 meridian-themes.workspace = true
 meridian-typing.workspace = true

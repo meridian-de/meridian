@@ -14,7 +14,11 @@ use std::{
 };
 
 use gio::prelude::*;
-use meridian_applets::{folders, program::Manifest, settings::Kind as SettingKind};
+use meridian_applets::{
+    folders,
+    program::{Manifest, RESTART_ACTION},
+    settings::Kind as SettingKind,
+};
 use meridian_i18n::gettext_f;
 use meridian_toolkit::style::{Signal, Style};
 use serde_json::{Map, Value, json};
@@ -44,17 +48,6 @@ const LONGEST_LINE: usize = 1 << 20;
 /// How far apart programs placed together start, those placed as the
 /// shell starts among them, so they do not all start up at once.
 const STARTED_APART: Duration = Duration::from_millis(100);
-const FEATURES: &[&str] = &[
-    "resumed",
-    "online",
-    "visible",
-    "style",
-    "gauge",
-    "readouts",
-    "links",
-    "settings_action",
-    "notify",
-];
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
@@ -144,6 +137,30 @@ struct Starts {
     shown: bool,
     waiting: VecDeque<Weak<Process>>,
     pacing: bool,
+}
+
+/// Adds the action `meridian applet restart` runs: the program of the
+/// instance it names started again now, as Restart in its menu does; for
+/// an applet whose instances share one, that one.
+pub fn add_actions(application: &gio::Application) {
+    let action = gio::SimpleAction::new(RESTART_ACTION, Some(glib::VariantTy::STRING));
+    action.connect_activate(|_, instance| {
+        let Some(instance) = instance.and_then(glib::Variant::str) else {
+            return;
+        };
+        let processes: Vec<Rc<Process>> = PROCESSES.with_borrow(|processes| {
+            (processes.iter())
+                .filter_map(Weak::upgrade)
+                .filter(|process| {
+                    (process.instances().iter()).any(|program| program.instance == instance)
+                })
+                .collect()
+        });
+        for process in processes {
+            process.restart();
+        }
+    });
+    application.add_action(&action);
 }
 
 /// Lets the programs placed start, the shell's bar or dock having first
@@ -510,7 +527,7 @@ impl Program {
     /// Tells it what its settings are now, as `panel` keeps them, unless
     /// it was told so already.
     pub fn take_settings(self: &Rc<Self>, panel: &gio::Settings) {
-        let settings = settings_json(&meridian_applets::settings::values(
+        let settings = meridian_applets::settings::json(&meridian_applets::settings::values(
             panel,
             &self.instance,
             &self.process.manifest.settings,
@@ -789,7 +806,7 @@ impl Process {
             self.send(&json!({
                 "event": "hello",
                 "protocol": meridian_applets::program::PROTOCOL,
-                "features": FEATURES,
+                "features": meridian_applets::program::FEATURES,
             }));
         }
         for program in self.instances() {
@@ -1094,22 +1111,6 @@ fn spoken(name: &str, label: &str, broken: bool) -> String {
     } else {
         gettext_f("{applet}: {label}", &[("applet", name), ("label", label)])
     }
-}
-
-/// The settings of an applet, as JSON: strings, booleans and numbers.
-pub fn settings_json(values: &[(String, glib::Variant)]) -> Value {
-    let mut settings = Map::new();
-    for (key, value) in values {
-        let value = if let Some(flag) = value.get::<bool>() {
-            json!(flag)
-        } else if let Some(number) = value.get::<i32>() {
-            json!(number)
-        } else {
-            json!(value.str().unwrap_or_default())
-        };
-        settings.insert(key.clone(), value);
-    }
-    Value::Object(settings)
 }
 
 /// The lines a program writes, not held up by bytes that are no UTF-8,

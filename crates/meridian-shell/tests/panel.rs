@@ -191,7 +191,10 @@ impl Panel {
     }
 
     fn activate(&self, action: &str) {
-        let parameters: Vec<glib::Variant> = Vec::new();
+        self.activate_with(action, Vec::new());
+    }
+
+    fn activate_with(&self, action: &str, parameters: Vec<glib::Variant>) {
         self.session
             .session_bus()
             .connect()
@@ -2917,6 +2920,25 @@ fn with_applet(name: &str, script: &str) -> (Panel, PathBuf) {
 
 fn read(path: &std::path::Path) -> String {
     fs::read_to_string(path).unwrap_or_default()
+}
+
+#[test]
+fn an_applet_s_program_is_started_again_by_its_instance() {
+    let (panel, _) = with_applet(
+        "restarted",
+        "echo started >> \"$HOME/starts\"\nexec cat > /dev/null\n",
+    );
+    let starts = panel.session.directory().join("starts");
+    wait_until("it started", || read(&starts).lines().count() == 1);
+    panel.activate_with("restart-applet", vec!["someone/other".to_variant()]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        read(&starts).lines().count(),
+        1,
+        "another instance's started"
+    );
+    panel.activate_with("restart-applet", vec!["someone/restarted".to_variant()]);
+    wait_until("it started again", || read(&starts).lines().count() == 2);
 }
 
 #[test]

@@ -556,7 +556,7 @@ impl Bars {
             let settings = self.settings.as_ref().map_or_else(
                 || serde_json::json!({}),
                 |panel| {
-                    program::settings_json(&meridian_applets::settings::values(
+                    meridian_applets::settings::json(&meridian_applets::settings::values(
                         panel,
                         instance,
                         &manifest.settings,

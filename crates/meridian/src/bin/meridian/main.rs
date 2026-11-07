@@ -2,6 +2,7 @@
 //! of this session.
 
 mod access;
+mod applet;
 mod brightness;
 mod completions;
 mod msg;
@@ -154,6 +155,9 @@ enum Command {
     Quit(QuitCommand),
     /// Sends words to the compositor as they are, for scripts.
     Msg(MsgCommand),
+    /// For writing applets: checks a folder, starts an instance's program
+    /// again or shows its log, or runs one outside the bar.
+    Applet(applet::AppletCommand),
     /// Completes the command in a shell.
     Completions(completions::CompletionsCommand),
     /// Waiting, and displays plugged in and out, for tests.
@@ -620,6 +624,7 @@ fn main() -> ExitCode {
     match command {
         Command::Output(command) => output::run(&command),
         Command::Completions(command) => completions::run(&command),
+        Command::Applet(command) => applet::run(&command),
         Command::Msg(command) => {
             msg::raw(&command.client, command.batch.as_deref(), &command.words)
         }
