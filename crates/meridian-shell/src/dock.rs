@@ -249,6 +249,7 @@ enum Message {
     OnOutput(String),
     Made(WlSurface),
     Shown,
+    Covered(bool),
     /// What came onto the dock since it was last told is to show.
     Arrived,
     Pointer(Option<f32>),
@@ -296,6 +297,7 @@ struct Row {
     sent: HashMap<u32, Rect>,
     told_reach: Option<i32>,
     shown: bool,
+    covered: bool,
     arriving: bool,
     fit: f32,
     grown: f32,
@@ -357,6 +359,7 @@ impl Row {
             sent: HashMap::new(),
             told_reach: None,
             shown: false,
+            covered: false,
             arriving: false,
             fit: 1.0,
             grown: 1.0,
@@ -872,6 +875,12 @@ impl Component for Row {
             Message::Shown => {
                 self.shown = true;
                 crate::program::shell_shown();
+            }
+            Message::Covered(covered) => {
+                self.covered = covered;
+                for applet in self.programs.values() {
+                    applet.program().set_visible(!covered);
+                }
             }
             Message::Arrived => {
                 self.arriving = false;

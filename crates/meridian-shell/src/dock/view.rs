@@ -107,6 +107,7 @@ impl Row {
             .on_made(Message::Made)
             .on_output(Message::OnOutput)
             .on_shown(Message::Shown)
+            .on_covered(Message::Covered)
     }
 
     fn root(&self, style: &Style, laid: &Laid, height: f32) -> View<Message> {

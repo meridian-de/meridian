@@ -51,6 +51,7 @@ impl Row {
                 },
             );
             let program = Program::start(manifest, instance, "dock", settings);
+            program.set_visible(!self.covered);
             let key = format!("{PROGRAM_KEY}{instance}");
             let applet = Applet::new(program, &self.shell.display, &self.sender, move |event| {
                 Message::Program(key.clone(), event)

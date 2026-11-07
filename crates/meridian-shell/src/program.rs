@@ -40,7 +40,7 @@ const LONGEST_LINE: usize = 1 << 20;
 /// How far apart programs placed together start, those placed as the
 /// shell starts among them, so they do not all start up at once.
 const STARTED_APART: Duration = Duration::from_millis(100);
-const FEATURES: &[&str] = &["resumed", "online"];
+const FEATURES: &[&str] = &["resumed", "online", "visible"];
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
@@ -270,6 +270,7 @@ pub struct Program {
     settings: RefCell<Value>,
     state: RefCell<State>,
     card_shown: Cell<bool>,
+    visible: Cell<bool>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
     noticing: Cell<bool>,
 }
@@ -292,6 +293,7 @@ impl Program {
             settings: RefCell::new(settings),
             state: RefCell::default(),
             card_shown: Cell::new(false),
+            visible: Cell::new(true),
             changed: RefCell::default(),
             noticing: Cell::new(false),
         });
@@ -403,6 +405,23 @@ impl Program {
         self.send(&self.settings_event());
         if self.card_shown.get() {
             self.send(&json!({"event": "opened"}));
+        }
+        if !self.visible.get() {
+            self.tell_visible();
+        }
+    }
+
+    /// Takes in whether a panel or the dock shows it in sight, telling a
+    /// program written for the second protocol as that changes.
+    pub fn set_visible(&self, visible: bool) {
+        if self.visible.replace(visible) != visible {
+            self.tell_visible();
+        }
+    }
+
+    fn tell_visible(&self) {
+        if self.process.manifest.protocol >= 2 {
+            self.send(&json!({"event": "visible", "visible": self.visible.get()}));
         }
     }
 

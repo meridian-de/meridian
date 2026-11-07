@@ -16,7 +16,10 @@ mod privacy;
 mod switcher;
 mod tray;
 
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gio::prelude::*;
 use meridian_applets::{BuiltIn, Lane, Placement};
@@ -245,6 +248,7 @@ enum Message {
     Outputs(Vec<Output>),
     Made(String, WlSurface),
     Shown,
+    Covered(String, bool),
     Keyboard(bool, bool),
     Layouts(Layouts),
     Recording(bool),
@@ -300,6 +304,7 @@ struct Bars {
     enabled: Option<Rc<Enabled>>,
     outputs: Vec<Output>,
     placed: HashMap<String, Vec<Placement>>,
+    covered: HashSet<String>,
     kept_on: Option<String>,
     now: Option<glib::DateTime>,
     tick: Option<Timer>,
@@ -352,6 +357,7 @@ impl Bars {
             enabled: None,
             outputs: shell.display.outputs(),
             placed: HashMap::new(),
+            covered: HashSet::new(),
             kept_on: None,
             now: None,
             tick: None,
@@ -444,8 +450,21 @@ impl Bars {
             .collect();
         self.follow_built_ins(&instances);
         self.follow_programs(&instances);
+        self.tell_visible();
         if self.open.as_ref().is_some_and(|open| !self.places(open)) {
             self.menu_closed();
+        }
+    }
+
+    fn tell_visible(&self) {
+        for (instance, applet) in &self.programs {
+            let visible = self.placed.iter().any(|(output, placements)| {
+                !self.covered.contains(output)
+                    && placements
+                        .iter()
+                        .any(|placement| placement.instance == *instance)
+            });
+            applet.program().set_visible(visible);
         }
     }
 
@@ -796,6 +815,14 @@ impl Component for Bars {
             Message::Outputs(outputs) => self.outputs(outputs),
             Message::Made(output, surface) => self.made(output, &surface),
             Message::Shown => program::shell_shown(),
+            Message::Covered(output, covered) => {
+                if covered {
+                    self.covered.insert(output);
+                } else {
+                    self.covered.remove(&output);
+                }
+                self.tell_visible();
+            }
             Message::Keyboard(available, shown) => self.keyboard = (available, shown),
             Message::Layouts(layouts) => self.layouts = layouts,
             Message::Recording(recording) => self.recording(recording),

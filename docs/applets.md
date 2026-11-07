@@ -199,11 +199,14 @@ first hears none of them, so it keeps working as it did.
 
     {"event": "online", "online": true}
     {"event": "resumed"}
+    {"event": "visible", "visible": false}
 
 `online` follows its settings as it starts, and comes again whenever the
 network starts or stops reaching the internet. `resumed` comes when the
 computer wakes from sleep, the moment to refresh what it shows, though the
-network may take a while longer to come back.
+network may take a while longer to come back. `visible` comes when a window in
+front, as a fullscreen one, covers every panel or the dock showing it, and
+again once one shows: a program can rest while no one sees it.
 
 ## Shared by its instances
 

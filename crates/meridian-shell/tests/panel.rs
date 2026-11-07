@@ -3106,7 +3106,10 @@ fn applets_placed_together_start_apart() {
     // Two steps apart, each time read as its program got going, which a
     // busy machine delays by tens of milliseconds.
     let span = Duration::from_nanos(times[2].saturating_sub(times[0]));
-    assert!(span >= Duration::from_millis(120), "{span:?} from first to last");
+    assert!(
+        span >= Duration::from_millis(120),
+        "{span:?} from first to last"
+    );
 }
 
 #[test]
@@ -3252,6 +3255,47 @@ fn an_applet_for_the_second_protocol_hears_the_session() {
             Some(&(false,).to_variant()),
         );
         read(&events).contains("{\"event\":\"resumed\"}")
+    });
+}
+
+#[test]
+fn an_applet_for_the_second_protocol_hears_its_panel_covered() {
+    let (panel, folder) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/seen')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/seen': ('local', '')}",
+            ),
+        |session| {
+            let folder = put_applet(
+                session,
+                "seen",
+                "while read -r line; do echo \"$line\" >> events; done\n",
+            );
+            let manifest = folder.join("applet.ini");
+            let mut text = fs::read_to_string(&manifest).expect("the manifest");
+            text.push_str("Protocol=2\n");
+            fs::write(&manifest, text).expect("the manifest for the second protocol");
+            folder
+        },
+    );
+    let events = folder.join("events");
+    wait_until("its settings", || !read(&events).is_empty());
+    let (_windows, ids) = panel.open("first", 1);
+    let compositor = panel.session.compositor();
+    compositor.fullscreen(ids[0], true);
+    wait_until("the panel covered", || {
+        read(&events).contains("{\"event\":\"visible\",\"visible\":false}")
+    });
+    compositor.fullscreen(ids[0], false);
+    wait_until("the panel in sight", || {
+        read(&events).contains("{\"event\":\"visible\",\"visible\":true}")
     });
 }
 
