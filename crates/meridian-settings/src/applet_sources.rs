@@ -348,17 +348,11 @@ async fn move_source(
     commit: &str,
 ) -> Result<(), SourceError> {
     sources::move_to(folder, commit).await?;
-    let enabled: Vec<String> = program::enabled(panel)
-        .into_iter()
-        .filter(|(_, (source, _))| source == name)
-        .map(|(id, _)| id)
-        .collect();
-    if !enabled.is_empty() {
+    let enabled = (program::enabled(panel).values()).any(|(source, _)| source == name);
+    if enabled {
         sources::check_out(folder, commit, &sources::checkout_folder(name, commit)).await?;
     }
-    for id in enabled {
-        program::set_enabled(panel, &id, Some((name, commit)));
-    }
+    program::move_enabled(panel, name, commit);
     sources::remove_checkouts_but(name, commit).await;
     Ok(())
 }

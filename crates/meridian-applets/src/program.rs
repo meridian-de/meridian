@@ -374,6 +374,21 @@ pub fn enabled(settings: &gio::Settings) -> HashMap<String, (String, String)> {
         .unwrap_or_default()
 }
 
+/// Moves every applet enabled from the source `source` to `commit`, at
+/// once, for none to run from one commit while others run from the next.
+pub fn move_enabled(settings: &gio::Settings, source: &str, commit: &str) {
+    let mut enabled = enabled(settings);
+    for (from, at) in enabled.values_mut() {
+        if from == source {
+            commit.clone_into(at);
+        }
+    }
+    let value: Variant = enabled.to_variant();
+    if let Err(error) = settings.set_value(ENABLED, &value) {
+        tracing::warn!("keeping the applets enabled: {error}");
+    }
+}
+
 /// Enables the applet `id` as approved: from a source, at a commit; with
 /// none, disables it.
 pub fn set_enabled(settings: &gio::Settings, id: &str, approved: Option<(&str, &str)>) {
