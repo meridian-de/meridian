@@ -47,7 +47,7 @@ mod icons;
 
 pub use icons::{Unready, icon_pixels};
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
@@ -204,6 +204,7 @@ pub struct Canvas {
     pub stretched_used: Option<Instant>,
     /// When it was last drawn, while it keeps pictures from then.
     pub drawn: Option<Instant>,
+    covered: bool,
 }
 
 /// What Meridian keeps with each node to draw it from frame to frame.
@@ -381,6 +382,7 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     stretched: crate::render::canvas::Layer::default(),
                     stretched_used: None,
                     drawn: None,
+                    covered: false,
                 });
             }
             Step::Bytes(bytes) => {
@@ -410,6 +412,21 @@ fn tell_started(object: &MeridianCanvasV1, now: Instant) {
     let seconds = u64::try_from(nanos / 1_000_000_000).unwrap_or(0);
     let rest = u32::try_from(nanos % 1_000_000_000).unwrap_or(0);
     object.started((seconds >> 32) as u32, seconds as u32, rest);
+}
+
+/// Tells a surface's client whether something in front covers it, when
+/// that changed since it was last told and its canvas hears of it.
+pub fn tell_covered(surface: &WlSurface, covered: bool) {
+    with_states(surface, |states| {
+        with_canvas(states, |canvas| {
+            if canvas.covered != covered
+                && canvas.object.version() >= meridian_canvas_v1::EVT_COVERED_SINCE
+            {
+                canvas.covered = covered;
+                canvas.object.covered(u32::from(covered));
+            }
+        });
+    });
 }
 
 /// Lets go of a surface's canvas and its pictures as the surface goes.

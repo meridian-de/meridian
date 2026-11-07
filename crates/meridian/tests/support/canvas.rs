@@ -443,6 +443,8 @@ impl Dispatch<MeridianCanvasV1, ()> for Told {
         match event {
             meridian_canvas_v1::Event::Started { .. } => told.started += 1,
             meridian_canvas_v1::Event::Settled { cookie } => told.settled.push(cookie),
+            // Not sent to the version bound here.
+            meridian_canvas_v1::Event::Covered { .. } => {}
         }
     }
 }

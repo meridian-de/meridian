@@ -67,6 +67,7 @@ pub struct Surface<M> {
     shown: Option<M>,
     gone: Option<M>,
     output: Option<OnOutput<M>>,
+    covered: Option<OnCovered<M>>,
     made: Option<OnMade<M>>,
     copied: Option<OnCopied<M>>,
     close: Option<M>,
@@ -82,6 +83,7 @@ type OnTakenBack<M> = Rc<dyn Fn(Modifiers) -> M>;
 type OnCopied<M> = Rc<dyn Fn(Result<Pixels, CopyError>) -> M>;
 
 type OnOutput<M> = Rc<dyn Fn(String) -> M>;
+type OnCovered<M> = Rc<dyn Fn(bool) -> M>;
 
 type OnMade<M> = Box<dyn Fn(WlSurface) -> M>;
 
@@ -174,6 +176,15 @@ impl<M> Surface<M> {
         self
     }
 
+    /// Has a layer's component told what `covered` makes of whether a
+    /// window in front covers it whole, as a fullscreen one covers the top
+    /// layer, each time that changes: it is not covered until told.
+    #[must_use]
+    pub fn on_covered(mut self, covered: impl Fn(bool) -> M + 'static) -> Self {
+        self.covered = Some(Rc::new(covered));
+        self
+    }
+
     /// Has the component told `message` when a window is asked to close,
     /// by the compositor or as the window it is a dialog of goes: it
     /// closes once no longer described.
@@ -221,6 +232,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         shown: None,
         gone: None,
         output: None,
+        covered: None,
         made: None,
         copied: None,
         close: None,
@@ -256,6 +268,7 @@ pub fn copy<M>(
         shown: None,
         gone: None,
         output: None,
+        covered: None,
         made: None,
         copied: Some(Rc::new(copied)),
         close: None,
@@ -277,6 +290,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: View<M>) -> Surfa
         shown: None,
         gone: None,
         output: None,
+        covered: None,
         made: None,
         copied: None,
         close: None,
@@ -299,6 +313,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         shown: None,
         gone: None,
         output: None,
+        covered: None,
         made: None,
         copied: None,
         close: None,
@@ -530,6 +545,8 @@ struct Shown<M> {
     told_gone: Option<M>,
     told_output: Option<OnOutput<M>>,
     output: Option<String>,
+    told_covered: Option<OnCovered<M>>,
+    covered: bool,
     told_close: Option<M>,
     told_state: Option<OnState<M>>,
     state: Option<WindowState>,
@@ -906,6 +923,7 @@ impl<C: Component + 'static> Running<C> {
                 moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
                 shown.root.tell_laid_out(&mut told);
                 told.extend(shown.went_on(&self.display));
+                told.extend(shown.covered_told());
                 shown.tell_access();
             }
         }
@@ -1065,6 +1083,8 @@ fn describe<M>(
             told_gone: described.gone,
             told_output: described.output,
             output: None,
+            told_covered: described.covered,
+            covered: false,
             told_close: described.close,
             told_state: described.state,
             state: None,
@@ -1247,6 +1267,18 @@ impl<M> Shown<M> {
         }
     }
 
+    fn covered_told(&mut self) -> Option<M> {
+        let tell = self.told_covered.as_ref()?;
+        let Shell::Layer { surface, .. } = &self.surface else {
+            return None;
+        };
+        let covered = surface.covered();
+        (self.covered != covered).then(|| {
+            self.covered = covered;
+            tell(covered)
+        })
+    }
+
     fn went_on(&mut self, display: &Display) -> Option<M> {
         let tell = self.told_output.as_ref()?;
         let Shell::Layer { surface, .. } = &self.surface else {
@@ -1335,6 +1367,7 @@ impl<M> Shown<M> {
         }
         self.told_gone = described.gone;
         self.told_output = described.output;
+        self.told_covered = described.covered;
         self.told_close = described.close;
         self.told_state = described.state;
         self.told_shortcuts = described.shortcuts;

@@ -430,6 +430,19 @@ impl State {
         self.layers_changed(&home);
     }
 
+    pub(crate) fn tell_covered_layers(&self) {
+        for output in &self.shell.outputs {
+            let covered = !self.shell.layers_above(output).contains(&Layer::Top)
+                && !self
+                    .shell
+                    .layers_under_scratchpad(output)
+                    .contains(&Layer::Top);
+            for surface in stacked(&map_of(output), Layer::Top) {
+                crate::canvas::tell_covered(surface.wl_surface(), covered);
+            }
+        }
+    }
+
     pub(crate) fn layers_changed(&mut self, output: &Output) {
         let filling: Vec<_> = self
             .shell

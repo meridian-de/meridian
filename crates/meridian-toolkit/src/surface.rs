@@ -143,6 +143,7 @@ pub(crate) struct Told {
     closed: bool,
     pub(crate) input: Vec<(Input, Instant)>,
     settled: Vec<u32>,
+    covered: bool,
     placed: Option<Bounds>,
     /// Its role's state was set since it last committed.
     uncommitted: bool,
@@ -308,6 +309,12 @@ pub struct LayerSurface {
 showing!(LayerSurface, layer);
 
 impl LayerSurface {
+    /// Whether something in front covers it whole, as a fullscreen window
+    /// covers the top layer, so that it is not shown.
+    pub(crate) fn covered(&self) -> bool {
+        self.painted.told().covered
+    }
+
     pub(crate) fn output(&self) -> Option<WlOutput> {
         self.painted.told().entered.first().cloned()
     }
@@ -1233,13 +1240,13 @@ impl Dispatch<MeridianCanvasV1, Shared> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let meridian_canvas_v1::Event::Settled { cookie } = event {
-            told.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .settled
-                .push(cookie);
-            heard.changed = true;
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            meridian_canvas_v1::Event::Settled { cookie } => told.settled.push(cookie),
+            meridian_canvas_v1::Event::Covered { covered } => told.covered = covered != 0,
+            _ => return,
         }
+        heard.changed = true;
     }
 }
 

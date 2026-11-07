@@ -1369,6 +1369,7 @@ impl State {
         self.carry_window();
         self.repick();
         self.shell.find_covering();
+        self.tell_covered_layers();
         let now = Instant::now();
         self.last_frame = now;
         let scale = self
