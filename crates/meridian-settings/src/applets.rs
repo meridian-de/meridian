@@ -16,7 +16,7 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Drag, DragPhase, Paint, Placed, Sender, Sides, Spring, Steps, Timer, View,
     action_row, boxed_list, color_chooser, column, combo_row, dialog, empty, entry, entry_row, hex,
-    icon, label, overlay, parse_hex, preferences_group, preferences_page, row, spin_row,
+    icon, label, overlay, parse_hex, picture, preferences_group, preferences_page, row, spin_row,
     style::{DISABLED, Style},
     switch_row, toggle_group,
 };
@@ -900,7 +900,7 @@ impl Applets {
         );
         let mut prefixes = vec![icon("list-drag-handle-symbolic", 16.0).opacity(0.55)];
         if let Some(offered) = &offered {
-            prefixes.push(icon(offered.icon.clone(), 16.0));
+            prefixes.push(applet_icon(&offered.icon));
         }
         let mut suffixes = Vec::new();
         if offered.is_some_and(|offered| {
@@ -970,7 +970,7 @@ impl Applets {
                 &revoke,
                 self.told(Message::Revoke(id.clone())),
             );
-            action_row(style, name, from, [icon(icon_name, 16.0)], [button], None).key(id)
+            action_row(style, name, from, [applet_icon(&icon_name)], [button], None).key(id)
         });
         Some(
             preferences_group(
@@ -1146,7 +1146,7 @@ impl Applets {
                 style,
                 offered.name.clone(),
                 subtitle,
-                [icon(offered.icon.clone(), 16.0)],
+                [applet_icon(&offered.icon)],
                 [],
                 (!taken).then(|| self.told(picked)),
             );
@@ -1393,6 +1393,15 @@ impl Applets {
             }
         };
         row.key(key)
+    }
+}
+
+fn applet_icon<M>(name: &str) -> View<M> {
+    const SIZE: f32 = 16.0;
+    if name.starts_with('/') {
+        picture(name).least(SIZE, SIZE)
+    } else {
+        icon(name, SIZE)
     }
 }
 

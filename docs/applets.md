@@ -65,7 +65,7 @@ up once Settings or the shell looks again, at the latest after a restart.
 | `Id` | `author/name`, unique; required. A second instance is `author/name#2`. |
 | `Name` | Shown in Settings and as the tooltip by default; required. `Name[de]=` and the like translate it. |
 | `Description` | Shown in the Add Applet list; translatable. |
-| `Icon` | An icon name from the theme, shown until the program says otherwise. |
+| `Icon` | An icon name from the theme, or a picture the applet ships, by its path in the folder (`icon.svg`); shown in Settings, and on the panel until the program says otherwise. |
 | `Exec` | The program, a path inside the folder; required. One that leads out of the folder, by an absolute path, `..` or a link, leaves the applet out. |
 | `Places` | `panel;` (the default) or `panel;dock;`. |
 | `Instances` | `shared` runs one program for all the places the applet has, rather than one each; see below. |

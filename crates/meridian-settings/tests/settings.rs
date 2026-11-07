@@ -3278,6 +3278,53 @@ mod panel_applets {
     }
 
     #[test]
+    fn a_program_s_own_icon_shows_on_its_row() {
+        // Where the row of the applet placed is.
+        const ROW_Y: i32 = 727;
+        let settings = Settings::prepared(
+            Session::builder()
+                .size(1600, 1500)
+                .setting(
+                    PANEL_PATH,
+                    "layouts",
+                    "{'': [('start', 'someone/weather')]}",
+                )
+                .setting(
+                    PANEL_PATH,
+                    "enabled-applets",
+                    "{'someone/weather': ('local', '')}",
+                ),
+            |session| {
+                let folder = session.directory().join("data/meridian/applets/weather");
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    "[Applet]\nId=someone/weather\nName=Weather\nIcon=red.png\nExec=run\n",
+                )
+                .expect("the manifest");
+                meridian_testing::Image {
+                    width: 32,
+                    height: 32,
+                    pixels: [0xE0, 0x20, 0x20, 0xFF].repeat(32 * 32),
+                }
+                .write_png(&folder.join("red.png"))
+                .expect("the icon");
+            },
+        )
+        .tall(1500)
+        .at(Page::Panel);
+        wait_until("the red icon on the applet's row", || {
+            let image = settings.session.compositor().screenshot();
+            (ROW_Y - 15..ROW_Y + 15).any(|y| {
+                (300..800).any(|x| {
+                    let [red, green, blue] = image.pixel(x, y);
+                    red > 200 && green < 60 && blue < 60
+                })
+            })
+        });
+    }
+
+    #[test]
     fn an_applet_named_on_the_command_line_has_its_settings_open() {
         // In its settings, after its city and its units.
         const ALERTS: (i32, i32) = (640, 828);

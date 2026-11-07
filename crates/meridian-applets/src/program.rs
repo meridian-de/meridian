@@ -216,7 +216,9 @@ impl Manifest {
             id,
             name: localized("Name").ok_or_else(|| missing("Name"))?,
             description: localized("Description").unwrap_or_default(),
-            icon: string("Icon").unwrap_or_else(|| "application-x-executable-symbolic".to_owned()),
+            icon: string("Icon")
+                .and_then(|icon| icon_in(folder, icon))
+                .unwrap_or_else(|| "application-x-executable-symbolic".to_owned()),
             exec,
             places,
             shared: string("Instances").as_deref() == Some("shared"),
@@ -250,6 +252,22 @@ fn inside(folder: &Path, exec: &str) -> Option<PathBuf> {
         // Not there: it fails to start, saying so.
         Err(_) if exec.symlink_metadata().is_err() => Some(exec),
         Err(_) => None,
+    }
+}
+
+/// The icon `icon` names: the picture in `folder` it names, through
+/// nothing that leads out of it, as an absolute path, so that a checkout's
+/// own icon shows wherever it was checked out; otherwise an icon of the
+/// theme, or a picture by its absolute path. None for a relative path to
+/// no file in the folder.
+fn icon_in(folder: &Path, icon: String) -> Option<String> {
+    if Path::new(&icon).is_absolute() {
+        return Some(icon);
+    }
+    match inside(folder, &icon) {
+        Some(picture) if picture.is_file() => Some(picture.to_string_lossy().into_owned()),
+        _ if icon.contains('/') => None,
+        _ => Some(icon),
     }
 }
 
@@ -529,6 +547,30 @@ mod tests {
             Manifest::read(folder.path()),
             Err(ManifestError::Outside { .. })
         ));
+    }
+
+    #[test]
+    fn an_icon_shipped_in_the_folder_is_found_there() {
+        let folder = folder_with("");
+        let icon = |icon: &str| {
+            std::fs::write(
+                folder.path().join(MANIFEST),
+                format!("[Applet]\nId=someone/x\nName=X\nIcon={icon}\nExec=run\n"),
+            )
+            .expect("the manifest");
+            Manifest::read(folder.path()).expect("a manifest").icon
+        };
+        std::fs::create_dir(folder.path().join("icons")).expect("a folder of icons");
+        for picture in ["x.svg", "icons/x.png"] {
+            std::fs::write(folder.path().join(picture), "").expect("the icon");
+            let found = folder.path().join(picture);
+            assert_eq!(icon(picture), found.to_string_lossy());
+        }
+        assert_eq!(icon("weather-clear-symbolic"), "weather-clear-symbolic");
+        assert_eq!(icon("/usr/share/x.svg"), "/usr/share/x.svg");
+        for elsewhere in ["../x.svg", "icons/none.svg"] {
+            assert_eq!(icon(elsewhere), "application-x-executable-symbolic");
+        }
     }
 
     #[test]
