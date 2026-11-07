@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 mod applet;
 mod journal;
 mod scope;
+mod session;
 
 pub use applet::{Applet, Event, Picked, Popup, applet_card, described_menu};
 use journal::ErrorLog;
@@ -39,7 +40,7 @@ const LONGEST_LINE: usize = 1 << 20;
 /// How far apart programs placed together start, those placed as the
 /// shell starts among them, so they do not all start up at once.
 const STARTED_APART: Duration = Duration::from_millis(100);
-const FEATURES: &[&str] = &[];
+const FEATURES: &[&str] = &["resumed", "online"];
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
 const CHUNK: usize = 64 * 1024;
@@ -116,6 +117,7 @@ thread_local! {
     static RUNNING_FROM: RefCell<HashMap<PathBuf, usize>> = RefCell::default();
     static STARTS: RefCell<Starts> = RefCell::default();
     static SHARED: RefCell<HashMap<PathBuf, Weak<Process>>> = RefCell::default();
+    static PROCESSES: RefCell<Vec<Weak<Process>>> = RefCell::default();
 }
 
 #[derive(Default)]
@@ -473,7 +475,7 @@ impl Process {
     }
 
     fn new(manifest: Manifest, name: String) -> Rc<Self> {
-        Rc::new(Self {
+        let process = Rc::new(Self {
             manifest,
             name,
             instances: RefCell::default(),
@@ -489,7 +491,12 @@ impl Process {
             bad_lines: Cell::new(0),
             cut: Cell::new(false),
             restart: RefCell::default(),
-        })
+        });
+        PROCESSES.with_borrow_mut(|processes| {
+            processes.retain(|process| process.strong_count() > 0);
+            processes.push(Rc::downgrade(&process));
+        });
+        process
     }
 
     fn instances(&self) -> Vec<Rc<Program>> {
@@ -556,6 +563,9 @@ impl Process {
         }
         for program in self.instances() {
             program.introduce();
+        }
+        if self.manifest.protocol >= 2 {
+            self.send(&session::online(tell_all));
         }
     }
 
@@ -731,6 +741,16 @@ impl Process {
                 }
             }
         });
+    }
+}
+
+fn tell_all(event: &Value) {
+    let processes: Vec<Rc<Process>> =
+        PROCESSES.with_borrow(|processes| processes.iter().filter_map(Weak::upgrade).collect());
+    for process in processes {
+        if process.manifest.protocol >= 2 {
+            process.send(event);
+        }
     }
 }
 

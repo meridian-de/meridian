@@ -197,6 +197,14 @@ beyond the first protocol, as names it can look for before relying on them:
 It then hears the events of the second protocol as well. One written for the
 first hears none of them, so it keeps working as it did.
 
+    {"event": "online", "online": true}
+    {"event": "resumed"}
+
+`online` follows its settings as it starts, and comes again whenever the
+network starts or stops reaching the internet. `resumed` comes when the
+computer wakes from sleep, the moment to refresh what it shows, though the
+network may take a while longer to come back.
+
 ## Shared by its instances
 
 With `Instances=shared`, one program runs for every instance of the applet,

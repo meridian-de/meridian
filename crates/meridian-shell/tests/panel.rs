@@ -3198,7 +3198,9 @@ fn an_applet_for_the_second_protocol_is_told_what_the_shell_does() {
         },
     );
     let events = folder.join("events");
-    wait_until("its settings", || read(&events).lines().count() == 2);
+    wait_until("its settings", || {
+        read(&events).contains("\"event\":\"settings\"")
+    });
     let told = read(&events);
     let first: serde_json::Value =
         serde_json::from_str(told.lines().next().expect("a line")).expect("an event");
@@ -3209,6 +3211,48 @@ fn an_applet_for_the_second_protocol_is_told_what_the_shell_does() {
     wait_until("the other's settings", || !read(&other).is_empty());
     assert!(read(&other).starts_with("{\"event\":\"settings\""));
     assert!(!read(&other).contains("hello"));
+}
+
+#[test]
+fn an_applet_for_the_second_protocol_hears_the_session() {
+    let (panel, folder) = Panel::start_beside(
+        Panel::builder()
+            .setting(
+                "org/meridian/panel",
+                "layouts",
+                "{'': [('start', 'someone/awake')]}",
+            )
+            .setting(
+                "org/meridian/panel",
+                "enabled-applets",
+                "{'someone/awake': ('local', '')}",
+            ),
+        |session| {
+            let folder = put_applet(
+                session,
+                "awake",
+                "while read -r line; do echo \"$line\" >> events; done\n",
+            );
+            let manifest = folder.join("applet.ini");
+            let mut text = fs::read_to_string(&manifest).expect("the manifest");
+            text.push_str("Protocol=2\n");
+            fs::write(&manifest, text).expect("the manifest for the second protocol");
+            folder
+        },
+    );
+    let events = folder.join("events");
+    wait_until("whether it is online", || {
+        read(&events).contains("\"event\":\"online\"")
+    });
+    wait_until("the computer woken", || {
+        panel.logind.emit(
+            MANAGER_PATH,
+            "org.freedesktop.login1.Manager",
+            "PrepareForSleep",
+            Some(&(false,).to_variant()),
+        );
+        read(&events).contains("{\"event\":\"resumed\"}")
+    });
 }
 
 #[test]
