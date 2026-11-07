@@ -2804,6 +2804,49 @@ mod panel_applets {
     }
 
     #[test]
+    fn a_program_offered_twice_is_enabled_from_the_source_picked() {
+        // In the list of applets to add, the second program; then in the
+        // question.
+        const PICK_FORK: (i32, i32) = (480, 1240);
+        const ENABLE: (i32, i32) = (563, 819);
+        let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
+            let directory = session.directory();
+            for (folder, name) in [
+                (directory.join("data/meridian/applets/weather"), "Weather"),
+                (directory.join("fork"), "Weather Fork"),
+            ] {
+                std::fs::create_dir_all(&folder).expect("the applet's folder");
+                std::fs::write(
+                    folder.join("applet.ini"),
+                    format!("[Applet]\nId=someone/weather\nName={name}\nExec=run\n"),
+                )
+                .expect("the manifest");
+            }
+            let mut command = session.command("gsettings");
+            command.args([
+                "set",
+                PANEL,
+                "applet-sources",
+                &format!(
+                    "{{'fork': ('folder', '{}')}}",
+                    directory.join("fork").display()
+                ),
+            ]);
+            assert!(command.status().expect("gsettings runs").success());
+        })
+        .tall(1500)
+        .at(Page::Panel);
+        settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
+        settings.click_to_open(PICK_FORK.0, PICK_FORK.1);
+        settings.click(ENABLE.0, ENABLE.1);
+        settings.wait_value(
+            PANEL,
+            "enabled-applets",
+            "{'someone/weather': ('fork', '')}",
+        );
+    }
+
+    #[test]
     fn adding_a_program_once_it_may_run() {
         // In the list of applets to add, after those of the shell, then in
         // the question.

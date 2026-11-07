@@ -59,8 +59,10 @@ pub enum Message {
     Watch(Rc<[gio::FileMonitor]>),
     /// The list of applets to add, for a lane of the panel.
     Pick(Option<Lane>),
-    Picked(String),
-    Enable(String),
+    /// An applet picked to add: its kind, and the source of a program.
+    Picked(String, Option<String>),
+    /// A program enabled: its kind, from a source.
+    Enable(String, String),
     Place(String),
     Remove(String),
     Reset,
@@ -104,6 +106,12 @@ struct Offered {
     once: bool,
     program: Option<Found>,
     settings: Vec<Setting>,
+}
+
+impl Offered {
+    fn source(&self) -> Option<&str> {
+        self.program.as_ref().map(|found| found.source.as_str())
+    }
 }
 
 struct Dragging {
@@ -261,10 +269,18 @@ impl Applets {
     }
 
     fn offered_as(&self, kind: &str) -> Option<Offered> {
-        [Place::Panel, Place::Dock]
+        let enabled_from = (self.panel.as_ref())
+            .and_then(|panel| program::enabled(panel).remove(kind))
+            .map(|(source, _)| source);
+        let offered: Vec<Offered> = [Place::Panel, Place::Dock]
             .into_iter()
             .flat_map(|place| self.offered(place))
-            .find(|offered| offered.id == kind)
+            .filter(|offered| offered.id == kind)
+            .collect();
+        let from_enabled = offered
+            .iter()
+            .position(|offered| offered.source() == enabled_from.as_deref());
+        offered.into_iter().nth(from_enabled.unwrap_or(0))
     }
 
     fn displays(ui: &Ui) -> Vec<(String, String)> {
@@ -557,11 +573,11 @@ impl Applets {
                 self.open = Some(Open::Picker);
                 self.look();
             }
-            Message::Picked(kind) => {
+            Message::Picked(kind, source) => {
                 self.open = None;
-                self.picked(ui, kind);
+                self.picked(ui, kind, source.as_deref());
             }
-            Message::Enable(kind) => self.enable(kind),
+            Message::Enable(kind, source) => self.enable(kind, source),
             Message::Place(kind) => self.place(ui, kind),
             Message::Remove(instance) => {
                 self.change(ui, |placed| placed.retain(|(_, kept)| kept != instance));
@@ -669,22 +685,21 @@ impl Applets {
         }
     }
 
-    fn picked(&self, ui: &Ui, kind: &str) {
+    fn picked(&self, ui: &Ui, kind: &str, source: Option<&str>) {
         let Some(offered) = self
             .offered(self.owner.place())
             .into_iter()
-            .find(|offered| offered.id == kind)
+            .find(|offered| offered.id == kind && offered.source() == source)
         else {
             return;
         };
+        let approved =
+            (self.panel.as_ref()).and_then(|panel| program::enabled(panel).remove(&offered.id));
         let to_enable = offered.program.as_ref().filter(|found| {
-            self.panel.as_ref().is_some_and(|panel| {
-                program::enabled(panel)
-                    .get(&offered.id)
-                    .is_none_or(|approved| {
-                        *approved != (found.source.clone(), found.commit.clone())
-                    })
-            })
+            self.panel.is_some()
+                && approved.as_ref().is_none_or(|approved| {
+                    *approved != (found.source.clone(), found.commit.clone())
+                })
         });
         let Some(found) = to_enable else {
             self.place(ui, kind);
@@ -712,6 +727,17 @@ impl Applets {
                 &[("folder", &found.manifest.folder.display().to_string())],
             ),
         };
+        let body = if approved.is_some_and(|(from, _)| from != found.source) {
+            format!(
+                "{body}\n\n{}",
+                gettext(
+                    "It runs from another source now. Enabling it from this one moves it there in \
+                     every place it is."
+                )
+            )
+        } else {
+            body
+        };
         self.sender.send(Shown::Ask(Rc::new(Asked::new(
             gettext_f("Run “{applet}”?", &[("applet", &found.manifest.name)]),
             body,
@@ -720,18 +746,18 @@ impl Applets {
                 Reply::new(
                     gettext("Enable"),
                     Answer::Suggested,
-                    self.told(Message::Enable(kind.to_owned())),
+                    self.told(Message::Enable(kind.to_owned(), found.source.clone())),
                 ),
             ],
         ))));
     }
 
-    fn enable(&self, kind: &str) {
+    fn enable(&self, kind: &str, source: &str) {
         let (Some(panel), Some(found)) = (
             self.panel.clone(),
             self.found
                 .iter()
-                .find(|found| found.manifest.id == kind)
+                .find(|found| found.manifest.id == kind && found.source == source)
                 .cloned(),
         ) else {
             return;
@@ -995,22 +1021,29 @@ impl Applets {
             .into_iter()
             .map(|(_, instance)| meridian_applets::kind(&instance).to_owned())
             .collect();
-        let rows = self.offered(self.owner.place()).into_iter().map(|offered| {
+        let all = self.offered(self.owner.place());
+        let rows = all.iter().map(|offered| {
             let taken = offered.once && placed.contains(&offered.id);
-            let subtitle = if taken {
-                gettext("Placed already")
-            } else {
-                offered.description.clone()
+            let elsewhere = offered.source().is_some_and(|source| {
+                all.iter()
+                    .any(|other| other.id == offered.id && other.source() != Some(source))
+            });
+            let subtitle = match offered.source() {
+                _ if taken => gettext("Placed already"),
+                Some(program::LOCAL_SOURCE) if elsewhere => gettext("From your applets folder"),
+                Some(source) if elsewhere => gettext_f("From “{source}”", &[("source", source)]),
+                _ => offered.description.clone(),
             };
+            let picked = Message::Picked(offered.id.clone(), offered.source().map(str::to_owned));
             let row = action_row(
                 style,
                 offered.name.clone(),
                 subtitle,
                 [icon(offered.icon.clone(), 16.0)],
                 [],
-                (!taken).then(|| self.told(Message::Picked(offered.id.clone()))),
+                (!taken).then(|| self.told(picked)),
             );
-            if taken { row.opacity(DISABLED) } else { row }.key(offered.id)
+            if taken { row.opacity(DISABLED) } else { row }.key((&offered.id, offered.source()))
         });
         let content =
             preferences_page([boxed_list(style, false, None, rows)]).grows_to(ui.dialog_room());

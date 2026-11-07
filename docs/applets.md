@@ -192,6 +192,10 @@ Applets are not sandboxed: they run as you, with your files and network.
 Useful applets need that, and a sandbox from manifest permissions would mostly
 be asked to allow everything. Read an applet before enabling it.
 
+An id offered by more than one source is listed once for each, with its
+source. It runs from the one it was enabled from, everywhere it is placed;
+enabling it from another moves it there.
+
 Removing a source disables its applets; their places stay, shown as not found.
 
 ## Making an applet easy to install
