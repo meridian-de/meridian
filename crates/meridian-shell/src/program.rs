@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 mod applet;
 mod journal;
+mod notice;
 mod scope;
 mod session;
 
@@ -50,6 +51,7 @@ const FEATURES: &[&str] = &[
     "readouts",
     "links",
     "settings_action",
+    "notify",
 ];
 const LOGGED_BAD_LINES: usize = 3;
 const SHOWN_CHARS: usize = 200;
@@ -343,6 +345,7 @@ pub struct Program {
     card_shown: Cell<bool>,
     visible: Cell<bool>,
     changed: RefCell<Vec<Box<dyn Fn()>>>,
+    opening: RefCell<Vec<Box<dyn Fn()>>>,
     noticing: Cell<bool>,
 }
 
@@ -366,6 +369,7 @@ impl Program {
             card_shown: Cell::new(false),
             visible: Cell::new(true),
             changed: RefCell::default(),
+            opening: RefCell::default(),
             noticing: Cell::new(false),
         });
         process.instances.borrow_mut().push(Rc::downgrade(&program));
@@ -448,6 +452,17 @@ impl Program {
     fn notify(&self) {
         for changed in self.changed.borrow().iter() {
             changed();
+        }
+    }
+
+    /// Has `open` run whenever its card or menu is asked to open.
+    pub fn connect_opening(&self, open: impl Fn() + 'static) {
+        self.opening.borrow_mut().push(Box::new(open));
+    }
+
+    fn ask_open(&self) {
+        for open in self.opening.borrow().iter() {
+            open();
         }
     }
 
@@ -725,11 +740,22 @@ impl Process {
                     );
                 }
                 let named = update.remove("instance").filter(|_| self.manifest.shared);
-                for program in self.instances() {
-                    let meant = named
+                let meant_for = |program: &Program| {
+                    named
                         .as_ref()
-                        .is_none_or(|named| named.as_str() == Some(program.instance.as_str()));
-                    if meant && program.state.borrow_mut().merge(&update) {
+                        .is_none_or(|named| named.as_str() == Some(program.instance.as_str()))
+                };
+                // Posted once, for all the instances it is meant for.
+                if let Some(Value::Object(notice)) = update.remove("notify")
+                    && let Some(program) = self
+                        .instances()
+                        .into_iter()
+                        .find(|program| meant_for(program))
+                {
+                    notice::post(&program, &notice);
+                }
+                for program in self.instances() {
+                    if meant_for(&program) && program.state.borrow_mut().merge(&update) {
                         program.notify_soon();
                     }
                 }

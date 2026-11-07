@@ -753,6 +753,19 @@ impl Bars {
         }
     }
 
+    pub(super) fn program_spot(&self, instance: &str) -> Option<Spot> {
+        self.outputs.iter().find_map(|output| {
+            self.placed
+                .get(&output.name)?
+                .iter()
+                .any(|placement| placement.instance == instance)
+                .then(|| Spot {
+                    output: output.name.clone(),
+                    instance: instance.to_owned(),
+                })
+        })
+    }
+
     pub(super) fn press_program(&mut self, spot: Spot, button: u32) {
         let Some(popup) = self
             .programs

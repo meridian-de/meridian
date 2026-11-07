@@ -3234,6 +3234,31 @@ fn an_applet_is_given_folders_of_its_own() {
 }
 
 #[test]
+fn an_applet_s_notification_opens_its_card() {
+    // A banner under the bar, at its right end.
+    const BANNER: (i32, i32) = (850, 140);
+    const BANNER_CLICK: (i32, i32) = (850, 120);
+    let (panel, folder) = with_applet(
+        "notice",
+        "while [ ! -e post ]; do sleep 0.05; done\n\
+         echo '{\"card\": {\"widgets\": [{\"type\": \"label\", \"text\": \"Hi\"}]}, \
+         \"notify\": {\"id\": \"rain\", \"summary\": \"Rain soon\", \"body\": \"In an hour\"}}'\n\
+         exec cat > /dev/null\n",
+    );
+    let compositor = panel.session.compositor();
+    compositor.settle();
+    let backdrop = panel.screenshot().pixel(BANNER.0, BANNER.1);
+    fs::write(folder.join("post"), "").expect("the sign to post it");
+    wait_until("a banner", || {
+        panel.screenshot().pixel(BANNER.0, BANNER.1) != backdrop
+    });
+    compositor.settle();
+    assert!(panel.menu_top(30).is_none(), "the card opened by itself");
+    compositor.click(BANNER_CLICK.0, BANNER_CLICK.1);
+    wait_until("its card", || panel.menu_top(30).is_some());
+}
+
+#[test]
 fn an_applet_started_again_while_its_card_shows_hears_it_opened() {
     let (panel, folder) = with_applet(
         "again",

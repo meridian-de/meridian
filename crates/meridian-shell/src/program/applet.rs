@@ -81,6 +81,9 @@ pub enum Event {
     Settled,
     /// The wheel turned over it, by whole notches rightward and down.
     Scrolled(f32, f32),
+    /// A notification it posted was clicked: its card is to open, or its
+    /// menu, as a press would.
+    Show,
 }
 
 /// What is done with a menu described as a program describes its own.
@@ -153,6 +156,8 @@ impl<M: Clone + 'static> Applet<M> {
         let wrap: Rc<dyn Fn(Event) -> M> = Rc::new(wrap);
         let (told, changed) = (sender.clone(), Rc::clone(&wrap));
         program.connect_changed(move || told.send(changed(Event::Changed)));
+        let (told, shown) = (sender.clone(), Rc::clone(&wrap));
+        program.connect_opening(move || told.send(shown(Event::Show)));
         let mut applet = Self {
             program,
             display: display.clone(),
@@ -254,6 +259,8 @@ impl<M: Clone + 'static> Applet<M> {
                 self.program
                     .send(&json!({"event": "scroll", "dx": dx, "dy": dy}));
             }
+            // The bar or the dock showing it opens what a press would.
+            Event::Show => {}
         }
         let state = self.program.state();
         match self.open {

@@ -138,6 +138,15 @@ is past them is cut.
 | `menu` | A list of menu items |
 | `card` | A card, drawn in the shell's own look |
 
+A line can also have the shell post a notification, under the applet's name
+and with its icon unless it names one:
+
+    {"notify": {"id": "rain", "summary": "Rain soon", "body": "In about an hour", "icon": "weather-showers-symbolic"}}
+
+Clicked, it opens the applet's card, or its menu, as a click on the applet
+would. One of the same `id` takes the place of the one before. A shell that
+posts them names `notify` among the second protocol's features.
+
 The icon can also be an object with a meter under it, how full from 0 to 1,
 for a level such as a disk's or a battery's:
 

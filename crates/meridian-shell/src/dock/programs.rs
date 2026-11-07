@@ -84,6 +84,10 @@ impl Row {
     }
 
     pub(super) fn program_heard(&mut self, key: &str, event: Event) {
+        if matches!(event, Event::Show) {
+            self.press_program(key, 1);
+            return;
+        }
         let Some(applet) = self.programs.get_mut(instance_of(key)) else {
             return;
         };

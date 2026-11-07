@@ -695,6 +695,12 @@ impl Bars {
     }
 
     fn program_heard(&mut self, instance: &str, event: program::Event) {
+        if matches!(event, program::Event::Show) {
+            if let Some(spot) = self.program_spot(instance) {
+                self.press_program(spot, 1);
+            }
+            return;
+        }
         let Some(applet) = self.programs.get_mut(instance) else {
             return;
         };
