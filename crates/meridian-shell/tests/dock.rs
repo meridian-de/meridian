@@ -1910,7 +1910,7 @@ fn an_icon_let_go_before_its_drag_starts_stays_in_its_place() {
 
 #[test]
 fn the_trash_shows_something_is_in_it_and_a_click_opens_it() {
-    let dock = Dock::start();
+    let dock = Dock::start_running(Dock::builder(), |session| away_from_drives(session, ""));
     install(
         &dock.session,
         "org.example.Trash",
@@ -1933,33 +1933,105 @@ fn the_trash_shows_something_is_in_it_and_a_click_opens_it() {
     dock.wait_launched("trash");
 }
 
-fn start_with_a_drive() -> Dock {
+#[test]
+fn the_trash_on_a_drive_fills_the_trash_and_is_emptied_with_it() {
+    let dock = start_with_a_drive(
+        "for wait in $(seq 600); do [ -e \"$1/trash\" ] && break; sleep 0.1; done
+         trash=/media/USB/.Trash-$(id -u)
+         mkdir -p \"$trash/files\" \"$trash/info\" && echo junk > \"$trash/files/junk.txt\"
+         for wait in $(seq 600); do
+             [ -z \"$(ls -A \"$trash/files\")\" ] && touch \"$1/emptied\" && break
+             sleep 0.1
+         done",
+    );
+    dock.gsettings("org.meridian.dock", "applets", &applets(&["trash"]));
+    let before = dock.plate_ends();
+    fs::write(dock.session.directory().join("plug"), "").expect("the drive plugged in");
+    wait_until("the drive to join the dock", || dock.plate_ends() != before);
+    pause(1000);
+    dock.settle();
+
+    let (_, right) = dock.plate_ends();
+    let trash = (right - 30, dock.dock_centre().1);
+    let trash_icon = || {
+        let image = dock.screenshot();
+        (-20..20)
+            .flat_map(|dy| (-20..20).map(move |dx| (dx, dy)))
+            .map(|(dx, dy)| image.pixel(trash.0 + dx, trash.1 + dy))
+            .collect::<Vec<_>>()
+    };
+    let empty = trash_icon();
+    fs::write(dock.session.directory().join("trash"), "").expect("something in its Trash");
+    wait_until("the Trash to look full", || trash_icon() != empty);
+    dock.settle();
+
+    let compositor = dock.session.compositor();
+    let beside = (20, 200);
+    let undimmed = compositor.screenshot().pixel(beside.0, beside.1);
+    compositor.right_click(trash.0, trash.1);
+    wait_until("the menu to open", || dock.card_width() > 0);
+    dock.settle();
+    let middle = dock.card_middle().expect("the Trash's menu");
+    // Empty Trash, the second of its items, just over the dock.
+    compositor.click(middle, dock.dock_centre().1 - 71);
+    wait_until("the question", || {
+        compositor.screenshot().pixel(beside.0, beside.1) != undimmed
+    });
+    compositor.settle();
+    compositor.chord(&["Alt_L", "e"]);
+    wait_until("the drive's Trash emptied", || {
+        dock.session.directory().join("emptied").exists()
+    });
+    wait_until("the Trash to look empty", || trash_icon() == empty);
+}
+
+/// The shell run as `session.command(SHELL)` is, where every drive of the
+/// computer is read-only: so that it finds no Trash on them, and could
+/// delete nothing on them if it tried. `then` is run first, in `sh` with
+/// the session's directory as `$1`.
+fn away_from_drives(session: &Session, then: &str) -> Command {
+    let signals = session.directory().display().to_string();
+    let mut command = session.command("unshare");
+    command
+        .args(["--map-current-user", "--mount", "--keep-caps", "sh", "-c"])
+        .arg(format!(
+            "awk '$4 ~ /(^|,)rw(,|$)/ && $1 ~ /^\\/dev\\// {{ print $2 }}' /proc/self/mounts |
+                 while read -r top; do
+                     mount -o remount,bind,ro \"$(printf %b \"$top\")\" || exit 1
+                 done || exit 1
+             {then}
+             exec \"$0\""
+        ))
+        .args([SHELL, &signals]);
+    command
+}
+
+fn start_with_a_drive(plugged: &str) -> Dock {
     Dock::start_running(Dock::builder(), |session| {
-        let signals = session.directory().display().to_string();
-        let mut command = session.command("unshare");
-        command
-            .args(["--map-current-user", "--mount", "--keep-caps", "sh", "-c"])
-            .arg(
+        let mut command = away_from_drives(
+            session,
+            &format!(
                 "mount -t tmpfs none /media && mkdir /media/USB || exit 1
                  (
                      for wait in $(seq 600); do [ -e \"$1/plug\" ] && break; sleep 0.1; done
                      mount -t ramfs USB /media/USB
-                     for wait in $(seq 600); do [ -e \"$1/unplug\" ] && break; sleep 0.1; done
-                     umount /media/USB
-                 ) &
-                 exec \"$0\"",
-            )
-            .args([SHELL, &signals])
-            // Only the drives of the system's mount table, none of the
-            // computer's own through its services.
-            .env("GIO_USE_VOLUME_MONITOR", "unix");
+                     {plugged}
+                 ) &"
+            ),
+        );
+        // Only the drives of the system's mount table, none of the
+        // computer's own through its services.
+        command.env("GIO_USE_VOLUME_MONITOR", "unix");
         command
     })
 }
 
+const UNPLUGGED: &str = "for wait in $(seq 600); do [ -e \"$1/unplug\" ] && break; sleep 0.1; done
+                     umount /media/USB";
+
 #[test]
 fn a_drive_plugged_in_joins_the_applets_opens_and_leaves_when_taken_out() {
-    let dock = start_with_a_drive();
+    let dock = start_with_a_drive(UNPLUGGED);
     install(
         &dock.session,
         "org.example.Files",

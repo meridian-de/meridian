@@ -74,7 +74,7 @@ struct Listeners {
     panel: Option<(gio::Settings, glib::SignalHandlerId)>,
     _enabled: Option<Rc<Enabled>>,
     devices: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
-    trash: Option<gio::FileMonitor>,
+    _trash: trash::Watch,
 }
 
 impl Dock {
@@ -124,9 +124,6 @@ impl Drop for Dock {
         let (monitor, handlers) = &mut listeners.devices;
         for handler in handlers.drain(..) {
             monitor.disconnect(handler);
-        }
-        if let Some(monitor) = listeners.trash.take() {
-            monitor.cancel();
         }
         if self
             .app
@@ -223,7 +220,7 @@ fn follow(
         panel,
         _enabled: enabled,
         devices: devices::watch(sender),
-        trash: trash::watch(sender),
+        _trash: trash::watch(sender),
     }
 }
 
@@ -237,7 +234,7 @@ enum Message {
     Settings,
     AppletSettings,
     Enabled(Rc<Enabled>),
-    TrashChanged,
+    TrashFull(bool),
     Readings,
     NowPlaying(now_playing::Event),
     Program(String, program::Event),
@@ -350,7 +347,7 @@ impl Row {
             enabled: None,
             row: Vec::new(),
             folders: HashMap::new(),
-            trash_full: trash::full(),
+            trash_full: false,
             minimized_order: Vec::new(),
             shown_here: Vec::new(),
             outputs: shell.display.outputs(),
@@ -856,8 +853,8 @@ impl Component for Row {
                 self.enabled = Some(enabled);
                 self.refresh();
             }
-            Message::TrashChanged => {
-                self.trash_full = trash::full();
+            Message::TrashFull(full) => {
+                self.trash_full = full;
                 self.refresh();
             }
             Message::FolderRead(key, read) => self.folder_read(&key, read),
