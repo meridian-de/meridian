@@ -5,8 +5,9 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     fs::{File, OpenOptions},
+    os::fd::BorrowedFd,
     rc::Rc,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::Instant,
 };
 
@@ -1114,4 +1115,19 @@ fn first_render_node() -> Option<DrmNode> {
         .collect();
     paths.sort();
     paths.iter().find_map(|path| DrmNode::from_path(path).ok())
+}
+
+pub(super) fn want_signalled_by(sync_file: BorrowedFd<'_>, by: Instant) {
+    static UNSUPPORTED: AtomicBool = AtomicBool::new(false);
+    if UNSUPPORTED.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Err(error) = meridian_vulkan::set_deadline(sync_file, by) {
+        if error.raw_os_error() == Some(libc::ENOTTY) {
+            UNSUPPORTED.store(true, Ordering::Relaxed);
+            tracing::info!("fences take no deadlines here: {error}");
+        } else {
+            tracing::warn!("a frame's fence took no deadline: {error}");
+        }
+    }
 }

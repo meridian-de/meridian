@@ -10,7 +10,7 @@ use anyhow::Context;
 use meridian_vulkan::{Ended, Texture};
 use wayland_server::Resource;
 
-use super::gpu::{Capture, Frames, Gpu, captured_on};
+use super::gpu::{Capture, Frames, Gpu, captured_on, want_signalled_by};
 use crate::{
     clock,
     dmabuf::Dmabuf,
@@ -323,6 +323,13 @@ impl MemoryScreen {
                 });
             match rendered {
                 Ok(finished) => {
+                    // No commit to a card tells the GPU when a frame for a
+                    // tick is wanted.
+                    if at > now
+                        && let Some(fence) = finished.sync_file()
+                    {
+                        want_signalled_by(fence, at);
+                    }
                     ended = Some(finished);
                     self.images.drawn(index);
                     let cursor = match (cursor, painted.cursor.is_empty()) {

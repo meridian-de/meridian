@@ -5,10 +5,7 @@
 use std::{
     os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -24,7 +21,7 @@ use super::{
     super::{
         Pointing,
         flip_log::Flip,
-        gpu::{Capture, Frames, Gpu},
+        gpu::{Capture, Frames, Gpu, want_signalled_by},
         rhythm::Rhythm,
         signal::{HdrInfo, OutputMetadata},
     },
@@ -1963,21 +1960,6 @@ fn import_all(gpu: &mut Gpu, swapchain: &Swapchain) -> anyhow::Result<Vec<Option
             Ok(Some(texture))
         })
         .collect()
-}
-
-fn want_signalled_by(sync_file: BorrowedFd<'_>, by: Instant) {
-    static UNSUPPORTED: AtomicBool = AtomicBool::new(false);
-    if UNSUPPORTED.load(Ordering::Relaxed) {
-        return;
-    }
-    if let Err(error) = vulkan::set_deadline(sync_file, by) {
-        if error.raw_os_error() == Some(libc::ENOTTY) {
-            UNSUPPORTED.store(true, Ordering::Relaxed);
-            tracing::info!("fences take no deadlines here: {error}");
-        } else {
-            warn!("a frame's fence took no deadline: {error}");
-        }
-    }
 }
 
 pub(super) fn raw(handle: impl Into<u32>) -> u64 {
