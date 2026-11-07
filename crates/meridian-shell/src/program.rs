@@ -10,7 +10,7 @@ use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use gio::prelude::*;
@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
 mod applet;
+mod edited;
 mod journal;
 mod notice;
 mod scope;
@@ -70,13 +71,15 @@ const MOST_ITEMS: usize = 500;
 const MOST_CHARS: usize = 4096;
 
 /// The applets enabled that can run, by id: looked for off the main loop,
-/// and again whenever which are enabled, or where from, changes.
+/// and again whenever which are enabled, or where from, changes, or the
+/// files of one enabled from a folder are edited.
 pub struct Enabled {
     panel: gio::Settings,
     found: RefCell<HashMap<String, Manifest>>,
     looks: Cell<u64>,
     handler: RefCell<Option<glib::SignalHandlerId>>,
     changed: Box<dyn Fn()>,
+    edits: edited::Edits,
 }
 
 impl Enabled {
@@ -87,6 +90,7 @@ impl Enabled {
             looks: Cell::new(0),
             handler: RefCell::default(),
             changed: Box::new(changed),
+            edits: edited::Edits::default(),
         });
         let weak = Rc::downgrade(&enabled);
         let handler = panel.connect_changed(None, move |_, key| {
@@ -118,7 +122,9 @@ impl Enabled {
             if let Some(enabled) = weak.upgrade()
                 && enabled.looks.get() == look
             {
+                edited::restart_edited(&enabled.edits.take(), &found);
                 enabled.found.replace(found);
+                enabled.follow_edits();
                 (enabled.changed)();
             }
             remove_unused_checkouts(&panel).await;
@@ -180,6 +186,7 @@ impl Drop for Enabled {
         if let Some(handler) = self.handler.take() {
             self.panel.disconnect(handler);
         }
+        self.edits.stop();
     }
 }
 
@@ -413,9 +420,9 @@ impl Program {
         self.place
     }
 
-    /// The folder it runs in, another one for each commit approved.
-    pub fn folder(&self) -> &std::path::Path {
-        &self.process.manifest.folder
+    /// The applet's manifest, as it was read when it started.
+    pub fn manifest(&self) -> &Manifest {
+        &self.process.manifest
     }
 
     pub fn state(&self) -> Ref<'_, State> {
@@ -647,6 +654,7 @@ struct Process {
     cut: Cell<bool>,
     restart: RefCell<Option<glib::SourceId>>,
     held: Cell<bool>,
+    saved: Cell<Option<SystemTime>>,
 }
 
 impl Process {
@@ -655,8 +663,11 @@ impl Process {
             return (Self::new(manifest, instance.to_owned()), true);
         }
         let folder = manifest.folder.clone();
-        if let Some(process) =
-            SHARED.with_borrow(|shared| shared.get(&folder).and_then(Weak::upgrade))
+        // One running from a manifest edited since goes once its last
+        // instance is started again from the new one.
+        if let Some(process) = SHARED
+            .with_borrow(|shared| shared.get(&folder).and_then(Weak::upgrade))
+            .filter(|process| process.manifest == manifest)
         {
             return (process, false);
         }
@@ -687,6 +698,7 @@ impl Process {
             cut: Cell::new(false),
             restart: RefCell::default(),
             held: Cell::new(false),
+            saved: Cell::new(None),
         });
         PROCESSES.with_borrow_mut(|processes| {
             processes.retain(|process| process.strong_count() > 0);
@@ -751,6 +763,7 @@ impl Process {
         self.bad_lines.set(0);
         self.cut.set(false);
         self.started.set(Some(Instant::now()));
+        self.saved.set(edited::saved(&self.manifest));
         self.read_lines(&process);
         let weak = Rc::downgrade(self);
         let waited = process.clone();

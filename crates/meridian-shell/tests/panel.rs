@@ -2920,6 +2920,42 @@ fn read(path: &std::path::Path) -> String {
 }
 
 #[test]
+fn an_applet_in_a_folder_is_started_again_once_its_program_is_edited() {
+    let (panel, folder) = with_applet(
+        "edited",
+        "echo started >> \"$HOME/starts\"\nexec cat > /dev/null\n",
+    );
+    let starts = panel.session.directory().join("starts");
+    wait_until("it started", || read(&starts).lines().count() == 1);
+    let run = folder.join("run");
+    let mut program = fs::read_to_string(&run).expect("the program");
+    program.push_str("# edited\n");
+    fs::write(&run, program).expect("the program edited");
+    wait_until("it started again", || read(&starts).lines().count() == 2);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(
+        read(&starts).lines().count(),
+        2,
+        "started again more than once"
+    );
+}
+
+#[test]
+fn an_applet_in_a_folder_is_read_again_once_its_manifest_is_edited() {
+    let (panel, folder) = with_applet(
+        "reread",
+        "while read -r line; do echo \"$line\" >> \"$HOME/events\"; done\n",
+    );
+    let events = panel.session.directory().join("events");
+    wait_until("its settings", || read(&events).contains("\"settings\""));
+    let manifest = folder.join("applet.ini");
+    let mut text = fs::read_to_string(&manifest).expect("the manifest");
+    text.push_str("[Setting city]\nType=text\nName=City\nDefault=Paris\n");
+    fs::write(&manifest, text).expect("the manifest edited");
+    wait_until("the setting it gained", || read(&events).contains("Paris"));
+}
+
+#[test]
 fn an_applet_that_is_a_program_hears_what_is_done_with_it() {
     let (panel, folder) = with_applet(
         "echo",

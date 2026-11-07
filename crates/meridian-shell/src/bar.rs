@@ -544,10 +544,11 @@ impl Bars {
             let Some(manifest) = self.program(kind) else {
                 continue;
             };
-            // One approved at another commit is started again.
+            // One approved at another commit, or whose manifest was edited,
+            // is started again.
             if let Some(applet) = running
                 .remove(instance)
-                .filter(|applet| applet.program().folder() == manifest.folder)
+                .filter(|applet| *applet.program().manifest() == manifest)
             {
                 self.programs.insert(instance.clone(), applet);
                 continue;

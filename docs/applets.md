@@ -127,6 +127,15 @@ broken applet has Restart, and it is tried again by itself
 after five minutes, then every half hour, for what it needs, such as the
 network, may not have been there yet.
 
+An applet in the local folder or a folder you added is read again when its
+manifest is saved, and started again when the manifest or the program `Exec`
+names is saved, so its changes show as you make them. Other files it uses, such
+as modules a script imports, are read when it next starts: save the program, or
+pick Restart. The shell does not follow the rest of the folder, as a program may
+write files there; keep what it writes in its own folders above instead. An
+applet from a repository runs from a checkout of the commit you approved, which
+does not change.
+
 ## What it shows
 
 Each line on standard output is a JSON object, at most a mebibyte long, saying
