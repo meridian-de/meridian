@@ -8,7 +8,7 @@ use gio::prelude::*;
 use glib::Variant;
 use meridian_applets::{
     EVERY_DISPLAY, Lane, Place, Placement,
-    program::{self, Found},
+    program::{self, Found, ManifestError, Unreadable},
     settings::{self as applet_settings, Kind as SettingKind, Setting},
     sources,
 };
@@ -53,7 +53,7 @@ impl Owner {
 
 #[derive(Clone)]
 pub enum Message {
-    Found(u64, Rc<[Found]>),
+    Found(u64, Rc<[Found]>, Rc<[Unreadable]>),
     /// A folder applets are put in changed, and once it settled.
     Changed,
     Settled(u64),
@@ -148,6 +148,7 @@ pub struct Applets {
     panel: Option<gio::Settings>,
     dock: Option<gio::Settings>,
     found: Rc<[Found]>,
+    unreadable: Rc<[Unreadable]>,
     looks: u64,
     settled: u64,
     settling: Option<Timer>,
@@ -175,6 +176,7 @@ impl Applets {
             panel,
             dock,
             found: Rc::from([]),
+            unreadable: Rc::from([]),
             looks: 0,
             settled: 0,
             settling: None,
@@ -214,8 +216,9 @@ impl Applets {
         };
         let (sender, owner, look) = (self.sender.clone(), self.owner, self.looks + 1);
         glib::spawn_future_local(async move {
-            let found = program::found(&panel).await;
-            sender.send(Shown::Applets(owner, Message::Found(look, found.into())));
+            let (found, unreadable) = program::found(&panel).await;
+            let found = Message::Found(look, found.into(), unreadable.into());
+            sender.send(Shown::Applets(owner, found));
         });
     }
 
@@ -707,10 +710,11 @@ impl Applets {
             _ => return,
         };
         match message {
-            Message::Found(look, found) => {
+            Message::Found(look, found, unreadable) => {
                 if *look > self.looks {
                     self.looks = *look;
                     self.found = Rc::clone(found);
+                    self.unreadable = Rc::clone(unreadable);
                 }
             }
             Message::Changed => {
@@ -1399,6 +1403,25 @@ impl Applets {
             );
             if taken { row.opacity(DISABLED) } else { row }.key((&offered.id, offered.source()))
         });
+        // Listed for their authors to see why, and not to be picked.
+        let unreadable = self.unreadable.iter().map(|unreadable| {
+            let folder = &unreadable.folder;
+            let name = folder.file_name().map_or_else(
+                || folder.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            let warning = icon("dialog-warning-symbolic", 16.0).foreground(style.warning.color);
+            action_row(
+                style,
+                name,
+                unread_because(&unreadable.error),
+                [warning],
+                [],
+                None,
+            )
+            .key(("unreadable", folder.display().to_string()))
+        });
+        let rows: Vec<View<Shown>> = rows.chain(unreadable).collect();
         let content =
             preferences_page([boxed_list(style, false, None, rows)]).grows_to(ui.dialog_room());
         dialog(
@@ -1748,6 +1771,29 @@ fn applet_icon<M>(name: &str) -> View<M> {
         picture(name).least(SIZE, SIZE)
     } else {
         icon(name, SIZE)
+    }
+}
+
+fn unread_because(error: &ManifestError) -> String {
+    match error {
+        ManifestError::Unreadable { source, .. } => gettext_f(
+            "Its manifest cannot be read: {error}",
+            &[("error", source.message())],
+        ),
+        ManifestError::Missing { key, .. } => {
+            gettext_f("Its manifest has no {key}", &[("key", key)])
+        }
+        ManifestError::Id { id, .. } => {
+            gettext_f("Its id “{id}” is not an author and a name", &[("id", id)])
+        }
+        ManifestError::Outside { exec, .. } => gettext_f(
+            "Its program “{program}” is not in its folder",
+            &[("program", exec)],
+        ),
+        ManifestError::Protocol { protocol, .. } => gettext_f(
+            "It is written for protocol {protocol}, newer than this version speaks",
+            &[("protocol", protocol)],
+        ),
     }
 }
 

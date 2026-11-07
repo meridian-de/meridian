@@ -2796,6 +2796,41 @@ mod panel_applets {
     }
 
     #[test]
+    fn an_applet_that_cannot_be_read_is_listed_and_not_picked() {
+        let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
+            let folder = session.directory().join("data/meridian/applets/broken");
+            std::fs::create_dir_all(&folder).expect("the applet's folder");
+            std::fs::write(
+                folder.join("applet.ini"),
+                "[Applet]\nId=someone/broken\nName=Broken\n",
+            )
+            .expect("a manifest with no program");
+        })
+        .tall(1500)
+        .at(Page::Panel);
+        let before = layout(&settings);
+        settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
+        let warning = || {
+            let image = settings.session.compositor().screenshot();
+            (100..1400).find_map(|y| {
+                (300..700)
+                    .find(|&x| {
+                        // Amber, in either style.
+                        let [r, g, b] = image.pixel(x, y).map(i32::from);
+                        r > b + 80 && r >= g && g > b + 30
+                    })
+                    .map(|x| (x, y))
+            })
+        };
+        wait_until("a warning in the list", || warning().is_some());
+        let (_, y) = warning().expect("a warning");
+        settings.click(800, y);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(layout(&settings), before);
+        assert!(warning().is_some(), "the list closed");
+    }
+
+    #[test]
     fn a_display_with_applets_of_its_own() {
         // In a window 1500 high, on the first of two displays.
         const DISPLAY: i32 = 687;

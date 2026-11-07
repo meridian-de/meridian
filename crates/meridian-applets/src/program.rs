@@ -128,7 +128,7 @@ pub struct Manifest {
 }
 
 /// Why an applet's manifest was not read.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum ManifestError {
     #[error("{}: {source}", .path.display())]
     Unreadable {
@@ -280,26 +280,36 @@ pub fn local_folder() -> PathBuf {
 /// The applet in `source`, or those in each folder under it, those whose
 /// manifest cannot be read left out.
 pub fn scan(source: &Path) -> Vec<Manifest> {
-    if source.join(MANIFEST).is_file() {
-        return Manifest::read(source)
-            .inspect_err(|error| tracing::warn!("leaving out an applet: {error}"))
-            .into_iter()
-            .collect();
+    let (found, unread) = scan_all(source);
+    for (_, error) in unread {
+        tracing::warn!("leaving out an applet: {error}");
     }
-    let Ok(entries) = std::fs::read_dir(source) else {
-        return Vec::new();
-    };
-    let mut found: Vec<Manifest> = entries
-        .flatten()
-        .filter(|entry| entry.path().is_dir())
-        .filter_map(|entry| {
-            Manifest::read(&entry.path())
-                .inspect_err(|error| tracing::warn!("leaving out an applet: {error}"))
-                .ok()
-        })
-        .collect();
-    found.sort_by(|a, b| a.name.cmp(&b.name));
     found
+}
+
+fn scan_all(source: &Path) -> (Vec<Manifest>, Vec<(PathBuf, ManifestError)>) {
+    let folders: Vec<PathBuf> = if source.join(MANIFEST).is_file() {
+        vec![source.to_owned()]
+    } else {
+        let Ok(entries) = std::fs::read_dir(source) else {
+            return (Vec::new(), Vec::new());
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|folder| folder.join(MANIFEST).is_file())
+            .collect()
+    };
+    let (mut found, mut unread) = (Vec::new(), Vec::new());
+    for folder in folders {
+        match Manifest::read(&folder) {
+            Ok(manifest) => found.push(manifest),
+            Err(error) => unread.push((folder, error)),
+        }
+    }
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    unread.sort_by(|a, b| a.0.cmp(&b.0));
+    (found, unread)
 }
 
 /// An applet found in a source.
@@ -309,6 +319,15 @@ pub struct Found {
     /// The commit a repository offers it at, empty in a folder.
     pub commit: String,
     pub manifest: Manifest,
+}
+
+/// The folder of an applet in a source whose manifest cannot be read, and
+/// why.
+#[derive(Debug, Clone)]
+pub struct Unreadable {
+    pub source: String,
+    pub folder: PathBuf,
+    pub error: ManifestError,
 }
 
 /// Where applets are looked for, and which are enabled from where, as a
@@ -329,20 +348,25 @@ impl Places {
         }
     }
 
-    /// Every applet found: in the user's folder, then in each source added.
-    /// It reads them all, so is run off the main loop.
-    pub fn found(&self) -> Vec<Found> {
-        let in_folder = |source: &str, commit: &str, folder: &Path| {
-            scan(folder).into_iter().map({
-                let (source, commit) = (source.to_owned(), commit.to_owned());
-                move |manifest| Found {
-                    source: source.clone(),
-                    commit: commit.clone(),
-                    manifest,
-                }
-            })
+    /// Every applet found: in the user's folder, then in each source added;
+    /// and those whose manifest cannot be read. It reads them all, so is
+    /// run off the main loop.
+    pub fn found(&self) -> (Vec<Found>, Vec<Unreadable>) {
+        let (mut found, mut unreadable) = (Vec::new(), Vec::new());
+        let mut in_folder = |source: &str, commit: &str, folder: &Path| {
+            let (manifests, unread) = scan_all(folder);
+            found.extend(manifests.into_iter().map(|manifest| Found {
+                source: source.to_owned(),
+                commit: commit.to_owned(),
+                manifest,
+            }));
+            unreadable.extend(unread.into_iter().map(|(folder, error)| Unreadable {
+                source: source.to_owned(),
+                folder,
+                error,
+            }));
         };
-        let mut found: Vec<Found> = in_folder(LOCAL_SOURCE, "", &self.local).collect();
+        in_folder(LOCAL_SOURCE, "", &self.local);
         for source in &self.sources {
             let folder = source.folder();
             let commit = match source.kind {
@@ -352,9 +376,9 @@ impl Places {
                 },
                 Kind::Folder => String::new(),
             };
-            found.extend(in_folder(&source.name, &commit, &folder));
+            in_folder(&source.name, &commit, &folder);
         }
-        found
+        (found, unreadable)
     }
 
     async fn check_out_missing(&self) {
@@ -410,7 +434,7 @@ impl Places {
 }
 
 /// [`Places::found`], read on a thread.
-pub async fn found(settings: &gio::Settings) -> Vec<Found> {
+pub async fn found(settings: &gio::Settings) -> (Vec<Found>, Vec<Unreadable>) {
     let places = Places::of(settings);
     gio::spawn_blocking(move || places.found())
         .await
@@ -600,6 +624,34 @@ mod tests {
                 "{later}"
             );
         }
+    }
+
+    #[test]
+    fn a_manifest_that_cannot_be_read_is_told_with_why_and_a_folder_without_one_is_not() {
+        let source = tempfile::tempdir().expect("a source");
+        for (name, manifest) in [
+            (
+                "good",
+                Some("[Applet]\nId=someone/good\nName=Good\nExec=run\n"),
+            ),
+            ("broken", Some("[Applet]\nId=someone/broken\nName=Broken\n")),
+            ("other", None),
+        ] {
+            let folder = source.path().join(name);
+            std::fs::create_dir(&folder).expect("a folder");
+            if let Some(manifest) = manifest {
+                std::fs::write(folder.join(MANIFEST), manifest).expect("the manifest");
+            }
+        }
+        let (found, unread) = scan_all(source.path());
+        let found: Vec<&str> = found.iter().map(|manifest| manifest.id.as_str()).collect();
+        assert_eq!(found, ["someone/good"]);
+        assert_eq!(unread.len(), 1);
+        assert_eq!(unread[0].0, source.path().join("broken"));
+        assert!(matches!(
+            unread[0].1,
+            ManifestError::Missing { key: "Exec", .. }
+        ));
     }
 
     #[test]
