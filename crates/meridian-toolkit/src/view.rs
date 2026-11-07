@@ -1837,6 +1837,14 @@ impl<M> View<M> {
         self
     }
 
+    /// Shows the number `now` between `lower` and `upper`, which assistive
+    /// technologies are told and cannot set, as a progress bar's.
+    #[must_use]
+    pub fn measured(mut self, now: f64, (lower, upper): (f64, f64)) -> Self {
+        self.access().measured = Some((now, lower, upper));
+        self
+    }
+
     /// Shows the number `now` between `lower` and `upper`, set in steps of
     /// `step`: assistive technologies set it, and Left, Right, Up, Down,
     /// Page Up, Page Down, Home and End move it while it has the focus,

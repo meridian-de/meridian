@@ -450,6 +450,12 @@ impl Program {
         state.gauge.filter(|_| state.broken.is_none())
     }
 
+    /// What screen readers call it: its name, and the label it shows.
+    pub fn accessible_name(&self) -> String {
+        let state = self.state();
+        spoken(self.name(), &state.label, state.broken.is_some())
+    }
+
     /// What it says while the pointer rests on it.
     pub fn tooltip(&self) -> String {
         let state = self.state();
@@ -1082,6 +1088,14 @@ fn cut(text: &str, most: usize) -> &str {
         .map_or(text, |(at, _)| &text[..at])
 }
 
+fn spoken(name: &str, label: &str, broken: bool) -> String {
+    if label.is_empty() || broken {
+        name.to_owned()
+    } else {
+        gettext_f("{applet}: {label}", &[("applet", name), ("label", label)])
+    }
+}
+
 /// The settings of an applet, as JSON: strings, booleans and numbers.
 pub fn settings_json(values: &[(String, glib::Variant)]) -> Value {
     let mut settings = Map::new();
@@ -1162,7 +1176,14 @@ impl Lines {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{Gauge, Level, MOST_CHARS, MOST_ITEMS, MOST_WIDGETS, State, Waiting, fit};
+    use super::{Gauge, Level, MOST_CHARS, MOST_ITEMS, MOST_WIDGETS, State, Waiting, fit, spoken};
+
+    #[test]
+    fn screen_readers_hear_an_applet_s_name_and_its_label() {
+        assert_eq!(spoken("Uptime", "", false), "Uptime");
+        assert_eq!(spoken("Uptime", "3 days", false), "Uptime: 3 days");
+        assert_eq!(spoken("Uptime", "3 days", true), "Uptime");
+    }
 
     #[test]
     fn what_a_program_shows_is_cut_to_the_most_the_shell_takes() {

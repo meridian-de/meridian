@@ -102,6 +102,7 @@ pub(crate) struct Access<M> {
     pub(crate) expanded: Option<bool>,
     pub(crate) selected: Option<bool>,
     pub(crate) value: Option<Value<M>>,
+    pub(crate) measured: Option<(f64, f64, f64)>,
 }
 
 impl<M> Default for Access<M> {
@@ -116,6 +117,7 @@ impl<M> Default for Access<M> {
             expanded: None,
             selected: None,
             value: None,
+            measured: None,
         }
     }
 }
@@ -483,6 +485,11 @@ fn describe<M>(node: &Node<M>, described: &mut Described, insensitive: bool) {
             Action::Expand
         });
     }
+    if let Some((now, lower, upper)) = access.and_then(|access| access.measured) {
+        described.set_numeric_value(now);
+        described.set_min_numeric_value(lower);
+        described.set_max_numeric_value(upper);
+    }
     if let Some(value) = access.and_then(|access| access.value.as_ref()) {
         described.set_numeric_value(value.now);
         described.set_min_numeric_value(value.lower);
@@ -631,7 +638,7 @@ mod tests {
 
     use super::{Asked, Role, Within, act, popup_space, tree};
     use crate::{
-        controls::{check, slider},
+        controls::{check, progress, slider},
         dialog::{Answer, alert, shade},
         draw::drawn,
         entry::Secret,
@@ -722,6 +729,17 @@ mod tests {
         assert_eq!(boxes[0].label(), Some("Bold"));
         assert_eq!(boxes[0].toggled(), Some(Toggled::False));
         assert!(with(&nodes, Kind::Button).is_empty());
+    }
+
+    #[test]
+    fn a_progress_bar_tells_how_far_along_it_is_and_nothing_sets_it() {
+        let style = style();
+        let (_, nodes) = described(progress(style.accent.background, 0.25));
+        let bars = with(&nodes, Kind::ProgressIndicator);
+        assert_eq!(bars.len(), 1);
+        assert_eq!(bars[0].numeric_value(), Some(25.0));
+        assert_eq!(bars[0].max_numeric_value(), Some(100.0));
+        assert!(!bars[0].supports_action(Action::SetValue));
     }
 
     #[test]

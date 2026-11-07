@@ -715,7 +715,12 @@ impl Bars {
                 Message::Program(wheeled.clone(), program::Event::Scrolled(dx, dy))
             })
             .opens_menu()
-            .tooltip(program.tooltip());
+            .accessible_name(program.accessible_name());
+        let tooltip = program.tooltip();
+        if tooltip != program.name() {
+            button = button.accessible_description(tooltip.clone());
+        }
+        button = button.tooltip(tooltip);
         if self.open.as_ref() == Some(spot)
             && let Some(popup) = applet.popup(style)
         {

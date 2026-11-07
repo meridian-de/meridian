@@ -71,6 +71,9 @@ pub(super) struct Item {
     /// instance, "line:" and a separator's.
     pub key: String,
     pub name: String,
+    /// What screen readers call it, where that is not its name: a
+    /// program's own name and label, its name pill saying its tooltip.
+    pub spoken: Option<String>,
     pub face: Face,
     /// Over the corner: the icon of the app of a minimized window, or of
     /// what is newest in a folder.
@@ -102,6 +105,7 @@ impl Item {
             kind,
             key,
             name: String::new(),
+            spoken: None,
             face: Face::Named("application-x-executable".to_owned()),
             badge: None,
             picture: None,
@@ -136,6 +140,19 @@ impl Item {
         factor: f32,
     ) -> View<M> {
         self.framed(style, factor, self.shown(style, image_size))
+    }
+
+    /// `view` as screen readers are told of it: by what they call it, its
+    /// name pill after where that says otherwise, or by its name.
+    pub(super) fn named_for_readers<M>(&self, view: View<M>) -> View<M> {
+        match &self.spoken {
+            Some(spoken) if *spoken != self.name => view
+                .accessible_name(spoken.clone())
+                .accessible_description(self.name.clone()),
+            Some(spoken) => view.accessible_name(spoken.clone()),
+            None if !self.name.is_empty() => view.accessible_name(self.name.clone()),
+            None => view,
+        }
     }
 
     pub(super) fn framed<M: 'static>(&self, style: &Style, factor: f32, shown: View<M>) -> View<M> {

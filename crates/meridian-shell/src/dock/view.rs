@@ -226,9 +226,7 @@ impl Row {
             .on_secondary_press(move |_, _| Message::Secondary(secondary.clone()))
             .on_middle_press(Message::Middle(middle))
             .on_pointer(move |at| Message::Hovered(hovered.clone(), at.is_some()));
-        if !item.name.is_empty() {
-            inner = inner.accessible_name(item.name.clone());
-        }
+        inner = item.named_for_readers(inner);
         if item.kind == Kind::Program {
             inner = inner.on_wheel(programs::wheeled(item.key.clone()));
         }

@@ -312,11 +312,12 @@ impl Row {
             Kind::App | Kind::Minimized => show_app(item, &windows),
             Kind::Applet => item.name = applet_name.unwrap_or_default(),
             Kind::Program => {
-                if let Some((face, gauge, name, urgent)) = program {
-                    item.face = face;
-                    item.gauge = gauge;
-                    item.name = name;
-                    item.attention = urgent;
+                if let Some(shown) = program {
+                    item.face = shown.face;
+                    item.gauge = shown.gauge;
+                    item.name = shown.tooltip;
+                    item.spoken = Some(shown.spoken);
+                    item.attention = shown.urgent;
                 }
             }
             Kind::Line => {}

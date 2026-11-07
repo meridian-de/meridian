@@ -195,13 +195,13 @@ pub fn battery<M>(style: &Style, charge: &Charge, height: f32) -> View<M> {
 /// in `fill`, as the accent's or a signal's background, up to there.
 pub fn progress<M>(fill: Color, fraction: f32) -> View<M> {
     let round = PROGRESS / 2.0;
-    overlay([empty()
-        .share_across(fraction.clamp(0.0, 1.0))
+    let fraction = fraction.clamp(0.0, 1.0);
+    overlay([empty().share_across(fraction).radius(round).fill(fill)])
+        .least(PROGRESS_LEAST, PROGRESS)
         .radius(round)
-        .fill(fill)])
-    .least(PROGRESS_LEAST, PROGRESS)
-    .radius(round)
-    .fill(Paint::Current(PROGRESS_TRACK))
+        .fill(Paint::Current(PROGRESS_TRACK))
+        .role(Role::ProgressIndicator)
+        .measured(f64::from(fraction) * 100.0, (0.0, 100.0))
 }
 
 /// One choice among others: a faint ring, or, chosen, a disc in the

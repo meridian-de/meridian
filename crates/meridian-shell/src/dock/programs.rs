@@ -19,6 +19,14 @@ pub(super) fn wheeled(key: String) -> impl Fn(f32, f32) -> Message {
     move |dx, dy| Message::Program(key.clone(), Event::Scrolled(dx, dy))
 }
 
+pub(super) struct Shown {
+    pub face: Face,
+    pub gauge: Option<program::Gauge>,
+    pub tooltip: String,
+    pub spoken: String,
+    pub urgent: bool,
+}
+
 impl Row {
     pub(super) fn follow_programs(&mut self, placed: &[String]) {
         let enabled = self.enabled.clone();
@@ -71,17 +79,15 @@ impl Row {
         }
     }
 
-    pub(super) fn program_shown(
-        &self,
-        key: &str,
-    ) -> Option<(Face, Option<program::Gauge>, String, bool)> {
+    pub(super) fn program_shown(&self, key: &str) -> Option<Shown> {
         let program = self.programs.get(instance_of(key))?.program();
-        Some((
-            Face::named(program.icon()),
-            program.gauge(),
-            program.tooltip(),
-            program.state().urgent,
-        ))
+        Some(Shown {
+            face: Face::named(program.icon()),
+            gauge: program.gauge(),
+            tooltip: program.tooltip(),
+            spoken: program.accessible_name(),
+            urgent: program.state().urgent,
+        })
     }
 
     pub(super) fn program_heard(&mut self, key: &str, event: Event) {
