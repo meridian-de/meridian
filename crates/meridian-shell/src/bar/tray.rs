@@ -8,9 +8,6 @@
 
 use std::{
     cell::RefCell,
-    ffi::OsStr,
-    fs,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -56,7 +53,6 @@ const INTROSPECTION: &str = r#"<node>
   </interface>
 </node>"#;
 const TIMEOUT_MSEC: i32 = 2000;
-const INTERPRETERS: [&str; 7] = ["python", "perl", "ruby", "node", "java", "bash", "sh"];
 const MENU_WIDTH: f32 = 260.0;
 const CHEVRON_ITEM: &str = "chevron";
 /// How large icons are looked for: large enough for a display at twice the
@@ -757,7 +753,7 @@ async fn app_owning(connection: &gio::DBusConnection, service: &str) -> Option<S
         )
         .await;
     let (pid,) = owner.ok()?.get::<(u32,)>()?;
-    gio::spawn_blocking(move || app_of(pid))
+    gio::spawn_blocking(move || crate::apps::app_of(pid))
         .await
         .ok()
         .flatten()
@@ -973,33 +969,6 @@ fn without_mnemonics(label: &str) -> String {
         plain.push(character);
     }
     plain
-}
-
-fn app_of(pid: u32) -> Option<String> {
-    let process = Path::new("/proc").join(pid.to_string());
-    if let Some(app) = fs::read_to_string(process.join("cgroup"))
-        .ok()
-        .and_then(|cgroup| crate::apps::flatpak_of(&cgroup))
-    {
-        return Some(app);
-    }
-    let program = fs::read_link(process.join("exe")).ok()?;
-    let name = program.file_name()?.to_str()?.to_owned();
-    if !INTERPRETERS
-        .iter()
-        .any(|interpreter| name.starts_with(interpreter))
-    {
-        return Some(name);
-    }
-    let arguments = fs::read(process.join("cmdline")).ok()?;
-    let script = arguments
-        .split(|&byte| byte == 0)
-        .skip(1)
-        .find(|argument| !argument.is_empty() && !argument.starts_with(b"-"))?;
-    Path::new(OsStr::from_bytes(script))
-        .file_name()?
-        .to_str()
-        .map(str::to_owned)
 }
 
 #[cfg(test)]

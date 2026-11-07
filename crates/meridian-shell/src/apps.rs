@@ -4,6 +4,10 @@
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
+    ffi::OsStr,
+    fs,
+    os::unix::ffi::OsStrExt,
+    path::Path,
     rc::Rc,
 };
 
@@ -124,6 +128,37 @@ pub fn flatpak_of(cgroup: &str) -> Option<String> {
         .chars()
         .all(|digit| digit.is_ascii_digit())
         .then(|| app.to_owned())
+}
+
+const INTERPRETERS: [&str; 7] = ["python", "perl", "ruby", "node", "java", "bash", "sh"];
+
+/// The app a process is: a Flatpak's id, from the scope it runs in, else
+/// the name of its program, or of the script an interpreter runs.
+pub fn app_of(pid: u32) -> Option<String> {
+    let process = Path::new("/proc").join(pid.to_string());
+    if let Some(app) = fs::read_to_string(process.join("cgroup"))
+        .ok()
+        .and_then(|cgroup| flatpak_of(&cgroup))
+    {
+        return Some(app);
+    }
+    let program = fs::read_link(process.join("exe")).ok()?;
+    let name = program.file_name()?.to_str()?.to_owned();
+    if !INTERPRETERS
+        .iter()
+        .any(|interpreter| name.starts_with(interpreter))
+    {
+        return Some(name);
+    }
+    let arguments = fs::read(process.join("cmdline")).ok()?;
+    let script = arguments
+        .split(|&byte| byte == 0)
+        .skip(1)
+        .find(|argument| !argument.is_empty() && !argument.starts_with(b"-"))?;
+    Path::new(OsStr::from_bytes(script))
+        .file_name()?
+        .to_str()
+        .map(str::to_owned)
 }
 
 /// Whether `app` runs sandboxed, as Flatpak marks the entries it exports.
