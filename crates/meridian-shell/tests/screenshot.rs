@@ -1012,6 +1012,29 @@ fn the_record_applet_opens_the_tool_to_record_and_stops_the_recording() {
 }
 
 #[test]
+fn a_recording_shows_on_a_bar_short_of_room() {
+    let width = 400;
+    let shots = Shots::start_with(Session::builder().size(width, 640).setting(
+        "org/meridian/panel",
+        "layouts",
+        "{'': [('start', 'search'), ('start', 'clock'), ('start', 'clock#2'), \
+         ('start', 'clock#3'), ('start', 'record'), ('end', 'control-center')]}",
+    ));
+    let compositor = shots.session.compositor();
+    compositor.chord(&["Control_L", "Shift_L", "Print"]);
+    shots.recorder_arguments();
+    wait_until("the recording on the bar", || {
+        let image = shots.screenshot();
+        (0..width).any(|x| {
+            let [red, green, blue] = image.pixel(x, 16);
+            red > 0xA0
+                && u16::from(red) > u16::from(green) + 80
+                && u16::from(red) > u16::from(blue) + 80
+        })
+    });
+}
+
+#[test]
 fn a_window_is_recorded_by_its_identifier_with_what_is_heard() {
     let shots = Shots::start();
     shots.open();

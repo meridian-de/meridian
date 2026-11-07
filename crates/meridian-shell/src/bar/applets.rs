@@ -149,7 +149,7 @@ impl Bars {
             let mut applet = overlay([applet])
                 .animate(Spring::SWIFT)
                 .key(&placement.instance);
-            if !KEPT.contains(&placement.kind()) {
+            if !self.stays(placement.kind()) {
                 applet = applet.gives_way(rank(lane, at, in_lane.len()));
                 gives_way = true;
             }
@@ -181,6 +181,13 @@ impl Bars {
                 })
                 .align(Align::Start, Align::Center),
         )
+    }
+
+    /// Whether the applet of `kind` stays on a bar short of room: the
+    /// kept ones, and Record while a recording runs, so the recording
+    /// always shows on the bar.
+    fn stays(&self, kind: &str) -> bool {
+        KEPT.contains(&kind) || (kind == "record" && self.recording)
     }
 
     fn more_view(
