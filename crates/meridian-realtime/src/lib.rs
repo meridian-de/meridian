@@ -392,7 +392,9 @@ fn put_back_when_too_long() -> std::io::Result<()> {
 }
 
 extern "C" fn put_back(_: libc::c_int) {
-    let normal = libc::sched_param { sched_priority: 0 };
+    // SAFETY: a scheduling parameter is plain integers, and zero is
+    // priority 0; musl's has more fields than glibc's.
+    let normal: libc::sched_param = unsafe { std::mem::zeroed() };
     let limit = libc::rlimit {
         rlim_cur: SOFT_LIMIT.load(Ordering::Relaxed),
         rlim_max: HARD_LIMIT.load(Ordering::Relaxed),

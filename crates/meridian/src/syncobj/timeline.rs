@@ -22,7 +22,14 @@ use calloop::{
 use rustix::event::{EventfdFlags, eventfd};
 use tracing::warn;
 
-const FD_TO_HANDLE: libc::c_ulong = 0xC018_64C2;
+#[cfg_attr(
+    target_env = "musl",
+    expect(
+        clippy::cast_possible_wrap,
+        reason = "musl takes the request as an int, of which the kernel reads the 32 bits"
+    )
+)]
+const FD_TO_HANDLE: libc::Ioctl = 0xC018_64C2_u32 as libc::Ioctl;
 
 /// Whether the kernel can tell when a point of a sync object on `device`
 /// is signaled.

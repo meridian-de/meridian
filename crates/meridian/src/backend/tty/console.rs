@@ -18,7 +18,7 @@ const PLANE_STATE: &[&str] = &[
     "FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H",
 ];
 
-const AMDGPU_SCHED: libc::c_ulong = 0x4010_6455;
+const AMDGPU_SCHED: libc::Ioctl = 0x4010_6455;
 const PROCESS_PRIORITY_OVERRIDE: u32 = 1;
 const PRIORITY_HIGH: u32 = 512;
 

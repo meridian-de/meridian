@@ -19,12 +19,12 @@ use std::{
 };
 
 // linux/kd.h and linux/vt.h.
-const KDGETMODE: libc::c_ulong = 0x4B3B;
+const KDGETMODE: libc::Ioctl = 0x4B3B;
 const KD_GRAPHICS: libc::c_int = 1;
-const VT_OPENQRY: libc::c_ulong = 0x5600;
-const VT_GETSTATE: libc::c_ulong = 0x5603;
-const VT_ACTIVATE: libc::c_ulong = 0x5606;
-const VT_WAITACTIVE: libc::c_ulong = 0x5607;
+const VT_OPENQRY: libc::Ioctl = 0x5600;
+const VT_GETSTATE: libc::Ioctl = 0x5603;
+const VT_ACTIVATE: libc::Ioctl = 0x5606;
+const VT_WAITACTIVE: libc::Ioctl = 0x5607;
 
 /// How long a compositor has to take its terminal before it is shown
 /// anyway.

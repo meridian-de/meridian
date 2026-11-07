@@ -211,21 +211,32 @@ const _: () = {
     assert!(size_of::<Selection>() == 64);
 };
 
-const QUERYCAP: u32 = opcode::read::<Capability>(b'V', 0);
-const ENUM_FMT: u32 = opcode::read_write::<FormatDescription>(b'V', 2);
-const G_FMT: u32 = opcode::read_write::<Format>(b'V', 4);
-const S_FMT: u32 = opcode::read_write::<Format>(b'V', 5);
-const REQBUFS: u32 = opcode::read_write::<RequestBuffers>(b'V', 8);
-const QUERYBUF: u32 = opcode::read_write::<Buffer>(b'V', 9);
-const QBUF: u32 = opcode::read_write::<Buffer>(b'V', 15);
-const EXPBUF: u32 = opcode::read_write::<ExportBuffer>(b'V', 16);
-const DQBUF: u32 = opcode::read_write::<Buffer>(b'V', 17);
-const STREAMON: u32 = opcode::write::<i32>(b'V', 18);
-const STREAMOFF: u32 = opcode::write::<i32>(b'V', 19);
-const G_CTRL: u32 = opcode::read_write::<Control>(b'V', 27);
-const DQEVENT: u32 = opcode::read::<Event>(b'V', 89);
-const SUBSCRIBE_EVENT: u32 = opcode::write::<EventSubscription>(b'V', 90);
-const G_SELECTION: u32 = opcode::read_write::<Selection>(b'V', 94);
+#[cfg_attr(
+    target_env = "musl",
+    expect(
+        clippy::cast_possible_wrap,
+        reason = "musl takes the request as an int, of which the kernel reads the 32 bits"
+    )
+)]
+const fn request(opcode: u32) -> libc::Ioctl {
+    opcode as libc::Ioctl
+}
+
+const QUERYCAP: libc::Ioctl = request(opcode::read::<Capability>(b'V', 0));
+const ENUM_FMT: libc::Ioctl = request(opcode::read_write::<FormatDescription>(b'V', 2));
+const G_FMT: libc::Ioctl = request(opcode::read_write::<Format>(b'V', 4));
+const S_FMT: libc::Ioctl = request(opcode::read_write::<Format>(b'V', 5));
+const REQBUFS: libc::Ioctl = request(opcode::read_write::<RequestBuffers>(b'V', 8));
+const QUERYBUF: libc::Ioctl = request(opcode::read_write::<Buffer>(b'V', 9));
+const QBUF: libc::Ioctl = request(opcode::read_write::<Buffer>(b'V', 15));
+const EXPBUF: libc::Ioctl = request(opcode::read_write::<ExportBuffer>(b'V', 16));
+const DQBUF: libc::Ioctl = request(opcode::read_write::<Buffer>(b'V', 17));
+const STREAMON: libc::Ioctl = request(opcode::write::<i32>(b'V', 18));
+const STREAMOFF: libc::Ioctl = request(opcode::write::<i32>(b'V', 19));
+const G_CTRL: libc::Ioctl = request(opcode::read_write::<Control>(b'V', 27));
+const DQEVENT: libc::Ioctl = request(opcode::read::<Event>(b'V', 89));
+const SUBSCRIBE_EVENT: libc::Ioctl = request(opcode::write::<EventSubscription>(b'V', 90));
+const G_SELECTION: libc::Ioctl = request(opcode::read_write::<Selection>(b'V', 94));
 
 fn zeroed<T>() -> T {
     // SAFETY: only used for the plain structures above, of integers and a
@@ -235,16 +246,10 @@ fn zeroed<T>() -> T {
 
 /// # Safety
 /// `request` is the ioctl whose argument `T` is.
-unsafe fn ioctl<T>(file: &File, request: u32, argument: &mut T) -> io::Result<()> {
+unsafe fn ioctl<T>(file: &File, request: libc::Ioctl, argument: &mut T) -> io::Result<()> {
     loop {
         // SAFETY: as the caller promises, and the file is open.
-        let result = unsafe {
-            libc::ioctl(
-                file.as_raw_fd(),
-                libc::c_ulong::from(request),
-                ptr::from_mut(argument),
-            )
-        };
+        let result = unsafe { libc::ioctl(file.as_raw_fd(), request, ptr::from_mut(argument)) };
         if result == 0 {
             return Ok(());
         }
@@ -281,7 +286,7 @@ calls! {
 
 fn buffer_call(
     file: &File,
-    request: u32,
+    request: libc::Ioctl,
     buffer: &mut Buffer,
     planes: &mut [BufferPlane; 8],
 ) -> io::Result<()> {

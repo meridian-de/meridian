@@ -22,7 +22,14 @@ pub struct DmabufPlane<'a> {
     pub stride: u32,
 }
 
-const CLOSEFB: libc::c_ulong = 0xC008_64D0;
+#[cfg_attr(
+    target_env = "musl",
+    expect(
+        clippy::cast_possible_wrap,
+        reason = "musl takes the request as an int, of which the kernel reads the 32 bits"
+    )
+)]
+const CLOSEFB: libc::Ioctl = 0xC008_64D0_u32 as libc::Ioctl;
 
 #[expect(unsafe_code, reason = "the framebuffer is closed by ioctl")]
 pub(crate) fn close(card: &Card, handle: framebuffer::Handle) -> std::io::Result<()> {
