@@ -33,17 +33,22 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
 
-/// What the light is taken to be is what it read for most of this long, so
-/// that pulses of a second or so are never followed and a lasting change is
-/// after half of it.
-const LIGHT_WINDOW: Duration = Duration::from_secs(5);
-const SMOOTHING: Duration = Duration::from_millis(1500);
+/// How long the light stays brighter before it is followed, so that a flash
+/// or a reflection is not.
+const BRIGHTER_AFTER: Duration = Duration::from_millis(1500);
+/// How long the light stays darker before it is followed, so that a hand or
+/// a shadow over the sensor is not. Longer than for brighter light: a display
+/// too dim to read is worse than one too bright for a moment.
+const DARKER_AFTER: Duration = Duration::from_secs(3);
+/// The time constant the light taken is smoothed with, so that the backlight
+/// slows as it nears the level.
+const SMOOTHING: Duration = Duration::from_millis(600);
 /// How far the lightness the light calls for moves before it is followed,
 /// so that light about a step of the curve does not pump the backlight.
 const HYSTERESIS: f64 = 0.05;
 const SETTLED: f64 = 0.002;
 /// How fast the lightness eases toward where it is going, a second.
-const EASE_RATE: f64 = 0.25;
+const EASE_RATE: f64 = 0.5;
 const EASE_STEP: Duration = Duration::from_millis(50);
 const WATCH_STEP: Duration = Duration::from_millis(250);
 /// How long the offset set by hand stays the same before it is kept, so
@@ -86,8 +91,9 @@ fn called_for(light: f64) -> f64 {
 struct Easing {
     light: Option<(f64, Instant)>,
     read: f64,
-    /// Each reading since the window before now began and when it came. The
-    /// sensor tells only changes, so each holds until the next.
+    /// Each reading since the longer of the two waits before now began and
+    /// when it came. The sensor tells only changes, so each holds until the
+    /// next.
     readings: VecDeque<(Instant, f64)>,
     first_dark: Option<Instant>,
     aim: Option<f64>,
@@ -110,32 +116,32 @@ impl Easing {
     }
 
     fn filtered(&mut self, now: Instant) -> f64 {
-        let window = LIGHT_WINDOW.as_secs_f64();
-        let ago = |at: Instant| now.saturating_duration_since(at).as_secs_f64();
-        while self
-            .readings
-            .get(1)
-            .is_some_and(|&(at, _)| ago(at) >= window)
-        {
+        let ago = |at: Instant| now.saturating_duration_since(at);
+        let kept = BRIGHTER_AFTER.max(DARKER_AFTER);
+        while self.readings.get(1).is_some_and(|&(at, _)| ago(at) >= kept) {
             self.readings.pop_front();
         }
-        let mut held = Vec::with_capacity(self.readings.len());
-        let mut from = window;
-        for (at, &(_, read)) in self.readings.iter().enumerate() {
-            let to = self
-                .readings
-                .get(at + 1)
-                .map_or(0.0, |&(next, _)| ago(next));
-            held.push((read, from - to));
-            from = to;
+        let readings = &self.readings;
+        let held_within = |within: Duration| {
+            readings
+                .iter()
+                .enumerate()
+                .filter(move |&(at, _)| {
+                    readings
+                        .get(at + 1)
+                        .is_none_or(|&(next, _)| ago(next) < within)
+                })
+                .map(|(_, &(_, read))| read)
+        };
+        if let Some(brighter) = held_within(BRIGHTER_AFTER).reduce(f64::min)
+            && brighter > self.read
+        {
+            return brighter;
         }
-        held.sort_by(|(one, _), (other, _)| one.total_cmp(other));
-        let mut sum = 0.0;
-        for (read, seconds) in held {
-            sum += seconds;
-            if sum >= window / 2.0 {
-                return read;
-            }
+        if let Some(darker) = held_within(DARKER_AFTER).reduce(f64::max)
+            && darker < self.read
+        {
+            return darker;
         }
         self.read
     }
@@ -867,9 +873,9 @@ mod tests {
         easing.step(now);
         easing.read(5_000.0, now);
         assert!(easing.easing(), "watching the reading");
-        let half_way = now + Duration::from_millis(2400);
-        assert_eq!(easing.step(half_way), None);
-        let mut at = half_way;
+        let before = now + BRIGHTER_AFTER.saturating_sub(WATCH_STEP);
+        assert_eq!(easing.step(before), None);
+        let mut at = before;
         let mut asked = 0;
         for _ in 0..200 {
             at += EASE_STEP;
@@ -878,6 +884,24 @@ mod tests {
         assert!(asked > 0);
         assert!(!easing.easing());
         assert!((easing.shown.expect("shown") - called_for(5_001f64.log10())).abs() <= 0.01);
+    }
+
+    #[test]
+    fn darker_light_is_followed_later_than_brighter() {
+        let now = Instant::now();
+        let mut easing = easing_at(1000.0, now);
+        easing.step(now);
+        easing.read(10.0, now);
+        assert_eq!(easing.step(now + BRIGHTER_AFTER), None);
+        assert_eq!(
+            easing.step(now + DARKER_AFTER.saturating_sub(WATCH_STEP)),
+            None
+        );
+        let darker = now + DARKER_AFTER;
+        let level = (0..20)
+            .find_map(|step| easing.step(darker + EASE_STEP * step))
+            .expect("a level");
+        assert!(lightness(level) < called_for(1001f64.log10()));
     }
 
     #[test]
@@ -907,7 +931,7 @@ mod tests {
         let mut easing = easing_at(10.0, now);
         easing.step(now);
         easing.read(1000.0, now);
-        let moved = now + LIGHT_WINDOW;
+        let moved = now + DARKER_AFTER;
         easing.step(moved);
         easing.set_by_hand(0.7, moved);
         assert!(!easing.easing(), "it stays where it was set");
