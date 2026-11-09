@@ -16,6 +16,7 @@ use super::{
     items::{self, Item, Kind},
     layout::{self, Laid, Slot},
 };
+use crate::edge::Edge;
 
 /// Above an app dragged, the room for "Remove" shown once a drop would
 /// unpin it, and how wide that is at least.
@@ -66,6 +67,7 @@ impl Row {
         if self.taken.is_some() {
             return;
         }
+        let (x, y) = self.in_dock_terms(x, y);
         let laid = self.laid();
         let rest = self.sizing().rest();
         let half = (self.image_size() * rest).round() / 2.0;
@@ -151,7 +153,8 @@ impl Row {
         )
     }
 
-    pub(super) fn carried_over(&mut self, app: bool, x: f32) {
+    pub(super) fn carried_over(&mut self, app: bool, x: f32, y: f32) {
+        let (x, _) = self.in_dock_terms(x, y);
         if !self.drag_inside {
             self.drag_inside = true;
             if self.visibility != super::hiding::Visibility::Always {
@@ -198,6 +201,7 @@ impl Row {
     }
 
     pub(super) fn dropped(&mut self, dropped: Dropped, x: f32, y: f32) {
+        let (x, y) = self.in_dock_terms(x, y);
         self.drag_inside = false;
         self.drop_target = None;
         let on_trash = self.over_item(x, Kind::Trash);
@@ -450,18 +454,22 @@ impl Row {
         let above = REMOVE_ROOM.max(room);
         let width = (size + 2.0 * room).max(REMOVE_WIDTH);
         let (face, pinned, style) = (item.face.clone(), item.pinned, *style);
-        let middle = (
-            item.size(image, factor).0 / 2.0,
-            items::icon_middle(image, factor),
-        );
+        let (along, across) = item.size(image, factor);
+        let middle = (along / 2.0, items::icon_middle(image, factor));
+        let edge = self.edge();
         let lifted = self.lifts;
         move |lifting: &Lifting| {
             // Held where the pointer took it, for it to leave its place
-            // without a jump.
+            // without a jump; on a side, its place is turned a quarter.
             let half = size / 2.0;
+            let (middle_x, middle_y) = match edge {
+                Edge::Left => (across - middle.1, middle.0),
+                Edge::Right => (middle.1, middle.0),
+                Edge::Top | Edge::Bottom => middle,
+            };
             let (dx, dy) = (
-                ((lifting.from.0 - middle.0) * rest).clamp(-half, half),
-                ((lifting.from.1 - middle.1) * rest).clamp(-half, half),
+                ((lifting.from.0 - middle_x) * rest).clamp(-half, half),
+                ((lifting.from.1 - middle_y) * rest).clamp(-half, half),
             );
             let mut layers = vec![
                 face.view(size)
@@ -556,7 +564,7 @@ pub(super) fn carried(apps: bool, carry: &Carry) -> Option<Message> {
         Carried::Text(None) => apps,
     };
     Some(match &carry.phase {
-        CarryPhase::Over => Message::CarriedOver(app, carry.x),
+        CarryPhase::Over => Message::CarriedOver(app, carry.x, carry.y),
         CarryPhase::Left => Message::CarriedOff,
         CarryPhase::Dropped(dropped) => Message::Dropped(dropped.clone(), carry.x, carry.y),
     })

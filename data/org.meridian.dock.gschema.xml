@@ -16,6 +16,25 @@
       <summary>When the dock is shown</summary>
       <description>"always" keeps it shown and windows clear of it; "autohide" hides it until the pointer reaches the bottom edge; "dodge" does so only while the window in use or a tiled window covers it.</description>
     </key>
+    <key name="edge-landscape" type="s">
+      <choices>
+        <choice value="bottom"/>
+        <choice value="left"/>
+        <choice value="right"/>
+      </choices>
+      <default>'bottom'</default>
+      <summary>The edge the dock is along on a display wider than tall</summary>
+    </key>
+    <key name="edge-portrait" type="s">
+      <choices>
+        <choice value="bottom"/>
+        <choice value="left"/>
+        <choice value="right"/>
+      </choices>
+      <default>'bottom'</default>
+      <summary>The edge the dock is along on a display taller than wide</summary>
+      <description>A monitor turned upright counts as one, as does a phone or a tablet held upright.</description>
+    </key>
     <key name="style" type="s">
       <choices>
         <choice value="scheme"/>

@@ -37,6 +37,7 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
     ),
     (PANEL_SCHEMA, "layouts", &[Device::Phone], PHONE_PANEL),
     (DOCK_SCHEMA, "visibility", &[Device::Phone], "'dodge'"),
+    (DOCK_SCHEMA, "edge-portrait", &[Device::Phone], "'right'"),
     (
         DOCK_SCHEMA,
         "applets",

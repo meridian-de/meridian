@@ -1,13 +1,13 @@
 //! A dock that hides: always out, out of the way with a row of pixels left
-//! at the bottom edge for the pointer to find, or out of the way only while
-//! a window is where it would be.
+//! at its edge for the pointer to find, or out of the way only while a
+//! window is where it would be.
 
 use std::time::Duration;
 
 use meridian_toolkit::Output;
 
 use super::{Message, Row, layout::PLATE_PADDING};
-use crate::wayland::Rect;
+use crate::{edge::Edge, wayland::Rect};
 
 const HIDE_DELAY: Duration = Duration::from_millis(400);
 const REVEALED: Duration = Duration::from_secs(3);
@@ -98,12 +98,23 @@ impl Row {
         let (left, right) = self.plate_ends(&laid);
         let plate_height = laid.rest_height + 2.0 * PLATE_PADDING;
         let top = height - self.row_below() - plate_height;
+        let on = self.on_surface(height);
+        let ((x, y), (width, tall)) = on.box_of((left, top), (right - left, plate_height));
+        // The surface's corner on the display: at its foot, or on a side
+        // as far down as it is long from the foot.
+        #[expect(clippy::cast_precision_loss, reason = "displays are well within f32")]
+        let (display_width, display_height) = (display.width as f32, display.height as f32);
+        let (from_x, from_y) = match on.edge {
+            Edge::Left => (0.0, display_height - self.length()),
+            Edge::Right => (display_width - height, display_height - self.length()),
+            Edge::Top | Edge::Bottom => (0.0, display_height - height),
+        };
         #[expect(clippy::cast_possible_truncation, reason = "places on a display")]
         Rect {
-            x: left as i32,
-            y: display.height - height as i32 + top as i32,
-            width: (right - left) as i32,
-            height: plate_height as i32,
+            x: (from_x + x) as i32,
+            y: (from_y + y) as i32,
+            width: width as i32,
+            height: tall as i32,
         }
     }
 

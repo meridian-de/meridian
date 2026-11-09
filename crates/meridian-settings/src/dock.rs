@@ -33,7 +33,7 @@ const HIDING: [(&str, &str, &str); 3] = [
     (
         "autohide",
         gettext_noop("Always"),
-        gettext_noop("The dock shows when the pointer reaches the bottom edge"),
+        gettext_noop("The dock shows when the pointer reaches its edge"),
     ),
 ];
 
@@ -132,7 +132,36 @@ impl Page for Dock {
         } else {
             magnification_size.sensitive(false).opacity(DISABLED)
         };
-        let mut rows = self.style.rows(ui, style);
+        let edges = || {
+            vec![
+                Choice::new("bottom", gettext("Bottom")),
+                Choice::new("left", gettext("Left")),
+                Choice::new("right", gettext("Right")),
+            ]
+        };
+        let mut rows = vec![
+            choices(
+                ui,
+                style,
+                dock,
+                "edge-landscape",
+                gettext("Position in Landscape"),
+                "",
+                edges(),
+                None,
+            ),
+            choices(
+                ui,
+                style,
+                dock,
+                "edge-portrait",
+                gettext("Position in Portrait"),
+                gettext("On a display taller than wide"),
+                edges(),
+                None,
+            ),
+        ];
+        rows.extend(self.style.rows(ui, style));
         if !["scheme", "solid"].contains(&self.style.shown().as_str()) {
             rows.push(switch(
                 style,

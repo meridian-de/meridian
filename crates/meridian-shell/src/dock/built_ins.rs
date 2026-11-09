@@ -113,6 +113,12 @@ impl Row {
         }
     }
 
+    pub(super) fn applet_sized(&mut self, key: &str, width: f32) {
+        if let Some(item) = self.row.iter_mut().find(|item| item.key == key) {
+            item.wide = Some(width);
+        }
+    }
+
     pub(super) fn applet_name(&self, key: &str) -> String {
         let instance = instance_of(key);
         if self.looks.contains_key(instance) {

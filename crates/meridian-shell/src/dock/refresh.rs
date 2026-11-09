@@ -256,7 +256,7 @@ impl Row {
 
     fn space_width(&self, instance: &str) -> f32 {
         motion::settings_if_installed(meridian_applets::PANEL_SCHEMA).map_or(0.0, |panel| {
-            meridian_applets::settings::SpaceWidth::of(&panel, instance).along(self.display_width())
+            meridian_applets::settings::SpaceWidth::of(&panel, instance).along(self.length())
         })
     }
 

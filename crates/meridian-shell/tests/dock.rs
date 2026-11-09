@@ -123,7 +123,8 @@ impl Dock {
             height: output.height,
         };
         wait_until("the dock to take room", || {
-            dock.usable_bottom() < dock.height
+            let area = dock.usable();
+            dock.usable_bottom() < dock.height || area.x > 0 || area.x + area.width < dock.width
         });
         dock.settle();
         dock
@@ -317,16 +318,95 @@ fn the_dock_keeps_the_bottom_of_the_display_to_itself() {
 }
 
 #[test]
+fn a_dock_along_a_side_keeps_that_side_to_itself() {
+    let dock =
+        Dock::start_with(Dock::builder().setting("org/meridian/dock", "edge-landscape", "'left'"));
+    let area = dock.usable();
+    assert!(area.x > 40 && area.x < 150, "{area:?}");
+    assert_eq!(dock.usable_bottom(), dock.height);
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let icon = dock.resting_icon(alpha.id);
+    assert!(
+        icon.x + icon.width <= area.x && icon.y > area.y,
+        "{icon:?} beside {area:?}"
+    );
+    dock.gsettings("org.meridian.dock", "edge-landscape", "right");
+    wait_until("the dock along the right", || {
+        let area = dock.usable();
+        area.x == 0 && area.x + area.width < dock.width - 40
+    });
+    let icon = dock.moved_icon(alpha.id, icon);
+    let area = dock.usable();
+    assert!(icon.x >= area.x + area.width, "{icon:?} beside {area:?}");
+}
+
+#[test]
+fn a_display_taller_than_wide_takes_the_portrait_edge() {
+    let dock = Dock::start_with(
+        Dock::builder()
+            .size(800, 1280)
+            .setting("org/meridian/dock", "edge-landscape", "'left'")
+            .setting("org/meridian/dock", "edge-portrait", "'right'"),
+    );
+    let area = dock.usable();
+    assert!(
+        area.x == 0 && area.x + area.width < dock.width - 40,
+        "{area:?}"
+    );
+}
+
+#[test]
+fn a_dock_moved_to_a_side_keeps_its_size() {
+    let dock = Dock::start_with(Dock::builder().size(400, 869).setting(
+        "org/meridian/dock",
+        "applets",
+        &list(&["show-apps", "apps"]),
+    ));
+    let from_bottom = dock.height - dock.usable_bottom();
+    for (edge, room) in [
+        (
+            "right",
+            Box::new(|area: Rect| dock.width - area.x - area.width) as Box<dyn Fn(Rect) -> i32>,
+        ),
+        ("left", Box::new(|area: Rect| area.x)),
+    ] {
+        dock.gsettings("org.meridian.dock", "edge-portrait", edge);
+        wait_until("the dock to take room on the side", || {
+            dock.usable_bottom() == dock.height && room(dock.usable()) > 0
+        });
+        dock.settle();
+        pause(500);
+        assert_eq!(room(dock.usable()), from_bottom, "along the {edge}");
+    }
+}
+
+#[test]
 fn a_phone_s_dock_gives_its_room_to_windows_until_set() {
-    let dock = Dock::start();
+    let dock = Dock::start_with(Dock::builder().size(400, 869));
     dock.gsettings("org.meridian.behaviour", "device-type", "phone");
     wait_until("the room given back", || {
-        dock.usable_bottom() == dock.height
+        let area = dock.usable();
+        dock.usable_bottom() == dock.height && area.x + area.width == dock.width
     });
     dock.gsettings("org.meridian.dock", "visibility", "always");
-    wait_until("the room taken again", || {
-        dock.usable_bottom() < dock.height
+    wait_until("the room taken on the right", || {
+        let area = dock.usable();
+        dock.usable_bottom() == dock.height && area.x + area.width < dock.width
     });
+}
+
+#[test]
+fn a_phone_on_its_side_has_its_dock_along_the_bottom() {
+    let dock = Dock::start_with(
+        Dock::builder()
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting("org/meridian/dock", "visibility", "'always'"),
+    );
+    let area = dock.usable();
+    assert!(
+        dock.usable_bottom() < dock.height && area.x + area.width == dock.width,
+        "{area:?}"
+    );
 }
 
 #[test]

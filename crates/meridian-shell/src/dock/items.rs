@@ -6,13 +6,13 @@
 use std::time::Instant;
 
 use meridian_toolkit::{
-    Align, Image, Paint, Sides, Spring, View, column, empty, image, label, overlay,
+    Align, Image, Paint, Sides, Spring, View, column, empty, image, label, overlay, row,
     style::{Style, Tier},
 };
 
 use meridian_applets::Lane;
 
-use crate::{apps::Face, program};
+use crate::{apps::Face, edge::Edge, program};
 
 /// The app's icon over the corner of a minimized window's picture, or of a
 /// folder's, is this large beside an icon.
@@ -146,8 +146,9 @@ impl Item {
         style: &Style,
         image_size: f32,
         factor: f32,
+        edge: Edge,
     ) -> View<M> {
-        self.framed(style, factor, self.shown(style, image_size))
+        self.framed(style, factor, edge, self.shown(style, image_size))
     }
 
     /// `view` as screen readers are told of it: by what they call it, its
@@ -163,13 +164,39 @@ impl Item {
         }
     }
 
-    pub(super) fn framed<M: 'static>(&self, style: &Style, factor: f32, shown: View<M>) -> View<M> {
-        column([shown, self.dot(style, factor)]).margin(Sides {
-            top: ABOVE * factor,
-            right: BESIDE * factor,
-            bottom: BELOW * factor,
-            left: BESIDE * factor,
-        })
+    /// `shown` in its icon's place, with its dot between it and the dock's
+    /// `edge`, `factor` times its size at rest: on a side, the place along
+    /// the bottom turned a quarter, so that what is in it is as far from
+    /// the edge as there.
+    pub(super) fn framed<M: 'static>(
+        &self,
+        style: &Style,
+        factor: f32,
+        edge: Edge,
+        shown: View<M>,
+    ) -> View<M> {
+        let (away, beside, toward) = (ABOVE * factor, BESIDE * factor, BELOW * factor);
+        let dot = self.dot(style, factor, edge);
+        match edge {
+            Edge::Left => row([dot, shown]).margin(Sides {
+                top: beside,
+                right: away,
+                bottom: beside,
+                left: toward,
+            }),
+            Edge::Right => row([shown, dot]).margin(Sides {
+                top: beside,
+                right: toward,
+                bottom: beside,
+                left: away,
+            }),
+            Edge::Top | Edge::Bottom => column([shown, dot]).margin(Sides {
+                top: away,
+                right: beside,
+                bottom: toward,
+                left: beside,
+            }),
+        }
     }
 
     /// Where it shows the windows it stands for, from its corner, its
@@ -227,7 +254,7 @@ impl Item {
 
     /// Short while its app runs, long while it is in use, in the accent
     /// while a window of it asks to be raised; not there otherwise.
-    fn dot<M: 'static>(&self, style: &Style, factor: f32) -> View<M> {
+    fn dot<M: 'static>(&self, style: &Style, factor: f32, edge: Edge) -> View<M> {
         let running = self.running && self.kind != Kind::Minimized;
         let long = running && self.focused;
         let opacity = if self.attention || long {
@@ -242,20 +269,52 @@ impl Item {
         } else {
             Paint::Current(1.0)
         };
-        let width = if long { DOT_LONG } else { DOT } * factor;
-        overlay([empty()
-            .least(width, DOT * factor)
-            .radius(DOT * factor / 2.0)
+        let (length, thick, gap) = (
+            if long { DOT_LONG } else { DOT } * factor,
+            DOT * factor,
+            DOT_ABOVE * factor,
+        );
+        let dot = empty()
+            .radius(thick / 2.0)
             .fill(paint)
             .opacity(opacity)
-            .animate(Spring::QUICK)
-            .align(Align::Center, Align::Start)])
-        .least(DOT_LONG * factor, DOT * factor)
-        .align(Align::Center, Align::Start)
-        .margin(Sides {
-            top: DOT_ABOVE * factor,
-            ..Sides::default()
-        })
+            .animate(Spring::QUICK);
+        // Along the edge, as long as the dots are at most, away from the
+        // icon by its gap.
+        match edge {
+            Edge::Left | Edge::Right => {
+                let (align, margin) = if edge == Edge::Left {
+                    (
+                        Align::End,
+                        Sides {
+                            right: gap,
+                            ..Sides::default()
+                        },
+                    )
+                } else {
+                    (
+                        Align::Start,
+                        Sides {
+                            left: gap,
+                            ..Sides::default()
+                        },
+                    )
+                };
+                overlay([dot.least(thick, length).align(align, Align::Center)])
+                    .least(thick, DOT_LONG * factor)
+                    .align(align, Align::Center)
+                    .margin(margin)
+            }
+            Edge::Top | Edge::Bottom => {
+                overlay([dot.least(length, thick).align(Align::Center, Align::Start)])
+                    .least(DOT_LONG * factor, thick)
+                    .align(Align::Center, Align::Start)
+                    .margin(Sides {
+                        top: gap,
+                        ..Sides::default()
+                    })
+            }
+        }
     }
 }
 
@@ -271,12 +330,18 @@ fn picture_size(picture: &Image, size: f32) -> (f32, f32) {
     (width * fit, height * fit)
 }
 
-pub(super) fn line<M: 'static>(height: f32) -> View<M> {
-    overlay([empty()
-        .least(LINE, (height - 2.0 * LINE_ENDS).max(0.0))
+pub(super) fn line<M: 'static>(across: f32, edge: Edge) -> View<M> {
+    let (length, room) = (
+        (across - 2.0 * LINE_ENDS).max(0.0),
+        LINE + 2.0 * LINE_BESIDE,
+    );
+    let line = empty()
         .fill(Paint::Current(LINE_OPACITY))
-        .align(Align::Center, Align::Center)])
-    .least(LINE + 2.0 * LINE_BESIDE, height)
+        .align(Align::Center, Align::Center);
+    match edge {
+        Edge::Left | Edge::Right => overlay([line.least(length, LINE)]).least(across, room),
+        Edge::Top | Edge::Bottom => overlay([line.least(LINE, length)]).least(room, across),
+    }
 }
 
 pub(super) fn name_pill<M: 'static>(style: &Style, name: &str) -> View<M> {

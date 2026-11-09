@@ -1,6 +1,7 @@
-//! Touchscreen gestures. A finger landing on the bottom edge is held back
-//! from what is under it until it is known whether it swipes up: up, it
-//! brings the dock out a few moments, the dock rising with it. One down
+//! Touchscreen gestures. A finger landing on the edge the dock is along is
+//! held back from what is under it until it is known whether it swipes
+//! away from it: away, it brings the dock out a few moments, the dock
+//! coming with it. One down
 //! from the top edge opens the Control Center, or over a fullscreen window,
 //! which hides the bar, brings the bar in first, coming down with it. Three
 //! fingers or more are the touchpad's three-finger swipe and pinch: the
@@ -13,13 +14,14 @@ use std::{collections::HashMap, time::Instant};
 use calloop::timer::{TimeoutAction, Timer};
 use glib::prelude::*;
 use tracing::warn;
+use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
 
 use crate::{
     bar_reveal::bar_height,
     control::Event,
     geometry::{Logical, Point, Rectangle},
     gestures::Gesture,
-    layers::{Layer, layer_geometry, map_of, stacked},
+    layers::{DOCK, Layer, layer_geometry, map_of, stacked},
     on_screen_keyboard,
     outputs::Output,
     seat::events::InputTime,
@@ -35,22 +37,35 @@ const DECIDING: f64 = 24.0;
 /// before it is known whether they swipe or pinch: whichever they did more.
 const FINGERS_DECIDING: f64 = 16.0;
 const RESTING: std::time::Duration = std::time::Duration::from_millis(300);
-/// How far up from the bottom a finger rises with the dock before the dock
-/// comes out on its own.
+/// How far from its edge a finger brings the dock before the dock comes
+/// out on its own.
 const DOCK_ZONE: f64 = 120.0;
 
-fn on_bottom(area: Rectangle<f64, Logical>, at: Point<f64, Logical>) -> bool {
-    (0.0..BAND).contains(&(area.loc.y + area.size.h - at.y))
+fn on_edge(area: Rectangle<f64, Logical>, edge: Edge, at: Point<f64, Logical>) -> bool {
+    let from_edge = match edge {
+        Edge::Bottom => area.loc.y + area.size.h - at.y,
+        Edge::Top => at.y - area.loc.y,
+        Edge::Left => at.x - area.loc.x,
+        Edge::Right => area.loc.x + area.size.w - at.x,
+    };
+    (0.0..BAND).contains(&from_edge)
 }
 
-fn on_top(area: Rectangle<f64, Logical>, at: Point<f64, Logical>) -> bool {
-    (0.0..BAND).contains(&(at.y - area.loc.y))
+fn away_from(edge: Edge, start: Point<f64, Logical>, at: Point<f64, Logical>) -> (f64, f64) {
+    match edge {
+        Edge::Bottom => (start.y - at.y, at.x - start.x),
+        Edge::Top => (at.y - start.y, at.x - start.x),
+        Edge::Left => (at.x - start.x, at.y - start.y),
+        Edge::Right => (start.x - at.x, at.y - start.y),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Edge {
     Bottom,
     Top,
+    Left,
+    Right,
 }
 
 #[derive(Debug)]
@@ -65,6 +80,7 @@ pub(crate) enum TouchGesture {
     },
     Rising {
         finger: u32,
+        edge: Edge,
         start: Point<f64, Logical>,
         dock: bool,
     },
@@ -178,8 +194,8 @@ impl State {
         if whole || self.finger_places.len() > 1 {
             return false;
         }
-        let edge = if self.bottom_swipes_at(at) {
-            Edge::Bottom
+        let edge = if let Some(edge) = self.dock_edge_swipes_at(at) {
+            edge
         } else if self.top_swipes_at(at) {
             Edge::Top
         } else {
@@ -213,13 +229,11 @@ impl State {
         true
     }
 
-    fn bottom_swipes_at(&self, at: Point<f64, Logical>) -> bool {
+    fn dock_edge_swipes_at(&self, at: Point<f64, Logical>) -> Option<Edge> {
         if self.locked() || self.overview_active() {
-            return false;
+            return None;
         }
-        let Some(output) = self.output_at(at) else {
-            return false;
-        };
+        let output = self.output_at(at)?;
         let covered = self
             .front_on(&output.name())
             .and_then(|id| self.shell.window(id))
@@ -231,7 +245,8 @@ impl State {
                 .filter(|layer| layer.namespace() == on_screen_keyboard::NAMESPACE)
                 .filter_map(layer_geometry)
                 .any(|area| area.to_f64().contains(within));
-        !covered && !keys && on_bottom(output_area(&output).to_f64(), at)
+        let edge = dock_edge(&output);
+        (!covered && !keys && on_edge(output_area(&output).to_f64(), edge, at)).then_some(edge)
     }
 
     fn top_swipes_at(&self, at: Point<f64, Logical>) -> bool {
@@ -239,7 +254,7 @@ impl State {
             return false;
         }
         self.output_at(at)
-            .is_some_and(|output| on_top(output_area(&output).to_f64(), at))
+            .is_some_and(|output| on_edge(output_area(&output).to_f64(), Edge::Top, at))
     }
 
     fn release_resting(&mut self) {
@@ -306,20 +321,16 @@ impl State {
             }) => {
                 *last = at;
                 let (finger, edge, start) = (*finger, *edge, *start);
-                let along = at.x - start.x;
-                // How far it went away from its edge.
-                let went = match edge {
-                    Edge::Bottom => start.y - at.y,
-                    Edge::Top => at.y - start.y,
-                };
+                let (went, along) = away_from(edge, start, at);
                 if went >= DECIDING && went > along.abs() {
                     self.touch_gesture = Some(match edge {
-                        Edge::Bottom => TouchGesture::Rising {
+                        Edge::Top => self.swiped_down(finger, start),
+                        Edge::Bottom | Edge::Left | Edge::Right => TouchGesture::Rising {
                             finger,
+                            edge,
                             start,
                             dock: false,
                         },
-                        Edge::Top => self.swiped_down(finger, start),
                     });
                     self.edge_followed(start, at);
                 } else if along.abs() >= DECIDING || went <= -DECIDING {
@@ -363,13 +374,13 @@ impl State {
     }
 
     fn dock_rises(&mut self, start: Point<f64, Logical>, at: Point<f64, Logical>) {
-        let Some(TouchGesture::Rising { dock, .. }) = self.touch_gesture.as_mut() else {
+        let Some(TouchGesture::Rising { dock, edge, .. }) = self.touch_gesture.as_mut() else {
             return;
         };
         if *dock {
             return;
         }
-        let rise = start.y - at.y;
+        let (rise, _) = away_from(*edge, start, at);
         if rise > DOCK_ZONE {
             *dock = true;
             self.shell_actions.activate("reveal-dock");
@@ -482,6 +493,22 @@ impl State {
     }
 }
 
+fn dock_edge(output: &Output) -> Edge {
+    let map = map_of(output);
+    let Some(dock) = map.layers().find(|layer| layer.namespace() == DOCK) else {
+        return Edge::Bottom;
+    };
+    let anchor = dock.asked().anchor;
+    match (
+        anchor.contains(Anchor::Left),
+        anchor.contains(Anchor::Right),
+    ) {
+        (true, false) => Edge::Left,
+        (false, true) => Edge::Right,
+        _ => Edge::Bottom,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,16 +516,33 @@ mod tests {
     #[test]
     fn a_finger_is_on_the_top_edge_within_its_band() {
         let area = Rectangle::new((0.0, 100.0).into(), (800.0, 600.0).into());
-        assert!(on_top(area, (400.0, 105.0).into()));
-        assert!(!on_top(area, (400.0, 140.0).into()));
-        assert!(!on_top(area, (400.0, 95.0).into()));
+        assert!(on_edge(area, Edge::Top, (400.0, 105.0).into()));
+        assert!(!on_edge(area, Edge::Top, (400.0, 140.0).into()));
+        assert!(!on_edge(area, Edge::Top, (400.0, 95.0).into()));
     }
 
     #[test]
     fn a_finger_is_on_the_bottom_edge_within_its_band() {
         let area = Rectangle::new((0.0, 0.0).into(), (800.0, 600.0).into());
-        assert!(on_bottom(area, (400.0, 595.0).into()));
-        assert!(!on_bottom(area, (400.0, 560.0).into()));
-        assert!(!on_bottom(area, (400.0, 5.0).into()));
+        assert!(on_edge(area, Edge::Bottom, (400.0, 595.0).into()));
+        assert!(!on_edge(area, Edge::Bottom, (400.0, 560.0).into()));
+        assert!(!on_edge(area, Edge::Bottom, (400.0, 5.0).into()));
+    }
+
+    #[test]
+    fn a_finger_on_a_side_goes_away_from_it_across() {
+        let area = Rectangle::new((100.0, 0.0).into(), (800.0, 600.0).into());
+        assert!(on_edge(area, Edge::Left, (105.0, 300.0).into()));
+        assert!(on_edge(area, Edge::Right, (895.0, 300.0).into()));
+        assert!(!on_edge(area, Edge::Right, (105.0, 300.0).into()));
+        let start = (895.0, 300.0).into();
+        assert_eq!(
+            away_from(Edge::Right, start, (855.0, 310.0).into()),
+            (40.0, 10.0)
+        );
+        assert_eq!(
+            away_from(Edge::Left, (105.0, 300.0).into(), (145.0, 290.0).into()),
+            (40.0, -10.0)
+        );
     }
 }

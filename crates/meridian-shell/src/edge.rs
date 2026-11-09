@@ -25,6 +25,8 @@ const FLARE_STEPS: u16 = 12;
 pub enum Edge {
     Top,
     Bottom,
+    Left,
+    Right,
 }
 
 /// The styles a part along an edge is drawn in.
@@ -123,6 +125,8 @@ pub fn attached<M: 'static>(
     let at_edge = match edge {
         Edge::Top => [true, true, false, false],
         Edge::Bottom => [false, false, true, true],
+        Edge::Left => [true, false, false, true],
+        Edge::Right => [false, true, true, false],
     };
     let radii = at_edge.map(|at| if at { 0.0 } else { ATTACHED_RADIUS });
     let mut body = vec![];
@@ -144,19 +148,29 @@ pub fn attached<M: 'static>(
         );
     }
     body.push(content);
+    let along = matches!(edge, Edge::Top | Edge::Bottom);
     // Over each other, the flares at the ends: in a row the body would be
     // given all it takes, past the room there is.
-    let body = overlay(body)
-        .least(0.0, deep)
-        .margin(Sides {
+    let body = overlay(body);
+    let body = if along {
+        body.least(0.0, deep).margin(Sides {
             right: flare,
             left: flare,
             ..Sides::default()
         })
-        .solid();
+    } else {
+        body.least(deep, 0.0).margin(Sides {
+            top: flare,
+            bottom: flare,
+            ..Sides::default()
+        })
+    }
+    .solid();
     let (start, end) = match edge {
         Edge::Top => ((Align::Start, Align::Start), (Align::End, Align::Start)),
         Edge::Bottom => ((Align::Start, Align::End), (Align::End, Align::End)),
+        Edge::Left => ((Align::Start, Align::Start), (Align::Start, Align::End)),
+        Edge::Right => ((Align::End, Align::Start), (Align::End, Align::End)),
     };
     overlay([
         flare_view(flare, fill, edge, true).align(start.0, start.1),
@@ -177,6 +191,8 @@ fn flare_view<M>(width: f32, fill: Color, edge: Edge, start: bool) -> View<M> {
         match edge {
             Edge::Top => (along, away),
             Edge::Bottom => (along, 1.0 - away),
+            Edge::Left => (away, along),
+            Edge::Right => (1.0 - away, along),
         }
     };
     let (x, y) = point(0.0, 0.0);
@@ -215,6 +231,8 @@ fn line_inside(edge: Edge, color: Color) -> BoxShadow {
     let (x, y) = match edge {
         Edge::Top => (0.0, -1.0),
         Edge::Bottom => (0.0, 1.0),
+        Edge::Left => (-1.0, 0.0),
+        Edge::Right => (1.0, 0.0),
     };
     BoxShadow {
         offset: Point { x, y },

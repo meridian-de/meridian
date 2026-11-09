@@ -1,7 +1,8 @@
-//! How the dock is drawn: its plate along the bottom of its surface with
-//! the icons on it, each where the layout puts it, grown near the pointer,
+//! How the dock is drawn: its plate along the edge of its surface with the
+//! icons on it, each where the layout puts it, grown near the pointer,
 //! leaping while its app starts; and where the compositor is told the
-//! icons of windows are.
+//! icons of windows are. All of it is worked out as along the bottom edge
+//! and turned a quarter onto a side.
 
 use meridian_toolkit::{
     Align, Anchor, Carried, KeyboardInteractivity, Layer, LayerOptions, Paint, Side, Spring,
@@ -49,7 +50,7 @@ impl Row {
     }
 
     pub(super) fn plate_ends(&self, laid: &Laid) -> (f32, f32) {
-        let width = self.display_width();
+        let width = self.length();
         if self.whole_edge() {
             return self.whole_ends();
         }
@@ -90,6 +91,13 @@ impl Row {
         } else {
             0
         };
+        // Along all of its edge, so that it keeps its size as icons come
+        // and go; the plate is laid out in its middle.
+        let (anchor, size) = match self.edge() {
+            Edge::Left => (Anchor::Left | Anchor::Top | Anchor::Bottom, (size, 0)),
+            Edge::Right => (Anchor::Right | Anchor::Top | Anchor::Bottom, (size, 0)),
+            Edge::Top | Edge::Bottom => (Anchor::Bottom | Anchor::Left | Anchor::Right, (0, size)),
+        };
         let options = LayerOptions {
             // Over the app grid, on the layer the grid is on, and over it.
             layer: if self.over_app_grid {
@@ -97,10 +105,8 @@ impl Row {
             } else {
                 Layer::Top
             },
-            // Along all of the bottom edge, so that it keeps its size as
-            // icons come and go; the plate is laid out in its middle.
-            anchor: Anchor::Bottom | Anchor::Left | Anchor::Right,
-            size: (0, size),
+            anchor,
+            size,
             exclusive_zone,
             // Taking the keyboard would take the focus from the window
             // whose icon is clicked, so the click could not tell that it
@@ -117,13 +123,21 @@ impl Row {
             .on_covered(Message::Covered)
     }
 
+    pub(super) fn on_surface(&self, height: f32) -> OnSurface {
+        OnSurface {
+            edge: self.edge(),
+            deep: height,
+        }
+    }
+
     fn root(&self, style: &Style, laid: &Laid, height: f32) -> View<Message> {
         let look = self.look();
+        let on = self.on_surface(height);
         let bottom = height - self.row_below() - PLATE_PADDING;
         let top = bottom - laid.rest_height;
         let moving = self.moving();
         let mut layers: Vec<View<Message>> = self
-            .plates(style, look, laid, top - PLATE_PADDING)
+            .plates(style, look, laid, (top - PLATE_PADDING, on))
             .into_iter()
             .map(|plate| animated(plate, moving))
             .collect();
@@ -132,9 +146,10 @@ impl Row {
             if look == Look::Floating && item.kind == Kind::Line {
                 continue;
             }
-            layers.push(self.item_view(style, item, slot, (top, bottom), moving));
+            layers.push(self.item_view(style, item, slot, (top, bottom, on), moving));
         }
-        let content = overlay(layers).expand(true, true).offset(0.0, self.sunk);
+        let (dx, dy) = on.shift((0.0, self.sunk));
+        let content = overlay(layers).expand(true, true).offset(dx, dy);
         let content = match foreground(style, look) {
             Some(color) => content.foreground(color),
             None => content,
@@ -145,31 +160,31 @@ impl Row {
             content.animate(Spring::SWIFT)
         };
         let (x, y, width, area_height) = self.input_area(laid, height);
-        let area = empty()
-            .least(width, area_height)
-            .align(Align::Start, Align::Start)
-            .offset(x, y)
-            .solid();
-        let display_width = self.display_width();
+        let area = on.place(empty(), (x, y), (width, area_height)).solid();
+        let length = self.length();
         let apps = self.has_applet("apps");
         overlay([area, content])
             .expand(true, true)
-            .on_pointer(move |at| Message::Pointer(at.map(|(x, _)| x.min(display_width))))
+            .on_sized(Message::Sized)
+            .on_pointer(move |at| Message::Pointer(at.map(|at| on.along(at).min(length))))
             .on_wheel(Message::Wheel)
             .on_carried(move |carry| shuffle::carried(apps, &carry))
     }
 
-    fn plates(&self, style: &Style, look: Look, laid: &Laid, top: f32) -> Vec<View<Message>> {
+    fn plates(
+        &self,
+        style: &Style,
+        look: Look,
+        laid: &Laid,
+        (top, on): (f32, OnSurface),
+    ) -> Vec<View<Message>> {
         let deep = laid.rest_height + 2.0 * PLATE_PADDING;
         let placed = |plate: View<Message>, left: f32, right: f32| {
-            plate
-                .least(right - left, deep)
-                .align(Align::Start, Align::Start)
-                .offset(left, top)
+            on.place(plate, (left, top), (right - left, deep))
         };
         let (left, right) = self.plate_ends(laid);
         let plate = match look {
-            Look::Scheme => edge::across(style, Edge::Bottom, empty()),
+            Look::Scheme => edge::across(style, on.edge, empty()),
             Look::Solid(color) => edge::solid(empty(), color),
             Look::FloatingBar => empty().radius(PLATE_RADIUS).part(style, Tier::Bar),
             Look::Attached => {
@@ -180,7 +195,7 @@ impl Row {
                 } else {
                     ATTACHED_RADIUS
                 };
-                let plate = edge::attached(style, Edge::Bottom, flare, deep, empty());
+                let plate = edge::attached(style, on.edge, flare, deep, empty());
                 return vec![placed(plate, left - flare, right + flare).key("plate")];
             }
             Look::Floating => {
@@ -228,7 +243,7 @@ impl Row {
     /// which a hidden dock leaves the bottom row of the display for the
     /// pointer to find.
     fn input_area(&self, laid: &Laid, height: f32) -> (f32, f32, f32, f32) {
-        let width = self.display_width();
+        let width = self.length();
         if self.pointer_inside || self.dragging() {
             if self.whole_edge() {
                 let (left, right) = self.plate_ends(laid);
@@ -250,7 +265,7 @@ impl Row {
         style: &Style,
         item: &Item,
         slot: &Slot,
-        (top, bottom): (f32, f32),
+        (top, bottom, on): (f32, f32, OnSurface),
         moving: Option<Spring>,
     ) -> View<Message> {
         // Taken up by a drag, its place is left empty.
@@ -267,10 +282,9 @@ impl Row {
             return empty().key(&item.key);
         }
         if item.kind == Kind::Line {
-            let line = items::line(bottom - top)
-                .opacity(opacity)
-                .align(Align::Start, Align::Start)
-                .offset(slot.x.round(), top);
+            let along = item.size(0.0, 1.0).0;
+            let line = items::line(bottom - top, on.edge).opacity(opacity);
+            let line = on.place(line, (slot.x.round(), top), (along, bottom - top));
             return animated(line, moving).key(&item.key);
         }
         let (image, factor) = (self.image_size(), self.factor());
@@ -286,15 +300,22 @@ impl Row {
         // The name and the menu are on popups of their own, the one fading
         // as the other comes.
         let content = if item.kind == Kind::Applet {
-            item.framed(style, factor, self.applet_shown(style, item, image))
+            item.framed(
+                style,
+                factor,
+                on.edge,
+                self.applet_shown(style, item, image),
+            )
         } else {
-            item.content(style, image, factor)
+            item.content(style, image, factor, on.edge)
         };
-        let mut face = overlay([content]).least(width, height);
+        let (shown_width, shown_height) = on.turned((width, height));
+        let mut face = overlay([content]).least(shown_width, shown_height);
+        let (side, (gap_x, gap_y)) = on.popover_side();
         if self.hovered.as_ref() == Some(&item.key) && !item.name.is_empty() && !self.dragging() {
             face = face
-                .popover(Side::Top, items::name_pill(style, &item.name))
-                .popover_offset(0.0, -POPOVER_GAP)
+                .popover(side, items::name_pill(style, &item.name))
+                .popover_offset(gap_x, gap_y)
                 .passive_popover();
         }
         let mut inner = overlay([face])
@@ -335,29 +356,31 @@ impl Row {
         inner = self.carrying(style, item, scale, animated(inner, moving));
         if let Some(menu) = self.menu_of(style, item) {
             inner = inner
-                .popover(Side::Top, menu)
-                .popover_offset(0.0, -POPOVER_GAP)
+                .popover(side, menu)
+                .popover_offset(gap_x, gap_y)
                 .on_popover_dismissed(Message::MenuClosed);
         }
         let leaping = match item.launched {
-            Some(launched) => overlay([inner]).leaping(
-                self.bounce_height(),
+            Some(launched) => overlay([inner]).leaping_toward(
+                on.shift((0.0, -self.bounce_height())),
                 BOUNCE.as_secs_f32(),
                 launched.leaps.unwrap_or(0),
             ),
             None => overlay([inner]),
         };
-        let outer = overlay([leaping]).align(Align::Start, Align::Start).offset(
-            slot.x - width * (1.0 - scale) / 2.0,
-            y - height * (1.0 - scale) / 2.0,
-        );
-        let outer = match &self.landing {
+        let outer = on.place_scaled(overlay([leaping]), (slot.x, y), (width, height), scale);
+        let outer = self.arriving(item, on, outer);
+        animated(outer, moving).key(&item.key)
+    }
+
+    fn arriving(&self, item: &Item, on: OnSurface, outer: View<Message>) -> View<Message> {
+        match &self.landing {
             Some(landing) if landing.key == item.key => {
-                outer.arrives_from(landing.from.0, landing.from.1, landing.count)
+                let (from_x, from_y) = on.shift(landing.from);
+                outer.arrives_from(from_x, from_y, landing.count)
             }
             _ => outer,
-        };
-        animated(outer, moving).key(&item.key)
+        }
     }
 
     pub(super) fn send_rectangles(&mut self, laid: &Laid, bottom: f32) {
@@ -365,15 +388,18 @@ impl Row {
             return;
         };
         let (image, factor) = (self.image_size(), self.factor());
+        let on = self.on_surface(self.height(laid));
+        let rect = |at: (f32, f32), size: (f32, f32)| {
+            let ((x, y), (width, height)) = on.box_of(at, size);
+            rect(x, y, width, height)
+        };
         let place = |item: &Item, slot: &Slot| {
             let (_, height) = item.size(image, factor);
             let (x, y, width, shown) = item.window_place(image, factor);
             let top = bottom - height * slot.scale + self.sunk;
             rect(
-                slot.x + x * slot.scale,
-                top + y * slot.scale,
-                width * slot.scale,
-                shown * slot.scale,
+                (slot.x + x * slot.scale, top + y * slot.scale),
+                (width * slot.scale, shown * slot.scale),
             )
         };
         let own_places: Vec<u32> = self
@@ -410,10 +436,11 @@ impl Row {
                 let (left, right) = self.plate_ends(laid);
                 let middle = bottom - laid.rest_height / 2.0 + self.sunk;
                 rect(
-                    f32::midpoint(left, right) - image / 2.0,
-                    middle - image / 2.0,
-                    image,
-                    image,
+                    (
+                        f32::midpoint(left, right) - image / 2.0,
+                        middle - image / 2.0,
+                    ),
+                    (image, image),
                 )
             });
             for window in self.shell.wayland.windows() {
@@ -446,6 +473,80 @@ fn foreground(style: &Style, look: Look) -> Option<Color> {
         Look::Scheme | Look::Attached if style.glass => Some(style.glass(Tier::Bar).foreground),
         Look::Scheme | Look::Attached => Some(style.dialog.foreground),
         Look::FloatingBar | Look::Floating => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct OnSurface {
+    pub edge: Edge,
+    pub deep: f32,
+}
+
+impl OnSurface {
+    fn side(self) -> bool {
+        matches!(self.edge, Edge::Left | Edge::Right)
+    }
+
+    pub(super) fn box_of(
+        self,
+        (x, y): (f32, f32),
+        (width, height): (f32, f32),
+    ) -> ((f32, f32), (f32, f32)) {
+        match self.edge {
+            Edge::Left => ((self.deep - y - height, x), (height, width)),
+            Edge::Right => ((y, x), (height, width)),
+            Edge::Top | Edge::Bottom => ((x, y), (width, height)),
+        }
+    }
+
+    fn turned(self, (width, height): (f32, f32)) -> (f32, f32) {
+        if self.side() {
+            (height, width)
+        } else {
+            (width, height)
+        }
+    }
+
+    fn shift(self, (along, toward): (f32, f32)) -> (f32, f32) {
+        match self.edge {
+            Edge::Left => (-toward, along),
+            Edge::Right => (toward, along),
+            Edge::Top | Edge::Bottom => (along, toward),
+        }
+    }
+
+    fn popover_side(self) -> (Side, (f32, f32)) {
+        match self.edge {
+            Edge::Left => (Side::Right, (POPOVER_GAP, 0.0)),
+            Edge::Right => (Side::Left, (-POPOVER_GAP, 0.0)),
+            Edge::Top | Edge::Bottom => (Side::Top, (0.0, -POPOVER_GAP)),
+        }
+    }
+
+    fn place_scaled<M>(
+        self,
+        view: View<M>,
+        at: (f32, f32),
+        size: (f32, f32),
+        scale: f32,
+    ) -> View<M> {
+        let ((x, y), _) = self.box_of(at, (size.0 * scale, size.1 * scale));
+        let (width, height) = self.turned(size);
+        view.align(Align::Start, Align::Start).offset(
+            x - width * (1.0 - scale) / 2.0,
+            y - height * (1.0 - scale) / 2.0,
+        )
+    }
+
+    fn along(self, (x, y): (f32, f32)) -> f32 {
+        if self.side() { y } else { x }
+    }
+
+    fn place<M>(self, view: View<M>, at: (f32, f32), size: (f32, f32)) -> View<M> {
+        let ((x, y), (width, height)) = self.box_of(at, size);
+        view.least(width, height)
+            .align(Align::Start, Align::Start)
+            .offset(x, y)
     }
 }
 

@@ -39,7 +39,7 @@ pub use self::{
 pub const ABOVE: [Layer; 2] = [Layer::Overlay, Layer::Top];
 /// The layers drawn under the windows, topmost first.
 pub const BELOW: [Layer; 2] = [Layer::Bottom, Layer::Background];
-const DOCK: &str = "dock";
+pub(crate) const DOCK: &str = "dock";
 
 static NEXT_STACKED: AtomicU64 = AtomicU64::new(1);
 

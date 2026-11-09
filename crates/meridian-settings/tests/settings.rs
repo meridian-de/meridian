@@ -1742,26 +1742,26 @@ mod dock {
     use super::*;
 
     const DOCK: &str = "org.meridian.dock";
-    const VISIBILITY: i32 = 247;
-    const ICON_SIZE_END: (i32, i32) = (849, 317);
-    const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 427);
-    const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 483);
-    const LIVE_PREVIEWS: (i32, i32) = (840, 538);
-    // In a window 1250 high.
-    const RESET_APPLETS: (i32, i32) = (805, 617);
-    const ADD_APPLET: (i32, i32) = (860, 752);
-    const SHOW_APPS_SETTINGS: (i32, i32) = (803, 802);
-    const REMOVE_SHOW_APPS: (i32, i32) = (845, 802);
-    const MINIMIZED_SETTINGS: (i32, i32) = (803, 967);
-    const REMOVE_DRIVES: (i32, i32) = (845, 1132);
-    // In a window 1500 high.
-    const SHOW_DOWNLOADS: (i32, i32) = (840, 1378);
-    const REMOVE_FOLDER: (i32, i32) = (845, 1433);
+    const VISIBILITY: i32 = 357;
+    const ICON_SIZE_END: (i32, i32) = (849, 427);
+    const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 537);
+    const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 593);
+    const LIVE_PREVIEWS: (i32, i32) = (840, 648);
+    // In a window 1400 high.
+    const RESET_APPLETS: (i32, i32) = (805, 727);
+    const ADD_APPLET: (i32, i32) = (860, 862);
+    const SHOW_APPS_SETTINGS: (i32, i32) = (803, 912);
+    const REMOVE_SHOW_APPS: (i32, i32) = (845, 912);
+    const MINIMIZED_SETTINGS: (i32, i32) = (803, 1077);
+    const REMOVE_DRIVES: (i32, i32) = (845, 1242);
+    // In a window 1700 high.
+    const SHOW_DOWNLOADS: (i32, i32) = (840, 1488);
+    const REMOVE_FOLDER: (i32, i32) = (845, 1543);
     // In the applet's settings, and in the list of applets to add.
-    const SHOW_APPS_SQUARES: (i32, i32) = (528, 647);
-    const HIDE_THEIR_APPS: (i32, i32) = (640, 647);
-    const PICK_SEPARATOR: (i32, i32) = (480, 511);
-    const PICK_DRIVES: (i32, i32) = (480, 731);
+    const SHOW_APPS_SQUARES: (i32, i32) = (528, 722);
+    const HIDE_THEIR_APPS: (i32, i32) = (640, 722);
+    const PICK_SEPARATOR: (i32, i32) = (480, 586);
+    const PICK_DRIVES: (i32, i32) = (480, 806);
     const DEFAULT_APPLETS: &str = "[('center', 'show-apps'), ('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'drives'), ('center', 'trash')]";
 
     fn settings() -> Settings {
@@ -1776,31 +1776,31 @@ mod dock {
     }
 
     fn applets() -> Settings {
-        let settings = Settings::start(Session::builder().size(1600, 1300).setting(
+        let settings = Settings::start(Session::builder().size(1600, 1500).setting(
             "org/meridian/dock",
             "folders",
             "['file:///home/someone/Projects']",
         ))
-        .tall(1250);
+        .tall(1400);
         settings.open(Page::Dock);
         settings
     }
 
     fn folders() -> Settings {
-        let settings = Settings::start(Session::builder().size(1600, 1600).setting(
+        let settings = Settings::start(Session::builder().size(1600, 1800).setting(
             "org/meridian/dock",
             "folders",
             "['file:///home/someone/Projects']",
         ))
-        .tall(1500);
+        .tall(1700);
         settings.open(Page::Dock);
         settings
     }
 
     #[test]
     fn the_dock_s_style_and_its_own_colour() {
-        const STYLE: i32 = 137;
-        const COLOR: (i32, i32) = (600, 207);
+        const STYLE: i32 = 247;
+        const COLOR: (i32, i32) = (600, 317);
         const RED: (i32, i32) = (480, 332);
         let settings = Settings::standard().tall(850).at(Page::Dock);
         settings.pick(STYLE, &["Home", "Down"]);
@@ -1814,6 +1814,15 @@ mod dock {
             settings.get("org.meridian.panel", "solid-color"),
             "'#000000'"
         );
+    }
+
+    #[test]
+    fn the_dock_along_the_right_in_landscape() {
+        const LANDSCAPE: i32 = 137;
+        let settings = settings();
+        settings.pick(LANDSCAPE, &["End"]);
+        settings.wait_value(DOCK, "edge-landscape", "'right'");
+        assert_eq!(settings.get(DOCK, "edge-portrait"), "'bottom'");
     }
 
     #[test]
@@ -1951,7 +1960,7 @@ mod dock {
 
     #[test]
     fn the_applets_reset_to_their_defaults() {
-        const RESET: (i32, i32) = (563, 675);
+        const RESET: (i32, i32) = (563, 750);
         let settings = applets();
         settings.click(REMOVE_DRIVES.0, REMOVE_DRIVES.1);
         settings.click(REMOVE_SHOW_APPS.0, REMOVE_SHOW_APPS.1);
@@ -1967,8 +1976,8 @@ mod dock {
 
     #[test]
     fn dragging_the_trash_first() {
-        const TRASH_HANDLE: (i32, i32) = (343, 1187);
-        const ABOVE_FOLDERS: (i32, i32) = (343, 1052);
+        const TRASH_HANDLE: (i32, i32) = (343, 1297);
+        const ABOVE_FOLDERS: (i32, i32) = (343, 1162);
         let settings = applets();
         settings
             .session
@@ -1983,9 +1992,9 @@ mod dock {
 
     #[test]
     fn the_trash_goes_to_the_end_of_a_dock_along_its_whole_edge() {
-        const WHOLE_EDGE: (i32, i32) = (840, 207);
-        const TRASH_MENU: (i32, i32) = (799, 1187);
-        const MOVE_TO_END: (i32, i32) = (790, 1136);
+        const WHOLE_EDGE: (i32, i32) = (840, 317);
+        const TRASH_MENU: (i32, i32) = (799, 1297);
+        const MOVE_TO_END: (i32, i32) = (790, 1246);
         let settings = applets();
         settings.click(WHOLE_EDGE.0, WHOLE_EDGE.1);
         settings.wait_value(DOCK, "whole-edge", "true");

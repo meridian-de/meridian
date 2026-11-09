@@ -39,7 +39,7 @@ use crate::{
     app_grid::AppGrid,
     apps,
     bar::dots,
-    edge::Look,
+    edge::{Edge, Look},
     monitor, motion, now_playing,
     program::{self, Enabled},
     room, session, system_monitor,
@@ -256,6 +256,7 @@ enum Message {
     Outputs(Vec<Output>),
     OnOutput(String),
     Made(WlSurface),
+    Sized(f32, f32),
     Shown,
     Covered(bool),
     /// What came onto the dock since it was last told is to show.
@@ -281,7 +282,7 @@ enum Message {
     Lifted(String, f32, f32),
     Ended,
     PutBack,
-    CarriedOver(bool, f32),
+    CarriedOver(bool, f32, f32),
     CarriedOff,
     Dropped(meridian_toolkit::Dropped, f32, f32),
     Rested(String),
@@ -302,6 +303,7 @@ struct Row {
     outputs: Vec<Output>,
     output: Option<String>,
     surface: Option<WlSurface>,
+    surface_size: Option<(Edge, f32, f32)>,
     sent: HashMap<u32, Rect>,
     told_reach: Option<i32>,
     shown: bool,
@@ -364,6 +366,7 @@ impl Row {
             outputs: shell.display.outputs(),
             output: None,
             surface: None,
+            surface_size: None,
             sent: HashMap::new(),
             told_reach: None,
             shown: false,
@@ -527,9 +530,54 @@ impl Row {
             .or_else(|| self.outputs.first())
     }
 
-    fn display_width(&self) -> f32 {
+    pub(super) fn edge(&self) -> Edge {
+        let portrait = self
+            .display()
+            .is_some_and(|output| output.height > output.width);
+        let key = if portrait {
+            "edge-portrait"
+        } else {
+            "edge-landscape"
+        };
+        let named = self
+            .settings
+            .as_ref()
+            .filter(|settings| motion::has_key(settings, key))
+            .and_then(|settings| {
+                meridian_device::value(settings, key)
+                    .str()
+                    .map(str::to_owned)
+            });
+        match named.as_deref() {
+            Some("left") => Edge::Left,
+            Some("right") => Edge::Right,
+            _ => Edge::Bottom,
+        }
+    }
+
+    fn length(&self) -> f32 {
         #[expect(clippy::cast_precision_loss, reason = "displays are well within f32")]
-        self.display().map_or(0.0, |output| output.width as f32)
+        let (width, height) = self.display().map_or((0.0, 0.0), |output| {
+            (output.width as f32, output.height as f32)
+        });
+        match (self.edge(), self.surface_size) {
+            (edge @ (Edge::Left | Edge::Right), Some((along, _, laid)))
+                if along == edge && laid > 0.0 =>
+            {
+                laid
+            }
+            (Edge::Left | Edge::Right, _) => height,
+            (Edge::Top | Edge::Bottom, _) => width,
+        }
+    }
+
+    fn in_dock_terms(&self, x: f32, y: f32) -> (f32, f32) {
+        let thickness = self.height(&self.laid());
+        match self.edge() {
+            Edge::Left => (y, thickness - x),
+            Edge::Right => (y, x),
+            Edge::Top | Edge::Bottom => (x, y),
+        }
     }
 
     fn laid(&self) -> Laid {
@@ -554,7 +602,7 @@ impl Row {
     /// Where the plate's ends are on a dock along its whole edge: at the
     /// display's ends for a bar, otherwise in line with tiled windows.
     fn whole_ends(&self) -> (f32, f32) {
-        let width = self.display_width();
+        let width = self.length();
         if matches!(self.look(), Look::Scheme | Look::Solid(_)) {
             (0.0, width)
         } else {
@@ -574,7 +622,7 @@ impl Row {
         } else {
             Span {
                 start: 0.0,
-                end: self.display_width(),
+                end: self.length(),
                 whole: false,
             }
         }
@@ -617,7 +665,7 @@ impl Row {
             let (start, end) = self.whole_ends();
             end - start
         } else {
-            self.display_width() - 2.0 * ROW_BESIDE
+            self.length() - 2.0 * ROW_BESIDE
         };
         (self.fit, self.grown) = if width > 0.0 {
             let whole = Sizing {
@@ -629,6 +677,16 @@ impl Row {
         } else {
             (1.0, 1.0)
         };
+    }
+
+    /// The surface laid out `width` by `height`: on a side, its height is
+    /// how long the dock's edge is, so the icons are fitted again.
+    fn sized(&mut self, width: f32, height: f32) {
+        let sized = Some((self.edge(), width, height));
+        if sized != self.surface_size {
+            self.surface_size = sized;
+            self.fit();
+        }
     }
 
     fn item(&self, key: &str) -> Option<&Item> {
@@ -854,8 +912,15 @@ impl Row {
         let height = self.height(&laid);
         let bottom = height - self.row_below() - layout::PLATE_PADDING;
         let resting = bottom - laid.rest_height - layout::PLATE_PADDING;
+        // How far up the display the plate reaches, which only a dock along
+        // the bottom does.
+        let along_bottom = self.edge() == Edge::Bottom;
         #[expect(clippy::cast_possible_truncation, reason = "a distance on a display")]
-        let reach = (height - resting).round().max(0.0) as i32;
+        let reach = if along_bottom {
+            (height - resting).round().max(0.0) as i32
+        } else {
+            0
+        };
         if self.surface.is_some() && self.told_reach.replace(reach) != Some(reach) {
             session::tell_meridian(&format!("dock-reach {reach}"));
         }
@@ -864,7 +929,7 @@ impl Row {
         let plate = self
             .output
             .clone()
-            .filter(|_| self.surface.is_some() && shown > 0)
+            .filter(|_| self.surface.is_some() && shown > 0 && along_bottom)
             .map(|output| (output, shown));
         self.shell.screenshots.dock_shows(plate);
         self.send_rectangles(&laid, bottom);
@@ -941,11 +1006,7 @@ impl Component for Row {
             Message::Readings => self.readings_came(),
             Message::NowPlaying(event) => self.now_playing(event),
             Message::Program(key, event) => self.program_heard(&key, event),
-            Message::AppletSized(key, width) => {
-                if let Some(item) = self.row.iter_mut().find(|item| item.key == key) {
-                    item.wide = Some(width);
-                }
-            }
+            Message::AppletSized(key, width) => self.applet_sized(&key, width),
             Message::Enabled(enabled) => {
                 self.enabled = Some(enabled);
                 self.refresh();
@@ -962,6 +1023,7 @@ impl Component for Row {
                 self.app_grid.go_on(output.clone());
                 self.output = Some(output);
             }
+            Message::Sized(width, height) => self.sized(width, height),
             Message::Made(surface) => {
                 self.surface = Some(surface);
                 self.sent.clear();
@@ -1013,7 +1075,7 @@ impl Component for Row {
             Message::Ended => self.put_down(),
             Message::FileDragged(_) => {}
             Message::PutBack => self.put_back(),
-            Message::CarriedOver(app, x) => self.carried_over(app, x),
+            Message::CarriedOver(app, x, y) => self.carried_over(app, x, y),
             Message::CarriedOff => self.carried_off(),
             Message::Dropped(dropped, x, y) => self.dropped(dropped, x, y),
         }
