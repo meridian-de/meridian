@@ -32,8 +32,9 @@ const TOOLTIP_BROWSING: Duration = Duration::from_millis(500);
 pub(crate) const NEAR: f32 = 8.0;
 
 /// How soon after a click on what moves a window another makes a double
-/// click, as GTK's double click time.
+/// click, as GTK's double click time; and after a tap, another tap.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+const DOUBLE_TAP_REACH: f32 = 48.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum WindowAsk {
@@ -81,6 +82,7 @@ struct Press {
     from: (f32, f32),
     at: (f32, f32),
     held: Held,
+    since: Instant,
 }
 
 #[derive(Debug)]
@@ -100,6 +102,7 @@ pub(crate) struct Fingers {
     notched: (f32, f32),
     browsing: Option<Instant>,
     clicked: Option<(Instant, (f32, f32))>,
+    tapped: Option<(NodeId, Instant, (f32, f32))>,
     pub(crate) asks: Vec<WindowAsk>,
 }
 
@@ -254,6 +257,7 @@ impl Fingers {
                     from: (x, y),
                     at: (x, y),
                     held,
+                    since: at,
                 };
                 if press.held == Held::Touch {
                     touched(root, &press, Phase::Down, told);
@@ -265,16 +269,7 @@ impl Fingers {
                 self.presses.push(press);
                 return long;
             }
-            Input::Up { by } => {
-                if let Some(index) = self.presses.iter().position(|press| press.by == by) {
-                    let press = self.presses.remove(index);
-                    if let Held::Lifted(turned_down) = &press.held {
-                        turned_down.set(true);
-                    }
-                    self.ask_of_window(root, &press, now);
-                    ended(root, &press, false, at, now, told);
-                }
-            }
+            Input::Up { by } => self.let_go(root, by, at, now, told),
             Input::Cancelled => {
                 let (cancelled, kept) = std::mem::take(&mut self.presses)
                     .into_iter()
@@ -300,6 +295,26 @@ impl Fingers {
             | Input::Pasted(_) => {}
         }
         None
+    }
+
+    fn let_go<M: Clone>(
+        &mut self,
+        root: &mut Node<M>,
+        by: Finger,
+        at: Instant,
+        now: Instant,
+        told: &mut Vec<M>,
+    ) {
+        let Some(index) = self.presses.iter().position(|press| press.by == by) else {
+            return;
+        };
+        let press = self.presses.remove(index);
+        if let Held::Lifted(turned_down) = &press.held {
+            turned_down.set(true);
+        }
+        self.ask_of_window(root, &press, now);
+        self.double_tap(root, &press, at, told);
+        ended(root, &press, false, at, now, told);
     }
 
     fn ask_of_window<M>(&mut self, root: &Node<M>, press: &Press, now: Instant) {
@@ -329,6 +344,48 @@ impl Fingers {
             } else {
                 self.clicked = Some((now, press.at));
             }
+        }
+    }
+
+    fn double_tap<M: Clone>(
+        &mut self,
+        root: &Node<M>,
+        press: &Press,
+        at: Instant,
+        told: &mut Vec<M>,
+    ) {
+        let last = self.tapped.take();
+        let alone = self.presses.iter().all(|other| other.by == Finger::Pointer);
+        let tap = matches!(press.by, Finger::Touch(_))
+            && alone
+            && matches!(
+                press.held,
+                Held::Gesture {
+                    dragging: false,
+                    done: false,
+                    ..
+                }
+            )
+            && f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) <= NEAR
+            && at.saturating_duration_since(press.since) < LONG_PRESS;
+        let Some(tapped) = find(root, press.target, Frame::SURFACE)
+            .filter(|(node, frame)| tap && frame.covers(node, press.at))
+            .and_then(|(node, _)| node.handlers.double_tap.as_ref())
+        else {
+            return;
+        };
+        let again = last.is_some_and(|(target, lifted, (x, y))| {
+            target == press.target
+                && press
+                    .since
+                    .checked_duration_since(lifted)
+                    .is_some_and(|between| between <= DOUBLE_CLICK)
+                && f32::hypot(press.at.0 - x, press.at.1 - y) <= DOUBLE_TAP_REACH
+        });
+        if again {
+            told.push(tapped.clone());
+        } else {
+            self.tapped = Some((press.target, at, press.at));
         }
     }
 
@@ -2115,6 +2172,77 @@ mod tests {
             y: 10.0,
         });
         assert_eq!(surface.take(&Input::Up { by }), [Told::Pressed(1)]);
+    }
+
+    fn after_a_tap(second: impl FnOnce(&mut Surface) -> Vec<Told>) -> Vec<Told> {
+        let mut surface = Surface::new(empty().on_double_tap(Told::Pressed(1)));
+        surface.take(&down(10.0, 10.0));
+        assert_eq!(surface.take(&UP), []);
+        second(&mut surface)
+    }
+
+    #[test]
+    fn a_second_tap_soon_and_close_by_is_a_double_tap() {
+        let tapped = after_a_tap(|surface| {
+            surface.now += std::time::Duration::from_millis(300);
+            surface.take(&down(40.0, 30.0));
+            let told = surface.take(&UP);
+            surface.take(&down(40.0, 30.0));
+            assert_eq!(surface.take(&UP), [], "a third tap made another");
+            told
+        });
+        assert_eq!(tapped, [Told::Pressed(1)]);
+    }
+
+    #[test]
+    fn a_second_tap_late_far_held_or_moved_is_no_double_tap() {
+        let late = after_a_tap(|surface| {
+            surface.now += std::time::Duration::from_millis(500);
+            surface.take(&down(10.0, 10.0));
+            surface.take(&UP)
+        });
+        assert_eq!(late, []);
+        let far = after_a_tap(|surface| {
+            surface.take(&down(90.0, 10.0));
+            surface.take(&UP)
+        });
+        assert_eq!(far, []);
+        let held = after_a_tap(|surface| {
+            surface.take(&down(10.0, 10.0));
+            surface.now += LONG_PRESS;
+            surface.take(&UP)
+        });
+        assert_eq!(held, []);
+        let moved_on = after_a_tap(|surface| {
+            surface.take(&down(10.0, 10.0));
+            surface.take(&moved(30.0, 10.0));
+            surface.take(&UP)
+        });
+        assert_eq!(moved_on, []);
+    }
+
+    #[test]
+    fn two_fingers_together_or_the_pointer_make_no_double_tap() {
+        let mut surface = Surface::new(empty().on_double_tap(Told::Pressed(1)));
+        let other = Finger::Touch(4);
+        surface.take(&down(10.0, 10.0));
+        surface.take(&Input::Down {
+            by: other,
+            x: 20.0,
+            y: 10.0,
+        });
+        surface.take(&UP);
+        assert_eq!(surface.take(&Input::Up { by: other }), []);
+        let mut surface = Surface::new(empty().on_double_tap(Told::Pressed(1)));
+        for _ in 0..2 {
+            surface.take(&down_pointer(10.0, 10.0));
+            assert_eq!(
+                surface.take(&Input::Up {
+                    by: Finger::Pointer
+                }),
+                []
+            );
+        }
     }
 
     #[test]

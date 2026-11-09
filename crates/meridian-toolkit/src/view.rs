@@ -699,6 +699,7 @@ pub(crate) type Rested<M> = Rc<dyn Fn(&Carried) -> Option<M>>;
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) finger_press: Option<M>,
+    pub(crate) double_tap: Option<M>,
     pub(crate) link: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) holds_presses: bool,
     pub(crate) press_within: Option<Rc<dyn Fn(f32, f32) -> M>>,
@@ -745,6 +746,7 @@ impl<M> Default for Handlers<M> {
         Self {
             press: None,
             finger_press: None,
+            double_tap: None,
             link: None,
             holds_presses: false,
             press_within: None,
@@ -791,6 +793,7 @@ impl<M> Default for Handlers<M> {
 impl<M> Handlers<M> {
     pub(crate) fn gestures(&self) -> bool {
         self.press.is_some()
+            || self.double_tap.is_some()
             || self.holds_presses
             || self.long_press.is_some()
             || self.drag.is_some()
@@ -1442,6 +1445,16 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_finger_press(mut self, message: M) -> Self {
         self.handlers.finger_press = Some(message);
+        self
+    }
+
+    /// Has the component told `message` when a finger taps it twice in
+    /// quick succession, about where it tapped the first time. A tap is
+    /// one finger's press, no other down, let go of where it came down
+    /// before it would be held long.
+    #[must_use]
+    pub fn on_double_tap(mut self, message: M) -> Self {
+        self.handlers.double_tap = Some(message);
         self
     }
 
