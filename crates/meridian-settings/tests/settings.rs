@@ -2142,17 +2142,25 @@ mod behaviour {
     }
 
     #[test]
+    fn one_finger_from_the_bottom_for_three() {
+        let settings = Settings::standard().tall(1025);
+        settings.open(Page::Behaviour);
+        settings.click(SWITCH_X, 695);
+        settings.wait_value(BEHAVIOUR, "bottom-edge-gestures", "true");
+    }
+
+    #[test]
     fn frame_rates_shown() {
         let settings = Settings::start(Session::builder().size(1600, 1300)).tall(1260);
         settings.open(Page::Behaviour);
-        settings.click(SWITCH_X, 1104);
+        settings.click(SWITCH_X, 1159);
         settings.wait_value(BEHAVIOUR, "performance-overlay", "true");
     }
 
     /// Where the CPU row is, below the frame rates, and the VRAM row below
     /// it.
-    const CPU: i32 = 1159;
-    const VRAM: i32 = 1214;
+    const CPU: i32 = 1214;
+    const VRAM: i32 = 1269;
 
     #[test]
     fn cpu_not_prioritized_for_the_focused_app() {
@@ -2184,7 +2192,7 @@ mod behaviour {
 
     #[test]
     fn num_lock_off_at_start() {
-        const NUM_LOCK: i32 = 1222;
+        const NUM_LOCK: i32 = 1277;
         let settings = Settings::start(Session::builder().size(1600, 1500)).tall(1430);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, NUM_LOCK);
@@ -2193,7 +2201,7 @@ mod behaviour {
 
     #[test]
     fn screenshots_back_in_the_pictures() {
-        const RESET_FOLDER: (i32, i32) = (846, 758);
+        const RESET_FOLDER: (i32, i32) = (846, 813);
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
         settings.set(BEHAVIOUR, "screenshot-folder", "'/tmp/shots'");
@@ -2204,7 +2212,7 @@ mod behaviour {
 
     #[test]
     fn screenshots_squeezed_small() {
-        const COMPRESSION: i32 = 813;
+        const COMPRESSION: i32 = 868;
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
         settings.pick(COMPRESSION, &["Down", "Down"]);
@@ -2219,7 +2227,7 @@ mod behaviour {
 
     #[test]
     fn recordings_back_in_the_videos() {
-        const RESET_FOLDER: (i32, i32) = (846, 931);
+        const RESET_FOLDER: (i32, i32) = (846, 986);
         let settings = recordings();
         settings.set(BEHAVIOUR, "recording-folder", "'/tmp/recordings'");
         settings.session.compositor().settle();
@@ -2229,7 +2237,7 @@ mod behaviour {
 
     #[test]
     fn recordings_of_high_quality() {
-        const QUALITY: i32 = 986;
+        const QUALITY: i32 = 1041;
         let settings = recordings();
         settings.pick(QUALITY, &["Down", "Down"]);
         settings.wait_value(BEHAVIOUR, "recording-quality", "'high'");

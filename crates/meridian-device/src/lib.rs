@@ -39,6 +39,12 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
     (DOCK_SCHEMA, "visibility", &[Device::Phone], "'dodge'"),
     (DOCK_SCHEMA, "edge-portrait", &[Device::Phone], "'right'"),
     (
+        BEHAVIOUR_SCHEMA,
+        "bottom-edge-gestures",
+        &[Device::Phone],
+        "true",
+    ),
+    (
         DOCK_SCHEMA,
         "applets",
         &[Device::Phone],

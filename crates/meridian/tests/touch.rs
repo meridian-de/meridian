@@ -603,6 +603,10 @@ struct WithShell {
 
 impl WithShell {
     fn start() -> Self {
+        Self::configured(|_| {})
+    }
+
+    fn configured(change: impl FnOnce(&mut Config)) -> Self {
         let directory = tempfile::tempdir().expect("a directory for the bus");
         let bus = support::bus::Bus::start(directory.path());
         let shell = meridian_testing::Service::builder("org.meridian.Shell")
@@ -613,6 +617,7 @@ impl WithShell {
             config
                 .environment
                 .push(("DBUS_SESSION_BUS_ADDRESS".into(), address.into()));
+            change(config);
         });
         Self {
             probe,
@@ -766,4 +771,56 @@ fn a_finger_up_from_the_bottom_only_brings_the_dock_out() {
     assert!(probe.shows_window(), "the window put aside");
     assert!(!overview_active(&probe.session), "the overview open");
     assert!(probe.touches_since(mark).is_empty(), "the window touched");
+}
+
+fn standing_in(config: &mut Config) {
+    config.desktop.behaviour.bottom_edge_gestures = true;
+}
+
+#[test]
+fn standing_in_for_three_fingers_a_finger_up_past_the_dock_opens_the_overview() {
+    let with = WithShell::configured(standing_in);
+    let probe = &with.probe;
+    rise(probe, 450.0);
+    with.wait_told("reveal-dock");
+    std::thread::sleep(Duration::from_millis(150));
+    probe.up(1);
+    wait_until(|| overview_active(&probe.session), "the overview open");
+}
+
+#[test]
+fn standing_in_for_three_fingers_a_short_finger_up_still_only_brings_the_dock_out() {
+    let with = WithShell::configured(standing_in);
+    let probe = &with.probe;
+    rise(probe, 60.0);
+    probe.up(1);
+    with.wait_told("reveal-dock");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!overview_active(&probe.session), "the overview open");
+}
+
+#[test]
+fn standing_in_for_three_fingers_a_finger_along_the_bottom_goes_to_the_next_workspace() {
+    let probe = Probe::configured(|config| {
+        standing_in(config);
+        config.desktop.workspaces = WorkspaceCount::Fixed(2);
+    });
+    probe.down(1, (600.0, BOTTOM));
+    probe.slide(&HashMap::from([(1, (600.0, BOTTOM))]), (-500.0, 0.0));
+    std::thread::sleep(Duration::from_millis(150));
+    probe.up(1);
+    wait_until(
+        || workspaces(&probe.session) == (2, 2),
+        "the second workspace shown",
+    );
+}
+
+#[test]
+fn without_standing_in_a_finger_along_the_bottom_stays_on_its_workspace() {
+    let probe = Probe::configured(|config| config.desktop.workspaces = WorkspaceCount::Fixed(2));
+    probe.down(1, (300.0, BOTTOM));
+    probe.slide(&HashMap::from([(1, (300.0, BOTTOM))]), (200.0, 0.0));
+    probe.up(1);
+    probe.session.settle();
+    assert_eq!(workspaces(&probe.session), (2, 1), "the workspace changed");
 }

@@ -143,6 +143,9 @@ pub struct Behaviour {
     /// field going out of use or a key typed on a hardware keyboard leaves
     /// it up.
     pub on_screen_keyboard_pinned: bool,
+    /// One finger from the bottom edge of a touchscreen stands in for three:
+    /// up and held, the overview; along it, the workspaces.
+    pub bottom_edge_gestures: bool,
     /// The pointer hides as a key types, until a pointing device is used.
     pub pointer_hides_while_typing: bool,
     /// The pointer hides once it has lain still this long, until a pointing
@@ -172,6 +175,7 @@ impl Default for Behaviour {
             rotation_locked: false,
             on_screen_keyboard_opens: true,
             on_screen_keyboard_pinned: false,
+            bottom_edge_gestures: false,
             pointer_hides_while_typing: false,
             pointer_hides_when_still: None,
             power_button: PowerButton::Suspend,

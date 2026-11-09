@@ -193,7 +193,7 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 22] = [
+const BEHAVIOUR_KEYS: [&str; 24] = [
     "resize-with-right-button",
     "edge-tiling",
     "cascade-windows",
@@ -214,6 +214,8 @@ const BEHAVIOUR_KEYS: [&str; 22] = [
     "rotation-locked",
     "on-screen-keyboard-opens",
     "on-screen-keyboard-pinned",
+    "bottom-edge-gestures",
+    meridian_device::DEVICE_TYPE,
     "pointer-hides-while-typing",
     "pointer-hides-when-still",
 ];
@@ -501,6 +503,10 @@ impl Store {
                 behaviour.boolean("on-screen-keyboard-opens");
             desktop.behaviour.on_screen_keyboard_pinned =
                 behaviour.boolean("on-screen-keyboard-pinned");
+            desktop.behaviour.bottom_edge_gestures =
+                followed_device(behaviour, "bottom-edge-gestures")
+                    .get()
+                    .unwrap_or_default();
             desktop.behaviour.pointer_hides_while_typing =
                 behaviour.boolean("pointer-hides-while-typing");
             let still = behaviour.uint("pointer-hides-when-still");
@@ -588,6 +594,13 @@ impl Store {
             touchpad.send_events = SendEvents::parse(&pad.string("send-events"));
         }
     }
+}
+
+fn followed_device(behaviour: &gio::Settings, key: &str) -> glib::Variant {
+    behaviour.user_value(key).unwrap_or_else(|| {
+        let device = meridian_device::Device::of(Some(behaviour));
+        meridian_device::default_on(behaviour, key, device)
+    })
 }
 
 fn read_night_light(displays: &gio::Settings) -> super::NightLight {

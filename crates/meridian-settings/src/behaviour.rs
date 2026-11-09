@@ -209,6 +209,11 @@ impl Page for Behaviour {
                         "Hide the Dock",
                         "While the overview is open",
                     ),
+                    switch(
+                        "bottom-edge-gestures",
+                        "One Finger from the Bottom",
+                        "On a touchscreen, up and held opens the overview and along the edge goes between workspaces, as three fingers do",
+                    ),
                 ],
             )
             .key("overview"),

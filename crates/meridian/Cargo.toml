@@ -33,6 +33,7 @@ libseat = { version = "0.2", default-features = false }
 meridian-accent = { workspace = true, features = ["gio"] }
 meridian-applets.workspace = true
 meridian-canvas.workspace = true
+meridian-device.workspace = true
 meridian-displays.workspace = true
 meridian-dmem.workspace = true
 meridian-icons.workspace = true

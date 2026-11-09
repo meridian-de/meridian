@@ -14,7 +14,10 @@ use std::{
 
 use meridian::{
     config::SettingsSource,
-    control::{KeyAction, Request, Response, StyleAsk, StyleInUse, StyleKind, StyleSide, Switch},
+    control::{
+        Fake, KeyAction, Request, Response, StyleAsk, StyleInUse, StyleKind, StyleSide, Switch,
+        TouchAction,
+    },
 };
 use tempfile::TempDir;
 
@@ -510,4 +513,66 @@ fn a_tile_makes_room_for_the_border_set() {
         ("org/meridian/behaviour", &room),
     ]);
     assert_eq!((x, y, tall), (11, 11, height - 22));
+}
+
+fn along_the_bottom(session: &Session, x: f64, by: f64) {
+    const BOTTOM: f64 = 635.0;
+    let touch = |action| session.request(Request::Touch(action));
+    touch(TouchAction::Down {
+        finger: 1,
+        x,
+        y: BOTTOM,
+    });
+    for step in 1..=8 {
+        touch(TouchAction::Move {
+            finger: 1,
+            x: x + by * f64::from(step) / 8.0,
+            y: BOTTOM,
+        });
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    touch(TouchAction::Up { finger: 1 });
+}
+
+#[test]
+fn on_a_phone_one_finger_along_the_bottom_goes_between_workspaces_until_set_not_to() {
+    let workspaces: (&str, &[(&str, &str)]) = ("org/meridian/workspaces", &[("dynamic", "false")]);
+    let count: (&str, &[(&str, &str)]) = (
+        "org/gnome/desktop/wm/preferences",
+        &[("num-workspaces", "2")],
+    );
+    let keyfile = Keyfile::new(&[
+        ("org/meridian/behaviour", &[("device-type", "'phone'")]),
+        workspaces,
+        count,
+    ]);
+    let session = keyfile.session();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let active = || match session.request(Request::Workspaces(None)) {
+        Response::Workspaces { count, active } => (count, active),
+        other => panic!("workspaces: {other:?}"),
+    };
+    wait_until(|| active() == (2, 1), "two workspaces");
+    along_the_bottom(&session, 600.0, -500.0);
+    wait_until(|| active() == (2, 2), "the second workspace shown");
+    keyfile.write(&[
+        (
+            "org/meridian/behaviour",
+            &[
+                ("device-type", "'phone'"),
+                ("bottom-edge-gestures", "false"),
+            ],
+        ),
+        workspaces,
+        count,
+    ]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    along_the_bottom(&session, 100.0, 500.0);
+    session.settle();
+    assert_eq!(
+        active(),
+        (2, 2),
+        "the workspace changed with the gesture set off"
+    );
 }

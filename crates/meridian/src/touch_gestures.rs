@@ -6,8 +6,10 @@
 //! which hides the bar, brings the bar in first, coming down with it. Three
 //! fingers or more are the touchpad's three-finger swipe and pinch: the
 //! overview up and down, the workspaces across, the window in use into
-//! fullscreen spread apart and out of it pinched. Anything else reaches what
-//! is under the fingers as it would without them.
+//! fullscreen spread apart and out of it pinched. With the bottom edge's
+//! gestures on, one finger from the bottom edge swipes as three do, up past
+//! the dock or along the edge, for a hand that holds the device. Anything
+//! else reaches what is under the fingers as it would without them.
 
 use std::{collections::HashMap, time::Instant};
 
@@ -93,6 +95,10 @@ pub(crate) enum TouchGesture {
     Spent {
         finger: u32,
     },
+    Standing {
+        finger: u32,
+        at: Point<f64, Logical>,
+    },
     Fingers {
         middle: Point<f64, Logical>,
         moved: Point<f64, Logical>,
@@ -114,7 +120,8 @@ impl TouchGesture {
             Self::Resting { finger, .. }
             | Self::Rising { finger, .. }
             | Self::Lowering { finger, .. }
-            | Self::Spent { finger } => *finger == id,
+            | Self::Spent { finger }
+            | Self::Standing { finger, .. } => *finger == id,
             Self::Fingers { .. } => places.contains_key(&id),
         }
     }
@@ -177,7 +184,8 @@ impl State {
             Some(
                 TouchGesture::Rising { .. }
                 | TouchGesture::Lowering { .. }
-                | TouchGesture::Spent { .. },
+                | TouchGesture::Spent { .. }
+                | TouchGesture::Standing { .. },
             ) => return true,
             Some(TouchGesture::Resting { .. }) => self.release_resting(),
             None => {}
@@ -196,6 +204,8 @@ impl State {
         }
         let edge = if let Some(edge) = self.dock_edge_swipes_at(at) {
             edge
+        } else if self.bottom_stands_in_at(at) {
+            Edge::Bottom
         } else if self.top_swipes_at(at) {
             Edge::Top
         } else {
@@ -234,19 +244,64 @@ impl State {
             return None;
         }
         let output = self.output_at(at)?;
-        let covered = self
-            .front_on(&output.name())
+        let edge = dock_edge(&output);
+        (!self.covers(&output)
+            && !self.keys_at(&output, at)
+            && on_edge(output_area(&output).to_f64(), edge, at))
+        .then_some(edge)
+    }
+
+    fn bottom_stands_in_at(&self, at: Point<f64, Logical>) -> bool {
+        if !self.shell.desktop.behaviour.bottom_edge_gestures
+            || self.locked()
+            || self.desktop_out_of_reach()
+        {
+            return false;
+        }
+        self.output_at(at).is_some_and(|output| {
+            (self.overview_active() || !self.covers(&output))
+                && !self.keys_at(&output, at)
+                && on_edge(output_area(&output).to_f64(), Edge::Bottom, at)
+        })
+    }
+
+    fn covers(&self, output: &Output) -> bool {
+        self.front_on(&output.name())
             .and_then(|id| self.shell.window(id))
-            .is_some_and(|window| window.covers(&output));
+            .is_some_and(|window| window.covers(output))
+    }
+
+    fn keys_at(&self, output: &Output, at: Point<f64, Logical>) -> bool {
         let within = at - output.current_location().to_f64();
-        let keys = self.shell.on_screen_keyboard.up()
-            && stacked(&map_of(&output), Layer::Overlay)
+        self.shell.on_screen_keyboard.up()
+            && stacked(&map_of(output), Layer::Overlay)
                 .iter()
                 .filter(|layer| layer.namespace() == on_screen_keyboard::NAMESPACE)
                 .filter_map(layer_geometry)
-                .any(|area| area.to_f64().contains(within));
-        let edge = dock_edge(&output);
-        (!covered && !keys && on_edge(output_area(&output).to_f64(), edge, at)).then_some(edge)
+                .any(|area| area.to_f64().contains(within))
+    }
+
+    fn dock_rises_at(&self, start: Point<f64, Logical>) -> bool {
+        !self.overview_active()
+            && self
+                .output_at(start)
+                .is_some_and(|output| dock_edge(&output) == Edge::Bottom)
+    }
+
+    fn stands_in(&self) -> bool {
+        self.shell.desktop.behaviour.bottom_edge_gestures
+    }
+
+    fn stand_in(
+        &mut self,
+        finger: u32,
+        from: Point<f64, Logical>,
+        at: Point<f64, Logical>,
+        time: InputTime,
+    ) {
+        self.touch_gesture = Some(TouchGesture::Standing { finger, at });
+        self.gesture(Gesture::SwipeBegin { fingers: 3 }, time);
+        self.gesture(Gesture::SwipeUpdate { delta: at - from }, time);
     }
 
     fn top_swipes_at(&self, at: Point<f64, Logical>) -> bool {
@@ -322,7 +377,12 @@ impl State {
                 *last = at;
                 let (finger, edge, start) = (*finger, *edge, *start);
                 let (went, along) = away_from(edge, start, at);
+                let stands_in = edge == Edge::Bottom && self.stands_in();
                 if went >= DECIDING && went > along.abs() {
+                    if stands_in && !self.dock_rises_at(start) {
+                        self.stand_in(finger, start, at, time);
+                        return true;
+                    }
                     self.touch_gesture = Some(match edge {
                         Edge::Top => self.swiped_down(finger, start),
                         Edge::Bottom | Edge::Left | Edge::Right => TouchGesture::Rising {
@@ -332,14 +392,21 @@ impl State {
                             dock: false,
                         },
                     });
-                    self.edge_followed(start, at);
+                    self.edge_followed(start, at, time);
+                } else if stands_in && along.abs() >= DECIDING && went > -DECIDING {
+                    self.stand_in(finger, start, at, time);
                 } else if along.abs() >= DECIDING || went <= -DECIDING {
                     self.release_resting();
                 }
             }
             Some(TouchGesture::Rising { start, .. } | TouchGesture::Lowering { start, .. }) => {
                 let start = *start;
-                self.edge_followed(start, at);
+                self.edge_followed(start, at, time);
+            }
+            Some(TouchGesture::Standing { at: last, .. }) => {
+                let delta = at - *last;
+                *last = at;
+                self.gesture(Gesture::SwipeUpdate { delta }, time);
             }
             Some(TouchGesture::Spent { .. }) | None => {}
         }
@@ -364,17 +431,26 @@ impl State {
         }
     }
 
-    fn edge_followed(&mut self, start: Point<f64, Logical>, at: Point<f64, Logical>) {
+    fn edge_followed(
+        &mut self,
+        start: Point<f64, Logical>,
+        at: Point<f64, Logical>,
+        time: InputTime,
+    ) {
         if let Some(TouchGesture::Lowering { output, height, .. }) = &self.touch_gesture {
             let (output, down) = (output.clone(), (at.y - start.y) / height.max(1.0));
             self.lower_bar(&output, down);
         } else {
-            self.dock_rises(start, at);
+            self.dock_rises(start, at, time);
         }
     }
 
-    fn dock_rises(&mut self, start: Point<f64, Logical>, at: Point<f64, Logical>) {
-        let Some(TouchGesture::Rising { dock, edge, .. }) = self.touch_gesture.as_mut() else {
+    fn dock_rises(&mut self, start: Point<f64, Logical>, at: Point<f64, Logical>, time: InputTime) {
+        let stands_in = self.stands_in();
+        let Some(TouchGesture::Rising {
+            finger, dock, edge, ..
+        }) = self.touch_gesture.as_mut()
+        else {
             return;
         };
         if *dock {
@@ -383,7 +459,14 @@ impl State {
         let (rise, _) = away_from(*edge, start, at);
         if rise > DOCK_ZONE {
             *dock = true;
+            let (finger, edge) = (*finger, *edge);
             self.shell_actions.activate("reveal-dock");
+            // Counted from past the dock: from the edge, the overview would
+            // jump part of the way open as the dock went out.
+            if stands_in && edge == Edge::Bottom {
+                let past_dock = Point::from((start.x, start.y - DOCK_ZONE));
+                self.stand_in(finger, past_dock, at, time);
+            }
         } else {
             self.shell_actions
                 .activate_with("dock-risen", Some(rise.max(0.0).to_variant()));
@@ -458,6 +541,9 @@ impl State {
                 self.shell_actions.activate("reveal-dock");
             }
             Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
+            Some(TouchGesture::Standing { .. }) => {
+                self.gesture(Gesture::SwipeEnd { cancelled: false }, time);
+            }
             Some(TouchGesture::Rising { dock: true, .. } | TouchGesture::Spent { .. }) | None => {}
         }
         true
@@ -479,6 +565,9 @@ impl State {
                 self.shell_actions.activate("reveal-dock");
             }
             Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
+            Some(TouchGesture::Standing { .. }) => {
+                self.gesture(Gesture::SwipeEnd { cancelled: true }, InputTime::now());
+            }
             _ => {}
         }
         true
