@@ -21,13 +21,14 @@ use crate::session;
 
 const RADIUS: f32 = 28.0;
 const PADDING: f32 = 24.0;
-/// What is on the card is this wide at least, and its text no wider.
 const WIDTH: f32 = 300.0;
+const ROOM_AROUND: f32 = 16.0;
 const DIMMED: f32 = 0.3;
 const HEADING_FONT: &str = "Adwaita Sans Bold 13.2";
 const FIELD_HEIGHT: f32 = 36.0;
 const FIELD_SIDES: f32 = 12.0;
-const SPACING: f32 = 12.0;
+/// Between the buttons on a card.
+pub const SPACING: f32 = 12.0;
 
 /// What answering does, which the answer's button shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +227,25 @@ impl Component for Cards {
     }
 }
 
+/// `content` on a card in the middle of the screen, which is dimmed around
+/// it: a press on the card does `kept`, and one beside it `left`.
+pub fn dimmed_card<M: Clone + 'static>(
+    style: &Style,
+    content: View<M>,
+    kept: M,
+    left: M,
+) -> View<M> {
+    let widest = WIDTH + 2.0 * PADDING;
+    let card = overlay([content.margin(Sides::all(PADDING))])
+        .radius(RADIUS)
+        .part(style, Tier::Dialog)
+        .on_press(kept)
+        .clamp(widest, widest)
+        .align(Align::Fill, Align::Center)
+        .margin(Sides::all(ROOM_AROUND));
+    overlay([card]).fill([0.0, 0.0, 0.0, DIMMED]).on_press(left)
+}
+
 fn mnemonic(label: &str) -> (String, Option<char>) {
     let mut shown = String::with_capacity(label.len());
     let mut key = None;
@@ -299,36 +319,32 @@ impl Card {
                 .spacing(SPACING)
                 .key("buttons"),
         );
-        let card = overlay([column(content)
-            .least(WIDTH, 0.0)
-            .margin(Sides::all(PADDING))])
-        .radius(RADIUS)
-        .part(style, Tier::Dialog)
-        .on_press(Message::Kept)
-        .align(Align::Center, Align::Center);
         let (leave, answer) = (asked.clone(), asked.clone());
-        let dimmed = overlay([card])
-            .fill([0.0, 0.0, 0.0, DIMMED])
-            .on_press(Message::Leave(asked.clone()))
-            .on_key(move |keystroke| {
-                if !keystroke.pressed {
-                    return None;
-                }
-                if keystroke.keysym == Keysym::Escape {
-                    return Some(Message::Leave(leave.clone()));
-                }
-                if !keystroke.modifiers.alt {
-                    return None;
-                }
-                let typed = keystroke.text.to_lowercase().chars().next();
-                if typed.is_some() && typed == answer_key {
-                    Some(Message::Answer(answer.clone()))
-                } else if typed.is_some() && typed == cancel_key {
-                    Some(Message::Leave(leave.clone()))
-                } else {
-                    None
-                }
-            });
+        let dimmed = dimmed_card(
+            style,
+            column(content),
+            Message::Kept,
+            Message::Leave(asked.clone()),
+        )
+        .on_key(move |keystroke| {
+            if !keystroke.pressed {
+                return None;
+            }
+            if keystroke.keysym == Keysym::Escape {
+                return Some(Message::Leave(leave.clone()));
+            }
+            if !keystroke.modifiers.alt {
+                return None;
+            }
+            let typed = keystroke.text.to_lowercase().chars().next();
+            if typed.is_some() && typed == answer_key {
+                Some(Message::Answer(answer.clone()))
+            } else if typed.is_some() && typed == cancel_key {
+                Some(Message::Leave(leave.clone()))
+            } else {
+                None
+            }
+        });
         layer(
             id,
             LayerOptions {
