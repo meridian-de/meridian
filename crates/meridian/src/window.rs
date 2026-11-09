@@ -865,6 +865,12 @@ impl Window {
                 .is_some_and(|parent| parent.client() != self.wl_surface().client())
     }
 
+    /// Of a single size its client allows, as some dialogs and games are.
+    pub fn one_size(&self) -> bool {
+        let (min, max) = self.size_limits();
+        min.w > 0 && min.h > 0 && min == max
+    }
+
     fn size_limits(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {
         if let Some(x11) = self.x11() {
             return (

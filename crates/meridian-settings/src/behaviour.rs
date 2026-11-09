@@ -316,7 +316,7 @@ impl Page for Behaviour {
                     behaviour,
                     meridian_device::DEVICE_TYPE,
                     gettext("Device Type"),
-                    gettext("Picks the panel's and the dock's defaults; settings changed by hand keep their values"),
+                    gettext("Picks the defaults of the panel, the dock and the gestures, and on a phone keeps windows filling the screen; settings changed by hand keep their values"),
                     std::iter::once(Choice::new(
                         "automatic",
                         gettext_f(

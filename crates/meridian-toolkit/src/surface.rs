@@ -134,6 +134,10 @@ pub struct WindowState {
     pub active: bool,
     pub maximized: bool,
     pub fullscreen: bool,
+    /// The compositor offers no maximizing or restoring, as when it keeps
+    /// the window filling a phone's display: a button for it would do
+    /// nothing.
+    pub no_maximize: bool,
 }
 
 #[derive(Debug, Default)]
@@ -150,6 +154,7 @@ pub(crate) struct Told {
     entered: Vec<WlOutput>,
     pub(crate) cursor: Option<Cursor>,
     window: Option<WindowState>,
+    no_maximize: bool,
     close_asked: bool,
     orphaned: bool,
     keeps_shortcuts: bool,
@@ -1139,7 +1144,10 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
             } => {
                 let side = |side: i32| u32::try_from(side).unwrap_or(0);
                 told.size = Some((side(width), side(height)));
-                let mut state = WindowState::default();
+                let mut state = WindowState {
+                    no_maximize: told.no_maximize,
+                    ..WindowState::default()
+                };
                 for named in states
                     .chunks_exact(4)
                     .filter_map(|bytes| bytes.try_into().ok())
@@ -1154,6 +1162,13 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
                     }
                 }
                 told.window = Some(state);
+            }
+            xdg_toplevel::Event::WmCapabilities { capabilities } => {
+                let maximize = u32::from(xdg_toplevel::WmCapabilities::Maximize);
+                told.no_maximize = !capabilities
+                    .chunks_exact(4)
+                    .filter_map(|bytes| bytes.try_into().ok())
+                    .any(|bytes| u32::from_ne_bytes(bytes) == maximize);
             }
             xdg_toplevel::Event::Close => told.close_asked = true,
             _ => return,

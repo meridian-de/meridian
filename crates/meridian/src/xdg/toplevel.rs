@@ -75,6 +75,9 @@ pub struct ToplevelState {
     pub states: States,
     /// Who draws its frame, told to a toplevel that asked about it.
     pub decoration: Option<Mode>,
+    /// Held maximized, as on a phone's display: told it cannot be
+    /// maximized, it leaves out a button that would do nothing.
+    pub held_maximized: bool,
 }
 
 /// An app's window, from its `xdg_toplevel`'s creation until its client
@@ -253,12 +256,14 @@ impl Toplevel {
     /// Tells it its size and states, changed or not.
     pub fn send_configure(&self) -> Serial {
         let serial = Serial::next();
-        let (asked, first, bounds_changed, decoration) = {
+        let (asked, capabilities_changed, bounds_changed, decoration) = {
             let mut inner = self.inner();
             let asked = inner.asked;
             let told = inner.configures.told();
             let first = !inner.configures.configured;
             let bounds_changed = told.is_none_or(|told| told.bounds != asked.bounds);
+            let capabilities_changed =
+                first || told.is_none_or(|told| told.held_maximized != asked.held_maximized);
             let decoration = inner
                 .decoration
                 .as_ref()
@@ -271,7 +276,12 @@ impl Toplevel {
                 inner.decoration_told = true;
             }
             inner.configures.sent(serial, asked);
-            (asked, first, first || bounds_changed, decoration)
+            (
+                asked,
+                capabilities_changed,
+                first || bounds_changed,
+                decoration,
+            )
         };
         let Some(object) = self.object() else {
             return serial;
@@ -284,7 +294,7 @@ impl Toplevel {
             let bounds = asked.bounds.unwrap_or_default();
             object.configure_bounds(bounds.w, bounds.h);
         }
-        if first && version >= xdg_toplevel::EVT_WM_CAPABILITIES_SINCE {
+        if capabilities_changed && version >= xdg_toplevel::EVT_WM_CAPABILITIES_SINCE {
             use xdg_toplevel::WmCapabilities;
             let capabilities = [
                 WmCapabilities::WindowMenu,
@@ -295,6 +305,9 @@ impl Toplevel {
             object.wm_capabilities(
                 capabilities
                     .into_iter()
+                    .filter(|&capability| {
+                        !asked.held_maximized || capability != WmCapabilities::Maximize
+                    })
                     .flat_map(|capability| u32::from(capability).to_ne_bytes())
                     .collect(),
             );

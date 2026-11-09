@@ -602,9 +602,9 @@ impl Settings {
         });
         let sections: Vec<_> = sections.collect();
         let start = (!self.buttons.start.is_empty())
-            .then(|| window_buttons(&self.buttons.start, self.state.maximized, &Message::Close));
+            .then(|| window_buttons(&self.buttons.start, self.state, &Message::Close));
         let end = (self.narrow() && !self.buttons.end.is_empty())
-            .then(|| window_buttons(&self.buttons.end, self.state.maximized, &Message::Close));
+            .then(|| window_buttons(&self.buttons.end, self.state, &Message::Close));
         column([
             header_bar(gettext("Settings"), start, end).key("header"),
             sidebar(sections).expand(true, true).key("pages"),
@@ -629,14 +629,14 @@ impl Settings {
         let start = if self.narrow() && !self.buttons.start.is_empty() {
             Some(window_buttons(
                 &self.buttons.start,
-                self.state.maximized,
+                self.state,
                 &Message::Close,
             ))
         } else {
             None
         };
         let end = (!self.buttons.end.is_empty())
-            .then(|| window_buttons(&self.buttons.end, self.state.maximized, &Message::Close));
+            .then(|| window_buttons(&self.buttons.end, self.state, &Message::Close));
         let content = match &self.pages[self.shown] {
             Some(page) => page.view(&self.ui, style),
             None => empty(),

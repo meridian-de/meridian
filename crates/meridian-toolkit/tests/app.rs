@@ -4075,6 +4075,32 @@ fn a_window_moves_by_its_title_bar_grows_by_its_button_and_closes_when_asked() {
         .unwrap();
 }
 
+#[test]
+fn a_window_on_a_phone_is_told_it_stays_maximized() {
+    let session = Session::builder()
+        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Windowed {
+                open: true,
+                states: Vec::new(),
+            });
+            run_until("told it is maximized for good", || {
+                app.with(|windowed| {
+                    windowed
+                        .states
+                        .last()
+                        .is_some_and(|state| state.maximized && state.no_maximize)
+                })
+            });
+        })
+        .unwrap();
+}
+
 struct Rounded;
 
 impl Component for Rounded {

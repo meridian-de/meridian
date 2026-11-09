@@ -2157,6 +2157,12 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Client {
             {
                 client.windows[index].size = (width, height);
             }
+            xdg_toplevel::Event::WmCapabilities { capabilities } => {
+                let maximize = u32::from(xdg_toplevel::WmCapabilities::Maximize);
+                client.hear(Heard::Maximizable(capabilities.chunks_exact(4).any(
+                    |word| word.try_into().ok().map(u32::from_ne_bytes) == Some(maximize),
+                )));
+            }
             xdg_toplevel::Event::Close if client.options.stays_open => {}
             xdg_toplevel::Event::Close => {
                 let window = &mut client.windows[index];

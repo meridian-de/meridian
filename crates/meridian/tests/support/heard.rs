@@ -112,6 +112,8 @@ pub enum Heard {
     Timeline(super::solid::SharedTimeline),
     /// Whether the compositor frames its window, as xdg-decoration tells.
     Decorated(bool),
+    /// Whether the compositor said its window can be maximized.
+    Maximizable(bool),
     /// A popup it opened is shown.
     PopupShown,
     /// The compositor dismissed a popup it opened.

@@ -503,6 +503,8 @@ impl Store {
                 behaviour.boolean("on-screen-keyboard-opens");
             desktop.behaviour.on_screen_keyboard_pinned =
                 behaviour.boolean("on-screen-keyboard-pinned");
+            desktop.behaviour.phone =
+                meridian_device::Device::of(Some(behaviour)) == meridian_device::Device::Phone;
             desktop.behaviour.bottom_edge_gestures =
                 followed_device(behaviour, "bottom-edge-gestures")
                     .get()

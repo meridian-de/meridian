@@ -1843,6 +1843,8 @@ mod dock {
     /// its row shows so: one down from there hides it always.
     #[test]
     fn a_phone_s_dock_dodges_windows_until_set() {
+        // On a phone the window fills the display, its rows further right.
+        const AUTO_HIDE_FILLING: (i32, i32) = (700, 371);
         let settings = Settings::start(
             Session::builder()
                 .size(1600, 900)
@@ -1850,8 +1852,14 @@ mod dock {
                 .setting("org/meridian/dock", "magnification", "true")
                 .setting("org/meridian/behaviour", "device-type", "'phone'"),
         );
+        let compositor = settings.session.compositor();
+        wait_until("the window filling the display", || {
+            compositor.window(settings.window).maximized
+        });
+        compositor.settle();
         settings.open(Page::Dock);
-        settings.pick(VISIBILITY, &["Down"]);
+        settings.click_to_open(AUTO_HIDE_FILLING.0, AUTO_HIDE_FILLING.1);
+        settings.keys(&["Down", "Return"]);
         settings.wait_value(DOCK, "visibility", "'autohide'");
     }
 

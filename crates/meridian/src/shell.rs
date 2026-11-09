@@ -280,8 +280,12 @@ impl State {
         if !fitted {
             window.ask_size(size);
         }
+        let held = self.phone_holds(window);
         if let Some(toplevel) = window.toplevel() {
-            toplevel.with_asked(|state| state.bounds = bounds);
+            toplevel.with_asked(|state| {
+                state.bounds = bounds;
+                state.held_maximized = held;
+            });
         }
         window.tell_states();
         window.configure_anyway();
@@ -962,7 +966,7 @@ impl State {
         self.arrange(id, fit, fullscreen);
     }
 
-    fn home_output(&self, window: &Window) -> Option<Output> {
+    pub(crate) fn home_output(&self, window: &Window) -> Option<Output> {
         if let Some(output) = window.filling() {
             return Some(output.clone());
         }
@@ -1052,6 +1056,7 @@ impl State {
     }
 
     pub(crate) fn arrange(&mut self, id: WindowId, fit: Fit, fullscreen: Option<Output>) {
+        let fit = self.phone_fit(id, fit);
         let Some(window) = self.shell.window(id) else {
             return;
         };
@@ -1093,10 +1098,16 @@ impl State {
         };
         let border = self.shell.desktop.look.border;
         let made_up = self.made_up_floating(id);
+        let held = self
+            .shell
+            .window(id)
+            .is_some_and(|window| self.phone_holds(window));
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };
-        let gaps = if window.maximized() {
+        let gaps = if held {
+            TileGaps::default()
+        } else if window.maximized() {
             maximized_gaps
         } else {
             gaps

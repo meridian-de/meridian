@@ -1,0 +1,120 @@
+//! Windows on a phone's own display: held maximized with no room around
+//! them, while dialogs float and another display lays windows out as a
+//! desktop does.
+
+mod support;
+
+use meridian::control::{Request, Switch};
+
+use support::{Heard, Session, Solid, frame, wait_until};
+
+fn phone() -> Session {
+    Session::configured(|config| config.desktop.behaviour.phone = true)
+}
+
+#[test]
+fn an_app_s_window_fills_a_phone_s_display_with_no_room_around_it() {
+    let session = phone();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    let (width, height) = session.size;
+    wait_until(
+        || frame(&session.window(window.id)) == (0, 0, width, height),
+        "the window filling the display",
+    );
+    assert!(session.window(window.id).maximized);
+}
+
+#[test]
+fn a_window_on_a_phone_stays_maximized_and_in_place() {
+    let session = phone();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    wait_until(
+        || session.window(window.id).maximized,
+        "the window maximized",
+    );
+    let held = frame(&session.window(window.id));
+    session.maximize(window.id, Switch::Off);
+    session.settle();
+    session.drag((400, 15), (600, 300));
+    session.settle();
+    let after = session.window(window.id);
+    assert!(after.maximized, "{after:?}");
+    assert_eq!(frame(&after), held);
+}
+
+#[test]
+fn an_app_on_a_phone_is_told_its_window_cannot_be_maximized_and_elsewhere_that_it_can() {
+    let session = Session::start();
+    let (client, _) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200).with_input());
+    let heard = client.heard();
+    heard.wait_for("maximizable", |heard| *heard == Heard::Maximizable(true));
+    session.change_settings(|desktop| desktop.behaviour.phone = true);
+    heard.wait_for("not maximizable", |heard| {
+        *heard == Heard::Maximizable(false)
+    });
+}
+
+#[test]
+fn a_dialog_on_a_phone_floats() {
+    let session = phone();
+    let (_client, dialog) =
+        session.open_window(Solid::new("question", 0xFF0000).size(300, 200).modal());
+    session.maximize(dialog.id, Switch::Off);
+    session.settle();
+    assert!(!session.window(dialog.id).maximized);
+}
+
+#[test]
+fn a_window_of_one_size_on_a_phone_floats() {
+    let session = phone();
+    let (_client, window) = session.open_window(
+        Solid::new("fixed", 0xFF0000)
+            .size(300, 200)
+            .min_size(300, 200)
+            .max_size(300, 200),
+    );
+    assert!(!session.window(window.id).maximized);
+}
+
+#[test]
+fn turned_into_a_phone_the_windows_open_fill_its_display() {
+    let session = Session::start();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
+    assert!(!window.maximized);
+    session.change_settings(|desktop| desktop.behaviour.phone = true);
+    wait_until(
+        || session.window(window.id).maximized,
+        "the window maximized",
+    );
+}
+
+#[test]
+fn a_window_on_a_display_plugged_into_a_phone_is_laid_out_as_on_a_desktop() {
+    let session = phone();
+    let meridian::control::Response::Output(own) = session.request(Request::Plug {
+        name: Some("DSI-1".to_owned()),
+        mode: None,
+    }) else {
+        panic!("no display plugged in");
+    };
+    let monitor = session
+        .outputs()
+        .into_iter()
+        .find(|output| output.name != own.name)
+        .expect("the display beside the phone's");
+    session.request(Request::Pointer(meridian::control::PointerAction::MoveTo {
+        x: f64::from(monitor.x + monitor.width / 2),
+        y: f64::from(monitor.y + monitor.height / 2),
+    }));
+    let (_client, window) = session.open_window(Solid::new("elsewhere", 0xFF0000).size(300, 200));
+    assert!(!session.window(window.id).maximized);
+    session.request(Request::Pointer(meridian::control::PointerAction::MoveTo {
+        x: f64::from(own.x + 10),
+        y: f64::from(own.y + 10),
+    }));
+    let (_own_client, held) = session.open_window(Solid::new("held", 0x00FF00).size(300, 200));
+    wait_until(
+        || session.window(held.id).maximized,
+        "the window on the phone's own display maximized",
+    );
+}

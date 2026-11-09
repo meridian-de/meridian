@@ -303,7 +303,7 @@ impl State {
             .cloned()
     }
 
-    fn turning_output(&self) -> Option<Output> {
+    pub(crate) fn turning_output(&self) -> Option<Output> {
         let outputs = &self.shell.outputs;
         self.built_in_output()
             .or_else(|| (outputs.len() == 1).then(|| outputs[0].clone()))

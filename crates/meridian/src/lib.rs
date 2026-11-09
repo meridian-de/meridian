@@ -53,6 +53,7 @@ mod outputs;
 mod overview;
 mod pacing;
 mod performance;
+mod phone;
 mod picking;
 mod picture_in_picture;
 mod pointer;

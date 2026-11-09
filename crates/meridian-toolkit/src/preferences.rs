@@ -7,6 +7,7 @@ use meridian_i18n::gettext;
 use meridian_style::{DIM, Style};
 
 use crate::access::Role;
+use crate::surface::WindowState;
 use crate::view::{
     Align, Axis, HEADING_FONT, Paint, Sides, View, WindowControl, column, empty, icon, label,
     overlay, row, scroll,
@@ -93,12 +94,20 @@ impl ButtonLayout {
 }
 
 /// The window's `buttons`, closing it telling `close`; the maximize button
-/// shows that it restores while the window is `maximized`.
-pub fn window_buttons<M: Clone>(buttons: &[WindowButton], maximized: bool, close: &M) -> View<M> {
-    row(buttons.iter().map(|&button| {
+/// shows that it restores while the window is maximized, and is left out
+/// where the compositor offers no maximizing.
+pub fn window_buttons<M: Clone>(
+    buttons: &[WindowButton],
+    state: WindowState,
+    close: &M,
+) -> View<M> {
+    let shown = buttons
+        .iter()
+        .filter(|&&button| button != WindowButton::Maximize || !state.no_maximize);
+    row(shown.map(|&button| {
         let (name, called, pressed) = match button {
             WindowButton::Minimize => ("window-minimize-symbolic", gettext("Minimize"), None),
-            WindowButton::Maximize if maximized => {
+            WindowButton::Maximize if state.maximized => {
                 ("window-restore-symbolic", gettext("Restore"), None)
             }
             WindowButton::Maximize => ("window-maximize-symbolic", gettext("Maximize"), None),

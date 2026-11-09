@@ -576,3 +576,19 @@ fn on_a_phone_one_finger_along_the_bottom_goes_between_workspaces_until_set_not_
         "the workspace changed with the gesture set off"
     );
 }
+
+#[test]
+fn set_as_a_phone_the_session_fills_its_display_with_each_window() {
+    let keyfile = Keyfile::new(&[("org/meridian/behaviour", &[("device-type", "'phone'")])]);
+    let session = keyfile.session();
+    let (_client, window) = session.open_window(Solid::new("held", 0xFF0000));
+    wait_until(
+        || {
+            session
+                .windows()
+                .iter()
+                .any(|shown| shown.id == window.id && shown.maximized)
+        },
+        "the window maximized",
+    );
+}
