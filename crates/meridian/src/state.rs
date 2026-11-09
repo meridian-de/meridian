@@ -817,7 +817,8 @@ impl State {
             spawner: None,
             priority: config.cgroups.clone().map(|places| {
                 let bus = session::bus_address(&config.environment, gio::BusType::Session);
-                Priority::start(places, bus)
+                let system = session::bus_address(&config.environment, gio::BusType::System);
+                Priority::start(places, bus, system)
             }),
             pictures,
             shm_reader: crate::shm::Reader::start(&handle),

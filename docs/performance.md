@@ -57,7 +57,16 @@ to it:
 - **CPU**: when the CPU is fully busy, background apps wait longer. On by
   default. Where a resource daemon that weighs apps by the window in use
   runs, it is told which app that is, and its own weights for the CPU and
-  the disk are the ones kept.
+  the disk are the ones kept. Except on the power saver profile, the app in
+  use is also scheduled as needing at least half of the fastest core: the
+  scheduler cannot see a missed frame, and an app drawing every frame can
+  otherwise settle on a small core or a low clock at half its frame rate.
+  This needs a
+  kernel with CPU clamps for cgroups, a clock that follows how busy the CPU
+  is (the `schedutil` governor) and the `meridian-dmem` system service,
+  which lifts the clamp of the user's slices above the app. With a driver
+  that picks its own clock, as amd-pstate and intel_pstate do in their
+  active mode, it changes nothing.
 - **Graphics memory**: when VRAM runs out, background apps are moved to
   system memory first. On by default. This needs the kernel's dmem cgroup
   controller and the `meridian-dmem` system service, which keeps memory for

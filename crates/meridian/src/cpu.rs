@@ -7,6 +7,17 @@
 //! unit, and given back as it loses the focus; a Meridian started again
 //! gives back what one before it left weighted.
 //!
+//! The unit's cgroup is also given a least CPU utilization
+//! (`cpu.uclamp.min`), but on power saver: the scheduler cannot see a
+//! missed frame, and on a CPU with small cores, or one whose clock follows
+//! how busy it is, an app drawing every frame can otherwise settle on a
+//! small core or a low clock at half its frame rate. A cgroup's clamp is
+//! capped by its parents': app.slice is the session's to lift while its
+//! unit is, the parents above it are root's (meridian-dmem). Both are
+//! lifted only where the cpu controller is on for their children, which
+//! otherwise run at their parent's clamp; systemd turns it on with the
+//! weight. Clamps from before are kept on the cgroups as the weight is.
+//!
 //! The cgroup is also marked in use or not in the shared
 //! `user.xdg.inactive-since` attribute, for resource daemons that watch
 //! app.slice and weigh a unit themselves, CPU and IO, each time its cgroup's
@@ -16,18 +27,18 @@
 //! ones that stay, rather than whichever reached systemd last.
 
 use std::{
+    cell::RefCell,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
     thread,
 };
 
 use gio::prelude::*;
-use meridian_dmem::Places;
+use meridian_dmem::{CLAMP_BEFORE, FOCUSED_UCLAMP_MIN, Places};
 use rustix::fs::XattrFlags;
 use tracing::{info, warn};
 
@@ -47,40 +58,65 @@ const BEFORE: &str = "user.meridian.cpu-weight";
 
 const INACTIVE_SINCE: &str = "user.xdg.inactive-since";
 
+const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
+const PROFILES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
+
 pub struct Cpu {
-    teller: mpsc::Sender<(String, bool)>,
+    teller: glib::MainContext,
     weighted: Option<String>,
     reachable: Arc<AtomicBool>,
 }
 
 impl Cpu {
     /// Weighs CPU time toward the user's apps, where their systemd can, told
-    /// on the session bus at `address`, or Meridian's own with none.
-    pub fn start(places: &Places, uid: u32, address: Option<String>) -> Option<Self> {
+    /// on the session bus at `address`, or Meridian's own with none. The
+    /// power profile is followed on the system bus at `system`, or the
+    /// system's own where `places` are the system's.
+    pub fn start(
+        places: &Places,
+        uid: u32,
+        address: Option<String>,
+        system: Option<String>,
+    ) -> Option<Self> {
         if !places.weighs_cpu(uid) {
             info!("CPU is not prioritized: the user's systemd has no cpu controller");
             return None;
         }
         let apps = places.user_manager(uid).join("app.slice");
-        let (teller, told) = mpsc::channel::<(String, bool)>();
+        let follows_profile = system.is_some() || *places == Places::system();
+        let teller = glib::MainContext::new();
+        let told = teller.clone();
         let reachable = Arc::new(AtomicBool::new(true));
         let unreachable = Arc::clone(&reachable);
         thread::Builder::new()
             .name("cpu".to_owned())
             .spawn(move || {
-                let Some(bus) = session::bus(address.as_deref()) else {
-                    unreachable.store(false, Ordering::Relaxed);
-                    return;
-                };
-                for unit in left_weighted(&apps) {
-                    give_back(&bus, &apps, &unit);
-                }
-                for (unit, weighted) in told {
-                    if weighted {
-                        weigh(&bus, &apps, &unit);
-                    } else {
+                let ran = told.with_thread_default(|| {
+                    let Some(bus) = session::bus(address.as_deref()) else {
+                        unreachable.store(false, Ordering::Relaxed);
+                        return;
+                    };
+                    for unit in left_weighted(&apps) {
                         give_back(&bus, &apps, &unit);
                     }
+                    for cgroup in left_lifted(&apps) {
+                        lower(&cgroup);
+                    }
+                    let system = follows_profile
+                        .then(|| session::system_bus(system.as_deref()))
+                        .flatten();
+                    let _profile = system.as_ref().map(follow_profile);
+                    let saving = system.as_ref().is_some_and(power_saver);
+                    TELLER.set(Some(Teller {
+                        bus,
+                        apps,
+                        saving,
+                        weighted: None,
+                    }));
+                    glib::MainLoop::new(Some(&told), false).run();
+                });
+                if let Err(error) = ran {
+                    warn!("CPU is not prioritized: {error}");
                 }
             })
             .ok()?;
@@ -96,13 +132,9 @@ impl Cpu {
         if unit == self.weighted {
             return;
         }
-        if let Some(previous) = self.weighted.take() {
-            let _ = self.teller.send((previous, false));
-        }
-        if let Some(unit) = &unit {
-            let _ = self.teller.send((unit.clone(), true));
-        }
-        self.weighted = unit;
+        self.weighted.clone_from(&unit);
+        self.teller
+            .invoke(move || with_teller(|teller| teller.weigh_for(unit)));
     }
 
     /// Whether the weights set reach systemd: not without the session bus.
@@ -114,6 +146,172 @@ impl Cpu {
     pub fn weighted(&self) -> Option<&str> {
         self.weighted.as_deref()
     }
+}
+
+thread_local! {
+    static TELLER: RefCell<Option<Teller>> = const { RefCell::new(None) };
+}
+
+struct Teller {
+    bus: gio::DBusConnection,
+    apps: PathBuf,
+    saving: bool,
+    weighted: Option<String>,
+}
+
+impl Teller {
+    fn weigh_for(&mut self, unit: Option<String>) {
+        if let Some(previous) = self.weighted.take() {
+            if !self.saving {
+                self.unboost(&previous);
+            }
+            give_back(&self.bus, &self.apps, &previous);
+        }
+        if let Some(unit) = &unit {
+            weigh(&self.bus, &self.apps, unit);
+            if !self.saving {
+                self.boost(unit);
+            }
+        }
+        self.weighted = unit;
+    }
+
+    fn profile_told(&mut self, saving: bool) {
+        if saving == self.saving {
+            return;
+        }
+        self.saving = saving;
+        if let Some(unit) = self.weighted.clone() {
+            if saving {
+                self.unboost(&unit);
+            } else {
+                self.boost(&unit);
+            }
+        }
+    }
+
+    fn boost(&self, unit: &str) {
+        if !controls_cpu_below(&self.apps) {
+            return;
+        }
+        lift(&self.apps.join(unit));
+        lift(&self.apps);
+    }
+
+    fn unboost(&self, unit: &str) {
+        lower(&self.apps);
+        lower(&self.apps.join(unit));
+    }
+}
+
+fn with_teller(change: impl FnOnce(&mut Teller)) {
+    TELLER.with_borrow_mut(|teller| {
+        if let Some(teller) = teller {
+            change(teller);
+        }
+    });
+}
+
+fn follow_profile(bus: &gio::DBusConnection) -> gio::SignalSubscription {
+    bus.subscribe_to_signal(
+        Some(PROFILES),
+        Some("org.freedesktop.DBus.Properties"),
+        Some("PropertiesChanged"),
+        Some(PROFILES_PATH),
+        Some(PROFILES),
+        gio::DBusSignalFlags::NONE,
+        |signal| {
+            let changed = glib::VariantDict::new(Some(&signal.parameters.child_value(1)));
+            if let Some(profile) = changed.lookup::<String>("ActiveProfile").ok().flatten() {
+                with_teller(|teller| teller.profile_told(profile == "power-saver"));
+            }
+        },
+    )
+}
+
+fn power_saver(bus: &gio::DBusConnection) -> bool {
+    bus.call_sync(
+        Some(PROFILES),
+        PROFILES_PATH,
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&(PROFILES, "ActiveProfile").to_variant()),
+        Some(glib::VariantTy::new("(v)").expect("the reply's type")),
+        gio::DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+    )
+    .ok()
+    .and_then(|reply| reply.child_value(0).as_variant()?.get::<String>())
+    .is_some_and(|profile| profile == "power-saver")
+}
+
+fn controls_cpu_below(cgroup: &Path) -> bool {
+    fs::read_to_string(cgroup.join("cgroup.subtree_control"))
+        .is_ok_and(|controllers| controllers.split_whitespace().any(|name| name == "cpu"))
+}
+
+fn clamp_of(cgroup: &Path) -> Option<f64> {
+    let clamp = fs::read_to_string(cgroup.join("cpu.uclamp.min")).ok()?;
+    match clamp.trim() {
+        "max" => Some(100.0),
+        clamp => clamp.parse().ok(),
+    }
+}
+
+fn lift(cgroup: &Path) {
+    let Some(clamp) = clamp_of(cgroup) else {
+        return;
+    };
+    let kept = rustix::fs::getxattr(cgroup, CLAMP_BEFORE, &mut [0_u8; 0][..]).is_ok();
+    if !kept {
+        let before = format!("{clamp:.2}");
+        if let Err(error) =
+            rustix::fs::setxattr(cgroup, CLAMP_BEFORE, before.as_bytes(), XattrFlags::CREATE)
+        {
+            warn!("the clamp of {} not lifted: {error}", cgroup.display());
+            return;
+        }
+    }
+    if clamp < f64::from(FOCUSED_UCLAMP_MIN) {
+        write_clamp(cgroup, &FOCUSED_UCLAMP_MIN.to_string());
+    }
+}
+
+fn lower(cgroup: &Path) {
+    let mut before = [0; 16];
+    let Ok(length) = rustix::fs::getxattr(cgroup, CLAMP_BEFORE, &mut before[..]) else {
+        return;
+    };
+    if let Ok(before) = std::str::from_utf8(&before[..length]) {
+        write_clamp(cgroup, before);
+    }
+    let _ = rustix::fs::removexattr(cgroup, CLAMP_BEFORE);
+}
+
+fn write_clamp(cgroup: &Path, clamp: &str) {
+    // An app gone meanwhile takes its cgroup along.
+    if let Err(error) = fs::write(cgroup.join("cpu.uclamp.min"), clamp)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        warn!("the clamp of {} not set: {error}", cgroup.display());
+    }
+}
+
+fn left_lifted(apps: &Path) -> Vec<PathBuf> {
+    let lifted =
+        |cgroup: &Path| rustix::fs::getxattr(cgroup, CLAMP_BEFORE, &mut [0_u8; 0][..]).is_ok();
+    let mut cgroups: Vec<PathBuf> = fs::read_dir(apps)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|cgroup| lifted(cgroup))
+        .collect();
+    if lifted(apps) {
+        cgroups.insert(0, apps.to_owned());
+    }
+    cgroups
 }
 
 fn left_weighted(apps: &Path) -> Vec<String> {

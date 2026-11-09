@@ -40,7 +40,7 @@ crash in one never takes the others down, and systemd brings it back.
 | `meridian-portal` | `xdg-desktop-portal-meridian`, the portal backend; started when first asked |
 
 `meridian-dmem` is a system service rather than a part of the session: it is
-root's half of keeping graphics memory for the app in use (see
+root's half of keeping graphics memory and CPU speed for the app in use (see
 [performance](performance.md)).
 
 Every part follows one policy, set in a drop-in shared by all of them:

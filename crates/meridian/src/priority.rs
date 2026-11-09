@@ -38,11 +38,12 @@ pub struct Priority {
 
 impl Priority {
     /// Prioritizes apps in `places`, telling systemd on the session bus at
-    /// `address`, or Meridian's own with none.
-    pub fn start(places: Places, address: Option<String>) -> Self {
+    /// `address`, or Meridian's own with none, and following the power
+    /// profile on the system bus at `system`.
+    pub fn start(places: Places, address: Option<String>, system: Option<String>) -> Self {
         let uid = rustix::process::getuid().as_raw();
         Self {
-            cpu: Cpu::start(&places, uid, address),
+            cpu: Cpu::start(&places, uid, address, system),
             vram: Vram::start(&places, uid),
             places,
             uid,

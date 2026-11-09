@@ -96,6 +96,72 @@ impl Places {
     }
 }
 
+/// The least CPU utilization, in percent, the focused app's cgroup is
+/// given (`cpu.uclamp.min`): enough on a CPU with small cores, or one whose
+/// clock follows how busy it is, for a frame's work to be done at a
+/// mid clock, without the clock and the big cores every busy task would
+/// get with more.
+pub const FOCUSED_UCLAMP_MIN: u32 = 50;
+
+/// The extended attribute on a cgroup whose clamp Meridian lifted, keeping
+/// the clamp to give it back: a service that sets clamps for the whole
+/// session sets this one in its place, and the clamp itself only higher.
+pub const CLAMP_BEFORE: &str = "user.meridian.uclamp-min";
+
+/// Lifts the clamp of each user's slices, and of their systemd, to at least
+/// [`FOCUSED_UCLAMP_MIN`]: a cgroup's clamp is capped by its parents', which
+/// the kernel starts at 0, and the session lifts the focused app's and
+/// app.slice's from there. Only a cgroup whose children have the cpu
+/// controller is lifted; theirs would otherwise run at its clamp. A higher
+/// clamp stays, marked with [`CLAMP_BEFORE`] all the same, so that it is
+/// not lowered under the focused app's. Answers whether there is a clamp to
+/// lift.
+pub fn lift_users_clamps(places: &Places) -> bool {
+    let users = places.cgroups.join("user.slice");
+    if !users.join("cpu.uclamp.min").exists() {
+        return false;
+    }
+    let mut cgroups = vec![users.clone()];
+    for slice in children(&users, "user-", ".slice") {
+        cgroups.extend(children(&slice, "user@", ".service"));
+        cgroups.push(slice);
+    }
+    for cgroup in &cgroups {
+        if let Err(error) = lift_clamp(cgroup)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!("the clamp of {} not lifted: {error}", cgroup.display());
+        }
+    }
+    true
+}
+
+fn lift_clamp(cgroup: &Path) -> io::Result<()> {
+    let below = fs::read_to_string(cgroup.join("cgroup.subtree_control"))?;
+    if !below.split_whitespace().any(|name| name == "cpu") {
+        return Ok(());
+    }
+    let file = cgroup.join("cpu.uclamp.min");
+    let read = fs::read_to_string(&file)?;
+    let clamp = match read.trim() {
+        "max" => 100.0,
+        clamp => clamp.parse().unwrap_or(0.0),
+    };
+    match rustix::fs::setxattr(
+        cgroup,
+        CLAMP_BEFORE,
+        read.trim().as_bytes(),
+        rustix::fs::XattrFlags::CREATE,
+    ) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(error) => return Err(error.into()),
+    }
+    if clamp < f64::from(FOCUSED_UCLAMP_MIN) {
+        write(&file, &FOCUSED_UCLAMP_MIN.to_string())?;
+    }
+    Ok(())
+}
+
 /// A GPU's memory, as the controller names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Region {
@@ -191,7 +257,8 @@ pub fn hold(cgroup: &Path, regions: &[Region], holders: usize) -> io::Result<()>
     Ok(())
 }
 
-fn children(parent: &Path, prefix: &str, suffix: &str) -> Vec<PathBuf> {
+/// The cgroups under `parent` named `prefix`…`suffix`.
+pub fn children(parent: &Path, prefix: &str, suffix: &str) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(parent) else {
         return Vec::new();
     };
@@ -341,6 +408,49 @@ mod tests {
         ] {
             assert_eq!(read(cgroup, "dmem.min"), "drm/card/vram0 200", "{cgroup:?}");
         }
+    }
+
+    #[test]
+    fn users_clamps_are_lifted_where_their_children_have_the_cpu_controller() {
+        let (_directory, places) = tree();
+        let users = places.cgroups.join("user.slice");
+        assert!(!lift_users_clamps(&places), "lifted without clamps");
+        let lifted = places.user_manager(1000);
+        let slice = lifted.parent().unwrap().to_owned();
+        let higher = places.user_manager(1001);
+        let higher_slice = higher.parent().unwrap().to_owned();
+        let other = places.user_manager(1002);
+        let other_slice = other.parent().unwrap().to_owned();
+        for (cgroup, below, clamp) in [
+            (&users, "cpu memory", "0.00"),
+            (&slice, "cpu memory", "25.00"),
+            (&lifted, "cpu memory pids", "0.00"),
+            (&higher_slice, "cpu", "max"),
+            (&higher, "cpu", "85.00"),
+            (&other_slice, "cpu", "0.00"),
+            // Its units would all run at its clamp.
+            (&other, "memory pids", "0.00"),
+        ] {
+            fs::create_dir_all(cgroup).unwrap();
+            fs::write(cgroup.join("cgroup.subtree_control"), below).unwrap();
+            fs::write(cgroup.join("cpu.uclamp.min"), clamp).unwrap();
+        }
+        assert!(lift_users_clamps(&places));
+        let clamp = |cgroup: &Path| fs::read_to_string(cgroup.join("cpu.uclamp.min")).unwrap();
+        for cgroup in [&users, &slice, &lifted, &other_slice] {
+            assert_eq!(clamp(cgroup), "50", "{cgroup:?}");
+        }
+        assert_eq!(clamp(&higher_slice), "max");
+        assert_eq!(clamp(&higher), "85.00");
+        assert_eq!(clamp(&other), "0.00");
+        let mark = |cgroup: &Path| {
+            let mut before = [0; 16];
+            let length = rustix::fs::getxattr(cgroup, CLAMP_BEFORE, &mut before[..]).ok()?;
+            Some(String::from_utf8_lossy(&before[..length]).into_owned())
+        };
+        assert_eq!(mark(&slice).as_deref(), Some("25.00"));
+        assert_eq!(mark(&higher).as_deref(), Some("85.00"));
+        assert_eq!(mark(&other), None);
     }
 
     #[test]
