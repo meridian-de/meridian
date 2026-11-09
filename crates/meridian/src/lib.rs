@@ -39,6 +39,7 @@ mod handlers;
 mod hdr;
 mod held_pointer;
 mod idle;
+mod idle_dim;
 mod input;
 mod input_capture;
 mod instance;

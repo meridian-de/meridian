@@ -891,6 +891,30 @@ fn displays_go_off_at_idle_and_the_lock_follows() {
 }
 
 #[test]
+fn the_displays_dim_a_sixth_of_the_delay_before_they_go_off_at_idle() {
+    let Some(daemon) = Daemon::start(6, 0) else {
+        return;
+    };
+    let (width, _) = size(&daemon.session);
+    let quarter = daemon.desktop.map(|channel| channel / 4);
+    daemon.keep_busy(Duration::from_millis(300));
+    let started = Instant::now();
+    wait_until("the displays dimmed", || {
+        daemon
+            .session
+            .compositor()
+            .try_screenshot()
+            .is_some_and(|shot| close_to(shot.pixel(width / 2, 100), quarter, 6))
+    });
+    assert!(
+        started.elapsed() > Duration::from_secs(4),
+        "dimmed too soon"
+    );
+    assert!(!daemon.powered().contains(&false), "off before dimmed");
+    wait_until("the displays off", || !daemon.powered().contains(&true));
+}
+
+#[test]
 fn a_visible_inhibitor_keeps_the_displays_on() {
     let Some(daemon) = Daemon::start(1, 2) else {
         return;

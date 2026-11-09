@@ -2870,6 +2870,7 @@ dependencies = [
  "glib-unix",
  "libc",
  "libpam-sys",
+ "meridian-control",
  "meridian-dm",
  "meridian-face",
  "meridian-i18n",

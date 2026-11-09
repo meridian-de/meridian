@@ -112,6 +112,10 @@ impl State {
             },
             Request::Spawn(words) => self.spawn_words(&words),
             Request::OutputPower { output, on } => self.output_power(output.as_deref(), on),
+            Request::Dim(dimmed) => {
+                self.set_dim(dimmed);
+                Response::Done
+            }
             Request::OnScreenKeyboard(switch) => self.on_screen_keyboard_request(switch),
             Request::Fake(Fake::Touchscreen(true)) => {
                 self.add_touchscreen();

@@ -39,6 +39,7 @@ use crate::{
     curtain::Curtain,
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     glass::CardGlass,
+    idle_dim::IdleDim,
     layers::{BELOW, Layer, LayerSurface, layer_geometry, map_of, stacked, top_menu_open},
     lock::Locked,
     on_screen_keyboard,
@@ -206,6 +207,7 @@ pub fn output_elements(
     );
     painter.blackout = blackout;
     painter.curtain(output, shell.curtain.as_ref());
+    painter.idle_dim(output, shell.idle_dim.as_ref());
     let cursor_start = painter.elements.len();
     if cursor {
         painter.cursor(&shell.cursor, shell.pointer);
@@ -1181,6 +1183,20 @@ impl<'a> Painter<'a> {
             curtain.id,
             Rectangle::from_size(size),
             [0.0, 0.0, 0.0, alpha],
+        );
+    }
+
+    fn idle_dim(&mut self, output: &Output, dim: Option<&IdleDim>) {
+        let Some(dim) = dim else {
+            return;
+        };
+        let size = output_area(output)
+            .size
+            .to_physical_precise_round(self.place.scale);
+        self.solid(
+            dim.id,
+            Rectangle::from_size(size),
+            [0.0, 0.0, 0.0, dim.alpha(self.now)],
         );
     }
 

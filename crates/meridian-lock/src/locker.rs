@@ -217,6 +217,8 @@ impl Locker {
             .and_then(|daemon| daemon.idle.clone());
         match notice {
             Notice::Idle(Watch::Lock) => self.lock(),
+            Notice::Idle(Watch::Dim) => meridian_control::tell("dim on"),
+            Notice::Resumed(Watch::Dim) => meridian_control::tell("dim off"),
             Notice::Idle(Watch::Blank) => {
                 if let Some(idle) = idle {
                     idle.turn_off();
@@ -303,6 +305,7 @@ impl Locker {
             .as_ref()
             .map_or(0, |screensaver| screensaver.uint("lock-delay"));
         if let Some(idle) = &daemon.idle {
+            idle.watch(Watch::Dim, idle_delay.saturating_mul(1000) / 6 * 5);
             idle.watch(Watch::Blank, idle_delay.saturating_mul(1000));
             idle.watch(
                 Watch::Lock,

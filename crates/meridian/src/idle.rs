@@ -70,6 +70,7 @@ impl State {
     }
 
     pub(crate) fn seat_stirred(&mut self) {
+        self.undim();
         self.idle.used = Instant::now();
         self.shell.performance.input_seen(self.idle.used);
         if self.backend.logs_pacing() {

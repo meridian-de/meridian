@@ -29,6 +29,8 @@ use wayland_protocols_wlr::output_power_management::v1::client::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Watch {
     Lock,
+    /// A sixth of the blank delay before it, for the displays to dim.
+    Dim,
     Blank,
     Suspend,
 }

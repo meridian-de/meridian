@@ -146,6 +146,9 @@ pub fn parse(
         ("overview-search", ["emptied"]) => single(Request::OverviewSearch(SearchSignal::Emptied)),
         ("overview-search", ["ended"]) => single(Request::OverviewSearch(SearchSignal::Ended)),
         ("overview-search", _) => Err("overview-search takes filled, emptied or ended".into()),
+        ("dim", ["on"]) => single(Request::Dim(true)),
+        ("dim", ["off"]) => single(Request::Dim(false)),
+        ("dim", _) => Err("dim takes on or off".into()),
         ("dock-reach", [pixels]) => match pixels.parse::<i32>() {
             Ok(pixels) if pixels >= 0 => single(Request::DockReach(pixels)),
             _ => Err(format!("dock-reach takes a number of pixels, not {pixels}").into()),

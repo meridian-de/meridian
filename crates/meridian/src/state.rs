@@ -307,6 +307,8 @@ pub struct Shell {
     pub style_silent: Vec<ClientId>,
     /// Black over everything, as the session starts, comes back or ends.
     pub curtain: Option<Curtain>,
+    /// The displays dimmed before they turn off when idle.
+    pub idle_dim: Option<crate::idle_dim::IdleDim>,
     pub performance: Performance,
     /// Sets the text of Meridian's own titles and cards.
     pub typesetter: crate::typeset::Typesetter,
@@ -430,6 +432,10 @@ impl Shell {
             || self.canvases_animating()
             || self.theme_fade.is_some()
             || self.curtain.is_some()
+            || self
+                .idle_dim
+                .as_ref()
+                .is_some_and(|dim| dim.moving(Instant::now()))
             || self.wallpaper_fade.is_some()
             || self
                 .locked
@@ -492,6 +498,7 @@ impl Shell {
             self.keep_silent(gone);
         }
         self.curtain.take_if(|curtain| curtain.gone(now));
+        self.idle_dim.take_if(|dim| dim.gone(now));
         self.wallpaper_fade
             .take_if(|fade| fade.alpha(now).is_none());
         self.switcher_leaving

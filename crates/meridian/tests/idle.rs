@@ -6,7 +6,7 @@ use meridian::control::{KeyAction, PointerAction, Request, Switch, WindowInfo};
 use wayland_client::Proxy;
 
 use support::{
-    Heard, Session, Solid,
+    BACKGROUND, Heard, Session, Solid, close_to,
     heard::Running,
     idle::{Idleness, watch},
     locker::Locker,
@@ -128,4 +128,28 @@ fn letting_go_of_the_inhibitor_lets_idle_come() {
     watcher
         .heard()
         .wait_for("idle once let go of", |heard| *heard == Idleness::Idled);
+}
+
+#[test]
+fn dimmed_the_displays_show_a_quarter_as_bright_until_input() {
+    let session = Session::start();
+    let middle = || session.screenshot().pixel(480, 400);
+    session.request(Request::Dim(true));
+    session.settle();
+    let dimmed = middle();
+    let quarter = BACKGROUND.map(|channel| channel / 4);
+    assert!(close_to(dimmed, quarter), "{dimmed:?}, not {quarter:?}");
+
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: 100.0,
+        y: 100.0,
+    }));
+    session.settle();
+    let lit = middle();
+    assert!(close_to(lit, BACKGROUND), "{lit:?} after input");
+
+    session.request(Request::Dim(true));
+    session.request(Request::Dim(false));
+    session.settle();
+    assert!(close_to(middle(), BACKGROUND));
 }

@@ -60,6 +60,7 @@ keeps nothing, and `--dry-run` only checks it.
     meridian output join                # side by side
     meridian output primary DP-1
     meridian output DP-1 power off      # dark until any input, staying in the layout
+    meridian dim on                     # every display a quarter as bright until any input
     meridian output brightness 70%      # the display under the pointer
     meridian output all brightness down 10
 
