@@ -1709,6 +1709,7 @@ impl State {
                 tty.leases.offer(&[]);
                 self.read_input_now();
                 self.reconsider_light();
+                self.reconsider_accelerometer();
             }
             Change::Activated => {
                 info!("the session is back");
@@ -1743,8 +1744,8 @@ impl State {
                 // started away from the front could not set it.
                 self.restore_ten_bit();
                 self.restore_hdr();
-                self.claim_accelerometer_again();
                 self.reconsider_light();
+                self.reconsider_accelerometer();
                 self.queue_frame();
             }
         }

@@ -451,6 +451,7 @@ impl State {
         if self.heads.iter().any(|head| head.output == *output) {
             wl_output::advertise(&self.display, output);
         }
+        self.reconsider_accelerometer();
     }
 
     fn disable(&mut self, output: &Output) {
@@ -460,6 +461,7 @@ impl State {
             self.workspaces_detach(output);
         }
         self.shell.unlit.retain(|other| other != output);
+        self.reconsider_accelerometer();
         self.power_gone(output);
         self.gamma_gone(output);
         self.unplace_layers(output);

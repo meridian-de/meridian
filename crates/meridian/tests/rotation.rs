@@ -121,6 +121,35 @@ fn held_once_turned_the_display_stays_turned_and_follows_again_once_let_go() {
 }
 
 #[test]
+fn the_accelerometer_is_let_go_of_while_the_display_is_dark() {
+    use meridian::control::Request;
+    let session = Session::builder().system_bus().start();
+    let sensors = sensors(&session);
+    let calls = |method| sensors.calls_to(method).len();
+    wait_until("the accelerometer claimed", || {
+        calls("ClaimAccelerometer") == 1
+    });
+    let power = |on| {
+        session
+            .compositor()
+            .request(Request::OutputPower { output: None, on });
+    };
+    power(false);
+    wait_until("the accelerometer let go of in the dark", || {
+        calls("ReleaseAccelerometer") == 1
+    });
+    turn(&sensors, "left-up");
+    power(true);
+    wait_until("the accelerometer claimed once lit", || {
+        calls("ClaimAccelerometer") == 2
+    });
+    wait_until(
+        "the display standing as the device turned in the dark",
+        || size(&session) == (640, 960),
+    );
+}
+
+#[test]
 fn the_overview_open_as_the_display_turns_is_laid_out_on_it_again() {
     use meridian::control::{Request, Response, Switch};
     let session = Session::builder().system_bus().start();

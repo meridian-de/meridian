@@ -315,8 +315,18 @@ impl State {
         self.reconsider_rotation();
     }
 
-    /// Claims the accelerometer while it turns the display, and lets go of
-    /// it otherwise.
+    /// Claims the accelerometer while it could turn a display lit in the
+    /// session in front, and lets go of it otherwise; tells whether the
+    /// rotation is held.
+    pub(crate) fn reconsider_accelerometer(&mut self) -> bool {
+        let held = self.shell.desktop.behaviour.rotation_locked;
+        let lit = self
+            .turning_output()
+            .is_some_and(|output| self.lit(&output));
+        self.claim_accelerometer(!held && lit && self.in_front());
+        held
+    }
+
     fn claim_accelerometer(&mut self, wanted: bool) {
         let rotation = &mut self.rotation;
         let Some(follower) = &rotation.follower else {
@@ -327,15 +337,8 @@ impl State {
         }
     }
 
-    pub(crate) fn claim_accelerometer_again(&self) {
-        if let Some(follower) = &self.rotation.follower {
-            follower.invoke(|| with_follower(|_| {}));
-        }
-    }
-
     pub(crate) fn reconsider_rotation(&mut self) {
-        let held = self.shell.desktop.behaviour.rotation_locked;
-        self.claim_accelerometer(!held);
+        let held = self.reconsider_accelerometer();
         let (false, Some(orientation)) = (held, self.rotation.orientation) else {
             return;
         };
