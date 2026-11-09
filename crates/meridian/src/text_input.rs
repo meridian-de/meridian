@@ -18,6 +18,7 @@ use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{
 use wayland_server::{DisplayHandle, Resource, backend::ObjectId, protocol::wl_surface::WlSurface};
 
 use crate::{
+    compositor::{client_scale_of, from_client_rect},
     geometry::{Logical, Rectangle},
     state::State,
 };
@@ -56,10 +57,13 @@ impl TextInput {
     }
 
     /// The surface the field in use is on, and where on it the text cursor
-    /// is, as the app last said.
+    /// is, as last reported by the app, in layout coordinates instead of
+    /// client coordinates.
     pub fn cursor(&self) -> Option<(WlSurface, Rectangle<i32, Logical>)> {
         let field = self.active_field()?;
-        Some((self.focus.clone()?, field.state.cursor?))
+        let surface = self.focus.clone()?;
+        let cursor = from_client_rect(field.state.cursor?, client_scale_of(&surface));
+        Some((surface, cursor))
     }
 
     /// The popups the input method shows by the field in use.

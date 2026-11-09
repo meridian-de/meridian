@@ -11,6 +11,7 @@ use wayland_server::{
 
 use super::{Popup, Toplevel, popup_of, popups_of};
 use crate::{
+    compositor::{client_scale_of, to_client_rect},
     control::WindowChange,
     geometry::{Logical, Point},
     grabs::FingerGrab,
@@ -267,6 +268,8 @@ impl State {
         let mut area = output_area(&output);
         area.loc -= popup.parent_offset();
         area.loc -= origin;
-        popup.place(positioner.within(area));
+        // The positioner is in its client's units.
+        let scale = client_scale_of(popup.wl_surface());
+        popup.place(positioner.within(to_client_rect(area, scale)));
     }
 }

@@ -131,6 +131,17 @@ pub fn client_scale_of(surface: &WlSurface) -> f64 {
     surface.client().map_or(1.0, |client| client_scale(&client))
 }
 
+pub(crate) fn from_client_rect(
+    rect: Rectangle<i32, Logical>,
+    scale: f64,
+) -> Rectangle<i32, Logical> {
+    from_client(rect.loc.x, rect.loc.y, rect.size.w, rect.size.h, scale)
+}
+
+pub(crate) fn to_client_rect(rect: Rectangle<i32, Logical>, scale: f64) -> Rectangle<i32, Logical> {
+    rect.to_f64().upscale(scale).to_i32_round()
+}
+
 fn from_client(x: i32, y: i32, width: i32, height: i32, scale: f64) -> Rectangle<i32, Logical> {
     let scaled = |value: i32| f64::from(value) / scale;
     Rectangle::<f64, Logical>::new(

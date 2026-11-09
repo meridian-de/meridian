@@ -118,3 +118,41 @@ fn a_window_on_a_display_plugged_into_a_phone_is_laid_out_as_on_a_desktop() {
         "the window on the phone's own display maximized",
     );
 }
+
+#[test]
+fn an_app_too_wide_for_a_phone_s_display_is_scaled_down_to_fit_until_it_leaves() {
+    let session = phone();
+    let (client, window) = session.open_window(
+        Solid::new("wide", 0xFF0000)
+            .min_size_drawn(1200, 300)
+            .margin(10)
+            .hearing_scales(),
+    );
+    let (width, height) = session.size;
+    wait_until(
+        || frame(&session.window(window.id)) == (0, 0, width, height),
+        "the window fitting the display",
+    );
+    // 1200 of its pixels across 960: each 1/1.25 of the layout's, told in
+    // 120ths.
+    let heard = client.heard();
+    heard.wait_for("the smaller scale", |heard| {
+        *heard == Heard::PreferredScale(96)
+    });
+    session.settle();
+    let last_scale = heard
+        .heard()
+        .into_iter()
+        .rev()
+        .find_map(|heard| match heard {
+            Heard::PreferredScale(scale) => Some(scale),
+            _ => None,
+        });
+    assert_eq!(last_scale, Some(96), "scaled down further than it takes");
+    assert_eq!(frame(&session.window(window.id)), (0, 0, width, height));
+    let mark = heard.mark();
+    session.change_settings(|desktop| desktop.behaviour.phone = false);
+    heard.wait_since(mark, "the layout's scale", |heard| {
+        *heard == Heard::PreferredScale(120)
+    });
+}

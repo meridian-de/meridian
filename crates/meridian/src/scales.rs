@@ -6,7 +6,9 @@ use wayland_server::protocol::wl_surface::WlSurface;
 
 use crate::{
     color::management,
-    compositor::{TraversalAction, send_surface_state, with_surface_tree_downward},
+    compositor::{
+        TraversalAction, client_scale_of, send_surface_state, with_surface_tree_downward,
+    },
     geometry::{Logical, Rectangle},
     layers::map_of,
     outputs::Output,
@@ -114,9 +116,16 @@ impl State {
     }
 }
 
+/// Tells a surface and those under it the scale and transform of `output`.
+/// A client whose pixels are smaller than the layout's, scaled down to fit,
+/// is told a scale as much smaller, so that it still draws a pixel of its
+/// buffer to each of the display's.
 fn tell_scale(surface: &WlSurface, output: &Output) {
-    let scale = output.current_scale();
-    let integer_scale = output.integer_scale();
+    let client_scale = client_scale_of(surface);
+    let scale = output.current_scale() / client_scale;
+    let integer_scale = (f64::from(output.integer_scale()) / client_scale)
+        .ceil()
+        .max(1.0) as i32;
     let transform = output.current_transform();
     with_surface_tree_downward(
         surface,

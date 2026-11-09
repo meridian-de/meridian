@@ -15,6 +15,7 @@ use wayland_server::{
 
 use super::surface::{Acked, Configures, Shared, committed, is_role_object, xdg_of};
 use crate::{
+    compositor::client_scale_of,
     dispatch::Requests,
     geometry::{Logical, Size},
     serial::Serial,
@@ -204,8 +205,14 @@ impl Toplevel {
     /// where it sets none.
     pub fn size_limits(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {
         let cached = committed(self.wl_surface());
+        let scale = client_scale_of(self.wl_surface());
         // Those of a commit that ended its client may be negative still.
-        let size = |(width, height): (i32, i32)| Size::from((width.max(0), height.max(0)));
+        let size = |(width, height): (i32, i32)| {
+            Size::<i32, Logical>::from((width.max(0), height.max(0)))
+                .to_f64()
+                .downscale(scale)
+                .to_i32_round()
+        };
         (size(cached.min_size), size(cached.max_size))
     }
 
@@ -290,8 +297,11 @@ impl Toplevel {
             decoration.configure(asked.decoration.unwrap_or(Mode::ClientSide));
         }
         let version = object.version();
+        // Told in its client's units.
+        let scale = client_scale_of(self.wl_surface());
+        let to_client = |size: Size<i32, Logical>| size.to_f64().upscale(scale).to_i32_round();
         if bounds_changed && version >= xdg_toplevel::EVT_CONFIGURE_BOUNDS_SINCE {
-            let bounds = asked.bounds.unwrap_or_default();
+            let bounds = to_client(asked.bounds.unwrap_or_default());
             object.configure_bounds(bounds.w, bounds.h);
         }
         if capabilities_changed && version >= xdg_toplevel::EVT_WM_CAPABILITIES_SINCE {
@@ -312,7 +322,7 @@ impl Toplevel {
                     .collect(),
             );
         }
-        let size = asked.size.unwrap_or_default();
+        let size = to_client(asked.size.unwrap_or_default());
         object.configure(size.w, size.h, asked.states.wire(version));
         self.0.xdg.configure(serial);
         serial

@@ -25,7 +25,8 @@ use super::{
 };
 use crate::{
     compositor::{
-        Cacheable, Role, add_pre_commit_hook, get_role, give_role, set_role_object, with_states,
+        Cacheable, Role, add_pre_commit_hook, client_scale_of, from_client_rect, get_role,
+        give_role, set_role_object, with_states,
     },
     dispatch::Requests,
     geometry::{Logical, Rectangle},
@@ -170,9 +171,13 @@ pub(super) fn committed(surface: &WlSurface) -> Cached {
     })
 }
 
-/// The window geometry an xdg surface set, as of its last commit.
+/// The window geometry an xdg surface set, as of its last commit, in the
+/// layout coordinates instead of client coordinates.
 pub fn geometry_of(surface: &WlSurface) -> Option<Rectangle<i32, Logical>> {
-    committed(surface).geometry
+    let scale = client_scale_of(surface);
+    committed(surface)
+        .geometry
+        .map(|geometry| from_client_rect(geometry, scale))
 }
 
 #[derive(Debug)]

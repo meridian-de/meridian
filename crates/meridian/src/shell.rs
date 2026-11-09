@@ -225,6 +225,7 @@ impl State {
         }
         self.keep_resize_anchor(id);
         self.keep_opened(id);
+        self.fit_app_to_phone(id);
         self.overview_sync();
         let has_buffer = scene::is_mapped(root);
         match (was_mapped, has_buffer) {
@@ -540,6 +541,14 @@ impl State {
             self.focus_back(terminal);
         }
         self.tidy_workspaces();
+        let client = self
+            .shell
+            .window(id)
+            .and_then(Window::toplevel)
+            .and_then(|toplevel| toplevel.wl_surface().client());
+        if let Some(client) = client {
+            self.unfit_app(&client);
+        }
     }
 
     /// The window in use: it has the keyboard, unless a layer surface took

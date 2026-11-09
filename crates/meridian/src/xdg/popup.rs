@@ -17,7 +17,7 @@ use super::{
     surface::{Acked, Configures, Shared, committed, geometry_of, is_role_object, xdg_of},
 };
 use crate::{
-    compositor::with_states,
+    compositor::{client_scale_of, from_client_rect, with_states},
     dispatch::Requests,
     geometry::{Logical, Point, Rectangle},
     serial::Serial,
@@ -114,8 +114,10 @@ fn gather(
                 .committed()
                 .map_or_else(Point::default, |state| state.geometry.loc);
         gather(child.wl_surface(), placed, found);
-        let origin = placed - child.window_geometry().loc;
-        found.push((child, origin));
+        let geometry = committed(child.wl_surface()).geometry.unwrap_or_default();
+        let origin = Rectangle::new(placed - geometry.loc, (0, 0).into());
+        let scale = client_scale_of(child.wl_surface());
+        found.push((child, from_client_rect(origin, scale).loc));
     }
 }
 
@@ -206,7 +208,8 @@ impl Popup {
                 .map_or_else(Point::default, |state| state.geometry.loc);
             parent = popup.parent();
         }
-        offset
+        let scale = client_scale_of(self.wl_surface());
+        from_client_rect(Rectangle::new(offset, (0, 0).into()), scale).loc
     }
 
     /// Its window geometry as of its last commit, none set being none.

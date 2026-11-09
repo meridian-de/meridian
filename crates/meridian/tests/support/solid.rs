@@ -269,6 +269,9 @@ pub struct Solid {
     pub maximized_at_start: bool,
     /// Left to pick its own size, keeps the one it has, as browsers do.
     pub keeps_size: bool,
+    /// Draws at least its least size whatever it is asked, as an app whose
+    /// layout needs the room does.
+    pub draws_least: bool,
     /// Takes sizes rounded down to whole multiples of this, as terminals
     /// do to their cells.
     pub cell: Option<i32>,
@@ -426,6 +429,7 @@ impl Solid {
             fullscreen_on: None,
             maximized_at_start: false,
             keeps_size: false,
+            draws_least: false,
             cell: None,
             frames: false,
             playing: false,
@@ -626,6 +630,14 @@ impl Solid {
 
     pub fn min_size(mut self, width: i32, height: i32) -> Self {
         self.min_size = Some((width, height));
+        self
+    }
+
+    /// Lets itself be made no smaller than this, and draws at least this
+    /// large whatever it is asked.
+    pub fn min_size_drawn(mut self, width: i32, height: i32) -> Self {
+        self.min_size = Some((width, height));
+        self.draws_least = true;
         self
     }
 
@@ -1665,6 +1677,10 @@ impl Client {
             _ => window.size,
         };
         let asked = cell.map_or(asked, |cell| (asked.0 / cell * cell, asked.1 / cell * cell));
+        let asked = match self.options.min_size.filter(|_| self.options.draws_least) {
+            Some((width, height)) => (asked.0.max(width), asked.1.max(height)),
+            None => asked,
+        };
         let size = match window.drawn_size {
             Some(drawn) if drawn != asked && window.lagged < lag => {
                 window.lagged += 1;
