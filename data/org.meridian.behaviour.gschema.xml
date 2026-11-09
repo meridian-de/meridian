@@ -185,12 +185,12 @@
     <key name="idle-suspend-on-battery" type="u">
       <default>900</default>
       <summary>Suspend when idle on battery</summary>
-      <description>In seconds without input, while the computer runs on its battery; 0 never. Windows that keep the session awake hold it off.</description>
+      <description>In seconds without input, while the computer runs on its battery; 0 never. Windows that keep the session awake, and anything playing, hold it off.</description>
     </key>
     <key name="idle-suspend-plugged-in" type="u">
       <default>0</default>
       <summary>Suspend when idle while plugged in</summary>
-      <description>In seconds without input, while the computer is plugged in or has no battery; 0 never. Windows that keep the session awake hold it off.</description>
+      <description>In seconds without input, while the computer is plugged in or has no battery; 0 never. Windows that keep the session awake, and anything playing, hold it off.</description>
     </key>
     <key name="low-battery-level" type="u">
       <range min="5" max="50"/>

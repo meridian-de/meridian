@@ -948,6 +948,35 @@ fn the_battery_s_delay_takes_over_once_unplugged() {
 }
 
 #[test]
+fn what_plays_holds_suspending_off_until_it_stops() {
+    let Some(daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    let player = player(&daemon);
+    thread::sleep(Duration::from_millis(500));
+    let status = daemon
+        .session
+        .command("gsettings")
+        .args([
+            "set",
+            "org.meridian.behaviour",
+            "idle-suspend-plugged-in",
+            "1",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let suspends = || daemon.logind.calls_to("Suspend").len();
+    daemon.session.compositor().move_pointer(200, 200);
+    thread::sleep(Duration::from_millis(2500));
+    assert_eq!(suspends(), 0, "playing, it stays awake");
+    player
+        .properties_of(PLAYER_PATH, "org.mpris.MediaPlayer2.Player")
+        .set("PlaybackStatus", "Paused".to_variant());
+    wait_until("the machine suspended once paused", || suspends() == 1);
+}
+
+#[test]
 fn idling_suspends_once_asked_to() {
     let Some(daemon) = Daemon::start(60, 0) else {
         return;

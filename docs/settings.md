@@ -30,8 +30,8 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   mute and the device it plays on, remembered for that app.
 - **Power** (`power`): the power mode, the battery percentage in the panel,
   when the screen blanks, when the computer suspends (on battery after 15
-  minutes by default, never while plugged in), and what the power button
-  does.
+  minutes by default, never while plugged in; not while something plays),
+  and what the power button does.
 - **Keyboard** (`keyboard`): layouts, in the order the layout shortcut goes
   through them, and key repeat.
 - **Keyboard Shortcuts** (`shortcuts`): every shortcut, your own and those

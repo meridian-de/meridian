@@ -237,10 +237,11 @@ impl Logind {
 
     /// Suspends the machine, unless something holds idleness off through
     /// logind, as `systemd-inhibit --what=idle` does, or the session is in
-    /// the background: another one in front is in use.
-    pub fn suspend(&self) {
+    /// the background: another one in front is in use. True when logind
+    /// was asked.
+    pub fn suspend(&self) -> bool {
         if !self.session_active() {
-            return;
+            return false;
         }
         let inhibited = self
             .bus
@@ -259,7 +260,7 @@ impl Logind {
             .and_then(|reply| reply.child_value(0).as_variant()?.get::<String>())
             .is_some_and(|what| what.split(':').any(|what| what == "idle"));
         if inhibited {
-            return;
+            return false;
         }
         self.bus.call(
             Some(SERVICE),
@@ -277,5 +278,6 @@ impl Logind {
                 }
             },
         );
+        true
     }
 }

@@ -4,7 +4,7 @@
 //! a while after that, before the machine sleeps, as another terminal is
 //! switched to, and when logind asks. It suspends the machine once the
 //! session has been idle as long as Meridian's behavior settings say for
-//! the battery or the plug it runs on.
+//! the battery or the plug it runs on, and nothing plays.
 //! Either way a second invocation hands its request to the first and waits
 //! for the unlock.
 
@@ -15,6 +15,7 @@ use std::{
 
 use gio::{ApplicationCommandLine, ApplicationHoldGuard, prelude::*};
 use meridian_face::settings_if_installed;
+use meridian_media::Players;
 use meridian_toolkit::{App, Display};
 
 use crate::{
@@ -44,6 +45,8 @@ struct Daemon {
     behaviour: Option<gio::Settings>,
     upower: Option<gio::DBusProxy>,
     idle: Option<Rc<Idle>>,
+    suspend_due: Cell<bool>,
+    players: Rc<Players>,
     logind: Option<Rc<Logind>>,
 }
 
@@ -173,6 +176,8 @@ impl Locker {
             left: Box::new(move || with(&left, Self::on_left)),
             sleeping: Box::new(move || with(&sleeping, Self::on_sleeping)),
         });
+        let weak = Rc::downgrade(self);
+        let players = Players::watch(move || with(&weak, Self::suspend_when_quiet));
         self.daemon.replace(Some(Daemon {
             _hold: self.application.hold(),
             screensaver,
@@ -180,6 +185,8 @@ impl Locker {
             behaviour,
             upower,
             idle,
+            suspend_due: Cell::new(false),
+            players,
             logind,
         }));
         self.update_idle_timeout();
@@ -221,11 +228,26 @@ impl Locker {
                 }
             }
             Notice::Idle(Watch::Suspend) => {
-                if let Some(logind) = self.logind() {
-                    logind.suspend();
-                }
+                self.set_suspend_due(true);
+                self.suspend_when_quiet();
             }
-            Notice::Resumed(Watch::Lock | Watch::Suspend) => {}
+            Notice::Resumed(Watch::Suspend) => self.set_suspend_due(false),
+            Notice::Resumed(Watch::Lock) => {}
+        }
+    }
+
+    fn set_suspend_due(&self, due: bool) {
+        if let Some(daemon) = self.daemon.borrow().as_ref() {
+            daemon.suspend_due.set(due);
+        }
+    }
+
+    fn suspend_when_quiet(&self) {
+        let quiet = self.daemon.borrow().as_ref().is_some_and(|daemon| {
+            daemon.suspend_due.get() && !daemon.players.list().iter().any(|player| player.playing)
+        });
+        if quiet && self.logind().is_some_and(|logind| logind.suspend()) {
+            self.set_suspend_due(false);
         }
     }
 
