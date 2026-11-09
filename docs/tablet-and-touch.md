@@ -7,21 +7,34 @@ the on-screen keyboard comes up for a text field a finger touched.
 
 ## Gestures on the touchscreen
 
-A finger landing on the bottom edge of the screen waits until it is clear
-whether it swipes up. If it rests there instead, it reaches what is under it,
-so buttons along the edge still work. Up, a hidden dock rises with it and
-stays out a few moments; over a window covering the display, as a game or a
-video, the bottom edge is the window's.
+A finger landing on the edge the dock is along waits until it is clear whether
+it swipes away from it. If it rests there instead, it reaches what is under
+it, so buttons along the edge still work. Away, a hidden dock comes out with it
+and stays out a few moments; over a window covering the display, as a game or
+a video, the edge is the window's.
 
 | Gesture | What it does |
 | --- | --- |
-| One finger up from the bottom | Brings out a hidden dock for a few moments |
+| One finger in from the dock's edge | Brings out a hidden dock for a few moments |
 | Three or more fingers up or down | Opens or closes the overview, as on a touchpad |
 | Three or more fingers sideways | Moves between workspaces |
 | Three fingers spread apart, or pinched together | Makes the window in use fullscreen, or puts it back |
 
 One or two fingers anywhere else reach the app, so pinching to zoom a picture or a
 map works as the app has it.
+
+A phone held in one hand cannot make the three-finger swipes, so with One
+Finger from the Bottom on, in Settings > Behaviour, one finger from the bottom
+edge makes them instead. Up past the dock and held, it opens the overview,
+which follows the finger and opens or falls back as three fingers would leave
+it; a short swipe still only brings out the dock. Along the bottom edge it
+goes between workspaces, in the overview too. It is on by default on phones;
+nothing stands in for spreading and pinching, which Super+F and the window
+menu do.
+
+In the overview, a finger dragged across beside the windows moves the row of
+workspaces, which settles on the nearest when let go. A finger on a window
+still carries the window.
 
 A finger hides the pointer and puts it out of the way: nothing it was over
 stays lit up or shows a tooltip for it, and after a finger has worked a
@@ -44,6 +57,23 @@ cursor is, and in GTK 4 apps, whose own loupe the shell hides with a marked
 block it adds to `~/.config/gtk-4.0/gtk.css` so the two never show at once.
 The rest of that file is left alone; taking the block out brings GTK's loupe
 back until the shell next starts.
+
+## On a phone
+
+A phone runs the same desktop, with the panel and the dock. Each app's window
+on the phone's own screen fills the room they leave and stays that way: it is
+not restored, moved or tiled there, and apps leave their maximize button out.
+Dialogs, pictures in pictures and windows of a single size float as they do
+elsewhere, and a monitor plugged in lays windows out as a desktop does. An app
+that will not go as narrow as the screen is shown smaller until it fits, by
+half at most, drawn as sharp as at its own size; X11 apps are left as they
+are.
+
+The phone's panel starts with a Space at each end, clear of the screen's
+rounded corners, and nothing in the middle, where a camera's hole usually is;
+widen or move the Spaces on the Panel page to fit the screen. The dock starts
+along the right edge while the phone is held upright and along the bottom when
+it is turned on its side.
 
 ## The on-screen keyboard
 

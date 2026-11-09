@@ -54,6 +54,7 @@ default order, for the display shown, after asking. Applets' own settings stay.
 | Keep Awake | Keeps the screen from blanking | |
 | On-Screen Keyboard | Brings the on-screen keyboard up and sends it down, shown while it is running | |
 | Do Not Disturb | Holds notifications back | |
+| Space | Nothing: room kept empty, to keep applets off a camera's hole or a rounded corner | Width, in pixels or percent of the display |
 
 System Monitor's card has more, with graphs, and Now Playing's card has the
 controls for the player. Applets that are programs, your own or from a source
@@ -61,13 +62,29 @@ you add, are listed too once enabled; see [writing applets](applets.md).
 
 ## The dock
 
+### Where it goes
+
+The dock goes along the bottom, the left or the right edge. Settings > Dock
+sets it apart for a display wider than tall and for one taller than wide, so a
+phone can keep it along a side held upright and at the bottom once turned. Along a side its icons run down the display, their names and menus
+open beside it, and it fits between the panel and the bottom.
+
+### Styles
+
+The dock takes the panel's five styles, set on its own, with its own colour
+for Solid. Floating Bar is the dock's default. Default and Solid run along the
+whole edge; the other three can too, with Along the Whole Edge, and otherwise
+are as long as what is on them, in the middle of the edge. Along the whole
+edge, the floating styles end as far in from the display's ends, and from the
+panel, as tiled windows do.
+
 ### When it shows
 
 Settings > Dock offers three ways:
 
 - **Always**: shown, and windows keep clear of it.
 - **Dodge**: hidden while the window in use, or a tiled window, covers it.
-- **Autohide**: hidden until the pointer reaches the bottom edge.
+- **Autohide**: hidden until the pointer reaches its edge.
 
 It never shows over an app in fullscreen. While the app grid is open it always
 shows, over the grid.
@@ -83,11 +100,18 @@ otherwise).
 Out of the box the dock holds Show Apps, Apps, a separator, Minimized Windows,
 another separator, Folders, Drives and Trash.
 
+The Dock page lists its applets in three parts, Start, Center and End, as the
+panel's lanes are, with the same menu to move one to another part. A dock
+along its whole edge puts the start's applets at its start, the end's at its
+end and the center's in the middle, so the apps can sit at one end and Show
+Apps at the other; a shorter dock runs the three together.
+
 | Applet | What it shows |
 | --- | --- |
 | Show Apps | Opens the app grid; its icon can be changed behind its gear |
 | Apps | The pinned apps, then the running ones |
 | Separator | A line between applets; place as many as you like |
+| Space | Room kept empty, its width in pixels or percent of the display |
 | Minimized Windows | A live picture of each minimized window |
 | Folders | Downloads and folders of your choice, each opening to what is newest in it |
 | Drives | The drives plugged in, ejected from their menu |

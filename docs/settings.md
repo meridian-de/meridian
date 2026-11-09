@@ -62,9 +62,13 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   schedule, notifications on the lock screen, and what each app may do.
 - **Behaviour** (`behaviour`): how windows answer the pointer (edge tiling,
   snap layouts, cascading, the Super button bindings, tile gaps), terminal
-  swallowing, the hot corner and what the overview shows, Num Lock at start,
-  the performance overlay, putting the focused app first, and where and how
-  screenshots and recordings are saved.
+  swallowing, the hot corner and what the overview shows, one finger from the
+  bottom edge for the three-finger swipes, Num Lock at start, the performance
+  overlay, putting the focused app first, where and how screenshots and
+  recordings are saved, and the device type. The device type, told by the
+  machine or picked by hand, sets the defaults that differ between a phone, a
+  tablet, a laptop and a desktop: the panel's and the dock's, and the bottom
+  edge's gestures. A setting changed by hand keeps its value whatever the type.
 - **Multitasking** (`multitasking`): workspaces as many as are used, or a
   fixed number.
 - **Window Rules** (`window-rules`): see [windows](windows.md#window-rules).

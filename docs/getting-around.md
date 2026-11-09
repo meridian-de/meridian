@@ -62,7 +62,7 @@ four rows.
 ## The overview
 
 Super+S, the top left corner of the display, or three fingers swiped up on a
-touchpad opens the overview: every window of the workspace laid out side by
+touchpad or a touchscreen opens the overview: every window of the workspace laid out side by
 side, and a strip of the display's workspaces. Click a window to go to it, drag
 it onto another workspace to move it there, or start typing to search. Three
 fingers down, Super+S again or Escape leaves it.
@@ -88,7 +88,8 @@ others as they are.
 - Super+Home and Super+End go to the first and the last; with Shift, they
   move the window there.
 - Three fingers swiped sideways on a touchpad drag the whole row of
-  workspaces, following the fingers and settling on the nearest one.
+  workspaces, following the fingers and settling on the nearest one. In the
+  overview, dragging across beside the windows does the same.
 
 ## Switching windows
 
