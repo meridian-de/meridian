@@ -722,11 +722,20 @@ const LOGIND_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manage
   <method name="PowerOff"><arg type="b" direction="in"/></method>
 </interface></node>"#;
 
-fn holding_the_power_button(button: PowerButton) -> (Session, Service, Bus, tempfile::TempDir) {
+fn holding_the_power_button(
+    button: PowerButton,
+    refusing: bool,
+) -> (Session, Service, Bus, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("a directory");
     let bus = Bus::start(directory.path());
     let logind = Service::builder("org.freedesktop.login1")
-        .object_passing_fds("/org/freedesktop/login1", LOGIND_XML, |call| {
+        .object_passing_fds("/org/freedesktop/login1", LOGIND_XML, move |call| {
+            if refusing && call.method != "Inhibit" {
+                return Err((
+                    "org.freedesktop.DBus.Error.AccessDenied".to_owned(),
+                    "refused".to_owned(),
+                ));
+            }
             Ok(if call.method == "Inhibit" {
                 Reply {
                     value: Some((Handle(0),).to_variant()),
@@ -764,7 +773,7 @@ fn holding_the_power_button(button: PowerButton) -> (Session, Service, Bus, temp
 
 #[test]
 fn the_power_button_held_from_logind_suspends() {
-    let (session, logind, _bus, _directory) = holding_the_power_button(PowerButton::Suspend);
+    let (session, logind, _bus, _directory) = holding_the_power_button(PowerButton::Suspend, false);
     session.key("XF86PowerOff", KeyAction::Tap);
     wait_until(|| !logind.calls_to("Suspend").is_empty(), "a suspend");
     assert_eq!(
@@ -776,8 +785,21 @@ fn the_power_button_held_from_logind_suspends() {
 
 #[test]
 fn the_power_button_held_from_logind_powers_off_when_set_to() {
-    let (session, logind, _bus, _directory) = holding_the_power_button(PowerButton::PowerOff);
+    let (session, logind, _bus, _directory) =
+        holding_the_power_button(PowerButton::PowerOff, false);
     session.key("XF86PowerOff", KeyAction::Tap);
     wait_until(|| !logind.calls_to("PowerOff").is_empty(), "a power off");
     assert!(logind.calls_to("Suspend").is_empty());
+}
+
+#[test]
+fn a_suspend_logind_refuses_leaves_the_displays_dark() {
+    let (session, logind, _bus, _directory) = holding_the_power_button(PowerButton::Suspend, true);
+    session.key("XF86PowerOff", KeyAction::Press);
+    wait_until(|| !logind.calls_to("Suspend").is_empty(), "a suspend");
+    let dark = || session.outputs().iter().all(|output| !output.powered);
+    wait_until(dark, "the displays dark");
+    session.key("XF86PowerOff", KeyAction::Release);
+    session.settle();
+    assert!(dark(), "letting go of the button lit the displays");
 }

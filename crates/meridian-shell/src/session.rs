@@ -170,7 +170,9 @@ pub fn follow_meridian(
     })
 }
 
-async fn logind(method: &str) -> Result<(), glib::Error> {
+/// Asks logind, which checks with polkit, to suspend, reboot or power off,
+/// and waits for its answer.
+pub async fn logind(method: &str) -> Result<(), glib::Error> {
     let bus = gio::bus_get_future(gio::BusType::System).await?;
     bus.call_future(
         Some(LOGIND),

@@ -821,7 +821,8 @@ impl State {
         spawner::raise_open_files();
         let system_bus = session::bus_address(&config.environment, gio::BusType::System);
         if config.power_key {
-            state.power_key = crate::power_key::PowerKey::start(system_bus.clone());
+            state.power_key =
+                crate::power_key::PowerKey::start(&state.loop_handle, system_bus.clone());
         }
         if config.realtime {
             let address = system_bus.clone();

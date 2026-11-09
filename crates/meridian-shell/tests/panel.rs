@@ -7,6 +7,10 @@ use std::{
     fs,
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -101,6 +105,8 @@ struct Panel {
     session: Session,
     logind: Service,
     shell: Client,
+    /// Set, logind refuses to suspend and to power off.
+    refusing: Arc<AtomicBool>,
 }
 
 impl Panel {
@@ -146,9 +152,17 @@ impl Panel {
             ),
         )
         .expect("the app installed");
+        let refusing = Arc::new(AtomicBool::new(false));
+        let refuses = Arc::clone(&refusing);
         let logind = Service::builder(LOGIND)
-            .object_passing_fds(MANAGER_PATH, MANAGER_XML, |call| {
+            .object_passing_fds(MANAGER_PATH, MANAGER_XML, move |call| {
                 Ok(match call.method.as_str() {
+                    "Suspend" | "PowerOff" if refuses.load(Ordering::Relaxed) => {
+                        return Err((
+                            "org.freedesktop.DBus.Error.AccessDenied".to_owned(),
+                            "refused".to_owned(),
+                        ));
+                    }
                     "GetSession" => Reply {
                         value: Some(
                             (glib::variant::ObjectPath::try_from(SESSION_PATH).expect("a path"),)
@@ -171,6 +185,7 @@ impl Panel {
             session,
             logind,
             shell,
+            refusing,
         };
         wait_until("the panel to take room", || panel.usable_top() > 0);
         let bus = panel.session.session_bus();
@@ -740,6 +755,39 @@ fn the_power_button_suspends() {
     panel.wait_called("Suspend");
     assert!(panel.logind.calls_to("PowerOff").is_empty());
     assert!(panel.logind.calls_to("Hibernate").is_empty());
+}
+
+#[test]
+fn a_suspend_refused_leaves_the_displays_dark_and_locked() {
+    let panel = Panel::start();
+    panel.refusing.store(true, Ordering::Relaxed);
+    power_button_pressed(&panel);
+    panel.wait_called("Suspend");
+    wait_until("the displays dark", || {
+        panel
+            .session
+            .compositor()
+            .outputs()
+            .iter()
+            .all(|output| !output.powered)
+    });
+    panel.wait_called("Lock");
+}
+
+#[test]
+fn a_suspend_refused_without_the_automatic_lock_only_darkens() {
+    let panel = Panel::start_with(&[("org/gnome/desktop/screensaver", "lock-enabled", "false")]);
+    panel.refusing.store(true, Ordering::Relaxed);
+    power_button_pressed(&panel);
+    wait_until("the displays dark", || {
+        panel
+            .session
+            .compositor()
+            .outputs()
+            .iter()
+            .all(|output| !output.powered)
+    });
+    assert!(panel.logind.calls_to("Lock").is_empty());
 }
 
 #[test]

@@ -32,6 +32,8 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   when the screen blanks, when the computer suspends (on battery after 15
   minutes by default, never while plugged in; not while something plays),
   and whether the power button suspends, as it does by default, or powers off.
+  When the system refuses, the displays only go dark, locked if Automatic
+  Screen Lock is on, as they would have been for sleep.
 - **Keyboard** (`keyboard`): layouts, in the order the layout shortcut goes
   through them, and key repeat.
 - **Keyboard Shortcuts** (`shortcuts`): every shortcut, your own and those

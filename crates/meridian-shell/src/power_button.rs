@@ -1,6 +1,7 @@
 //! The power button, which meridian tells the shell of. While the shell
 //! runs, logind leaves the button alone and the shell does what
-//! `org.meridian.behaviour` asks.
+//! `org.meridian.behaviour` asks. Should logind refuse, the displays go
+//! dark, locked as sleep would have left them.
 
 use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
 
@@ -14,6 +15,7 @@ const KEY: &str = "power-button";
 
 pub struct PowerButton {
     behaviour: Option<gio::Settings>,
+    screensaver: Option<gio::Settings>,
     held: RefCell<Option<OwnedFd>>,
 }
 
@@ -22,6 +24,7 @@ impl PowerButton {
         let button = Rc::new(Self {
             behaviour: motion::settings_if_installed("org.meridian.behaviour")
                 .filter(|behaviour| motion::has_key(behaviour, KEY)),
+            screensaver: motion::settings_if_installed("org.gnome.desktop.screensaver"),
             held: RefCell::default(),
         });
         let action = gio::SimpleAction::new(ACTION, None);
@@ -57,9 +60,23 @@ impl PowerButton {
             .behaviour
             .as_ref()
             .map(|behaviour| behaviour.string(KEY));
-        session::call_logind(match chosen.as_deref() {
+        let method = match chosen.as_deref() {
             Some("power-off") => "PowerOff",
             _ => "Suspend",
+        };
+        // As the lock does before the machine sleeps.
+        let lock = self
+            .screensaver
+            .as_ref()
+            .is_none_or(|screensaver| screensaver.boolean("lock-enabled"));
+        glib::spawn_future_local(async move {
+            if let Err(error) = session::logind(method).await {
+                tracing::warn!("{method} failed, so the displays only go dark: {error}");
+                if lock {
+                    session::lock();
+                }
+                session::tell_meridian("output power off");
+            }
         });
     }
 }

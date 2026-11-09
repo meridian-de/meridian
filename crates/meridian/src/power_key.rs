@@ -1,9 +1,11 @@
 //! The power button where no shell takes it from logind, as on the login
 //! screen: Meridian keeps logind from acting on it and suspends or powers
-//! off as `org.meridian.behaviour` asks.
+//! off as `org.meridian.behaviour` asks. Should logind refuse, the displays
+//! go dark.
 
 use std::{os::fd::OwnedFd, sync::mpsc};
 
+use calloop::{LoopHandle, channel};
 use gio::prelude::*;
 use glib::variant::Handle;
 
@@ -28,7 +30,16 @@ pub struct PowerKey {
 impl PowerKey {
     /// Takes the button from logind on the system bus at `address`, or the
     /// system's own with none.
-    pub fn start(address: Option<String>) -> Option<Self> {
+    pub fn start(handle: &LoopHandle<'static, State>, address: Option<String>) -> Option<Self> {
+        let (refused, told) = channel::channel();
+        handle
+            .insert_source(told, |event, (), state| {
+                if let channel::Event::Msg(()) = event {
+                    state.darken();
+                }
+            })
+            .inspect_err(|error| tracing::warn!("cannot take the power button: {error}"))
+            .ok()?;
         let (presses, heard) = mpsc::channel();
         std::thread::Builder::new()
             .name("power key".to_owned())
@@ -44,7 +55,9 @@ impl PowerKey {
                     }
                 };
                 for button in heard {
-                    ask(&bus, button);
+                    if !ask(&bus, button) {
+                        let _ = refused.send(());
+                    }
                 }
             })
             .inspect_err(|error| tracing::warn!("cannot take the power button: {error}"))
@@ -79,12 +92,12 @@ fn inhibit(bus: &gio::DBusConnection) -> Result<OwnedFd, glib::Error> {
         .get(index)
 }
 
-fn ask(bus: &gio::DBusConnection, button: PowerButton) {
+fn ask(bus: &gio::DBusConnection, button: PowerButton) -> bool {
     let method = match button {
         PowerButton::Suspend => "Suspend",
         PowerButton::PowerOff => "PowerOff",
     };
-    if let Err(error) = bus.call_sync(
+    bus.call_sync(
         Some(LOGIND),
         LOGIND_PATH,
         LOGIND_MANAGER,
@@ -94,9 +107,9 @@ fn ask(bus: &gio::DBusConnection, button: PowerButton) {
         gio::DBusCallFlags::NONE,
         -1,
         gio::Cancellable::NONE,
-    ) {
-        tracing::warn!("{method} failed: {error}");
-    }
+    )
+    .inspect_err(|error| tracing::warn!("{method} failed, so the displays only go dark: {error}"))
+    .is_ok()
 }
 
 impl State {
@@ -109,5 +122,12 @@ impl State {
             }
             None => self.shell_actions.activate(ShellAction::PowerButton.name()),
         }
+    }
+
+    fn darken(&mut self) {
+        for output in self.shell.outputs.clone() {
+            self.set_lit(&output, false);
+        }
+        self.queue_frame();
     }
 }
