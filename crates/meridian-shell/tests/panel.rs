@@ -817,6 +817,40 @@ fn the_magnifier_first_on_the_bar_opens_search_and_closes_it() {
 }
 
 #[test]
+fn a_space_keeps_what_comes_after_it_that_far_in() {
+    let panel = Panel::start_with(&[
+        (
+            PANEL,
+            "layouts",
+            "{'': [('start', 'space'), ('start', 'search'), ('end', 'control-center')]}",
+        ),
+        (PANEL, "applet-settings", "{'space': {'width': <100>}}"),
+    ]);
+    let compositor = panel.session.compositor();
+    let y = panel.usable_top() / 2;
+    compositor.click(118, y);
+    wait_until("Search to open from past the Space", || {
+        search_shown(&panel)
+    });
+    compositor.tap("Escape");
+    wait_until("Search to close", || !search_shown(&panel));
+    let width = compositor.outputs()[0].width;
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "applet-settings",
+        "{'space': {'width': <25>, 'unit': <'percent'>}}",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    compositor.settle();
+    compositor.click(width / 4 + 18, y);
+    wait_until("Search to open past a quarter of the display", || {
+        search_shown(&panel)
+    });
+}
+
+#[test]
 fn search_finds_what_the_session_can_be_asked_to_do() {
     let panel = Panel::start();
     let compositor = panel.session.compositor();
@@ -1396,6 +1430,39 @@ fn a_floating_bar_runs_whole_between_its_round_ends() {
         across > usize::try_from(output * 9 / 10).unwrap_or(0),
         "{across} pixels of bar across {output}"
     );
+}
+
+#[test]
+fn a_space_splits_an_island_in_two() {
+    let panel = Panel::start_with(&[
+        ("org/meridian/behaviour", "edge-tiling", "false"),
+        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
+        (PANEL, "style", "'floating'"),
+        (
+            PANEL,
+            "layouts",
+            "{'': [('start', 'search'), ('start', 'space'), ('start', 'search#2'), \
+             ('end', 'control-center')]}",
+        ),
+        (PANEL, "applet-settings", "{'space': {'width': <100>}}"),
+    ]);
+    panel.session.compositor().settle();
+    let image = panel.screenshot();
+    // Along the islands' tops, above what is on them.
+    let y = 8;
+    let mut islands: Vec<(i32, i32)> = Vec::new();
+    for x in 0..400 {
+        if !on_bar(&image, x, y) {
+            continue;
+        }
+        match islands.last_mut() {
+            Some(island) if island.1 == x - 1 => island.1 = x,
+            _ => islands.push((x, x)),
+        }
+    }
+    assert_eq!(islands.len(), 2, "{islands:?}");
+    let gap = islands[1].0 - islands[0].1;
+    assert!((95..120).contains(&gap), "{gap} pixels between {islands:?}");
 }
 
 #[test]
@@ -2248,6 +2315,14 @@ fn a_phone_s_bar_is_taller_until_its_height_is_set() {
     set("org.meridian.behaviour", "device-type", "phone");
     panel.session.compositor().settle();
     assert_eq!(panel.usable_top(), 36);
+}
+
+#[test]
+fn a_phone_s_bar_keeps_clear_of_its_corners() {
+    let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    wait_until("the phone's bar", || panel.usable_top() == 40);
+    panel.session.compositor().click(34, 20);
+    wait_until("Search to open past the Space", || search_shown(&panel));
 }
 
 #[test]

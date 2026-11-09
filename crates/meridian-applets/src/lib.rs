@@ -359,6 +359,12 @@ pub const BUILT_INS: &[BuiltIn] = &[
         once: false,
     },
     BuiltIn {
+        id: "space",
+        icon: "format-indent-more-symbolic",
+        places: &[Place::Panel, Place::Dock],
+        once: false,
+    },
+    BuiltIn {
         id: "minimized",
         icon: "window-minimize-symbolic",
         places: &[Place::Dock],
@@ -446,6 +452,7 @@ impl BuiltIn {
             "show-apps" => gettext("Show Apps"),
             "apps" => gettext("Apps"),
             "separator" => gettext("Separator"),
+            "space" => gettext("Space"),
             "minimized" => gettext("Minimized Windows"),
             "folders" => gettext("Folders"),
             "drives" => gettext("Drives"),
@@ -475,6 +482,7 @@ impl BuiltIn {
             "show-apps" => gettext("Every app, in pages of icons over the display"),
             "apps" => gettext("The apps pinned, then those with windows open"),
             "separator" => gettext("A line between what is on either side"),
+            "space" => gettext("Keeps applets off a camera or a rounded corner"),
             "minimized" => gettext("A picture of each window minimized"),
             "folders" => gettext("Downloads and the folders added, each opening to what is newest"),
             "drives" => gettext("The drives plugged in, ejected from their menu"),

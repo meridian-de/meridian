@@ -8,12 +8,13 @@ use std::{collections::HashMap, fmt::Write as _};
 use gio::prelude::*;
 
 use super::{
-    APPLET_KEY, LAUNCHER_KEY, LINE_KEY, MINIMIZED_KEY, Message, PROGRAM_KEY, Row, TRASH_KEY,
-    WINDOW_KEY,
+    APPLET_KEY, LAUNCHER_KEY, LINE_KEY, MINIMIZED_KEY, Message, PROGRAM_KEY, Row, SPACE_KEY,
+    TRASH_KEY, WINDOW_KEY,
     items::{Item, Kind},
 };
 use crate::{
     apps::{self, Face},
+    motion,
     wayland::Window,
 };
 
@@ -194,6 +195,11 @@ impl Row {
                 instance if meridian_applets::kind(instance) == "separator" => {
                     vec![take(format!("{LINE_KEY}{instance}"), Kind::Line)]
                 }
+                instance if meridian_applets::kind(instance) == "space" => {
+                    let mut space = take(format!("{SPACE_KEY}{instance}"), Kind::Space);
+                    space.wide = Some(self.space_width(instance));
+                    vec![space]
+                }
                 instance if self.shows_built_in(instance) => {
                     vec![take(format!("{APPLET_KEY}{instance}"), Kind::Applet)]
                 }
@@ -249,16 +255,22 @@ impl Row {
         }
     }
 
+    fn space_width(&self, instance: &str) -> f32 {
+        motion::settings_if_installed(meridian_applets::PANEL_SCHEMA).map_or(0.0, |panel| {
+            meridian_applets::settings::SpaceWidth::of(&panel, instance).along(self.display_width())
+        })
+    }
+
     pub(super) fn closed(&mut self, key: &str) {
         self.timers.remove(&format!("closed:{key}"));
         self.row.retain(|item| item.key != key || !item.leaving);
         if !self
             .row
             .iter()
-            .any(|item| item.leaving && item.kind != Kind::Line)
+            .any(|item| item.leaving && !matches!(item.kind, Kind::Line | Kind::Space))
         {
             self.row
-                .retain(|item| !(item.leaving && item.kind == Kind::Line));
+                .retain(|item| !(item.leaving && matches!(item.kind, Kind::Line | Kind::Space)));
         }
         self.fit();
     }
@@ -320,7 +332,7 @@ impl Row {
                     item.attention = shown.urgent;
                 }
             }
-            Kind::Line => {}
+            Kind::Line | Kind::Space => {}
         }
         let watched = item.kind != Kind::Stack || self.folders.contains_key(key);
         // A window of an app waited for came.

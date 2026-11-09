@@ -35,7 +35,7 @@ impl Row {
             return;
         };
         match item.kind {
-            Kind::Launcher | Kind::Line => return,
+            Kind::Launcher | Kind::Line | Kind::Space => return,
             Kind::Program => {
                 self.press_program(&key, 3);
                 return;
@@ -161,7 +161,9 @@ impl Row {
                 ]]
             }
             Kind::App => self.app_menu(item),
-            Kind::Launcher | Kind::Line | Kind::Program | Kind::Applet => return None,
+            Kind::Launcher | Kind::Line | Kind::Space | Kind::Program | Kind::Applet => {
+                return None;
+            }
         };
         Some(menu(style, sections).on_key(escaped))
     }

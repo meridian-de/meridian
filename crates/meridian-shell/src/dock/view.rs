@@ -185,6 +185,9 @@ impl Row {
         } else {
             1.0
         };
+        if item.kind == Kind::Space {
+            return empty().key(&item.key);
+        }
         if item.kind == Kind::Line {
             let line = items::line(bottom - top)
                 .opacity(opacity)

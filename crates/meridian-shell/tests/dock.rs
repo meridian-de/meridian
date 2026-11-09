@@ -317,9 +317,47 @@ fn the_dock_keeps_the_bottom_of_the_display_to_itself() {
 fn a_phone_s_dock_gives_its_room_to_windows_until_set() {
     let dock = Dock::start();
     dock.gsettings("org.meridian.behaviour", "device-type", "phone");
-    wait_until("the room given back", || dock.usable_bottom() == dock.height);
+    wait_until("the room given back", || {
+        dock.usable_bottom() == dock.height
+    });
     dock.gsettings("org.meridian.dock", "visibility", "always");
-    wait_until("the room taken again", || dock.usable_bottom() < dock.height);
+    wait_until("the room taken again", || {
+        dock.usable_bottom() < dock.height
+    });
+}
+
+#[test]
+fn a_space_widens_the_plate_by_its_width() {
+    let dock = Dock::start_with(
+        Dock::builder()
+            .setting("org/meridian/dock", "applets", &applets(&["space"]))
+            .setting(
+                "org/meridian/panel",
+                "applet-settings",
+                "{'space': {'width': <0>}}",
+            ),
+    );
+    let (left, right) = dock.plate_ends();
+    let before = right - left;
+    let widened = |by: i32| {
+        dock.settle();
+        let (left, right) = dock.plate_ends();
+        (right - left - before - by).abs() <= 1
+    };
+    dock.gsettings(
+        "org.meridian.panel",
+        "applet-settings",
+        "{'space': {'width': <100>}}",
+    );
+    wait_until("the plate 100 pixels wider", || widened(100));
+    dock.gsettings(
+        "org.meridian.panel",
+        "applet-settings",
+        "{'space': {'width': <10>, 'unit': <'percent'>}}",
+    );
+    wait_until("the plate a tenth of the display wider", || {
+        widened(dock.width / 10)
+    });
 }
 
 #[test]

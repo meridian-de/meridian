@@ -50,6 +50,7 @@ const STACK_KEY: &str = "stack:";
 const LAUNCHER_KEY: &str = "launcher:";
 const TRASH_KEY: &str = "trash:";
 const LINE_KEY: &str = "line:";
+const SPACE_KEY: &str = "space:";
 const APPLET_KEY: &str = "applet:";
 const PROGRAM_KEY: &str = "program:";
 const BOUNCE_HEIGHT: f32 = 0.4;
@@ -492,7 +493,7 @@ impl Row {
                 Piece {
                     width,
                     height,
-                    line: item.kind == Kind::Line,
+                    fixed: matches!(item.kind, Kind::Line | Kind::Space),
                     room,
                     gap,
                 }
@@ -579,7 +580,7 @@ impl Row {
             }
             Kind::Applet => self.open_menu(key.to_owned()),
             Kind::Program => self.press_program(key, 1),
-            Kind::Line => {}
+            Kind::Line | Kind::Space => {}
             Kind::App | Kind::Minimized => self.raise_or_start(key),
         }
     }

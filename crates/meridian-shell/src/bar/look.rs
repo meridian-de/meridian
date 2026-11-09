@@ -106,6 +106,14 @@ impl Bars {
         }
     }
 
+    pub(super) fn island(&self, style: &Style, run: View<Message>) -> View<Message> {
+        let height = self.height();
+        let island = overlay([run.margin(sides(ISLAND_SIDES))])
+            .least(0.0, height)
+            .radius(height / 2.0);
+        plain_or_glass(style, island)
+    }
+
     pub(super) fn strip(&self, style: &Style, output: &Output) -> Surface<Message> {
         let look = self.look();
         let height = look.height(self.height());
@@ -168,13 +176,9 @@ impl Bars {
                 .on_press(Message::Beside(pressed))
                 .on_secondary_press(move |_, _| Message::Beside(secondary.clone()))
         };
-        let laid = |islands: Option<&dyn Fn(View<Message>) -> View<Message>>| {
+        let laid = || {
             let place = |lane: Option<View<Message>>, across: Align| {
                 lane.map_or_else(empty, |lane| {
-                    let lane = match islands {
-                        Some(island) => island(lane),
-                        None => lane,
-                    };
                     // Its applets glide within it, so it glides too: one
                     // growing moves the lane as far as it moves those after
                     // it the other way, and they stay where they are.
@@ -206,7 +210,7 @@ impl Bars {
         let height = self.height();
         match look {
             Look::Scheme => {
-                let lanes = laid(None).margin(sides(SCHEME_SIDES));
+                let lanes = laid().margin(sides(SCHEME_SIDES));
                 let bar = overlay([lanes]).least(0.0, height);
                 if style.glass {
                     bar.part(style, Tier::Bar).radius(0.0)
@@ -217,35 +221,23 @@ impl Bars {
                 }
                 .solid()
             }
-            Look::Solid(color) => overlay([laid(None).margin(sides(SCHEME_SIDES))])
+            Look::Solid(color) => overlay([laid().margin(sides(SCHEME_SIDES))])
                 .least(0.0, height)
                 .fill(color)
                 .foreground(text_on(color))
                 .solid(),
-            Look::Floating => {
-                let island = |lane: View<Message>| {
-                    let island = overlay([lane.margin(sides(ISLAND_SIDES))])
-                        .least(0.0, height)
-                        .radius(height / 2.0);
-                    plain_or_glass(style, island)
-                };
-                aimed(overlay([laid(Some(&island))]), width, height)
-                    .margin(Sides {
-                        top: FLOATING_PADDING,
-                        right: edge,
-                        bottom: FLOATING_PADDING,
-                        left: edge,
-                    })
-                    .foreground(window.foreground)
-                    .solid()
-            }
+            Look::Floating => aimed(overlay([laid()]), width, height)
+                .margin(Sides {
+                    top: FLOATING_PADDING,
+                    right: edge,
+                    bottom: FLOATING_PADDING,
+                    left: edge,
+                })
+                .foreground(window.foreground)
+                .solid(),
             Look::FloatingBar => {
-                let bar = aimed(
-                    overlay([laid(None).margin(sides(ISLAND_SIDES))]),
-                    width,
-                    height,
-                )
-                .radius(height / 2.0);
+                let bar = aimed(overlay([laid().margin(sides(ISLAND_SIDES))]), width, height)
+                    .radius(height / 2.0);
                 overlay([plain_or_glass(style, bar).solid()]).margin(Sides {
                     top: FLOATING_PADDING,
                     right: edge,
@@ -255,7 +247,7 @@ impl Bars {
             }
             Look::Attached => {
                 let flare = side.min(ATTACHED_RADIUS);
-                let bar = attached(style, flare, height, laid(None));
+                let bar = attached(style, flare, height, laid());
                 aimed(bar, width + 2.0 * flare, 0.0).margin(Sides {
                     right: (edge - flare).max(0.0),
                     left: (edge - flare).max(0.0),

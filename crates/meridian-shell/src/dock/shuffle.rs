@@ -534,6 +534,7 @@ fn placed_as(item: &Item) -> &str {
         Kind::Stack => "folders",
         Kind::Device => "drives",
         Kind::Line => item.key.strip_prefix(super::LINE_KEY).unwrap_or_default(),
+        Kind::Space => item.key.strip_prefix(super::SPACE_KEY).unwrap_or_default(),
         Kind::Program | Kind::Applet => item
             .key
             .split_once(':')

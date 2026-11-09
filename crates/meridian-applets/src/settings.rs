@@ -248,12 +248,79 @@ pub fn built_in(kind: &str) -> Vec<Setting> {
             );
             settings
         }
+        "space" => vec![
+            Setting {
+                key: SPACE_WIDTH.to_owned(),
+                name: gettext("Width"),
+                kind: Kind::Number(0, 200),
+                default: 16.to_variant(),
+            },
+            Setting {
+                key: SPACE_UNIT.to_owned(),
+                name: gettext("Measured In"),
+                kind: Kind::Choice(vec![
+                    ("pixels".to_owned(), gettext("Pixels")),
+                    ("percent".to_owned(), gettext("Percent of the Display")),
+                ]),
+                default: "pixels".to_variant(),
+            },
+        ],
         "now-playing" => vec![
             switch("visualizer", gettext("Moving Bars"), true),
             switch("cover-color", gettext("Colored by the Cover"), true),
             switch("always-shown", gettext("Shown While Nothing Plays"), false),
         ],
         _ => Vec::new(),
+    }
+}
+
+const SPACE_WIDTH: &str = "width";
+const SPACE_UNIT: &str = "unit";
+/// The most of a display's length one Space takes, so that what is beside
+/// it keeps some room.
+const SPACE_MOST_PERCENT: i32 = 50;
+
+/// How wide a Space is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceWidth {
+    Pixels(i32),
+    /// Of the display's length along the bar or the dock it is on.
+    Percent(i32),
+}
+
+impl SpaceWidth {
+    /// The width of the Space `instance`, as `settings` keep it.
+    pub fn of(settings: &gio::Settings, instance: &str) -> Self {
+        let values = values(settings, instance, &built_in("space"));
+        let value = |key: &str| {
+            values
+                .iter()
+                .find(|(kept, _)| kept == key)
+                .map(|(_, value)| value.clone())
+        };
+        let width = value(SPACE_WIDTH)
+            .and_then(|width| width.get::<i32>())
+            .unwrap_or_default();
+        if value(SPACE_UNIT)
+            .and_then(|unit| unit.get::<String>())
+            .as_deref()
+            == Some("percent")
+        {
+            Self::Percent(width.min(SPACE_MOST_PERCENT))
+        } else {
+            Self::Pixels(width)
+        }
+    }
+
+    /// How many pixels it takes on a display `length` pixels long along
+    /// what it is on.
+    pub fn along(self, length: f32) -> f32 {
+        match self {
+            #[expect(clippy::cast_precision_loss, reason = "a few hundred pixels")]
+            Self::Pixels(pixels) => pixels as f32,
+            #[expect(clippy::cast_precision_loss, reason = "a share of a hundred")]
+            Self::Percent(percent) => (length * percent as f32 / 100.0).round(),
+        }
     }
 }
 
@@ -401,6 +468,39 @@ mod tests {
             .expect("a key file");
         let name = keyfile.groups().first()?.to_string();
         Setting::read(&keyfile, &name)
+    }
+
+    fn panel(directory: &std::path::Path) -> gio::Settings {
+        let status = std::process::Command::new("glib-compile-schemas")
+            .arg("--targetdir")
+            .arg(directory)
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
+            .status()
+            .expect("glib-compile-schemas runs");
+        assert!(status.success());
+        let schema = gio::SettingsSchemaSource::from_directory(directory, None, false)
+            .expect("the schemas compiled")
+            .lookup(crate::PANEL_SCHEMA, false)
+            .expect("the panel's schema");
+        gio::Settings::new_full(&schema, Some(&gio::memory_settings_backend_new()), None)
+    }
+
+    #[test]
+    fn a_space_is_as_wide_as_set_in_pixels_or_as_a_share_of_the_display() {
+        let directory = tempfile::tempdir().unwrap();
+        let panel = panel(directory.path());
+        assert_eq!(SpaceWidth::of(&panel, "space"), SpaceWidth::Pixels(16));
+        let kept = glib::Variant::parse(
+            None,
+            "{'space#2': {'width': <10>, 'unit': <'percent'>}, \
+             'space#3': {'width': <80>, 'unit': <'percent'>}}",
+        )
+        .unwrap();
+        panel.set_value(APPLET_SETTINGS, &kept).unwrap();
+        assert_eq!(SpaceWidth::of(&panel, "space#2"), SpaceWidth::Percent(10));
+        assert_eq!(SpaceWidth::of(&panel, "space#3"), SpaceWidth::Percent(50));
+        assert!((SpaceWidth::Percent(10).along(1200.0) - 120.0).abs() < f32::EPSILON);
+        assert!((SpaceWidth::Pixels(16).along(1200.0) - 16.0).abs() < f32::EPSILON);
     }
 
     #[test]

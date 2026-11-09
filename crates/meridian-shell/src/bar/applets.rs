@@ -107,6 +107,11 @@ impl From<&serde_json::Value> for Layouts {
     }
 }
 
+enum Piece {
+    Applet(Box<View<Message>>, Option<String>),
+    Space(f32),
+}
+
 impl Bars {
     pub(super) fn lane(
         &self,
@@ -121,9 +126,7 @@ impl Bars {
             .iter()
             .filter(|placement| placement.lane == lane)
             .collect();
-        let mut shown: Vec<View<Message>> = Vec::new();
-        // The instance of each in `shown`.
-        let mut instances: Vec<Option<String>> = Vec::new();
+        let mut pieces: Vec<Piece> = Vec::new();
         if lane == Lane::Center {
             for placement in &in_lane {
                 if let Some(privacy) = (placement.kind() == "privacy")
@@ -133,20 +136,23 @@ impl Bars {
                     })
                     .flatten()
                 {
-                    shown.push(
-                        privacy
-                            .margin(PRIVACY_MARGIN)
-                            .align(Align::Start, Align::Center)
-                            .opacity(0.0)
-                            .sensitive(false)
-                            .key(format!("balance:{}", placement.instance)),
-                    );
-                    instances.push(None);
+                    let balance = privacy
+                        .margin(PRIVACY_MARGIN)
+                        .align(Align::Start, Align::Center)
+                        .opacity(0.0)
+                        .sensitive(false)
+                        .key(format!("balance:{}", placement.instance))
+                        .solid();
+                    pieces.push(Piece::Applet(Box::new(balance), None));
                 }
             }
         }
         let mut gives_way = false;
         for (at, placement) in in_lane.iter().enumerate() {
+            if placement.kind() == "space" {
+                pieces.push(Piece::Space(self.space_width(output, &placement.instance)));
+                continue;
+            }
             let spot = Spot {
                 output: output.name.clone(),
                 instance: placement.instance.clone(),
@@ -163,34 +169,98 @@ impl Bars {
                 applet = applet.gives_way(rank(lane, at, in_lane.len()));
                 gives_way = true;
             }
-            shown.push(applet);
-            instances.push(Some(placement.instance.clone()));
+            // Solid, a press on an applet never reaches the bar under it.
+            pieces.push(Piece::Applet(
+                Box::new(applet.solid()),
+                Some(placement.instance.clone()),
+            ));
         }
-        if instances.iter().all(Option::is_none) {
+        if !pieces
+            .iter()
+            .any(|piece| matches!(piece, Piece::Applet(_, Some(_))))
+        {
             return None;
         }
         if gives_way {
-            // At the lane's inner end, where its applets leave from.
+            // At the lane's inner end, where its applets leave from, with a
+            // Space there further in.
+            let applets = pieces
+                .iter()
+                .enumerate()
+                .filter(|(_, piece)| matches!(piece, Piece::Applet(..)))
+                .map(|(at, _)| at);
+            let at = if lane == Lane::End {
+                applets.min()
+            } else {
+                applets.max().map(|last| last + 1)
+            }
+            .unwrap_or_default();
             let more = self.more_view(style, on_glass, output, lane, placed);
-            let at = if lane == Lane::End { 0 } else { shown.len() };
-            shown.insert(at, more);
-            instances.insert(at, None);
+            pieces.insert(at, Piece::Applet(Box::new(more.solid()), None));
         }
-        let name = output.name.clone();
-        Some(
-            // Solid, a press on an applet never reaches the bar under it.
-            row(shown.into_iter().map(View::solid))
-                .on_left_out(move |left| {
-                    Message::LeftOut(
-                        name.clone(),
-                        lane,
-                        left.iter()
-                            .filter_map(|&at| instances.get(at).cloned().flatten())
-                            .collect(),
-                    )
-                })
-                .align(Align::Start, Align::Center),
-        )
+        Some(self.runs(style, output, lane, look == Look::Floating, pieces))
+    }
+
+    fn runs(
+        &self,
+        style: &Style,
+        output: &Output,
+        lane: Lane,
+        islands: bool,
+        pieces: Vec<Piece>,
+    ) -> View<Message> {
+        let mut shown: Vec<View<Message>> = Vec::new();
+        let mut run: (Vec<View<Message>>, Vec<Option<String>>) = (Vec::new(), Vec::new());
+        let mut runs = 0;
+        let mut end_run =
+            |shown: &mut Vec<View<Message>>,
+             (views, instances): &mut (Vec<View<Message>>, Vec<Option<String>>)| {
+                if views.is_empty() {
+                    return;
+                }
+                let (name, instances, number) =
+                    (output.name.clone(), std::mem::take(instances), runs);
+                runs += 1;
+                let row = row(std::mem::take(views))
+                    .on_left_out(move |left| {
+                        Message::LeftOut(
+                            name.clone(),
+                            lane,
+                            number,
+                            left.iter()
+                                .filter_map(|&at| instances.get(at).cloned().flatten())
+                                .collect(),
+                        )
+                    })
+                    .align(Align::Start, Align::Center);
+                shown.push(if islands {
+                    self.island(style, row).collapses()
+                } else {
+                    row
+                });
+            };
+        for piece in pieces {
+            match piece {
+                Piece::Applet(view, instance) => {
+                    run.0.push(*view);
+                    run.1.push(instance);
+                }
+                Piece::Space(width) => {
+                    end_run(&mut shown, &mut run);
+                    shown.push(empty().least(width, 0.0));
+                }
+            }
+        }
+        end_run(&mut shown, &mut run);
+        row(shown).align(Align::Start, Align::Center)
+    }
+
+    fn space_width(&self, output: &Output, instance: &str) -> f32 {
+        #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
+        self.settings.as_ref().map_or(0.0, |settings| {
+            meridian_applets::settings::SpaceWidth::of(settings, instance)
+                .along(output.width as f32)
+        })
     }
 
     /// Whether the applet of `kind` stays on a bar short of room: the
@@ -209,10 +279,12 @@ impl Bars {
         placed: &[Placement],
     ) -> View<Message> {
         let spot = Spot::more(&output.name, lane);
-        let left: &[String] = self
+        let left: Vec<String> = self
             .left_out
-            .get(&(output.name.clone(), lane))
-            .map_or(&[], Vec::as_slice);
+            .iter()
+            .filter(|((of, of_lane, _), _)| *of == output.name && *of_lane == lane)
+            .flat_map(|(_, left)| left.iter().cloned())
+            .collect();
         let open = self.open.as_ref().is_some_and(|open| {
             *open == spot || (open.output == output.name && left.contains(&open.instance))
         });
@@ -263,7 +335,7 @@ impl Bars {
     pub(super) fn is_left_out(&self, spot: &Spot) -> bool {
         self.left_out
             .iter()
-            .any(|((output, _), left)| *output == spot.output && left.contains(&spot.instance))
+            .any(|((output, _, _), left)| *output == spot.output && left.contains(&spot.instance))
     }
 
     fn applet(

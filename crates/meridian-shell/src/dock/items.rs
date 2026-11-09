@@ -51,6 +51,7 @@ pub(super) enum Kind {
     Program,
     Applet,
     Line,
+    Space,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -124,8 +125,10 @@ impl Item {
     }
 
     pub(super) fn size(&self, image: f32, factor: f32) -> (f32, f32) {
-        if self.kind == Kind::Line {
-            return (LINE + 2.0 * LINE_BESIDE, 0.0);
+        match self.kind {
+            Kind::Line => return (LINE + 2.0 * LINE_BESIDE, 0.0),
+            Kind::Space => return (self.wide.unwrap_or_default(), 0.0),
+            _ => {}
         }
         (
             self.wide.unwrap_or(image) + 2.0 * BESIDE * factor,

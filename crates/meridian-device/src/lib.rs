@@ -25,6 +25,9 @@ pub enum Device {
     Desktop,
 }
 
+const PHONE_PANEL: &str = "{'': [('start', 'space'), ('start', 'search'), ('start', 'clock'), \
+     ('end', 'tray'), ('end', 'privacy'), ('end', 'control-center'), ('end', 'space#2')]}";
+
 const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
     (
         PANEL_SCHEMA,
@@ -32,6 +35,7 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         &[Device::Phone, Device::Tablet],
         "40",
     ),
+    (PANEL_SCHEMA, "layouts", &[Device::Phone], PHONE_PANEL),
     (DOCK_SCHEMA, "visibility", &[Device::Phone], "'dodge'"),
     (
         DOCK_SCHEMA,

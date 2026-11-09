@@ -269,7 +269,7 @@ enum Message {
     Middle(String, String),
     Secondary(String, String),
     Beside(String),
-    LeftOut(String, Lane, Vec<String>),
+    LeftOut(String, Lane, usize, Vec<String>),
     More(String, Lane),
     Wheel(String, f32),
     Rested(String, String),
@@ -323,7 +323,7 @@ struct Bars {
     privacy: Privacy,
     open: Option<Spot>,
     window_menu: Option<crate::wayland::Window>,
-    left_out: HashMap<(String, Lane), Vec<String>>,
+    left_out: HashMap<(String, Lane, usize), Vec<String>>,
     monitors: HashMap<String, system_monitor::Choice>,
     readings: Option<monitor::Following>,
     looks: HashMap<String, now_playing::Look>,
@@ -483,14 +483,18 @@ impl Bars {
         })
     }
 
-    fn left_out(&mut self, output: String, lane: Lane, left: Vec<String>) {
-        if left.is_empty() && self.open.as_ref() == Some(&Spot::more(&output, lane)) {
-            self.menu_closed();
-        }
+    fn left_out(&mut self, output: &str, lane: Lane, run: usize, left: Vec<String>) {
         if left.is_empty() {
-            self.left_out.remove(&(output, lane));
+            self.left_out.remove(&(output.to_owned(), lane, run));
         } else {
-            self.left_out.insert((output, lane), left);
+            self.left_out.insert((output.to_owned(), lane, run), left);
+        }
+        let none_left = !self
+            .left_out
+            .keys()
+            .any(|(of, of_lane, _)| of == output && *of_lane == lane);
+        if none_left && self.open.as_ref() == Some(&Spot::more(output, lane)) {
+            self.menu_closed();
         }
     }
 
@@ -862,7 +866,7 @@ impl Component for Bars {
             }
             Message::Rested(output, name) => dots::go_to(&self.shell.wayland, &output, &name),
             Message::Beside(output) => self.open_center(Some(&output)),
-            Message::LeftOut(output, lane, left) => self.left_out(output, lane, left),
+            Message::LeftOut(output, lane, run, left) => self.left_out(&output, lane, run, left),
             Message::More(output, lane) => self.more(&output, lane),
             Message::Switcher(event) => self.switcher_heard(event),
             Message::MenuClosed => self.menu_closed(),

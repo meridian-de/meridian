@@ -11,8 +11,9 @@ const REACH: f32 = 2.5;
 pub(super) struct Piece {
     pub width: f32,
     pub height: f32,
-    /// A line between groups, which keeps its size as icons shrink.
-    pub line: bool,
+    /// A line between groups, or a Space, which keeps its size as icons
+    /// shrink and does not grow under the pointer.
+    pub fixed: bool,
     /// How much of its room it has, from 0 to 1.
     pub room: f32,
     /// How much of an icon's room is open before it, for one dragged in.
@@ -70,7 +71,7 @@ pub(super) fn lay_out(pieces: &[Piece], sizing: &Sizing, width: f32) -> Laid {
     // A gap is as wide as the first icon at rest.
     let gap_width = pieces
         .iter()
-        .find(|piece| !piece.line)
+        .find(|piece| !piece.fixed)
         .map_or(0.0, |piece| piece.width * rest + SPACING);
     let mut laid = Laid {
         slots: Vec::with_capacity(pieces.len()),
@@ -82,7 +83,7 @@ pub(super) fn lay_out(pieces: &[Piece], sizing: &Sizing, width: f32) -> Laid {
     };
     let mut tallest: f32 = 0.0;
     for piece in pieces {
-        let scale = if piece.line {
+        let scale = if piece.fixed {
             piece.room
         } else {
             tallest = tallest.max(piece.height);
@@ -132,7 +133,7 @@ fn magnify(laid: &mut Laid, pieces: &[Piece], sizing: &Sizing, pointer: f32) {
     for (slot, piece) in laid.slots.iter_mut().zip(pieces) {
         x += slot.gap;
         let rest_width = piece.width * slot.scale;
-        if !piece.line {
+        if !piece.fixed {
             let reach = REACH * rest_width;
             let distance = (pointer - (slot.x + rest_width / 2.0)).abs();
             if distance < reach {
@@ -213,7 +214,7 @@ mod tests {
         Piece {
             width: 56.0,
             height: 60.0,
-            line: false,
+            fixed: false,
             room: 1.0,
             gap: 0.0,
         }
