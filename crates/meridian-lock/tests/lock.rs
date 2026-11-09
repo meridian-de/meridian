@@ -1080,6 +1080,33 @@ fn escape_turns_the_displays_off_once_nothing_is_typed() {
 }
 
 #[test]
+fn two_taps_on_nothing_turn_the_displays_off() {
+    let Some(daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    let compositor = daemon.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    daemon.emit_to_session("Lock");
+    daemon.wait_screen(Screen::Locked);
+    compositor.settle();
+    // Beside the clock and the prompt.
+    let (x, y) = (60, 300);
+    compositor.tap_touch(x, y);
+    thread::sleep(Duration::from_millis(600));
+    compositor.tap_touch(x, y);
+    thread::sleep(Duration::from_millis(600));
+    assert!(
+        !daemon.powered().contains(&false),
+        "taps far apart in time turned them off"
+    );
+    compositor.tap_touch(x, y);
+    compositor.tap_touch(x, y);
+    wait_until("the displays off", || !daemon.powered().contains(&true));
+    compositor.tap_touch(x, y);
+    wait_until("the displays on", || !daemon.powered().contains(&false));
+}
+
+#[test]
 fn input_wakes_the_displays_after_the_daemon_dies() {
     let Some(mut daemon) = Daemon::start(1, 2) else {
         return;

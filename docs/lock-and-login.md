@@ -5,6 +5,8 @@ and date at the top; the account picture, the name, the password field with the
 keyboard layout beside it and a line for what is going on at the bottom; the
 battery, the desktop chooser (login only) and the power menu in the bottom right
 corner. The line under the password says "Caps Lock is on" while it is.
+On a touchscreen, two quick taps of a finger on an empty part of either screen
+turn the displays off until the next touch or key.
 
 They are three programs: `meridian-lock` for the lock screen, `meridian-greeter`
 for the login screen, and `mdm`, the display manager, which runs the login

@@ -17,7 +17,7 @@ use std::{
 
 use glib::{prelude::*, variant::ObjectPath};
 use meridian_dm::protocol::{self, Reply, Request, Session as Desktop, User};
-use meridian_testing::{Client, Service, Session, wait_until};
+use meridian_testing::{Client, Fake, Service, Session, wait_until};
 
 const GREETER: &str = env!("CARGO_BIN_EXE_meridian-greeter");
 const PASSWORD: &str = "secret";
@@ -395,6 +395,25 @@ fn away_from_the_front_a_login_is_given_up_and_begins_afresh_once_back() {
         }),
         "what was typed before going away went with it"
     );
+}
+
+#[test]
+fn two_taps_on_nothing_turn_the_displays_off() {
+    let session = Session::builder().start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    compositor.settle();
+    let desktop = middle(&session);
+    let (dm, socket) = Dm::start(&session);
+    let _login = greeter(&session, &socket);
+    dm.wait_for(&log_in_as_ada());
+    wait_until("the login screen", || middle(&session) != desktop);
+    compositor.settle();
+    let lit = || compositor.outputs().iter().any(|output| output.powered);
+    // Beside the clock and the prompt.
+    compositor.tap_touch(60, 300);
+    compositor.tap_touch(60, 300);
+    wait_until("the displays off", || !lit());
 }
 
 fn shows(session: &Session, color: [u8; 3]) -> bool {

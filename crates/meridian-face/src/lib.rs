@@ -6,7 +6,8 @@
 //! keys and the power. All of it rises above the on-screen keys while they
 //! are docked on its monitor. Lock surfaces have nothing a
 //! popover could be put on, so the menus open on the screen itself, each
-//! on the monitor it was opened on.
+//! on the monitor it was opened on. Two taps of a finger on nothing turn
+//! the displays off until the next input.
 
 mod battery;
 pub mod look;
@@ -154,6 +155,8 @@ pub enum Said {
     Keys,
     /// The name pressed.
     Person,
+    /// Two taps of a finger on nothing.
+    DoubleTapped,
     Escape {
         output: String,
         pressed: bool,
@@ -350,6 +353,7 @@ impl Face {
             }
             Said::Refused(text) => self.line = Line::Status(text),
             Said::Keys => meridian_control::tell("on-screen-keyboard toggle"),
+            Said::DoubleTapped => meridian_control::tell("output power off"),
             Said::Escape { output, pressed } => {
                 if pressed && self.menu.as_ref().is_some_and(|(on, _)| *on == output) {
                     self.menu = None;
@@ -413,7 +417,12 @@ impl Face {
                 .crossfade(Spring::QUICK),
             None => prompt,
         };
-        let mut layers = vec![empty().fill(BACKDROP).key(Part::Backdrop)];
+        let mut layers = vec![
+            empty()
+                .fill(BACKDROP)
+                .on_double_tap(wrap(Said::DoubleTapped))
+                .key(Part::Backdrop),
+        ];
         layers.extend(parts.backdrop.map(|backdrop| backdrop.key(Part::Picture)));
         // The prompt keeps to the foot, and the top fades away where there
         // is not room for both: above the on-screen keys, or over a number
