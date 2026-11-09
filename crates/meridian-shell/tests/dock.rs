@@ -360,6 +360,66 @@ fn a_space_widens_the_plate_by_its_width() {
     });
 }
 
+/// Default and Solid draw the dock as a bar along the whole bottom edge,
+/// Solid in the color chosen; the plate floats clear of it otherwise.
+#[test]
+fn the_dock_s_default_and_solid_styles_are_a_bar_along_the_whole_edge() {
+    const RED: u32 = 0xc0_1c_28;
+    let dock = Dock::start();
+    let corners =
+        |image: &Image| [2, dock.width - 3].map(|x| color_of(image.pixel(x, dock.height - 2)));
+    let clear = corners(&dock.screenshot());
+    dock.gsettings("org.meridian.dock", "solid-color", "#c01c28");
+    dock.gsettings("org.meridian.dock", "style", "solid");
+    wait_until("a red bar from end to end", || {
+        let image = dock.screenshot();
+        [2, dock.width / 4, dock.width - 3]
+            .iter()
+            .all(|&x| close_to(image.pixel(x, dock.height - 1), RED, 4))
+    });
+    dock.gsettings("org.meridian.dock", "style", "scheme");
+    wait_until("a bar of the style's colours from end to end", || {
+        let corners = corners(&dock.screenshot());
+        corners[0] == corners[1] && corners != clear && corners[0] != RED
+    });
+}
+
+/// Attached hangs the plate from the bottom edge, as wide as its icons.
+#[test]
+fn an_attached_dock_hangs_from_the_edge() {
+    let dock = Dock::start();
+    let (left, right) = dock.plate_ends();
+    let at_edge = |image: &Image, x: i32| image.pixel(x, dock.height - 1);
+    let image = dock.screenshot();
+    let (middle, corner) = (at_edge(&image, left.midpoint(right)), at_edge(&image, 2));
+    dock.gsettings("org.meridian.dock", "style", "attached");
+    wait_until("the plate down to the edge, and only there", || {
+        let image = dock.screenshot();
+        !close_to(at_edge(&image, left.midpoint(right)), color_of(middle), 16)
+            && at_edge(&image, 2) == corner
+    });
+}
+
+#[test]
+fn a_dock_in_floating_islands_parts_its_groups_where_lines_are() {
+    let dock = Dock::start_with(Dock::builder().setting(
+        "org/meridian/dock",
+        "applets",
+        &list(&["apps", "separator", "trash"]),
+    ));
+    let islands = || {
+        let image = dock.screenshot();
+        let y = dock.usable_bottom() + 2;
+        let on: Vec<i32> = (0..dock.width)
+            .filter(|&x| close_to(image.pixel(x, y), CARD, 8))
+            .collect();
+        1 + on.windows(2).filter(|pair| pair[1] - pair[0] > 1).count()
+    };
+    assert_eq!(islands(), 1);
+    dock.gsettings("org.meridian.dock", "style", "floating");
+    wait_until("two islands", || islands() == 2);
+}
+
 #[test]
 fn a_dock_too_wide_for_its_display_shrinks_its_icons_to_fit_in_the_middle() {
     let dock = Dock::start_with(

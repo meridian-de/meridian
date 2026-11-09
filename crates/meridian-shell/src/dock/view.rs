@@ -6,19 +6,23 @@
 use meridian_toolkit::{
     Align, Anchor, Carried, KeyboardInteractivity, Layer, LayerOptions, Paint, Side, Spring,
     Surface, View,
-    canvas::Filter,
+    canvas::{Color, Filter},
     empty, layer, overlay,
     style::{Style, Tier},
 };
 
 use super::{
-    BOUNCE, Message, ROW_ABOVE, ROW_BELOW, Row,
+    BOUNCE, Message, ROW_ABOVE, Row,
     hiding::Visibility,
     items::{self, Item, Kind},
     layout::{self, Laid, PLATE_PADDING, Slot},
     programs, shuffle,
 };
-use crate::{room, wayland::Rect};
+use crate::{
+    edge::{self, ATTACHED_RADIUS, Edge, Look},
+    room,
+    wayland::Rect,
+};
 
 const PLATE_RADIUS: f32 = 24.0;
 const POPOVER_GAP: f32 = 8.0;
@@ -46,6 +50,9 @@ impl Row {
 
     pub(super) fn plate_ends(&self, laid: &Laid) -> (f32, f32) {
         let width = self.display_width();
+        if matches!(self.look(), Look::Scheme | Look::Solid(_)) {
+            return (0.0, width);
+        }
         let least = laid.rest_width.ceil() + 2.0 * PLATE_PADDING;
         let (left, right) = if let (Some(first), Some(last), Some(piece)) = (
             laid.slots.first(),
@@ -70,7 +77,7 @@ impl Row {
 
     pub(super) fn surface_view(&self, style: &Style) -> Surface<Message> {
         let laid = self.laid();
-        let height = Self::height(&laid);
+        let height = self.height(&laid);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -111,24 +118,27 @@ impl Row {
     }
 
     fn root(&self, style: &Style, laid: &Laid, height: f32) -> View<Message> {
-        let bottom = height - ROW_BELOW - PLATE_PADDING;
+        let look = self.look();
+        let bottom = height - self.row_below() - PLATE_PADDING;
         let top = bottom - laid.rest_height;
         let moving = self.moving();
-        let (left, right) = self.plate_ends(laid);
-        let plate = animated(
-            empty()
-                .least(right - left, laid.rest_height + 2.0 * PLATE_PADDING)
-                .radius(PLATE_RADIUS)
-                .part(style, Tier::Bar)
-                .align(Align::Start, Align::Start)
-                .offset(left, top - PLATE_PADDING),
-            moving,
-        );
-        let mut layers = vec![plate.key("plate")];
+        let mut layers: Vec<View<Message>> = self
+            .plates(style, look, laid, top - PLATE_PADDING)
+            .into_iter()
+            .map(|plate| animated(plate, moving))
+            .collect();
         for (item, slot) in self.row.iter().zip(&laid.slots) {
+            // Islands are parted where lines would be.
+            if look == Look::Floating && item.kind == Kind::Line {
+                continue;
+            }
             layers.push(self.item_view(style, item, slot, (top, bottom), moving));
         }
         let content = overlay(layers).expand(true, true).offset(0.0, self.sunk);
+        let content = match foreground(style, look) {
+            Some(color) => content.foreground(color),
+            None => content,
+        };
         let content = if self.following {
             content
         } else {
@@ -149,6 +159,61 @@ impl Row {
             .on_carried(move |carry| shuffle::carried(apps, &carry))
     }
 
+    fn plates(&self, style: &Style, look: Look, laid: &Laid, top: f32) -> Vec<View<Message>> {
+        let deep = laid.rest_height + 2.0 * PLATE_PADDING;
+        let placed = |plate: View<Message>, left: f32, right: f32| {
+            plate
+                .least(right - left, deep)
+                .align(Align::Start, Align::Start)
+                .offset(left, top)
+        };
+        let (left, right) = self.plate_ends(laid);
+        let plate = match look {
+            Look::Scheme => edge::across(style, Edge::Bottom, empty()),
+            Look::Solid(color) => edge::solid(empty(), color),
+            Look::FloatingBar => empty().radius(PLATE_RADIUS).part(style, Tier::Bar),
+            Look::Attached => {
+                let plate = edge::attached(style, Edge::Bottom, ATTACHED_RADIUS, deep, empty());
+                return vec![
+                    placed(plate, left - ATTACHED_RADIUS, right + ATTACHED_RADIUS).key("plate"),
+                ];
+            }
+            Look::Floating => {
+                return self
+                    .island_ends(laid)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, (left, right))| {
+                        let island = empty().radius(PLATE_RADIUS).part(style, Tier::Bar);
+                        placed(island, left, right).key(("plate", at))
+                    })
+                    .collect();
+            }
+        };
+        vec![placed(plate, left, right).key("plate")]
+    }
+
+    fn island_ends(&self, laid: &Laid) -> Vec<(f32, f32)> {
+        let mut ends = Vec::new();
+        let mut run: Option<(f32, f32)> = None;
+        for ((item, slot), piece) in self.row.iter().zip(&laid.slots).zip(self.pieces()) {
+            if matches!(item.kind, Kind::Line | Kind::Space) {
+                ends.extend(run.take());
+                continue;
+            }
+            let left = (slot.x - slot.gap).floor() - PLATE_PADDING;
+            let right = (slot.x + piece.width * slot.scale).ceil() + PLATE_PADDING;
+            run = Some(run.map_or((left, right), |(left, _)| (left, right)));
+        }
+        if let Some((left, right)) = run {
+            ends.push((left, right + laid.trailing_gap.ceil()));
+        }
+        if ends.is_empty() {
+            ends.push(self.plate_ends(laid));
+        }
+        ends
+    }
+
     /// Where the dock takes the pointer: as wide as the plate gets while
     /// icons grow under it, otherwise the plate down to the bottom edge, of
     /// which a hidden dock leaves the bottom row of the display for the
@@ -160,7 +225,7 @@ impl Row {
             return ((width - span) / 2.0, 0.0, span, height);
         }
         let (left, right) = self.plate_ends(laid);
-        let plate_top = height - ROW_BELOW - laid.rest_height - 2.0 * PLATE_PADDING;
+        let plate_top = height - self.row_below() - laid.rest_height - 2.0 * PLATE_PADDING;
         let top = (plate_top + self.sunk)
             .floor()
             .clamp(0.0, (height - 1.0).max(0.0));
@@ -359,6 +424,15 @@ impl Row {
             }
             kept
         });
+    }
+}
+
+fn foreground(style: &Style, look: Look) -> Option<Color> {
+    match look {
+        Look::Solid(color) => Some(edge::text_on(color)),
+        Look::Scheme | Look::Attached if style.glass => Some(style.glass(Tier::Bar).foreground),
+        Look::Scheme | Look::Attached => Some(style.dialog.foreground),
+        Look::FloatingBar | Look::Floating => None,
     }
 }
 

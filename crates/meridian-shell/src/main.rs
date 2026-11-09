@@ -13,6 +13,7 @@ mod control_center;
 mod cover;
 mod cursor;
 mod dock;
+mod edge;
 mod emoji_picker;
 mod graph;
 mod gtk_loupe;

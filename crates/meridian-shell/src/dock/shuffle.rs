@@ -143,7 +143,7 @@ impl Row {
     fn icon_middle_of(&self, item: &Item, slot: &Slot, laid: &Laid) -> (f32, f32) {
         let (image, factor) = (self.image_size(), self.factor());
         let (width, height) = item.size(image, factor);
-        let bottom = Self::height(laid) - super::ROW_BELOW - layout::PLATE_PADDING;
+        let bottom = self.height(laid) - self.row_below() - layout::PLATE_PADDING;
         let top = bottom - height * slot.scale;
         (
             slot.x + width * slot.scale / 2.0,

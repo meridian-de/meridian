@@ -18,9 +18,9 @@ use meridian_toolkit::{
 
 use crate::{
     appearance, applet_sources, applets, autostart, behaviour, bluetooth, connection_details,
-    control_center, date_time, default_apps, displays, dock, fonts, keyboard, mouse, multitasking,
-    network, notifications, panel, power, privacy, rows::write, screen_time, search, shortcuts,
-    sound, streaming, themes, users, wifi, window_rules,
+    control_center, date_time, default_apps, displays, dock, edge_style, fonts, keyboard, mouse,
+    multitasking, network, notifications, panel, power, privacy, rows::write, screen_time, search,
+    shortcuts, sound, streaming, themes, users, wifi, window_rules,
 };
 
 /// A page of settings, made the first time it is shown.
@@ -470,7 +470,8 @@ pub enum Message {
     Outputs(Rc<[Output]>),
     Applets(applets::Owner, applets::Message),
     Sources(applet_sources::Message),
-    Panel(panel::Message),
+    Panel(edge_style::Message),
+    Dock(edge_style::Message),
     ControlCenter(control_center::Message),
     WindowRules(window_rules::Message),
     Themes(themes::Message),

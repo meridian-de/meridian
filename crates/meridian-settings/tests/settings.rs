@@ -1742,20 +1742,20 @@ mod dock {
     use super::*;
 
     const DOCK: &str = "org.meridian.dock";
-    const VISIBILITY: i32 = 137;
-    const ICON_SIZE_END: (i32, i32) = (849, 207);
-    const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 317);
-    const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 373);
-    const LIVE_PREVIEWS: (i32, i32) = (840, 428);
+    const VISIBILITY: i32 = 192;
+    const ICON_SIZE_END: (i32, i32) = (849, 262);
+    const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 372);
+    const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 428);
+    const LIVE_PREVIEWS: (i32, i32) = (840, 483);
     // In a window 1250 high.
-    const RESET_APPLETS: (i32, i32) = (762, 500);
-    const ADD_APPLET: (i32, i32) = (860, 500);
-    const SHOW_APPS_SETTINGS: (i32, i32) = (803, 562);
-    const REMOVE_SHOW_APPS: (i32, i32) = (845, 562);
-    const MINIMIZED_SETTINGS: (i32, i32) = (803, 727);
-    const REMOVE_DRIVES: (i32, i32) = (845, 892);
-    const SHOW_DOWNLOADS: (i32, i32) = (840, 1080);
-    const REMOVE_FOLDER: (i32, i32) = (845, 1135);
+    const RESET_APPLETS: (i32, i32) = (762, 555);
+    const ADD_APPLET: (i32, i32) = (860, 555);
+    const SHOW_APPS_SETTINGS: (i32, i32) = (803, 617);
+    const REMOVE_SHOW_APPS: (i32, i32) = (845, 617);
+    const MINIMIZED_SETTINGS: (i32, i32) = (803, 782);
+    const REMOVE_DRIVES: (i32, i32) = (845, 947);
+    const SHOW_DOWNLOADS: (i32, i32) = (840, 1135);
+    const REMOVE_FOLDER: (i32, i32) = (845, 1190);
     // In the applet's settings, and in the list of applets to add.
     const SHOW_APPS_SQUARES: (i32, i32) = (528, 647);
     const HIDE_THEIR_APPS: (i32, i32) = (640, 647);
@@ -1783,6 +1783,25 @@ mod dock {
         .tall(1250);
         settings.open(Page::Dock);
         settings
+    }
+
+    #[test]
+    fn the_dock_s_style_and_its_own_colour() {
+        const STYLE: i32 = 137;
+        const COLOR: (i32, i32) = (600, 207);
+        const RED: (i32, i32) = (480, 332);
+        let settings = Settings::standard().tall(850).at(Page::Dock);
+        settings.pick(STYLE, &["Home", "Down"]);
+        settings.wait_value(DOCK, "style", "'solid'");
+        settings.click_to_open(COLOR.0, COLOR.1);
+        settings.click(RED.0, RED.1);
+        wait_until("the dock's colour chosen", || {
+            settings.get(DOCK, "solid-color") != "'#000000'"
+        });
+        assert_eq!(
+            settings.get("org.meridian.panel", "solid-color"),
+            "'#000000'"
+        );
     }
 
     #[test]
@@ -1938,8 +1957,8 @@ mod dock {
 
     #[test]
     fn dragging_the_trash_first() {
-        const TRASH_HANDLE: (i32, i32) = (343, 947);
-        const ABOVE_FOLDERS: (i32, i32) = (343, 827);
+        const TRASH_HANDLE: (i32, i32) = (343, 1002);
+        const ABOVE_FOLDERS: (i32, i32) = (343, 882);
         let settings = applets();
         settings
             .session

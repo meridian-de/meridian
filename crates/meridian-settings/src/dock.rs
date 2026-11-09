@@ -11,6 +11,7 @@ use meridian_toolkit::{
 use crate::{
     applets::{Applets, Owner},
     chooser,
+    edge_style::{self, EdgeStyle},
     rows::{
         Choice, button_row, choices, group, installed_settings, row_button, scale, switch, write,
     },
@@ -39,6 +40,7 @@ struct Dock {
     sender: Sender<Shown>,
     dock: Option<gio::Settings>,
     applets: Applets,
+    style: EdgeStyle,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
@@ -47,6 +49,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Dock {
         sender: sender.clone(),
         applets: Applets::new(Owner::Dock, sender, panel, dock.clone()),
+        style: EdgeStyle::new(dock.clone(), "dock-color", Shown::Dock),
         dock,
     })
 }
@@ -93,6 +96,13 @@ impl Page for Dock {
 
     fn update(&mut self, ui: &Ui, message: &Shown) {
         self.applets.update(ui, message);
+        match message {
+            Shown::Dock(message) => self.style.update(message),
+            Shown::Escape if self.style.choosing_color() => {
+                self.style.update(&edge_style::Message::Close);
+            }
+            _ => {}
+        }
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
@@ -121,58 +131,58 @@ impl Page for Dock {
         } else {
             magnification_size.sensitive(false).opacity(DISABLED)
         };
+        let mut rows = self.style.rows(ui, style);
+        rows.extend([
+            choices(
+                ui,
+                style,
+                dock,
+                "visibility",
+                gettext("Auto-Hide"),
+                meaning,
+                HIDING
+                    .iter()
+                    .map(|&(value, label, _)| Choice::new(value, gettext(label)))
+                    .collect(),
+                None,
+            ),
+            scale(
+                ui,
+                style,
+                dock,
+                "icon-size",
+                gettext("Icon Size"),
+                (16.0, 128.0),
+            ),
+            switch(
+                style,
+                dock,
+                "magnification",
+                gettext("Magnification"),
+                gettext("Icons grow as the pointer passes over them"),
+            ),
+            magnification_size,
+            switch(
+                style,
+                dock,
+                "current-workspace-only",
+                gettext("Only Apps on the Workspace Shown"),
+                gettext("Pinned apps stay"),
+            ),
+            switch(
+                style,
+                dock,
+                "live-previews",
+                gettext("Live Previews"),
+                gettext("Minimized windows keep drawing in the dock, which uses more power"),
+            ),
+        ]);
         let mut groups = vec![
             group(
                 style,
                 gettext("Dock"),
                 gettext("Apps are pinned and unpinned from their icon's menu in the dock"),
-                [
-                    choices(
-                        ui,
-                        style,
-                        dock,
-                        "visibility",
-                        gettext("Auto-Hide"),
-                        meaning,
-                        HIDING
-                            .iter()
-                            .map(|&(value, label, _)| Choice::new(value, gettext(label)))
-                            .collect(),
-                        None,
-                    ),
-                    scale(
-                        ui,
-                        style,
-                        dock,
-                        "icon-size",
-                        gettext("Icon Size"),
-                        (16.0, 128.0),
-                    ),
-                    switch(
-                        style,
-                        dock,
-                        "magnification",
-                        gettext("Magnification"),
-                        gettext("Icons grow as the pointer passes over them"),
-                    ),
-                    magnification_size,
-                    switch(
-                        style,
-                        dock,
-                        "current-workspace-only",
-                        gettext("Only Apps on the Workspace Shown"),
-                        gettext("Pinned apps stay"),
-                    ),
-                    switch(
-                        style,
-                        dock,
-                        "live-previews",
-                        gettext("Live Previews"),
-                        gettext(
-                            "Minimized windows keep drawing in the dock, which uses more power",
-                        ),
-                    ),
-                ],
+                rows,
             )
             .key("dock"),
         ];
@@ -260,7 +270,9 @@ impl Page for Dock {
     }
 
     fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
-        self.applets.dialog(ui, style)
+        self.style
+            .dialog(ui, style)
+            .or_else(|| self.applets.dialog(ui, style))
     }
 
     fn lifted(&self, style: &Style) -> Option<View<Shown>> {

@@ -18,6 +18,7 @@ mod date_time;
 mod default_apps;
 mod displays;
 mod dock;
+mod edge_style;
 mod fonts;
 mod keyboard;
 mod meridian;

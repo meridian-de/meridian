@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use meridian_toolkit::Output;
 
-use super::{Message, ROW_BELOW, Row, layout::PLATE_PADDING};
+use super::{Message, Row, layout::PLATE_PADDING};
 use crate::wayland::Rect;
 
 const HIDE_DELAY: Duration = Duration::from_millis(400);
@@ -55,8 +55,8 @@ impl Row {
         }
         self.hide_timer = None;
         let laid = self.laid();
-        let height = Self::height(&laid);
-        let reach = ROW_BELOW + laid.rest_height + 2.0 * PLATE_PADDING;
+        let height = self.height(&laid);
+        let reach = self.row_below() + laid.rest_height + 2.0 * PLATE_PADDING;
         self.sunk = (reach - rise).clamp(0.0, height);
         self.following = true;
     }
@@ -94,10 +94,10 @@ impl Row {
 
     fn plate_on_display(&self, display: &Output) -> Rect {
         let laid = self.laid();
-        let height = Self::height(&laid);
+        let height = self.height(&laid);
         let (left, right) = self.plate_ends(&laid);
         let plate_height = laid.rest_height + 2.0 * PLATE_PADDING;
-        let top = height - ROW_BELOW - plate_height;
+        let top = height - self.row_below() - plate_height;
         #[expect(clippy::cast_possible_truncation, reason = "places on a display")]
         Rect {
             x: left as i32,
@@ -165,7 +165,7 @@ impl Row {
             0.0
         } else {
             let laid = self.laid();
-            Self::height(&laid)
+            self.height(&laid)
         };
     }
 }

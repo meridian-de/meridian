@@ -38,6 +38,7 @@ use crate::{
     app_grid::AppGrid,
     apps,
     bar::dots,
+    edge::Look,
     monitor, motion, now_playing,
     program::{self, Enabled},
     room, session, system_monitor,
@@ -60,6 +61,7 @@ const LAUNCH_WAIT: Duration = Duration::from_secs(10);
 const ROW_ABOVE: f32 = 4.0;
 const ROW_BESIDE: f32 = 8.0;
 const ROW_BELOW: f32 = 8.0;
+const ISLAND_GAP: f32 = 8.0;
 
 pub struct Dock {
     app: App<Row>,
@@ -485,10 +487,18 @@ impl Row {
 
     fn pieces(&self) -> Vec<Piece> {
         let (image, factor) = (self.image_size(), self.factor());
+        let islands = self.look() == Look::Floating;
         self.row
             .iter()
             .map(|item| {
-                let (width, height) = item.size(image, factor);
+                let (mut width, height) = item.size(image, factor);
+                // Islands part where a line or a Space is, each island
+                // padded inside its own plate.
+                if islands && item.kind == Kind::Line {
+                    width = ISLAND_GAP + 2.0 * layout::PLATE_PADDING;
+                } else if islands && item.kind == Kind::Space {
+                    width += 2.0 * layout::PLATE_PADDING;
+                }
                 let (room, gap) = self.room_of(item);
                 Piece {
                     width,
@@ -518,8 +528,36 @@ impl Row {
         layout::lay_out(&self.pieces(), &self.sizing(), width)
     }
 
-    fn height(laid: &Laid) -> f32 {
-        ROW_ABOVE + laid.headroom + laid.rest_height + 2.0 * layout::PLATE_PADDING + ROW_BELOW
+    fn height(&self, laid: &Laid) -> f32 {
+        ROW_ABOVE
+            + laid.headroom
+            + laid.rest_height
+            + 2.0 * layout::PLATE_PADDING
+            + self.row_below()
+    }
+
+    fn look(&self) -> Look {
+        let string = |key: &str, fallback: &str| {
+            self.settings
+                .as_ref()
+                .filter(|settings| motion::has_key(settings, key))
+                .and_then(|settings| {
+                    meridian_device::value(settings, key)
+                        .str()
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| fallback.to_owned())
+        };
+        Look::named(
+            &string("style", "floating-bar"),
+            &string("solid-color", "#000000"),
+        )
+    }
+
+    /// How far the plate is from the bottom edge: clear of it while it
+    /// floats, at it otherwise.
+    fn row_below(&self) -> f32 {
+        if self.look().floats() { ROW_BELOW } else { 0.0 }
     }
 
     fn fit(&mut self) {
@@ -756,8 +794,8 @@ impl Row {
 
     fn settle(&mut self) {
         let laid = self.laid();
-        let height = Self::height(&laid);
-        let bottom = height - ROW_BELOW - layout::PLATE_PADDING;
+        let height = self.height(&laid);
+        let bottom = height - self.row_below() - layout::PLATE_PADDING;
         let resting = bottom - laid.rest_height - layout::PLATE_PADDING;
         #[expect(clippy::cast_possible_truncation, reason = "a distance on a display")]
         let reach = (height - resting).round().max(0.0) as i32;

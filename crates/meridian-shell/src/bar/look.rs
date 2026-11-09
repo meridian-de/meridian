@@ -5,75 +5,39 @@
 
 use meridian_applets::{Lane, Placement};
 use meridian_toolkit::{
-    Align, Anchor, BoxShadow, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Segment,
-    Sides, Spring, Surface, Trace, View,
-    canvas::{Color, Point},
-    centred_row, empty, layer, overlay, path,
-    style::{Style, Tier},
-    tier_glass,
+    Align, Anchor, KeyboardInteractivity, Layer, LayerOptions, Output, Sides, Spring, Surface,
+    View, centred_row, empty, layer, overlay, style::Style,
 };
 
 use super::{Bars, Message};
-use crate::room;
+use crate::{
+    edge::{self, ATTACHED_RADIUS, Edge, Look},
+    room,
+};
 
 /// How tall a bar is, or a floating one's islands, at least and at most,
 /// as `height` in `org.meridian.panel` sets it.
 const HEIGHTS: (i32, i32) = (32, 64);
 const FLOATING_PADDING: f32 = 4.0;
 const SHADOW_ROOM: f32 = 10.0;
-const ATTACHED_RADIUS: f32 = 12.0;
 const SCHEME_SIDES: f32 = 4.0;
 const ISLAND_SIDES: f32 = 3.0;
 const ATTACHED_SIDES: f32 = 6.0;
-const SCHEME_FILL: f32 = 0.88;
-const ISLAND_FILL: f32 = 0.92;
-const SCHEME_LINE: f32 = 0.08;
-const ISLAND_RIM: f32 = 0.06;
-const FLARE_STEPS: u16 = 12;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Look {
-    Scheme,
-    Solid(Color),
-    Floating,
-    FloatingBar,
-    Attached,
-}
-
-impl Look {
-    fn casts(self) -> bool {
-        matches!(self, Self::Floating | Self::FloatingBar | Self::Attached)
-    }
-
-    fn floats(self) -> bool {
-        matches!(self, Self::Floating | Self::FloatingBar)
-    }
-
-    pub(super) fn glass(self) -> bool {
-        !matches!(self, Self::Solid(_))
-    }
-
-    pub(super) fn height(self, height: f32) -> f32 {
-        if self.floats() {
-            height + 2.0 * FLOATING_PADDING
-        } else {
-            height
-        }
+pub(super) fn thickness(look: Look, height: f32) -> f32 {
+    if look.floats() {
+        height + 2.0 * FLOATING_PADDING
+    } else {
+        height
     }
 }
 
 impl Bars {
     pub(super) fn look(&self) -> Look {
-        match self.string("style", "scheme").as_str() {
-            "solid" => Look::Solid(
-                meridian_accent::parse(&self.string("solid-color", "#000000"))
-                    .map_or([0.0, 0.0, 0.0, 1.0], meridian_accent::rgba),
-            ),
-            "floating" => Look::Floating,
-            "floating-bar" => Look::FloatingBar,
-            "attached" => Look::Attached,
-            _ => Look::Scheme,
-        }
+        Look::named(
+            &self.string("style", "scheme"),
+            &self.string("solid-color", "#000000"),
+        )
     }
 
     pub(super) fn height(&self) -> f32 {
@@ -111,12 +75,12 @@ impl Bars {
         let island = overlay([run.margin(sides(ISLAND_SIDES))])
             .least(0.0, height)
             .radius(height / 2.0);
-        plain_or_glass(style, island)
+        edge::plain_or_glass(style, island)
     }
 
     pub(super) fn strip(&self, style: &Style, output: &Output) -> Surface<Message> {
         let look = self.look();
-        let height = look.height(self.height());
+        let height = thickness(look, self.height());
         let clear = if look.floats() {
             #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
             room::given_to_tiles(FLOATING_PADDING as i32)
@@ -211,21 +175,13 @@ impl Bars {
         match look {
             Look::Scheme => {
                 let lanes = laid().margin(sides(SCHEME_SIDES));
-                let bar = overlay([lanes]).least(0.0, height);
-                if style.glass {
-                    bar.part(style, Tier::Bar).radius(0.0)
-                } else {
-                    bar.fill(alpha(window.background, SCHEME_FILL))
-                        .foreground(window.foreground)
-                        .box_shadow(line_under(alpha(window.foreground, SCHEME_LINE)))
-                }
-                .solid()
+                edge::across(style, Edge::Top, overlay([lanes]).least(0.0, height)).solid()
             }
-            Look::Solid(color) => overlay([laid().margin(sides(SCHEME_SIDES))])
-                .least(0.0, height)
-                .fill(color)
-                .foreground(text_on(color))
-                .solid(),
+            Look::Solid(color) => edge::solid(
+                overlay([laid().margin(sides(SCHEME_SIDES))]).least(0.0, height),
+                color,
+            )
+            .solid(),
             Look::Floating => aimed(overlay([laid()]), width, height)
                 .margin(Sides {
                     top: FLOATING_PADDING,
@@ -238,7 +194,7 @@ impl Bars {
             Look::FloatingBar => {
                 let bar = aimed(overlay([laid().margin(sides(ISLAND_SIDES))]), width, height)
                     .radius(height / 2.0);
-                overlay([plain_or_glass(style, bar).solid()]).margin(Sides {
+                overlay([edge::plain_or_glass(style, bar).solid()]).margin(Sides {
                     top: FLOATING_PADDING,
                     right: edge,
                     bottom: FLOATING_PADDING,
@@ -247,7 +203,8 @@ impl Bars {
             }
             Look::Attached => {
                 let flare = side.min(ATTACHED_RADIUS);
-                let bar = attached(style, flare, height, laid());
+                let lanes = laid().margin(sides(ATTACHED_SIDES));
+                let bar = edge::attached(style, Edge::Top, flare, height, lanes);
                 aimed(bar, width + 2.0 * flare, 0.0).margin(Sides {
                     right: (edge - flare).max(0.0),
                     left: (edge - flare).max(0.0),
@@ -266,150 +223,11 @@ fn room_beside() -> i32 {
     }
 }
 
-fn attached(style: &Style, flare: f32, height: f32, lanes: View<Message>) -> View<Message> {
-    let radii = [0.0, 0.0, ATTACHED_RADIUS, ATTACHED_RADIUS];
-    let (fill, foreground) = if style.glass {
-        let glass = style.glass(Tier::Bar);
-        (glass.fill, glass.foreground)
-    } else {
-        (style.dialog.background, style.dialog.foreground)
-    };
-    let mut body = vec![];
-    if style.glass {
-        body.push(empty().glass(tier_glass(style, Tier::Bar)).radii([
-            -flare,
-            -flare,
-            ATTACHED_RADIUS,
-            ATTACHED_RADIUS,
-        ]));
-    }
-    body.push(empty().fill(fill).radii(radii).box_shadow(depth(style)));
-    if style.glass {
-        // Its rim runs along its free edge alone: along the others it
-        // meets the edge and its flares.
-        body.push(
-            empty()
-                .radii(radii)
-                .box_shadow(line_under(style.glass(Tier::Bar).rim)),
-        );
-    }
-    body.push(lanes.margin(sides(ATTACHED_SIDES)));
-    // Over each other, the flares at the ends: in a row the body would be
-    // given all it takes, past the room there is.
-    let body = overlay(body)
-        .least(0.0, height)
-        .margin(Sides {
-            right: flare,
-            left: flare,
-            ..Sides::default()
-        })
-        .solid();
-    overlay([
-        flare_view(flare, fill, true).align(Align::Start, Align::Start),
-        body,
-        flare_view(flare, fill, false).align(Align::End, Align::Start),
-    ])
-    .foreground(foreground)
-}
-
-fn plain_or_glass(style: &Style, part: View<Message>) -> View<Message> {
-    if style.glass {
-        return part.part(style, Tier::Bar);
-    }
-    let window = style.dialog;
-    part.fill(alpha(window.background, ISLAND_FILL))
-        .foreground(window.foreground)
-        .border(1.0, alpha(window.foreground, ISLAND_RIM))
-        .box_shadow(depth(style))
-}
-
-fn flare_view(width: f32, fill: Color, start: bool) -> View<Message> {
-    if width <= 0.0 {
-        return empty();
-    }
-    // Filled from the edge down to the quarter circle whose middle is the
-    // flare's bottom corner away from the bar.
-    let corner = if start { 0.0 } else { 1.0 };
-    let toward = if start { 1.0 } else { 0.0 };
-    let mut segments = vec![Segment::Move(corner, 0.0), Segment::Line(toward, 0.0)];
-    segments.push(Segment::Line(toward, 1.0));
-    for step in 1..FLARE_STEPS {
-        let angle = std::f32::consts::FRAC_PI_2 * f32::from(step) / f32::from(FLARE_STEPS);
-        let across = angle.cos();
-        let x = if start { across } else { 1.0 - across };
-        segments.push(Segment::Line(x, 1.0 - angle.sin()));
-    }
-    segments.push(Segment::Close);
-    path(segments, Trace::Fill(Paint::Color(fill))).least(width, width)
-}
-
-fn depth(style: &Style) -> BoxShadow {
-    let shadow = style.shadows.bar;
-    BoxShadow {
-        offset: Point {
-            x: shadow.x,
-            y: shadow.y,
-        },
-        blur: shadow.blur,
-        spread: shadow.spread,
-        color: shadow.color,
-        inset: false,
-    }
-}
-
-fn line_under(color: Color) -> BoxShadow {
-    BoxShadow {
-        offset: Point { x: 0.0, y: -1.0 },
-        blur: 0.0,
-        spread: 0.0,
-        color,
-        inset: true,
-    }
-}
-
 fn sides(across: f32) -> Sides {
     Sides {
         top: 0.0,
         right: across,
         bottom: 0.0,
         left: across,
-    }
-}
-
-fn alpha(color: Color, amount: f32) -> Color {
-    [color[0], color[1], color[2], color[3] * amount]
-}
-
-fn text_on(background: Color) -> Color {
-    let linear = |channel: f32| {
-        if channel <= 0.040_45 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let luminance = 0.2126 * linear(background[0])
-        + 0.7152 * linear(background[1])
-        + 0.0722 * linear(background[2]);
-    if 1.05 / (luminance + 0.05) >= (luminance + 0.05) / 0.05 {
-        [1.0; 4]
-    } else {
-        [0.0, 0.0, 0.0, 1.0]
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::text_on;
-
-    #[test]
-    fn a_colour_chosen_has_the_text_most_seen_on_it() {
-        let white = text_on([0.0, 0.0, 0.0, 1.0]);
-        assert!(white.iter().all(|&channel| channel > 0.99), "{white:?}");
-        let black = text_on([1.0, 1.0, 0.8, 1.0]);
-        assert!(
-            black[..3].iter().all(|&channel| channel < 0.01),
-            "{black:?}"
-        );
     }
 }

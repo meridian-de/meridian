@@ -13,8 +13,8 @@ use meridian_toolkit::{
     row, style::Style,
 };
 
-use super::{Bars, Message, Spot, dots, look::Look, privacy::is_streamed};
-use crate::{apps, now_playing, program, search_card, session, system_monitor};
+use super::{Bars, Message, Spot, dots, privacy::is_streamed};
+use crate::{apps, edge::Look, now_playing, program, search_card, session, system_monitor};
 
 pub(super) const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
 /// The room around a button of the bar, which is as tall as the rest.
