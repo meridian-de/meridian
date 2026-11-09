@@ -604,6 +604,24 @@ fn workspaces(session: &Session) -> (usize, usize) {
 }
 
 #[test]
+fn dragged_across_beside_the_windows_the_row_goes_to_the_next_workspace() {
+    let overview = Overview::configured(|config| {
+        config.desktop.animations.enabled = false;
+        config.desktop.workspaces = WorkspaceCount::Fixed(2);
+    });
+    overview.open();
+    let (_, height) = overview.session.size;
+    overview
+        .session
+        .drag((700, height - 40), (150, height - 40));
+    wait_until(
+        || workspaces(&overview.session) == (2, 2),
+        "the second workspace shown",
+    );
+    assert!(overview.active(), "the drag closed the overview");
+}
+
+#[test]
 fn the_workspaces_show_along_the_top() {
     let overview = Overview::start(false);
     let red = overview.window("red").id;

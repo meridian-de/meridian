@@ -135,6 +135,8 @@ struct Press {
     moved: Instant,
     line: Option<f64>,
     stream: Option<WorkspaceId>,
+    beside: bool,
+    row: Option<Point<f64, Logical>>,
 }
 
 #[derive(Debug)]
@@ -641,6 +643,47 @@ impl Overview {
             .or_else(|| self.peek_at(pointer, now))
     }
 
+    fn press_at(
+        &self,
+        windows: &[Window],
+        workspaces: &Workspaces,
+        streams: &Streams,
+        (point, now): (Point<f64, Logical>, Instant),
+        closing: Option<WindowId>,
+        line: Option<f64>,
+    ) -> Press {
+        let ending = self.stream_close_at(streams, point).is_some()
+            || self.answer_at(streams, point, now).is_some();
+        let pictured = self
+            .pictured_at(windows, workspaces, point)
+            .filter(|_| !ending);
+        let window = if closing.is_some() || ending {
+            None
+        } else {
+            self.place_at(windows, point, now)
+                .or(pictured.map(|(id, _, _)| id))
+        };
+        let stream = window
+            .filter(|_| pictured.is_none())
+            .and_then(|id| streams.of_window(windows, id)?.workspace);
+        Press {
+            at: point,
+            window,
+            from: pictured.map(|(_, workspace, at)| (workspace, at)),
+            dragged: None,
+            closing,
+            velocity: Point::default(),
+            moved: now,
+            line,
+            stream,
+            beside: window.is_none()
+                && closing.is_none()
+                && !ending
+                && self.workspace_at(point).is_none(),
+            row: None,
+        }
+    }
+
     fn stream_close_at(
         &self,
         streams: &Streams,
@@ -1057,6 +1100,15 @@ impl State {
             overview.closer = None;
             return;
         }
+        if let Some(press) = overview.pressed.as_mut().filter(|press| press.beside) {
+            let far = point - press.at;
+            let across = far.x.abs() >= LEAST_DRAG && far.x.abs() > far.y.abs();
+            if let Some(last) = press.row.or_else(|| across.then_some(press.at)) {
+                press.row = Some(point);
+                self.overview_row_move(last.x - point.x);
+                return;
+            }
+        }
         if let Some(press) = overview.pressed.as_mut()
             && let Some(id) = press.window
         {
@@ -1171,7 +1223,8 @@ impl State {
 
     /// A window clicked is chosen, a workspace clicked is shown, and a
     /// click beside all of them goes back; on release, so the release does
-    /// not reach the window chosen. A window dragged onto a workspace goes
+    /// not reach the window chosen. Dragged across beside them, the row of
+    /// workspaces goes with it and settles as fingers leave it. A window dragged onto a workspace goes
     /// there; dragged out of a workspace's picture, it comes to the one shown
     /// anywhere else, and from the one shown it goes back to its place.
     /// Let go near the bottom of the display, or flicked down, it closes.
@@ -1180,11 +1233,12 @@ impl State {
     /// dropped where it is.
     pub(crate) fn overview_press_withdrawn(&mut self) {
         if let Some(overview) = self.shell.overview.as_mut()
-            && overview
-                .pressed
-                .is_some_and(|press| press.dragged.is_none())
+            && let Some(press) = overview.pressed.filter(|press| press.dragged.is_none())
         {
             overview.pressed = None;
+            if press.row.is_some() {
+                self.overview_row_release(true);
+            }
         }
     }
 
@@ -1211,41 +1265,27 @@ impl State {
                 .is_some_and(|window| overview.on_close_button(id, window.pose(now), now, point))
         };
         if pressed {
-            let streams = &self.shell.streams;
             let closing = overview
                 .closer()
                 .filter(|&id| on_close_button(overview, id));
-            let ending = overview.stream_close_at(streams, point).is_some()
-                || overview.answer_at(streams, point, now).is_some();
-            let pictured = overview
-                .pictured_at(&self.shell.windows, &self.shell.workspaces, point)
-                .filter(|_| !ending);
-            let window = if closing.is_some() || ending {
-                None
-            } else {
-                overview
-                    .place_at(&self.shell.windows, point, now)
-                    .or(pictured.map(|(id, _, _)| id))
-            };
-            let stream = window
-                .filter(|_| pictured.is_none())
-                .and_then(|id| streams.of_window(&self.shell.windows, id)?.workspace);
-            overview.pressed = Some(Press {
-                at: point,
-                window,
-                from: pictured.map(|(_, workspace, at)| (workspace, at)),
-                dragged: None,
+            overview.pressed = Some(overview.press_at(
+                &self.shell.windows,
+                &self.shell.workspaces,
+                &self.shell.streams,
+                (point, now),
                 closing,
-                velocity: Point::default(),
-                moved: now,
                 line,
-                stream,
-            });
+            ));
             return;
         }
         let Some(press) = overview.pressed else {
             return;
         };
+        if press.row.is_some() {
+            overview.pressed = None;
+            self.overview_row_release(false);
+            return;
+        }
         let on_strip = overview.workspace_at(point).is_some();
         let workspace = overview
             .workspace_at(point)
