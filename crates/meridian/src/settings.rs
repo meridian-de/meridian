@@ -148,6 +148,8 @@ pub struct Behaviour {
     /// The pointer hides once it has lain still this long, until a pointing
     /// device is used.
     pub pointer_hides_when_still: Option<Duration>,
+    /// What the power button does where Meridian takes it from logind.
+    pub power_button: PowerButton,
 }
 
 impl Default for Behaviour {
@@ -172,6 +174,23 @@ impl Default for Behaviour {
             on_screen_keyboard_pinned: false,
             pointer_hides_while_typing: false,
             pointer_hides_when_still: None,
+            power_button: PowerButton::Suspend,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerButton {
+    Suspend,
+    PowerOff,
+}
+
+impl PowerButton {
+    fn parse(value: &str) -> Self {
+        if value == "power-off" {
+            Self::PowerOff
+        } else {
+            Self::Suspend
         }
     }
 }

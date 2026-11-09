@@ -55,6 +55,7 @@ mod performance;
 mod picking;
 mod picture_in_picture;
 mod pointer;
+mod power_key;
 mod presentation;
 mod pressure;
 mod priority;

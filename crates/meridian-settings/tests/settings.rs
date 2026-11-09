@@ -4291,11 +4291,11 @@ mod power {
     const POWER_BUTTON: i32 = 348;
 
     #[test]
-    fn the_power_button_powers_off_or_suspends() {
+    fn the_power_button_suspends_or_powers_off() {
         let settings = settings();
-        assert_eq!(settings.get(BEHAVIOUR, "power-button"), "'power-off'");
-        settings.pick(POWER_BUTTON, &["End"]);
-        settings.wait_value(BEHAVIOUR, "power-button", "'suspend'");
+        assert_eq!(settings.get(BEHAVIOUR, "power-button"), "'suspend'");
+        settings.pick(POWER_BUTTON, &["Home"]);
+        settings.wait_value(BEHAVIOUR, "power-button", "'power-off'");
     }
 }
 

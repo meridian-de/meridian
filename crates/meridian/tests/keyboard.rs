@@ -1,13 +1,18 @@
 mod support;
 
-use std::path::Path;
+use std::{os::unix::net::UnixStream, path::Path};
 
+use gio::prelude::*;
+use glib::variant::Handle;
 use meridian::{
     control::{Event, KeyAction, LayoutSwitch, Request, Response, WindowInfo},
-    settings::{Action, KeyRepeat, KeyboardLayout, Shortcut, TileGaps, parse_accelerator},
+    settings::{
+        Action, KeyRepeat, KeyboardLayout, PowerButton, Shortcut, TileGaps, parse_accelerator,
+    },
 };
+use meridian_testing::{Reply, Service};
 
-use support::{Heard, Session, Solid, solid::Running, wait_until};
+use support::{Heard, Session, Solid, bus::Bus, solid::Running, wait_until};
 
 const KEY_Y: u32 = 21;
 const KEY_Z: u32 = 44;
@@ -705,4 +710,74 @@ fn the_layouts_are_told_and_switched_on_request() {
     assert_eq!(typed(&session, &client, "z"), KEY_Y);
     assert_eq!(layouts(Some(LayoutSwitch::Next)), (2, 1));
     assert_eq!(layouts(Some(LayoutSwitch::Previous)), (2, 2));
+}
+
+const LOGIND_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manager">
+  <method name="Inhibit">
+    <arg type="s" direction="in"/><arg type="s" direction="in"/>
+    <arg type="s" direction="in"/><arg type="s" direction="in"/>
+    <arg type="h" direction="out"/>
+  </method>
+  <method name="Suspend"><arg type="b" direction="in"/></method>
+  <method name="PowerOff"><arg type="b" direction="in"/></method>
+</interface></node>"#;
+
+fn holding_the_power_button(button: PowerButton) -> (Session, Service, Bus, tempfile::TempDir) {
+    let directory = tempfile::tempdir().expect("a directory");
+    let bus = Bus::start(directory.path());
+    let logind = Service::builder("org.freedesktop.login1")
+        .object_passing_fds("/org/freedesktop/login1", LOGIND_XML, |call| {
+            Ok(if call.method == "Inhibit" {
+                Reply {
+                    value: Some((Handle(0),).to_variant()),
+                    fds: vec![UnixStream::pair().expect("a socket pair").0.into()],
+                }
+            } else {
+                Reply::default()
+            })
+        })
+        .start(&bus.address);
+    let address = bus.address.clone();
+    let session = Session::configured(|config| {
+        config.power_key = true;
+        config.shortcuts = false;
+        config.desktop.behaviour.power_button = button;
+        config
+            .environment
+            .push(("DBUS_SYSTEM_BUS_ADDRESS".into(), address.into()));
+    });
+    wait_until(
+        || !logind.calls_to("Inhibit").is_empty(),
+        "the power button taken from logind",
+    );
+    let inhibit = logind.calls_to("Inhibit");
+    let (what, _, _, mode) = inhibit[0]
+        .parameters
+        .get::<(String, String, String, String)>()
+        .expect("what to inhibit");
+    assert_eq!(
+        (what.as_str(), mode.as_str()),
+        ("handle-power-key", "block")
+    );
+    (session, logind, bus, directory)
+}
+
+#[test]
+fn the_power_button_held_from_logind_suspends() {
+    let (session, logind, _bus, _directory) = holding_the_power_button(PowerButton::Suspend);
+    session.key("XF86PowerOff", KeyAction::Tap);
+    wait_until(|| !logind.calls_to("Suspend").is_empty(), "a suspend");
+    assert_eq!(
+        logind.calls_to("Suspend")[0].parameters.get::<(bool,)>(),
+        Some((true,))
+    );
+    assert!(logind.calls_to("PowerOff").is_empty());
+}
+
+#[test]
+fn the_power_button_held_from_logind_powers_off_when_set_to() {
+    let (session, logind, _bus, _directory) = holding_the_power_button(PowerButton::PowerOff);
+    session.key("XF86PowerOff", KeyAction::Tap);
+    wait_until(|| !logind.calls_to("PowerOff").is_empty(), "a power off");
+    assert!(logind.calls_to("Suspend").is_empty());
 }

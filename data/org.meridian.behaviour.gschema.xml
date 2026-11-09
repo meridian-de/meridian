@@ -214,9 +214,9 @@
         <choice value="power-off"/>
         <choice value="suspend"/>
       </choices>
-      <default>'power-off'</default>
+      <default>'suspend'</default>
       <summary>What the power button does</summary>
-      <description>Powers the computer off or suspends it. While the shell runs it takes the button over from logind, whose own setting applies otherwise.</description>
+      <description>Suspends the computer or powers it off. The shell takes the button over from logind while it runs, and the compositor does on the login screen; logind's own setting applies otherwise.</description>
     </key>
     <key name="lock-on-switch-away" type="b">
       <default>true</default>

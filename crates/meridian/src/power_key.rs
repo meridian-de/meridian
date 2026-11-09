@@ -1,0 +1,113 @@
+//! The power button where no shell takes it from logind, as on the login
+//! screen: Meridian keeps logind from acting on it and suspends or powers
+//! off as `org.meridian.behaviour` asks.
+
+use std::{os::fd::OwnedFd, sync::mpsc};
+
+use gio::prelude::*;
+use glib::variant::Handle;
+
+use crate::{
+    session,
+    settings::{PowerButton, ShellAction},
+    state::State,
+};
+
+const LOGIND: &str = "org.freedesktop.login1";
+const LOGIND_PATH: &str = "/org/freedesktop/login1";
+const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+
+/// The button, held from logind by a thread of its own that asks logind
+/// for what each press does. Dropped, the thread ends and logind has the
+/// button back.
+#[derive(Debug)]
+pub struct PowerKey {
+    presses: mpsc::Sender<PowerButton>,
+}
+
+impl PowerKey {
+    /// Takes the button from logind on the system bus at `address`, or the
+    /// system's own with none.
+    pub fn start(address: Option<String>) -> Option<Self> {
+        let (presses, heard) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("power key".to_owned())
+            .spawn(move || {
+                let Some(bus) = session::system_bus(address.as_deref()) else {
+                    return;
+                };
+                let _held = match inhibit(&bus) {
+                    Ok(held) => held,
+                    Err(error) => {
+                        tracing::warn!("the power button is left to logind: {error}");
+                        return;
+                    }
+                };
+                for button in heard {
+                    ask(&bus, button);
+                }
+            })
+            .inspect_err(|error| tracing::warn!("cannot take the power button: {error}"))
+            .ok()?;
+        Some(Self { presses })
+    }
+}
+
+fn inhibit(bus: &gio::DBusConnection) -> Result<OwnedFd, glib::Error> {
+    let (reply, fds) = bus.call_with_unix_fd_list_sync(
+        Some(LOGIND),
+        LOGIND_PATH,
+        LOGIND_MANAGER,
+        "Inhibit",
+        Some(
+            &(
+                "handle-power-key",
+                "Meridian",
+                "The power button does what the settings ask",
+                "block",
+            )
+                .to_variant(),
+        ),
+        Some(glib::VariantTy::new("(h)").expect("a type")),
+        gio::DBusCallFlags::NONE,
+        -1,
+        None::<&gio::UnixFDList>,
+        gio::Cancellable::NONE,
+    )?;
+    let (Handle(index),) = reply.get::<(Handle,)>().expect("a handle, as asked");
+    fds.ok_or_else(|| glib::Error::new(gio::IOErrorEnum::InvalidData, "no file passed"))?
+        .get(index)
+}
+
+fn ask(bus: &gio::DBusConnection, button: PowerButton) {
+    let method = match button {
+        PowerButton::Suspend => "Suspend",
+        PowerButton::PowerOff => "PowerOff",
+    };
+    if let Err(error) = bus.call_sync(
+        Some(LOGIND),
+        LOGIND_PATH,
+        LOGIND_MANAGER,
+        method,
+        Some(&(true,).to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+    ) {
+        tracing::warn!("{method} failed: {error}");
+    }
+}
+
+impl State {
+    pub(crate) fn power_button(&mut self) {
+        match &self.power_key {
+            Some(power_key) => {
+                let _ = power_key
+                    .presses
+                    .send(self.shell.desktop.behaviour.power_button);
+            }
+            None => self.shell_actions.activate(ShellAction::PowerButton.name()),
+        }
+    }
+}

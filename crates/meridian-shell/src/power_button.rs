@@ -58,8 +58,8 @@ impl PowerButton {
             .as_ref()
             .map(|behaviour| behaviour.string(KEY));
         session::call_logind(match chosen.as_deref() {
-            Some("suspend") => "Suspend",
-            _ => "PowerOff",
+            Some("power-off") => "PowerOff",
+            _ => "Suspend",
         });
     }
 }

@@ -716,9 +716,7 @@ fn lock_and_suspend_are_asked_of_logind() {
     assert_eq!(suspend[0].parameters.get::<(bool,)>(), Some((true,)));
 }
 
-#[test]
-fn the_power_button_does_what_the_setting_asks() {
-    let panel = Panel::start_with(&[("org/meridian/behaviour", "power-button", "'suspend'")]);
+fn power_button_pressed(panel: &Panel) {
     panel.wait_called("Inhibit");
     let inhibit = panel.logind.calls_to("Inhibit");
     let (what, _, _, mode) = inhibit[0]
@@ -733,9 +731,23 @@ fn the_power_button_does_what_the_setting_asks() {
         .session
         .compositor()
         .key("XF86PowerOff", KeyAction::Tap);
+}
+
+#[test]
+fn the_power_button_suspends() {
+    let panel = Panel::start();
+    power_button_pressed(&panel);
     panel.wait_called("Suspend");
     assert!(panel.logind.calls_to("PowerOff").is_empty());
     assert!(panel.logind.calls_to("Hibernate").is_empty());
+}
+
+#[test]
+fn the_power_button_powers_off_when_set_to() {
+    let panel = Panel::start_with(&[("org/meridian/behaviour", "power-button", "'power-off'")]);
+    power_button_pressed(&panel);
+    panel.wait_called("PowerOff");
+    assert!(panel.logind.calls_to("Suspend").is_empty());
 }
 
 fn search_shown(panel: &Panel) -> bool {

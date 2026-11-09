@@ -387,6 +387,7 @@ impl State {
             }
             Action::Shell(ShellAction::ClipboardHistory | ShellAction::EmojiPicker)
                 if self.overview_active() => {}
+            Action::Shell(ShellAction::PowerButton) => self.power_button(),
             Action::Shell(action) => self.shell_actions.activate(action.name()),
         }
     }

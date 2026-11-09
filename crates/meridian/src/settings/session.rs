@@ -506,6 +506,8 @@ impl Store {
             let still = behaviour.uint("pointer-hides-when-still");
             desktop.behaviour.pointer_hides_when_still =
                 (still > 0).then(|| Duration::from_secs(still.into()));
+            desktop.behaviour.power_button =
+                super::PowerButton::parse(&behaviour.string("power-button"));
             desktop.window_rules =
                 super::rules::read_window_rules(&behaviour.value("window-rules"));
         }
@@ -779,6 +781,16 @@ mod tests {
         };
         assert_eq!(hand("mouse"), None);
         assert_eq!(hand("left"), Some(true));
+    }
+
+    #[test]
+    fn the_power_button_suspends_unless_set_to_power_off() {
+        let button = |keyfile: &str| read(keyfile).behaviour.power_button;
+        assert_eq!(button(""), crate::settings::PowerButton::Suspend);
+        assert_eq!(
+            button("[org/meridian/behaviour]\npower-button='power-off'\n"),
+            crate::settings::PowerButton::PowerOff
+        );
     }
 
     #[test]

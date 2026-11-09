@@ -31,6 +31,10 @@ pub struct Config {
     /// Run the shortcuts the settings name. The login screen's compositor
     /// runs none, so that nothing but the login screen starts there.
     pub shortcuts: bool,
+    /// Keeps logind from acting on the power button, which does what the
+    /// settings ask, as the login screen's compositor does with no shell to
+    /// take the button.
+    pub power_key: bool,
     /// Sets each display's color depth as the settings say. The login
     /// screen's compositor keeps the one it finds, so that going between it
     /// and a session does not blank a display held to 8 bits.
@@ -87,6 +91,7 @@ impl Default for Config {
             wallpaper: None,
             keyboard_layout: None,
             shortcuts: true,
+            power_key: false,
             sets_depth: true,
             environment: Vec::new(),
             desktop_session: false,

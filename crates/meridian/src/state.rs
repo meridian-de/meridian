@@ -153,6 +153,8 @@ pub struct State {
     pub pictures_warm: bool,
     pub super_tap: SuperTap,
     pub shell_actions: ShellActions,
+    /// The power button, while Meridian holds it from logind.
+    pub power_key: Option<crate::power_key::PowerKey>,
     pub control: Option<ControlSocket>,
     /// Being the desktop session, when it is.
     pub session: Option<DesktopSession>,
@@ -779,6 +781,7 @@ impl State {
             pictures_warm: false,
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
+            power_key: None,
             control: None,
             session: None,
             sounds: config.sounds,
@@ -817,6 +820,9 @@ impl State {
         });
         spawner::raise_open_files();
         let system_bus = session::bus_address(&config.environment, gio::BusType::System);
+        if config.power_key {
+            state.power_key = crate::power_key::PowerKey::start(system_bus.clone());
+        }
         if config.realtime {
             let address = system_bus.clone();
             meridian_realtime::start(Arc::new(move || session::system_bus(address.as_deref())));
