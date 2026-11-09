@@ -23,8 +23,11 @@ video, the bottom edge is the window's.
 One or two fingers anywhere else reach the app, so pinching to zoom a picture or a
 map works as the app has it.
 
-A finger hides the pointer, which shows again as soon as the mouse, the
-touchpad or a pen moves it.
+A finger hides the pointer and puts it out of the way: nothing it was over
+stays lit up or shows a tooltip for it, and after a finger has worked a
+titlebar, the overview or an app that takes no touch, the pointer goes back
+to where the mouse left it. It shows again there as soon as the mouse, the
+touchpad or a pen is used.
 
 In the app grid, a long press on an icon opens its menu; held and then moved,
 the finger picks the icon up to put it elsewhere, while a quick swipe turns the

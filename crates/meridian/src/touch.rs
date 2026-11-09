@@ -88,6 +88,7 @@ impl State {
         if self.touches.contains_key(&id) || self.finger_places.contains_key(&id) {
             return;
         }
+        self.put_pointer_away(time);
         self.finger_places.insert(id, at);
         if !self.touch_gesture_down(id, at, time) {
             self.deliver_down(id, at, time);
@@ -104,10 +105,12 @@ impl State {
             Finger::Pointer => {
                 // Its press is known as a finger's, which reaches further.
                 self.touches.insert(id, Finger::Pointer);
+                self.take_pointer_for_finger();
                 self.pointer_moved(at, time);
                 self.pointer_button(BTN_LEFT, ButtonState::Pressed, time);
             }
             Finger::Untouched(_) => {
+                self.take_pointer_for_finger();
                 self.pointer_moved(at, time);
             }
             Finger::Surface(hit, _) => {
@@ -194,8 +197,14 @@ impl State {
 
     pub(crate) fn deliver_up(&mut self, id: u32, time: InputTime) {
         match self.touches.remove(&id) {
-            Some(Finger::Pointer) => self.pointer_button(BTN_LEFT, ButtonState::Released, time),
-            Some(Finger::Untouched(untouched)) => self.untouched_lifted(untouched, time),
+            Some(Finger::Pointer) => {
+                self.pointer_button(BTN_LEFT, ButtonState::Released, time);
+                self.put_pointer_away(time);
+            }
+            Some(Finger::Untouched(untouched)) => {
+                self.untouched_lifted(untouched, time);
+                self.put_pointer_away(time);
+            }
             Some(Finger::Surface(..)) => {
                 self.text_loupe_up(id);
                 self.touch_up_of(id, time);
@@ -222,6 +231,7 @@ impl State {
                 self.touches.remove(&id);
                 self.overview_press_withdrawn();
                 self.pointer_button(BTN_LEFT, ButtonState::Released, InputTime::now());
+                self.put_pointer_away(InputTime::now());
             }
             Some(Finger::Untouched(_)) => {
                 if let Some(Finger::Untouched(mut untouched)) = self.touches.remove(&id) {
@@ -230,6 +240,7 @@ impl State {
                         untouched.doing = Doing::Scrolling;
                     }
                     self.untouched_lifted(untouched, InputTime::now());
+                    self.put_pointer_away(InputTime::now());
                 }
             }
             Some(Finger::Surface(..)) => {

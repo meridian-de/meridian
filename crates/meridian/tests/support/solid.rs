@@ -2668,6 +2668,7 @@ fn pointing(event: &wl_pointer::Event) -> Option<Pointing> {
             surface_y,
             ..
         } => Pointing::Motion(*surface_x, *surface_y),
+        wl_pointer::Event::Leave { .. } => Pointing::Left,
         wl_pointer::Event::Button { button, state, .. } => Pointing::Button {
             button: *button,
             pressed: *state == WEnum::Value(wl_pointer::ButtonState::Pressed),

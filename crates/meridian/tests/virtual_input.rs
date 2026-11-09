@@ -1,6 +1,6 @@
 mod support;
 
-use meridian::control::{KeyAction, WindowInfo};
+use meridian::control::{Fake, KeyAction, Request, TouchAction, WindowInfo};
 
 use support::{
     Heard, Session, Solid,
@@ -41,6 +41,26 @@ fn a_virtual_pointer_clicks_a_window_into_focus() {
         .wait_for("the click", |heard| matches!(heard, Heard::Pressed { .. }));
     session.settle();
     assert!(session.window(left_window.id).focused);
+}
+
+#[test]
+fn a_virtual_pointer_clicks_where_it_rests_after_a_finger() {
+    let session = Session::start();
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let [(left, left_window), (_right, right_window)] = two_windows(&session);
+    let mut devices = Devices::new(session.connect());
+    let (x, y) = inside(&session, &left_window);
+    devices.move_to(x, y);
+    session.settle();
+    let (x, y) = (
+        f64::from(right_window.x + 50),
+        f64::from(right_window.y + 100),
+    );
+    session.request(Request::Touch(TouchAction::Down { finger: 0, x, y }));
+    session.request(Request::Touch(TouchAction::Up { finger: 0 }));
+    devices.click(BTN_LEFT);
+    left.heard()
+        .wait_for("the click", |heard| matches!(heard, Heard::Pressed { .. }));
 }
 
 #[test]

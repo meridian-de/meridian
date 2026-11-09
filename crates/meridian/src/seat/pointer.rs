@@ -141,7 +141,7 @@ fn stamp(wl_pointer: &WlPointer, time: InputTime) {
 
 impl State {
     pub(crate) fn pointer_under(&self) -> Option<SurfaceHit> {
-        if self.input_capture.taken() {
+        if self.input_capture.taken() || self.pointer_away {
             None
         } else {
             self.surface_under(self.seat.pointer.location)

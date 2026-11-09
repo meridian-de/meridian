@@ -4,7 +4,7 @@ use std::{collections::HashMap, time::Duration};
 
 use meridian::{
     Config,
-    control::{Fake, Request, Response, Switch, TouchAction},
+    control::{Fake, PointerAction, Request, Response, Switch, TouchAction},
     settings::WorkspaceCount,
 };
 
@@ -79,6 +79,18 @@ impl Probe {
 
     fn at(&self, x: i32, y: i32) -> (f64, f64) {
         (f64::from(self.surface.0 + x), f64::from(self.surface.1 + y))
+    }
+
+    fn point(&self, (x, y): (f64, f64)) {
+        self.session
+            .request(Request::Pointer(PointerAction::MoveTo { x, y }));
+    }
+
+    fn pointer_place(&self) -> (f64, f64) {
+        match self.session.request(Request::PointerPlace) {
+            Response::PointerPlace { x, y, .. } => (x, y),
+            other => panic!("pointer place: {other:?}"),
+        }
     }
 
     fn heard_since(&self, mark: usize) -> Vec<Heard> {
@@ -232,6 +244,39 @@ fn a_finger_on_meridian_s_titlebar_moves_the_window() {
     assert_eq!((after.x - before.x, after.y - before.y), (120, 60));
 }
 
+#[test]
+fn a_finger_done_with_a_titlebar_puts_the_pointer_back_where_the_mouse_left_it() {
+    let probe = Probe::start();
+    probe.point((20.0, 20.0));
+    let on_titlebar = (
+        f64::from(probe.surface.0 + WIDTH / 2),
+        f64::from(probe.surface.1 - 10),
+    );
+    probe.down(1, on_titlebar);
+    probe.to(1, (on_titlebar.0 + 60.0, on_titlebar.1 + 30.0));
+    probe.up(1);
+    assert_eq!(probe.pointer_place(), (20.0, 20.0));
+}
+
+#[test]
+fn a_finger_takes_the_pointer_off_an_app_until_the_mouse_moves_again() {
+    let probe = Probe::start();
+    probe.point(probe.at(50, 50));
+    probe.session.settle();
+    let mark = probe.client.heard().mark();
+    probe.down(1, probe.at(200, 150));
+    probe.up(1);
+    let heard = pointing(probe.heard_since(mark));
+    assert_eq!(heard, [Pointing::Left]);
+    let mark = probe.client.heard().mark();
+    probe.point(probe.at(60, 50));
+    let heard = pointing(probe.heard_since(mark));
+    assert_eq!(
+        heard,
+        [Pointing::Motion(50.0, 50.0), Pointing::Motion(60.0, 50.0)]
+    );
+}
+
 fn touchless() -> Probe {
     Probe::with(Session::start(), Solid::new("probe", COLOR).touchless())
 }
@@ -278,6 +323,18 @@ fn a_tap_on_an_app_taking_no_touch_clicks() {
     let heard = pointing(probe.heard_since(mark));
     assert_eq!(buttons(&heard), [true, false], "{heard:?}");
     assert!(scrolled(&heard).abs() < f64::EPSILON, "{heard:?}");
+}
+
+#[test]
+fn a_tap_on_an_app_taking_no_touch_leaves_no_pointer_on_it() {
+    let probe = touchless();
+    probe.point((20.0, 20.0));
+    let mark = probe.client.heard().mark();
+    probe.down(1, probe.at(20, 30));
+    probe.up(1);
+    let heard = pointing(probe.heard_since(mark));
+    assert_eq!(heard.last(), Some(&Pointing::Left), "{heard:?}");
+    assert_eq!(probe.pointer_place(), (20.0, 20.0));
 }
 
 #[test]

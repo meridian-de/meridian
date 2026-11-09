@@ -114,6 +114,7 @@ impl Requests<ZwlrVirtualPointerV1> for VirtualPointer {
         use zwlr_virtual_pointer_v1::Request;
         match request {
             Request::Motion { time, dx, dy } => {
+                state.pointer_device_used();
                 state.pointer_moved_by(
                     (dx, dy).into(),
                     (dx, dy).into(),
@@ -135,6 +136,7 @@ impl Requests<ZwlrVirtualPointerV1> for VirtualPointer {
                     span.loc.x + span.size.w * f64::from(x) / f64::from(x_extent),
                     span.loc.y + span.size.h * f64::from(y) / f64::from(y_extent),
                 ));
+                state.pointer_device_used();
                 state.pointer_moved(at, InputTime::from_millis(time));
             }
             Request::Button {
@@ -146,6 +148,7 @@ impl Requests<ZwlrVirtualPointerV1> for VirtualPointer {
                     WEnum::Value(wl_pointer::ButtonState::Pressed) => ButtonState::Pressed,
                     _ => ButtonState::Released,
                 };
+                state.pointer_device_used();
                 state.pointer_button(button, pressed, InputTime::from_millis(time));
             }
             Request::Axis { time, axis, value } => {
@@ -182,6 +185,7 @@ impl Requests<ZwlrVirtualPointerV1> for VirtualPointer {
             Request::Frame => {
                 let frame = self.axes.lock().expect("the scroll frame").take();
                 if let Some(frame) = frame {
+                    state.pointer_device_used();
                     state.pointer_scrolled(frame);
                 }
             }

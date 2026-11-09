@@ -1142,6 +1142,14 @@ impl State {
         }
     }
 
+    pub(crate) fn overview_pointer_away(&mut self) {
+        if let Some(overview) = self.shell.overview.as_mut() {
+            overview.closer = None;
+            overview.stream_closer = None;
+            overview.under_pointer = None;
+        }
+    }
+
     fn stream_closer_follows(&mut self, point: Point<f64, Logical>) {
         let streams = &self.shell.streams;
         let Some(overview) = self.shell.overview.as_mut() else {
@@ -1626,11 +1634,12 @@ impl State {
         }
         // What is under the pointer is found again as windows move under it
         // without it moving.
-        if self
-            .shell
-            .overview
-            .as_ref()
-            .is_some_and(|overview| overview.pressed.is_none())
+        if !self.pointer_away
+            && self
+                .shell
+                .overview
+                .as_ref()
+                .is_some_and(|overview| overview.pressed.is_none())
         {
             self.overview_hover(self.shell.pointer);
         }

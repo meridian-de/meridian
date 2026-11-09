@@ -198,7 +198,7 @@ impl State {
         self.shell.snap_layouts = Some(SnapLayouts::new(id, output, button, now, quick));
     }
 
-    fn let_snap_layouts_go(&mut self) {
+    pub(crate) fn let_snap_layouts_go(&mut self) {
         let Some(mut layouts) = self.shell.snap_layouts.take() else {
             return;
         };

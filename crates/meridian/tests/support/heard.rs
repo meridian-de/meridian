@@ -222,6 +222,7 @@ pub enum Touching {
 pub enum Pointing {
     /// Where it came in or moved to, in the surface.
     Motion(f64, f64),
+    Left,
     Button {
         button: u32,
         pressed: bool,

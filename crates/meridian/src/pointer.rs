@@ -81,6 +81,41 @@ impl State {
         if self.shell.cursor.used(Instant::now()) {
             self.queue_frame();
         }
+        self.pointer_home = None;
+        if std::mem::take(&mut self.pointer_away) {
+            self.repoint(InputTime::now());
+        }
+    }
+
+    /// Fingers done with the pointer, or reaching what hears touch: the
+    /// pointer leaves what it was over, so nothing answers it as if a
+    /// mouse rested there, and goes back to where a pointing device left
+    /// it. Not while a button or a finger holds it.
+    pub(crate) fn put_pointer_away(&mut self, time: InputTime) {
+        let held = !self.seat.pointer.pressed().is_empty()
+            || self.pressed_button.is_some()
+            || self.touches.values().any(|finger| {
+                matches!(
+                    finger,
+                    crate::touch::Finger::Pointer | crate::touch::Finger::Untouched(_)
+                )
+            });
+        if self.pointer_away || held {
+            return;
+        }
+        self.pointer_away = true;
+        if let Some(home) = self.pointer_home.take() {
+            self.shell.pointer = home;
+        }
+        self.let_snap_layouts_go();
+        self.overview_pointer_away();
+        self.repoint(time);
+        self.queue_frame();
+    }
+
+    pub(crate) fn take_pointer_for_finger(&mut self) {
+        self.pointer_away = false;
+        self.pointer_home.get_or_insert(self.shell.pointer);
     }
 
     pub(crate) fn rest_pointer(&mut self) {
@@ -106,6 +141,7 @@ impl State {
         let taken = self.switcher_shown()
             || self.overview_active()
             || self.locked()
+            || self.pointer_away
             || self.seat.pointer.is_grabbed();
         let under = (!taken)
             .then(|| self.titlebar_button_under(self.shell.pointer))
@@ -551,7 +587,7 @@ impl State {
     }
 
     fn pointed_at(&self, point: Point<f64, Logical>) -> (Option<SurfaceHit>, Option<Edges>) {
-        if self.input_capture.taken() {
+        if self.input_capture.taken() || self.pointer_away {
             return (None, None);
         }
         let edges = (!self.seat.pointer.is_grabbed())

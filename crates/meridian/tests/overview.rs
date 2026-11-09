@@ -455,6 +455,35 @@ fn a_click_beside_the_windows_goes_back() {
 }
 
 #[test]
+fn the_pointer_a_finger_put_away_picks_out_no_window() {
+    let overview = Overview::start(false);
+    let session = &overview.session;
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let point = |(x, y): (i32, i32)| {
+        session.request(Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(x),
+            y: f64::from(y),
+        }));
+    };
+    point((2, session.size.1 / 2));
+    let (red, blue) = (overview.window("red").id, overview.window("blue").id);
+    overview.open();
+    let spread = overview.place(red).center();
+    overview.key("Escape");
+    wait_until(|| !overview.active(), "the overview closed");
+    point(spread);
+    let window = session.window(blue);
+    let (x, y) = (
+        f64::from(window.x + window.width / 2),
+        f64::from(window.y + window.height / 2),
+    );
+    session.request(Request::Touch(TouchAction::Down { finger: 0, x, y }));
+    session.request(Request::Touch(TouchAction::Up { finger: 0 }));
+    overview.open();
+    assert_eq!(overview.shown(None).selected, Some(blue));
+}
+
+#[test]
 fn keys_choose_a_window() {
     let overview = Overview::start(false);
     overview.open();
