@@ -4,7 +4,8 @@
 //! shell saves screenshots and recordings.
 
 use gio::prelude::*;
-use meridian_i18n::gettext;
+use meridian_device::Device;
+use meridian_i18n::{gettext, gettext_f};
 use std::rc::Rc;
 
 use meridian_toolkit::{
@@ -299,7 +300,46 @@ impl Page for Behaviour {
             )
             .key("keyboard"),
         );
+        groups.push(
+            group(
+                style,
+                gettext("Device"),
+                "",
+                [choices(
+                    ui,
+                    style,
+                    behaviour,
+                    meridian_device::DEVICE_TYPE,
+                    gettext("Device Type"),
+                    gettext("Picks the panel's and the dock's defaults; settings changed by hand keep their values"),
+                    std::iter::once(Choice::new(
+                        "automatic",
+                        gettext_f(
+                            "Automatic ({device})",
+                            &[("device", &device_name(Device::of_this_machine()))],
+                        ),
+                    ))
+                    .chain(
+                        Device::ALL
+                            .into_iter()
+                            .map(|device| Choice::new(device.name(), device_name(device))),
+                    )
+                    .collect(),
+                    None,
+                )],
+            )
+            .key("device"),
+        );
         preferences_page(groups)
+    }
+}
+
+fn device_name(device: Device) -> String {
+    match device {
+        Device::Phone => gettext("Phone"),
+        Device::Tablet => gettext("Tablet"),
+        Device::Laptop => gettext("Laptop"),
+        Device::Desktop => gettext("Desktop"),
     }
 }
 

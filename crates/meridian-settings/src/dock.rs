@@ -100,7 +100,8 @@ impl Page for Dock {
         let Some(dock) = &self.dock else {
             return preferences_page(Vec::new());
         };
-        let hiding = dock.string("visibility");
+        let hiding = meridian_device::value(dock, "visibility");
+        let hiding = hiding.str().unwrap_or_default();
         let meaning = HIDING
             .iter()
             .find(|(value, _, _)| *value == hiding)
@@ -194,8 +195,7 @@ impl Page for Dock {
             self.applets
                 .area(vec![self.applets.placed_group(0, applets)]),
         );
-        let has_folders = dock
-            .strv(meridian_applets::DOCK_APPLETS)
+        let has_folders = meridian_applets::dock_applets(dock)
             .iter()
             .any(|applet| applet == "folders");
         if has_folders {

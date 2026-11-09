@@ -2614,6 +2614,7 @@ dependencies = [
  "futures-channel",
  "gio",
  "glib",
+ "meridian-device",
  "meridian-i18n",
  "serde_json",
  "tempfile",
@@ -2671,6 +2672,16 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "meridian-device"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -3017,6 +3028,7 @@ dependencies = [
  "meridian-accent",
  "meridian-applets",
  "meridian-apps",
+ "meridian-device",
  "meridian-displays",
  "meridian-dm",
  "meridian-i18n",
@@ -3056,6 +3068,7 @@ dependencies = [
  "meridian-accent",
  "meridian-applets",
  "meridian-apps",
+ "meridian-device",
  "meridian-displays",
  "meridian-emoji",
  "meridian-i18n",

@@ -189,7 +189,14 @@ fn follow(
     });
     let behaviour = room::behaviour().map(|behaviour| {
         let told = sender.clone();
-        let handler = behaviour.connect_changed(None, move |_, _| told.send(Message::Refresh));
+        let handler = behaviour.connect_changed(None, move |_, key| {
+            told.send(if key == meridian_device::DEVICE_TYPE {
+                Message::Settings
+            } else {
+                Message::Refresh
+            });
+        });
+        meridian_device::Device::of(Some(&behaviour));
         (behaviour, handler)
     });
     let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
@@ -410,13 +417,7 @@ impl Row {
                         .map(String::from)
                         .into()
                 },
-                |settings| {
-                    settings
-                        .strv(meridian_applets::DOCK_APPLETS)
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect()
-                },
+                meridian_applets::dock_applets,
             )
     }
 

@@ -1799,6 +1799,22 @@ mod dock {
         settings.wait_value(DOCK, "visibility", "'dodge'");
     }
 
+    /// A phone's dock keeps out of windows' way until set otherwise, and
+    /// its row shows so: one down from there hides it always.
+    #[test]
+    fn a_phone_s_dock_dodges_windows_until_set() {
+        let settings = Settings::start(
+            Session::builder()
+                .size(1600, 900)
+                .setting("org/meridian/dock", "icon-size", "40")
+                .setting("org/meridian/dock", "magnification", "true")
+                .setting("org/meridian/behaviour", "device-type", "'phone'"),
+        );
+        settings.open(Page::Dock);
+        settings.pick(VISIBILITY, &["Down"]);
+        settings.wait_value(DOCK, "visibility", "'autohide'");
+    }
+
     #[test]
     fn the_magnification_size() {
         let settings = settings();

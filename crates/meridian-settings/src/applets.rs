@@ -328,8 +328,7 @@ impl Applets {
     }
 
     fn has_own_layout(panel: &gio::Settings, connector: &str) -> bool {
-        meridian_applets::layouts_from(&panel.value(meridian_applets::LAYOUTS))
-            .contains_key(connector)
+        meridian_applets::layouts(panel).contains_key(connector)
     }
 
     fn layout(panel: &gio::Settings, connector: &str) -> (String, Vec<Placement>) {
@@ -352,9 +351,9 @@ impl Applets {
                     .collect()
             }),
             Owner::Dock => self.dock.as_ref().map_or_else(Vec::new, |dock| {
-                dock.strv(meridian_applets::DOCK_APPLETS)
-                    .iter()
-                    .map(|instance| (0, instance.to_string()))
+                meridian_applets::dock_applets(dock)
+                    .into_iter()
+                    .map(|instance| (0, instance))
                     .collect()
             }),
         }
@@ -400,7 +399,7 @@ impl Applets {
         if connector.is_empty() || own == Self::has_own_layout(panel, &connector) {
             return;
         }
-        let mut layouts = meridian_applets::layouts_from(&panel.value(meridian_applets::LAYOUTS));
+        let mut layouts = meridian_applets::layouts(panel);
         if own {
             let every = layouts.get(EVERY_DISPLAY).cloned().unwrap_or_default();
             layouts.insert(connector, every);
@@ -420,7 +419,20 @@ impl Applets {
             Owner::Panel => {
                 if let Some(panel) = &self.panel {
                     let (kept, _) = Self::layout(panel, &self.connector(ui));
-                    meridian_applets::set_layout(panel, &kept, meridian_applets::default_layout());
+                    let others = meridian_applets::layouts(panel)
+                        .keys()
+                        .any(|display| *display != EVERY_DISPLAY);
+                    // With no display laid out on its own, the panel goes
+                    // back to following this device's layout.
+                    if kept == EVERY_DISPLAY && !others {
+                        panel.reset(meridian_applets::LAYOUTS);
+                    } else {
+                        meridian_applets::set_layout(
+                            panel,
+                            &kept,
+                            meridian_applets::default_layout(Some(panel)),
+                        );
+                    }
                 }
             }
             Owner::Dock => {
@@ -462,11 +474,7 @@ impl Applets {
         };
         match self.owner {
             Owner::Panel => {
-                let mut instances: Vec<String> = dock
-                    .strv(meridian_applets::DOCK_APPLETS)
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect();
+                let mut instances = meridian_applets::dock_applets(&dock);
                 instances.push(moved);
                 write(
                     &dock,
@@ -1109,13 +1117,13 @@ impl Applets {
         };
         let there = match place {
             Place::Panel => self.panel.as_ref().is_some_and(|panel| {
-                meridian_applets::layouts_from(&panel.value(meridian_applets::LAYOUTS))
+                meridian_applets::layouts(panel)
                     .values()
                     .flatten()
                     .any(|placement| placement.kind() == kind)
             }),
             Place::Dock => self.dock.as_ref().is_some_and(|dock| {
-                dock.strv(meridian_applets::DOCK_APPLETS)
+                meridian_applets::dock_applets(dock)
                     .iter()
                     .any(|placed| meridian_applets::kind(placed) == kind)
             }),

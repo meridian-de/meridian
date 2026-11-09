@@ -314,6 +314,15 @@ fn the_dock_keeps_the_bottom_of_the_display_to_itself() {
 }
 
 #[test]
+fn a_phone_s_dock_gives_its_room_to_windows_until_set() {
+    let dock = Dock::start();
+    dock.gsettings("org.meridian.behaviour", "device-type", "phone");
+    wait_until("the room given back", || dock.usable_bottom() == dock.height);
+    dock.gsettings("org.meridian.dock", "visibility", "always");
+    wait_until("the room taken again", || dock.usable_bottom() < dock.height);
+}
+
+#[test]
 fn a_dock_too_wide_for_its_display_shrinks_its_icons_to_fit_in_the_middle() {
     let dock = Dock::start_with(
         Dock::builder()

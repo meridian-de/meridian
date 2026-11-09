@@ -43,7 +43,9 @@ pub fn switch(
     title: impl Into<String>,
     subtitle: impl Into<String>,
 ) -> View<Message> {
-    let on = settings.boolean(key);
+    let on = meridian_device::value(settings, key)
+        .get::<bool>()
+        .unwrap_or_default();
     switch_row(
         style,
         title,
@@ -64,7 +66,7 @@ pub fn switch_between(
     title: impl Into<String>,
     subtitle: impl Into<String>,
 ) -> View<Message> {
-    let shown_on = settings.value(key) != off;
+    let shown_on = meridian_device::value(settings, key) != off;
     switch_row(
         style,
         title,
@@ -101,7 +103,7 @@ pub fn spin(
     subtitle: impl Into<String>,
     steps: Steps,
 ) -> View<Message> {
-    let stored = settings.value(key);
+    let stored = meridian_device::value(settings, key);
     let value = number(&stored);
     let text = ui
         .draft(key)
@@ -164,7 +166,7 @@ pub fn scale(
     title: impl Into<String>,
     (lower, upper): (f64, f64),
 ) -> View<Message> {
-    let stored = settings.value(key);
+    let stored = meridian_device::value(settings, key);
     let value = number(&stored);
     #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
     let share = ((value - lower) / (upper - lower)) as f32;
@@ -213,7 +215,7 @@ pub fn choices(
     choices: Vec<Choice>,
     describe: Option<fn(&Variant) -> String>,
 ) -> View<Message> {
-    let stored = settings.value(key);
+    let stored = meridian_device::value(settings, key);
     let mut values: Vec<Variant> = choices.iter().map(|choice| choice.value.clone()).collect();
     let mut labels: Vec<String> = choices.into_iter().map(|choice| choice.label).collect();
     let chosen = values

@@ -4,7 +4,6 @@
 
 use std::time::Duration;
 
-use gio::prelude::*;
 use meridian_toolkit::Output;
 
 use super::{Message, ROW_BELOW, Row, layout::PLATE_PADDING};
@@ -25,8 +24,9 @@ impl Row {
         let wanted = match self
             .settings
             .as_ref()
-            .map(|settings| settings.string("visibility"))
-            .as_deref()
+            .map(|settings| meridian_device::value(settings, "visibility"))
+            .as_ref()
+            .and_then(glib::Variant::str)
         {
             Some("autohide") => Visibility::Autohide,
             Some("dodge") => Visibility::Dodge,

@@ -187,6 +187,14 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     for key in ["low-battery-level", "critical-battery-level"] {
         watch(room::behaviour(), Some(key), Message::Room);
     }
+    let device = meridian_device::behaviour_settings();
+    watch(
+        device.clone(),
+        Some(meridian_device::DEVICE_TYPE),
+        Message::Settings,
+    );
+    // Told only of keys read since connecting.
+    meridian_device::Device::of(device.as_ref());
     let enabled = panel.as_ref().map(|panel| {
         let told = sender.clone();
         Enabled::new(panel, move || told.send(Message::Settings))
@@ -406,12 +414,10 @@ impl Bars {
         let mut placed_once: Vec<String> = Vec::new();
         let mut placed = HashMap::new();
         for output in &self.outputs {
-            let layout = self
-                .settings
-                .as_ref()
-                .map_or_else(meridian_applets::default_layout, |settings| {
-                    meridian_applets::layout(settings, &output.name)
-                });
+            let layout = self.settings.as_ref().map_or_else(
+                || meridian_applets::default_layout(None),
+                |settings| meridian_applets::layout(settings, &output.name),
+            );
             let mut shown: Vec<Placement> = Vec::new();
             for placement in layout {
                 let once = BuiltIn::find(placement.kind()).map(|built_in| built_in.once);

@@ -228,5 +228,17 @@
       <summary>Clipboard history</summary>
       <description>The shell keeps the text copied since login, in memory only, to be put back on the clipboard from its history. Turned off, it reads nothing copied and forgets what it kept; copying and pasting work as before.</description>
     </key>
+    <key name="device-type" type="s">
+      <choices>
+        <choice value="automatic"/>
+        <choice value="phone"/>
+        <choice value="tablet"/>
+        <choice value="laptop"/>
+        <choice value="desktop"/>
+      </choices>
+      <default>'automatic'</default>
+      <summary>The kind of device</summary>
+      <description>Picks the defaults that differ between phones, tablets, laptops and desktops, such as the panel's height and when the dock shows; a setting changed by hand keeps its value. Automatic follows the chassis the system tells.</description>
+    </key>
   </schema>
 </schemalist>

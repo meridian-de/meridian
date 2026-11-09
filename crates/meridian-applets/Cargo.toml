@@ -12,6 +12,7 @@ publish = false
 futures-channel = "0.3"
 gio.workspace = true
 glib = { workspace = true, features = ["v2_72"] }
+meridian-device.workspace = true
 meridian-i18n.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

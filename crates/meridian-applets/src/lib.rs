@@ -122,18 +122,42 @@ pub fn layouts_to<S: BuildHasher>(layouts: &HashMap<String, Vec<Placement>, S>) 
         .to_variant()
 }
 
+/// The panel's layouts, by display, as the user set them or as they are
+/// on this device.
+pub fn layouts(panel: &gio::Settings) -> HashMap<String, Vec<Placement>> {
+    layouts_from(&meridian_device::value(panel, LAYOUTS))
+}
+
+/// The dock's applets, in order, as the user set them or as they are on
+/// this device.
+pub fn dock_applets(dock: &gio::Settings) -> Vec<String> {
+    meridian_device::value(dock, DOCK_APPLETS)
+        .get()
+        .unwrap_or_default()
+}
+
 /// The layout of the display plugged in at `connector`: its own, or else
 /// that of every display.
 pub fn layout(settings: &gio::Settings, connector: &str) -> Vec<Placement> {
-    let mut layouts = layouts_from(&settings.value(LAYOUTS));
+    let mut layouts = layouts(settings);
     layouts
         .remove(connector)
         .or_else(|| layouts.remove(EVERY_DISPLAY))
         .unwrap_or_default()
 }
 
-/// The layout out of the box, as the schema has it.
-pub fn default_layout() -> Vec<Placement> {
+/// The layout of every display out of the box on this device, or as the
+/// schema has it where `panel` is not installed.
+pub fn default_layout(panel: Option<&gio::Settings>) -> Vec<Placement> {
+    if let Some(panel) = panel {
+        return layouts_from(&meridian_device::default_on(
+            panel,
+            LAYOUTS,
+            meridian_device::Device::current(),
+        ))
+        .remove(EVERY_DISPLAY)
+        .unwrap_or_default();
+    }
     [
         (Lane::Start, "search"),
         (Lane::Start, "workspaces"),
@@ -164,7 +188,7 @@ pub const DEFAULT_DOCK_APPLETS: [&str; 8] = [
 /// Keeps `placements` as the layout of the display at `connector`, or of
 /// every display for [`EVERY_DISPLAY`].
 pub fn set_layout(settings: &gio::Settings, connector: &str, placements: Vec<Placement>) {
-    let mut layouts = layouts_from(&settings.value(LAYOUTS));
+    let mut layouts = layouts(settings);
     layouts.insert(connector.to_owned(), placements);
     if let Err(error) = settings.set_value(LAYOUTS, &layouts_to(&layouts)) {
         tracing::warn!("keeping the panel layout of {connector:?}: {error}");
@@ -178,26 +202,22 @@ pub fn placed_anywhere(
     dock: Option<&gio::Settings>,
     picked: impl Fn(&str) -> bool,
 ) -> bool {
-    layouts_from(&panel.value(LAYOUTS))
+    layouts(panel)
         .values()
         .flatten()
         .any(|placement| picked(&placement.instance))
-        || dock.is_some_and(|dock| {
-            dock.strv(DOCK_APPLETS)
-                .iter()
-                .any(|instance| picked(instance))
-        })
+        || dock.is_some_and(|dock| dock_applets(dock).iter().any(|instance| picked(instance)))
 }
 
 /// Every instance placed: on the panel of each display, then in the dock.
 pub fn instances_anywhere(panel: &gio::Settings, dock: Option<&gio::Settings>) -> Vec<String> {
-    let mut instances: Vec<String> = layouts_from(&panel.value(LAYOUTS))
+    let mut instances: Vec<String> = layouts(panel)
         .into_values()
         .flatten()
         .map(|placement| placement.instance)
         .collect();
     if let Some(dock) = dock {
-        instances.extend(dock.strv(DOCK_APPLETS).iter().map(ToString::to_string));
+        instances.extend(dock_applets(dock));
     }
     instances
 }
@@ -210,7 +230,7 @@ pub fn take_off_everywhere(
     kind_of: &str,
 ) -> Vec<String> {
     let mut taken = Vec::new();
-    let mut layouts = layouts_from(&panel.value(LAYOUTS));
+    let mut layouts = layouts(panel);
     for placements in layouts.values_mut() {
         placements.retain(|placement| {
             let keep = placement.kind() != kind_of;
@@ -220,14 +240,15 @@ pub fn take_off_everywhere(
             keep
         });
     }
-    if let Err(error) = panel.set_value(LAYOUTS, &layouts_to(&layouts)) {
+    // Left as it is, a layout this device gives keeps following it.
+    if !taken.is_empty()
+        && let Err(error) = panel.set_value(LAYOUTS, &layouts_to(&layouts))
+    {
         tracing::warn!("keeping the panel layouts: {error}");
     }
     if let Some(dock) = dock {
-        let (gone, kept): (Vec<String>, Vec<String>) = dock
-            .strv(DOCK_APPLETS)
-            .iter()
-            .map(ToString::to_string)
+        let (gone, kept): (Vec<String>, Vec<String>) = dock_applets(dock)
+            .into_iter()
             .partition(|instance| kind(instance) == kind_of);
         if !gone.is_empty()
             && let Err(error) = dock.set_value(DOCK_APPLETS, &kept.to_variant())
