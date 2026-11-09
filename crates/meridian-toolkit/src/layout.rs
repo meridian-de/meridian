@@ -259,20 +259,35 @@ impl<M> Node<M> {
     }
 
     fn allocate_centred(&mut self, whole: Place, typesetter: &mut Typesetter) {
+        for child in &mut self.children {
+            let mut rows = Vec::new();
+            child.giving_rows(&mut rows);
+            for row in rows {
+                row.leave_out(&[], false);
+            }
+            child.collapse_emptied();
+        }
         let mut measures: Vec<(f32, f32)> = self
             .children
             .iter_mut()
             .map(|child| child.measure(Axis::Across, Some(whole.height), typesetter))
             .collect();
-        let mut rows: Vec<Option<&mut Self>> =
-            self.children.iter_mut().map(Self::giving_way).collect();
-        for row in rows.iter_mut().flatten() {
-            row.leave_out(&[]);
-        }
         if measures.iter().map(|measure| measure.0).sum::<f32>() > whole.width {
-            let freed = leave_out_to_fit(&mut rows, &measures, whole.width, typesetter);
+            let mut lanes: Vec<Vec<&mut Self>> = self
+                .children
+                .iter_mut()
+                .map(|child| {
+                    let mut rows = Vec::new();
+                    child.giving_rows(&mut rows);
+                    rows
+                })
+                .collect();
+            let freed = leave_out_to_fit(&mut lanes, &measures, whole.width, typesetter);
             for (measure, freed) in measures.iter_mut().zip(freed) {
                 *measure = (measure.0 - freed.0, measure.1 - freed.1);
+            }
+            for child in &mut self.children {
+                child.collapse_emptied();
             }
         }
         for (child, (start, end)) in self
@@ -289,38 +304,65 @@ impl<M> Node<M> {
         }
     }
 
-    fn giving_way(&mut self) -> Option<&mut Self> {
-        let holds = matches!(self.shown, Shown::Boxed { .. })
+    fn holds_giving(&self) -> bool {
+        matches!(self.shown, Shown::Boxed { .. })
             && self
                 .children
                 .iter()
-                .any(|child| child.layout.gives_way.is_some() || child.layout.for_left_out);
-        if holds {
-            return Some(self);
-        }
-        self.children.iter_mut().find_map(Self::giving_way)
+                .any(|child| child.layout.gives_way.is_some() || child.layout.for_left_out)
     }
 
-    fn leave_out(&mut self, left: &[usize]) {
+    fn giving_rows<'a>(&'a mut self, rows: &mut Vec<&'a mut Self>) {
+        if self.holds_giving() {
+            rows.push(self);
+            return;
+        }
+        for child in &mut self.children {
+            child.giving_rows(rows);
+        }
+    }
+
+    fn leave_out(&mut self, left: &[usize], more: bool) {
         for (at, child) in self.children.iter_mut().enumerate() {
             child.left_out = if child.layout.for_left_out {
-                left.is_empty()
+                !more
             } else {
                 left.contains(&at)
             };
         }
     }
 
-    fn freed_by(&mut self, left: &[usize], typesetter: &mut Typesetter) -> (f32, f32) {
+    fn collapse_emptied(&mut self) {
+        for child in &mut self.children {
+            if child.layout.collapses {
+                child.left_out = child.emptied();
+            }
+            child.collapse_emptied();
+        }
+    }
+
+    fn emptied(&mut self) -> bool {
+        let mut rows = Vec::new();
+        self.giving_rows(&mut rows);
+        !rows.is_empty()
+            && rows
+                .iter()
+                .all(|row| row.children.iter().all(|child| child.left_out))
+    }
+
+    fn freed_by(&mut self, left: &[usize], more: bool, typesetter: &mut Typesetter) -> (f32, f32) {
         let Shown::Boxed { spacing, .. } = self.shown else {
             return (0.0, 0.0);
         };
-        if left.is_empty() {
+        if left.is_empty() && !more {
             return (0.0, 0.0);
         }
         let mut freed = (spacing * left.len() as f32, spacing * left.len() as f32);
         for (at, child) in self.children.iter_mut().enumerate() {
             let sign = if child.layout.for_left_out {
+                if !more {
+                    continue;
+                }
                 -1.0
             } else if left.contains(&at) {
                 1.0
@@ -996,46 +1038,53 @@ fn share(free: f32, measures: &[(f32, f32)], expand: &[bool]) -> Vec<f32> {
     sizes
 }
 
-/// Leaves out of `rows`, those holding views that give way in a centered
-/// row's start, middle and end measured as `measures`, those views of the
-/// lowest rank first until the three take no more than `room` at least:
-/// how much less each then takes, least and natural.
+/// Leaves out of `lanes`, the rows holding views that give way in each of
+/// a centered row's start, middle and end measured as `measures`, those
+/// views of the lowest rank first until the three take no more than `room`
+/// at least: how much less each then takes, least and natural.
 fn leave_out_to_fit<M>(
-    rows: &mut [Option<&mut Node<M>>],
+    lanes: &mut [Vec<&mut Node<M>>],
     measures: &[(f32, f32)],
     room: f32,
     typesetter: &mut Typesetter,
 ) -> Vec<(f32, f32)> {
-    let mut giving: Vec<(u32, usize, usize)> = rows
+    let mut giving: Vec<(u32, usize, usize, usize)> = lanes
         .iter()
         .enumerate()
-        .filter_map(|(lane, row)| Some((lane, row.as_deref()?)))
-        .flat_map(|(lane, row)| {
-            row.children
-                .iter()
-                .enumerate()
-                .filter_map(move |(at, child)| Some((child.layout.gives_way?, lane, at)))
+        .flat_map(|(lane, rows)| {
+            rows.iter().enumerate().flat_map(move |(row, node)| {
+                node.children
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(at, child)| Some((child.layout.gives_way?, lane, row, at)))
+            })
         })
         .collect();
     giving.sort_unstable();
-    let mut left: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
-    let mut freed = vec![(0.0, 0.0); rows.len()];
+    let mut left: Vec<Vec<Vec<usize>>> = lanes
+        .iter()
+        .map(|rows| vec![Vec::new(); rows.len()])
+        .collect();
+    let mut freed = vec![(0.0, 0.0); lanes.len()];
     let mut least: f32 = measures.iter().map(|measure| measure.0).sum();
-    for (_, lane, at) in giving {
+    for (_, lane, row, at) in giving {
         if least <= room {
             break;
         }
-        let Some(row) = rows[lane].as_deref_mut() else {
-            continue;
-        };
-        left[lane].push(at);
-        let now = row.freed_by(&left[lane], typesetter);
+        left[lane][row].push(at);
+        let more = left[lane].iter().any(|left| !left.is_empty());
+        let now = lanes[lane]
+            .iter_mut()
+            .zip(&left[lane])
+            .map(|(node, left)| node.freed_by(left, more, typesetter))
+            .fold((0.0, 0.0), |sum, freed| (sum.0 + freed.0, sum.1 + freed.1));
         least -= now.0 - freed[lane].0;
         freed[lane] = now;
     }
-    for (row, left) in rows.iter_mut().zip(&left) {
-        if let Some(row) = row {
-            row.leave_out(left);
+    for (rows, left) in lanes.iter_mut().zip(&left) {
+        let more = left.iter().any(|left| !left.is_empty());
+        for (row, left) in rows.iter_mut().zip(left) {
+            row.leave_out(left, more);
         }
     }
     freed
@@ -1437,6 +1486,58 @@ mod tests {
         assert_eq!(shown_in(&node, 2), [(0.0, 40.0)], "then the end's");
         let node = crowded(150.0);
         assert_eq!(shown_in(&node, 0), [(0.0, 40.0), (42.0, 20.0)]);
+    }
+
+    fn islands(width: f32) -> Node<Vec<usize>> {
+        let piece = |rank: u32| {
+            empty()
+                .least(40.0, 10.0)
+                .align(Align::Start, Align::Center)
+                .gives_way(rank)
+        };
+        let island = |pieces: Vec<crate::View<Vec<usize>>>| {
+            overlay([row(pieces)
+                .on_left_out(|left| left)
+                .margin(Sides::all(2.0))
+                .align(Align::Start, Align::Center)])
+            .collapses()
+        };
+        let start = row([
+            island(vec![piece(1), empty().least(20.0, 10.0).for_left_out()]),
+            island(vec![piece(0), piece(2)]),
+        ])
+        .align(Align::Start, Align::Center);
+        let end = empty().least(40.0, 10.0).align(Align::End, Align::Center);
+        laid_out(centred_row(start, empty(), end), width, 10.0)
+    }
+
+    #[test]
+    fn rows_of_one_end_give_way_together_and_an_island_left_empty_collapses() {
+        let shown = |node: &Node<Vec<usize>>| -> Vec<bool> {
+            node.children[0]
+                .children
+                .iter()
+                .map(|island| !island.left_out)
+                .collect()
+        };
+        // 44 + 84 + 40 across at least.
+        let roomy = islands(170.0);
+        assert_eq!(shown(&roomy), [true, true]);
+        assert!(roomy.children[0].children[0].children[0].children[1].left_out);
+        let mut told = Vec::new();
+        let mut node = islands(160.0);
+        node.tell_laid_out(&mut told);
+        assert_eq!(told, [vec![], vec![0]], "the lowest rank goes first");
+        let first = &node.children[0].children[0].children[0];
+        assert!(
+            !first.children[1].left_out,
+            "what stands for those left out shows in the other island"
+        );
+        let mut told = Vec::new();
+        let mut node = islands(100.0);
+        node.tell_laid_out(&mut told);
+        assert_eq!(told, [vec![0], vec![0, 1]]);
+        assert_eq!(shown(&node), [true, false], "the island left empty goes");
     }
 
     #[test]

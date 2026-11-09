@@ -139,6 +139,7 @@ pub(crate) struct Layout {
     pub(crate) corner: Option<Corner>,
     pub(crate) gives_way: Option<u32>,
     pub(crate) for_left_out: bool,
+    pub(crate) collapses: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1275,11 +1276,21 @@ impl<M> View<M> {
     }
 
     /// In a row, it shows in place of the views of the row left out as
-    /// they give way, and only while any are; the row takes no room for it
-    /// otherwise.
+    /// they give way, and only while any are, there or in the other rows
+    /// of its start, middle or end; the row takes no room for it otherwise.
     #[must_use]
     pub fn for_left_out(mut self) -> Self {
         self.layout.for_left_out = true;
+        self
+    }
+
+    /// In a row in one of a centered row's start, middle and end, it takes
+    /// no room and shows nothing while all in the rows it holds that give
+    /// way is left out, and nothing in them stays: an island of a bar
+    /// whose applets all left it.
+    #[must_use]
+    pub fn collapses(mut self) -> Self {
+        self.layout.collapses = true;
         self
     }
 
