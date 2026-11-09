@@ -85,17 +85,26 @@ impl LayerMap {
     }
 
     /// Places every layer surface and tells those configured before of a
-    /// new size: those keeping a zone first, then the rest in what they
-    /// leave, but for those asking to reach past the zones.
+    /// new size: those keeping a zone first, along the top and the bottom
+    /// before the sides, then the rest in what they leave, but for those
+    /// asking to reach past the zones.
     pub fn arrange(&mut self, output: &Output) {
         self.layers.retain(LayerSurface::alive);
         let whole = Rectangle::from_size(output_area(output).size);
         let keys = on_screen_keyboard::keyboard_room(output);
         let mut usable = whole;
-        let (keeping, rest): (Vec<_>, Vec<_>) = self
+        let (mut keeping, rest): (Vec<_>, Vec<_>) = self
             .layers
             .iter()
             .partition(|layer| layer.asked().exclusive_edge().is_some());
+        // Bars along the top and the bottom span the output, and those
+        // along a side fit between them, whichever came first.
+        keeping.sort_by_key(|layer| {
+            layer
+                .asked()
+                .exclusive_edge()
+                .is_some_and(|edge| edge == Anchor::Left || edge == Anchor::Right)
+        });
         for layer in keeping.into_iter().chain(rest) {
             for_tree(layer.wl_surface(), |surface| output.enter(surface));
             let asked = layer.asked();

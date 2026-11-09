@@ -107,6 +107,35 @@ fn zones_on_opposite_edges_add_up() {
 }
 
 #[test]
+fn a_side_zone_fits_under_the_top_one_whichever_came_first() {
+    let session = Session::start();
+    let (width, height) = session.size;
+    let side = session.open(Solid::new("side", 0x3060C0).size(40, 0).layered(Layered {
+        anchor: Anchor::Left | Anchor::Top | Anchor::Bottom,
+        zone: 40,
+        ..Layered::default()
+    }));
+    side.heard()
+        .wait_for("the side drawn", |heard| *heard == Heard::Drawn);
+    let panel = panel(&session, 32);
+    wait_usable(&session, (40, 32, width - 40, height - 32));
+    let top = shown(&session, "panel");
+    assert_eq!((top.x, top.width), (0, width));
+    wait_until(
+        || {
+            let side = shown(&session, "side");
+            (side.y, side.height) == (32, height - 32)
+        },
+        "the side under the panel",
+    );
+    relayer(&panel, |layer| layer.set_exclusive_zone(48));
+    wait_until(
+        || shown(&session, "side").y == 48,
+        "the side under the taller panel",
+    );
+}
+
+#[test]
 fn a_zone_can_change_while_mapped() {
     let session = Session::start();
     let (width, height) = session.size;
