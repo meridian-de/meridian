@@ -309,7 +309,7 @@ impl Default for Look {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Leap {
-    pub(crate) height: f32,
+    pub(crate) by: (f32, f32),
     pub(crate) period: f32,
     pub(crate) leaps: u32,
 }
@@ -317,7 +317,7 @@ pub(crate) struct Leap {
 impl Leap {
     pub(crate) fn curve(self) -> meridian_canvas::Curve {
         meridian_canvas::Curve::Leap {
-            height: [0.0, -self.height, 0.0, 0.0],
+            height: [self.by.0, self.by.1, 0.0, 0.0],
             period: self.period,
             leaps: self.leaps,
         }
@@ -2071,12 +2071,16 @@ impl<M> View<M> {
     /// on. It leaps by moving its group, so it is to be a view of its own,
     /// at rest where it is laid out: inside the one that moves.
     #[must_use]
-    pub fn leaping(mut self, height: f32, period: f32, leaps: u32) -> Self {
-        self.look.leap = Some(Leap {
-            height,
-            period,
-            leaps,
-        });
+    pub fn leaping(self, height: f32, period: f32, leaps: u32) -> Self {
+        self.leaping_toward((0.0, -height), period, leaps)
+    }
+
+    /// Has it leap as [`View::leaping`] does, but `by` across and down at
+    /// the top of each leap: away from the side of the display a dock
+    /// along it is on.
+    #[must_use]
+    pub fn leaping_toward(mut self, by: (f32, f32), period: f32, leaps: u32) -> Self {
+        self.look.leap = Some(Leap { by, period, leaps });
         self
     }
 
