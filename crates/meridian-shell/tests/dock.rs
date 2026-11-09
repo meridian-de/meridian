@@ -67,8 +67,11 @@ fn applets(more: &[&str]) -> String {
 }
 
 fn list(items: &[&str]) -> String {
-    let quoted: Vec<String> = items.iter().map(|item| format!("'{item}'")).collect();
-    format!("[{}]", quoted.join(", "))
+    let placed: Vec<String> = items
+        .iter()
+        .map(|item| format!("('center', '{item}')"))
+        .collect();
+    format!("[{}]", placed.join(", "))
 }
 
 impl Dock {
@@ -398,6 +401,34 @@ fn an_attached_dock_hangs_from_the_edge() {
         !close_to(at_edge(&image, left.midpoint(right)), color_of(middle), 16)
             && at_edge(&image, 2) == corner
     });
+}
+
+#[test]
+fn a_dock_along_its_whole_edge_puts_its_start_and_end_at_its_ends() {
+    let dock = Dock::start_with(
+        Dock::builder()
+            .setting(
+                "org/meridian/dock",
+                "applets",
+                "[('start', 'apps'), ('end', 'trash')]",
+            )
+            .setting("org/meridian/dock", "whole-edge", "true"),
+    );
+    let (left, right) = dock.plate_ends();
+    assert!((left - 8).abs() <= 2, "{left}");
+    assert!(
+        (dock.width - 1 - right - 8).abs() <= 2,
+        "{right} of {}",
+        dock.width
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let icon = dock.resting_icon(alpha.id);
+    assert!(icon.x < left + 40, "{icon:?} from {left}");
+
+    // A shorter one has them one after the other in its middle.
+    dock.gsettings("org.meridian.dock", "whole-edge", "false");
+    let icon = dock.moved_icon(alpha.id, icon);
+    assert!(icon.x > dock.width / 2 - 100, "{icon:?}");
 }
 
 #[test]
@@ -2273,13 +2304,13 @@ fn the_applets_go_in_the_order_set() {
         "MimeType=x-scheme-handler/trash;\n",
     );
     handle(&dock.session, "x-scheme-handler/trash", "org.example.Trash");
-    let order = "['apps', 'separator', 'minimized', 'separator#2', 'folders', 'trash']";
+    let order = "[('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'trash')]";
     dock.gsettings("org.meridian.dock", "applets", order);
     pause(1000);
     dock.settle();
     dock.click(stack.icon());
     dock.wait_launched("trash");
-    let order = "['apps', 'separator', 'minimized', 'separator#2', 'trash', 'folders']";
+    let order = "[('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'trash'), ('center', 'folders')]";
     dock.gsettings("org.meridian.dock", "applets", order);
     pause(1000);
     dock.settle();
@@ -2298,12 +2329,12 @@ fn separators_draw_one_line_between_what_shows() {
         let (left, right) = dock.plate_ends();
         right - left
     };
-    let one = width("['apps', 'separator', 'trash']");
-    assert!(width("['apps', 'trash']") < one);
+    let one = width("[('center', 'apps'), ('center', 'separator'), ('center', 'trash')]");
+    assert!(width("[('center', 'apps'), ('center', 'trash')]") < one);
     for applets in [
-        "['apps', 'separator', 'separator#2', 'trash']",
-        "['apps', 'separator', 'minimized', 'separator#2', 'trash']",
-        "['separator', 'apps', 'separator#2', 'trash', 'separator#3']",
+        "[('center', 'apps'), ('center', 'separator'), ('center', 'separator#2'), ('center', 'trash')]",
+        "[('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'trash')]",
+        "[('center', 'separator'), ('center', 'apps'), ('center', 'separator#2'), ('center', 'trash'), ('center', 'separator#3')]",
     ] {
         assert_eq!(width(applets), one, "{applets}");
     }
@@ -2314,7 +2345,7 @@ fn show_apps_goes_where_it_is_placed() {
     let dock = Dock::start_with(tall().setting(
         "org/meridian/dock",
         "applets",
-        "['apps', 'trash', 'show-apps']",
+        "[('center', 'apps'), ('center', 'trash'), ('center', 'show-apps')]",
     ));
     dock.settle();
     let (_, right) = dock.plate_ends();
@@ -2327,7 +2358,7 @@ fn a_window_minimizes_into_its_icon_without_minimized_windows() {
     let dock = Dock::start_with(Dock::builder().setting(
         "org/meridian/dock",
         "applets",
-        "['apps', 'separator', 'trash']",
+        "[('center', 'apps'), ('center', 'separator'), ('center', 'trash')]",
     ));
     let (_green_window, green) = dock.open("green");
     dock.settle();
@@ -2346,7 +2377,7 @@ fn without_the_apps_windows_go_to_the_middle_of_the_dock() {
     let dock = Dock::start_with(Dock::builder().setting(
         "org/meridian/dock",
         "applets",
-        "['folders', 'trash']",
+        "[('center', 'folders'), ('center', 'trash')]",
     ));
     let (_green_window, green) = dock.open("green");
     dock.settle();
@@ -2363,7 +2394,7 @@ fn the_system_monitor_in_the_dock_opens_its_card() {
     let dock = Dock::start_with(Dock::builder().setting(
         "org/meridian/dock",
         "applets",
-        "['apps', 'separator', 'system-monitor']",
+        "[('center', 'apps'), ('center', 'separator'), ('center', 'system-monitor')]",
     ));
     pause(1000);
     dock.settle();
@@ -2392,7 +2423,7 @@ fn the_system_monitor_in_the_dock_is_in_line_with_the_icons() {
     let dock = Dock::start_with(Dock::builder().setting(
         "org/meridian/dock",
         "applets",
-        "['trash', 'system-monitor']",
+        "[('center', 'trash'), ('center', 'system-monitor')]",
     ));
     pause(1000);
     dock.settle();
@@ -2424,7 +2455,7 @@ fn now_playing_in_the_dock_shows_what_plays() {
     let dock = Dock::start_with(Dock::builder().setting(
         "org/meridian/dock",
         "applets",
-        "['apps', 'separator', 'now-playing']",
+        "[('center', 'apps'), ('center', 'separator'), ('center', 'now-playing')]",
     ));
     pause(1000);
     dock.settle();
@@ -2468,7 +2499,7 @@ fn an_applet_s_card_holds_a_hidden_dock_out() {
     let dock = Dock::start_with(Dock::builder().setting(
         "org/meridian/dock",
         "applets",
-        "['apps', 'separator', 'system-monitor']",
+        "[('center', 'apps'), ('center', 'separator'), ('center', 'system-monitor')]",
     ));
     pause(1000);
     dock.settle();
@@ -4554,7 +4585,7 @@ fn program_in_dock(shown: &str) -> (Dock, PathBuf) {
             .setting(
                 "org/meridian/dock",
                 "applets",
-                "['apps', 'separator', 'someone/knock']",
+                "[('center', 'apps'), ('center', 'separator'), ('center', 'someone/knock')]",
             )
             .setting(
                 "org/meridian/panel",

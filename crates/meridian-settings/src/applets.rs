@@ -351,9 +351,9 @@ impl Applets {
                     .collect()
             }),
             Owner::Dock => self.dock.as_ref().map_or_else(Vec::new, |dock| {
-                meridian_applets::dock_applets(dock)
+                meridian_applets::dock_layout(dock)
                     .into_iter()
-                    .map(|instance| (0, instance))
+                    .map(|placement| (placement.lane.index(), placement.instance))
                     .collect()
             }),
         }
@@ -373,12 +373,14 @@ impl Applets {
             }
             Owner::Dock => {
                 if let Some(dock) = &self.dock {
-                    let instances: Vec<String> =
-                        placed.into_iter().map(|(_, instance)| instance).collect();
+                    let placements: Vec<Placement> = placed
+                        .into_iter()
+                        .map(|(group, instance)| Placement::new(Lane::ALL[group], &instance))
+                        .collect();
                     write(
                         dock,
                         meridian_applets::DOCK_APPLETS,
-                        &instances.to_variant(),
+                        &meridian_applets::dock_layout_to(&placements),
                     );
                 }
             }
@@ -474,12 +476,12 @@ impl Applets {
         };
         match self.owner {
             Owner::Panel => {
-                let mut instances = meridian_applets::dock_applets(&dock);
-                instances.push(moved);
+                let mut placements = meridian_applets::dock_layout(&dock);
+                placements.push(Placement::new(Lane::Center, &moved));
                 write(
                     &dock,
                     meridian_applets::DOCK_APPLETS,
-                    &instances.to_variant(),
+                    &meridian_applets::dock_layout_to(&placements),
                 );
             }
             Owner::Dock => {
@@ -760,7 +762,7 @@ impl Applets {
                 self.disable_unplaced();
             }
             Message::Step(instance, up) => {
-                let groups = self.group_count();
+                let groups = Lane::ALL.len();
                 self.change(ui, |placed| step(placed, groups, instance, *up));
             }
             Message::ToLane(instance, lane) => self.change(ui, |placed| {
@@ -995,13 +997,6 @@ impl Applets {
         });
     }
 
-    fn group_count(&self) -> usize {
-        match self.owner {
-            Owner::Panel => Lane::ALL.len(),
-            Owner::Dock => 1,
-        }
-    }
-
     /// The rows of the applets in each group, the one dragged lifted out
     /// and room opened where it would go.
     pub fn groups(&self, ui: &Ui, style: &Style) -> Vec<Vec<View<Shown>>> {
@@ -1012,8 +1007,7 @@ impl Applets {
                 .panel
                 .as_ref()
                 .is_some_and(|panel| Self::has_own_layout(panel, &connector));
-        let mut groups: Vec<Vec<View<Shown>>> =
-            (0..self.group_count()).map(|_| Vec::new()).collect();
+        let mut groups: Vec<Vec<View<Shown>>> = (0..Lane::ALL.len()).map(|_| Vec::new()).collect();
         let dragging = self.dragging.as_ref();
         let slot =
             dragging.map(|dragging| Self::slot(dragging).unwrap_or((dragging.group, dragging.at)));
@@ -1070,7 +1064,7 @@ impl Applets {
         };
         let first = at.is_none_or(|at| lane == Some(0) && !in_lane(&placed[..at]));
         let last =
-            at.is_none_or(|at| lane == Some(self.group_count() - 1) && !in_lane(&placed[at + 1..]));
+            at.is_none_or(|at| lane == Some(Lane::ALL.len() - 1) && !in_lane(&placed[at + 1..]));
         let mut sections = vec![vec![
             item(gettext("Move Up"), Message::Step(instance.to_owned(), true)).sensitive(!first),
             item(
@@ -1079,23 +1073,21 @@ impl Applets {
             )
             .sensitive(!last),
         ]];
-        if self.owner == Owner::Panel {
-            let lanes = [
-                gettext("Move to Start"),
-                gettext("Move to Centre"),
-                gettext("Move to End"),
-            ];
-            sections.push(
-                lanes
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, label)| {
-                        item(label, Message::ToLane(instance.to_owned(), index))
-                            .sensitive(lane != Some(index))
-                    })
-                    .collect(),
-            );
-        }
+        let lanes = [
+            gettext("Move to Start"),
+            gettext("Move to Centre"),
+            gettext("Move to End"),
+        ];
+        sections.push(
+            lanes
+                .into_iter()
+                .enumerate()
+                .map(|(index, label)| {
+                    item(label, Message::ToLane(instance.to_owned(), index))
+                        .sensitive(lane != Some(index))
+                })
+                .collect(),
+        );
         let (other, label) = match self.owner {
             Owner::Panel => (Place::Dock, gettext("Move to Dock")),
             Owner::Dock => (Place::Panel, gettext("Move to Panel")),

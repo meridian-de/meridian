@@ -41,7 +41,7 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         DOCK_SCHEMA,
         "applets",
         &[Device::Phone],
-        "['show-apps', 'apps']",
+        "[('center', 'show-apps'), ('center', 'apps')]",
     ),
 ];
 

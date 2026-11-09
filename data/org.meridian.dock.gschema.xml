@@ -82,10 +82,15 @@
       <default>true</default>
       <summary>Whether Search finds the pages of Settings</summary>
     </key>
-    <key name="applets" type="as">
-      <default>['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'drives', 'trash']</default>
-      <summary>Everything on the dock, in order</summary>
-      <description>"show-apps" for Show Apps, "apps" for the apps pinned and those with windows, "separator" (and "separator#2", and so on) for a line, "minimized" for the pictures of minimized windows, "folders" for Downloads and the folders added, "drives" for the drives plugged in, "trash" for the Trash, or the id of an applet that is a program. Without "minimized", a window minimizes into its app's icon.</description>
+    <key name="applets" type="a(ss)">
+      <default>[('center', 'show-apps'), ('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'drives'), ('center', 'trash')]</default>
+      <summary>Everything on the dock, in order, each at its start, middle or end</summary>
+      <description>Pairs of "start", "center" or "end" and what goes there: "show-apps" for Show Apps, "apps" for the apps pinned and those with windows, "separator" (and "separator#2", and so on) for a line, "minimized" for the pictures of minimized windows, "folders" for Downloads and the folders added, "drives" for the drives plugged in, "trash" for the Trash, or the id of an applet. Without "minimized", a window minimizes into its app's icon. On a dock along its whole edge the start's are at its start, the end's at its end and the middle's in its middle; on a shorter one they come one after the other.</description>
+    </key>
+    <key name="whole-edge" type="b">
+      <default>false</default>
+      <summary>Whether the dock spans its whole edge</summary>
+      <description>In the Floating Bar, Floating Islands and Attached styles, which otherwise make it only as long as what is on it; Default and Solid always span the edge. Floating, it keeps as far from the display's ends, and from the top bar, as tiled windows do.</description>
     </key>
     <key name="show-downloads" type="b">
       <default>true</default>

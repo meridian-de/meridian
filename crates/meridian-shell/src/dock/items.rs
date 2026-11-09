@@ -10,6 +10,8 @@ use meridian_toolkit::{
     style::{Style, Tier},
 };
 
+use meridian_applets::Lane;
+
 use crate::{apps::Face, program};
 
 /// The app's icon over the corner of a minimized window's picture, or of a
@@ -98,6 +100,8 @@ pub(super) struct Item {
     /// How wide an applet wider than an icon is whole, as it was last laid
     /// out.
     pub wide: Option<f32>,
+    /// Which part of the dock its applet is placed in.
+    pub lane: Lane,
 }
 
 impl Item {
@@ -121,6 +125,7 @@ impl Item {
             coming: true,
             leaving: false,
             wide: None,
+            lane: Lane::Center,
         }
     }
 

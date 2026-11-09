@@ -6,6 +6,7 @@
 use std::{collections::HashMap, fmt::Write as _};
 
 use gio::prelude::*;
+use meridian_applets::Placement;
 
 use super::{
     APPLET_KEY, LAUNCHER_KEY, LINE_KEY, MINIMIZED_KEY, Message, PROGRAM_KEY, Row, SPACE_KEY,
@@ -130,7 +131,11 @@ impl Row {
         let windows = self.shell.wayland.windows();
         let (mut wanted, mut minimized) = self.wanted(&windows);
         self.minimized_order.clone_from(&minimized);
-        let placed = self.applets();
+        let placements = self.placements();
+        let placed: Vec<String> = placements
+            .iter()
+            .map(|placement| placement.instance.clone())
+            .collect();
         self.follow_built_ins(&placed);
         self.follow_programs(&placed);
         let has = |kind: &str| placed.iter().any(|instance| instance == kind);
@@ -155,8 +160,8 @@ impl Row {
             })
         };
         let mut groups: Vec<(String, Vec<Item>)> = Vec::new();
-        for instance in &placed {
-            let group = match instance.as_str() {
+        for Placement { lane, instance } in &placements {
+            let mut group = match instance.as_str() {
                 "show-apps" => vec![take(LAUNCHER_KEY.to_owned(), Kind::Launcher)],
                 "trash" => vec![take(TRASH_KEY.to_owned(), Kind::Trash)],
                 "apps" => std::mem::take(&mut wanted)
@@ -208,18 +213,12 @@ impl Row {
                 }
                 _ => Vec::new(),
             };
+            for item in &mut group {
+                item.lane = *lane;
+            }
             groups.push((instance.clone(), group));
         }
-        // A window coming back out of its picture leaves it in place a
-        // moment, and the lines that go; a closed one takes it along.
-        let goes_kept = |item: &Item| {
-            item.leaving
-                || (item.kind == Kind::Minimized
-                    && item
-                        .windows
-                        .iter()
-                        .any(|id| windows.iter().any(|window| window.id == *id)))
-        };
+        let goes_kept = |item: &Item| goes_kept(item, &windows);
         let kept = shown.values().any(goes_kept);
         let mut row = drawn_lines(groups, kept, &old, &mut shown);
         let leaving = keep_leaving(&mut row, &old, &mut shown, goes_kept);
@@ -417,7 +416,16 @@ fn drawn_lines(
     let mut row = Vec::new();
     let (mut after_one, mut waiting) = (false, None);
     let mut lines_going = Vec::new();
+    let mut in_lane = None;
     for (instance, mut group) in groups {
+        // Lines part groups within a part of the dock, not one part from
+        // the next.
+        let group_lane = group.first().map(|item| item.lane);
+        if group_lane.is_some() && group_lane != in_lane {
+            lines_going.extend(waiting.take());
+            after_one = false;
+            in_lane = group_lane;
+        }
         if meridian_applets::kind(&instance) == "separator" {
             let line = group.pop();
             if after_one && waiting.is_none() {
@@ -441,6 +449,15 @@ fn drawn_lines(
         }
     }
     row
+}
+
+fn goes_kept(item: &Item, windows: &[Window]) -> bool {
+    item.leaving
+        || (item.kind == Kind::Minimized
+            && item
+                .windows
+                .iter()
+                .any(|id| windows.iter().any(|window| window.id == *id)))
 }
 
 fn keep_leaving(

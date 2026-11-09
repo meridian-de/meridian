@@ -1742,26 +1742,27 @@ mod dock {
     use super::*;
 
     const DOCK: &str = "org.meridian.dock";
-    const VISIBILITY: i32 = 192;
-    const ICON_SIZE_END: (i32, i32) = (849, 262);
-    const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 372);
-    const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 428);
-    const LIVE_PREVIEWS: (i32, i32) = (840, 483);
+    const VISIBILITY: i32 = 247;
+    const ICON_SIZE_END: (i32, i32) = (849, 317);
+    const MAGNIFICATION_SIZE_END: (i32, i32) = (849, 427);
+    const CURRENT_WORKSPACE_ONLY: (i32, i32) = (840, 483);
+    const LIVE_PREVIEWS: (i32, i32) = (840, 538);
     // In a window 1250 high.
-    const RESET_APPLETS: (i32, i32) = (762, 555);
-    const ADD_APPLET: (i32, i32) = (860, 555);
-    const SHOW_APPS_SETTINGS: (i32, i32) = (803, 617);
-    const REMOVE_SHOW_APPS: (i32, i32) = (845, 617);
-    const MINIMIZED_SETTINGS: (i32, i32) = (803, 782);
-    const REMOVE_DRIVES: (i32, i32) = (845, 947);
-    const SHOW_DOWNLOADS: (i32, i32) = (840, 1135);
-    const REMOVE_FOLDER: (i32, i32) = (845, 1190);
+    const RESET_APPLETS: (i32, i32) = (805, 617);
+    const ADD_APPLET: (i32, i32) = (860, 752);
+    const SHOW_APPS_SETTINGS: (i32, i32) = (803, 802);
+    const REMOVE_SHOW_APPS: (i32, i32) = (845, 802);
+    const MINIMIZED_SETTINGS: (i32, i32) = (803, 967);
+    const REMOVE_DRIVES: (i32, i32) = (845, 1132);
+    // In a window 1500 high.
+    const SHOW_DOWNLOADS: (i32, i32) = (840, 1378);
+    const REMOVE_FOLDER: (i32, i32) = (845, 1433);
     // In the applet's settings, and in the list of applets to add.
     const SHOW_APPS_SQUARES: (i32, i32) = (528, 647);
     const HIDE_THEIR_APPS: (i32, i32) = (640, 647);
     const PICK_SEPARATOR: (i32, i32) = (480, 511);
     const PICK_DRIVES: (i32, i32) = (480, 731);
-    const DEFAULT_APPLETS: &str = "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'drives', 'trash']";
+    const DEFAULT_APPLETS: &str = "[('center', 'show-apps'), ('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'drives'), ('center', 'trash')]";
 
     fn settings() -> Settings {
         let settings = Settings::start(
@@ -1781,6 +1782,17 @@ mod dock {
             "['file:///home/someone/Projects']",
         ))
         .tall(1250);
+        settings.open(Page::Dock);
+        settings
+    }
+
+    fn folders() -> Settings {
+        let settings = Settings::start(Session::builder().size(1600, 1600).setting(
+            "org/meridian/dock",
+            "folders",
+            "['file:///home/someone/Projects']",
+        ))
+        .tall(1500);
         settings.open(Page::Dock);
         settings
     }
@@ -1888,7 +1900,7 @@ mod dock {
         settings.wait_value(
             DOCK,
             "applets",
-            "['apps', 'separator', 'minimized', 'separator#2', 'folders', 'drives', 'trash']",
+            "[('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'drives'), ('center', 'trash')]",
         );
     }
 
@@ -1902,7 +1914,7 @@ mod dock {
 
     #[test]
     fn downloads_leave_the_dock() {
-        let settings = applets();
+        let settings = folders();
         settings.click(SHOW_DOWNLOADS.0, SHOW_DOWNLOADS.1);
         settings.wait_value(DOCK, "show-downloads", "false");
     }
@@ -1914,15 +1926,14 @@ mod dock {
         settings.wait_value(
             DOCK,
             "applets",
-            "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'trash']",
+            "[('center', 'show-apps'), ('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'trash')]",
         );
         settings.click_to_open(ADD_APPLET.0, ADD_APPLET.1);
         settings.click(PICK_DRIVES.0, PICK_DRIVES.1);
         settings.wait_value(
             DOCK,
             "applets",
-            "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'trash', \
-             'drives']",
+            "[('center', 'show-apps'), ('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'trash'), ('center', 'drives')]",
         );
     }
 
@@ -1934,8 +1945,7 @@ mod dock {
         settings.wait_value(
             DOCK,
             "applets",
-            "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'folders', 'drives', \
-             'trash', 'separator#3']",
+            "[('center', 'show-apps'), ('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'drives'), ('center', 'trash'), ('center', 'separator#3')]",
         );
     }
 
@@ -1948,7 +1958,7 @@ mod dock {
         settings.wait_value(
             DOCK,
             "applets",
-            "['apps', 'separator', 'minimized', 'separator#2', 'folders', 'trash']",
+            "[('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'trash')]",
         );
         settings.click_to_open(RESET_APPLETS.0, RESET_APPLETS.1);
         settings.click(RESET.0, RESET.1);
@@ -1957,8 +1967,8 @@ mod dock {
 
     #[test]
     fn dragging_the_trash_first() {
-        const TRASH_HANDLE: (i32, i32) = (343, 1002);
-        const ABOVE_FOLDERS: (i32, i32) = (343, 882);
+        const TRASH_HANDLE: (i32, i32) = (343, 1187);
+        const ABOVE_FOLDERS: (i32, i32) = (343, 1052);
         let settings = applets();
         settings
             .session
@@ -1967,14 +1977,32 @@ mod dock {
         settings.wait_value(
             DOCK,
             "applets",
-            "['show-apps', 'apps', 'separator', 'minimized', 'separator#2', 'trash', 'folders', \
-             'drives']",
+            "[('center', 'show-apps'), ('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'trash'), ('center', 'folders'), ('center', 'drives')]",
+        );
+    }
+
+    #[test]
+    fn the_trash_goes_to_the_end_of_a_dock_along_its_whole_edge() {
+        const WHOLE_EDGE: (i32, i32) = (840, 207);
+        const TRASH_MENU: (i32, i32) = (799, 1187);
+        const MOVE_TO_END: (i32, i32) = (790, 1136);
+        let settings = applets();
+        settings.click(WHOLE_EDGE.0, WHOLE_EDGE.1);
+        settings.wait_value(DOCK, "whole-edge", "true");
+        settings.click_to_open(TRASH_MENU.0, TRASH_MENU.1);
+        settings.click(MOVE_TO_END.0, MOVE_TO_END.1);
+        settings.wait_value(
+            DOCK,
+            "applets",
+            "[('center', 'show-apps'), ('center', 'apps'), ('center', 'separator'), \
+             ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), \
+             ('center', 'drives'), ('end', 'trash')]",
         );
     }
 
     #[test]
     fn a_folder_is_listed_and_taken_off() {
-        let settings = applets();
+        let settings = folders();
         settings.click(REMOVE_FOLDER.0, REMOVE_FOLDER.1);
         settings.wait_value(DOCK, "folders", "@as []");
     }

@@ -2,9 +2,10 @@
 //! which meridian-shell reads.
 
 use gio::prelude::*;
+use meridian_applets::Lane;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
-    Align, Sender, View, action_row, boxed_list, preferences_group, preferences_page, row,
+    Sender, View, action_row, boxed_list, preferences_group, preferences_page,
     style::{DISABLED, Style},
 };
 
@@ -132,6 +133,15 @@ impl Page for Dock {
             magnification_size.sensitive(false).opacity(DISABLED)
         };
         let mut rows = self.style.rows(ui, style);
+        if !["scheme", "solid"].contains(&self.style.shown().as_str()) {
+            rows.push(switch(
+                style,
+                dock,
+                "whole-edge",
+                gettext("Along the Whole Edge"),
+                gettext("Applets at the start and the end go to its ends"),
+            ));
+        }
         rows.extend([
             choices(
                 ui,
@@ -186,25 +196,34 @@ impl Page for Dock {
             )
             .key("dock"),
         ];
-        let rows = self
-            .applets
-            .groups(ui, style)
-            .into_iter()
-            .next()
-            .unwrap_or_default();
-        let suffix = row([self.applets.reset_button(), self.applets.add_button(None)])
-            .spacing(6.0)
-            .align(Align::End, Align::Center);
-        let applets = preferences_group(
-            gettext("Applets"),
-            gettext("Everything on the dock, in order. Drag one to move it."),
-            Some(suffix),
-            (!rows.is_empty()).then(|| boxed_list(style, false, None, rows)),
-        );
         groups.push(
-            self.applets
-                .area(vec![self.applets.placed_group(0, applets)]),
+            preferences_group(
+                gettext("Applets"),
+                gettext("Everything on the dock, in order. Drag one to move it, within its part or to another."),
+                Some(self.applets.reset_button()),
+                [],
+            )
+            .key("applets"),
         );
+        let titles = [gettext("Start"), gettext("Center"), gettext("End")];
+        let lanes = Lane::ALL
+            .into_iter()
+            .zip(self.applets.groups(ui, style))
+            .zip(titles)
+            .map(|((lane, rows), title)| {
+                let content = (!rows.is_empty()).then(|| boxed_list(style, false, None, rows));
+                let lane_group = preferences_group(
+                    title,
+                    "",
+                    Some(self.applets.add_button(Some(lane))),
+                    content,
+                );
+                self.applets
+                    .placed_group(lane.index(), lane_group)
+                    .key(("lane", lane.index()))
+            })
+            .collect();
+        groups.push(self.applets.area(lanes));
         let has_folders = meridian_applets::dock_applets(dock)
             .iter()
             .any(|applet| applet == "folders");

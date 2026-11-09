@@ -50,8 +50,8 @@ impl Row {
 
     pub(super) fn plate_ends(&self, laid: &Laid) -> (f32, f32) {
         let width = self.display_width();
-        if matches!(self.look(), Look::Scheme | Look::Solid(_)) {
-            return (0.0, width);
+        if self.whole_edge() {
+            return self.whole_ends();
         }
         let least = laid.rest_width.ceil() + 2.0 * PLATE_PADDING;
         let (left, right) = if let (Some(first), Some(last), Some(piece)) = (
@@ -173,10 +173,15 @@ impl Row {
             Look::Solid(color) => edge::solid(empty(), color),
             Look::FloatingBar => empty().radius(PLATE_RADIUS).part(style, Tier::Bar),
             Look::Attached => {
-                let plate = edge::attached(style, Edge::Bottom, ATTACHED_RADIUS, deep, empty());
-                return vec![
-                    placed(plate, left - ATTACHED_RADIUS, right + ATTACHED_RADIUS).key("plate"),
-                ];
+                // Along the whole edge, it flares only as far as the room
+                // left beside it.
+                let flare = if self.whole_edge() {
+                    left.min(ATTACHED_RADIUS)
+                } else {
+                    ATTACHED_RADIUS
+                };
+                let plate = edge::attached(style, Edge::Bottom, flare, deep, empty());
+                return vec![placed(plate, left - flare, right + flare).key("plate")];
             }
             Look::Floating => {
                 return self
@@ -196,7 +201,11 @@ impl Row {
     fn island_ends(&self, laid: &Laid) -> Vec<(f32, f32)> {
         let mut ends = Vec::new();
         let mut run: Option<(f32, f32)> = None;
+        let mut lane = None;
         for ((item, slot), piece) in self.row.iter().zip(&laid.slots).zip(self.pieces()) {
+            if lane.replace(item.lane) != Some(item.lane) {
+                ends.extend(run.take());
+            }
             if matches!(item.kind, Kind::Line | Kind::Space) {
                 ends.extend(run.take());
                 continue;
@@ -221,6 +230,10 @@ impl Row {
     fn input_area(&self, laid: &Laid, height: f32) -> (f32, f32, f32, f32) {
         let width = self.display_width();
         if self.pointer_inside || self.dragging() {
+            if self.whole_edge() {
+                let (left, right) = self.plate_ends(laid);
+                return (left, 0.0, right - left, height);
+            }
             let span = layout::wanted_width(&self.pieces(), &self.sizing()).min(width);
             return ((width - span) / 2.0, 0.0, span, height);
         }

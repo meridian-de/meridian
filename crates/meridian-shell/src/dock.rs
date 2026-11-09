@@ -19,6 +19,7 @@ mod view;
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gio::prelude::*;
+use meridian_applets::{Lane, Placement};
 use meridian_toolkit::{
     App, Component, Output, Sender, Surface, Timer,
     style::{Choices, Style},
@@ -28,7 +29,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use self::{
     hiding::Visibility,
     items::{Item, Kind, Launch},
-    layout::{Laid, Piece, Sizing},
+    layout::{Laid, Piece, Sizing, Span},
     menus::Choice,
     shuffle::{Gap, Landing, Taken},
     stack::Folder,
@@ -410,18 +411,25 @@ impl Row {
             .map_or(fallback, |settings| settings.boolean(key))
     }
 
-    fn applets(&self) -> Vec<String> {
+    fn placements(&self) -> Vec<Placement> {
         self.settings
             .as_ref()
             .filter(|settings| motion::has_key(settings, meridian_applets::DOCK_APPLETS))
             .map_or_else(
                 || {
                     meridian_applets::DEFAULT_DOCK_APPLETS
-                        .map(String::from)
+                        .map(|instance| Placement::new(Lane::Center, instance))
                         .into()
                 },
-                meridian_applets::dock_applets,
+                meridian_applets::dock_layout,
             )
+    }
+
+    fn applets(&self) -> Vec<String> {
+        self.placements()
+            .into_iter()
+            .map(|placement| placement.instance)
+            .collect()
     }
 
     fn has_applet(&self, kind: &str) -> bool {
@@ -506,6 +514,7 @@ impl Row {
                     fixed: matches!(item.kind, Kind::Line | Kind::Space),
                     room,
                     gap,
+                    lane: item.lane,
                 }
             })
             .collect()
@@ -524,8 +533,51 @@ impl Row {
     }
 
     fn laid(&self) -> Laid {
+        layout::lay_out(&self.pieces(), &self.sizing(), self.span())
+    }
+
+    /// Whether the dock spans its whole edge: always as a bar along it, as
+    /// set otherwise.
+    fn whole_edge(&self) -> bool {
+        matches!(self.look(), Look::Scheme | Look::Solid(_))
+            || self
+                .settings
+                .as_ref()
+                .filter(|settings| motion::has_key(settings, "whole-edge"))
+                .is_some_and(|settings| {
+                    meridian_device::value(settings, "whole-edge")
+                        .get::<bool>()
+                        .unwrap_or_default()
+                })
+    }
+
+    /// Where the plate's ends are on a dock along its whole edge: at the
+    /// display's ends for a bar, otherwise in line with tiled windows.
+    fn whole_ends(&self) -> (f32, f32) {
         let width = self.display_width();
-        layout::lay_out(&self.pieces(), &self.sizing(), width)
+        if matches!(self.look(), Look::Scheme | Look::Solid(_)) {
+            (0.0, width)
+        } else {
+            let beside = room::beside(ROW_BELOW);
+            (beside, (width - beside).max(beside))
+        }
+    }
+
+    fn span(&self) -> Span {
+        if self.whole_edge() {
+            let (start, end) = self.whole_ends();
+            Span {
+                start: start + layout::PLATE_PADDING,
+                end: end - layout::PLATE_PADDING,
+                whole: true,
+            }
+        } else {
+            Span {
+                start: 0.0,
+                end: self.display_width(),
+                whole: false,
+            }
+        }
     }
 
     fn height(&self, laid: &Laid) -> f32 {
@@ -561,7 +613,12 @@ impl Row {
     }
 
     fn fit(&mut self) {
-        let width = self.display_width() - 2.0 * ROW_BESIDE;
+        let width = if self.whole_edge() {
+            let (start, end) = self.whole_ends();
+            end - start
+        } else {
+            self.display_width() - 2.0 * ROW_BESIDE
+        };
         (self.fit, self.grown) = if width > 0.0 {
             let whole = Sizing {
                 fit: 1.0,
@@ -782,7 +839,7 @@ impl Row {
         // An open menu holds the icons at rest, so that it stays by its
         // own, and none grows while one is dragged.
         if self.menu.is_none() && !self.dragging() {
-            self.pointer = Some(x - self.display_width() / 2.0);
+            self.pointer = Some(x);
             self.zoom_to(true);
         }
     }

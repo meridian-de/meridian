@@ -23,6 +23,17 @@ pub fn outer_gap() -> i32 {
     behaviour().map_or(0, |behaviour| room_around(&behaviour))
 }
 
+/// How far in from the display's ends a floating or attached part along
+/// a whole edge keeps: as far as tiled windows, or, while windows keep no
+/// room, as far as `clear`, what it keeps from its own edge.
+pub fn beside(clear: f32) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
+    match outer_gap() {
+        0 => clear,
+        gap => gap as f32,
+    }
+}
+
 fn room_around(behaviour: &gio::Settings) -> i32 {
     let gaps = KEYS[1..]
         .iter()

@@ -63,11 +63,10 @@ impl Bars {
             .as_ref()
             .filter(|settings| settings.has_key("width"))
             .map_or(100, |settings| settings.int("width").clamp(30, 100));
-        let gap = room_beside();
+        let gap = room::beside(FLOATING_PADDING);
         #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
-        {
-            (gap + (output.width - 2 * gap).max(0) * (100 - percent) / 200) as f32
-        }
+        let (width, percent) = (output.width as f32, percent as f32);
+        gap + ((width - 2.0 * gap).max(0.0) * (100.0 - percent) / 200.0).floor()
     }
 
     pub(super) fn island(&self, style: &Style, run: View<Message>) -> View<Message> {
@@ -163,7 +162,7 @@ impl Bars {
         // tiled windows, about its middle.
         #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
         let (edge, width) = (
-            room_beside() as f32,
+            room::beside(FLOATING_PADDING),
             (output.width as f32 - 2.0 * side).max(0.0),
         );
         let aimed = |bar: View<Message>, across: f32, height: f32| {
@@ -212,14 +211,6 @@ impl Bars {
                 })
             }
         }
-    }
-}
-
-fn room_beside() -> i32 {
-    match room::outer_gap() {
-        #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
-        0 => FLOATING_PADDING as i32,
-        gap => gap,
     }
 }
 

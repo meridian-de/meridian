@@ -17,14 +17,14 @@ use meridian_i18n::gettext;
 
 pub const PANEL_SCHEMA: &str = "org.meridian.panel";
 pub const DOCK_SCHEMA: &str = "org.meridian.dock";
-/// The dock's applets, in order: everything on it.
+/// The dock's applets, in order, each in its lane: everything on it.
 pub const DOCK_APPLETS: &str = "applets";
 /// The panel's layouts, by display.
 pub const LAYOUTS: &str = "layouts";
 /// The layout of every display without one of its own.
 pub const EVERY_DISPLAY: &str = "";
 
-/// A third of the panel: its start, its middle or its end.
+/// A third of the panel or the dock: its start, its middle or its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lane {
     Start,
@@ -128,12 +128,43 @@ pub fn layouts(panel: &gio::Settings) -> HashMap<String, Vec<Placement>> {
     layouts_from(&meridian_device::value(panel, LAYOUTS))
 }
 
-/// The dock's applets, in order, as the user set them or as they are on
-/// this device.
-pub fn dock_applets(dock: &gio::Settings) -> Vec<String> {
-    meridian_device::value(dock, DOCK_APPLETS)
-        .get()
+/// The dock's applets, lane by lane, as the user set them or as they are
+/// on this device.
+pub fn dock_layout(dock: &gio::Settings) -> Vec<Placement> {
+    let mut placements: Vec<Placement> = meridian_device::value(dock, DOCK_APPLETS)
+        .get::<Vec<(String, String)>>()
         .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(lane, instance)| {
+            Lane::from_name(&lane).map(|lane| Placement { lane, instance })
+        })
+        .collect();
+    placements.sort_by_key(|placement| placement.lane.index());
+    placements
+}
+
+/// The dock's applets, lane by lane.
+pub fn dock_applets(dock: &gio::Settings) -> Vec<String> {
+    dock_layout(dock)
+        .into_iter()
+        .map(|placement| placement.instance)
+        .collect()
+}
+
+/// Keeps `placements` as the dock's applets.
+pub fn set_dock_layout(dock: &gio::Settings, placements: &[Placement]) {
+    if let Err(error) = dock.set_value(DOCK_APPLETS, &dock_layout_to(placements)) {
+        tracing::warn!("keeping the dock's applets: {error}");
+    }
+}
+
+/// `placements` as an `a(ss)`.
+pub fn dock_layout_to(placements: &[Placement]) -> Variant {
+    placements
+        .iter()
+        .map(|placement| (placement.lane.name().to_owned(), placement.instance.clone()))
+        .collect::<Vec<_>>()
+        .to_variant()
 }
 
 /// The layout of the display plugged in at `connector`: its own, or else
@@ -173,7 +204,8 @@ pub fn default_layout(panel: Option<&gio::Settings>) -> Vec<Placement> {
     .collect()
 }
 
-/// The dock's applets out of the box, as the schema has them.
+/// The dock's applets out of the box, in its middle, as the schema has
+/// them.
 pub const DEFAULT_DOCK_APPLETS: [&str; 8] = [
     "show-apps",
     "apps",
@@ -247,15 +279,13 @@ pub fn take_off_everywhere(
         tracing::warn!("keeping the panel layouts: {error}");
     }
     if let Some(dock) = dock {
-        let (gone, kept): (Vec<String>, Vec<String>) = dock_applets(dock)
+        let (gone, kept): (Vec<Placement>, Vec<Placement>) = dock_layout(dock)
             .into_iter()
-            .partition(|instance| kind(instance) == kind_of);
-        if !gone.is_empty()
-            && let Err(error) = dock.set_value(DOCK_APPLETS, &kept.to_variant())
-        {
-            tracing::warn!("keeping the dock's applets: {error}");
+            .partition(|placement| placement.kind() == kind_of);
+        if !gone.is_empty() {
+            set_dock_layout(dock, &kept);
         }
-        taken.extend(gone);
+        taken.extend(gone.into_iter().map(|placement| placement.instance));
     }
     taken.sort();
     taken.dedup();
