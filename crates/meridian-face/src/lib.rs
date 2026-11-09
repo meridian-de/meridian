@@ -12,7 +12,7 @@
 mod battery;
 pub mod look;
 
-use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 use gio::prelude::*;
 use meridian_control::{Follower, Keys, Layouts};
@@ -256,6 +256,10 @@ impl Face {
         let told = sender.clone();
         let tell: Rc<dyn Fn(Said)> = Rc::new(move |said| told.send(wrap(said)));
         let interface = settings_if_installed("org.gnome.desktop.interface");
+        if let Some(interface) = &interface {
+            let clock = Rc::clone(&tell);
+            interface.connect_changed(Some("clock-format"), move |_, _| clock(Said::Tick));
+        }
         let keyboard = Rc::clone(&tell);
         let battery = Rc::clone(&tell);
         let touch = Rc::clone(&tell);
@@ -286,7 +290,7 @@ impl Face {
             heights: HashMap::new(),
             desktops: Vec::new(),
             desktop: 0,
-            _clock: sender.every(Duration::from_secs(1), wrap(Said::Tick)),
+            _clock: sender.each_minute(wrap(Said::Tick)),
             _keyboard: meridian_control::follow(
                 &["keyboard-layout", "on-screen-keyboard"],
                 move |told| {

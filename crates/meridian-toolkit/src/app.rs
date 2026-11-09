@@ -5,6 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     hash::Hash,
+    os::fd::{AsRawFd, OwnedFd},
     rc::{Rc, Weak},
     time::{Duration, Instant},
 };
@@ -13,6 +14,7 @@ use meridian_canvas::{Edit, NodeId};
 use meridian_motion::Spring;
 use meridian_style::{Choices, Session, Style};
 use meridian_text::Typesetter;
+use rustix::time::TimerfdTimerFlags;
 
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -370,6 +372,46 @@ impl<M: 'static> Sender<M> {
         ))
     }
 
+    /// Tells the component `message` each time the wall clock turns a
+    /// whole minute, and whenever the clock is set, until the timer is
+    /// dropped. It keeps to the wall clock across a suspend, which a timer
+    /// of [`Self::every`] does not count.
+    pub fn each_minute(&self, message: M) -> Timer
+    where
+        M: Clone,
+    {
+        let clock = rustix::time::timerfd_create(
+            rustix::time::TimerfdClockId::Realtime,
+            rustix::time::TimerfdFlags::CLOEXEC | rustix::time::TimerfdFlags::NONBLOCK,
+        )
+        .and_then(|clock| arm_for_next_minute(&clock).map(|()| clock));
+        let clock = match clock {
+            Ok(clock) => clock,
+            Err(error) => {
+                tracing::warn!("no clock to wait for the minute on: {error}");
+                return self.every(Duration::from_secs(1), message);
+            }
+        };
+        let told = glib::thread_guard::ThreadGuard::new((self.clone(), message));
+        Timer::attached(glib_unix::fd_source_new(
+            clock.as_raw_fd(),
+            glib::IOCondition::IN,
+            Some("clock"),
+            glib::Priority::DEFAULT,
+            move |_, _| {
+                // Fails with ECANCELED when the clock was set instead.
+                let _ = rustix::io::read(&clock, &mut [0; 8]);
+                if let Err(error) = arm_for_next_minute(&clock) {
+                    tracing::warn!("the clock stops: {error}");
+                    return glib::ControlFlow::Break;
+                }
+                let (sender, message) = told.get_ref();
+                sender.send(message.clone());
+                glib::ControlFlow::Continue
+            },
+        ))
+    }
+
     /// Tells the component `message` every `period`, until the timer is
     /// dropped.
     pub fn every(&self, period: Duration, message: M) -> Timer
@@ -388,6 +430,27 @@ impl<M: 'static> Sender<M> {
             },
         ))
     }
+}
+
+fn arm_for_next_minute(clock: &OwnedFd) -> rustix::io::Result<()> {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
+    let next = rustix::time::Timespec {
+        tv_sec: (now.tv_sec.div_euclid(60) + 1) * 60,
+        tv_nsec: 0,
+    };
+    let at = rustix::time::Itimerspec {
+        it_interval: rustix::time::Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        },
+        it_value: next,
+    };
+    rustix::time::timerfd_settime(
+        clock,
+        TimerfdTimerFlags::ABSTIME | TimerfdTimerFlags::CANCEL_ON_SET,
+        &at,
+    )
+    .map(drop)
 }
 
 /// A message to tell later, or again and again, for as long as this is
