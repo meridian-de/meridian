@@ -671,6 +671,12 @@ impl Bars {
     }
 
     fn menu_closed(&mut self) {
+        if !self.slides_center_out() {
+            self.menu_gone();
+        }
+    }
+
+    fn menu_gone(&mut self) {
         self.window_menu = None;
         let Some(open) = self.open.take() else {
             return;
@@ -686,7 +692,7 @@ impl Bars {
     }
 
     fn open(&mut self, spot: Spot) {
-        self.menu_closed();
+        self.menu_gone();
         if self.looks.contains_key(&spot.instance) {
             self.playback.opened();
         }
@@ -743,7 +749,7 @@ impl Bars {
     /// first, then run again confirmed.
     fn run_action(&mut self, name: &str, confirmed: bool) {
         match (name, confirmed) {
-            ("control-center", _) => self.open_center(None),
+            ("control-center", _) => self.open_center(None, false),
             ("new-window", _) => {
                 if let Some(window) = self.focused() {
                     self.new_window(&window);
@@ -879,7 +885,7 @@ impl Component for Bars {
                 dots::step_on(&self.shell.wayland, Some(&output), by);
             }
             Message::Rested(output, name) => dots::go_to(&self.shell.wayland, &output, &name),
-            Message::Beside(output) => self.open_center(Some(&output)),
+            Message::Beside(output) => self.open_center(Some(&output), false),
             Message::LeftOut(output, lane, run, left) => self.left_out(&output, lane, run, left),
             Message::More(output, lane) => self.more(&output, lane),
             Message::Switcher(event) => self.switcher_heard(event),

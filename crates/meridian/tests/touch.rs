@@ -6,7 +6,7 @@ use glib::prelude::*;
 
 use meridian::{
     Config,
-    control::{Fake, KeyAction, PointerAction, Request, Response, Switch, TouchAction},
+    control::{Fake, KeyAction, PointerAction, Request, Response, Slid, Switch, TouchAction},
     settings::WorkspaceCount,
 };
 
@@ -16,7 +16,10 @@ use support::{
     solid::{Layered, Running},
     wait_until,
 };
-use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{self, Anchor};
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1,
+    zwlr_layer_surface_v1::{self, Anchor},
+};
 
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 300;
@@ -815,6 +818,111 @@ fn a_finger_up_from_the_bottom_takes_the_control_center_shut_before_anything_els
 }
 
 const BAR: u32 = 0x202020;
+
+fn rgb(color: u32) -> [u8; 3] {
+    let [_, red, green, blue] = color.to_be_bytes();
+    [red, green, blue]
+}
+
+fn slowed(config: &mut Config) {
+    mobile(config);
+    config.desktop.animations.enabled = true;
+    config.desktop.animations.speed = 0.1;
+}
+
+#[test]
+fn on_a_mobile_display_the_control_center_slides_up_under_the_bar_as_the_shell_closes_it() {
+    const CENTER: u32 = 0x30a050;
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    let _bar = session.open(Solid::new("bar", BAR).size(300, 40).layered(Layered {
+        anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+        zone: 40,
+        ..Layered::default()
+    }));
+    let _center = session.open(Solid::new("control-center", CENTER).layered(Layered {
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+        ..Layered::default()
+    }));
+    session.settle();
+    let middle = i32::try_from(session.screenshot().height).expect("a height") / 2 + 40;
+    assert!(close_to(
+        session.screenshot().pixel(480, middle),
+        rgb(CENTER)
+    ));
+    let slide = Request::Slide {
+        layer: Slid::Center,
+        open: false,
+        output: None,
+    };
+    assert_eq!(session.request(slide), Response::Done);
+    let mut shot = session.screenshot();
+    wait_until(
+        || {
+            shot = session.screenshot();
+            !close_to(shot.pixel(480, middle), rgb(CENTER))
+        },
+        "the Control Center slid up past the middle",
+    );
+    assert!(
+        close_to(shot.pixel(480, 20), rgb(BAR)),
+        "drawn over the bar"
+    );
+    assert!(
+        close_to(shot.pixel(480, 44), rgb(CENTER)),
+        "gone from under the bar at once"
+    );
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "shut"),
+        "the shell told the Control Center is shut",
+    );
+}
+
+#[test]
+fn on_a_mobile_display_the_app_grid_slides_up_from_the_bottom_as_the_shell_opens_it() {
+    const GRID: u32 = 0x3050a0;
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    let slide = Request::Slide {
+        layer: Slid::Grid,
+        open: true,
+        output: None,
+    };
+    assert_eq!(session.request(slide), Response::Done);
+    wait_until(
+        || {
+            with.grid_told()
+                .first()
+                .is_some_and(|told| told.starts_with("open "))
+        },
+        "the shell told to show the grid",
+    );
+    let _grid = session.open(Solid::new("app-grid", GRID).layered(Layered {
+        layer: zwlr_layer_shell_v1::Layer::Overlay,
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+        ..Layered::default()
+    }));
+    let bottom = i32::try_from(session.screenshot().height).expect("a height") - 4;
+    let mut shot = session.screenshot();
+    wait_until(
+        || {
+            shot = session.screenshot();
+            close_to(shot.pixel(480, bottom), rgb(GRID))
+        },
+        "the grid come up from the bottom",
+    );
+    assert!(
+        !close_to(shot.pixel(480, 4), rgb(GRID)),
+        "the grid in at once"
+    );
+    wait_until(
+        || with.grid_told().last().is_some_and(|told| told == "kept"),
+        "the shell told the grid is kept open",
+    );
+    assert!(close_to(session.screenshot().pixel(480, 4), rgb(GRID)));
+}
 
 #[test]
 fn over_a_fullscreen_window_a_finger_from_the_top_brings_the_bar_in_first() {

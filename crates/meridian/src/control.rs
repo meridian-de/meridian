@@ -85,6 +85,13 @@ pub enum Request {
     Overview(Option<Switch>),
     /// What the shell tells of the search it shows over the overview.
     OverviewSearch(SearchSignal),
+    /// The shell has its app grid or Control Center slid in or out on a
+    /// display, the Mobile one unless named.
+    Slide {
+        layer: Slid,
+        open: bool,
+        output: Option<String>,
+    },
     /// Shows the workspace of this number, counted from 1, if one is given,
     /// and answers with how many there are and which is shown.
     Workspaces(Option<usize>),
@@ -194,6 +201,13 @@ pub enum LayoutSwitch {
     Previous,
     /// Counted from 1.
     Number(usize),
+}
+
+/// A layer of the shell Meridian slides in and out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slid {
+    Grid,
+    Center,
 }
 
 /// How the search over the overview stands, as the shell has it.

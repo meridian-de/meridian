@@ -157,6 +157,7 @@ pub(super) enum Event {
     Notices(notices::Heard),
     TorchSet,
     TrayFolds,
+    NotSlid(Option<String>),
 }
 
 struct Settings {
@@ -677,6 +678,12 @@ impl Bars {
             Event::Notices(heard) => self.notices_heard(heard),
             Event::TorchSet => self.refresh_torch(),
             Event::TrayFolds => self.center.tray_folds(),
+            Event::NotSlid(Some(output)) => {
+                if let Some(spot) = self.center_spot(Some(&output)) {
+                    self.open(spot);
+                }
+            }
+            Event::NotSlid(None) => self.menu_gone(),
         }
     }
 
@@ -699,10 +706,24 @@ impl Bars {
         }
     }
 
-    pub(super) fn open_center(&mut self, output: Option<&str>) {
+    pub(super) fn open_center(&mut self, output: Option<&str>, posed: bool) {
+        if let Some(spot) = self.center_spot(output)
+            && self.open.as_ref() != Some(&spot)
+        {
+            if !posed && self.mobile_bar(&spot.output) {
+                self.slide_center(Some(spot.output));
+                return;
+            }
+            self.open(spot);
+        }
+        if posed {
+            self.center.pulled = true;
+        }
+    }
+
+    fn center_spot(&self, output: Option<&str>) -> Option<Spot> {
         let on = |name: &str| output.is_none_or(|output| output == name);
-        let placed = self
-            .outputs
+        self.outputs
             .iter()
             .filter(|shown| on(&shown.name))
             .find_map(|output| {
@@ -712,12 +733,7 @@ impl Bars {
                         instance: placement.instance.clone(),
                     })
                 })
-            });
-        if let Some(spot) = placed
-            && self.open.as_ref() != Some(&spot)
-        {
-            self.open(spot);
-        }
+            })
     }
 
     pub(super) fn center_closed(&mut self) {

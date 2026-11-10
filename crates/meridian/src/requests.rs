@@ -124,6 +124,11 @@ impl State {
             Request::Layout(choice) => return self.ask_layout(choice, reply),
             Request::Overview(switch) => self.overview_request(switch),
             Request::OverviewSearch(signal) => self.overview_search_signal(signal),
+            Request::Slide {
+                layer,
+                open,
+                output,
+            } => self.layer_slide(layer, open, output.as_deref()),
             Request::Workspaces(number) => {
                 self.go_to_workspace(None, number.map(WorkspaceTarget::Number))
             }

@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use super::{
     Action, Fake, KeyAction, LayoutChoice, LayoutSwitch, PlugMode, PointerAction, Request,
-    Response, SearchSignal, Shot, StyleAsk, StyleKind, StyleSide, Switch, TouchAction, WindowMatch,
-    WorkspaceTarget, notation,
+    Response, SearchSignal, Shot, Slid, StyleAsk, StyleKind, StyleSide, Switch, TouchAction,
+    WindowMatch, WorkspaceTarget, notation,
 };
 use crate::window::WindowId;
 
@@ -149,6 +149,7 @@ pub fn parse(
         ("overview-search", ["emptied"]) => single(Request::OverviewSearch(SearchSignal::Emptied)),
         ("overview-search", ["ended"]) => single(Request::OverviewSearch(SearchSignal::Ended)),
         ("overview-search", _) => Err("overview-search takes filled, emptied or ended".into()),
+        ("slide", words) => slide(words),
         ("dim", ["on"]) => single(Request::Dim(true)),
         ("dim", ["off"]) => single(Request::Dim(false)),
         ("dim", _) => Err("dim takes on or off".into()),
@@ -201,6 +202,28 @@ const WINDOW_VERBS: [&str; 12] = [
     "workspace",
     "pick",
 ];
+
+fn slide(words: &[&str]) -> Result<Line, ParseError> {
+    let [layer, way, rest @ ..] = words else {
+        return Err("slide takes app-grid or control-center, in or out, and a display".into());
+    };
+    if rest.len() > 1 {
+        return Err("slide takes one display at most".into());
+    }
+    Ok(Line::of(Request::Slide {
+        layer: match *layer {
+            "app-grid" => Slid::Grid,
+            "control-center" => Slid::Center,
+            _ => return Err(format!("{layer} does not slide: app-grid or control-center").into()),
+        },
+        open: match *way {
+            "in" => true,
+            "out" => false,
+            _ => return Err(format!("a layer slides in or out, not {way}").into()),
+        },
+        output: rest.first().map(|&name| name.to_owned()),
+    }))
+}
 
 fn window(
     arguments: &[&str],

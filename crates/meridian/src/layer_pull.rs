@@ -1,10 +1,12 @@
 //! A layer of the shell taken open or shut by the fingers: the app grid, up
 //! from the overview, or the Control Center over a Mobile display, down
-//! from its top edge. It fades in and settles from a little zoomed as they
-//! go; let go, it finishes the way it went or goes back. Meridian poses the
-//! layer while the fingers have it, and the shell shows it at once, unfaded,
-//! for as long. As the grid comes, what the overview shows rises a little
-//! and fades out under it.
+//! from its top edge. It slides out of its place with them, only as far as
+//! its place shows, the grid down past the bottom edge and the Control
+//! Center up under the bar; let go, it finishes the way it went or goes
+//! back. On a Mobile display the shell has it slid in and out the same way
+//! when it is opened or closed otherwise. Meridian poses the layer for as
+//! long, and the shell shows it at once, unfaded. As the grid comes, what
+//! the overview shows rises a little and fades out under it.
 
 use std::time::Instant;
 
@@ -12,9 +14,11 @@ use glib::prelude::*;
 
 use crate::{
     animation::{Animated, Spring},
+    control::{Response, Slid},
     gestures::Tracker,
-    layers::{Layer, map_of, stacked},
+    layers::{Layer, layer_geometry, map_of, stacked},
     outputs::Output,
+    shell::output_area,
     state::{Shell, State},
 };
 
@@ -57,10 +61,10 @@ impl Pulled {
         }
     }
 
-    fn zoomed(self) -> f64 {
+    fn away(self) -> f64 {
         match self {
-            Self::Grid { .. } => 1.06,
-            Self::Center => 0.94,
+            Self::Grid { .. } => 1.0,
+            Self::Center => -1.0,
         }
     }
 }
@@ -95,6 +99,7 @@ impl Pull {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Held,
+    Coming,
     Settling(bool),
     Leaving,
 }
@@ -118,24 +123,22 @@ impl LayerPull {
 impl Shell {
     /// Where the layer `namespace` on `output` is drawn while the fingers
     /// have it or it settles from them, its own layers (the grid's folder)
-    /// with it: its opacity, and how much larger than it is, about the
-    /// middle of the output.
+    /// with it: its opacity, and how many of its own heights it is slid
+    /// down out of its place, where nothing of it shows. With reduced motion
+    /// it stays and fades instead.
     pub fn layer_pose(&self, output: &Output, namespace: &str, now: Instant) -> Option<(f32, f64)> {
         let pull = self.layer_pull.as_ref().filter(|pull| {
             pull.output == *output && namespace.starts_with(pull.pulled.namespace())
         })?;
-        let shown = if pull.phase == Phase::Leaving {
-            0.0
+        if pull.phase == Phase::Leaving {
+            return Some((0.0, 0.0));
+        }
+        let shown = pull.pull.value(now);
+        Some(if pull.pull.reduced {
+            (shown as f32, 0.0)
         } else {
-            pull.pull.value(now)
-        };
-        let zoomed = pull.pulled.zoomed();
-        let zoom = if pull.pull.reduced {
-            1.0
-        } else {
-            zoomed - (zoomed - 1.0) * shown
-        };
-        Some((shown as f32, zoom))
+            (1.0, pull.pulled.away() * (1.0 - shown))
+        })
     }
 }
 
@@ -147,9 +150,13 @@ fn pulled_layer(output: &Output, pulled: Pulled) -> Option<crate::layers::LayerS
 
 fn shows(output: &Output, pulled: Pulled) -> bool {
     pulled_layer(output, pulled).is_some_and(|layer| {
-        crate::compositor::with_states(layer.wl_surface(), |states| {
-            crate::canvas::shown_size(states).is_some()
-        })
+        crate::compositor::with_states(
+            layer.wl_surface(),
+            |states| match crate::canvas::with_canvas(states, |_| ()) {
+                Some(()) => crate::canvas::shown_size(states).is_some(),
+                None => crate::scene::view_of(states).is_some(),
+            },
+        )
     })
 }
 
@@ -203,6 +210,49 @@ impl State {
         self.layer_pull_begin(output, Pulled::Center, open);
     }
 
+    pub(crate) fn layer_slide(
+        &mut self,
+        layer: Slid,
+        open: bool,
+        output: Option<&str>,
+    ) -> Response {
+        let pulled = match layer {
+            Slid::Grid => Pulled::Grid { under: false },
+            Slid::Center => Pulled::Center,
+        };
+        if self
+            .shell
+            .layer_pull
+            .as_ref()
+            .is_some_and(|pull| pull.phase == Phase::Held)
+        {
+            return Response::error("the fingers have a layer");
+        }
+        let output = if open {
+            match output {
+                Some(name) => self.output_named(name),
+                None => self.mobile_output(),
+            }
+        } else {
+            self.open_on(pulled)
+        };
+        let Some(output) = output else {
+            return Response::error(format!("{} has nowhere to slide", pulled.namespace()));
+        };
+        self.layer_pull_begin(output, pulled, !open);
+        if let Some(pull) = self.shell.layer_pull.as_mut() {
+            pull.pull.held = None;
+            if open {
+                pull.phase = Phase::Coming;
+            } else {
+                let spring = Spring::SMOOTH.at_speed(self.shell.desktop.animations.pace());
+                pull.pull.shown = pull.pull.shown.toward(0.0, spring, Instant::now());
+                pull.phase = Phase::Settling(false);
+            }
+        }
+        Response::Done
+    }
+
     fn layer_pull_begin(&mut self, output: Output, pulled: Pulled, open: bool) {
         let reduced = self.shell.desktop.animations.reduced;
         let at = if open { 1.0 } else { 0.0 };
@@ -237,6 +287,17 @@ impl State {
         pull.pull.held = Some(shown);
         pull.tracker.seen(shown, now);
         self.grid_pull_follows();
+    }
+
+    pub(crate) fn layer_pull_follow(&mut self, down: f64, now: Instant) {
+        let Some(pull) = self.shell.layer_pull.as_ref() else {
+            return;
+        };
+        let height = pulled_layer(&pull.output, pull.pulled)
+            .and_then(|layer| layer_geometry(&layer))
+            .map_or_else(|| output_area(&pull.output).size.h, |place| place.size.h);
+        let by = -pull.pulled.away() * down / f64::from(height.max(1));
+        self.layer_pull_hold(by, now);
     }
 
     pub(crate) fn layer_pull_let_go(&mut self, cancelled: bool, now: Instant) {
@@ -290,6 +351,13 @@ impl State {
                     if pulled == (Pulled::Grid { under: true }) {
                         self.overview_let_go(true, 0.0);
                     }
+                }
+            }
+            Phase::Coming if shows(&pull.output, pulled) => {
+                let spring = Spring::SMOOTH.at_speed(self.shell.desktop.animations.pace());
+                if let Some(pull) = self.shell.layer_pull.as_mut() {
+                    pull.pull.shown = pull.pull.shown.toward(1.0, spring, now);
+                    pull.phase = Phase::Settling(true);
                 }
             }
             Phase::Leaving if !shows(&pull.output, pulled) => self.shell.layer_pull = None,

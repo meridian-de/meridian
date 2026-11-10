@@ -24,7 +24,6 @@ use crate::{
     control::Event,
     geometry::{Logical, Point, Rectangle},
     gestures::Gesture,
-    layer_pull,
     layers::{DOCK, Layer, layer_geometry, map_of, stacked},
     on_screen_keyboard,
     outputs::Output,
@@ -431,8 +430,8 @@ impl State {
                 self.edge_followed(start, at, time);
             }
             Some(TouchGesture::Pulling { start, .. }) => {
-                let by = (at.y - start.y) / layer_pull::TRAVEL;
-                self.layer_pull_hold(by, Instant::now());
+                let down = at.y - start.y;
+                self.layer_pull_follow(down, Instant::now());
             }
             Some(TouchGesture::Standing { at: last, .. }) => {
                 let delta = at - *last;

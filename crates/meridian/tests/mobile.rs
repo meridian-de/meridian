@@ -384,7 +384,8 @@ fn a_drag_up_under_the_cards_of_a_mobile_display_s_overview_takes_the_app_grid_o
     let session = mobile();
     let _clients = two_in_the_overview(&session);
     assert!(second_card_shows(&session));
-    slow_drag_up(&session, 220);
+    // Past halfway up the display, as the grid comes under the finger.
+    slow_drag_up(&session, session.size.1 * 3 / 5);
     assert!(!second_card_shows(&session), "the cards not fading");
     let_go(&session);
     wait_until(

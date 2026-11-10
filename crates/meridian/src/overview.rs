@@ -23,7 +23,6 @@ use crate::{
     animation::{Animated, Kind, Motion, Pose, Spring},
     geometry::{Logical, Point, Rectangle, Size},
     gestures::{Hold, rubber, snap},
-    layer_pull,
     layers::usable_area,
     outputs::Output,
     render::stream::{CHIP_ROOM, close_button as stream_close_button},
@@ -1276,7 +1275,7 @@ impl State {
         if first && let Some(output) = self.mobile_output() {
             self.grid_pull_begin(output);
         }
-        self.layer_pull_hold((at.y - point.y) / layer_pull::TRAVEL, Instant::now());
+        self.layer_pull_follow(point.y - at.y, Instant::now());
         true
     }
 

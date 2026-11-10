@@ -37,6 +37,7 @@ use crate::{
     apps::{self, AppChoice},
     edge::Edge,
     search::{Searchable, remember_started},
+    session,
 };
 
 const OVERLAY: &str = "apps";
@@ -298,6 +299,7 @@ enum Message {
     Pull(Pull),
     GoOn(String),
     DockReaches(Edge, f32),
+    NotSlid(bool, Option<String>),
     Vanish,
     Gone,
     Stale,
@@ -388,6 +390,38 @@ impl Grid {
     }
 
     fn open_on(&mut self, output: Option<String>) {
+        if !self.pulled
+            && let Some(mobile) = crate::mobile::display(&self.outputs)
+            && output.as_ref().or(self.output.as_ref()) == Some(&mobile.name)
+        {
+            self.slide(true, Some(mobile.name.clone()));
+            return;
+        }
+        self.show_on(output);
+    }
+
+    fn slide(&self, open: bool, output: Option<String>) {
+        let sender = self.sender.clone();
+        glib::spawn_future_local(async move {
+            let mut words = vec!["slide", "app-grid", if open { "in" } else { "out" }];
+            words.extend(output.as_deref());
+            if let Err(error) = session::ask_meridian(&words).await {
+                tracing::warn!("meridian did not slide the app grid: {error}");
+                sender.send(Message::NotSlid(open, output));
+            }
+        });
+    }
+
+    fn not_slid(&mut self, open: bool, output: Option<String>) {
+        if open {
+            self.show_on(output);
+        } else {
+            self.pulled = false;
+            self.close_now();
+        }
+    }
+
+    fn show_on(&mut self, output: Option<String>) {
         self.vanishing = None;
         let sender = self.sender.clone();
         self.shell
@@ -431,6 +465,18 @@ impl Grid {
     }
 
     fn close(&mut self) {
+        if !self.open || self.vanishing.is_some() {
+            return;
+        }
+        if !self.pulled && self.mobile() {
+            self.pulled = true;
+            self.slide(false, None);
+            return;
+        }
+        self.close_now();
+    }
+
+    fn close_now(&mut self) {
         if !self.open || self.vanishing.is_some() {
             return;
         }
@@ -748,6 +794,7 @@ impl Component for Grid {
         session.for_shell()
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm for each message")]
     fn update(&mut self, message: Message) {
         match message {
             Message::Toggle(output) => self.toggle(output),
@@ -755,6 +802,7 @@ impl Component for Grid {
             Message::Pull(pull) => self.pull(pull),
             Message::GoOn(output) => self.go_on(output),
             Message::DockReaches(edge, depth) => self.keep_clear_of_dock(edge, depth),
+            Message::NotSlid(open, output) => self.not_slid(open, output),
             Message::Vanish => self.vanish(),
             Message::Gone => self.gone(),
             Message::Stale => self.stale = true,
