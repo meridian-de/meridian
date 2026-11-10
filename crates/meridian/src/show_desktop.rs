@@ -23,7 +23,9 @@ impl State {
     }
 
     fn show_desktop(&mut self) {
-        // The overview holds the windows itself.
+        // An overview closing, as a finger going home let go of it, gives
+        // way; one open holds the windows itself.
+        let closing = self.shell.overview.take_if(|overview| !overview.active);
         if self.shell.overview.is_some() {
             return;
         }
@@ -39,7 +41,13 @@ impl State {
         }
         let now = Instant::now();
         for id in ids {
-            let from = self.shell.window(id).map(|window| window.pose(now));
+            let from = self.shell.window(id).map(|window| {
+                let pose = window.pose(now);
+                closing
+                    .as_ref()
+                    .and_then(|overview| overview.pose(id, now, pose))
+                    .unwrap_or(pose)
+            });
             let motion = from
                 .zip(self.aside_pose(id))
                 .and_then(|(from, to)| self.shell.motion(Kind::Minimize, from, Some(to)));

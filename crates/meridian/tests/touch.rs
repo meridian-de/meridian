@@ -1042,6 +1042,41 @@ fn standing_in(config: &mut Config) {
 }
 
 #[test]
+fn standing_in_for_three_fingers_a_finger_let_go_on_its_way_up_goes_home() {
+    let with = WithShell::configured(standing_in);
+    let probe = &with.probe;
+    assert!(probe.shows_window());
+    rise(probe, 450.0);
+    probe.up(1);
+    wait_until(|| !probe.shows_window(), "the window put aside");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!overview_active(&probe.session), "the overview opened");
+}
+
+#[test]
+fn from_home_on_a_mobile_display_a_finger_up_takes_the_app_grid_open() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    rise(probe, 450.0);
+    probe.up(1);
+    wait_until(|| !probe.shows_window(), "the window put aside");
+    rise(probe, 450.0);
+    wait_until(
+        || {
+            with.grid_told()
+                .first()
+                .is_some_and(|told| told.starts_with("open "))
+        },
+        "the grid taken open",
+    );
+    probe.up(1);
+    assert!(!overview_active(&probe.session), "the overview opened");
+}
+
+#[test]
 fn standing_in_for_three_fingers_a_finger_up_past_the_dock_opens_the_overview() {
     let with = WithShell::configured(standing_in);
     let probe = &with.probe;

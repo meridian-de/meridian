@@ -286,12 +286,13 @@ impl State {
                     -total.y / OVERVIEW_TRAVEL
                 } else {
                     1.0 - total.y / OVERVIEW_TRAVEL
-                }
-                .clamp(0.0, 1.0);
+                };
+                // Followed past the ends too, so that fingers still moving
+                // there are seen to be.
                 if let Some(swipe) = self.swipe.as_mut() {
                     swipe.progress.seen(progress, now);
                 }
-                self.overview_hold(progress);
+                self.overview_hold(progress.clamp(0.0, 1.0));
             }
             Along::Grid => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, now),
             Along::Center => self.layer_pull_hold(total.y / layer_pull::TRAVEL, now),
@@ -317,6 +318,21 @@ impl State {
         });
         hold.moved(by / width, now);
         row.hold(rubber(hold.raw, last), reduced);
+    }
+
+    pub(crate) fn swipe_home(&mut self) -> bool {
+        let now = Instant::now();
+        let moving = self.swipe.as_ref().is_some_and(|swipe| {
+            let speed = swipe.progress.speed(now) * OVERVIEW_TRAVEL;
+            swipe.along == Some(Along::Opening) && speed * LATELY.as_secs_f64() > crate::touch::NEAR
+        });
+        if !moving {
+            return false;
+        }
+        self.swipe = None;
+        self.overview_let_go(false, 0.0);
+        self.go_home();
+        true
     }
 
     fn swipe_ended(&mut self, cancelled: bool) {

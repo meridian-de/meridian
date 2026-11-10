@@ -190,11 +190,11 @@ impl State {
             return false;
         };
         !row.ids().iter().any(|&id| row.is_stream(id))
-            && !self
-                .shell
-                .windows
-                .iter()
-                .any(|window| self.shell.workspaces.output_of(window.workspace) == Some(&name))
+            && !self.shell.windows.iter().any(|window| {
+                !window.aside
+                    && self.shell.shows(window)
+                    && self.shell.workspaces.output_of(window.workspace) == Some(&name)
+            })
     }
 
     pub(crate) fn grid_pull_begin(&mut self, output: Output) {

@@ -576,7 +576,9 @@ impl State {
             Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
             Some(TouchGesture::Pulling { .. }) => self.layer_pull_let_go(false, Instant::now()),
             Some(TouchGesture::Standing { .. }) => {
-                self.gesture(Gesture::SwipeEnd { cancelled: false }, time);
+                if !self.swipe_home() {
+                    self.gesture(Gesture::SwipeEnd { cancelled: false }, time);
+                }
             }
             Some(TouchGesture::Rising { dock: true, .. } | TouchGesture::Spent { .. }) | None => {}
         }

@@ -29,10 +29,12 @@ A phone held in one hand cannot make the three-finger swipes, so with One
 Finger from the Bottom on, in Settings > Behaviour, one finger from the bottom
 edge makes them instead. Up past the dock and held, it opens the overview,
 which follows the finger and opens or falls back as three fingers would leave
-it; a short swipe still only brings out the dock. Along the bottom edge it
-goes between workspaces, in the overview too. It is on by default on phones;
-nothing stands in for spreading and pinching, which Super+F and the window
-menu do.
+it. Let go while still moving up, it goes home instead: the windows on the
+display are put aside as Show Desktop does, and the overview or an app
+opened brings them back. A short swipe still only brings out the dock. Along
+the bottom edge it goes between workspaces, in the overview too. It is on by
+default on phones; nothing stands in for spreading and pinching, which
+Super+F and the window menu do.
 
 In the overview, a finger dragged across beside the windows moves the row of
 workspaces, which settles on the nearest when let go. A finger on a window
@@ -83,6 +85,11 @@ the row of workspaces is the row of windows and one sideways swipe along the
 bottom edge goes from one to the next. The overview shows them as one row of
 large cards, each with its app's icon and name under it; a sideways drag
 moves the row, a tap opens a card, and a card dragged down closes its window.
+
+Home is the desktop with every window on the display put aside, where a
+finger flicked up from the bottom edge goes; held still a moment before it
+lifts, it opens the overview. From home the next swipe up from the bottom
+edge brings in the app grid.
 
 A swipe up over the overview's background, or three fingers up in the
 overview on any display, bring the app grid in under the finger: the cards
