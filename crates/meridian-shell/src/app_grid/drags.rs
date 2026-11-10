@@ -11,7 +11,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 use gio::prelude::*;
 
 use super::{
-    FOLDER, Grid, Message, TILE_HEIGHT, TILE_WIDTH, Tile, float, folder_key,
+    FOLDER, Grid, Message, Tile, float, folder_key,
     folders::Folder,
     order::{self, Aim},
 };
@@ -154,9 +154,9 @@ impl Grid {
     fn slot_at(&self, board: Board, x: f32, y: f32) -> (usize, f32) {
         let (columns, rows) = self.size_of(board);
         let (left, top) = self.corner_of(board);
-        let across = ((x - left) / TILE_WIDTH).clamp(0.0, float(columns));
+        let across = ((x - left) / self.tiles.width()).clamp(0.0, float(columns));
         let column = (across as usize).min(columns.saturating_sub(1));
-        let row = (((y - top) / TILE_HEIGHT).max(0.0) as usize).min(rows.saturating_sub(1));
+        let row = (((y - top) / self.tiles.height()).max(0.0) as usize).min(rows.saturating_sub(1));
         (row * columns + column, across - float(column))
     }
 
@@ -292,8 +292,9 @@ impl Grid {
             (left + EDGE, left + width - EDGE)
         } else {
             let (width, _) = self.display_size();
-            let beside = ((width - float(self.size.0) * TILE_WIDTH) / 2.0).max(EDGE);
-            (beside, width - beside)
+            let (left, _) = self.corner_in_page(Board::Pages);
+            let right = left + float(self.size.0) * self.tiles.width();
+            (left.max(EDGE), right.min(width - EDGE))
         };
         let forward = x.and_then(|x| {
             if x < left {

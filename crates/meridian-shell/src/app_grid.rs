@@ -35,6 +35,7 @@ use self::{
 use crate::{
     Shell,
     apps::{self, AppChoice},
+    edge::Edge,
     search::{Searchable, remember_started},
 };
 
@@ -42,9 +43,18 @@ const OVERLAY: &str = "apps";
 const ICON_SIZE: f32 = 96.0;
 const TILE_WIDTH: f32 = 168.0;
 const TILE_HEIGHT: f32 = 152.0;
-const MARGIN_X: f32 = 96.0;
-const ROOM_ABOVE: f32 = 132.0;
-const ROOM_BELOW: f32 = 150.0;
+/// Kept clear beside the pages, at most and at least: a share of the
+/// display's width.
+const BESIDE_PAGES: f32 = 96.0;
+const BESIDE_PAGES_LEAST: f32 = 16.0;
+const BESIDE_PAGES_SHARE: f32 = 0.075;
+const ROOM_ABOVE: f32 = 24.0;
+const ROOM_BELOW: f32 = 20.0;
+const FEWEST_COLUMNS: f32 = 4.0;
+const FEWEST_ROWS: f32 = 2.0;
+const MOST_COLUMNS: f32 = 8.0;
+const MOST_ROWS: f32 = 4.0;
+const MOST_ROWS_SMALL: f32 = 6.0;
 const SEARCH_ABOVE: f32 = 48.0;
 const SEARCH_WIDTH: f32 = 280.0;
 const SEARCH_HEIGHT: f32 = 36.0;
@@ -56,6 +66,8 @@ const SEARCH_SYMBOL_OPACITY: f32 = 0.7;
 const PAGES_TOP: f32 = SEARCH_ABOVE + SEARCH_HEIGHT + SEARCH_BELOW;
 const DOTS: f32 = 20.0;
 const DOTS_BELOW: f32 = 110.0;
+const DOCK_GAP: f32 = 24.0;
+const DOTS_BELOW_FREE: f32 = 24.0;
 const DOT: f32 = 6.0;
 const DOT_SHOWN: f32 = 8.0;
 const DOT_SPACING: f32 = 7.0;
@@ -137,6 +149,8 @@ impl AppGrid {
                 apps: Vec::new(),
                 stale: true,
                 size: (0, 0),
+                tiles: Tiles::FULL,
+                dock: None,
                 pages: Vec::new(),
                 shown_folders: Vec::new(),
                 page: 0,
@@ -233,6 +247,12 @@ impl AppGrid {
     pub fn go_on(&self, output: String) {
         self.app.sender().send(Message::GoOn(output));
     }
+
+    /// Keeps its pages clear of the dock along `edge`, whose plate reaches
+    /// `depth` in from it.
+    pub fn keep_clear_of_dock(&self, edge: Edge, depth: f32) {
+        self.app.sender().send(Message::DockReaches(edge, depth));
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -240,6 +260,7 @@ enum Message {
     Toggle(Option<String>),
     Close,
     GoOn(String),
+    DockReaches(Edge, f32),
     Vanish,
     Gone,
     Stale,
@@ -292,6 +313,8 @@ struct Grid {
     /// were made.
     stale: bool,
     size: (usize, usize),
+    tiles: Tiles,
+    dock: Option<(Edge, f32)>,
     pages: Vec<Vec<Tile>>,
     shown_folders: Vec<Rc<Folder>>,
     page: usize,
@@ -340,12 +363,13 @@ impl Grid {
     }
 
     fn lay_out(&mut self) {
-        let size = if self.display().is_some() {
+        let (size, tiles) = if self.display().is_some() {
             let (width, height) = self.display_size();
-            fitting(width, height)
+            fitting(width, height, Room::of(self.dock))
         } else {
-            (6, 4)
+            ((6, 4), Tiles::FULL)
         };
+        self.tiles = tiles;
         let resized = std::mem::replace(&mut self.size, size) != size;
         if std::mem::take(&mut self.stale) || resized {
             self.list_apps();
@@ -389,6 +413,11 @@ impl Grid {
             self.output = Some(output);
             self.lay_out_hidden();
         }
+    }
+
+    fn keep_clear_of_dock(&mut self, edge: Edge, depth: f32) {
+        self.dock = Some((edge, depth));
+        self.lay_out_hidden();
     }
 
     fn lay_out_hidden(&mut self) {
@@ -646,6 +675,7 @@ impl Component for Grid {
             Message::Toggle(output) => self.toggle(output),
             Message::Close => self.close(),
             Message::GoOn(output) => self.go_on(output),
+            Message::DockReaches(edge, depth) => self.keep_clear_of_dock(edge, depth),
             Message::Vanish => self.vanish(),
             Message::Gone => self.gone(),
             Message::Stale => self.stale = true,
@@ -810,7 +840,7 @@ impl Grid {
                 1.0
             })
             .margin(Sides {
-                bottom: DOTS_BELOW,
+                bottom: Room::of(self.dock).below,
                 ..Sides::default()
             });
         let (scale, opacity) = if self.folder_shown {
@@ -895,7 +925,7 @@ impl Grid {
         let (columns, _) = self.size;
         let corner = self.corner_in_page(Board::Pages);
         overlay(self.found.iter().enumerate().map(|(slot, tile)| {
-            let (x, y) = cell(slot, columns);
+            let (x, y) = cell(slot, columns, self.tiles);
             self.tile_view(style, tile, None)
                 .align(Align::Start, Align::Start)
                 .offset(corner.0 + x, corner.1 + y)
@@ -943,7 +973,10 @@ impl Grid {
         )
         .showing(self.folder_page)
         .on_turned(Message::FolderTurned)
-        .least(float(columns) * TILE_WIDTH, float(rows) * TILE_HEIGHT)
+        .least(
+            float(columns) * self.tiles.width(),
+            float(rows) * self.tiles.height(),
+        )
         .align(Align::Center, Align::Start);
         let mut parts = vec![
             overlay([self.folder_title(style).align(Align::Center, Align::Center)])
@@ -1011,27 +1044,128 @@ fn folder_key(id: &str) -> String {
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "a few whole columns and rows"
+    reason = "a few whole columns and rows, clamped"
 )]
-fn fitting(width: f32, height: f32) -> (usize, usize) {
-    let columns = ((width - 2.0 * MARGIN_X) / TILE_WIDTH)
+fn fitting(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
+    let across = width - room.left - room.right - 2.0 * beside_pages(width);
+    let down = height - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
+    let by_columns = across / (FEWEST_COLUMNS * TILE_WIDTH);
+    let by_rows = (down / FEWEST_ROWS - (TILE_HEIGHT - ICON_SIZE)) / ICON_SIZE;
+    let tiles = Tiles {
+        scale: by_columns.min(by_rows).clamp(Tiles::SMALLEST, 1.0),
+    };
+    let most_rows = (MOST_ROWS / tiles.scale).floor().min(MOST_ROWS_SMALL);
+    let columns = (across / tiles.width())
         .floor()
-        .clamp(3.0, 8.0);
-    let rows = ((height - ROOM_ABOVE - ROOM_BELOW) / TILE_HEIGHT)
+        .clamp(FEWEST_COLUMNS, MOST_COLUMNS);
+    let rows = (down / tiles.height())
         .floor()
-        .clamp(2.0, 4.0);
-    (columns as usize, rows as usize)
+        .clamp(FEWEST_ROWS, most_rows);
+    ((columns as usize, rows as usize), tiles)
 }
 
-fn cell(slot: usize, columns: usize) -> (f32, f32) {
+fn beside_pages(width: f32) -> f32 {
+    (width * BESIDE_PAGES_SHARE).clamp(BESIDE_PAGES_LEAST, BESIDE_PAGES)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Room {
+    left: f32,
+    right: f32,
+    below: f32,
+}
+
+impl Room {
+    fn of(dock: Option<(Edge, f32)>) -> Self {
+        let (left, right, below) = match dock {
+            Some((Edge::Left, depth)) => (depth, 0.0, DOTS_BELOW_FREE),
+            Some((Edge::Right, depth)) => (0.0, depth, DOTS_BELOW_FREE),
+            Some((_, depth)) => (0.0, 0.0, (depth + DOCK_GAP).max(DOTS_BELOW)),
+            None => (0.0, 0.0, DOTS_BELOW),
+        };
+        Self { left, right, below }
+    }
+}
+
+fn cell(slot: usize, columns: usize, tiles: Tiles) -> (f32, f32) {
     let columns = columns.max(1);
     (
-        float(slot % columns) * TILE_WIDTH,
-        float(slot / columns) * TILE_HEIGHT,
+        float(slot % columns) * tiles.width(),
+        float(slot / columns) * tiles.height(),
     )
+}
+
+/// How large the places of a page are: full size, or smaller on a display
+/// where the fewest columns and rows do not fit at full size. Names keep
+/// their font, so a tile loses height only with its icon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Tiles {
+    scale: f32,
+}
+
+impl Tiles {
+    const FULL: Self = Self { scale: 1.0 };
+    /// The smallest, its icon half as large.
+    const SMALLEST: f32 = 0.5;
+
+    fn width(self) -> f32 {
+        (TILE_WIDTH * self.scale).round()
+    }
+
+    fn height(self) -> f32 {
+        TILE_HEIGHT - ICON_SIZE + self.icon()
+    }
+
+    fn icon(self) -> f32 {
+        (ICON_SIZE * self.scale).round()
+    }
 }
 
 #[expect(clippy::cast_precision_loss, reason = "counts of tiles are small")]
 fn float(count: usize) -> f32 {
     count as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fits_across(width: f32, room: Room, columns: usize, tiles: Tiles) -> bool {
+        float(columns) * tiles.width() <= width - room.left - room.right - 2.0 * beside_pages(width)
+    }
+
+    #[test]
+    fn a_desktop_s_pages_keep_their_full_size_tiles() {
+        assert_eq!(
+            fitting(1280.0, 800.0, Room::of(None)),
+            ((6, 3), Tiles::FULL)
+        );
+        let below = Room::of(Some((Edge::Bottom, 76.0)));
+        assert_eq!(fitting(1280.0, 800.0, below), ((6, 3), Tiles::FULL));
+    }
+
+    #[test]
+    fn an_upright_phone_s_pages_shrink_their_tiles_to_fit_four_across() {
+        let room = Room::of(Some((Edge::Bottom, 76.0)));
+        let ((columns, rows), tiles) = fitting(400.0, 869.0, room);
+        assert_eq!(columns, 4);
+        assert!(fits_across(400.0, room, columns, tiles), "{tiles:?}");
+        assert!(rows > 4, "{rows} rows");
+        let down = 869.0 - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
+        assert!(float(rows) * tiles.height() <= down);
+    }
+
+    #[test]
+    fn a_phone_on_its_side_keeps_its_pages_clear_of_a_dock_along_the_right() {
+        let room = Room::of(Some((Edge::Right, 76.0)));
+        assert!((room.right - 76.0).abs() < f32::EPSILON, "{room:?}");
+        let ((columns, rows), tiles) = fitting(869.0, 400.0, room);
+        assert!(
+            fits_across(869.0, room, columns, tiles),
+            "{columns} of {tiles:?}"
+        );
+        // The gaps above and under the pages may go, but nothing is cut.
+        let pages = 400.0 - PAGES_TOP - DOTS - room.below;
+        assert!(float(rows) * tiles.height() <= pages, "{rows} of {tiles:?}");
+    }
 }

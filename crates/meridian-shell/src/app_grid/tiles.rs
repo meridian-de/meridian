@@ -17,19 +17,16 @@ use meridian_toolkit::{
 };
 
 use super::{
-    DOTS, DOTS_BELOW, FOLDER_DOTS_ABOVE, FOLDER_PADDING, FOLDER_TITLE, FOLDER_TITLE_BELOW, Grid,
-    ICON_SIZE, Message, PAGES_TOP, TILE_HEIGHT, TILE_WIDTH, Tile, cell, drags::Board, float,
-    folders::Folder,
+    DOTS, FOLDER_DOTS_ABOVE, FOLDER_PADDING, FOLDER_TITLE, FOLDER_TITLE_BELOW, Grid, ICON_SIZE,
+    Message, PAGES_TOP, Room, Tile, Tiles, cell, drags::Board, float, folders::Folder,
 };
 use crate::apps;
 
-const BUTTON_WIDTH: f32 = TILE_WIDTH - 12.0;
-const BUTTON_HEIGHT: f32 = TILE_HEIGHT - 12.0;
+const BUTTON_INSET: f32 = 12.0;
 const TILE_RADIUS: f32 = 24.0;
 const BUTTON_PADDING: f32 = 6.0;
 const NAME_SPACING: f32 = 8.0;
-const NAME_WIDTH: f32 = BUTTON_WIDTH - 2.0 * BUTTON_PADDING;
-pub(super) const ICON_MIDDLE: f32 = 63.0;
+const ICON_MIDDLE: f32 = 63.0;
 const ONTO: f32 = 1.08;
 const MENU_GAP: f32 = 9.0;
 const FOLDER_ICON_RADIUS: f32 = 26.0;
@@ -73,7 +70,7 @@ impl Grid {
                 Some(_) => (false, 0),
                 None => (false, slot),
             };
-            let (x, y) = cell(at, columns);
+            let (x, y) = cell(at, columns, self.tiles);
             let (x, y) = (corner.0 + x, corner.1 + y);
             // In a view of its own, so as not to show one carried.
             let faded = overlay([self.tile_view(style, tile, Some(board))])
@@ -114,8 +111,9 @@ impl Grid {
             .as_ref()
             .is_some_and(|lifted| lifted.key == key && lifted.board == board && !lifted.let_go);
         let menu_key = key.clone();
-        let mut button = overlay([face(style, tile).align(Align::Center, Align::Center)])
-            .least(BUTTON_WIDTH, BUTTON_HEIGHT)
+        let tiles = self.tiles;
+        let mut button = overlay([face(style, tile, tiles).align(Align::Center, Align::Center)])
+            .least(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
             .radius(TILE_RADIUS)
             .icon_control(style, chosen || onto)
             .scale(if onto { ONTO } else { 1.0 })
@@ -129,7 +127,9 @@ impl Grid {
         if !key.is_empty() {
             let (icon_style, icon_tile, lifted) = (*style, tile.clone(), key.clone());
             button = button
-                .carries(key.clone(), move |_| tile_icon(&icon_style, &icon_tile))
+                .carries(key.clone(), move |_| {
+                    tile_icon(&icon_style, &icon_tile, tiles)
+                })
                 .on_drag(move |drag| match drag.phase {
                     DragPhase::Began | DragPhase::Moved => Message::Lifted(lifted.clone(), board),
                     DragPhase::Ended | DragPhase::Refused => Message::Ended,
@@ -162,7 +162,7 @@ impl Grid {
             });
         }
         overlay([button.align(Align::Center, Align::Center)])
-            .least(TILE_WIDTH, TILE_HEIGHT)
+            .least(tiles.width(), tiles.height())
             .opacity(if hidden { 0.0 } else { 1.0 })
     }
 
@@ -249,10 +249,12 @@ impl Grid {
             Board::Pages => {
                 let (width, height) = self.display_size();
                 let (columns, rows) = self.size;
-                let area = height - PAGES_TOP - DOTS - DOTS_BELOW;
+                let room = Room::of(self.dock);
+                let across = width - room.left - room.right;
+                let area = height - PAGES_TOP - DOTS - room.below;
                 (
-                    ((width - float(columns) * TILE_WIDTH) / 2.0).floor(),
-                    ((area - float(rows) * TILE_HEIGHT) / 2.0).floor(),
+                    room.left + ((across - float(columns) * self.tiles.width()) / 2.0).floor(),
+                    ((area - float(rows) * self.tiles.height()) / 2.0).floor(),
                 )
             }
             Board::Folder => (0.0, 0.0),
@@ -277,8 +279,8 @@ impl Grid {
         let (left, top) = self.corner_of(board);
         let (page_left, page_top) = self.corner_in_page(board);
         (
-            x - TILE_WIDTH / 2.0 - (left - page_left),
-            y - ICON_MIDDLE - (top - page_top),
+            x - self.tiles.width() / 2.0 - (left - page_left),
+            y - self.tiles.icon_middle() - (top - page_top),
         )
     }
 
@@ -290,11 +292,12 @@ impl Grid {
         } else {
             0.0
         };
-        let card_width = float(columns) * TILE_WIDTH + FOLDER_PADDING.left + FOLDER_PADDING.right;
+        let card_width =
+            float(columns) * self.tiles.width() + FOLDER_PADDING.left + FOLDER_PADDING.right;
         let card_height = FOLDER_PADDING.top
             + FOLDER_TITLE
             + FOLDER_TITLE_BELOW
-            + float(rows) * TILE_HEIGHT
+            + float(rows) * self.tiles.height()
             + dots
             + FOLDER_PADDING.bottom;
         (
@@ -306,11 +309,11 @@ impl Grid {
     }
 }
 
-fn face(style: &Style, tile: &Tile) -> View<Message> {
+fn face(style: &Style, tile: &Tile, tiles: Tiles) -> View<Message> {
     let mut name = label(tile.name())
         .font(HEADING_FONT)
         .ellipsize()
-        .at_most(NAME_WIDTH)
+        .at_most(tiles.width() - BUTTON_INSET - 2.0 * BUTTON_PADDING)
         .align(Align::Center, Align::Start);
     if let Some(shadow) = style.backdrop.text_shadow {
         name = name.drop_shadow(DropShadow {
@@ -323,16 +326,16 @@ fn face(style: &Style, tile: &Tile) -> View<Message> {
         });
     }
     meridian_toolkit::column([
-        tile_icon(style, tile).align(Align::Center, Align::Start),
+        tile_icon(style, tile, tiles).align(Align::Center, Align::Start),
         name,
     ])
     .spacing(NAME_SPACING)
 }
 
-fn tile_icon<M: 'static>(style: &Style, tile: &Tile) -> View<M> {
+fn tile_icon<M: 'static>(style: &Style, tile: &Tile, tiles: Tiles) -> View<M> {
     match tile {
-        Tile::App(app) => marked(app, app_icon(app, ICON_SIZE)),
-        Tile::Folder(folder) => folder_icon(style, folder),
+        Tile::App(app) => marked(app, app_icon(app, tiles.icon())),
+        Tile::Folder(folder) => folder_icon(style, folder, tiles),
     }
 }
 
@@ -360,17 +363,18 @@ fn marked<M: 'static>(app: &gio_unix::DesktopAppInfo, icon: View<M>) -> View<M> 
     overlay([icon, mark])
 }
 
-fn folder_icon<M: 'static>(style: &Style, folder: &Folder) -> View<M> {
-    let inset = (ICON_SIZE - 3.0 * PREVIEW_SIZE - 2.0 * PREVIEW_SPACING) / 2.0;
+fn folder_icon<M: 'static>(style: &Style, folder: &Folder, tiles: Tiles) -> View<M> {
+    let (preview, spacing) = (PREVIEW_SIZE * tiles.scale, PREVIEW_SPACING * tiles.scale);
+    let inset = (tiles.icon() - 3.0 * preview - 2.0 * spacing) / 2.0;
     let previews = grid(
         folder
             .apps
             .iter()
             .take(PREVIEWED)
             .enumerate()
-            .map(|(at, app)| app_icon(app, PREVIEW_SIZE).cell(at % 3, at / 3, 1, 1)),
+            .map(|(at, app)| app_icon(app, preview).cell(at % 3, at / 3, 1, 1)),
     )
-    .grid_spacing(PREVIEW_SPACING, PREVIEW_SPACING)
+    .grid_spacing(spacing, spacing)
     .align(Align::Start, Align::Start)
     .margin(Sides {
         top: inset,
@@ -378,7 +382,13 @@ fn folder_icon<M: 'static>(style: &Style, folder: &Folder) -> View<M> {
         ..Sides::default()
     });
     overlay([previews])
-        .least(ICON_SIZE, ICON_SIZE)
-        .radius(FOLDER_ICON_RADIUS)
+        .least(tiles.icon(), tiles.icon())
+        .radius(FOLDER_ICON_RADIUS * tiles.scale)
         .part(style, Tier::Bar)
+}
+
+impl Tiles {
+    pub(super) fn icon_middle(self) -> f32 {
+        ICON_MIDDLE + (self.icon() - ICON_SIZE) / 2.0
+    }
 }

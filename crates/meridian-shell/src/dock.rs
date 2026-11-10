@@ -306,6 +306,7 @@ struct Row {
     surface_size: Option<(Edge, f32, f32)>,
     sent: HashMap<u32, Rect>,
     told_reach: Option<i32>,
+    told_grid: Option<(Edge, i32)>,
     shown: bool,
     covered: bool,
     arriving: bool,
@@ -369,6 +370,7 @@ impl Row {
             surface_size: None,
             sent: HashMap::new(),
             told_reach: None,
+            told_grid: None,
             shown: false,
             covered: false,
             arriving: false,
@@ -912,15 +914,17 @@ impl Row {
         let height = self.height(&laid);
         let bottom = height - self.row_below() - layout::PLATE_PADDING;
         let resting = bottom - laid.rest_height - layout::PLATE_PADDING;
-        // How far up the display the plate reaches, which only a dock along
-        // the bottom does.
-        let along_bottom = self.edge() == Edge::Bottom;
+        // How far in from its edge the plate reaches: the app grid keeps
+        // clear of it on any edge, the compositor only along the bottom.
+        let edge = self.edge();
+        let along_bottom = edge == Edge::Bottom;
         #[expect(clippy::cast_possible_truncation, reason = "a distance on a display")]
-        let reach = if along_bottom {
-            (height - resting).round().max(0.0) as i32
-        } else {
-            0
-        };
+        let depth = (height - resting).round().max(0.0) as i32;
+        if self.told_grid.replace((edge, depth)) != Some((edge, depth)) {
+            #[expect(clippy::cast_precision_loss, reason = "a distance on a display")]
+            self.app_grid.keep_clear_of_dock(edge, depth as f32);
+        }
+        let reach = if along_bottom { depth } else { 0 };
         if self.surface.is_some() && self.told_reach.replace(reach) != Some(reach) {
             session::tell_meridian(&format!("dock-reach {reach}"));
         }
