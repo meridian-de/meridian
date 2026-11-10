@@ -1175,6 +1175,13 @@ fn the_microphone_is_turned_down_and_the_input_chosen() {
         .properties(PRIVACY_PATH)
         .set("Recording", vec!["Recorder"].to_variant());
     center.open_menu();
+    // The row comes in once the shell hears of the recording, and its
+    // slider narrows for the inputs' button once it hears of them.
+    wait_until("the button of the inputs", || {
+        let image = center.screenshot();
+        (INPUTS.0 - 6..=INPUTS.0 + 6).any(|x| image.pixel(x, INPUTS.1)[0] > 200)
+    });
+    center.session.compositor().settle();
     center.click((SLIDER_LEFT + (SLIDER_RIGHT - SLIDER_LEFT) / 4, INPUT_Y));
     wait_until("the microphone at a quarter", || {
         center
