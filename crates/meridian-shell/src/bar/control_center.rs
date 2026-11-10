@@ -97,6 +97,7 @@ pub(super) enum Page {
     Bluetooth,
     Stream,
     Hdr,
+    Tray,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,6 +156,7 @@ pub(super) enum Event {
     Custom(custom::Heard),
     Notices(notices::Heard),
     TorchSet,
+    TrayFolds,
 }
 
 struct Settings {
@@ -674,6 +676,7 @@ impl Bars {
             Event::Custom(heard) => self.custom_heard(heard),
             Event::Notices(heard) => self.notices_heard(heard),
             Event::TorchSet => self.refresh_torch(),
+            Event::TrayFolds => self.center.tray_folds(),
         }
     }
 
@@ -937,6 +940,7 @@ impl Bars {
             Page::Bluetooth => self.bluetooth_page(style),
             Page::Stream => self.stream_page(style),
             Page::Hdr => self.hdr_page(style),
+            Page::Tray => self.tray_page(style),
             Page::Outputs => self.devices_page(style, false),
             Page::Inputs => self.devices_page(style, true),
             Page::Power => page(
@@ -983,6 +987,7 @@ impl Bars {
         } else {
             top.push(screenshot);
         }
+        top.extend(self.tray_chevron(style, backed));
         top.push(empty().expand(true, false));
         top.extend(after);
         top.extend(self.edit_button(style));

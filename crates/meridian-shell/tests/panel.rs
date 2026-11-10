@@ -2562,6 +2562,37 @@ fn with_two_layouts() -> Panel {
 }
 
 #[test]
+fn over_a_mobile_display_the_tray_is_in_the_control_center() {
+    let panel = Panel::start_with(&[
+        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/meridian/control-center", "tray-unfolded", "true"),
+    ]);
+    let app = tray_app(&panel, &["Open"]);
+    let compositor = panel.session.compositor();
+    let whole = || {
+        compositor
+            .layers()
+            .iter()
+            .any(|layer| layer.namespace == "control-center")
+    };
+    panel.activate("control-center");
+    wait_until("the Control Center", whole);
+    let below_bar = || panel.usable_top()..panel.usable_top() + 200;
+    let mut icon = None;
+    wait_until("the icon in the Control Center", || {
+        icon = panel.red_icon(below_bar());
+        icon.is_some()
+    });
+    let (x, y) = icon.expect("the icon");
+    compositor.click(x, y);
+    wait_until("its menu read", || !app.calls_to("GetLayout").is_empty());
+    wait_until("its menu as a page", || {
+        panel.red_icon(below_bar()).is_none()
+    });
+    assert!(whole(), "the Control Center closed");
+}
+
+#[test]
 fn the_keyboard_layout_goes_after_the_tray() {
     let panel = with_two_layouts();
     let _app = tray_app(&panel, &["Open"]);

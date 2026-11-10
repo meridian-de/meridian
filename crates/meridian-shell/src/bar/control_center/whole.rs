@@ -4,16 +4,20 @@
 //! has, down to the bottom edge, or with the display on its side the tiles
 //! on the left half and the notifications on the right. A finger down from
 //! the top edge brings it in, and Meridian poses it while the finger has
-//! it; a tap on the bar runs the same motion by itself.
+//! it. The tray is there too, behind a chevron in the top row.
 
+use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Surface, View,
-    column, empty, label, layer, overlay, row,
+    Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Surface, View,
+    column, empty, label, layer, overlay, row, scroll,
     style::{Style, Tier},
 };
 
-use super::{CARD_PADDING, Event, GLIDE, SPACING};
+use super::{
+    CARD_PADDING, Event, GLIDE, Page, SPACING, TOP_SPACING,
+    parts::{TOP_SYMBOL, page, top_button, top_face},
+};
 use crate::{
     app_grid::Pull,
     bar::{Bars, Message},
@@ -21,6 +25,7 @@ use crate::{
 
 const NAMESPACE: &str = "control-center";
 const ZOOMED: f32 = 0.94;
+const TRAY_UNFOLDED: &str = "tray-unfolded";
 const NONE_FONT: &str = "Adwaita Sans 11";
 const NONE_OPACITY: f32 = 0.6;
 
@@ -60,6 +65,7 @@ impl Bars {
         });
         // The tiles at their own height, the notifications taking the rest.
         let mut tiles = vec![self.top_row(style)];
+        tiles.extend(self.tray_row(style));
         tiles.extend(
             self.controls_view(style)
                 .map(|controls| controls.expand(true, false)),
@@ -79,6 +85,69 @@ impl Bars {
             half(column([notices])),
         ])
         .spacing(CARD_PADDING.left + CARD_PADDING.right)
+    }
+
+    pub(super) fn tray_chevron(&self, style: &Style, backed: bool) -> Option<View<Message>> {
+        self.whole_on()?;
+        if self.tray.faces(TOP_SYMBOL).is_empty() {
+            return None;
+        }
+        let (name, tooltip) = if self.center.tray_unfolded() {
+            ("pan-up-symbolic", gettext("Hide App Icons"))
+        } else {
+            ("pan-down-symbolic", gettext("Show App Icons"))
+        };
+        Some(top_button(
+            style,
+            backed,
+            name,
+            tooltip,
+            Message::Center(Event::TrayFolds),
+        ))
+    }
+
+    fn tray_row(&self, style: &Style) -> Option<View<Message>> {
+        if !self.center.tray_unfolded() {
+            return None;
+        }
+        let spot = self.open.clone()?;
+        let backed = self.center.top_row_backed();
+        let icons: Vec<View<Message>> = self
+            .tray
+            .faces(TOP_SYMBOL)
+            .into_iter()
+            .map(|(key, face, tooltip)| {
+                let pressed = Message::Tray(super::super::tray::Event::Pressed(
+                    spot.clone(),
+                    key.clone(),
+                    3,
+                ));
+                top_face(style, backed, face, tooltip, pressed).key(key)
+            })
+            .collect();
+        if icons.is_empty() {
+            return None;
+        }
+        Some(
+            scroll(Axis::Across, row(icons).spacing(TOP_SPACING))
+                .key("tray")
+                .animate(GLIDE),
+        )
+    }
+
+    pub(in crate::bar) fn open_tray_page(&mut self) {
+        self.turn_to(Page::Tray);
+    }
+
+    pub(super) fn tray_page(&self, style: &Style) -> View<Message> {
+        let back = Message::Center(Event::Back);
+        let Some((title, items, shown)) = self.tray.open_menu() else {
+            return page(style, "", None, back, Vec::new());
+        };
+        let menu = crate::program::described_menu(style, items, shown, None, &|picked| {
+            Message::Tray(super::super::tray::Event::Menu(picked))
+        });
+        page(style, &title, None, back, vec![menu])
     }
 
     pub(in crate::bar) fn whole_center(&self, style: &Style) -> Option<Surface<Message>> {
@@ -123,5 +192,25 @@ impl Bars {
         } else {
             surface.zooming(GLIDE, ZOOMED)
         })
+    }
+}
+
+impl super::Center {
+    pub(super) fn tray_unfolded(&self) -> bool {
+        self.kept(TRAY_UNFOLDED, false)
+    }
+
+    pub(super) fn tray_folds(&self) {
+        if let Some(settings) = self
+            .settings
+            .layout
+            .as_ref()
+            .filter(|settings| settings.has_key(TRAY_UNFOLDED))
+        {
+            let unfolded = settings.boolean(TRAY_UNFOLDED);
+            if let Err(error) = settings.set_boolean(TRAY_UNFOLDED, !unfolded) {
+                tracing::warn!("cannot keep whether the tray is unfolded: {error}");
+            }
+        }
     }
 }

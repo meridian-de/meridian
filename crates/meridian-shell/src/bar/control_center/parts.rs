@@ -53,7 +53,17 @@ pub(super) fn top_button<M: Clone + 'static>(
     tooltip: String,
     pressed: M,
 ) -> View<M> {
-    let button = overlay([icon(name, TOP_SYMBOL).align(Align::Center, Align::Center)])
+    top_face(style, backed, icon(name, TOP_SYMBOL), tooltip, pressed)
+}
+
+pub(super) fn top_face<M: Clone + 'static>(
+    style: &Style,
+    backed: bool,
+    face: View<M>,
+    tooltip: String,
+    pressed: M,
+) -> View<M> {
+    let button = overlay([face.align(Align::Center, Align::Center)])
         .least(TOP_BUTTON, TOP_BUTTON)
         .radius(TOP_BUTTON / 2.0);
     if backed {

@@ -2,7 +2,8 @@
 //! served the `org.kde.StatusNotifierWatcher` they register with. An icon's
 //! menu, com.canonical.dbusmenu, shows as the bar's other menus do, and
 //! puts the icon behind the chevron or brings it back; icons their app says
-//! are passive stay behind it too. An icon is kept behind the chevron by
+//! are passive stay behind it too. Over a whole Mobile display the icons
+//! are in the Control Center, and a menu is one of its pages. An icon is kept behind the chevron by
 //! its app, found from the process that owns it, as some apps give their
 //! icon another id each time they run.
 
@@ -198,6 +199,27 @@ impl Tray {
 
     fn item(&self, key: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.key() == key)
+    }
+
+    pub(super) fn faces(&self, size: f32) -> Vec<(String, View<Message>, String)> {
+        self.items
+            .iter()
+            .filter_map(|item| {
+                let face = item.face.as_ref()?.view(size);
+                Some((item.key(), face, item.described.tooltip.clone()))
+            })
+            .collect()
+    }
+
+    pub(super) fn open_menu(&self) -> Option<(String, &[Value], &[usize])> {
+        let menu = self.menu.as_ref()?;
+        let item = self.item(&menu.key)?;
+        let title = [&item.described.tooltip, &item.kept_as()]
+            .into_iter()
+            .find(|title| !title.is_empty())
+            .cloned()
+            .unwrap_or_default();
+        Some((title, &menu.items, &menu.shown))
     }
 
     fn behind(&self, item: &Item) -> bool {
@@ -521,6 +543,22 @@ impl Bars {
         let Some(item) = self.tray.item(&key) else {
             return;
         };
+        // Over a whole display, the menu is a page of the Control Center,
+        // where every icon is and none is behind a chevron.
+        if self.whole_on().is_some() && self.open.as_ref() == Some(&spot) {
+            if items.is_empty() {
+                self.activate(spot, item);
+                self.menu_closed();
+                return;
+            }
+            self.tray.menu = Some(OpenMenu {
+                key,
+                items,
+                shown: Vec::new(),
+            });
+            self.open_tray_page();
+            return;
+        }
         let behind = self.tray.behind(item);
         if self.tray.settings.is_some() && !item.described.passive && !item.kept_as().is_empty() {
             let label = if behind {

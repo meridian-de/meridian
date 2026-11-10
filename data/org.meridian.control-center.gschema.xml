@@ -17,6 +17,11 @@
       <summary>Whether a big tile is tinted while it is on</summary>
       <description>Otherwise only its round icon lights up, the tile staying as it is when off.</description>
     </key>
+    <key name="tray-unfolded" type="b">
+      <default>false</default>
+      <summary>Whether the tray's icons show in the Control Center over a whole display</summary>
+      <description>Its chevron unfolds them under the top row, and folds them away again.</description>
+    </key>
     <key name="top-row-glass" type="b">
       <default>false</default>
       <summary>Whether the top row of the Control Center has a background</summary>
