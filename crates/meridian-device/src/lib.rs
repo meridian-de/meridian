@@ -49,7 +49,6 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         &[Device::Phone, Device::Tablet],
         "5",
     ),
-    (DOCK_SCHEMA, "edge-portrait", &[Device::Phone], "'right'"),
     (
         BEHAVIOUR_SCHEMA,
         "double-tap-to-wake",
@@ -62,12 +61,8 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         &[Device::Phone],
         "true",
     ),
-    (
-        DOCK_SCHEMA,
-        "applets",
-        &[Device::Phone],
-        "[('center', 'show-apps'), ('center', 'apps')]",
-    ),
+    (DOCK_SCHEMA, "applets", &[Device::Phone], "[('center', 'apps')]"),
+    (DOCK_SCHEMA, "show-running-apps", &[Device::Phone], "false"),
 ];
 
 impl Device {

@@ -389,9 +389,9 @@ fn a_phone_s_dock_gives_its_room_to_windows_until_set() {
         dock.usable_bottom() == dock.height && area.x + area.width == dock.width
     });
     dock.gsettings("org.meridian.dock", "visibility", "always");
-    wait_until("the room taken on the right", || {
+    wait_until("the room taken at the bottom", || {
         let area = dock.usable();
-        dock.usable_bottom() == dock.height && area.x + area.width < dock.width
+        dock.usable_bottom() < dock.height && area.x + area.width == dock.width
     });
 }
 
