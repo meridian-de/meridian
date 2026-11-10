@@ -8,7 +8,7 @@ mod support;
 use std::num::NonZeroU32;
 
 use meridian::{
-    control::{Request, Response},
+    control::{Request, Response, Switch},
     geometry::Size,
 };
 use meridian_canvas::{
@@ -2152,6 +2152,58 @@ fn an_icon_the_theme_lacks_draws_nothing() {
     for (x, y) in [(132, 52), (110, 30), (150, 70)] {
         assert_eq!(shot.pixel(x, y), BACKGROUND, "at ({x}, {y})");
     }
+}
+
+#[test]
+fn a_tint_tells_the_colour_along_the_top_of_the_window_below() {
+    let session = Session::start();
+    let header = |color: [f32; 4]| filled(rect(0.0, 0.0, 600.0, 40.0), color);
+    let mut window = Painted::window(session.connect(), "tinted", 0);
+    window.edit(&[
+        Edit::Size {
+            width: 600,
+            height: 400,
+        },
+        Edit::Node {
+            id: id(1),
+            node: group(Group::default()),
+        },
+        Edit::Node {
+            id: id(2),
+            node: filled(rect(0.0, 0.0, 600.0, 400.0), [0.9, 0.9, 0.9, 1.0]),
+        },
+        Edit::Node {
+            id: id(3),
+            node: header([36.0 / 255.0, 36.0 / 255.0, 36.0 / 255.0, 1.0]),
+        },
+        // A button on the header.
+        Edit::Node {
+            id: id(4),
+            node: filled(rect(280.0, 2.0, 40.0, 36.0), BLUE),
+        },
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2), id(3), id(4)],
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    let id_of = session.wait_window("tinted").id;
+    session.move_window(id_of, 100, 100);
+    session.settle();
+    let mut canvas = canvas_of(&session, Vec::new(), &[]);
+    // The room just below the canvas, over the window's top.
+    canvas.tint((0.0, 100.0, 200.0, 20.0));
+    let told = |canvas: &mut Painted, tint: Option<[u32; 3]>, what: &str| {
+        wait_until(|| canvas.told().tinted.last() == Some(&tint), what);
+    };
+    told(&mut canvas, Some([36, 36, 36]), "the header's colour told");
+    window.edit(&[Edit::Node {
+        id: id(3),
+        node: header([0x30 as f32 / 255.0, 0.5, 0.25, 1.0]),
+    }]);
+    told(&mut canvas, Some([0x30, 128, 64]), "the new colour told");
+    session.minimize(id_of, Switch::On);
+    told(&mut canvas, None, "no window told");
 }
 
 #[test]

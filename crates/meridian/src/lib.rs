@@ -98,6 +98,7 @@ mod text_input;
 mod text_loupe;
 mod theme_fade;
 mod tiling;
+mod tint;
 mod titlebar;
 mod toplevel_drag;
 mod toplevel_tag;

@@ -79,6 +79,9 @@ pub struct Told {
     pub cancelled: bool,
     /// How light what is behind its gauge is, each time it was told.
     pub behind: Vec<u32>,
+    /// The color of the window at its tint each time it was told, none
+    /// when it was told no window is there.
+    pub tinted: Vec<Option<[u32; 3]>>,
 }
 
 pub struct Painted {
@@ -161,6 +164,14 @@ impl Painted {
     /// Has what is behind `rect` of it measured from the next commit on.
     pub fn gauge(&mut self, rect: (f64, f64, f64, f64)) {
         self.canvas.gauge(rect.0, rect.1, rect.2, rect.3);
+        self.surface.commit();
+        self.roundtrip();
+    }
+
+    /// Has the color of the window shown at `rect` of it told from the
+    /// next commit on.
+    pub fn tint(&mut self, rect: (f64, f64, f64, f64)) {
+        self.canvas.tint(rect.0, rect.1, rect.2, rect.3);
         self.surface.commit();
         self.roundtrip();
     }
@@ -514,6 +525,10 @@ impl Dispatch<MeridianCanvasV1, ()> for Told {
             meridian_canvas_v1::Event::Settled { cookie } => told.settled.push(cookie),
             meridian_canvas_v1::Event::Covered { .. } => {}
             meridian_canvas_v1::Event::Behind { light } => told.behind.push(light),
+            meridian_canvas_v1::Event::Tinted { red, green, blue } => {
+                told.tinted.push(Some([red, green, blue]));
+            }
+            meridian_canvas_v1::Event::Untinted => told.tinted.push(None),
         }
     }
 }

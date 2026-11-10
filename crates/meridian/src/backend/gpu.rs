@@ -796,6 +796,40 @@ impl Gpu {
         render::cursor_elements(&mut self.renderer, &self.assets, output, target, shell, now)
     }
 
+    fn measure_for_canvases(
+        &mut self,
+        output: &Output,
+        shell: &mut Shell,
+        (clear, elements): ([f32; 4], &[OutputElement]),
+        panes: &mut Panes,
+    ) {
+        for (surface, light) in glass::gauge(
+            &mut self.renderer,
+            output,
+            &shell.canvases,
+            clear,
+            panes,
+            elements,
+        ) {
+            crate::canvas::tell_behind(&surface, light);
+        }
+        let rows = |canvas: &WlSurface, at| shell.tinting_rows(output, at, canvas);
+        for (surface, tint) in glass::tint(
+            &mut self.renderer,
+            output,
+            &shell.canvases,
+            (clear, elements),
+            panes,
+            rows,
+        ) {
+            crate::canvas::tell_tint(&surface, tint);
+        }
+        shell.gauge_due = [shell.gauge_due, panes.gauge_due()]
+            .into_iter()
+            .flatten()
+            .min();
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "the output, what it shows and what it is drawn in"
@@ -821,20 +855,7 @@ impl Gpu {
             blackout,
         );
         let clear = target.color(shell.desktop.look.wallpaper.primary);
-        for (surface, light) in glass::gauge(
-            &mut self.renderer,
-            output,
-            &shell.canvases,
-            clear,
-            panes,
-            &painted.elements,
-        ) {
-            crate::canvas::tell_behind(&surface, light);
-        }
-        shell.gauge_due = [shell.gauge_due, panes.gauge_due()]
-            .into_iter()
-            .flatten()
-            .min();
+        self.measure_for_canvases(output, shell, (clear, &painted.elements), panes);
         let drawn_panels = glass::panels(shell, output);
         let pictured: Vec<Pictured<'_>> = shell
             .leaving

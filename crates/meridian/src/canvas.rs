@@ -69,6 +69,7 @@ enum Step {
     Round(u32),
     /// What is behind this rectangle of it measured, or nothing.
     Gauge(Option<Rectangle<f64, Logical>>),
+    Tint(Option<Rectangle<f64, Logical>>),
     End,
 }
 
@@ -180,6 +181,40 @@ pub struct Gauged {
     pub placed: Option<Rectangle<f64, Physical>>,
 }
 
+/// A rectangle of a canvas the color of the window shown at is told: in
+/// its surface's coordinates, and in its output's pixels as last drawn.
+#[derive(Debug, Clone, Copy)]
+pub struct Tinted {
+    pub rect: Rectangle<f64, Logical>,
+    pub placed: Option<Rectangle<f64, Physical>>,
+    untinted: bool,
+}
+
+/// Tells the canvas of `surface` the color along the top of the window at
+/// its tint, or that none is there, once.
+pub fn tell_tint(surface: &WlSurface, tint: Option<[u8; 3]>) {
+    with_states(surface, |states| {
+        with_canvas(states, |canvas| {
+            let Some(tinted) = canvas.tint.as_mut() else {
+                return;
+            };
+            match tint {
+                Some([red, green, blue]) => {
+                    tinted.untinted = false;
+                    canvas
+                        .object
+                        .tinted(u32::from(red), u32::from(green), u32::from(blue));
+                }
+                None if !tinted.untinted => {
+                    tinted.untinted = true;
+                    canvas.object.untinted();
+                }
+                None => {}
+            }
+        });
+    });
+}
+
 /// Tells the canvas of `surface` how light what is behind its gauge is.
 pub fn tell_behind(surface: &WlSurface, light: u8) {
     with_states(surface, |states| {
@@ -207,6 +242,8 @@ pub struct Canvas {
     pub glass: Vec<crate::render::canvas::GlassPane>,
     /// What is behind part of it is measured, how light it is told.
     pub gauge: Option<Gauged>,
+    /// The color of the window shown at part of it is told.
+    pub tint: Option<Tinted>,
     pub floor: Id,
     /// When each spinner was made, which its arc goes round from.
     pub spinners: HashMap<NodeId, Instant>,
@@ -397,6 +434,7 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     shapes: crate::render::canvas::Shapes::default(),
                     glass: Vec::new(),
                     gauge: None,
+                    tint: None,
                     floor: Id::new(),
                     spinners: HashMap::new(),
                     spinning: false,
@@ -423,6 +461,15 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
             Step::Gauge(rect) => {
                 if let Some(canvas) = canvas.as_mut() {
                     canvas.gauge = rect.map(|rect| Gauged { rect, placed: None });
+                }
+            }
+            Step::Tint(rect) => {
+                if let Some(canvas) = canvas.as_mut() {
+                    canvas.tint = rect.map(|rect| Tinted {
+                        rect,
+                        placed: None,
+                        untinted: false,
+                    });
                 }
             }
             Step::End => *canvas = None,
@@ -487,7 +534,7 @@ pub fn pending_content(states: &SurfaceData) -> Option<bool> {
         .fold(None, |was, step| match step {
             Step::Bytes(_) => Some(true),
             Step::End => Some(false),
-            Step::Start { .. } | Step::Round(_) | Step::Gauge(_) => was,
+            Step::Start { .. } | Step::Round(_) | Step::Gauge(_) | Step::Tint(_) => was,
         })
 }
 
@@ -981,6 +1028,16 @@ impl Requests<MeridianCanvasV1> for Object {
                 let rect = (width > 0.0 && height > 0.0)
                     .then(|| Rectangle::new((x, y).into(), (width, height).into()));
                 pending(&self.0, |pending| pending.0.push(Step::Gauge(rect)));
+            }
+            meridian_canvas_v1::Request::Tint {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let rect = (width > 0.0 && height > 0.0)
+                    .then(|| Rectangle::new((x, y).into(), (width, height).into()));
+                pending(&self.0, |pending| pending.0.push(Step::Tint(rect)));
             }
             meridian_canvas_v1::Request::LaunchFrom {
                 serial,

@@ -214,6 +214,25 @@
       <arg name="height" type="fixed"/>
     </request>
 
+    <request name="tint" since="6">
+      <description summary="tell the colour along the top of a window">
+        From the next commit on, the compositor tells the colour along the
+        top of the window shown at this rectangle, in the surface's
+        coordinates, which may reach past the surface, as the room just
+        below a bar does. It is told with the tinted event, once at first
+        and whenever it changes, or with untinted while no window is shown
+        there: over the desktop, in the overview, or under another layer
+        surface. The colour is read from the window as composited, from a
+        few rows along its top, in from its edges past any border it draws
+        itself, only when those rows changed, at most a few times a second,
+        the last change always. A rectangle with no area stops it.
+      </description>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+    </request>
+
     <event name="started">
       <description summary="when a commit's animations began">
         Sent for a commit that started animations, once it is applied: the
@@ -251,6 +270,22 @@
         gauge, from 0 for black to 255 for white, as the eye judges it.
       </description>
       <arg name="light" type="uint"/>
+    </event>
+
+    <event name="tinted" since="6">
+      <description summary="the colour along the top of the window">
+        The colour most of the top rows of the window asked about with tint
+        are, each channel from 0 to 255 as displays encode it.
+      </description>
+      <arg name="red" type="uint"/>
+      <arg name="green" type="uint"/>
+      <arg name="blue" type="uint"/>
+    </event>
+
+    <event name="untinted" since="6">
+      <description summary="no window is shown where tint asked">
+        No window is shown at the rectangle asked about with tint.
+      </description>
     </event>
 
     <enum name="error">

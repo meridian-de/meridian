@@ -22,7 +22,7 @@ pub use self::pane::Placed;
 use self::{
     backdrop::Backdrop,
     chain::Chain,
-    gauge::Gauge,
+    gauge::{Gauge, Measure},
     pane::{Pane, pane_params},
 };
 use super::{OutputElement, Place, target::Target};
@@ -53,12 +53,17 @@ pub struct Panes {
     spare: Option<(Backdrop, Instant)>,
     /// What is behind each canvas measured, by the canvas' floor.
     gauges: HashMap<Id, Gauge>,
+    tints: HashMap<Id, Gauge>,
 }
 
 impl Panes {
     /// When a gauge wants a frame, to read or to take up its reading.
     pub fn gauge_due(&self) -> Option<Instant> {
-        self.gauges.values().filter_map(Gauge::due).min()
+        self.gauges
+            .values()
+            .chain(self.tints.values())
+            .filter_map(Gauge::due)
+            .min()
     }
 
     /// When the backdrop of glass gone is let go of, if one is kept.
@@ -403,7 +408,7 @@ pub fn gauge(
             .get(&key)
             .is_none_or(|gauge| gauge.area() != area)
         {
-            match Gauge::new(renderer, area) {
+            match Gauge::new(renderer, area, Measure::Light) {
                 Ok(gauge) => {
                     panes.gauges.insert(key, gauge);
                 }
@@ -416,11 +421,83 @@ pub fn gauge(
         let Some(gauge) = panes.gauges.get_mut(&key) else {
             continue;
         };
-        if let Some(light) = gauge.measure(renderer, &elements[floor + 1..], clear, now) {
+        if let Some([light, ..]) = gauge.measure(renderer, &elements[floor + 1..], clear, now) {
             told.push((surface.clone(), light));
         }
     }
     panes.gauges.retain(|key, _| seen.contains(key));
+    told
+}
+
+/// Reads the color along the top of the window each canvas on `output`
+/// asks about, among its `elements` before any glass goes in, `rows`
+/// telling which rows of which window, if any, a canvas' rectangle in the
+/// layout is over: the canvases to tell, and what to tell each.
+pub fn tint(
+    renderer: &mut Renderer,
+    output: &Output,
+    canvases: &[WlSurface],
+    (clear, elements): ([f32; 4], &[OutputElement]),
+    panes: &mut Panes,
+    rows: impl Fn(&WlSurface, Rectangle<f64, Logical>) -> Option<Rectangle<f64, Logical>>,
+) -> Vec<(WlSurface, Option<[u8; 3]>)> {
+    let Some(size) = output.current_mode().map(|mode| mode.size) else {
+        return Vec::new();
+    };
+    let whole = Rectangle::from_size(output.current_transform().transform_size(size));
+    let (scale, origin) = (output.current_scale(), output.current_location().to_f64());
+    let now = Instant::now();
+    let mut seen = Vec::new();
+    let mut told = Vec::new();
+    for surface in canvases.iter().filter(|surface| surface.is_alive()) {
+        let found = with_states(surface, |states| {
+            with_canvas(states, |canvas| {
+                let placed = canvas.tint.as_ref()?.placed?;
+                let floor = elements
+                    .iter()
+                    .position(|element| element.id == canvas.floor)?;
+                Some((canvas.floor, floor, placed))
+            })
+            .flatten()
+        });
+        let Some((key, floor, placed)) = found else {
+            continue;
+        };
+        let at = placed.to_logical(scale);
+        let at = Rectangle::new(at.loc + origin, at.size);
+        let area = rows(surface, at).and_then(|rows| {
+            Rectangle::new(rows.loc - origin, rows.size)
+                .to_physical_precise_round(scale)
+                .intersection(whole)
+        });
+        let Some(area) = area else {
+            told.push((surface.clone(), None));
+            continue;
+        };
+        seen.push(key);
+        if panes
+            .tints
+            .get(&key)
+            .is_none_or(|gauge| gauge.area() != area)
+        {
+            match Gauge::new(renderer, area, Measure::Tint) {
+                Ok(gauge) => {
+                    panes.tints.insert(key, gauge);
+                }
+                Err(error) => {
+                    tracing::warn!("cannot read the colour of a window: {error}");
+                    continue;
+                }
+            }
+        }
+        let Some(gauge) = panes.tints.get_mut(&key) else {
+            continue;
+        };
+        if let Some(color) = gauge.measure(renderer, &elements[floor + 1..], clear, now) {
+            told.push((surface.clone(), Some(color)));
+        }
+    }
+    panes.tints.retain(|key, _| seen.contains(key));
     told
 }
 

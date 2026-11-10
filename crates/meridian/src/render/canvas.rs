@@ -323,7 +323,10 @@ fn built(
     if let Some(gauge) = canvas.gauge.as_mut() {
         gauge.placed = Some(spot.exact(gauge.rect));
     }
-    if !glass.is_empty() || canvas.gauge.is_some() {
+    if let Some(tint) = canvas.tint.as_mut() {
+        tint.placed = Some(spot.exact(tint.rect));
+    }
+    if !glass.is_empty() || canvas.gauge.is_some() || canvas.tint.is_some() {
         // As a surface's glass does, the blur of what is behind the canvas
         // goes under all it draws, its panes in the order they come.
         let (panes, over): (Vec<_>, Vec<_>) = drawn

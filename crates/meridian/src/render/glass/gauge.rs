@@ -1,7 +1,8 @@
 //! How light what is behind part of a canvas is, for a bar with no plate
-//! to draw its text light or dark over: what is behind drawn again on its
-//! own where it changed, halved on the GPU down to a few texels, and read
-//! back once the GPU is done with it, never waited for.
+//! to draw its text light or dark over, or the color along the top of a
+//! window, for a bar to take: what is there drawn again on its own where
+//! it changed, halved on the GPU down to a few texels, and read back once
+//! the GPU is done with it, never waited for.
 
 use std::time::{Duration, Instant};
 
@@ -23,22 +24,35 @@ const TEXELS: i32 = 32;
 /// How far the lightness moves, of 255, before it is told again.
 const STEP: u8 = 13;
 
+/// What a gauge makes of what it reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    /// How light it is, the same in all three channels.
+    Light,
+    /// The color most of it is, told whenever it changes at all: a bar
+    /// filled with it has to meet what it is taken from without a seam.
+    Tint,
+}
+
 #[derive(Debug)]
 pub struct Gauge {
+    measure: Measure,
     backdrop: Backdrop,
     reading: Option<Readback>,
     read_at: Option<Instant>,
-    /// What is behind changed since it was last read.
+    /// What is there changed since it was last read.
     stale: bool,
-    told: Option<u8>,
+    told: Option<[u8; 3]>,
 }
 
 impl Gauge {
     pub fn new(
         renderer: &mut Renderer,
         area: Rectangle<i32, Physical>,
+        measure: Measure,
     ) -> Result<Self, VulkanError> {
         Ok(Self {
+            measure,
             backdrop: Backdrop::halved(renderer, area, halvings(area))?,
             reading: None,
             read_at: None,
@@ -52,15 +66,15 @@ impl Gauge {
     }
 
     /// Draws what changed of what is `below`, takes up a reading the GPU
-    /// is done with, and starts another once what is behind changed and
-    /// none ran lately: the lightness to tell, when it moved far enough.
+    /// is done with, and starts another once what is there changed and
+    /// none ran lately: what to tell, when it moved far enough.
     pub fn measure(
         &mut self,
         renderer: &mut Renderer,
         below: &[OutputElement],
         clear: [f32; 4],
         now: Instant,
-    ) -> Option<u8> {
+    ) -> Option<[u8; 3]> {
         match self.backdrop.update(renderer, below, clear) {
             Ok(changed) => self.stale |= changed,
             Err(error) => {
@@ -73,12 +87,20 @@ impl Gauge {
             .reading
             .take_if(|reading| reading.ready().unwrap_or(true))
         {
-            match reading.rgba() {
-                Ok(pixels) => {
-                    let light = lightness(&pixels);
-                    if self.told.is_none_or(|was| was.abs_diff(light) >= STEP) {
-                        self.told = Some(light);
-                        told = Some(light);
+            match reading.halves() {
+                Ok(texels) => {
+                    let (read, step) = match self.measure {
+                        Measure::Light => ([lightness(&texels); 3], STEP),
+                        Measure::Tint => (tint(&texels), 1),
+                    };
+                    let moved = |was: [u8; 3]| {
+                        was.iter()
+                            .zip(read)
+                            .any(|(was, read)| was.abs_diff(read) >= step)
+                    };
+                    if self.told.is_none_or(moved) {
+                        self.told = Some(read);
+                        told = Some(read);
                     }
                 }
                 Err(error) => tracing::warn!("cannot read what is behind a gauge: {error}"),
@@ -93,7 +115,7 @@ impl Gauge {
                 width,
                 height,
             };
-            match renderer.read(smallest, region) {
+            match renderer.read_halves(smallest, region) {
                 Ok(reading) => {
                     self.reading = Some(reading);
                     self.read_at = Some(now);
@@ -127,22 +149,51 @@ fn halvings(area: Rectangle<i32, Physical>) -> u32 {
     times.max(1)
 }
 
-/// The mean lightness of `pixels`, RGBA in light, as the eye judges it:
+fn luminance([red, green, blue, _]: [f32; 4]) -> f32 {
+    0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+
+/// The mean lightness of `texels`, RGBA in light, as the eye judges it:
 /// each one's luminance taken back to the curve displays encode with, and
 /// those averaged, so that a thin bright edge does not outweigh the dark
 /// most of it is.
-fn lightness(pixels: &[u8]) -> u8 {
-    let (sum, count) = pixels
-        .chunks_exact(4)
-        .fold((0.0, 0_u32), |(sum, count), pixel| {
-            let [red, green, blue] = [pixel[0], pixel[1], pixel[2]].map(f64::from);
-            let luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255.0;
-            (sum + luminance.clamp(0.0, 1.0).powf(1.0 / 2.2), count + 1)
-        });
-    if count == 0 {
+fn lightness(texels: &[[f32; 4]]) -> u8 {
+    if texels.is_empty() {
         return 0;
     }
-    (sum / f64::from(count) * 255.0).round() as u8
+    let sum: f32 = texels
+        .iter()
+        .map(|&texel| luminance(texel).clamp(0.0, 1.0).powf(1.0 / 2.2))
+        .sum();
+    #[expect(clippy::cast_precision_loss, reason = "a few texels")]
+    let mean = sum / texels.len() as f32;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "from 0 to 255"
+    )]
+    let light = (mean * 255.0).round() as u8;
+    light
+}
+
+fn tint(texels: &[[f32; 4]]) -> [u8; 3] {
+    let mut sorted = texels.to_vec();
+    sorted.sort_by(|a, b| luminance(*a).total_cmp(&luminance(*b)));
+    let Some(&[red, green, blue, _]) = sorted.get(sorted.len() / 2) else {
+        return [0; 3];
+    };
+    [red, green, blue].map(encoded)
+}
+
+fn encoded(light: f32) -> u8 {
+    let encoded = light.clamp(0.0, 1.0).powf(1.0 / 2.2);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "from 0 to 255"
+    )]
+    let byte = (encoded * 255.0).round() as u8;
+    byte
 }
 
 #[cfg(test)]
@@ -159,11 +210,22 @@ mod tests {
 
     #[test]
     fn mid_grey_in_light_is_judged_about_half_as_light_as_white() {
-        assert_eq!(lightness(&[255, 255, 255, 255]), 255);
-        assert_eq!(lightness(&[0, 0, 0, 255]), 0);
-        let grey = lightness(&[56, 56, 56, 255]);
+        assert_eq!(lightness(&[[1.0; 4]]), 255);
+        assert_eq!(lightness(&[[0.0, 0.0, 0.0, 1.0]]), 0);
+        let grey = lightness(&[[0.22, 0.22, 0.22, 1.0]]);
         assert!((120..=136).contains(&grey), "{grey}");
-        let half = lightness(&[0, 0, 0, 255, 255, 255, 255, 255]);
+        let half = lightness(&[[0.0, 0.0, 0.0, 1.0], [1.0; 4]]);
         assert_eq!(half, 128, "black beside white");
+    }
+
+    #[test]
+    fn a_header_s_tint_is_its_own_colour_past_what_is_on_it() {
+        // #242424 in light, a white title and a blue button among it.
+        let header = [0.0134, 0.0134, 0.0134, 1.0];
+        let mut texels = vec![header; 7];
+        texels.push([1.0; 4]);
+        texels.push([0.0, 0.1, 0.9, 1.0]);
+        assert_eq!(tint(&texels), [36, 36, 36]);
+        assert_eq!(tint(&[]), [0, 0, 0]);
     }
 }

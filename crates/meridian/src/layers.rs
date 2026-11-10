@@ -573,6 +573,24 @@ fn desktop_menu_under(
     })
 }
 
+/// Whether a layer surface over the windows of `output` but `apart` takes
+/// the pointer at a point in the layout.
+pub fn layer_over(
+    shell: &Shell,
+    output: &Output,
+    point: Point<f64, Logical>,
+    apart: &WlSurface,
+) -> bool {
+    layer_under(
+        shell,
+        output,
+        shell.layers_above(output),
+        point,
+        |surface| surface.wl_surface() != apart,
+    )
+    .is_some()
+}
+
 fn layer_under(
     shell: &Shell,
     output: &Output,
