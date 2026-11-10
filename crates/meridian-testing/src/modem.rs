@@ -14,8 +14,16 @@ use glib::{
 use crate::{Service, Session};
 
 pub const MODEM_PATH: &str = "/org/freedesktop/ModemManager1/Modem/0";
+const SIM_PATH: &str = "/org/freedesktop/ModemManager1/SIM/0";
+/// The number of the modem's SIM.
+pub const ICCID: &str = "8949000000000000001";
 const MODEM: &str = "org.freedesktop.ModemManager1.Modem";
 const MODEM_3GPP: &str = "org.freedesktop.ModemManager1.Modem.Modem3gpp";
+const SIM_XML: &str = r#"<node><interface name="org.freedesktop.ModemManager1.Sim">
+  <property name="SimIdentifier" type="s" access="read"/>
+  <property name="OperatorIdentifier" type="s" access="read"/>
+  <property name="OperatorName" type="s" access="read"/>
+</interface></node>"#;
 const OBJECT_MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.DBus.ObjectManager">
   <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
 </interface></node>"#;
@@ -28,7 +36,8 @@ pub struct ModemManager {
 }
 
 impl ModemManager {
-    /// With a modem registered on Home Mobile over LTE, its signal at 64%.
+    /// With a modem registered on Home Mobile over LTE, its signal at 64%,
+    /// and Home Mobile's SIM in it.
     pub fn start(session: &Session) -> Self {
         let interface = |properties: &[(&str, Variant)]| {
             properties
@@ -43,6 +52,12 @@ impl ModemManager {
                     ("State", 8i32.to_variant()),
                     ("SignalQuality", (64u32, true).to_variant()),
                     ("AccessTechnologies", (1u32 << 14).to_variant()),
+                    (
+                        "Sim",
+                        ObjectPath::try_from(SIM_PATH)
+                            .expect("an object path")
+                            .to_variant(),
+                    ),
                 ]),
             ),
             (
@@ -63,6 +78,15 @@ impl ModemManager {
                     let modem = managed.lock().expect("the modem").clone();
                     Ok(Some((HashMap::from([(path, modem)]),).to_variant()))
                 },
+            )
+            .properties(
+                SIM_PATH,
+                SIM_XML,
+                &[
+                    ("SimIdentifier", ICCID.to_variant()),
+                    ("OperatorIdentifier", "26201".to_variant()),
+                    ("OperatorName", "Home Mobile".to_variant()),
+                ],
             )
             .start(session.system_bus().address());
         Self { service, modem }

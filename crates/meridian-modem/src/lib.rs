@@ -1,6 +1,6 @@
 //! Mobile modems as `ModemManager` tells of them on the system bus: how far
-//! along each is, the network it is registered on, how strong its signal is
-//! and the technology it reaches the network over.
+//! along each is, its SIM, the network it is registered on, how strong its
+//! signal is and the technology it reaches the network over.
 
 use std::{
     cell::RefCell,
@@ -8,12 +8,13 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use glib::variant::ObjectPath;
+use glib::variant::{ObjectPath, ToVariant};
 
 const SERVICE: &str = "org.freedesktop.ModemManager1";
 const PATH: &str = "/org/freedesktop/ModemManager1";
 const MODEM: &str = "org.freedesktop.ModemManager1.Modem";
 const MODEM_3GPP: &str = "org.freedesktop.ModemManager1.Modem.Modem3gpp";
+const SIM: &str = "org.freedesktop.ModemManager1.Sim";
 
 type Properties = HashMap<String, glib::Variant>;
 type Objects = HashMap<ObjectPath, HashMap<String, Properties>>;
@@ -21,9 +22,10 @@ type Objects = HashMap<ObjectPath, HashMap<String, Properties>>;
 /// How far along a modem is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum State {
-    /// It cannot be used: without a SIM, broken, or still starting.
+    /// It cannot be used: broken, or still starting.
     #[default]
     Unusable,
+    NoSim,
     /// Its SIM waits for a PIN or a PUK.
     Locked,
     /// Its radio is off.
@@ -34,8 +36,10 @@ pub enum State {
 }
 
 impl State {
-    fn from_raw(state: i32) -> Self {
+    fn from_raw(state: i32, failed: u32) -> Self {
         match state {
+            // The SIM missing, or an eSIM with nothing on it.
+            -1 if matches!(failed, 2 | 5) => Self::NoSim,
             2 => Self::Locked,
             3..=5 => Self::Off,
             6 | 7 => Self::Searching,
@@ -139,22 +143,41 @@ pub struct Modem {
     pub roaming: bool,
     /// The network it is registered on, by name.
     pub operator: String,
+    /// The SIM in use, once it is read.
+    pub sim: Option<Sim>,
+}
+
+/// A SIM card, or an eSIM's profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sim {
+    pub path: String,
+    /// The number of the card itself, which nothing else has.
+    pub iccid: String,
+    /// Its operator's country and network codes, as one number.
+    pub operator_code: String,
+    pub operator: String,
 }
 
 fn get<T: glib::variant::FromVariant>(properties: &Properties, key: &str) -> Option<T> {
     properties.get(key)?.get()
 }
 
-fn modems(objects: &Objects) -> Vec<Modem> {
-    let mut modems: Vec<Modem> = objects
+fn modems(objects: &Objects) -> Vec<(Modem, Option<String>)> {
+    let mut modems: Vec<(Modem, Option<String>)> = objects
         .iter()
         .filter_map(|(path, interfaces)| {
             let modem = interfaces.get(MODEM)?;
             let network = interfaces.get(MODEM_3GPP);
             let registration = network.and_then(|network| get::<u32>(network, "RegistrationState"));
-            Some(Modem {
+            let sim = get::<ObjectPath>(modem, "Sim")
+                .map(|sim| sim.as_str().to_owned())
+                .filter(|sim| sim != "/");
+            let read = Modem {
                 path: path.as_str().to_owned(),
-                state: State::from_raw(get(modem, "State").unwrap_or(0)),
+                state: State::from_raw(
+                    get(modem, "State").unwrap_or(0),
+                    get(modem, "StateFailedReason").unwrap_or(0),
+                ),
                 signal: get::<(u32, bool)>(modem, "SignalQuality").map_or(0, |(signal, _)| {
                     u8::try_from(signal.min(100)).unwrap_or(100)
                 }),
@@ -164,16 +187,54 @@ fn modems(objects: &Objects) -> Vec<Modem> {
                 operator: network
                     .and_then(|network| get(network, "OperatorName"))
                     .unwrap_or_default(),
-            })
+                sim: None,
+            };
+            Some((read, sim))
         })
         .collect();
-    modems.sort_by(|a, b| a.path.cmp(&b.path));
+    modems.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
     modems
 }
 
-/// The modems as they are now: none without `ModemManager`, which is never
-/// started for the asking.
-pub async fn read(connection: &gio::DBusConnection) -> Vec<Modem> {
+fn sim(path: &str, properties: &Properties) -> Sim {
+    let text = |key: &str| get::<String>(properties, key).unwrap_or_default();
+    Sim {
+        path: path.to_owned(),
+        iccid: text("SimIdentifier"),
+        operator_code: text("OperatorIdentifier"),
+        operator: text("OperatorName"),
+    }
+}
+
+/// The SIMs read so far, by their paths. One at a path stays as it is until
+/// it is taken out, so each is read once.
+type Sims = RefCell<HashMap<String, Sim>>;
+
+async fn read_sim(connection: &gio::DBusConnection, path: &str) -> Option<Sim> {
+    let reply = connection
+        .call_future(
+            Some(SERVICE),
+            path,
+            "org.freedesktop.DBus.Properties",
+            "GetAll",
+            Some(&(SIM,).to_variant()),
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            -1,
+        )
+        .await;
+    match reply {
+        Ok(reply) => reply
+            .get::<(Properties,)>()
+            .map(|(properties,)| sim(path, &properties)),
+        Err(error) => {
+            tracing::debug!("the SIM at {path} is not read: {error}");
+            None
+        }
+    }
+}
+
+async fn read_with(connection: &gio::DBusConnection, sims: &Sims) -> Vec<Modem> {
     let reply = connection
         .call_future(
             Some(SERVICE),
@@ -186,7 +247,7 @@ pub async fn read(connection: &gio::DBusConnection) -> Vec<Modem> {
             -1,
         )
         .await;
-    match reply {
+    let found = match reply {
         Ok(reply) => reply
             .get::<(Objects,)>()
             .map(|(objects,)| modems(&objects))
@@ -195,7 +256,32 @@ pub async fn read(connection: &gio::DBusConnection) -> Vec<Modem> {
             tracing::debug!("ModemManager's modems are not read: {error}");
             Vec::new()
         }
+    };
+    sims.borrow_mut()
+        .retain(|path, _| found.iter().any(|(_, sim)| sim.as_ref() == Some(path)));
+    let mut read = Vec::new();
+    for (mut modem, path) in found {
+        if let Some(path) = path {
+            let kept = sims.borrow().get(&path).cloned();
+            modem.sim = if kept.is_some() {
+                kept
+            } else {
+                let sim = read_sim(connection, &path).await;
+                if let Some(sim) = &sim {
+                    sims.borrow_mut().insert(path, sim.clone());
+                }
+                sim
+            };
+        }
+        read.push(modem);
     }
+    read
+}
+
+/// The modems as they are now: none without `ModemManager`, which is never
+/// started for the asking.
+pub async fn read(connection: &gio::DBusConnection) -> Vec<Modem> {
+    read_with(connection, &Sims::default()).await
 }
 
 /// Follows `ModemManager`, telling of its modems once they are read and each
@@ -205,6 +291,7 @@ pub struct Watch {
     connection: gio::DBusConnection,
     changed: Box<dyn Fn(Vec<Modem>)>,
     told: RefCell<Option<Vec<Modem>>>,
+    sims: Sims,
     reading: RefCell<Option<glib::JoinHandle<()>>>,
     following: RefCell<Option<gio::SignalSubscription>>,
     unwatch: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -220,6 +307,7 @@ impl Watch {
             connection: connection.clone(),
             changed: Box::new(changed),
             told: RefCell::default(),
+            sims: Sims::default(),
             reading: RefCell::default(),
             following: RefCell::default(),
             unwatch: RefCell::default(),
@@ -259,10 +347,10 @@ impl Watch {
         let weak = Rc::downgrade(self);
         let connection = self.connection.clone();
         let reading = glib::spawn_future_local(async move {
-            let modems = read(&connection).await;
             let Some(watch) = weak.upgrade() else {
                 return;
             };
+            let modems = read_with(&connection, &watch.sims).await;
             if watch.told.borrow().as_ref() != Some(&modems) {
                 watch.told.replace(Some(modems.clone()));
                 (watch.changed)(modems);
@@ -287,8 +375,6 @@ impl Drop for Watch {
 
 #[cfg(test)]
 mod tests {
-    use glib::variant::ToVariant;
-
     use super::*;
 
     fn object(
@@ -343,6 +429,12 @@ mod tests {
                             ("State", 11i32.to_variant()),
                             ("SignalQuality", (64u32, true).to_variant()),
                             ("AccessTechnologies", (1u32 << 14).to_variant()),
+                            (
+                                "Sim",
+                                ObjectPath::try_from("/org/freedesktop/ModemManager1/SIM/3")
+                                    .expect("an object path")
+                                    .to_variant(),
+                            ),
                         ],
                     ),
                     (
@@ -356,7 +448,19 @@ mod tests {
             ),
             object(
                 "/org/freedesktop/ModemManager1/Modem/0",
-                &[(MODEM, &[("State", (-1i32).to_variant())])],
+                &[(
+                    MODEM,
+                    &[
+                        ("State", (-1i32).to_variant()),
+                        ("StateFailedReason", 2u32.to_variant()),
+                        (
+                            "Sim",
+                            ObjectPath::try_from("/")
+                                .expect("an object path")
+                                .to_variant(),
+                        ),
+                    ],
+                )],
             ),
             object("/org/freedesktop/ModemManager1/Other", &[("other", &[])]),
         ]
@@ -364,25 +468,57 @@ mod tests {
         assert_eq!(
             modems(&objects),
             [
-                Modem {
-                    path: "/org/freedesktop/ModemManager1/Modem/0".to_owned(),
-                    ..Modem::default()
-                },
-                Modem {
-                    path: "/org/freedesktop/ModemManager1/Modem/1".to_owned(),
-                    state: State::Registered,
-                    signal: 64,
-                    technology: Some(Technology::Lte),
-                    roaming: true,
-                    operator: "Far Mobile".to_owned(),
-                },
+                (
+                    Modem {
+                        path: "/org/freedesktop/ModemManager1/Modem/0".to_owned(),
+                        state: State::NoSim,
+                        ..Modem::default()
+                    },
+                    None
+                ),
+                (
+                    Modem {
+                        path: "/org/freedesktop/ModemManager1/Modem/1".to_owned(),
+                        state: State::Registered,
+                        signal: 64,
+                        technology: Some(Technology::Lte),
+                        roaming: true,
+                        operator: "Far Mobile".to_owned(),
+                        sim: None,
+                    },
+                    Some("/org/freedesktop/ModemManager1/SIM/3".to_owned())
+                ),
             ]
         );
     }
 
     #[test]
+    fn a_sim_is_read_with_its_operator() {
+        let properties: Properties = [
+            ("SimIdentifier", "8949000000000000001"),
+            ("OperatorIdentifier", "26201"),
+            ("OperatorName", "Home Mobile"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value.to_variant()))
+        .collect();
+        assert_eq!(
+            sim("/sim", &properties),
+            Sim {
+                path: "/sim".to_owned(),
+                iccid: "8949000000000000001".to_owned(),
+                operator_code: "26201".to_owned(),
+                operator: "Home Mobile".to_owned(),
+            }
+        );
+    }
+
+    #[test]
     fn a_modem_is_as_far_along_as_its_state_says() {
-        let states = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(State::from_raw);
+        let states =
+            [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(|state| State::from_raw(state, 0));
+        assert_eq!(State::from_raw(-1, 2), State::NoSim);
+        assert_eq!(State::from_raw(-1, 3), State::Unusable);
         assert_eq!(
             states,
             [

@@ -8,8 +8,11 @@
 //! with another while the traffic leaves through a VPN or an exit node.
 //! A modem `ModemManager` tells of has its signal's bars there too, with
 //! the letters of what it reaches its network over while it carries data.
+//! Such a modem has a tile of its own (`mobile`) and is no link here.
 //! What `NetworkManager` says is read in the background, once for any
 //! number of changes close together.
+
+mod mobile;
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
@@ -190,6 +193,8 @@ fn chosen(links: &[Link]) -> Option<&Link> {
 pub(in crate::bar) struct Snapshot {
     running: bool,
     links: Vec<Link>,
+    modem_links: Vec<Link>,
+    gsm: Vec<mobile::Gsm>,
     wifi_device: Option<String>,
     wifi_on: bool,
     wifi_coming_up: bool,
@@ -209,6 +214,7 @@ pub(in crate::bar) enum Heard {
     Running(bool),
     Changed,
     Modems(Vec<Modem>),
+    Mobile(mobile::Heard),
     Strength(String, u8),
     Settled,
     Read(Box<Snapshot>),
@@ -230,6 +236,7 @@ pub(super) struct Network {
     snapshot: Snapshot,
     modems: Vec<Mobile>,
     switched: Option<bool>,
+    data_switched: Option<bool>,
     vpn_asked: Option<bool>,
     settling: Option<Timer>,
     reading: Option<glib::JoinHandle<()>>,
@@ -262,6 +269,7 @@ impl Network {
             snapshot: Snapshot::default(),
             modems: Vec::new(),
             switched: None,
+            data_switched: None,
             vpn_asked: None,
             settling: None,
             reading: None,
@@ -311,6 +319,19 @@ impl Network {
                 }
             })
             .collect();
+    }
+
+    fn sort_modem_links(&mut self) {
+        let snapshot = &mut self.snapshot;
+        if self.modems.is_empty() {
+            snapshot.links.append(&mut snapshot.modem_links);
+        } else {
+            let (modems, links) = std::mem::take(&mut snapshot.links)
+                .into_iter()
+                .partition(|link| link.kind == LinkKind::Mobile);
+            snapshot.links = links;
+            snapshot.modem_links.extend::<Vec<Link>>(modems);
+        }
     }
 
     fn call(&self, path: &str, interface: &str, method: &str, parameters: Option<glib::Variant>) {
@@ -363,7 +384,12 @@ impl Bars {
                 self.network_changed();
             }
             Heard::Changed => self.network_changed(),
-            Heard::Modems(modems) => self.center.network.modems_told(modems),
+            Heard::Modems(modems) => {
+                self.center.network.modems_told(modems);
+                self.center.network.sort_modem_links();
+                self.center.place_mobile_data();
+            }
+            Heard::Mobile(heard) => self.mobile_heard(heard),
             Heard::Strength(path, strength) => {
                 let snapshot = &mut self.center.network.snapshot;
                 if let Some(point) = snapshot
@@ -384,6 +410,7 @@ impl Bars {
                 let network = &mut self.center.network;
                 network.reading = None;
                 network.switched = None;
+                network.data_switched = None;
                 let mut snapshot = *snapshot;
                 for point in &mut snapshot.in_reach {
                     if let Some(shown) =
@@ -394,6 +421,7 @@ impl Bars {
                 }
                 snapshot.points = strongest(&snapshot.in_reach, &snapshot.active_point);
                 network.snapshot = snapshot;
+                network.sort_modem_links();
             }
             Heard::Switch => {
                 let network = &mut self.center.network;
@@ -894,7 +922,7 @@ impl Bars {
 
     fn modem_indicator(&self) -> Option<View<Message>> {
         let network = &self.center.network;
-        let (shown, carries) = modem_shown(&network.modems, &network.snapshot.links)?;
+        let (shown, carries) = modem_shown(&network.modems, &network.snapshot.modem_links)?;
         let modem = &shown.modem;
         let registered = modem.state == State::Registered;
         let letters = match (registered, modem.roaming, carries) {
@@ -1177,12 +1205,29 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
         snapshot.wifi_device = Some(path);
     }
     snapshot.points = strongest(&snapshot.in_reach, &snapshot.active_point);
+    let saved = saved_connections(connection).await;
+    snapshot.gsm = saved
+        .iter()
+        .filter(|(_, settings)| {
+            (settings.get("connection"))
+                .and_then(|about| get::<String>(about, "type"))
+                .is_some_and(|kind| kind == "gsm")
+        })
+        .map(|(path, settings)| mobile::Gsm {
+            path: path.clone(),
+            settings: settings.clone(),
+        })
+        .collect();
     (snapshot.vpns, snapshot.tunnel_up) =
-        vpns(connection, &paths_of(&manager, "ActiveConnections")).await;
+        vpns(connection, &paths_of(&manager, "ActiveConnections"), saved).await;
     snapshot
 }
 
-async fn vpns(connection: &gio::DBusConnection, actives: &[String]) -> (Vec<Vpn>, bool) {
+async fn vpns(
+    connection: &gio::DBusConnection,
+    actives: &[String],
+    saved: Vec<(String, HashMap<String, Properties>)>,
+) -> (Vec<Vpn>, bool) {
     let mut up = HashMap::new();
     let mut tunnel_up = false;
     for active in actives {
@@ -1198,8 +1243,7 @@ async fn vpns(connection: &gio::DBusConnection, actives: &[String]) -> (Vec<Vpn>
             ),
         );
     }
-    let mut vpns: Vec<Vpn> = saved_connections(connection)
-        .await
+    let mut vpns: Vec<Vpn> = saved
         .into_iter()
         .filter_map(|(path, settings)| {
             let about = settings.get("connection")?;

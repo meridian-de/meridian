@@ -39,6 +39,7 @@ const DEFAULT_LAYOUT: &[(&str, Size)] = &[
     ("night-light", Size::Small),
     ("display", Size::Medium),
     ("sound", Size::Medium),
+    (MOBILE_DATA, Size::Medium),
     ("do-not-disturb", Size::Medium),
     ("glass", Size::Medium),
     (AUTO_BRIGHTNESS, Size::Medium),
@@ -47,6 +48,8 @@ const DEFAULT_LAYOUT: &[(&str, Size)] = &[
 ];
 pub(super) const AUTO_BRIGHTNESS: &str = "auto-brightness";
 pub(super) const AUTO_BRIGHTNESS_PLACED: &str = "auto-brightness-placed";
+pub(super) const MOBILE_DATA: &str = "mobile-data";
+pub(super) const MOBILE_DATA_PLACED: &str = "mobile-data-placed";
 const MADE_PREFIX: &str = "custom:";
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
 const TILE_SIZES: &[Size] = &[Size::Medium, Size::Small];
@@ -158,6 +161,14 @@ pub(super) const CONTROLS: &[Control] = &[
         icon: Cow::Borrowed("bluetooth-active-symbolic"),
         sizes: TILE_SIZES,
         settings_page: Some("bluetooth"),
+        made: None,
+    },
+    Control {
+        id: Cow::Borrowed(MOBILE_DATA),
+        title: Cow::Borrowed(gettext_noop("Mobile Data")),
+        icon: Cow::Borrowed("network-cellular-signal-excellent-symbolic"),
+        sizes: TILE_SIZES,
+        settings_page: Some("mobile-network"),
         made: None,
     },
     Control {
@@ -373,6 +384,7 @@ impl Bars {
             made if made.starts_with(MADE_PREFIX) => true,
             "network" => self.center.network.shows(),
             "bluetooth" => self.center.bluetooth.shows(),
+            MOBILE_DATA => self.center.network.mobile_shows(),
             "stream" => self.stream_shows(),
             "display" => self.display_shows(),
             "sound" => self.center.volume().is_some(),
@@ -487,6 +499,7 @@ impl Bars {
             "media" => self.media_view(style, size),
             "network" => self.network_view(style, size),
             "bluetooth" => self.bluetooth_view(style, size),
+            MOBILE_DATA => self.mobile_view(style, size),
             "stream" => self.stream_view(style, size),
             "display" => self.display_view(style),
             "sound" => self.sound_view(style),

@@ -30,7 +30,7 @@ pub use self::{
     client::Client,
     clients::{Copier, Input, InputMethod, Keys, Locker, Locking, Paster, TextField, Window},
     compositor::{Compositor, Path},
-    modem::{MODEM_PATH, ModemManager},
+    modem::{ICCID, MODEM_PATH, ModemManager},
     player::{PLAYER_PATH, Song, idle_player, player},
     service::{Answer, Call, FdAnswer, Properties, Reply, Service, ServiceBuilder},
     session::{Session, SessionBuilder},

@@ -32,7 +32,7 @@ use meridian_toolkit::{
 };
 
 use self::{
-    controls::{AUTO_BRIGHTNESS, AUTO_BRIGHTNESS_PLACED},
+    controls::{AUTO_BRIGHTNESS, AUTO_BRIGHTNESS_PLACED, MOBILE_DATA, MOBILE_DATA_PLACED},
     parts::{TOP_BUTTON, TOP_SYMBOL, choice, page, top_button},
     sound::{KeyStep, Slider, volume_icon},
 };
@@ -88,6 +88,7 @@ pub(super) enum Page {
     Inputs,
     Gallery,
     Network,
+    Mobile,
     Bluetooth,
     Stream,
     Hdr,
@@ -292,30 +293,56 @@ impl Center {
     }
 
     fn place_auto_brightness(&self) {
+        self.place_once(
+            AUTO_BRIGHTNESS,
+            AUTO_BRIGHTNESS_PLACED,
+            self.light_sensor(),
+            |layout| (layout.iter()).position(|(id, _)| id == "display" || id == "sound"),
+        );
+    }
+
+    /// Puts Mobile Data on the controls the first time a modem is seen, as
+    /// Automatic Brightness is: after the sliders, which the default has at
+    /// the end of its first page, so that nothing on that page moves.
+    fn place_mobile_data(&self) {
+        self.place_once(
+            MOBILE_DATA,
+            MOBILE_DATA_PLACED,
+            self.network.mobile_shows(),
+            |layout| {
+                (layout.iter())
+                    .rposition(|(id, _)| id == "display" || id == "sound")
+                    .map(|at| at + 1)
+            },
+        );
+    }
+
+    fn place_once(
+        &self,
+        id: &str,
+        placed: &str,
+        seen: bool,
+        before: impl Fn(&[(String, Size)]) -> Option<usize>,
+    ) {
         let Some(settings) = self
             .settings
             .layout
             .as_ref()
-            .filter(|settings| settings.has_key(AUTO_BRIGHTNESS_PLACED))
+            .filter(|settings| settings.has_key(placed))
         else {
             return;
         };
-        if settings.boolean(AUTO_BRIGHTNESS_PLACED) || !self.light_sensor() {
+        if settings.boolean(placed) || !seen {
             return;
         }
         let mut layout = self.layout();
-        if settings.user_value("layout").is_some()
-            && !layout.iter().any(|(id, _)| id == AUTO_BRIGHTNESS)
-        {
-            let at = layout
-                .iter()
-                .position(|(id, _)| id == "display" || id == "sound")
-                .unwrap_or(layout.len());
-            layout.insert(at, (AUTO_BRIGHTNESS.to_owned(), Size::Medium));
+        if settings.user_value("layout").is_some() && !layout.iter().any(|(kept, _)| kept == id) {
+            let at = before(&layout).unwrap_or(layout.len());
+            layout.insert(at, (id.to_owned(), Size::Medium));
             self.keep(&layout);
         }
-        if let Err(error) = settings.set_boolean(AUTO_BRIGHTNESS_PLACED, true) {
-            tracing::warn!("cannot keep that Automatic Brightness was placed: {error}");
+        if let Err(error) = settings.set_boolean(placed, true) {
+            tracing::warn!("cannot keep that {id} was placed: {error}");
         }
     }
 
@@ -847,6 +874,7 @@ impl Bars {
             }
             Page::Gallery => self.gallery_page(style),
             Page::Network => self.network_page(style),
+            Page::Mobile => self.mobile_page(style),
             Page::Bluetooth => self.bluetooth_page(style),
             Page::Stream => self.stream_page(style),
             Page::Hdr => self.hdr_page(style),

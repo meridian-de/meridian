@@ -17,8 +17,8 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 use meridian_testing::{
-    Call, Client, Compositor, Image, KeyAction, MODEM_PATH, ModemManager, PLAYER_PATH, Properties,
-    Service, ServiceBuilder, Session, Song, Tailscaled, Window, wait_until,
+    Call, Client, Compositor, ICCID, Image, KeyAction, MODEM_PATH, ModemManager, PLAYER_PATH,
+    Properties, Service, ServiceBuilder, Session, Song, Tailscaled, Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -90,6 +90,7 @@ const WIFI: &str = "/org/freedesktop/NetworkManager/Devices/2";
 const PORT: &str = "/org/freedesktop/NetworkManager/Devices/3";
 const PHONE: &str = "/org/freedesktop/NetworkManager/Devices/4";
 const MOBILE: &str = "/org/freedesktop/NetworkManager/Devices/5";
+const MOBILE_SAVED: &str = "/org/freedesktop/NetworkManager/Settings/3";
 const HOME: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
 const CAFE: &str = "/org/freedesktop/NetworkManager/AccessPoint/2";
 const FAR: &str = "/org/freedesktop/NetworkManager/AccessPoint/3";
@@ -116,6 +117,7 @@ const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManag
 </interface></node>"#;
 const DEVICE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Device">
   <method name="Disconnect"/>
+  <property name="Autoconnect" type="b" access="readwrite"/>
   <property name="DeviceType" type="u" access="read"/>
   <property name="State" type="u" access="read"/>
   <property name="Managed" type="b" access="read"/>
@@ -145,6 +147,10 @@ const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.NetworkMana
 </interface></node>"#;
 const CONNECTION_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings.Connection">
   <method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method>
+</interface></node>"#;
+const MOBILE_SAVED_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings.Connection">
+  <method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method>
+  <method name="Update"><arg type="a{sa{sv}}" direction="in"/></method>
 </interface></node>"#;
 const VPN_ACTIVE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Connection.Active">
   <property name="Id" type="s" access="read"/>
@@ -370,24 +376,62 @@ fn network_manager(session: &Session, vpn: bool) -> Service {
             &[("Id", "Wired connection 1".to_variant())],
         )
         .object(&format!("{NM}/Settings"), SETTINGS_XML, move |_| {
-            let saved = if vpn { vec![path(OFFICE)] } else { Vec::new() };
+            let mut saved = vec![path(MOBILE_SAVED)];
+            if vpn {
+                saved.push(path(OFFICE));
+            }
             Ok(Some((saved,).to_variant()))
         });
     mobile(tunnel(office(builder))).start(session.system_bus().address())
 }
 
 fn mobile(builder: ServiceBuilder) -> ServiceBuilder {
-    builder.properties(
-        MOBILE,
-        DEVICE_XML,
-        &[
-            ("DeviceType", 8u32.to_variant()),
-            ("State", 100u32.to_variant()),
-            ("Managed", true.to_variant()),
-            ("ActiveConnection", path("/").to_variant()),
-            ("Udi", MODEM_PATH.to_variant()),
-        ],
-    )
+    let settings = HashMap::from([
+        (
+            "connection".to_owned(),
+            HashMap::from([
+                ("id".to_owned(), "Home Mobile".to_variant()),
+                ("type".to_owned(), "gsm".to_variant()),
+            ]),
+        ),
+        (
+            "gsm".to_owned(),
+            HashMap::from([
+                ("apn".to_owned(), "internet".to_variant()),
+                ("sim-id".to_owned(), ICCID.to_variant()),
+                ("home-only".to_owned(), true.to_variant()),
+            ]),
+        ),
+    ]);
+    builder
+        .object_with_properties(
+            MOBILE,
+            DEVICE_XML,
+            &[
+                ("DeviceType", 8u32.to_variant()),
+                ("State", 100u32.to_variant()),
+                ("Managed", true.to_variant()),
+                ("ActiveConnection", path("/").to_variant()),
+                ("Udi", MODEM_PATH.to_variant()),
+            ],
+            |_, properties| {
+                properties.set("State", 30u32.to_variant());
+                Ok(None)
+            },
+        )
+        .object_with_properties(
+            MOBILE_SAVED,
+            MOBILE_SAVED_XML,
+            &[("Settings", settings.to_variant())],
+            |call, properties| {
+                if call.method == "Update" {
+                    properties.set("Settings", call.parameters.child_value(0));
+                    return Ok(None);
+                }
+                let settings = properties.get("Settings").expect("its settings");
+                Ok(Some(Variant::tuple_from_iter([settings])))
+            },
+        )
 }
 
 fn manager_called(call: &Call, properties: &Properties) -> Option<Variant> {
@@ -803,7 +847,7 @@ fn player_app(session: &Session) -> std::path::PathBuf {
 /// under it.
 const SIZE: (i32, i32) = (960, 760);
 const LAID_OUT: &str = "[('network', 'medium'), ('bluetooth', 'medium'), ('media', 'large'), ('dark-style', 'small'), ('do-not-disturb', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('auto-brightness', 'small')]";
-const DEFAULT: &str = "[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), ('dark-style', 'small'), ('keep-awake', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('do-not-disturb', 'medium'), ('glass', 'medium'), ('auto-brightness', 'medium'), ('rotation-lock', 'medium'), ('stream', 'medium')]";
+const DEFAULT: &str = "[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), ('dark-style', 'small'), ('keep-awake', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('mobile-data', 'medium'), ('do-not-disturb', 'medium'), ('glass', 'medium'), ('auto-brightness', 'medium'), ('rotation-lock', 'medium'), ('stream', 'medium')]";
 
 struct Center {
     session: Session,
@@ -1294,6 +1338,109 @@ fn a_modem_on_a_network_shows_its_signal_in_the_bar_and_what_it_carries_data_ove
     wait_until("nothing for a modem that cannot be used", || {
         bar(&center.screenshot()) == before
     });
+}
+
+/// The layout the tests of Mobile Data measure their places on: it comes
+/// after Bluetooth, under the network's tile.
+const WITH_MOBILE_DATA: &str = "[('network', 'medium'), ('bluetooth', 'medium'), ('mobile-data', 'medium'), ('media', 'large'), ('dark-style', 'small'), ('do-not-disturb', 'small'), ('display', 'medium'), ('sound', 'medium')]";
+const MOBILE_TOGGLE: (i32, i32) = (NETWORK_TOGGLE.0, NETWORK_TOGGLE.1 + 62);
+const MOBILE_PAGE: (i32, i32) = (NETWORK_PAGE.0, NETWORK_PAGE.1 + 62);
+const MOBILE_FILL: (i32, i32) = (MOBILE_TOGGLE.0 - 14, MOBILE_TOGGLE.1);
+
+fn with_modem() -> (Center, ModemManager) {
+    let center = Center::start_with(&[("org/meridian/control-center", "layout", WITH_MOBILE_DATA)]);
+    let modems = ModemManager::start(&center.session);
+    let network = center.network().properties(NM);
+    network.set("Devices", paths(&[PORT, WIRED, PHONE, WIFI, MOBILE]));
+    (center, modems)
+}
+
+#[test]
+fn mobile_data_is_put_after_the_sliders_the_first_time_a_modem_is_seen() {
+    let center = Center::start();
+    let layout = || center.setting("org.meridian.control-center", "layout");
+    assert!(!layout().contains("mobile-data"));
+    let _modems = ModemManager::start(&center.session);
+    wait_until("Mobile Data on the controls", || {
+        layout().contains("('sound', 'medium'), ('mobile-data', 'medium')")
+    });
+}
+
+fn mobile_setting(center: &Center, group: &str, key: &str) -> Option<bool> {
+    let settings = center.network().properties(MOBILE_SAVED).get("Settings")?;
+    settings
+        .get::<HashMap<String, HashMap<String, Variant>>>()?
+        .get(group)?
+        .get(key)?
+        .get()
+}
+
+#[test]
+fn mobile_data_comes_onto_the_card_with_a_modem_and_is_switched_off_there() {
+    let (center, _modems) = with_modem();
+    center.open_menu();
+    wait_until("Mobile Data lit", || center.shows(MOBILE_FILL, LIT));
+    center.click(MOBILE_TOGGLE);
+    assert_eq!(wait_called(center.network(), "Disconnect").path, MOBILE);
+    wait_until("the connection kept from coming up by itself", || {
+        mobile_setting(&center, "connection", "autoconnect") == Some(false)
+    });
+    wait_until("Mobile Data dark", || !center.shows(MOBILE_FILL, LIT));
+    center.click(MOBILE_TOGGLE);
+    let (connection, device, _) = wait_called(center.network(), "ActivateConnection")
+        .parameters
+        .get::<(ObjectPath, ObjectPath, ObjectPath)>()
+        .expect("a connection to bring up");
+    assert_eq!(
+        (connection.as_str(), device.as_str()),
+        (MOBILE_SAVED, MOBILE)
+    );
+    assert_eq!(
+        mobile_setting(&center, "connection", "autoconnect"),
+        Some(true)
+    );
+}
+
+#[test]
+fn data_abroad_is_allowed_from_the_page_of_mobile_data() {
+    let (center, _modems) = with_modem();
+    center.open_menu();
+    wait_until("Mobile Data lit", || center.shows(MOBILE_FILL, LIT));
+    center.click_and_settle(MOBILE_PAGE);
+    center.click(choice_under(1, 0));
+    wait_until("roaming allowed", || {
+        mobile_setting(&center, "gsm", "home-only") == Some(false)
+    });
+    // Everything else of the connection is kept.
+    assert!(
+        center
+            .network()
+            .properties(MOBILE_SAVED)
+            .get("Settings")
+            .expect("its settings")
+            .print(false)
+            .contains("'apn': <'internet'>")
+    );
+}
+
+#[test]
+fn the_modem_is_no_link_on_the_network_s_page_once_it_has_a_tile() {
+    let (center, _modems) = with_modem();
+    center.open_menu();
+    wait_until("Mobile Data lit", || center.shows(MOBILE_FILL, LIT));
+    center.click_and_settle(NETWORK_PAGE);
+    // The open network is where it is without a modem: no link was added
+    // above it.
+    center.click(choice_under(3, 4));
+    let (_, _, point) = wait_called(center.network(), "AddAndActivateConnection")
+        .parameters
+        .get::<(
+            HashMap<String, HashMap<String, Variant>>,
+            ObjectPath,
+            ObjectPath,
+        )>()
+        .expect("a network to join");
+    assert_eq!(point.as_str(), CAFE);
 }
 
 #[test]
