@@ -1,4 +1,5 @@
-//! The Control Center over the whole of a Mobile display, under the bar:
+//! The Control Center over the whole of a Mobile display, under the bar and
+//! over the dock:
 //! the card's top row, tiles and notifications on the backdrop the app grid
 //! has, down to the bottom edge, or with the display on its side the tiles
 //! on the left half and the notifications on the right. A finger down from
@@ -103,9 +104,13 @@ impl Bars {
         });
         let surface = layer(
             NAMESPACE,
+            // Down to the bottom edge, over a dock that keeps room, but
+            // under the bar.
             LayerOptions {
                 layer: Layer::Top,
                 anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+                exclusive_zone: -1,
+                margins: [self.zone(), 0, 0, 0],
                 keyboard: KeyboardInteractivity::Exclusive,
                 output: Some(output.name.clone()),
                 namespace: NAMESPACE.to_owned(),

@@ -77,7 +77,7 @@ impl Bars {
         edge::plain_or_glass(style, island)
     }
 
-    pub(super) fn strip(&self, style: &Style, output: &Output) -> Surface<Message> {
+    pub(super) fn zone(&self) -> i32 {
         let look = self.look();
         let height = thickness(look, self.height());
         let clear = if look.floats() {
@@ -87,7 +87,13 @@ impl Bars {
             0
         };
         #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
-        let exclusive_zone = height as i32 - clear;
+        let height = height as i32;
+        height - clear
+    }
+
+    pub(super) fn strip(&self, style: &Style, output: &Output) -> Surface<Message> {
+        let look = self.look();
+        let exclusive_zone = self.zone();
         let options = LayerOptions {
             layer: Layer::Top,
             anchor: Anchor::Top | Anchor::Left | Anchor::Right,

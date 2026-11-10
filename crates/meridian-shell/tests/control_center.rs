@@ -5219,10 +5219,16 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
         wait_until("the Control Center", || whole().is_some());
         compositor.settle();
         let layer = whole().expect("the Control Center");
-        let usable = compositor.outputs()[0].usable;
+        // Down to the bottom edge, over the dock, which keeps room.
+        let output = &compositor.outputs()[0];
+        let usable = output.usable;
+        assert!(
+            usable.y + usable.height < output.height,
+            "no dock: {usable:?}"
+        );
         assert_eq!(
             (layer.x, layer.y, layer.width, layer.height),
-            (usable.x, usable.y, usable.width, usable.height),
+            (0, usable.y, output.width, output.height - usable.y),
             "{layer:?}"
         );
         assert!(!center.menu_shown(), "a card shown too");
