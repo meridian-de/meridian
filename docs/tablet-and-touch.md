@@ -113,13 +113,18 @@ the tiles.
 
 A finger down from the top edge brings the Control Center in the same way,
 sliding down from under the panel and back up under it as it goes. It
-takes the whole screen under the panel rather than a card: the row of
-buttons, a page of tiles and then the notifications, or with the display on
-its side the tiles on the left half and the notifications on the right. A
+takes the whole screen rather than a card: the row of buttons, a page of
+tiles and then the notifications, or with the display on its side the
+tiles on the left half and the notifications on the right. A
 finger swiped up over it, a finger up from the bottom edge or three fingers
 up take it away before anything else; so do Escape and a tap on its
 background. The panel itself
 takes no taps there, so only the pull opens it. While it is open, notifications go straight into its list.
+
+As it comes, the panel becomes its header, following the finger: its
+background fades into the Control Center's, and its clock grows into a
+larger time at the top left with the date under it, while the rest of the
+panel's applets fade away.
 Banners come down the middle of the screen rather than at its right.
 
 On a phone the panel starts with a Space at each end, clear of the screen's

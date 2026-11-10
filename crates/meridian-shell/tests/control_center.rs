@@ -2928,8 +2928,9 @@ fn mobile_layout_shows_with_a_touchscreen_and_flips_the_layout() {
     center.click(NETWORK_TOGGLE);
     wait_until("the Mobile layout", || layout() == "'mobile'");
     // Mobile, the card is over the whole display: its content starts at
-    // the display's left and right under the bar, where the card's starts
-    // its 380 px and 12 px margin from the right and its 12 px gap lower.
+    // the display's left and right under the bar's header, where the
+    // card's starts its 380 px and 12 px margin from the right, and its
+    // 12 px gap lower than the bar.
     let compositor = center.session.compositor();
     wait_until("the Control Center over the whole display", || {
         compositor
@@ -2939,7 +2940,7 @@ fn mobile_layout_shows_with_a_touchscreen_and_flips_the_layout() {
     });
     compositor.settle();
     let (x, y) = NETWORK_TOGGLE;
-    center.click((x - (960 - 12 - 380), y - 12));
+    center.click((x - (960 - 12 - 380), y - 12 + HEADER_ROOM));
     wait_until("the Desktop layout", || layout() == "'desktop'");
 }
 
@@ -5219,7 +5220,8 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
         wait_until("the Control Center", || whole().is_some());
         compositor.settle();
         let layer = whole().expect("the Control Center");
-        // Down to the bottom edge, over the dock, which keeps room.
+        // From the top edge, under the bar, down to the bottom edge, over
+        // the dock, which keeps room.
         let output = &compositor.outputs()[0];
         let usable = output.usable;
         assert!(
@@ -5228,7 +5230,7 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
         );
         assert_eq!(
             (layer.x, layer.y, layer.width, layer.height),
-            (0, usable.y, output.width, output.height - usable.y),
+            (0, 0, output.width, output.height),
             "{layer:?}"
         );
         assert!(!center.menu_shown(), "a card shown too");
@@ -5241,6 +5243,67 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
             whole().is_none()
         });
     }
+}
+
+const HEADER_ROOM: i32 = 64;
+
+#[test]
+fn on_a_mobile_display_the_bar_becomes_the_header_of_the_control_center() {
+    // The bar's clock shows the date too, the header's time alone.
+    let center = Center::start_with(&[
+        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/gnome/desktop/interface", "clock-show-date", "true"),
+    ]);
+    let compositor = center.session.compositor();
+    compositor.settle();
+    let output = compositor.outputs()[0].clone();
+    let bar = output.usable.y;
+    let panel = compositor
+        .layers()
+        .into_iter()
+        .find(|layer| layer.namespace == "panel")
+        .expect("the bar");
+    assert_eq!(panel.height, bar + HEADER_ROOM, "{panel:?}");
+    // The leftmost column of the time's rows under the bar drawn other
+    // than what is beside it at the right end of the header.
+    let first_drawn = || {
+        let image = center.screenshot();
+        (bar + 4..bar + 30)
+            .filter_map(|y| {
+                let beside = image.pixel(output.width - 8, y);
+                (0..output.width / 2).find(|&x| {
+                    let seen = image.pixel(x, y);
+                    (0..3)
+                        .map(|channel| u32::from(seen[channel].abs_diff(beside[channel])))
+                        .sum::<u32>()
+                        > 90
+                })
+            })
+            .min()
+    };
+    assert_eq!(first_drawn(), None, "the header shows while shut");
+    activate(&center, "control-center", Vec::new());
+    wait_until("the header", || {
+        compositor.settle();
+        first_drawn().is_some_and(|x| (16..26).contains(&x))
+    });
+    // The bar's status at its right end is gone, the sheet's top row
+    // showing it: all there is the sheet, as in its empty bottom corner.
+    let image = center.screenshot();
+    let sheet = image.pixel(output.width / 4, output.height - 20);
+    assert!(
+        (output.width - 200..output.width - 8).all(|x| close_to(
+            image.pixel(x, bar / 2),
+            sheet,
+            12
+        )),
+        "the bar's status shows over the Control Center"
+    );
+    set_control_center(&center, "header-sides", "60");
+    wait_until("the header further in", || {
+        compositor.settle();
+        first_drawn().is_some_and(|x| (60..70).contains(&x))
+    });
 }
 
 #[test]

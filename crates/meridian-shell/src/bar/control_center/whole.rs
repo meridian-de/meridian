@@ -1,16 +1,16 @@
 //! The Control Center over the whole of a Mobile display, under the bar and
-//! over the dock:
-//! the card's top row, tiles and notifications on the backdrop the app grid
-//! has, down to the bottom edge, or with the display on its side the tiles
-//! on the left half and the notifications on the right. A finger down from
+//! over the dock: the card's top row, tiles and notifications on the
+//! backdrop the app grid has, reaching up under the bar and its header and
+//! down to the bottom edge, or with the display on its side the tiles on
+//! the left half and the notifications on the right. A finger down from
 //! the top edge brings it in, and Meridian poses it while the finger has
 //! it. The tray is there too, behind a chevron in the top row.
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Surface,
-    Swipe, View, column, empty, label, layer, overlay, row, scroll,
+    Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Sides,
+    Surface, Swipe, View, column, empty, label, layer, overlay, row, scroll,
     style::{Style, Tier},
 };
 
@@ -106,6 +106,16 @@ impl Bars {
         .spacing(CARD_PADDING.left + CARD_PADDING.right)
     }
 
+    pub(super) fn under_header(&self) -> Sides {
+        let Some(output) = self.whole_on() else {
+            return Sides::default();
+        };
+        Sides {
+            top: self.header_room(&output.name),
+            ..Sides::default()
+        }
+    }
+
     pub(super) fn tray_chevron(&self, style: &Style, backed: bool) -> Option<View<Message>> {
         self.whole_on()?;
         if self.tray.faces(TOP_SYMBOL).is_empty() {
@@ -171,9 +181,16 @@ impl Bars {
 
     pub(in crate::bar) fn whole_center(&self, style: &Style) -> Option<Surface<Message>> {
         let output = self.whole_on()?;
+        // Under the bar, which the sheet is the backdrop of; each page keeps
+        // clear of its header.
+        #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
+        let bar = self.zone() as f32;
         let mut content = self
             .pages_view(style)
-            .margin(CARD_PADDING)
+            .margin(Sides {
+                top: CARD_PADDING.top + bar,
+                ..CARD_PADDING
+            })
             .align(Align::Fill, Align::Fill);
         if self.center.editing.on {
             content = content
@@ -199,13 +216,13 @@ impl Bars {
             });
         let surface = layer(
             NAMESPACE,
-            // Down to the bottom edge, over a dock that keeps room, but
-            // under the bar.
+            // From the top edge, under the bar, down to the bottom edge, over
+            // a dock that keeps room.
             LayerOptions {
                 layer: Layer::Top,
                 anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
                 exclusive_zone: -1,
-                margins: [self.zone(), 0, 0, 0],
+                margins: [0; 4],
                 keyboard: KeyboardInteractivity::Exclusive,
                 output: Some(output.name.clone()),
                 namespace: NAMESPACE.to_owned(),

@@ -27,6 +27,12 @@
       <summary>Whether the top row of the Control Center has a background</summary>
       <description>Behind its buttons and the battery with its time left, of glass where the shell is; otherwise they are flat.</description>
     </key>
+    <key name="header-sides" type="i">
+      <range min="0" max="96"/>
+      <default>16</default>
+      <summary>How far the Control Center's header keeps from the sides of a Mobile display</summary>
+      <description>In pixels, at each side: room for a display's rounded corners, which the time and the date there would otherwise run into.</description>
+    </key>
     <key name="auto-brightness-placed" type="b">
       <default>false</default>
       <summary>Whether Automatic Brightness was put on the controls</summary>

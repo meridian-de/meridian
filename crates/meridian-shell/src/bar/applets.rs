@@ -9,11 +9,11 @@ use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Anchor, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING, MenuItem, Output,
-    Paint, Side, Sides, Spring, Surface, View, empty, icon, label, layer, menu, menu_card, overlay,
-    row, style::Style,
+    Paint, Side, Sides, Spring, Surface, View, canvas::Driver, empty, icon, label, layer, menu,
+    menu_card, overlay, row, style::Style,
 };
 
-use super::{Bars, Message, Spot, dots, privacy::is_streamed};
+use super::{Bars, Message, Spot, dots, header, privacy::is_streamed};
 use crate::{apps, edge::Look, now_playing, program, search_card, session, system_monitor};
 
 pub(super) const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
@@ -122,6 +122,7 @@ impl Bars {
         placed: &[Placement],
     ) -> Option<View<Message>> {
         let on_glass = style.glass && look.glass();
+        let mobile = self.mobile_bar(&output.name);
         let in_lane: Vec<&Placement> = placed
             .iter()
             .filter(|placement| placement.lane == lane)
@@ -165,6 +166,12 @@ impl Bars {
             let mut applet = overlay([applet])
                 .animate(Spring::SWIFT)
                 .key(&placement.instance);
+            // On a Mobile display only the clock stays as the bar becomes
+            // the Control Center's header, whose own top row shows the
+            // status.
+            if mobile && placement.kind() != "clock" {
+                applet = applet.driven(Driver::ControlCenter, header::FADED);
+            }
             if !self.stays(placement.kind()) {
                 applet = applet.gives_way(rank(lane, at, in_lane.len()));
                 gives_way = true;
@@ -196,6 +203,11 @@ impl Bars {
             }
             .unwrap_or_default();
             let more = self.more_view(style, on_glass, output, lane, placed);
+            let more = if mobile {
+                more.driven(Driver::ControlCenter, header::FADED)
+            } else {
+                more
+            };
             pieces.insert(at, Piece::Applet(Box::new(more.solid()), None));
         }
         Some(self.runs(style, output, lane, look == Look::Floating, pieces))
@@ -234,7 +246,8 @@ impl Bars {
                     })
                     .align(Align::Start, Align::Center);
                 shown.push(if islands {
-                    self.island(style, row).collapses()
+                    self.island(style, row, self.mobile_bar(&output.name))
+                        .collapses()
                 } else {
                     row
                 });
@@ -384,14 +397,15 @@ impl Bars {
                     })
             }
             "window" => self.window_view(style, on_glass, spot)?,
-            "clock" => self.opening(
-                spot,
-                button(
-                    label(self.clock_text(&placement.instance)).font(FONT),
-                    SIDES,
-                ),
-                || self.calendar_card(style),
-            ),
+            "clock" => {
+                let time = label(self.clock_text(&placement.instance)).font(FONT);
+                let time = if self.mobile_bar(&spot.output) {
+                    self.growing(&spot.output, time)
+                } else {
+                    time
+                };
+                self.opening(spot, button(time, SIDES), || self.calendar_card(style))
+            }
             "privacy" => self.privacy_view(style, spot, placed)?,
             "keyboard-layout" => self.layout_view(style, on_glass, spot)?,
             "on-screen-keyboard" => {
@@ -453,7 +467,7 @@ impl Bars {
             on_glass,
             content,
             sides,
-            self.open.as_ref() == Some(spot),
+            self.open.as_ref() == Some(spot) && self.whole_on().is_none(),
             self.button_height(),
         );
         pressable(spot, button)

@@ -1,0 +1,137 @@
+//! A Mobile display's bar as the Control Center's header. As the Control
+//! Center's sheet comes down under the bar, the bar's plate fades into it
+//! with all but the clock and the status, the clock grows into the time
+//! alone at the header's top left and the date comes in under it; they go
+//! back as it goes, all drawn by Meridian with the sheet's own motion.
+
+use meridian_i18n::gettext;
+use meridian_toolkit::{
+    Align, Output, Placed, Pose, Sides, View,
+    canvas::{Driver, Point},
+    label, overlay,
+    style::{Style, Tier},
+};
+
+use super::{Bars, Message};
+
+const ROOM: f32 = 64.0;
+const GROWN: f32 = 2.0;
+const GAP: f32 = 2.0;
+const DATE_FONT: &str = "Adwaita Sans 11";
+const DATE_RISE: f32 = 8.0;
+
+const SHOWN: Pose = Pose {
+    offset: Point { x: 0.0, y: 0.0 },
+    scale: 1.0,
+    opacity: 1.0,
+};
+pub(super) const FADED: Pose = Pose {
+    opacity: 0.0,
+    ..SHOWN
+};
+
+impl Bars {
+    fn header_sides(&self) -> f32 {
+        let sides = self.center.header_sides();
+        #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
+        {
+            sides as f32
+        }
+    }
+
+    pub(in crate::bar) fn header_room(&self, output: &str) -> f32 {
+        if self.mobile_bar(output) { ROOM } else { 0.0 }
+    }
+
+    pub(super) fn growing(&self, output: &str, time: View<Message>) -> View<Message> {
+        let name = output.to_owned();
+        let time = time.on_placed(move |placed| Message::ClockPlaced(name.clone(), placed));
+        match self.clocks.get(output) {
+            Some(&placed) => time.driven(Driver::ControlCenter, self.grown(placed, 0.0)),
+            None => time,
+        }
+    }
+
+    fn grown_time(&self, output: &str, placed: Placed) -> Option<View<Message>> {
+        let clock = self
+            .placed
+            .get(output)?
+            .iter()
+            .find(|placement| placement.kind() == "clock")?;
+        // As wide as the bar's clock, which may show the date too, for the
+        // two to grow about the same middle and land at the same left.
+        let time = label(self.clock_written(&clock.instance, false))
+            .font(super::applets::FONT)
+            .least(placed.width, placed.height)
+            .opacity(0.0)
+            .driven(Driver::ControlCenter, self.grown(placed, 1.0))
+            .align(Align::Start, Align::Start)
+            .margin(Sides {
+                top: placed.y,
+                left: placed.x,
+                ..Sides::default()
+            })
+            .key("time");
+        Some(time)
+    }
+
+    fn grown(&self, placed: Placed, opacity: f32) -> Pose {
+        let off = |from: f32, length: f32, to: f32| to - from + (GROWN - 1.0) * length / 2.0;
+        Pose {
+            offset: Point {
+                x: off(placed.x, placed.width, self.header_sides()),
+                y: off(placed.y, placed.height, self.bar_bottom() + GAP),
+            },
+            scale: GROWN,
+            opacity,
+        }
+    }
+
+    fn bar_bottom(&self) -> f32 {
+        #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
+        {
+            self.zone() as f32
+        }
+    }
+
+    pub(super) fn with_header(
+        &self,
+        style: &Style,
+        output: &Output,
+        bar: View<Message>,
+    ) -> View<Message> {
+        let placed = self.clocks.get(&output.name).copied();
+        let below =
+            self.bar_bottom() + GAP + placed.map_or(0.0, |placed| placed.height * GROWN) + GAP;
+        let date = self.now.as_ref().map_or_else(String::new, |now| {
+            now.format(&gettext("%A, %B %-d"))
+                .map(String::from)
+                .unwrap_or_default()
+        });
+        let date = label(date)
+            .font(DATE_FONT)
+            .opacity(0.0)
+            .offset(0.0, -DATE_RISE)
+            .driven(Driver::ControlCenter, SHOWN)
+            .align(Align::Start, Align::Start)
+            .margin(Sides {
+                top: below,
+                left: self.header_sides(),
+                ..Sides::default()
+            })
+            .key("date");
+        let time = placed.and_then(|placed| self.grown_time(&output.name, placed));
+        // In the backdrop's colors, as the Control Center under it is.
+        let foreground = if style.glass {
+            style.glass(Tier::Backdrop).foreground
+        } else {
+            style.card.foreground
+        };
+        let header = overlay(time.into_iter().chain([date])).foreground(foreground);
+        let layers = vec![
+            bar.inert().align(Align::Fill, Align::Start).key("bar"),
+            header.key("header"),
+        ];
+        overlay(layers).least(0.0, self.bar_bottom() + ROOM)
+    }
+}

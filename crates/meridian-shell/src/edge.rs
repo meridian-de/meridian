@@ -72,6 +72,16 @@ impl Shade {
         }
     }
 
+    /// What `color` reads as, by whichever of white and black shows more
+    /// on it.
+    pub fn of(color: Color) -> Self {
+        if text_on(color)[0] > 0.5 {
+            Self::Dark
+        } else {
+            Self::Light
+        }
+    }
+
     /// What is drawn over it: white over dark, near black over light.
     pub fn foreground(self) -> Color {
         match self {
@@ -130,6 +140,16 @@ pub fn across<M>(style: &Style, edge: Edge, part: View<M>) -> View<M> {
         .box_shadow(line_inside(edge, alpha(window.foreground, SCHEME_LINE)))
 }
 
+/// What is drawn on a part in the session's colors or glass, across the
+/// display, floating or hung from the edge.
+pub fn foreground(style: &Style) -> Color {
+    if style.glass {
+        style.glass(Tier::Bar).foreground
+    } else {
+        style.dialog.foreground
+    }
+}
+
 /// `part` across the display in `color`, its text whichever of white and
 /// black shows more on it.
 pub fn solid<M>(part: View<M>, color: Color) -> View<M> {
@@ -140,12 +160,7 @@ pub fn solid<M>(part: View<M>, color: Color) -> View<M> {
 /// gliding to the next it is given, what is on it white or near black,
 /// whichever shows more.
 pub fn tinted<M>(part: View<M>, color: Color) -> View<M> {
-    let shade = if text_on(color)[0] > 0.5 {
-        Shade::Dark
-    } else {
-        Shade::Light
-    };
-    plateless(part.fill(color).recolors(Spring::SWIFT), shade)
+    plateless(part.fill(color).recolors(Spring::SWIFT), Shade::of(color))
 }
 
 /// `part` with no plate, what is on it drawn for `shade` behind it, going

@@ -11,6 +11,7 @@ mod clock;
 mod control_center;
 pub(crate) mod dots;
 pub(crate) mod events;
+mod header;
 mod look;
 mod privacy;
 mod switcher;
@@ -25,7 +26,7 @@ use gio::prelude::*;
 use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    App, Component, Output, Sender, Surface, Timer,
+    App, Component, Output, Placed, Sender, Surface, Timer,
     canvas::Color,
     style::{Choices, Style},
 };
@@ -271,6 +272,7 @@ enum Message {
     Covered(String, bool),
     Behind(String, f32),
     Tint(String, Option<Color>),
+    ClockPlaced(String, Placed),
     Keyboard(bool, bool),
     Layouts(Layouts),
     Recording(bool),
@@ -330,6 +332,7 @@ struct Bars {
     covered: HashSet<String>,
     shades: HashMap<String, crate::edge::Shade>,
     tints: HashMap<String, Color>,
+    clocks: HashMap<String, Placed>,
     kept_on: Option<String>,
     now: Option<glib::DateTime>,
     tick: Option<Timer>,
@@ -385,6 +388,7 @@ impl Bars {
             covered: HashSet::new(),
             shades: HashMap::new(),
             tints: HashMap::new(),
+            clocks: HashMap::new(),
             kept_on: None,
             now: None,
             tick: None,
@@ -868,6 +872,9 @@ impl Component for Bars {
             }
             Message::Tint(output, None) => {
                 self.tints.remove(&output);
+            }
+            Message::ClockPlaced(output, placed) => {
+                self.clocks.insert(output, placed);
             }
             Message::Covered(output, covered) => {
                 if covered {

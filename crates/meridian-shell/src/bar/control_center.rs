@@ -75,6 +75,7 @@ const CARD_ACROSS: f32 = 380.0;
 const CARD_RADIUS: f32 = 32.0;
 const SPACING: f32 = 10.0;
 const TOP_SPACING: f32 = 7.0;
+const HEADER_SIDES: i32 = 16;
 const BATTERY_FONT: &str = "Adwaita Sans 11.25";
 const BATTERY_OPACITY: f32 = 0.8;
 const BATTERY_SIDES: f32 = 12.0;
@@ -302,6 +303,15 @@ impl Center {
             .as_ref()
             .filter(|settings| settings.has_key(key))
             .map_or(fallback, |settings| settings.boolean(key))
+    }
+
+    pub(in crate::bar) fn header_sides(&self) -> i32 {
+        const KEY: &str = "header-sides";
+        self.settings
+            .layout
+            .as_ref()
+            .filter(|settings| settings.has_key(KEY))
+            .map_or(HEADER_SIDES, |settings| settings.int(KEY).max(0))
     }
 
     fn top_row_backed(&self) -> bool {
@@ -930,7 +940,12 @@ impl Bars {
 
     fn pages_view(&self, style: &Style) -> View<Message> {
         let center = &self.center;
-        let keyed = |page: Page| self.page_view(style, page).key(page).animate(TURN);
+        let keyed = |page: Page| {
+            self.page_view(style, page)
+                .margin(self.under_header())
+                .key(page)
+                .animate(TURN)
+        };
         let shown = match center.leaving {
             Some(leaving) => vec![
                 keyed(center.page).opacity(0.0),

@@ -6,15 +6,15 @@ use gio::prelude::*;
 use super::Bars;
 
 impl Bars {
-    fn clock_format(&self) -> String {
+    fn clock_format(&self, dated: bool) -> String {
         let twelve_hour = self.interface.as_ref().is_some_and(|interface| {
             interface.has_key("clock-format") && interface.enum_("clock-format") == 1
         });
         let mut format = String::new();
-        if self.clock_flag("clock-show-weekday", false) {
+        if dated && self.clock_flag("clock-show-weekday", false) {
             format.push_str("%a ");
         }
-        if self.clock_flag("clock-show-date", true) {
+        if dated && self.clock_flag("clock-show-date", true) {
             format.push_str("%b %-d ");
         }
         format.push_str(if twelve_hour { "%-l:%M" } else { "%H:%M" });
@@ -28,10 +28,14 @@ impl Bars {
     }
 
     pub(super) fn clock_text(&self, instance: &str) -> String {
+        self.clock_written(instance, true)
+    }
+
+    pub(super) fn clock_written(&self, instance: &str, dated: bool) -> String {
         let Some(now) = &self.now else {
             return String::new();
         };
-        let format = self.clock_format();
+        let format = self.clock_format(dated);
         let zone = self
             .settings
             .as_ref()
