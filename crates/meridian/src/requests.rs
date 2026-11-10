@@ -56,6 +56,7 @@ impl State {
         self.waits.idle.push((now, now + timeout, reply));
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm for each request")]
     pub(crate) fn handle_request(&mut self, request: Request, reply: Reply) {
         let window_missing = |id: WindowId| Response::error(format!("no window with id {id}"));
         let response = match request {
@@ -120,6 +121,7 @@ impl State {
                 Response::Done
             }
             Request::Style(ask) => return self.ask_style(ask, reply),
+            Request::Layout(choice) => return self.ask_layout(choice, reply),
             Request::Overview(switch) => self.overview_request(switch),
             Request::OverviewSearch(signal) => self.overview_search_signal(signal),
             Request::Workspaces(number) => {

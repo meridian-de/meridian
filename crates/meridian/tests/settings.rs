@@ -15,8 +15,8 @@ use std::{
 use meridian::{
     config::SettingsSource,
     control::{
-        Fake, KeyAction, Request, Response, StyleAsk, StyleInUse, StyleKind, StyleSide, Switch,
-        TouchAction,
+        Fake, KeyAction, LayoutChoice, Request, Response, StyleAsk, StyleInUse, StyleKind,
+        StyleSide, Switch, TouchAction,
     },
 };
 use tempfile::TempDir;
@@ -580,6 +580,22 @@ fn set_as_a_phone_the_session_fills_its_display_with_each_window() {
         },
         "the window maximized",
     );
+}
+
+#[test]
+fn the_layout_toggled_is_kept_and_told() {
+    let keyfile = Keyfile::new(&[("org/meridian/behaviour", &[("device-type", "'tablet'")])]);
+    let session = keyfile.session();
+    let layout = |choice| match session.request(Request::Layout(choice)) {
+        Response::Layout { mobile } => mobile,
+        other => panic!("layout: {other:?}"),
+    };
+    assert!(!layout(None));
+    assert!(layout(Some(LayoutChoice::Toggle)));
+    wait_until(|| layout(None), "the Mobile layout in use");
+    let kept = std::fs::read_to_string(&keyfile.path).unwrap();
+    assert!(kept.contains("layout='mobile'"), "{kept}");
+    assert!(!layout(Some(LayoutChoice::Automatic)));
 }
 
 #[test]

@@ -37,7 +37,7 @@ use crate::{
     capture::Captures,
     clock,
     config::{BackendKind, Config, SettingsSource},
-    control::{ControlSocket, Reply, Subscriber},
+    control::{ControlSocket, LayoutChoice, Reply, Subscriber},
     cursor::Cursor,
     curtain::Curtain,
     eis::Eis,
@@ -165,6 +165,7 @@ pub struct State {
     /// Following the session's settings, unless they are fixed.
     pub settings: Option<Watcher>,
     style_replies: VecDeque<Reply>,
+    layout_replies: VecDeque<Reply>,
     /// The windows the last frame had out of sight, drawing at a crawl.
     pub out_of_sight: Vec<WindowId>,
     pub waits: Waits,
@@ -805,6 +806,7 @@ impl State {
             x11: None,
             settings: None,
             style_replies: VecDeque::new(),
+            layout_replies: VecDeque::new(),
             out_of_sight: Vec::new(),
             waits: Waits::default(),
             subscribers: Vec::new(),
@@ -948,7 +950,31 @@ impl State {
                     reply.send(*response);
                 }
             }
+            SettingsTold::Layout(response) => {
+                if let Some(reply) = self.layout_replies.pop_front() {
+                    reply.send(*response);
+                }
+            }
         }
+    }
+
+    pub(crate) fn ask_layout(&mut self, choice: Option<LayoutChoice>, reply: Reply) {
+        let mobile = self.shell.desktop.behaviour.mobile_layout;
+        let layout = match choice {
+            None => return reply.send(crate::control::Response::Layout { mobile }),
+            Some(LayoutChoice::Desktop) => "desktop",
+            Some(LayoutChoice::Automatic) => "automatic",
+            Some(LayoutChoice::Toggle) if mobile => "desktop",
+            Some(LayoutChoice::Mobile | LayoutChoice::Toggle) => "mobile",
+        };
+        let Some(settings) = &self.settings else {
+            reply.send(crate::control::Response::error(
+                "this session has no settings to change",
+            ));
+            return;
+        };
+        settings.set_layout(layout);
+        self.layout_replies.push_back(reply);
     }
 
     pub(crate) fn ask_style(&mut self, ask: crate::control::StyleAsk, reply: Reply) {

@@ -161,6 +161,9 @@ pub enum Request {
     /// Brings the on-screen keyboard up or sends it down, if asked, and
     /// answers whether it is up.
     OnScreenKeyboard(Option<Switch>),
+    /// Lays the built-in display out as asked, if asked, and answers
+    /// whether it is in the Mobile layout.
+    Layout(Option<LayoutChoice>),
     /// A device as if it were there, for tests.
     Fake(Fake),
 }
@@ -250,6 +253,17 @@ impl StyleKind {
 pub enum StyleSide {
     Light,
     Dark,
+}
+
+/// The layout `meridian layout` sets for the built-in display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutChoice {
+    Mobile,
+    Desktop,
+    /// Mobile on a phone, Desktop on anything else.
+    Automatic,
+    /// The other one than in use.
+    Toggle,
 }
 
 /// What `meridian style` is asked.
@@ -497,6 +511,9 @@ pub enum Response {
     },
     OnScreenKeyboard {
         shown: bool,
+    },
+    Layout {
+        mobile: bool,
     },
     Error(String),
 }

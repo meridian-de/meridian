@@ -49,11 +49,13 @@ const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 thread_local! {
     static DISPLAYS_KEPT: RefCell<Option<gio::Settings>> = const { RefCell::new(None) };
     static STYLE_KEYS: RefCell<Option<style::Keys>> = const { RefCell::new(None) };
+    static BEHAVIOUR_KEPT: RefCell<Option<gio::Settings>> = const { RefCell::new(None) };
 }
 
 pub(crate) enum SettingsTold {
     Desktop(Box<Desktop>),
     Style(Box<Response>),
+    Layout(Box<Response>),
 }
 
 /// Reads the session's settings until dropped.
@@ -85,6 +87,7 @@ impl Watcher {
                 let pushed = context.with_thread_default(|| {
                     let store = Rc::new(Store::open(&source));
                     DISPLAYS_KEPT.set(store.displays.clone());
+                    BEHAVIOUR_KEPT.set(store.behaviour.clone());
                     STYLE_KEYS.set(Some(store.style_keys()));
                     let read = store.read();
                     let watched = Rc::downgrade(&store);
@@ -136,6 +139,26 @@ impl Watcher {
                     warn!("the brightness offset {offset} was not kept: {error}");
                 }
             });
+        });
+    }
+}
+
+impl Watcher {
+    pub(crate) fn set_layout(&self, layout: &'static str) {
+        let told = self.told.clone();
+        self.main_loop.context().invoke(move || {
+            let response = BEHAVIOUR_KEPT.with_borrow(|behaviour| {
+                let Some(behaviour) = behaviour else {
+                    return Response::error("no layout to set here");
+                };
+                if let Err(error) = behaviour.set_string(meridian_device::LAYOUT, layout) {
+                    return Response::error(format!("the layout {layout} was not set: {error}"));
+                }
+                Response::Layout {
+                    mobile: meridian_device::mobile_layout(Some(behaviour)),
+                }
+            });
+            let _ = told.send(SettingsTold::Layout(Box::new(response)));
         });
     }
 }

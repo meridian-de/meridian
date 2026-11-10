@@ -7,8 +7,8 @@ use std::{path::PathBuf, time::Duration};
 use serde_json::{Value, json};
 
 use super::{
-    Action, Fake, KeyAction, LayoutSwitch, PlugMode, PointerAction, Request, Response,
-    SearchSignal, Shot, StyleAsk, StyleKind, StyleSide, Switch, TouchAction, WindowMatch,
+    Action, Fake, KeyAction, LayoutChoice, LayoutSwitch, PlugMode, PointerAction, Request,
+    Response, SearchSignal, Shot, StyleAsk, StyleKind, StyleSide, Switch, TouchAction, WindowMatch,
     WorkspaceTarget, notation,
 };
 use crate::window::WindowId;
@@ -138,6 +138,9 @@ pub fn parse(
         ("on-screen-keyboard", []) => single(Request::OnScreenKeyboard(None)),
         ("on-screen-keyboard", [word]) => single(Request::OnScreenKeyboard(Some(switch(word)?))),
         ("on-screen-keyboard", _) => Err("on-screen-keyboard takes on, off or toggle".into()),
+        ("layout", []) => single(Request::Layout(None)),
+        ("layout", [word]) => single(Request::Layout(Some(layout_choice(word)?))),
+        ("layout", _) => Err("layout takes mobile, desktop, automatic or toggle".into()),
         ("style", words) => single(Request::Style(style_ask(words)?)),
         ("overview", []) => single(Request::Overview(None)),
         ("overview", [word]) => single(Request::Overview(Some(switch(word)?))),
@@ -424,6 +427,16 @@ fn style_ask(words: &[&str]) -> Result<StyleAsk, ParseError> {
         (kind, Some(name), ..) => StyleAsk::Pick(kind, name),
         (kind, None, ..) => StyleAsk::Choices(kind),
     })
+}
+
+fn layout_choice(word: &str) -> Result<LayoutChoice, ParseError> {
+    match word {
+        "mobile" => Ok(LayoutChoice::Mobile),
+        "desktop" => Ok(LayoutChoice::Desktop),
+        "automatic" => Ok(LayoutChoice::Automatic),
+        "toggle" => Ok(LayoutChoice::Toggle),
+        _ => Err(format!("layout takes mobile, desktop, automatic or toggle, not {word}").into()),
+    }
 }
 
 fn switch(word: &str) -> Result<Switch, ParseError> {
@@ -733,6 +746,9 @@ pub fn encode(response: &Response) -> Value {
             json!({ "ok": true, "pointer": { "x": x, "y": y, "output": output } })
         }
         Response::OnScreenKeyboard { shown } => json!({ "ok": true, "shown": shown }),
+        Response::Layout { mobile } => {
+            json!({ "ok": true, "layout": if *mobile { "mobile" } else { "desktop" } })
+        }
         Response::Error(message) => json!({ "ok": false, "error": message }),
     }
 }
@@ -868,6 +884,19 @@ mod tests {
             "--light and --dark go with a name"
         );
         assert_eq!(mistake("style cursor --size x"), "x is no cursor size");
+    }
+
+    #[test]
+    fn the_layout_is_told_or_set() {
+        assert_eq!(requests("layout"), [Request::Layout(None)]);
+        assert_eq!(
+            requests("layout toggle"),
+            [Request::Layout(Some(LayoutChoice::Toggle))]
+        );
+        assert_eq!(
+            mistake("layout tablet"),
+            "layout takes mobile, desktop, automatic or toggle, not tablet"
+        );
     }
 
     #[test]
