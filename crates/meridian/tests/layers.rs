@@ -88,6 +88,37 @@ fn a_panel_takes_its_zone_out_of_the_usable_area() {
     );
 }
 
+/// The Control Center's sheet over the whole display slides down from
+/// under the bar, so the bar stays over it though it came later, and a
+/// dock that came later still stays under it.
+#[test]
+fn the_control_center_s_sheet_is_under_the_bar_alone() {
+    let session = Session::start();
+    let (_, height) = session.size;
+    let _panel = panel(&session, 32);
+    let sheet = session.open(Solid::new("control-center", 0x00FF00).layered(Layered {
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        zone: -1,
+        ..Layered::default()
+    }));
+    sheet
+        .heard()
+        .wait_for("the sheet drawn", |heard| *heard == Heard::Drawn);
+    let _dock = layer(
+        &session,
+        "dock",
+        40,
+        Layered {
+            anchor: Anchor::Bottom | Anchor::Left | Anchor::Right,
+            ..Layered::default()
+        },
+    );
+    let shot = session.screenshot();
+    assert_color(&shot, (100, 16), [0x30, 0x60, 0xC0]);
+    assert_color(&shot, (100, 200), [0x00, 0xFF, 0x00]);
+    assert_color(&shot, (100, height - 20), [0x00, 0xFF, 0x00]);
+}
+
 #[test]
 fn zones_on_opposite_edges_add_up() {
     let session = Session::start();
