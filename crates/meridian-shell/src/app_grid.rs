@@ -1166,17 +1166,30 @@ fn fitting_mobile(width: f32, height: f32, room: Room) -> (((usize, usize), Tile
 fn fitting_mobile_in(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
     let across = width - room.left - room.right - 2.0 * BESIDE_PAGES_LEAST;
     let down = height - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
-    let by_columns = across / (MOBILE_COLUMNS * TILE_WIDTH);
     let below_icon = TILE_HEIGHT + TWO_LINES_MORE - ICON_SIZE;
     let by_rows = (down / FEWEST_ROWS - below_icon) / ICON_SIZE;
+    // On its side the tiles keep the size they have upright, where the
+    // rows let them, and as many columns as fit go across: a page holds
+    // about as many apps either way.
+    let by_columns = if width > height {
+        fitting_mobile_in(height, width, Room::of(None)).1.scale
+    } else {
+        across / (MOBILE_COLUMNS * TILE_WIDTH)
+    };
     let tiles = Tiles {
         scale: by_columns.min(by_rows).clamp(Tiles::SMALLEST, 1.0),
         two_lines: true,
     };
+    let columns = (across / tiles.width()).floor().max(MOBILE_COLUMNS);
+    let columns = if width > height {
+        columns
+    } else {
+        MOBILE_COLUMNS
+    };
     let rows = (down / tiles.height())
         .floor()
         .clamp(FEWEST_ROWS, MOST_ROWS_SMALL);
-    ((MOBILE_COLUMNS as usize, rows as usize), tiles)
+    ((columns as usize, rows as usize), tiles)
 }
 
 fn beside_pages(width: f32) -> f32 {
@@ -1302,6 +1315,21 @@ mod tests {
         // The gaps above and under the pages may go, but nothing is cut.
         let pages = 400.0 - PAGES_TOP - DOTS - DOTS_BELOW_FREE;
         assert!(float(rows) * tiles.height() <= pages, "{rows} of {tiles:?}");
+    }
+
+    #[test]
+    fn a_mobile_display_on_its_side_takes_as_many_columns_as_fit_at_its_upright_size() {
+        let room = Room::of(Some((Edge::Bottom, 76.0)));
+        let (((_, _), upright), _) = fitting_mobile(400.0, 869.0, room);
+        let (((columns, _), tiles), _) = fitting_mobile(869.0, 400.0, room);
+        // No larger than upright: smaller only where two rows need it.
+        assert!(
+            tiles.width() <= upright.width(),
+            "{tiles:?} against {upright:?}"
+        );
+        let across = 869.0 - 2.0 * BESIDE_PAGES_LEAST;
+        assert_eq!(columns, (across / tiles.width()).floor() as usize);
+        assert!(columns > 4, "{columns} columns");
     }
 
     #[test]
