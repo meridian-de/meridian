@@ -91,7 +91,8 @@ A finger on the dark screen reaches no app and does not light it. With Double
 Tap to Wake on (Settings > Power, on by default), two quick taps close
 together light it. Where the touchscreen can tell a double tap itself, while
 the device sleeps, it wakes the device the same way; whether it can depends
-on its driver.
+on its driver. Neither lights the screen while the proximity sensor, where
+iio-sensor-proxy tells of one, reads something near it, as in a pocket.
 
 ## The on-screen keyboard
 

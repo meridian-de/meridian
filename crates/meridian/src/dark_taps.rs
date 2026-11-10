@@ -1,7 +1,7 @@
 //! Fingers on a phone's or a tablet's dark screen: none reaches a client
 //! or lights the screen by itself, as a touch in a pocket would, and two
 //! taps close together in time and place light it where Double Tap to Wake
-//! is on.
+//! is on and nothing is near the screen.
 
 use std::{
     collections::HashMap,
@@ -82,7 +82,10 @@ impl State {
         });
         if !again {
             self.dark_taps.tapped = Some((down.from, lifted));
-        } else if self.shell.desktop.behaviour.double_tap_to_wake && self.displays_dark() {
+        } else if self.shell.desktop.behaviour.double_tap_to_wake
+            && self.displays_dark()
+            && !self.proximity.near
+        {
             self.seat_used();
         }
         true

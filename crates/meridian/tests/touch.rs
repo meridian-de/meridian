@@ -2,6 +2,8 @@ mod support;
 
 use std::{collections::HashMap, time::Duration};
 
+use glib::prelude::*;
+
 use meridian::{
     Config,
     control::{Fake, KeyAction, PointerAction, Request, Response, Switch, TouchAction},
@@ -871,7 +873,10 @@ fn taps_apart_or_with_double_tap_off_leave_a_handheld_s_screen_dark() {
     tap(&probe, probe.at(50, 50));
     tap(&probe, probe.at(50, 50));
     probe.session.settle();
-    assert!(dark(&probe.session), "a double tap lit it with the switch off");
+    assert!(
+        dark(&probe.session),
+        "a double tap lit it with the switch off"
+    );
 }
 
 #[test]
@@ -891,4 +896,112 @@ fn a_touchscreen_s_wake_up_key_follows_double_tap_to_wake() {
     let probe = darkened(true, true);
     probe.session.key("XF86WakeUp", KeyAction::Tap);
     wait_until(|| !dark(&probe.session), "the screen lit");
+}
+
+const SENSORS: &str = "net.hadess.SensorProxy";
+const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
+const SENSORS_XML: &str = r#"<node><interface name="net.hadess.SensorProxy">
+  <method name="ClaimProximity"/>
+  <method name="ReleaseProximity"/>
+  <property name="HasProximity" type="b" access="read"/>
+  <property name="ProximityNear" type="b" access="read"/>
+</interface></node>"#;
+
+struct WithSensors {
+    probe: Probe,
+    sensors: meridian_testing::Service,
+    _bus: support::bus::Bus,
+    _directory: tempfile::TempDir,
+}
+
+impl WithSensors {
+    fn start(near: bool) -> Self {
+        let directory = tempfile::tempdir().expect("a directory for the bus");
+        let bus = support::bus::Bus::start(directory.path());
+        let sensors = meridian_testing::Service::builder(SENSORS)
+            .object_with_properties(
+                SENSORS_PATH,
+                SENSORS_XML,
+                &[
+                    ("HasProximity", true.to_variant()),
+                    ("ProximityNear", near.to_variant()),
+                ],
+                |_, _| Ok(None),
+            )
+            .start(&bus.address);
+        let address = bus.address.clone();
+        let probe = Probe::configured(|config| {
+            config
+                .environment
+                .push(("DBUS_SYSTEM_BUS_ADDRESS".into(), address.into()));
+            config.desktop.behaviour.handheld = true;
+            config.desktop.behaviour.double_tap_to_wake = true;
+        });
+        Self {
+            probe,
+            sensors,
+            _bus: bus,
+            _directory: directory,
+        }
+    }
+
+    fn calls(&self, method: &str) -> usize {
+        self.sensors.calls_to(method).len()
+    }
+
+    fn darken(&self) {
+        self.probe.session.request(Request::OutputPower {
+            output: None,
+            on: false,
+        });
+        wait_until(|| dark(&self.probe.session), "the screen dark");
+        wait_until(
+            || self.calls("ClaimProximity") == 1,
+            "the proximity sensor claimed",
+        );
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+#[test]
+fn something_near_a_handheld_s_dark_screen_keeps_double_taps_from_lighting_it() {
+    let with = WithSensors::start(true);
+    let probe = &with.probe;
+    probe.session.settle();
+    assert_eq!(with.calls("ClaimProximity"), 0, "claimed while lit");
+    with.darken();
+    tap(probe, probe.at(50, 50));
+    tap(probe, probe.at(50, 50));
+    probe.session.key("XF86WakeUp", KeyAction::Tap);
+    probe.session.settle();
+    assert!(dark(&probe.session), "lit with something near");
+
+    with.sensors
+        .properties(SENSORS_PATH)
+        .set("ProximityNear", false.to_variant());
+    wait_until(
+        || {
+            tap(probe, probe.at(50, 50));
+            tap(probe, probe.at(50, 50));
+            probe.session.settle();
+            !dark(&probe.session)
+        },
+        "the screen lit by a double tap",
+    );
+    wait_until(
+        || with.calls("ReleaseProximity") == 1,
+        "the proximity sensor let go of once lit",
+    );
+}
+
+#[test]
+fn a_handheld_s_dark_screen_with_nothing_near_lights_to_its_wake_up_key() {
+    let with = WithSensors::start(false);
+    with.darken();
+    with.probe.session.key("XF86WakeUp", KeyAction::Tap);
+    wait_until(|| !dark(&with.probe.session), "the screen lit");
+    wait_until(
+        || with.calls("ReleaseProximity") == 1,
+        "the proximity sensor let go of once lit",
+    );
 }

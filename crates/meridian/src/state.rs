@@ -182,6 +182,7 @@ pub struct State {
     pub touchscreens: usize,
     pub(crate) rotation: crate::rotation::Rotation,
     pub(crate) light: crate::light::Light,
+    pub(crate) proximity: crate::proximity::Proximity,
     pub(crate) display_pens: HashSet<String>,
     pub(crate) finger_places: HashMap<u32, Point<f64, Logical>>,
     pub(crate) dark_taps: crate::dark_taps::DarkTaps,
@@ -808,6 +809,7 @@ impl State {
             touchscreens: 0,
             rotation: crate::rotation::Rotation::default(),
             light: crate::light::Light::default(),
+            proximity: crate::proximity::Proximity::default(),
             display_pens: HashSet::new(),
             finger_places: HashMap::new(),
             dark_taps: crate::dark_taps::DarkTaps::default(),
@@ -847,6 +849,11 @@ impl State {
             && let Some(follower) = crate::rotation::watch(&state.loop_handle, system_bus.clone())
         {
             state.follow_accelerometer(follower);
+        }
+        if (config.accelerometer || system_bus.is_some())
+            && let Some(follower) = crate::proximity::watch(&state.loop_handle, system_bus.clone())
+        {
+            state.follow_proximity(follower);
         }
         if (config.accelerometer || system_bus.is_some())
             && let Some(follower) = crate::light::watch(
@@ -1026,6 +1033,12 @@ impl State {
         }
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();
+        }
+        if previous.behaviour.handheld != self.shell.desktop.behaviour.handheld
+            || previous.behaviour.double_tap_to_wake
+                != self.shell.desktop.behaviour.double_tap_to_wake
+        {
+            self.reconsider_proximity();
         }
         if previous.behaviour.screen_time && !self.shell.desktop.behaviour.screen_time {
             self.shell.screen_time.forget(&mut self.shell.disk);

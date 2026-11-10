@@ -55,6 +55,7 @@ impl State {
         self.count_screen_time();
         self.reconsider_light();
         self.reconsider_accelerometer();
+        self.reconsider_proximity();
     }
 
     pub(crate) fn wake_outputs(&mut self) {
@@ -70,6 +71,7 @@ impl State {
             self.count_screen_time();
             self.reconsider_light();
             self.reconsider_accelerometer();
+            self.reconsider_proximity();
         }
     }
 

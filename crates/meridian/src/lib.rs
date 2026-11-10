@@ -63,6 +63,7 @@ mod presentation;
 mod pressure;
 mod priority;
 mod protocols;
+mod proximity;
 mod render;
 mod renderer;
 mod requests;

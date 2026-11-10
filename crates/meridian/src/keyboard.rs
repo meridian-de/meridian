@@ -587,7 +587,9 @@ fn typed_keysym(character: char) -> Keysym {
 impl State {
     fn wakes(&self, code: Keycode) -> bool {
         let behaviour = &self.shell.desktop.behaviour;
-        code.raw() != WAKE_UP || !behaviour.handheld || behaviour.double_tap_to_wake
+        code.raw() != WAKE_UP
+            || !behaviour.handheld
+            || (behaviour.double_tap_to_wake && !self.proximity.near)
     }
 }
 
