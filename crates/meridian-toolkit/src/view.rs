@@ -712,6 +712,8 @@ pub(crate) struct Handlers<M> {
     pub(crate) wheel: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) drag_along: Option<Axis>,
+    pub(crate) dragged_by_handle: bool,
+    pub(crate) drag_handle: bool,
     pub(crate) carries: Option<Carries<M>>,
     pub(crate) carried: Option<Rc<dyn Fn(Carry) -> Option<M>>>,
     pub(crate) spring_loaded: Option<Rested<M>>,
@@ -759,6 +761,8 @@ impl<M> Default for Handlers<M> {
             wheel: None,
             drag: None,
             drag_along: None,
+            dragged_by_handle: false,
+            drag_handle: false,
             carries: None,
             carried: None,
             spring_loaded: None,
@@ -1583,6 +1587,24 @@ impl<M> View<M> {
     pub fn on_drag_along(mut self, axis: Axis, dragged: impl Fn(Drag) -> M + 'static) -> Self {
         self.handlers.drag = Some(Rc::new(dragged));
         self.handlers.drag_along = Some(axis);
+        self
+    }
+
+    /// As [`View::on_drag`], but dragged only by a press begun on a view in
+    /// it marked [`View::drag_handle`]; one begun anywhere else in it
+    /// scrolls what it is in, as on a list whose rows are dragged into
+    /// order by their handles.
+    #[must_use]
+    pub fn on_drag_by_handle(mut self, dragged: impl Fn(Drag) -> M + 'static) -> Self {
+        self.handlers.drag = Some(Rc::new(dragged));
+        self.handlers.dragged_by_handle = true;
+        self
+    }
+
+    /// Where what it is in is dragged from, by [`View::on_drag_by_handle`].
+    #[must_use]
+    pub fn drag_handle(mut self) -> Self {
+        self.handlers.drag_handle = true;
         self
     }
 

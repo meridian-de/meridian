@@ -719,8 +719,11 @@ fn holder<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
     id_of(node).filter(|_| holds && node.handlers.long_press.is_some())
 }
 
-fn dragger<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
-    let inner = node.children.iter().find_map(|child| dragger(child, id));
+fn dragger<M>(node: &Node<M>, id: NodeId, handle: Option<NodeId>) -> Option<NodeId> {
+    let inner = node
+        .children
+        .iter()
+        .find_map(|child| dragger(child, id, handle));
     if inner.is_some() {
         return inner;
     }
@@ -731,10 +734,25 @@ fn dragger<M>(node: &Node<M>, id: NodeId) -> Option<NodeId> {
             .any(|child| find(child, id, Frame::SURFACE).is_some());
     id_of(node).filter(|_| {
         holds
-            && (node.handlers.drag.is_some()
+            && ((node.handlers.drag.is_some() && handled(node, handle))
                 || node.handlers.carries.is_some()
                 || node.handlers.moves_window)
     })
+}
+
+fn handle_under<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    deepest(root, Frame::SURFACE, at, &|node| node.handlers.drag_handle)
+}
+
+fn handled<M>(node: &Node<M>, handle: Option<NodeId>) -> bool {
+    !node.handlers.dragged_by_handle
+        || handle.is_some_and(|handle| {
+            id_of(node) == Some(handle)
+                || node
+                    .children
+                    .iter()
+                    .any(|child| find(child, handle, Frame::SURFACE).is_some())
+        })
 }
 
 enum Away<M> {
@@ -1090,7 +1108,7 @@ fn moved<M>(
                 ..
             }
         )
-        && let Some(outer) = dragger(root, press.target)
+        && let Some(outer) = dragger(root, press.target, handle_under(root, press.from))
     {
         press.target = outer;
     }
@@ -1109,7 +1127,7 @@ fn moved<M>(
     let draggable = if node.handlers.carries.is_some() {
         press.by == Finger::Pointer || *held_long
     } else {
-        drags(node, press.from, press.at) || node.handlers.moves_window
+        drags(root, node, press.from, press.at) || node.handlers.moves_window
     };
     if *dragging {
         dragged(node, press, DragPhase::Moved, told);
@@ -1174,9 +1192,10 @@ fn dragged_by(scrolled: &Scrolled, finger: Finger) -> bool {
     }
 }
 
-fn drags<M>(node: &Node<M>, from: (f32, f32), to: (f32, f32)) -> bool {
+fn drags<M>(root: &Node<M>, node: &Node<M>, from: (f32, f32), to: (f32, f32)) -> bool {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     node.handlers.drag.is_some()
+        && handled(node, handle_under(root, from))
         && node.handlers.drag_along.is_none_or(|axis| match axis {
             Axis::Across => dx.abs() >= dy.abs(),
             Axis::Down => dy.abs() > dx.abs(),
