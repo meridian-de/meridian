@@ -1,5 +1,6 @@
 //! Network: the links other than Wi-Fi (cables, phones sharing their
-//! connection over USB or Bluetooth, mobile modems), the VPNs set up,
+//! connection over USB or Bluetooth, mobile modems that have no page of
+//! their own for want of `ModemManager`), the VPNs set up,
 //! brought up and down, removed and imported, Tailscale, the virtual
 //! networks libvirt keeps, and the proxy; and `NetworkManager` as the Wi-Fi
 //! page reads it too.
@@ -8,6 +9,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_modem::Gsm;
 use meridian_toolkit::{
     Align, Sender, View, action_row, boxed_list, icon, preferences_group, preferences_page, row,
     style::Style, switch,
@@ -28,13 +30,13 @@ use crate::{
 pub const SERVICE: &str = "org.freedesktop.NetworkManager";
 pub const PATH: &str = "/org/freedesktop/NetworkManager";
 pub const MANAGER: &str = "org.freedesktop.NetworkManager";
-const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+pub const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const BLUETOOTH: &str = "org.freedesktop.NetworkManager.Device.Bluetooth";
 const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
-const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
-const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
+pub const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
+pub const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
 pub const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 const ETHERNET: u32 = 1;
 const WIFI: u32 = 2;
@@ -42,13 +44,14 @@ const BLUETOOTH_DEVICE: u32 = 5;
 const MODEM: u32 = 8;
 const UNAVAILABLE: u32 = 20;
 const PREPARING: u32 = 40;
-const ACTIVATED: u32 = 100;
+pub const ACTIVATED: u32 = 100;
 const DEACTIVATING: u32 = 110;
 const VPN_TYPES: [&str; 2] = ["vpn", "wireguard"];
 
 #[derive(Debug, Clone, PartialEq)]
 struct Link {
     path: String,
+    udi: String,
     kind: LinkKind,
     state: u32,
     connection: Option<String>,
@@ -140,6 +143,18 @@ pub struct Snapshot {
     pub points: Vec<AccessPoint>,
     pub known: Vec<Known>,
     vpns: Vec<Vpn>,
+    /// The connections over a modem saved.
+    pub gsm: Vec<Gsm>,
+}
+
+impl Snapshot {
+    /// The device of the modem at the path `modem` in `ModemManager`, and
+    /// its state.
+    pub fn modem_device(&self, modem: &str) -> Option<(&str, u32)> {
+        (self.links.iter())
+            .find(|link| link.kind == LinkKind::Mobile && link.udi == modem)
+            .map(|link| (link.path.as_str(), link.state))
+    }
 }
 
 /// `NetworkManager` as a page follows it: on the system bus, and what it
@@ -269,6 +284,13 @@ impl Page for Network {
 
     fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
         let snapshot = self.nm.snapshot.borrow();
+        // A modem `ModemManager` tells of has the Mobile Network page.
+        let links: Vec<&Link> = (snapshot.links.iter())
+            .filter(|link| {
+                link.kind != LinkKind::Mobile
+                    || !ui.modems().iter().any(|modem| modem.path == link.udi)
+            })
+            .collect();
         let mut groups = Vec::new();
         if let Some(behaviour) = &self.behaviour {
             groups.push(
@@ -292,7 +314,7 @@ impl Page for Network {
                 .key("airplane"),
             );
         }
-        if !snapshot.links.is_empty() {
+        if !links.is_empty() {
             groups.push(
                 preferences_group(
                     "",
@@ -302,7 +324,7 @@ impl Page for Network {
                         style,
                         false,
                         None,
-                        snapshot.links.iter().map(|link| link_row(style, link)),
+                        links.into_iter().map(|link| link_row(style, link)),
                     )],
                 )
                 .key("links"),
@@ -484,6 +506,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
             continue;
         }
         let state: u32 = get(&device, "State").unwrap_or(0);
+        let udi: String = get(&device, "Udi").unwrap_or_default();
         let kind = match get::<u32>(&device, "DeviceType").unwrap_or(0) {
             WIFI => {
                 if wifi
@@ -494,9 +517,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
                 }
                 continue;
             }
-            ETHERNET if get::<String>(&device, "Udi").is_some_and(|udi| udi.contains("/usb")) => {
-                LinkKind::UsbEthernet
-            }
+            ETHERNET if udi.contains("/usb") => LinkKind::UsbEthernet,
             ETHERNET => LinkKind::Ethernet,
             BLUETOOTH_DEVICE => {
                 let bluetooth = properties(connection, &path, BLUETOOTH).await;
@@ -518,6 +539,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
         };
         snapshot.links.push(Link {
             path,
+            udi,
             kind,
             state,
             connection,
@@ -554,6 +576,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
     }
     let saved = saved_connections(connection).await;
     snapshot.known = known(&saved);
+    snapshot.gsm = Gsm::among(&saved);
     snapshot.vpns = vpns(connection, &saved, &paths_of(&manager, "ActiveConnections")).await;
     snapshot
 }

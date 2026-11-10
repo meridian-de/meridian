@@ -3046,6 +3046,7 @@ dependencies = [
  "meridian-i18n",
  "meridian-icons",
  "meridian-malloc",
+ "meridian-modem",
  "meridian-paired",
  "meridian-tailscale",
  "meridian-testing",

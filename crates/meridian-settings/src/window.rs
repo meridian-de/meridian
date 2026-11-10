@@ -9,6 +9,7 @@ use std::{
 
 use glib::Variant;
 use meridian_i18n::{gettext, gettext_noop};
+use meridian_modem::Modem;
 use meridian_toolkit::{
     Align, Answer, Axis, ButtonLayout, Component, Display, Keystroke, Keysym, Modifiers, Output,
     Secret, Sender, Sides, Surface, Timer, View, WindowOptions, WindowState, alert, column, empty,
@@ -18,9 +19,10 @@ use meridian_toolkit::{
 
 use crate::{
     appearance, applet_sources, applets, autostart, behaviour, bluetooth, connection_details,
-    control_center, date_time, default_apps, displays, dock, edge_style, fonts, keyboard, mouse,
-    multitasking, network, notifications, panel, power, privacy, rows::write, screen_time, search,
-    shortcuts, sound, streaming, themes, users, wifi, window_rules,
+    control_center, date_time, default_apps, displays, dock, edge_style, fonts, keyboard,
+    mobile_network, mouse, multitasking, network, notifications, panel, power, privacy,
+    rows::write, screen_time, search, shortcuts, sound, streaming, themes, users, wifi,
+    window_rules,
 };
 
 /// A page of settings, made the first time it is shown.
@@ -172,6 +174,12 @@ const SECTIONS: [(&str, &[Entry]); 5] = [
                 gettext_noop("Wi-Fi"),
                 "network-wireless-symbolic",
                 Some(wifi::page),
+            ),
+            entry(
+                mobile_network::NAME,
+                gettext_noop("Mobile Network"),
+                "network-cellular-signal-excellent-symbolic",
+                Some(mobile_network::page),
             ),
             entry(
                 "network",
@@ -355,6 +363,20 @@ const SIDEBAR_SHARE: f32 = 0.25;
 const SIDEBAR_LEAST: f32 = 180.0;
 const SIDEBAR_MOST: f32 = 280.0;
 
+fn follow_modems(sender: &Sender<Message>) {
+    let sender = sender.clone();
+    glib::spawn_future_local(async move {
+        let Ok(connection) = gio::bus_get_future(gio::BusType::System).await else {
+            return;
+        };
+        let watch = meridian_modem::Watch::start(&connection, move |modems| {
+            sender.send(Message::Modems(modems.into()));
+        });
+        // Followed for as long as Settings runs.
+        std::mem::forget(watch);
+    });
+}
+
 fn in_order() -> impl Iterator<Item = &'static Entry> {
     SECTIONS.iter().flat_map(|(_, pages)| pages.iter())
 }
@@ -369,6 +391,7 @@ pub struct Ui {
     held: Option<&'static str>,
     expanded: HashSet<String>,
     outputs: Rc<[Output]>,
+    modems: Rc<[Modem]>,
     height: f32,
     display: Option<Display>,
 }
@@ -401,6 +424,11 @@ impl Ui {
     /// The displays there are.
     pub fn outputs(&self) -> &[Output] {
         &self.outputs
+    }
+
+    /// The mobile modems `ModemManager` tells of.
+    pub fn modems(&self) -> &[Modem] {
+        &self.modems
     }
 
     pub fn draft(&self, id: &str) -> Option<&str> {
@@ -468,6 +496,7 @@ pub enum Message {
     /// Opens a chooser of files or of a folder, which tells what it chose.
     Choose(Rc<dyn Fn()>),
     Outputs(Rc<[Output]>),
+    Modems(Rc<[Modem]>),
     Applets(applets::Owner, applets::Message),
     Sources(applet_sources::Message),
     Panel(edge_style::Message),
@@ -481,6 +510,7 @@ pub enum Message {
     Sound(sound::Message),
     Network(network::Message),
     Wifi(wifi::Message),
+    MobileNetwork(mobile_network::Message),
     Displays(displays::Message),
     Bluetooth(bluetooth::Message),
     /// To the details of a saved connection shown.
@@ -555,7 +585,12 @@ impl Settings {
             width: 0.0,
         };
         settings.show(0);
+        follow_modems(&settings.sender);
         settings
+    }
+
+    fn lists(&self, entry: &Entry, place: usize) -> bool {
+        entry.name != mobile_network::NAME || !self.ui.modems.is_empty() || place == self.shown
     }
 
     fn show(&mut self, at: usize) {
@@ -585,17 +620,19 @@ impl Settings {
         let sections = SECTIONS.iter().map(|(title, entries)| {
             let items = entries
                 .iter()
-                .map(|entry| {
-                    let item = sidebar_item(
-                        style,
-                        entry.icon,
-                        gettext(entry.title),
-                        at == self.shown && !self.narrow(),
-                        Message::Show(entry.name.to_owned()),
-                    )
-                    .key(entry.name);
+                .filter_map(|entry| {
+                    let place = at;
                     at += 1;
-                    item
+                    self.lists(entry, place).then(|| {
+                        sidebar_item(
+                            style,
+                            entry.icon,
+                            gettext(entry.title),
+                            place == self.shown && !self.narrow(),
+                            Message::Show(entry.name.to_owned()),
+                        )
+                        .key(entry.name)
+                    })
                 })
                 .collect();
             (sidebar_title(gettext(*title)).key(*title), items)
@@ -814,6 +851,13 @@ impl Component for Settings {
             }
             Message::Choose(choose) => choose(),
             Message::Outputs(outputs) => self.ui.outputs = outputs,
+            Message::Modems(modems) => {
+                self.ui.modems = Rc::clone(&modems);
+                let message = Message::Modems(modems);
+                for page in self.pages.iter_mut().flatten() {
+                    page.update(&self.ui, &message);
+                }
+            }
             Message::Ask(asked) => {
                 self.ui.drafts.remove(ASKED_FIELD);
                 self.asked_secret = Secret::default();

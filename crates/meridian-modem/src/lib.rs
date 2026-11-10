@@ -1,10 +1,12 @@
 //! Mobile modems as `ModemManager` tells of them on the system bus: how far
 //! along each is, its SIM and what unlocks it, the network it is registered
 //! on, how strong its signal is and the technology it reaches the network
-//! over; the access points operators give out; and the connection
-//! `NetworkManager` keeps for a SIM.
+//! over; what it can be told (the generations to use, the network to
+//! register on, the SIM slot in use, a SIM's PIN); the access points
+//! operators give out; and the connection `NetworkManager` keeps for a SIM.
 
 mod connection;
+mod modes;
 mod providers;
 
 use std::{
@@ -17,6 +19,7 @@ use glib::variant::{ObjectPath, ToVariant};
 
 pub use self::{
     connection::{Gsm, Settings},
+    modes::{Generation, Modes},
     providers::{AccessPoint, access_points, installed_access_points},
 };
 
@@ -183,6 +186,19 @@ pub struct Modem {
     pub operator: String,
     /// The SIM in use, once it is read.
     pub sim: Option<Sim>,
+    /// What it can be kept to, one for each generation, the newest first.
+    pub modes: Vec<Modes>,
+    /// The generations it may use now.
+    pub mode: Option<Modes>,
+    /// What each of its SIM slots holds, for a modem that tells of them.
+    pub slots: Vec<Option<Sim>>,
+    /// The place in `slots` of the one in use.
+    pub slot: usize,
+    /// Its own phone numbers, when the SIM tells them.
+    pub numbers: Vec<String>,
+    pub imei: String,
+    /// Whether its SIM asks for the PIN each time it starts.
+    pub pin_lock: bool,
 }
 
 /// A SIM card, or an eSIM's profile.
@@ -200,16 +216,23 @@ fn get<T: glib::variant::FromVariant>(properties: &Properties, key: &str) -> Opt
     properties.get(key)?.get()
 }
 
-fn modems(objects: &Objects) -> Vec<(Modem, Option<String>)> {
-    let mut modems: Vec<(Modem, Option<String>)> = objects
+#[derive(Debug, PartialEq)]
+struct Found {
+    modem: Modem,
+    sim: Option<String>,
+    slots: Vec<Option<String>>,
+}
+
+fn modems(objects: &Objects) -> Vec<Found> {
+    // An empty slot is told as the root.
+    let held = |sim: ObjectPath| Some(sim.as_str().to_owned()).filter(|sim| sim != "/");
+    let mut modems: Vec<Found> = objects
         .iter()
         .filter_map(|(path, interfaces)| {
             let modem = interfaces.get(MODEM)?;
             let network = interfaces.get(MODEM_3GPP);
             let registration = network.and_then(|network| get::<u32>(network, "RegistrationState"));
-            let sim = get::<ObjectPath>(modem, "Sim")
-                .map(|sim| sim.as_str().to_owned())
-                .filter(|sim| sim != "/");
+            let of_network = |key: &str| network.and_then(|network| get::<String>(network, key));
             let lock: u32 = get(modem, "UnlockRequired").unwrap_or(0);
             let read = Modem {
                 path: path.as_str().to_owned(),
@@ -226,15 +249,39 @@ fn modems(objects: &Objects) -> Vec<(Modem, Option<String>)> {
                 technology: Technology::fastest(get(modem, "AccessTechnologies").unwrap_or(0)),
                 // `MMModem3gppRegistrationState`'s roaming ones.
                 roaming: matches!(registration, Some(5 | 7 | 10)),
-                operator: network
-                    .and_then(|network| get(network, "OperatorName"))
-                    .unwrap_or_default(),
+                operator: of_network("OperatorName").unwrap_or_default(),
                 sim: None,
+                modes: modes::up_to(
+                    &get::<Vec<(u32, u32)>>(modem, "SupportedModes").unwrap_or_default(),
+                ),
+                mode: get(modem, "CurrentModes").map(Modes::from_raw),
+                slots: Vec::new(),
+                // Counted from one, and none for a modem with one slot.
+                slot: get::<u32>(modem, "PrimarySimSlot")
+                    .and_then(|slot| usize::try_from(slot).ok())
+                    .map_or(0, |slot| slot.saturating_sub(1)),
+                numbers: get(modem, "OwnNumbers").unwrap_or_default(),
+                imei: of_network("Imei")
+                    .filter(|imei| !imei.is_empty())
+                    .or_else(|| get(modem, "EquipmentIdentifier"))
+                    .unwrap_or_default(),
+                // `MMModem3gppFacility`'s SIM lock.
+                pin_lock: network
+                    .and_then(|network| get::<u32>(network, "EnabledFacilityLocks"))
+                    .is_some_and(|locks| locks & 1 != 0),
             };
-            Some((read, sim))
+            Some(Found {
+                modem: read,
+                sim: get::<ObjectPath>(modem, "Sim").and_then(held),
+                slots: get::<Vec<ObjectPath>>(modem, "SimSlots")
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(held)
+                    .collect(),
+            })
         })
         .collect();
-    modems.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
+    modems.sort_by(|a, b| a.modem.path.cmp(&b.modem.path));
     modems
 }
 
@@ -323,6 +370,193 @@ pub async fn send_puk(
     call_sim(connection, sim, "SendPuk", (puk, pin).to_variant()).await
 }
 
+async fn sim_at(connection: &gio::DBusConnection, sims: &Sims, path: String) -> Option<Sim> {
+    let kept = sims.borrow().get(&path).cloned();
+    if kept.is_some() {
+        return kept;
+    }
+    let sim = read_sim(connection, &path).await;
+    if let Some(sim) = &sim {
+        sims.borrow_mut().insert(path, sim.clone());
+    }
+    sim
+}
+
+/// A network a modem found in reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Network {
+    /// Its country and network codes, as one number.
+    pub code: String,
+    pub name: String,
+    /// The fastest technology it was found over.
+    pub technology: Option<Technology>,
+    /// Whether it is the one the modem is registered on.
+    pub current: bool,
+    /// Whether the SIM is turned away by it.
+    pub forbidden: bool,
+}
+
+fn networks(found: &[Properties]) -> Vec<Network> {
+    let mut networks: Vec<Network> = Vec::new();
+    for network in found {
+        let text = |key: &str| get::<String>(network, key).filter(|text| !text.is_empty());
+        let Some(code) = text("operator-code") else {
+            continue;
+        };
+        // `MMModem3gppNetworkAvailability`.
+        let status: u32 = get(network, "status").unwrap_or(0);
+        let technology = Technology::fastest(get(network, "access-technology").unwrap_or(0));
+        let rank = |technology: Option<Technology>| {
+            TECHNOLOGIES
+                .iter()
+                .rev()
+                .position(|&(_, listed)| Some(listed) == technology)
+        };
+        if let Some(seen) = networks.iter_mut().find(|seen| seen.code == code) {
+            seen.current |= status == 2;
+            seen.forbidden &= status == 3;
+            if rank(technology) > rank(seen.technology) {
+                seen.technology = technology;
+            }
+            continue;
+        }
+        networks.push(Network {
+            name: text("operator-long")
+                .or_else(|| text("operator-short"))
+                .unwrap_or_else(|| code.clone()),
+            code,
+            technology,
+            current: status == 2,
+            forbidden: status == 3,
+        });
+    }
+    networks.sort_by_cached_key(|network| {
+        (
+            !network.current,
+            network.forbidden,
+            network.name.to_lowercase(),
+        )
+    });
+    networks
+}
+
+/// How long a modem is given to look for networks, in milliseconds: it
+/// goes through every band it has, which takes minutes on some.
+const SCAN_TIMEOUT: i32 = 300_000;
+
+async fn call_modem(
+    connection: &gio::DBusConnection,
+    modem: &str,
+    interface: &str,
+    method: &str,
+    parameters: Option<glib::Variant>,
+    timeout: i32,
+) -> Result<glib::Variant, glib::Error> {
+    connection
+        .call_future(
+            Some(SERVICE),
+            modem,
+            interface,
+            method,
+            parameters.as_ref(),
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            timeout,
+        )
+        .await
+}
+
+/// Has the modem at the path `modem` look for the networks in reach.
+///
+/// # Errors
+/// When the modem cannot look now, as many cannot while they carry data.
+pub async fn scan(
+    connection: &gio::DBusConnection,
+    modem: &str,
+) -> Result<Vec<Network>, glib::Error> {
+    let reply = call_modem(connection, modem, MODEM_3GPP, "Scan", None, SCAN_TIMEOUT).await?;
+    Ok(reply
+        .get::<(Vec<Properties>,)>()
+        .map(|(found,)| networks(&found))
+        .unwrap_or_default())
+}
+
+/// Registers the modem on the network with `code`, or on the one it finds
+/// best itself for none.
+///
+/// # Errors
+/// When the network turns the SIM away or the modem cannot be asked.
+pub async fn register(
+    connection: &gio::DBusConnection,
+    modem: &str,
+    code: &str,
+) -> Result<(), glib::Error> {
+    let code = Some((code,).to_variant());
+    call_modem(connection, modem, MODEM_3GPP, "Register", code, -1)
+        .await
+        .map(drop)
+}
+
+/// Keeps the modem to the generations of `kept_to`.
+///
+/// # Errors
+/// When the modem refuses them or cannot be asked.
+pub async fn set_modes(
+    connection: &gio::DBusConnection,
+    modem: &str,
+    kept_to: Modes,
+) -> Result<(), glib::Error> {
+    let kept_to = Some((kept_to.raw(),).to_variant());
+    call_modem(connection, modem, MODEM, "SetCurrentModes", kept_to, -1)
+        .await
+        .map(drop)
+}
+
+/// Has the modem use the SIM in its slot at the place `slot`; it starts
+/// again to do so.
+///
+/// # Errors
+/// When the modem cannot change slots or cannot be asked.
+pub async fn use_slot(
+    connection: &gio::DBusConnection,
+    modem: &str,
+    slot: usize,
+) -> Result<(), glib::Error> {
+    // Counted from one.
+    let slot = u32::try_from(slot + 1).unwrap_or(u32::MAX);
+    let slot = Some((slot,).to_variant());
+    call_modem(connection, modem, MODEM, "SetPrimarySimSlot", slot, -1)
+        .await
+        .map(drop)
+}
+
+/// Has the SIM at the path `sim` ask for its PIN each time it starts, or
+/// no longer; either takes the PIN.
+///
+/// # Errors
+/// When the PIN is wrong, which costs a try, or the modem cannot be asked.
+pub async fn lock_with_pin(
+    connection: &gio::DBusConnection,
+    sim: &str,
+    pin: &str,
+    locked: bool,
+) -> Result<(), glib::Error> {
+    call_sim(connection, sim, "EnablePin", (pin, locked).to_variant()).await
+}
+
+/// Gives the SIM at the path `sim` the PIN `new` in place of `old`.
+///
+/// # Errors
+/// When `old` is wrong, which costs a try, or the modem cannot be asked.
+pub async fn change_pin(
+    connection: &gio::DBusConnection,
+    sim: &str,
+    old: &str,
+    new: &str,
+) -> Result<(), glib::Error> {
+    call_sim(connection, sim, "ChangePin", (old, new).to_variant()).await
+}
+
 async fn read_with(connection: &gio::DBusConnection, sims: &Sims) -> Vec<Modem> {
     let reply = connection
         .call_future(
@@ -346,21 +580,30 @@ async fn read_with(connection: &gio::DBusConnection, sims: &Sims) -> Vec<Modem> 
             Vec::new()
         }
     };
-    sims.borrow_mut()
-        .retain(|path, _| found.iter().any(|(_, sim)| sim.as_ref() == Some(path)));
+    sims.borrow_mut().retain(|path, _| {
+        found.iter().any(|found| {
+            found
+                .sim
+                .iter()
+                .chain(found.slots.iter().flatten())
+                .any(|sim| sim == path)
+        })
+    });
     let mut read = Vec::new();
-    for (mut modem, path) in found {
-        if let Some(path) = path {
-            let kept = sims.borrow().get(&path).cloned();
-            modem.sim = if kept.is_some() {
-                kept
-            } else {
-                let sim = read_sim(connection, &path).await;
-                if let Some(sim) = &sim {
-                    sims.borrow_mut().insert(path, sim.clone());
-                }
-                sim
-            };
+    for Found {
+        mut modem,
+        sim,
+        slots,
+    } in found
+    {
+        if let Some(path) = sim {
+            modem.sim = sim_at(connection, sims, path).await;
+        }
+        for slot in slots {
+            modem.slots.push(match slot {
+                Some(path) => sim_at(connection, sims, path).await,
+                None => None,
+            });
         }
         read.push(modem);
     }
@@ -487,6 +730,49 @@ mod tests {
         )
     }
 
+    fn path(path: &str) -> glib::Variant {
+        ObjectPath::try_from(path.to_owned())
+            .expect("an object path")
+            .to_variant()
+    }
+
+    #[test]
+    fn a_network_found_over_several_technologies_is_listed_once() {
+        let found = |code: &str, name: &str, status: u32, technology: u32| -> Properties {
+            [
+                ("operator-code", code.to_variant()),
+                ("operator-long", name.to_variant()),
+                ("status", status.to_variant()),
+                ("access-technology", technology.to_variant()),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect()
+        };
+        let listed = networks(&[
+            found("26203", "Other Mobile", 3, 1 << 14),
+            found("26202", "Near Mobile", 1, 1 << 5),
+            found("26201", "Home Mobile", 1, 1 << 1),
+            found("26201", "Home Mobile", 2, 1 << 14),
+            found("26202", "", 1, 1 << 14),
+        ]);
+        let network = |code: &str, name: &str, current, forbidden| Network {
+            code: code.to_owned(),
+            name: name.to_owned(),
+            technology: Some(Technology::Lte),
+            current,
+            forbidden,
+        };
+        assert_eq!(
+            listed,
+            [
+                network("26201", "Home Mobile", true, false),
+                network("26202", "Near Mobile", false, false),
+                network("26203", "Other Mobile", false, true),
+            ]
+        );
+    }
+
     #[test]
     fn the_fastest_technology_a_modem_tells_of_is_the_one_named() {
         let named = |bits: u32| Technology::fastest(bits).map(Technology::letters);
@@ -523,12 +809,22 @@ mod tests {
                                 "UnlockRetries",
                                 HashMap::from([(2u32, 3u32), (4, 10)]).to_variant(),
                             ),
+                            ("Sim", path("/org/freedesktop/ModemManager1/SIM/3")),
                             (
-                                "Sim",
-                                ObjectPath::try_from("/org/freedesktop/ModemManager1/SIM/3")
-                                    .expect("an object path")
+                                "SimSlots",
+                                ["/", "/org/freedesktop/ModemManager1/SIM/3"]
+                                    .map(|slot| ObjectPath::try_from(slot).expect("an object path"))
+                                    .to_vec()
                                     .to_variant(),
                             ),
+                            ("PrimarySimSlot", 2u32.to_variant()),
+                            (
+                                "SupportedModes",
+                                vec![(4u32 | 8, 8u32), (4, 0)].to_variant(),
+                            ),
+                            ("CurrentModes", (4u32 | 8, 8u32).to_variant()),
+                            ("OwnNumbers", vec!["+4915100000000"].to_variant()),
+                            ("EquipmentIdentifier", "490154203237518".to_variant()),
                         ],
                     ),
                     (
@@ -536,62 +832,76 @@ mod tests {
                         &[
                             ("RegistrationState", 5u32.to_variant()),
                             ("OperatorName", "Far Mobile".to_variant()),
+                            ("EnabledFacilityLocks", (1u32 | 4).to_variant()),
                         ],
                     ),
                 ],
-            ),
-            object(
-                "/org/freedesktop/ModemManager1/Modem/0",
-                &[(
-                    MODEM,
-                    &[
-                        ("State", (-1i32).to_variant()),
-                        ("StateFailedReason", 2u32.to_variant()),
-                        ("UnlockRequired", 4u32.to_variant()),
-                        (
-                            "UnlockRetries",
-                            HashMap::from([(2u32, 0u32), (4, 10)]).to_variant(),
-                        ),
-                        (
-                            "Sim",
-                            ObjectPath::try_from("/")
-                                .expect("an object path")
-                                .to_variant(),
-                        ),
-                    ],
-                )],
             ),
             object("/org/freedesktop/ModemManager1/Other", &[("other", &[])]),
         ]
         .into();
         assert_eq!(
             modems(&objects),
-            [
-                (
-                    Modem {
-                        path: "/org/freedesktop/ModemManager1/Modem/0".to_owned(),
-                        state: State::NoSim,
-                        lock: Lock::Puk,
-                        tries: Some(10),
-                        ..Modem::default()
-                    },
-                    None
-                ),
-                (
-                    Modem {
-                        path: "/org/freedesktop/ModemManager1/Modem/1".to_owned(),
-                        state: State::Registered,
-                        lock: Lock::None,
-                        tries: None,
-                        signal: 64,
-                        technology: Some(Technology::Lte),
-                        roaming: true,
-                        operator: "Far Mobile".to_owned(),
-                        sim: None,
-                    },
+            [Found {
+                modem: Modem {
+                    path: "/org/freedesktop/ModemManager1/Modem/1".to_owned(),
+                    state: State::Registered,
+                    lock: Lock::None,
+                    tries: None,
+                    signal: 64,
+                    technology: Some(Technology::Lte),
+                    roaming: true,
+                    operator: "Far Mobile".to_owned(),
+                    sim: None,
+                    modes: vec![Modes::from_raw((4 | 8, 8)), Modes::from_raw((4, 0))],
+                    mode: Some(Modes::from_raw((4 | 8, 8))),
+                    slots: Vec::new(),
+                    slot: 1,
+                    numbers: vec!["+4915100000000".to_owned()],
+                    imei: "490154203237518".to_owned(),
+                    pin_lock: true,
+                },
+                sim: Some("/org/freedesktop/ModemManager1/SIM/3".to_owned()),
+                slots: vec![
+                    None,
                     Some("/org/freedesktop/ModemManager1/SIM/3".to_owned())
-                ),
-            ]
+                ],
+            },]
+        );
+    }
+
+    #[test]
+    fn a_modem_without_a_sim_is_read_as_having_none() {
+        let objects: Objects = [object(
+            "/org/freedesktop/ModemManager1/Modem/0",
+            &[(
+                MODEM,
+                &[
+                    ("State", (-1i32).to_variant()),
+                    ("StateFailedReason", 2u32.to_variant()),
+                    ("UnlockRequired", 4u32.to_variant()),
+                    (
+                        "UnlockRetries",
+                        HashMap::from([(2u32, 0u32), (4, 10)]).to_variant(),
+                    ),
+                    ("Sim", path("/")),
+                ],
+            )],
+        )]
+        .into();
+        assert_eq!(
+            modems(&objects),
+            [Found {
+                modem: Modem {
+                    path: "/org/freedesktop/ModemManager1/Modem/0".to_owned(),
+                    state: State::NoSim,
+                    lock: Lock::Puk,
+                    tries: Some(10),
+                    ..Modem::default()
+                },
+                sim: None,
+                slots: Vec::new(),
+            }]
         );
     }
 
