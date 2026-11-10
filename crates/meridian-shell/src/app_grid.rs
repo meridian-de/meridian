@@ -506,14 +506,8 @@ impl Grid {
     }
 
     fn mobile(&self) -> bool {
-        let names: Vec<&str> = self
-            .outputs
-            .iter()
-            .map(|output| output.name.as_str())
-            .collect();
-        meridian_device::mobile_layout(self.behaviour.as_ref())
-            && meridian_displays::turning(&names)
-                .is_some_and(|turning| self.output.as_deref() == Some(turning))
+        crate::mobile::display(&self.outputs)
+            .is_some_and(|mobile| self.output.as_deref() == Some(mobile.name.as_str()))
     }
 
     fn display(&self) -> Option<&Output> {

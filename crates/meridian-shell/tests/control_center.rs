@@ -5115,6 +5115,27 @@ fn a_banner_casts_its_shadow_all_round() {
 }
 
 #[test]
+fn on_a_mobile_display_banners_are_centred() {
+    let center = Center::start_with(&[("org/meridian/behaviour", "layout", "'mobile'")]);
+    let _notifier = Notifier::send(&center.session, true);
+    let compositor = center.session.compositor();
+    let banners = || {
+        compositor
+            .layers()
+            .into_iter()
+            .find(|layer| layer.namespace == "notifications")
+    };
+    wait_until("a banner", || banners().is_some());
+    compositor.settle();
+    let layer = banners().expect("the banners");
+    let width = compositor.outputs()[0].width;
+    assert!(
+        (layer.x + layer.width / 2 - width / 2).abs() <= 1,
+        "{layer:?} on a display {width} wide"
+    );
+}
+
+#[test]
 fn a_drag_beside_a_banner_leaves_it() {
     let center = Center::start();
     let notifier = Notifier::send(&center.session, true);

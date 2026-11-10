@@ -20,6 +20,7 @@ mod gtk_loupe;
 mod gtk_theme;
 mod kept_settings;
 mod low_battery;
+mod mobile;
 mod monitor;
 mod motion;
 mod notice;
