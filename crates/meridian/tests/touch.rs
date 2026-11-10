@@ -16,7 +16,7 @@ use support::{
     solid::{Layered, Running},
     wait_until,
 };
-use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{self, Anchor};
 
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 300;
@@ -657,6 +657,14 @@ impl WithShell {
     }
 
     fn grid_told(&self) -> Vec<String> {
+        self.pull_told("app-grid-pull")
+    }
+
+    fn center_told(&self) -> Vec<String> {
+        self.pull_told("control-center-pull")
+    }
+
+    fn pull_told(&self, pull: &str) -> Vec<String> {
         self.shell
             .calls_to("Activate")
             .iter()
@@ -664,7 +672,7 @@ impl WithShell {
                 let (action, parameters, _) =
                     call.parameters
                         .get::<(String, Vec<glib::Variant>, HashMap<String, glib::Variant>)>()?;
-                (action == "app-grid-pull").then(|| parameters.first()?.get::<String>())?
+                (action == pull).then(|| parameters.first()?.get::<String>())?
             })
             .collect()
     }
@@ -713,6 +721,74 @@ fn a_finger_down_from_the_top_opens_the_control_center() {
     let with = WithShell::start();
     swipe_down(&with.probe);
     with.wait_told("control-center");
+}
+
+fn mobile(config: &mut Config) {
+    config.desktop.behaviour.mobile_layout = true;
+}
+
+#[test]
+fn on_a_mobile_display_a_finger_down_from_the_top_takes_the_control_center_open() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    probe.down(1, (480.0, 2.0));
+    probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 250.0));
+    probe.up(1);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "kept"),
+        "the Control Center kept open",
+    );
+    let told = with.center_told();
+    assert!(told[0].starts_with("open "), "{told:?}");
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(
+        !opened_control_center(&with),
+        "the Control Center opened at once"
+    );
+}
+
+#[test]
+fn on_a_mobile_display_a_finger_lifted_early_lets_the_control_center_go_back() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    probe.down(1, (480.0, 2.0));
+    probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 60.0));
+    // Still, so that it is not flung.
+    std::thread::sleep(Duration::from_millis(150));
+    probe.up(1);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "shut"),
+        "the Control Center gone back",
+    );
+}
+
+#[test]
+fn a_finger_up_from_the_bottom_takes_the_control_center_shut_before_anything_else() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    let _center = probe
+        .session
+        .open(Solid::new("control-center", 0x303030).layered(Layered {
+            anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+            keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+            ..Layered::default()
+        }));
+    probe.session.settle();
+    rise(probe, 250.0);
+    probe.up(1);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "shut"),
+        "the Control Center taken shut",
+    );
+    assert!(with.center_told()[0].starts_with("open "));
+    assert!(
+        !with.told().iter().any(|told| told == "reveal-dock"),
+        "the dock came out"
+    );
+    assert!(!overview_active(&probe.session), "the overview opened");
 }
 
 const BAR: u32 = 0x202020;

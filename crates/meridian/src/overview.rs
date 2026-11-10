@@ -23,7 +23,7 @@ use crate::{
     animation::{Animated, Kind, Motion, Pose, Spring},
     geometry::{Logical, Point, Rectangle, Size},
     gestures::{Hold, rubber, snap},
-    grid_pull,
+    layer_pull,
     layers::usable_area,
     outputs::Output,
     render::stream::{CHIP_ROOM, close_button as stream_close_button},
@@ -125,7 +125,7 @@ pub struct Overview {
     search: Search,
     /// The app's icon and name under each card of a Mobile display.
     pub labels: Vec<CardLabel>,
-    pub(crate) grid: Option<crate::grid_pull::Pull>,
+    pub(crate) grid: Option<crate::layer_pull::Pull>,
 }
 
 /// The icon and name of the app whose window a card of a Mobile display
@@ -1276,7 +1276,7 @@ impl State {
         if first && let Some(output) = self.mobile_output() {
             self.grid_pull_begin(output);
         }
-        self.grid_pull_hold((at.y - point.y) / grid_pull::TRAVEL, Instant::now());
+        self.layer_pull_hold((at.y - point.y) / layer_pull::TRAVEL, Instant::now());
         true
     }
 
@@ -1379,7 +1379,7 @@ impl State {
         }
         if press.grid {
             overview.pressed = None;
-            self.grid_pull_let_go(false, now);
+            self.layer_pull_let_go(false, now);
             return;
         }
         let on_strip = overview.workspace_at(point).is_some();

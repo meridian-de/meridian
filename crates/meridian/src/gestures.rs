@@ -1,8 +1,9 @@
 //! Touchpad gestures: apps zoom with a pinch and go back and forth with a
 //! four finger swipe, handed to the window under the pointer. Three fingers
 //! belong to the desktop: across, they take the workspaces with them, up or
-//! down, the overview, up from the overview, the app grid, and spread apart
-//! or pinched, the window in use into fullscreen and out.
+//! down, the overview, up from the overview, the app grid, up over the
+//! Control Center over a Mobile display, that shut, and spread apart or
+//! pinched, the window in use into fullscreen and out.
 
 use std::{
     collections::VecDeque,
@@ -12,7 +13,7 @@ use std::{
 use crate::{
     animation::Spring,
     geometry::{Logical, Point},
-    grid_pull,
+    layer_pull,
     outputs::Output,
     seat::events::InputTime,
     shell::output_area,
@@ -162,6 +163,7 @@ enum Along {
     Opening,
     Closing,
     Grid,
+    Center,
     Nothing,
 }
 
@@ -182,7 +184,9 @@ impl State {
             Gesture::PinchEnd { .. } if self.pinch.is_some() => self.pinch = None,
             Gesture::SwipeBegin { fingers: 3 }
                 if !self.locked()
-                    && (!self.desktop_out_of_reach() || self.grid_open().is_some()) =>
+                    && (!self.desktop_out_of_reach()
+                        || self.grid_open().is_some()
+                        || self.center_open().is_some()) =>
             {
                 self.swipe = Some(Swipe::default());
             }
@@ -220,6 +224,7 @@ impl State {
         let now = Instant::now();
         let overview = self.overview_active();
         let grid = self.grid_open();
+        let center = self.center_open();
         let output = grid.clone().or_else(|| self.current_output());
         let nothing_open = output.as_ref().is_some_and(|output| {
             self.mobile_output().as_ref() == Some(output) && self.nothing_open_on(output)
@@ -233,7 +238,13 @@ impl State {
             Some(along) => (along, delta.x),
             None if total.x.hypot(total.y) < DECIDING => return,
             None => {
-                let along = if grid.is_some() {
+                let along = if center.is_some() {
+                    if -total.y > total.x.abs() {
+                        Along::Center
+                    } else {
+                        Along::Nothing
+                    }
+                } else if grid.is_some() {
                     if total.y > total.x.abs() {
                         Along::Grid
                     } else {
@@ -256,6 +267,11 @@ impl State {
                 {
                     self.grid_pull_begin(output);
                 }
+                if along == Along::Center
+                    && let Some(center) = center
+                {
+                    self.center_pull_begin(center);
+                }
                 (along, total.x)
             }
         };
@@ -277,7 +293,8 @@ impl State {
                 }
                 self.overview_hold(progress);
             }
-            Along::Grid => self.grid_pull_hold(-total.y / grid_pull::TRAVEL, now),
+            Along::Grid => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, now),
+            Along::Center => self.layer_pull_hold(total.y / layer_pull::TRAVEL, now),
             Along::Nothing => {}
         }
     }
@@ -316,7 +333,7 @@ impl State {
                     self.swipe_desktop_let_go(&hold, cancelled, now);
                 }
             }
-            Some(Along::Grid) => self.grid_pull_let_go(cancelled, now),
+            Some(Along::Grid | Along::Center) => self.layer_pull_let_go(cancelled, now),
             Some(Along::Opening | Along::Closing) => {
                 let speed = if cancelled {
                     0.0

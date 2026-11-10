@@ -2,8 +2,9 @@
 //! held back from what is under it until it is known whether it swipes
 //! away from it: away, it brings the dock out a few moments, the dock
 //! coming with it. One down
-//! from the top edge opens the Control Center, or over a fullscreen window,
-//! which hides the bar, brings the bar in first, coming down with it. Three
+//! from the top edge opens the Control Center, on a Mobile display coming
+//! with it, or over a fullscreen window, which hides the bar, brings the
+//! bar in first, coming down with it. Three
 //! fingers or more are the touchpad's three-finger swipe and pinch: the
 //! overview up and down, the workspaces across, the window in use into
 //! fullscreen spread apart and out of it pinched. With the bottom edge's
@@ -23,6 +24,7 @@ use crate::{
     control::Event,
     geometry::{Logical, Point, Rectangle},
     gestures::Gesture,
+    layer_pull,
     layers::{DOCK, Layer, layer_geometry, map_of, stacked},
     on_screen_keyboard,
     outputs::Output,
@@ -92,6 +94,10 @@ pub(crate) enum TouchGesture {
         output: Output,
         height: f64,
     },
+    Pulling {
+        finger: u32,
+        start: Point<f64, Logical>,
+    },
     Spent {
         finger: u32,
     },
@@ -120,6 +126,7 @@ impl TouchGesture {
             Self::Resting { finger, .. }
             | Self::Rising { finger, .. }
             | Self::Lowering { finger, .. }
+            | Self::Pulling { finger, .. }
             | Self::Spent { finger }
             | Self::Standing { finger, .. } => *finger == id,
             Self::Fingers { .. } => places.contains_key(&id),
@@ -184,6 +191,7 @@ impl State {
             Some(
                 TouchGesture::Rising { .. }
                 | TouchGesture::Lowering { .. }
+                | TouchGesture::Pulling { .. }
                 | TouchGesture::Spent { .. }
                 | TouchGesture::Standing { .. },
             ) => return true,
@@ -240,7 +248,7 @@ impl State {
     }
 
     fn dock_edge_swipes_at(&self, at: Point<f64, Logical>) -> Option<Edge> {
-        if self.locked() || self.overview_active() {
+        if self.locked() || self.over_desktop() {
             return None;
         }
         let output = self.output_at(at)?;
@@ -252,14 +260,15 @@ impl State {
     }
 
     fn bottom_stands_in_at(&self, at: Point<f64, Logical>) -> bool {
+        let over = self.over_desktop();
         if !self.shell.desktop.behaviour.bottom_edge_gestures
             || self.locked()
-            || self.desktop_out_of_reach()
+            || (self.desktop_out_of_reach() && !over)
         {
             return false;
         }
         self.output_at(at).is_some_and(|output| {
-            (self.overview_active() || !self.covers(&output))
+            (over || !self.covers(&output))
                 && !self.keys_at(&output, at)
                 && on_edge(output_area(&output).to_f64(), Edge::Bottom, at)
         })
@@ -287,10 +296,14 @@ impl State {
     }
 
     fn dock_rises_at(&self, start: Point<f64, Logical>) -> bool {
-        !self.overview_active()
+        !self.over_desktop()
             && self
                 .output_at(start)
                 .is_some_and(|output| dock_edge(&output) == Edge::Bottom)
+    }
+
+    fn over_desktop(&self) -> bool {
+        self.overview_active() || self.center_open().is_some()
     }
 
     fn stands_in(&self) -> bool {
@@ -408,6 +421,10 @@ impl State {
                 let start = *start;
                 self.edge_followed(start, at, time);
             }
+            Some(TouchGesture::Pulling { start, .. }) => {
+                let by = (at.y - start.y) / layer_pull::TRAVEL;
+                self.layer_pull_hold(by, Instant::now());
+            }
             Some(TouchGesture::Standing { at: last, .. }) => {
                 let delta = at - *last;
                 *last = at;
@@ -419,10 +436,8 @@ impl State {
     }
 
     fn swiped_down(&mut self, finger: u32, start: Point<f64, Logical>) -> TouchGesture {
-        if let Some(output) = self
-            .output_at(start)
-            .filter(|output| self.bar_covered(output))
-        {
+        let output = self.output_at(start);
+        if let Some(output) = output.clone().filter(|output| self.bar_covered(output)) {
             let height = f64::from(bar_height(&output));
             TouchGesture::Lowering {
                 finger,
@@ -430,6 +445,11 @@ impl State {
                 output,
                 height,
             }
+        } else if let Some(output) =
+            output.filter(|output| self.mobile_output().as_ref() == Some(output))
+        {
+            self.center_pull_begin(output);
+            TouchGesture::Pulling { finger, start }
         } else {
             self.shell_actions.activate("control-center");
             TouchGesture::Spent { finger }
@@ -546,6 +566,7 @@ impl State {
                 self.shell_actions.activate("reveal-dock");
             }
             Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
+            Some(TouchGesture::Pulling { .. }) => self.layer_pull_let_go(false, Instant::now()),
             Some(TouchGesture::Standing { .. }) => {
                 self.gesture(Gesture::SwipeEnd { cancelled: false }, time);
             }
@@ -570,6 +591,7 @@ impl State {
                 self.shell_actions.activate("reveal-dock");
             }
             Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
+            Some(TouchGesture::Pulling { .. }) => self.layer_pull_let_go(true, Instant::now()),
             Some(TouchGesture::Standing { .. }) => {
                 self.gesture(Gesture::SwipeEnd { cancelled: true }, InputTime::now());
             }

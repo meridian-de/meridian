@@ -39,7 +39,6 @@ use crate::{
     curtain::Curtain,
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     glass::CardGlass,
-    grid_pull,
     idle_dim::IdleDim,
     layers::{BELOW, Layer, LayerSurface, layer_geometry, map_of, stacked, top_menu_open},
     lock::Locked,
@@ -1672,10 +1671,7 @@ impl<'a> Painter<'a> {
                     _ => (shell.layer_shown(namespace, output, self.now), 0),
                 };
                 let posing = Posing::default();
-                match shell
-                    .grid_pose(output, self.now)
-                    .filter(|_| namespace.starts_with(grid_pull::NAMESPACE))
-                {
+                match shell.layer_pose(output, namespace, self.now) {
                     Some((shown, zoom)) => {
                         let posing = Posing {
                             origin: self

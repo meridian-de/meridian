@@ -361,7 +361,7 @@ impl State {
         if layer.namespace().starts_with("app-grid")
             && has_buffer(surface)
             && self.overview_active()
-            && self.shell.grid_pull.is_none()
+            && self.shell.layer_pull.is_none()
         {
             self.close_overview(None);
         }
