@@ -4216,6 +4216,8 @@ fn a_layer_is_told_how_light_what_is_behind_it_is() {
 #[derive(Default)]
 struct Tinted {
     told: Vec<Option<[f32; 4]>>,
+    /// Taller than the part of it measured, as a bar with room under it.
+    measured_over: Option<u32>,
 }
 
 impl Component for Tinted {
@@ -4226,19 +4228,28 @@ impl Component for Tinted {
     }
 
     fn view(&self, _: &Style) -> Vec<Surface<Self::Message>> {
-        vec![
-            layer(
-                "tinted",
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Left,
-                    namespace: "test".to_owned(),
-                    ..LayerOptions::default()
+        let tinted = layer(
+            "tinted",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty().least(
+                100.0,
+                if self.measured_over.is_some() {
+                    120.0
+                } else {
+                    40.0
                 },
-                empty().least(100.0, 40.0),
-            )
-            .on_tint(20, |tint| tint),
-        ]
+            ),
+        )
+        .on_tint(20, |tint| tint);
+        vec![match self.measured_over {
+            Some(height) => tinted.measured_over(height),
+            None => tinted,
+        }]
     }
 }
 
@@ -4271,6 +4282,39 @@ fn a_layer_is_told_the_colour_of_the_window_below_it() {
                 );
             }
             assert!((tint[3] - 1.0).abs() < f32::EPSILON);
+        })
+        .unwrap();
+}
+
+/// A layer measured over its top alone is told of the window below that,
+/// not of one below the rest of it.
+#[test]
+fn a_layer_measured_over_its_top_is_told_of_the_window_below_that() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Tinted {
+                measured_over: Some(40),
+                ..Tinted::default()
+            });
+            run_until("told no window is below", || {
+                app.with(|tinted| tinted.told.last() == Some(&None))
+            });
+            let _window = meridian_testing::Window::open(compositor, "below");
+            let below = compositor.wait_window("below");
+            // Under the layer's bottom, but further from its top part than
+            // it reads.
+            compositor.move_window(below.id, 0, 130);
+            compositor.settle();
+            while context.iteration(false) {}
+            assert_eq!(app.with(|tinted| tinted.told.last().copied()), Some(None));
+            compositor.move_window(below.id, 0, 50);
+            run_until("told the window's colour", || {
+                app.with(|tinted| matches!(tinted.told.last(), Some(Some(_))))
+            });
         })
         .unwrap();
 }

@@ -72,6 +72,7 @@ pub struct Surface<M> {
     covered: Option<OnCovered<M>>,
     behind: Option<OnBehind<M>>,
     tint: Option<(u32, OnTint<M>)>,
+    measured_over: Option<u32>,
     made: Option<OnMade<M>>,
     copied: Option<OnCopied<M>>,
     close: Option<M>,
@@ -216,6 +217,15 @@ impl<M> Surface<M> {
         self
     }
 
+    /// Has what the compositor measures behind and below a layer taken
+    /// over its top `height` logical pixels alone, for a bar whose surface
+    /// reaches further down than its plate.
+    #[must_use]
+    pub fn measured_over(mut self, height: u32) -> Self {
+        self.measured_over = Some(height);
+        self
+    }
+
     /// Has the component told `message` when a window is asked to close,
     /// by the compositor or as the window it is a dialog of goes: it
     /// closes once no longer described.
@@ -266,6 +276,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         covered: None,
         behind: None,
         tint: None,
+        measured_over: None,
         made: None,
         copied: None,
         close: None,
@@ -304,6 +315,7 @@ pub fn copy<M>(
         covered: None,
         behind: None,
         tint: None,
+        measured_over: None,
         made: None,
         copied: Some(Rc::new(copied)),
         close: None,
@@ -328,6 +340,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: View<M>) -> Surfa
         covered: None,
         behind: None,
         tint: None,
+        measured_over: None,
         made: None,
         copied: None,
         close: None,
@@ -353,6 +366,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         covered: None,
         behind: None,
         tint: None,
+        measured_over: None,
         made: None,
         copied: None,
         close: None,
@@ -653,6 +667,8 @@ struct Shown<M> {
     behind: Option<u32>,
     told_tint: Option<(u32, OnTint<M>)>,
     tint: Option<Tint>,
+    /// How far down from its top a layer is measured over, if not whole.
+    told_measured: Option<u32>,
     tinting: Option<(u32, u32, u32)>,
     gauged: Option<(u32, u32)>,
     told_close: Option<M>,
@@ -1202,6 +1218,7 @@ fn describe<M>(
             behind: None,
             told_tint: described.tint,
             tint: None,
+            told_measured: described.measured_over,
             tinting: None,
             gauged: None,
             told_close: described.close,
@@ -1405,7 +1422,11 @@ impl<M> Shown<M> {
         let Shell::Layer { surface, .. } = &self.surface else {
             return None;
         };
-        let wanted = self.told_behind.as_ref().and_then(|_| surface.size());
+        let wanted = self
+            .told_behind
+            .as_ref()
+            .and_then(|_| surface.size())
+            .map(|size| measured(size, self.told_measured));
         if wanted != self.gauged {
             surface.gauge(wanted);
             self.gauged = wanted;
@@ -1428,7 +1449,7 @@ impl<M> Shown<M> {
             return None;
         };
         let wanted = self.told_tint.as_ref().and_then(|&(below, _)| {
-            let (width, height) = surface.size()?;
+            let (width, height) = measured(surface.size()?, self.told_measured);
             Some((width, height, below))
         });
         if wanted != self.tinting {
@@ -1560,6 +1581,7 @@ impl<M> Shown<M> {
         self.told_covered = described.covered;
         self.told_behind = described.behind;
         self.told_tint = described.tint;
+        self.told_measured = described.measured_over;
         self.told_close = described.close;
         self.told_state = described.state;
         self.told_shortcuts = described.shortcuts;
@@ -2212,6 +2234,12 @@ impl Drawn {
             );
         }
     }
+}
+
+/// What of a layer `size` large is measured, down to `over` from its top
+/// where that is given.
+fn measured((width, height): (u32, u32), over: Option<u32>) -> (u32, u32) {
+    (width, over.map_or(height, |over| over.min(height)))
 }
 
 fn shadow_room<M>(node: &Node<M>) -> Room {
