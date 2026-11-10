@@ -9,8 +9,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 
 use meridian_toolkit::{
-    Align, Carried, CarryPhase, DragPhase, Dropped, HEADING_FONT, Keysym, Paint, Side, Sides,
-    Spring, View,
+    Align, Carried, CarryPhase, DragPhase, Dropped, HEADING_FONT, Keysym, Paint, SMALL_FONT, Side,
+    Sides, Spring, View,
     canvas::{DropShadow, Point},
     entry, grid, icon, label, overlay, row,
     style::{Style, Tier},
@@ -310,9 +310,16 @@ impl Grid {
 }
 
 fn face(style: &Style, tile: &Tile, tiles: Tiles) -> View<Message> {
-    let mut name = label(tile.name())
-        .font(HEADING_FONT)
-        .ellipsize()
+    let name = if tiles.two_lines {
+        label(tile.name())
+            .font(SMALL_FONT)
+            .centred()
+            .whole_words()
+            .lines(2)
+    } else {
+        label(tile.name()).font(HEADING_FONT).ellipsize()
+    };
+    let mut name = name
         .at_most(tiles.width() - BUTTON_INSET - 2.0 * BUTTON_PADDING)
         .align(Align::Center, Align::Start);
     if let Some(shadow) = style.backdrop.text_shadow {
