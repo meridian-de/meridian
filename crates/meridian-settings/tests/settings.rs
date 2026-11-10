@@ -4078,6 +4078,27 @@ mod panel_applets {
     }
 
     #[test]
+    fn a_finger_on_a_row_scrolls_rather_than_drags() {
+        let settings = settings();
+        let compositor = settings.session.compositor();
+        compositor.request(meridian_testing::Request::Fake(
+            meridian_testing::Fake::Touchscreen(true),
+        ));
+        let width = compositor.window(settings.window).width;
+        compositor.resize_window(settings.window, width, 1100);
+        compositor.settle();
+        let before = layout(&settings);
+        let search = band(&compositor.screenshot(), 705, 45);
+        let row = (SEARCH_HANDLE.0 + 200, SEARCH_HANDLE.1);
+        compositor.touch_drag(&[(row, (row.0, row.1 - 300))], false);
+        wait_until("the page scrolled", || {
+            band(&compositor.screenshot(), 705, 45) != search
+        });
+        compositor.settle();
+        assert_eq!(layout(&settings), before);
+    }
+
+    #[test]
     fn dragging_one_to_another_lane() {
         let settings = settings();
         settings

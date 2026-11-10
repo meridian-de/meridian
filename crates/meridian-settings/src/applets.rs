@@ -1139,7 +1139,11 @@ impl Applets {
             || gettext("Not found"),
             |offered| offered.description.clone(),
         );
-        let mut prefixes = vec![icon("list-drag-handle-symbolic", 16.0).opacity(0.55)];
+        let mut prefixes = vec![
+            icon("list-drag-handle-symbolic", 16.0)
+                .opacity(0.55)
+                .drag_handle(),
+        ];
         if let Some(offered) = &offered {
             prefixes.push(applet_icon(&offered.icon));
         }
@@ -1241,12 +1245,13 @@ impl Applets {
         content.on_placed(move |spot| Shown::Applets(owner, Message::Group(group, spot)))
     }
 
-    /// The groups of applets, as one area their rows are dragged about in.
+    /// The groups of applets, as one area their rows are dragged about in
+    /// by their handles; a finger anywhere else scrolls the page.
     pub fn area(&self, groups: Vec<View<Shown>>) -> View<Shown> {
         let owner = self.owner;
         column(groups)
             .spacing(GROUPS_SPACING)
-            .on_drag(move |drag| Shown::Applets(owner, Message::Dragged(drag)))
+            .on_drag_by_handle(move |drag| Shown::Applets(owner, Message::Dragged(drag)))
             .key("applets-area")
     }
 
