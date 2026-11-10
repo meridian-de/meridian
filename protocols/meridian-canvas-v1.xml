@@ -199,6 +199,21 @@
       <arg name="height" type="fixed"/>
     </request>
 
+    <request name="gauge" since="6">
+      <description summary="measure how light what is behind part of it is">
+        From the next commit on, the compositor measures how light what it
+        shows behind this rectangle of the surface is, in its coordinates,
+        and tells it with the behind event: once at first, and again
+        whenever it moved by a twentieth or more. It is measured only when
+        what is behind changed, at most a few times a second, the last
+        change always. A rectangle with no area stops it.
+      </description>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+    </request>
+
     <event name="started">
       <description summary="when a commit's animations began">
         Sent for a commit that started animations, once it is applied: the
@@ -228,6 +243,14 @@
         until it is told otherwise.
       </description>
       <arg name="covered" type="uint"/>
+    </event>
+
+    <event name="behind" since="6">
+      <description summary="how light what is behind the gauged rectangle is">
+        The mean lightness of what is behind the rectangle asked about with
+        gauge, from 0 for black to 255 for white, as the eye judges it.
+      </description>
+      <arg name="light" type="uint"/>
     </event>
 
     <enum name="error">

@@ -5,6 +5,7 @@
 
 mod backdrop;
 mod chain;
+mod gauge;
 mod pane;
 
 use std::{
@@ -21,6 +22,7 @@ pub use self::pane::Placed;
 use self::{
     backdrop::Backdrop,
     chain::Chain,
+    gauge::Gauge,
     pane::{Pane, pane_params},
 };
 use super::{OutputElement, Place, target::Target};
@@ -49,9 +51,16 @@ const CLEAREST: f64 = 1.5;
 pub struct Panes {
     surfaces: HashMap<Id, Glazed>,
     spare: Option<(Backdrop, Instant)>,
+    /// What is behind each canvas measured, by the canvas' floor.
+    gauges: HashMap<Id, Gauge>,
 }
 
 impl Panes {
+    /// When a gauge wants a frame, to read or to take up its reading.
+    pub fn gauge_due(&self) -> Option<Instant> {
+        self.gauges.values().filter_map(Gauge::due).min()
+    }
+
     /// When the backdrop of glass gone is let go of, if one is kept.
     pub fn spare_until(&self) -> Option<Instant> {
         self.spare.as_ref().map(|(_, since)| *since + SPARE_FOR)
@@ -351,6 +360,68 @@ pub fn frost(
             }
         }
     }
+}
+
+/// Measures what is behind each canvas with a gauge on `output`, among
+/// its `elements` before any glass goes in: the canvases to tell, and the
+/// lightness to tell each.
+pub fn gauge(
+    renderer: &mut Renderer,
+    output: &Output,
+    canvases: &[WlSurface],
+    clear: [f32; 4],
+    panes: &mut Panes,
+    elements: &[OutputElement],
+) -> Vec<(WlSurface, u8)> {
+    let Some(size) = output.current_mode().map(|mode| mode.size) else {
+        return Vec::new();
+    };
+    let whole = Rectangle::from_size(output.current_transform().transform_size(size));
+    let now = Instant::now();
+    let mut seen = Vec::new();
+    let mut told = Vec::new();
+    for surface in canvases.iter().filter(|surface| surface.is_alive()) {
+        let found = with_states(surface, |states| {
+            with_canvas(states, |canvas| {
+                let placed = canvas.gauge.as_ref()?.placed?;
+                let floor = elements
+                    .iter()
+                    .position(|element| element.id == canvas.floor)?;
+                Some((canvas.floor, floor, placed))
+            })
+            .flatten()
+        });
+        let Some((key, floor, placed)) = found else {
+            continue;
+        };
+        let Some(area) = placed.to_i32_up().intersection(whole) else {
+            continue;
+        };
+        seen.push(key);
+        if panes
+            .gauges
+            .get(&key)
+            .is_none_or(|gauge| gauge.area() != area)
+        {
+            match Gauge::new(renderer, area) {
+                Ok(gauge) => {
+                    panes.gauges.insert(key, gauge);
+                }
+                Err(error) => {
+                    tracing::warn!("cannot measure what is behind a canvas: {error}");
+                    continue;
+                }
+            }
+        }
+        let Some(gauge) = panes.gauges.get_mut(&key) else {
+            continue;
+        };
+        if let Some(light) = gauge.measure(renderer, &elements[floor + 1..], clear, now) {
+            told.push((surface.clone(), light));
+        }
+    }
+    panes.gauges.retain(|key, _| seen.contains(key));
+    told
 }
 
 #[expect(

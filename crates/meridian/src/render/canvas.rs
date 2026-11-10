@@ -320,7 +320,10 @@ fn built(
     canvas.layers = layers;
     shapes.keep_drawn();
     canvas.shapes = shapes;
-    if !glass.is_empty() {
+    if let Some(gauge) = canvas.gauge.as_mut() {
+        gauge.placed = Some(spot.exact(gauge.rect));
+    }
+    if !glass.is_empty() || canvas.gauge.is_some() {
         // As a surface's glass does, the blur of what is behind the canvas
         // goes under all it draws, its panes in the order they come.
         let (panes, over): (Vec<_>, Vec<_>) = drawn

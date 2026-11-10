@@ -46,14 +46,32 @@ impl Backdrop {
         })
     }
 
+    /// The same, only halved `halvings` times, to be measured.
+    pub fn halved(
+        renderer: &mut Renderer,
+        area: Rectangle<i32, Physical>,
+        halvings: u32,
+    ) -> Result<Self, VulkanError> {
+        Ok(Self {
+            area,
+            halvings,
+            spread: 0.0,
+            damage: Tracker::default(),
+            behind: renderer::picture(renderer, "gauge backdrop", (area.size.w, area.size.h))?,
+            drawn: false,
+            chain: Chain::halving(renderer, area.size, halvings)?,
+            history: Rc::new(History::default()),
+        })
+    }
+
     /// Draws what changed of what is `below` the glass, and blurs it again
-    /// if anything did.
+    /// if anything did: whether it did.
     pub fn update(
         &mut self,
         renderer: &mut Renderer,
         below: &[OutputElement],
         clear: [f32; 4],
-    ) -> Result<(), VulkanError> {
+    ) -> Result<bool, VulkanError> {
         let offset = Point::from((-self.area.loc.x, -self.area.loc.y));
         let below: Vec<OutputElement> = below
             .iter()
@@ -64,7 +82,7 @@ impl Backdrop {
         let drawn = self.damage.frame(below, self.area.size, age, clear);
         if drawn.is_empty() {
             self.drawn = true;
-            return Ok(());
+            return Ok(false);
         }
         let mut frame = renderer.frame(&self.behind, self.behind.size())?;
         scene::draw(&mut frame, &drawn, self.area.size, Transform::Normal, clear)?;
@@ -82,11 +100,16 @@ impl Backdrop {
                 })
                 .collect(),
         );
-        Ok(())
+        Ok(true)
     }
 
     /// The blur, in light, as large as the area.
     pub fn blurred(&self) -> &Texture {
         self.chain.blurred()
+    }
+
+    /// Its smallest halving, in light.
+    pub fn smallest(&self) -> &Texture {
+        self.chain.smallest()
     }
 }

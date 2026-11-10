@@ -575,7 +575,24 @@ pub struct Readback {
     opaque: bool,
 }
 
+impl fmt::Debug for Readback {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Readback")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Readback {
+    /// Whether the GPU is done copying, without waiting.
+    ///
+    /// # Errors
+    /// When the GPU is lost.
+    pub fn ready(&self) -> Result<bool, VulkanError> {
+        self.ended.reached()
+    }
+
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }

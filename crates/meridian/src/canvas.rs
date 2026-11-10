@@ -67,6 +67,8 @@ enum Step {
     },
     Bytes(Vec<u8>),
     Round(u32),
+    /// What is behind this rectangle of it measured, or nothing.
+    Gauge(Option<Rectangle<f64, Logical>>),
     End,
 }
 
@@ -170,6 +172,25 @@ pub enum Content {
     Shown(Size<i32, Logical>),
 }
 
+/// A rectangle of a canvas what is behind is measured under: in its
+/// surface's coordinates, and in its output's pixels as last drawn.
+#[derive(Debug, Clone, Copy)]
+pub struct Gauged {
+    pub rect: Rectangle<f64, Logical>,
+    pub placed: Option<Rectangle<f64, Physical>>,
+}
+
+/// Tells the canvas of `surface` how light what is behind its gauge is.
+pub fn tell_behind(surface: &WlSurface, light: u8) {
+    with_states(surface, |states| {
+        with_canvas(states, |canvas| {
+            if canvas.object.version() >= 6 {
+                canvas.object.behind(u32::from(light));
+            }
+        });
+    });
+}
+
 /// A surface's canvas: its tree, and the animations running on it.
 #[derive(Debug)]
 pub struct Canvas {
@@ -184,6 +205,8 @@ pub struct Canvas {
     /// Its panes of glass as last drawn, and the element under all it
     /// draws, which what is behind it starts under and its panes go over.
     pub glass: Vec<crate::render::canvas::GlassPane>,
+    /// What is behind part of it is measured, how light it is told.
+    pub gauge: Option<Gauged>,
     pub floor: Id,
     /// When each spinner was made, which its arc goes round from.
     pub spinners: HashMap<NodeId, Instant>,
@@ -373,6 +396,7 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     layers: crate::render::canvas::Layers::default(),
                     shapes: crate::render::canvas::Shapes::default(),
                     glass: Vec::new(),
+                    gauge: None,
                     floor: Id::new(),
                     spinners: HashMap::new(),
                     spinning: false,
@@ -394,6 +418,11 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
             Step::Round(radius) => {
                 if let Some(canvas) = canvas.as_mut() {
                     canvas.round = i32::try_from(radius).ok().filter(|&radius| radius > 0);
+                }
+            }
+            Step::Gauge(rect) => {
+                if let Some(canvas) = canvas.as_mut() {
+                    canvas.gauge = rect.map(|rect| Gauged { rect, placed: None });
                 }
             }
             Step::End => *canvas = None,
@@ -458,7 +487,7 @@ pub fn pending_content(states: &SurfaceData) -> Option<bool> {
         .fold(None, |was, step| match step {
             Step::Bytes(_) => Some(true),
             Step::End => Some(false),
-            Step::Start { .. } | Step::Round(_) => was,
+            Step::Start { .. } | Step::Round(_) | Step::Gauge(_) => was,
         })
 }
 
@@ -942,6 +971,16 @@ impl Requests<MeridianCanvasV1> for Object {
             }
             meridian_canvas_v1::Request::PullShut { serial, .. } => {
                 state.pull_shut_asked(&self.0, Serial::from(serial));
+            }
+            meridian_canvas_v1::Request::Gauge {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let rect = (width > 0.0 && height > 0.0)
+                    .then(|| Rectangle::new((x, y).into(), (width, height).into()));
+                pending(&self.0, |pending| pending.0.push(Step::Gauge(rect)));
             }
             meridian_canvas_v1::Request::LaunchFrom {
                 serial,

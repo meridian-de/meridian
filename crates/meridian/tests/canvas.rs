@@ -2153,3 +2153,30 @@ fn an_icon_the_theme_lacks_draws_nothing() {
         assert_eq!(shot.pixel(x, y), BACKGROUND, "at ({x}, {y})");
     }
 }
+
+#[test]
+fn a_gauge_tells_how_light_what_is_behind_it_is() {
+    let session = Session::start();
+    let fill = |color: [f32; 4]| filled(rect(0.0, 0.0, 200.0, 100.0), color);
+    let (white, black) = ([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
+    let mut under = canvas_of(&session, vec![(2, fill(white))], &[2]);
+    let mut canvas = canvas_of(&session, Vec::new(), &[]);
+    canvas.gauge((0.0, 0.0, 200.0, 100.0));
+    let told = |canvas: &mut Painted, light: fn(u32) -> bool, what: &str| {
+        wait_until(
+            || canvas.told().behind.last().copied().is_some_and(light),
+            what,
+        );
+    };
+    told(&mut canvas, |light| light > 250, "white told");
+    under.edit(&[Edit::Node {
+        id: id(2),
+        node: fill(black),
+    }]);
+    told(&mut canvas, |light| light < 5, "black told");
+    under.edit(&[Edit::Node {
+        id: id(2),
+        node: fill(white),
+    }]);
+    told(&mut canvas, |light| light > 250, "white told again");
+}

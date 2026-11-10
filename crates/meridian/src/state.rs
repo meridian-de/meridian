@@ -285,6 +285,8 @@ pub struct Shell {
     /// How far the dock's plate at rest reaches up from the bottom of its
     /// output, as the dock tells: none while it is not there.
     pub dock_reach: i32,
+    /// When a gauge measuring what is behind a canvas wants a frame.
+    pub gauge_due: Option<Instant>,
     /// Surfaces with glass, whether or not any of them is glass now.
     pub glazed: Vec<WlSurface>,
     /// Surfaces given a canvas, whether or not they still have it.
@@ -1267,6 +1269,7 @@ impl State {
             self.backend.kept_until(),
             self.shell.canvas_pictures_until(),
             self.timed_wake,
+            self.shell.gauge_due,
         ];
         let deadline = [due, most.map(|most| now + most)]
             .into_iter()
@@ -1288,6 +1291,14 @@ impl State {
             )
             .context("running the event loop")?;
         self.waking.look();
+        if self
+            .shell
+            .gauge_due
+            .take_if(|due| *due <= Instant::now())
+            .is_some()
+        {
+            self.queue_frame();
+        }
         if self.shell.pointer != self.pointer_told {
             self.pointer_told = self.shell.pointer;
             let leads = self.cursor_leads();

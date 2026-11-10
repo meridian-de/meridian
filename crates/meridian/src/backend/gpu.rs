@@ -820,6 +820,21 @@ impl Gpu {
             cursor,
             blackout,
         );
+        let clear = target.color(shell.desktop.look.wallpaper.primary);
+        for (surface, light) in glass::gauge(
+            &mut self.renderer,
+            output,
+            &shell.canvases,
+            clear,
+            panes,
+            &painted.elements,
+        ) {
+            crate::canvas::tell_behind(&surface, light);
+        }
+        shell.gauge_due = [shell.gauge_due, panes.gauge_due()]
+            .into_iter()
+            .flatten()
+            .min();
         let drawn_panels = glass::panels(shell, output);
         let pictured: Vec<Pictured<'_>> = shell
             .leaving
@@ -849,7 +864,7 @@ impl Gpu {
             (&shell.glazed, &shell.canvases),
             &pictured,
             painted.wallpaper,
-            target.color(shell.desktop.look.wallpaper.primary),
+            clear,
             shell.desktop.glass_clarity,
             panes,
             &mut painted.elements,

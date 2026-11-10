@@ -77,6 +77,8 @@ pub struct Told {
     pub touched: Option<u32>,
     /// Its touches were canceled.
     pub cancelled: bool,
+    /// How light what is behind its gauge is, each time it was told.
+    pub behind: Vec<u32>,
 }
 
 pub struct Painted {
@@ -153,6 +155,13 @@ impl Painted {
         let serial = self.told.touched.expect("a finger down");
         let seat = self.seat.as_ref().expect("a seat");
         self.canvas.pull_shut(seat, serial);
+        self.roundtrip();
+    }
+
+    /// Has what is behind `rect` of it measured from the next commit on.
+    pub fn gauge(&mut self, rect: (f64, f64, f64, f64)) {
+        self.canvas.gauge(rect.0, rect.1, rect.2, rect.3);
+        self.surface.commit();
         self.roundtrip();
     }
 
@@ -504,6 +513,7 @@ impl Dispatch<MeridianCanvasV1, ()> for Told {
             meridian_canvas_v1::Event::Started { .. } => told.started += 1,
             meridian_canvas_v1::Event::Settled { cookie } => told.settled.push(cookie),
             meridian_canvas_v1::Event::Covered { .. } => {}
+            meridian_canvas_v1::Event::Behind { light } => told.behind.push(light),
         }
     }
 }

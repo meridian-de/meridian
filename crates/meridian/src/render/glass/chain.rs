@@ -62,6 +62,31 @@ impl Chain {
         Ok(Self { down, up, spread })
     }
 
+    /// Halvings alone, `halvings` of them, of pictures `size` large: each
+    /// texel the mean of the four under it, spread no further.
+    pub fn halving(
+        renderer: &mut Renderer,
+        size: Size<i32, Physical>,
+        halvings: u32,
+    ) -> Result<Self, VulkanError> {
+        let down = (1..=halvings)
+            .map(|level| {
+                let size = halved(size, level);
+                renderer::picture_of(renderer, "blur", DrmFourcc::Abgr16161616f, (size.w, size.h))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            down,
+            up: Vec::new(),
+            spread: 0.0,
+        })
+    }
+
+    /// The smallest halving, in light.
+    pub fn smallest(&self) -> &Texture {
+        self.down.last().unwrap_or_else(|| self.blurred())
+    }
+
     /// Blurs `picture`, encoded as drawn, again where `changed` reaches,
     /// in its pixels: where the blur changed, in the blur's.
     pub fn blur(
