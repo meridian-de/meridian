@@ -200,7 +200,7 @@ pub(in crate::bar) struct Snapshot {
     read: bool,
     links: Vec<Link>,
     modem_links: Vec<Link>,
-    gsm: Vec<mobile::Gsm>,
+    gsm: Vec<meridian_modem::Gsm>,
     wifi_device: Option<String>,
     wifi_on: bool,
     wifi_coming_up: bool,
@@ -1241,18 +1241,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
     }
     snapshot.points = strongest(&snapshot.in_reach, &snapshot.active_point);
     let saved = saved_connections(connection).await;
-    snapshot.gsm = saved
-        .iter()
-        .filter(|(_, settings)| {
-            (settings.get("connection"))
-                .and_then(|about| get::<String>(about, "type"))
-                .is_some_and(|kind| kind == "gsm")
-        })
-        .map(|(path, settings)| mobile::Gsm {
-            path: path.clone(),
-            settings: settings.clone(),
-        })
-        .collect();
+    snapshot.gsm = meridian_modem::Gsm::among(&saved);
     (snapshot.vpns, snapshot.tunnel_up) =
         vpns(connection, &paths_of(&manager, "ActiveConnections"), saved).await;
     snapshot

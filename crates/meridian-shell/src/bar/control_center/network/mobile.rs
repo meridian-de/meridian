@@ -13,12 +13,12 @@ use std::{
 
 use glib::variant::ToVariant;
 use meridian_i18n::{gettext, gettext_f};
-use meridian_modem::{AccessPoint, Modem, Sim, State};
+use meridian_modem::{Gsm, Modem, State};
 use meridian_toolkit::{Align, View, empty, style::Style, switch};
 
 use super::{
-    CONNECTION, DEVICE, Link, MANAGER, Network, PATH, Properties, SETTINGS, SETTINGS_PATH,
-    UNAVAILABLE, call, get, modem_shown, object_path,
+    CONNECTION, DEVICE, Link, MANAGER, Network, PATH, SETTINGS, SETTINGS_PATH, UNAVAILABLE, call,
+    modem_shown, object_path,
 };
 use crate::{
     apps,
@@ -49,80 +49,6 @@ pub(in crate::bar) enum Heard {
 
 fn heard(heard: Heard) -> Message {
     super::heard(super::Heard::Mobile(heard))
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct Gsm {
-    pub(super) path: String,
-    pub(super) settings: HashMap<String, Properties>,
-}
-
-impl Gsm {
-    fn flag(&self, group: &str, key: &str) -> Option<bool> {
-        get(self.settings.get(group)?, key)
-    }
-
-    fn comes_up(&self) -> bool {
-        self.flag("connection", "autoconnect").unwrap_or(true)
-    }
-
-    fn roams(&self) -> bool {
-        !self.flag("gsm", "home-only").unwrap_or(false)
-    }
-
-    fn sim(&self) -> Option<String> {
-        get::<String>(self.settings.get("gsm")?, "sim-id").filter(|sim| !sim.is_empty())
-    }
-
-    fn with(&self, group: &str, key: &str, value: bool) -> glib::Variant {
-        let mut settings = self.settings.clone();
-        settings
-            .entry(group.to_owned())
-            .or_default()
-            .insert(key.to_owned(), value.to_variant());
-        (settings,).to_variant()
-    }
-}
-
-fn connection_for<'a>(saved: &'a [Gsm], iccid: Option<&str>) -> Option<&'a Gsm> {
-    let iccid = iccid.filter(|iccid| !iccid.is_empty());
-    saved
-        .iter()
-        .find(|gsm| iccid.is_some() && gsm.sim().as_deref() == iccid)
-        .or_else(|| saved.iter().find(|gsm| gsm.sim().is_none()))
-}
-
-fn new_connection(sim: &Sim, point: &AccessPoint) -> HashMap<String, Properties> {
-    let name = [&point.operator, &sim.operator]
-        .into_iter()
-        .find(|name| !name.is_empty())
-        .cloned()
-        .unwrap_or_else(|| gettext("Mobile Data"));
-    let mut gsm = Properties::from([
-        ("apn".to_owned(), point.apn.to_variant()),
-        ("home-only".to_owned(), true.to_variant()),
-        ("sim-id".to_owned(), sim.iccid.to_variant()),
-    ]);
-    for (key, value) in [("username", &point.username), ("password", &point.password)] {
-        if !value.is_empty() {
-            gsm.insert(key.to_owned(), value.to_variant());
-        }
-    }
-    HashMap::from([
-        (
-            "connection".to_owned(),
-            Properties::from([
-                ("id".to_owned(), name.to_variant()),
-                ("type".to_owned(), "gsm".to_variant()),
-                (
-                    "uuid".to_owned(),
-                    glib::uuid_string_random().as_str().to_variant(),
-                ),
-                ("autoconnect".to_owned(), true.to_variant()),
-            ]),
-        ),
-        ("gsm".to_owned(), gsm),
-    ])
 }
 
 async fn tell_no_access_point(operator: String) {
@@ -243,7 +169,7 @@ impl Network {
 
     fn data_connection(&self) -> Option<&Gsm> {
         let sim = self.tile_modem()?.sim.as_ref();
-        connection_for(&self.snapshot.gsm, sim.map(|sim| sim.iccid.as_str()))
+        Gsm::for_sim(&self.snapshot.gsm, sim.map(|sim| sim.iccid.as_str()))
     }
 
     fn data_link(&self) -> Option<&Link> {
@@ -264,7 +190,7 @@ impl Network {
             &gsm.path,
             CONNECTION,
             "Update",
-            Some(gsm.with("connection", "autoconnect", on)),
+            Some(gsm.with("connection", "autoconnect", Some(on.to_variant()))),
         );
         // Taken down just now, the device may still be read as up.
         let taken_down = self.data_switched == Some(false);
@@ -309,7 +235,7 @@ impl Network {
                 &gsm.path,
                 CONNECTION,
                 "Update",
-                Some(gsm.with("gsm", "home-only", gsm.roams())),
+                Some(gsm.with("gsm", "home-only", Some(gsm.roams().to_variant()))),
             );
         }
     }
@@ -350,7 +276,7 @@ impl Bars {
                     SETTINGS_PATH,
                     SETTINGS,
                     "AddConnection",
-                    Some((new_connection(&sim, point),).to_variant()),
+                    Some((Gsm::settings_for(&sim, point, &gettext("Mobile Data")),).to_variant()),
                 ),
                 None => tell_no_access_point(sim.operator).await,
             }
@@ -443,87 +369,6 @@ impl Bars {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn gsm(path: &str, sim: Option<&str>) -> Gsm {
-        let about: Properties = sim
-            .map(|sim| ("sim-id".to_owned(), sim.to_variant()))
-            .into_iter()
-            .collect();
-        Gsm {
-            path: path.to_owned(),
-            settings: HashMap::from([("gsm".to_owned(), about)]),
-        }
-    }
-
-    #[test]
-    fn a_sim_takes_the_connection_made_for_it_before_one_for_any() {
-        let saved = [
-            gsm("any", None),
-            gsm("other", Some("2")),
-            gsm("own", Some("1")),
-        ];
-        let chosen = |iccid| connection_for(&saved, iccid).map(|gsm| gsm.path.as_str());
-        assert_eq!(chosen(Some("1")), Some("own"));
-        assert_eq!(chosen(Some("3")), Some("any"));
-        assert_eq!(chosen(None), Some("any"));
-        assert_eq!(chosen(Some("")), Some("any"));
-        assert_eq!(
-            connection_for(&saved[1..], Some("3")).map(|gsm| &gsm.path),
-            None
-        );
-    }
-
-    #[test]
-    fn a_connection_comes_up_by_itself_and_roams_unless_it_says_otherwise() {
-        let plain = gsm("plain", None);
-        assert!(plain.comes_up() && plain.roams());
-        let (changed,) = plain
-            .with("connection", "autoconnect", false)
-            .get::<(HashMap<String, Properties>,)>()
-            .expect("settings");
-        let kept = Gsm {
-            path: String::new(),
-            settings: changed,
-        };
-        assert!(!kept.comes_up() && kept.roams());
-        let (changed,) = kept
-            .with("gsm", "home-only", true)
-            .get::<(HashMap<String, Properties>,)>()
-            .expect("settings");
-        assert_eq!(get::<bool>(&changed["gsm"], "home-only"), Some(true));
-        assert_eq!(
-            get::<bool>(&changed["connection"], "autoconnect"),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn a_connection_made_for_a_sim_is_its_alone_and_stays_at_home() {
-        let sim = Sim {
-            iccid: "1".to_owned(),
-            operator: "Lodger".to_owned(),
-            ..Sim::default()
-        };
-        let point = AccessPoint {
-            operator: "Home Mobile".to_owned(),
-            apn: "internet.home".to_owned(),
-            username: "home".to_owned(),
-            ..AccessPoint::default()
-        };
-        let made = Gsm {
-            path: String::new(),
-            settings: new_connection(&sim, &point),
-        };
-        assert!(made.comes_up() && !made.roams());
-        assert_eq!(made.sim().as_deref(), Some("1"));
-        let text = |group: &str, key: &str| get::<String>(&made.settings[group], key);
-        assert_eq!(text("connection", "id").as_deref(), Some("Home Mobile"));
-        assert_eq!(text("connection", "type").as_deref(), Some("gsm"));
-        assert_eq!(text("gsm", "apn").as_deref(), Some("internet.home"));
-        assert_eq!(text("gsm", "username").as_deref(), Some("home"));
-        assert_eq!(text("gsm", "password"), None);
-        assert_eq!(text("connection", "uuid").map(|uuid| uuid.len()), Some(36));
-    }
 
     #[test]
     fn the_tile_tells_the_network_or_what_keeps_the_modem_off_one() {
