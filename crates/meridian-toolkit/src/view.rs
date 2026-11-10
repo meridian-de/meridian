@@ -10,7 +10,7 @@ use std::{
     rc::Rc,
 };
 
-use meridian_canvas::{Color, Contrast, DropShadow, Filter, Point, Sine};
+use meridian_canvas::{Color, Contrast, Driver, DropShadow, Filter, Point, Sine};
 use meridian_motion::Spring;
 pub use xkbcommon::xkb::Keysym;
 
@@ -275,6 +275,17 @@ pub(crate) struct Look {
     pub(crate) arrival: Option<(Point, f32, Key)>,
     pub(crate) folds: bool,
     pub(crate) held: Option<Point>,
+    pub(crate) driven: Option<(Driver, Pose)>,
+}
+
+/// How a view shows against where it is laid out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pose {
+    /// How far from where it is laid out it is drawn.
+    pub offset: Point,
+    /// How much larger it is drawn, about its center.
+    pub scale: f32,
+    pub opacity: f32,
 }
 
 impl Default for Look {
@@ -310,6 +321,7 @@ impl Default for Look {
             folds: false,
             arrival: None,
             held: None,
+            driven: None,
         }
     }
 }
@@ -2123,6 +2135,16 @@ impl<M> View<M> {
     #[must_use]
     pub fn leaping_toward(mut self, by: (f32, f32), period: f32, leaps: u32) -> Self {
         self.look.leap = Some(Leap { by, period, leaps });
+        self
+    }
+
+    /// Has it go from how it is described to how `to` poses it as `by`
+    /// comes in from 0 to 1, drawn by the compositor as `by` moves: the
+    /// header that grows as the Control Center comes down, the small clock
+    /// it takes the place of. It is posed by moving its group, as a leap is.
+    #[must_use]
+    pub fn driven(mut self, by: Driver, to: Pose) -> Self {
+        self.look.driven = Some((by, to));
         self
     }
 

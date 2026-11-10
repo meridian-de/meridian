@@ -66,8 +66,8 @@ pub use surface::{
 pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
     Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting, Modifiers, Paint,
-    Phase, Placed, SMALL_FONT, Secret, Segment, Side, Sides, Swipe, TITLE_FONT, Touch, Trace, View,
-    WindowControl, centred_row, column, columns, empty, entry, gio_icon, grid, icon, image,
+    Phase, Placed, Pose, SMALL_FONT, Secret, Segment, Side, Sides, Swipe, TITLE_FONT, Touch, Trace,
+    View, WindowControl, centred_row, column, columns, empty, entry, gio_icon, grid, icon, image,
     image_part, kept, label, lazy_grid, marquee, overlay, pages, path, picture, row, scroll,
     secret_entry, spinner, stack, themed_icon,
 };

@@ -4,7 +4,7 @@
 
 use std::{any::Any, rc::Rc, time::Instant};
 
-use meridian_canvas::{Curve, Motion, NodeData, NodeId, Point};
+use meridian_canvas::{Curve, Driver, Motion, NodeData, NodeId, Point};
 use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
@@ -278,6 +278,14 @@ pub(crate) struct Sent {
     pub(crate) arrival: Option<Key>,
     pub(crate) sunk: bool,
     pub(crate) pulse: Option<[f32; 4]>,
+    pub(crate) drive: Option<Drive>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Drive {
+    pub(crate) by: Driver,
+    pub(crate) from: [[f32; 4]; 3],
+    pub(crate) to: [[f32; 4]; 3],
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
