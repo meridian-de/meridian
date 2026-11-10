@@ -696,6 +696,7 @@ impl Bars {
         self.open = Some(spot);
         if self.center_open() {
             self.check_made();
+            self.refresh_torch();
             // Out of the card's way while it is open.
             self.shell.notifications.hide_banners(true);
         }

@@ -20,6 +20,7 @@ mod notices;
 mod parts;
 mod sound;
 mod stream;
+mod torch;
 mod whole;
 
 use std::{collections::HashMap, rc::Rc};
@@ -153,6 +154,7 @@ pub(super) enum Event {
     HdrLost,
     Custom(custom::Heard),
     Notices(notices::Heard),
+    TorchSet,
 }
 
 struct Settings {
@@ -213,6 +215,7 @@ pub(super) struct Center {
     custom: custom::Custom,
     notices: notices::Notices,
     pulled: bool,
+    torch: Option<torch::Torch>,
 }
 
 impl Center {
@@ -274,6 +277,7 @@ impl Center {
             custom: custom::Custom::new(sender),
             notices: notices::Notices::default(),
             pulled: false,
+            torch: torch::Torch::find(),
         }
     }
 
@@ -669,6 +673,7 @@ impl Bars {
             Event::HdrLost => self.center.hdr = None,
             Event::Custom(heard) => self.custom_heard(heard),
             Event::Notices(heard) => self.notices_heard(heard),
+            Event::TorchSet => self.refresh_torch(),
         }
     }
 

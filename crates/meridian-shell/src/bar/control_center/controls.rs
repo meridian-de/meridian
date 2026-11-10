@@ -269,6 +269,14 @@ pub(super) const CONTROLS: &[Control] = &[
         made: None,
     },
     Control {
+        id: Cow::Borrowed("torch"),
+        title: Cow::Borrowed(gettext_noop("Torch")),
+        icon: Cow::Borrowed("torch-symbolic"),
+        sizes: BUTTON_SIZES,
+        settings_page: None,
+        made: None,
+    },
+    Control {
         id: Cow::Borrowed(MOBILE_LAYOUT),
         title: Cow::Borrowed(gettext_noop("Mobile Layout")),
         icon: Cow::Borrowed("phone-symbolic"),
@@ -363,6 +371,7 @@ impl Bars {
                 .then(|| center.power_modes().1 != "balanced"),
             "do-not-disturb" => self.quiet(),
             MOBILE_LAYOUT => self.mobile_layout(),
+            "torch" => self.center.torch.as_ref().map(super::torch::Torch::lit),
             "hdr" => {
                 let capable = self.center.hdr.as_ref()?.capable();
                 (!capable.is_empty()).then(|| capable.iter().any(|head| head.hdr))
@@ -599,6 +608,7 @@ impl Bars {
                 }
             }
             "hdr" => self.hdr_pressed(),
+            "torch" => self.torch_pressed(),
             made if made.starts_with(MADE_PREFIX) => self.made_pressed(made),
             "do-not-disturb" => {
                 if let Some(quiet) = self.quiet() {
