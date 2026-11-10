@@ -1160,7 +1160,7 @@ impl Applets {
         let mut suffixes = vec![more];
         if offered.is_some_and(|offered| {
             !offered.settings.is_empty()
-                || ["window", "show-apps", "minimized"].contains(&offered.id.as_str())
+                || ["window", "show-apps", "apps", "minimized"].contains(&offered.id.as_str())
         }) {
             suffixes.push(row_button(
                 "emblem-system-symbolic",
@@ -1469,6 +1469,17 @@ impl Applets {
             "show-apps" => {
                 if let Some(dock) = &self.dock {
                     rows.push(launcher_icon_row(style, dock));
+                }
+            }
+            "apps" => {
+                if let Some(dock) = &self.dock {
+                    rows.push(switch(
+                        style,
+                        dock,
+                        "show-running-apps",
+                        gettext("Show Running Apps"),
+                        gettext("Apps with windows open join the pinned ones"),
+                    ));
                 }
             }
             "minimized" => {

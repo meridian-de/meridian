@@ -962,6 +962,22 @@ fn apps_that_are_not_pinned_join_the_dock_while_they_have_windows() {
 }
 
 #[test]
+fn with_running_apps_not_shown_only_the_pinned_apps_are_on_the_dock() {
+    let dock = Dock::start();
+    dock.gsettings("org.meridian.dock", "show-running-apps", "false");
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_stray_window, stray) = dock.open("stray");
+    dock.icon_of(alpha.id);
+    dock.settle();
+    pause(300);
+    assert_eq!(
+        dock.info(stray.id).icon,
+        None,
+        "the unpinned app on the dock"
+    );
+}
+
+#[test]
 fn a_dialog_goes_under_its_window_s_icon_rather_than_one_of_its_own() {
     let dock = Dock::start();
     let (window, info) = dock.open("stray");

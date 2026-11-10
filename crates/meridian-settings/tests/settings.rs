@@ -1752,6 +1752,7 @@ mod dock {
     const ADD_APPLET: (i32, i32) = (860, 862);
     const SHOW_APPS_SETTINGS: (i32, i32) = (803, 912);
     const REMOVE_SHOW_APPS: (i32, i32) = (845, 912);
+    const APPS_SETTINGS: (i32, i32) = (803, 967);
     const MINIMIZED_SETTINGS: (i32, i32) = (803, 1077);
     const REMOVE_DRIVES: (i32, i32) = (845, 1242);
     // In a window 1700 high.
@@ -1760,6 +1761,7 @@ mod dock {
     // In the applet's settings, and in the list of applets to add.
     const SHOW_APPS_SQUARES: (i32, i32) = (528, 722);
     const HIDE_THEIR_APPS: (i32, i32) = (640, 722);
+    const SHOW_RUNNING_APPS: (i32, i32) = (640, 722);
     const PICK_SEPARATOR: (i32, i32) = (480, 586);
     const PICK_DRIVES: (i32, i32) = (480, 806);
     const DEFAULT_APPLETS: &str = "[('center', 'show-apps'), ('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'drives'), ('center', 'trash')]";
@@ -1893,6 +1895,14 @@ mod dock {
         let settings = settings();
         settings.click(CURRENT_WORKSPACE_ONLY.0, CURRENT_WORKSPACE_ONLY.1);
         settings.wait_value(DOCK, "current-workspace-only", "true");
+    }
+
+    #[test]
+    fn running_apps_left_off_the_dock() {
+        let settings = applets();
+        settings.click_to_open(APPS_SETTINGS.0, APPS_SETTINGS.1);
+        settings.click(SHOW_RUNNING_APPS.0, SHOW_RUNNING_APPS.1);
+        settings.wait_value(DOCK, "show-running-apps", "false");
     }
 
     #[test]

@@ -41,10 +41,10 @@ pub(super) fn here(windows: &[Window]) -> Vec<u32> {
 impl Row {
     /// The apps to show, pinned ones first, then the ones with windows in
     /// the order they came; and the minimized windows, in the order they
-    /// were minimized. As set, only the windows on the workspace shown
-    /// count, and an app that cannot have another window goes while all
-    /// its windows are minimized, pinned or not, when their pictures are on
-    /// the dock to stand for it.
+    /// were minimized. As set, only the pinned apps show, only the windows
+    /// on the workspace shown count, and an app that cannot have another
+    /// window goes while all its windows are minimized, pinned or not,
+    /// when their pictures are on the dock to stand for it.
     fn wanted(&mut self, windows: &[Window]) -> (Vec<Wanted>, Vec<u32>) {
         let shown_here = here(windows);
         let windows: Vec<&Window> = if self.setting_flag("current-workspace-only", false) {
@@ -113,6 +113,9 @@ impl Row {
             if window.minimized && !minimized.contains(&window.id) {
                 minimized.push(window.id);
             }
+        }
+        if !self.setting_flag("show-running-apps", true) {
+            wanted.retain(|entry| entry.pinned);
         }
         if self.has_applet("minimized") && self.setting_flag("hide-minimized-apps", true) {
             wanted.retain(|entry| {

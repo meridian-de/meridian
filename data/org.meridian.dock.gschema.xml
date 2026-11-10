@@ -62,6 +62,11 @@
       <summary>Whether the dock shows only the apps with windows on the workspace shown</summary>
       <description>Pinned apps stay; the pictures of windows minimized on other workspaces go too.</description>
     </key>
+    <key name="show-running-apps" type="b">
+      <default>true</default>
+      <summary>Whether apps with windows open join the pinned apps on the dock</summary>
+      <description>Off, the dock holds the pinned apps alone, a pinned app with windows open keeping its dot.</description>
+    </key>
     <key name="hide-minimized-apps" type="b">
       <default>true</default>
       <summary>Whether an app that cannot open another window leaves the dock while all its windows are minimized</summary>
