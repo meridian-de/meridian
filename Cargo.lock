@@ -2920,6 +2920,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-modem"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "tracing",
+]
+
+[[package]]
 name = "meridian-motion"
 version = "0.1.0"
 
@@ -3077,6 +3086,7 @@ dependencies = [
  "meridian-icons",
  "meridian-malloc",
  "meridian-media",
+ "meridian-modem",
  "meridian-motion",
  "meridian-paired",
  "meridian-tailscale",

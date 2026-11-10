@@ -1,0 +1,17 @@
+[package]
+name = "meridian-modem"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Mobile modems as ModemManager tells of them, for the Meridian shell and settings"
+repository.workspace = true
+publish = false
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

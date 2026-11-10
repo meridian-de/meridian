@@ -6,6 +6,8 @@
 //! Wi-Fi with the networks in reach to join, switched on and off there
 //! while the tile is for a link; and an icon for the connection in use,
 //! with another while the traffic leaves through a VPN or an exit node.
+//! A modem `ModemManager` tells of has its signal's bars there too, with
+//! the letters of what it reaches its network over while it carries data.
 //! What `NetworkManager` says is read in the background, once for any
 //! number of changes close together.
 
@@ -14,8 +16,9 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 use gio::prelude::*;
 use glib::variant::ObjectPath;
 use meridian_i18n::{gettext, gettext_f};
+use meridian_modem::{Modem, State, Technology};
 use meridian_tailscale::Tailnet;
-use meridian_toolkit::{Align, Sender, Timer, View, style::Style, switch, symbol};
+use meridian_toolkit::{Align, Sender, Timer, View, label, row, style::Style, switch, symbol};
 
 use super::{
     Event, Page,
@@ -49,6 +52,7 @@ const PREPARING: u32 = 40;
 const ACTIVATED: u32 = 100;
 const DEACTIVATING: u32 = 110;
 const WIRED_TYPES: [&str; 5] = ["802-3-ethernet", "bond", "bridge", "vlan", "pppoe"];
+const MOBILE_TYPES: [&str; 2] = ["gsm", "cdma"];
 const VPN_TYPES: [&str; 2] = ["vpn", "wireguard"];
 const CONNECTION_ACTIVATING: u32 = 1;
 const CONNECTION_ACTIVATED: u32 = 2;
@@ -65,6 +69,17 @@ const SIGNAL_ICONS: [&str; 5] = [
     "network-wireless-signal-good-symbolic",
     "network-wireless-signal-excellent-symbolic",
 ];
+const MOBILE_SIGNAL_ICONS: [&str; 5] = [
+    "network-cellular-signal-none-symbolic",
+    "network-cellular-signal-weak-symbolic",
+    "network-cellular-signal-ok-symbolic",
+    "network-cellular-signal-good-symbolic",
+    "network-cellular-signal-excellent-symbolic",
+];
+/// The letters before a modem's bars, small so that they take little of
+/// the bar, and how far they are from the bars.
+const LETTERS_FONT: &str = "Adwaita Sans Bold 7";
+const LETTERS_SPACING: f32 = 1.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::bar) struct AccessPoint {
@@ -81,6 +96,13 @@ struct Link {
     kind: LinkKind,
     state: u32,
     connection: Option<String>,
+    udi: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::bar) struct Mobile {
+    modem: Modem,
+    bars: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -186,6 +208,7 @@ pub(in crate::bar) enum Heard {
     Connected(gio::DBusConnection),
     Running(bool),
     Changed,
+    Modems(Vec<Modem>),
     Strength(String, u8),
     Settled,
     Read(Box<Snapshot>),
@@ -205,6 +228,7 @@ pub(in crate::bar) enum Heard {
 pub(super) struct Network {
     connection: Option<gio::DBusConnection>,
     snapshot: Snapshot,
+    modems: Vec<Mobile>,
     switched: Option<bool>,
     vpn_asked: Option<bool>,
     settling: Option<Timer>,
@@ -215,6 +239,7 @@ pub(super) struct Network {
         reason = "held for its drop, which stops following Tailscale"
     )]
     tailscale: Rc<meridian_tailscale::Watch>,
+    modem_watch: Option<Rc<meridian_modem::Watch>>,
     subscriptions: Vec<gio::SignalSubscription>,
     unwatch: Option<Box<dyn FnOnce()>>,
 }
@@ -235,6 +260,7 @@ impl Network {
         Self {
             connection: None,
             snapshot: Snapshot::default(),
+            modems: Vec::new(),
             switched: None,
             vpn_asked: None,
             settling: None,
@@ -243,6 +269,7 @@ impl Network {
             tailscale: meridian_tailscale::Watch::start(move || {
                 changed.send(heard(Heard::Changed));
             }),
+            modem_watch: None,
             subscriptions: Vec::new(),
             unwatch: None,
         }
@@ -268,6 +295,22 @@ impl Network {
     fn active_point(&self) -> Option<&AccessPoint> {
         let snapshot = &self.snapshot;
         (snapshot.points.iter()).find(|point| point.path == snapshot.active_point)
+    }
+
+    fn modems_told(&mut self, modems: Vec<Modem>) {
+        self.modems = modems
+            .into_iter()
+            .map(|modem| {
+                let shown = (self.modems.iter()).find(|shown| shown.modem.path == modem.path);
+                Mobile {
+                    bars: shown.map_or_else(
+                        || bars(modem.signal),
+                        |shown| bars_from(shown.bars, modem.signal),
+                    ),
+                    modem,
+                }
+            })
+            .collect();
     }
 
     fn call(&self, path: &str, interface: &str, method: &str, parameters: Option<glib::Variant>) {
@@ -320,6 +363,7 @@ impl Bars {
                 self.network_changed();
             }
             Heard::Changed => self.network_changed(),
+            Heard::Modems(modems) => self.center.network.modems_told(modems),
             Heard::Strength(path, strength) => {
                 let snapshot = &mut self.center.network.snapshot;
                 if let Some(point) = snapshot
@@ -455,6 +499,10 @@ impl Bars {
             move |_, _| vanished.send(heard(Heard::Running(false))),
         );
         network.unwatch = Some(Box::new(move || gio::bus_unwatch_name(watch)));
+        let sender = self.sender.clone();
+        network.modem_watch = Some(meridian_modem::Watch::start(&connection, move |modems| {
+            sender.send(heard(Heard::Modems(modems)));
+        }));
         network.connection = Some(connection);
     }
 
@@ -806,7 +854,11 @@ impl Bars {
         let active = network.active_point();
         let wifi_in_use = snapshot.primary == "802-11-wireless";
         let mut indicators = Vec::new();
-        let shown = primary_icon(&snapshot.primary).or_else(|| {
+        let modem = self.modem_indicator();
+        // A modem's own signal stands for the connection over it.
+        let primary = primary_icon(&snapshot.primary)
+            .filter(|_| modem.is_none() || !MOBILE_TYPES.contains(&snapshot.primary.as_str()));
+        let shown = primary.or_else(|| {
             if let (true, Some(active)) = (wifi_in_use, active) {
                 Some(SIGNAL_ICONS[active.bars])
             } else if snapshot.wifi_on && snapshot.wifi_device.is_some() {
@@ -818,7 +870,7 @@ impl Bars {
             }
         });
         if let Some(shown) = shown {
-            let up = primary_icon(&snapshot.primary).is_some() || (wifi_in_use && active.is_some());
+            let up = primary.is_some() || (wifi_in_use && active.is_some());
             let coming_up = snapshot.wifi_coming_up || snapshot.links.iter().any(Link::coming_up);
             indicators.push(
                 symbol(shown, ICON)
@@ -826,6 +878,7 @@ impl Bars {
                     .align(Align::Center, Align::Center),
             );
         }
+        indicators.extend(modem);
         let through = if snapshot.tunnel_up {
             Some("network-vpn-symbolic")
         } else if snapshot.tailnet.as_ref().is_some_and(Tailnet::exiting) {
@@ -837,6 +890,34 @@ impl Bars {
             through.map(|through| symbol(through, ICON).align(Align::Center, Align::Center)),
         );
         indicators
+    }
+
+    fn modem_indicator(&self) -> Option<View<Message>> {
+        let network = &self.center.network;
+        let (shown, carries) = modem_shown(&network.modems, &network.snapshot.links)?;
+        let modem = &shown.modem;
+        let registered = modem.state == State::Registered;
+        let letters = match (registered, modem.roaming, carries) {
+            (false, _, _) | (true, false, false) => None,
+            (true, true, _) => Some("R"),
+            (true, false, true) => modem.technology.map(Technology::letters),
+        };
+        let bars = symbol(
+            MOBILE_SIGNAL_ICONS[if registered { shown.bars } else { 0 }],
+            ICON,
+        )
+        .pulses(!registered)
+        .align(Align::Center, Align::Center);
+        let letters = letters.map(|letters| {
+            label(letters)
+                .font(LETTERS_FONT)
+                .align(Align::Start, Align::Start)
+        });
+        Some(
+            row(letters.into_iter().chain([bars]))
+                .spacing(LETTERS_SPACING)
+                .align(Align::Center, Align::Center),
+        )
     }
 }
 
@@ -899,6 +980,21 @@ fn object_path(path: &str) -> ObjectPath {
     })
 }
 
+fn modem_shown<'a>(modems: &'a [Mobile], links: &[Link]) -> Option<(&'a Mobile, bool)> {
+    let carries =
+        |mobile: &Mobile| (links.iter()).any(|link| link.udi == mobile.modem.path && link.on());
+    let mut on = (modems.iter())
+        .filter(|mobile| matches!(mobile.modem.state, State::Searching | State::Registered));
+    let first = on.next()?;
+    if carries(first) {
+        return Some((first, true));
+    }
+    Some(
+        on.find(|mobile| carries(mobile))
+            .map_or((first, false), |mobile| (mobile, true)),
+    )
+}
+
 fn link_shown(snapshot: &Snapshot) -> Option<&Link> {
     let link = chosen(&snapshot.links)?;
     let in_use = link.on() && snapshot.primary != "802-11-wireless";
@@ -909,7 +1005,7 @@ fn primary_icon(primary: &str) -> Option<&'static str> {
     match primary {
         wired if WIRED_TYPES.contains(&wired) => Some("network-wired-symbolic"),
         "bluetooth" => Some("bluetooth-active-symbolic"),
-        "gsm" | "cdma" => Some("network-cellular-connected-symbolic"),
+        mobile if MOBILE_TYPES.contains(&mobile) => Some("network-cellular-connected-symbolic"),
         "vpn" | "wireguard" => Some("network-vpn-symbolic"),
         _ => None,
     }
@@ -1020,6 +1116,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
             continue;
         }
         let state: u32 = get(&device, "State").unwrap_or(0);
+        let udi: String = get(&device, "Udi").unwrap_or_default();
         let kind = match get::<u32>(&device, "DeviceType").unwrap_or(0) {
             WIFI => {
                 if wifi
@@ -1030,9 +1127,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
                 }
                 continue;
             }
-            ETHERNET if get::<String>(&device, "Udi").is_some_and(|udi| udi.contains("/usb")) => {
-                LinkKind::UsbEthernet
-            }
+            ETHERNET if udi.contains("/usb") => LinkKind::UsbEthernet,
             ETHERNET => LinkKind::Ethernet,
             BLUETOOTH_DEVICE => {
                 let bluetooth = properties(connection, &path, BLUETOOTH).await;
@@ -1057,6 +1152,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
             kind,
             state,
             connection,
+            udi,
         });
     }
     if let Some((path, state)) = wifi {
@@ -1188,6 +1284,7 @@ mod tests {
             kind,
             state,
             connection: (state == ACTIVATED).then(|| format!("{path} connection")),
+            udi: path.to_owned(),
         }
     }
 
@@ -1209,6 +1306,43 @@ mod tests {
             (shown.title(), shown.status()),
             ("USB Ethernet".to_owned(), "phone connection".to_owned())
         );
+    }
+
+    #[test]
+    fn the_modem_carrying_data_is_shown_before_one_that_is_only_on() {
+        let modems = |states: &[(&str, State)]| -> Vec<Mobile> {
+            states
+                .iter()
+                .map(|&(path, state)| Mobile {
+                    modem: Modem {
+                        path: path.to_owned(),
+                        state,
+                        ..Modem::default()
+                    },
+                    bars: 0,
+                })
+                .collect()
+        };
+        let three = modems(&[
+            ("off", State::Off),
+            ("first", State::Searching),
+            ("second", State::Registered),
+        ]);
+        let shown = |links: &[Link]| {
+            modem_shown(&three, links)
+                .map(|(mobile, carries)| (mobile.modem.path.as_str(), carries))
+        };
+        assert_eq!(shown(&[]), Some(("first", false)));
+        assert_eq!(
+            shown(&[link("second", LinkKind::Mobile, ACTIVATED)]),
+            Some(("second", true))
+        );
+        assert_eq!(
+            shown(&[link("second", LinkKind::Mobile, 30)]),
+            Some(("first", false))
+        );
+        let none = modems(&[("off", State::Off), ("locked", State::Locked)]);
+        assert_eq!(modem_shown(&none, &[]), None);
     }
 
     #[test]

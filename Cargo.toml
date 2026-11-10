@@ -49,6 +49,7 @@ meridian-icons = { path = "crates/meridian-icons" }
 meridian-kms = { path = "crates/meridian-kms" }
 meridian-malloc = { path = "crates/meridian-malloc" }
 meridian-media = { path = "crates/meridian-media" }
+meridian-modem = { path = "crates/meridian-modem" }
 meridian-motion = { path = "crates/meridian-motion" }
 meridian-paired = { path = "crates/meridian-paired" }
 meridian-realtime = { path = "crates/meridian-realtime" }

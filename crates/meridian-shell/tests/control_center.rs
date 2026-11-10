@@ -17,8 +17,8 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 use meridian_testing::{
-    Call, Client, Compositor, Image, KeyAction, PLAYER_PATH, Properties, Service, ServiceBuilder,
-    Session, Song, Tailscaled, Window, wait_until,
+    Call, Client, Compositor, Image, KeyAction, MODEM_PATH, ModemManager, PLAYER_PATH, Properties,
+    Service, ServiceBuilder, Session, Song, Tailscaled, Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -89,6 +89,7 @@ const WIRED: &str = "/org/freedesktop/NetworkManager/Devices/1";
 const WIFI: &str = "/org/freedesktop/NetworkManager/Devices/2";
 const PORT: &str = "/org/freedesktop/NetworkManager/Devices/3";
 const PHONE: &str = "/org/freedesktop/NetworkManager/Devices/4";
+const MOBILE: &str = "/org/freedesktop/NetworkManager/Devices/5";
 const HOME: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
 const CAFE: &str = "/org/freedesktop/NetworkManager/AccessPoint/2";
 const FAR: &str = "/org/freedesktop/NetworkManager/AccessPoint/3";
@@ -372,7 +373,21 @@ fn network_manager(session: &Session, vpn: bool) -> Service {
             let saved = if vpn { vec![path(OFFICE)] } else { Vec::new() };
             Ok(Some((saved,).to_variant()))
         });
-    tunnel(office(builder)).start(session.system_bus().address())
+    mobile(tunnel(office(builder))).start(session.system_bus().address())
+}
+
+fn mobile(builder: ServiceBuilder) -> ServiceBuilder {
+    builder.properties(
+        MOBILE,
+        DEVICE_XML,
+        &[
+            ("DeviceType", 8u32.to_variant()),
+            ("State", 100u32.to_variant()),
+            ("Managed", true.to_variant()),
+            ("ActiveConnection", path("/").to_variant()),
+            ("Udi", MODEM_PATH.to_variant()),
+        ],
+    )
 }
 
 fn manager_called(call: &Call, properties: &Properties) -> Option<Variant> {
@@ -1251,6 +1266,51 @@ fn a_vpn_brought_up_elsewhere_shows_in_the_bar_and_a_vm_does_not() {
     network.set("ActiveConnections", paths(&[ACTIVE, TUNNEL_ACTIVE]));
     wait_until("no icon for the VM's tap", || {
         bar(&center.screenshot()) == before
+    });
+}
+
+#[test]
+fn a_modem_on_a_network_shows_its_signal_in_the_bar_and_what_it_carries_data_over() {
+    let center = Center::start();
+    let before = bar(&center.screenshot());
+    let modems = ModemManager::start(&center.session);
+    wait_until("the modem's signal in the bar", || {
+        bar(&center.screenshot()) != before
+    });
+    center.session.compositor().settle();
+    let signal = bar(&center.screenshot());
+    let network = center.network().properties(NM);
+    network.set("Devices", paths(&[PORT, WIRED, PHONE, WIFI, MOBILE]));
+    wait_until("the letters beside the signal", || {
+        let shown = bar(&center.screenshot());
+        shown != signal && shown != before
+    });
+    network.set("Devices", paths(&[PORT, WIRED, PHONE, WIFI]));
+    wait_until("the signal alone again", || {
+        bar(&center.screenshot()) == signal
+    });
+    // Without a SIM.
+    modems.set("State", (-1i32).to_variant());
+    wait_until("nothing for a modem that cannot be used", || {
+        bar(&center.screenshot()) == before
+    });
+}
+
+#[test]
+fn a_modem_abroad_shows_it_roams_whether_it_carries_data_or_not() {
+    let center = Center::start();
+    let before = bar(&center.screenshot());
+    let modems = ModemManager::start(&center.session);
+    wait_until("the modem's signal in the bar", || {
+        bar(&center.screenshot()) != before
+    });
+    center.session.compositor().settle();
+    let home = bar(&center.screenshot());
+    modems.set_network("RegistrationState", 5u32.to_variant());
+    wait_until("the mark of roaming", || bar(&center.screenshot()) != home);
+    modems.set_network("RegistrationState", 1u32.to_variant());
+    wait_until("the mark gone at home", || {
+        bar(&center.screenshot()) == home
     });
 }
 
