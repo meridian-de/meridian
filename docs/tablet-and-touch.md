@@ -75,6 +75,24 @@ widen or move the Spaces on the Panel page to fit the screen. The dock starts
 along the right edge while the phone is held upright and along the bottom when
 it is turned on its side.
 
+## The screen going off on phones and tablets
+
+On a phone or a tablet the power button locks and turns the screen off when it
+is lit, and lights it to the lock screen when it is dark; held, it opens the
+power menu. A few seconds after the screen goes off, by the button or after
+being left alone, the device sleeps, unless something plays or a window keeps
+it awake, and it sleeps again the same way after waking for the charger or an
+alarm. A phone's screen goes off after 30 seconds untouched; on phones and
+tablets the lock comes 5 seconds after an idle screen goes off, so touching it
+again at once needs no unlocking. Both are on the Power and Privacy & Security
+pages.
+
+A finger on the dark screen reaches no app and does not light it. With Double
+Tap to Wake on (Settings > Power, on by default), two quick taps close
+together light it. Where the touchscreen can tell a double tap itself, while
+the device sleeps, it wakes the device the same way; whether it can depends
+on its driver.
+
 ## The on-screen keyboard
 
 `meridian-keyboard` shows the keys on a plate along the bottom of the built-in
