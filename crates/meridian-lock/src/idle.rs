@@ -3,7 +3,8 @@
 //! session awake, a playing video for one, hold idleness off; the
 //! compositor turns the displays on again at the first input on its own.
 //!
-//! This keeps a Wayland connection of its own beside GTK's.
+//! It also follows whether every display is dark, whatever turned them
+//! off. This keeps a Wayland connection of its own beside GTK's.
 
 use std::{
     cell::RefCell,
@@ -33,6 +34,8 @@ pub enum Watch {
     Dim,
     Blank,
     Suspend,
+    /// A phone or a tablet going to sleep once its screen is off.
+    Sleep,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +43,8 @@ pub enum Notice {
     Idle(Watch),
     /// The user came back after [`Notice::Idle`].
     Resumed(Watch),
+    /// Every display went dark, or one is lit again.
+    Dark(bool),
 }
 
 pub struct Idle {
@@ -58,6 +63,40 @@ pub struct Idle {
 struct Heard {
     notices: Vec<Notice>,
     outputs: Vec<(u32, WlOutput)>,
+    power: Option<ZwlrOutputPowerManagerV1>,
+    lit: Vec<(u32, ZwlrOutputPowerV1, Option<bool>)>,
+    dark: bool,
+}
+
+impl Heard {
+    fn follow(&mut self, name: u32, output: &WlOutput, handle: &QueueHandle<Self>) {
+        if let Some(power) = &self.power {
+            let control = power.get_output_power(output, handle, name);
+            self.lit.push((name, control, None));
+        }
+    }
+
+    fn forget(&mut self, name: u32) {
+        self.lit.retain(|(followed, control, _)| {
+            let kept = *followed != name;
+            if !kept {
+                control.destroy();
+            }
+            kept
+        });
+        self.tell_dark();
+    }
+
+    fn tell_dark(&mut self) {
+        if self.lit.iter().any(|(_, _, lit)| lit.is_none()) {
+            return;
+        }
+        let dark = !self.lit.is_empty() && self.lit.iter().all(|(_, _, lit)| *lit == Some(false));
+        if dark != self.dark {
+            self.dark = dark;
+            self.notices.push(Notice::Dark(dark));
+        }
+    }
 }
 
 impl Idle {
@@ -70,11 +109,15 @@ impl Idle {
             .bind::<ExtIdleNotifierV1, _, _>(&handle, 1..=1, ())
             .ok()
             .zip(globals.bind::<WlSeat, _, _>(&handle, 1..=1, ()).ok());
-        let power = globals.bind(&handle, 1..=1, ()).ok();
-        let mut heard = Heard::default();
+        let power: Option<ZwlrOutputPowerManagerV1> = globals.bind(&handle, 1..=1, ()).ok();
+        let mut heard = Heard {
+            power: power.clone(),
+            ..Heard::default()
+        };
         for global in globals.contents().clone_list() {
             if global.interface == "wl_output" {
                 let output = globals.registry().bind(global.name, 1, &handle, ());
+                heard.follow(global.name, &output, &handle);
                 heard.outputs.push((global.name, output));
             }
         }
@@ -212,12 +255,13 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Heard {
             wl_registry::Event::Global {
                 name, interface, ..
             } if interface == "wl_output" => {
-                heard
-                    .outputs
-                    .push((name, registry.bind(name, 1, handle, ())));
+                let output = registry.bind(name, 1, handle, ());
+                heard.follow(name, &output, handle);
+                heard.outputs.push((name, output));
             }
             wl_registry::Event::GlobalRemove { name } => {
                 heard.outputs.retain(|(bound, _)| *bound != name);
+                heard.forget(name);
             }
             _ => {}
         }
@@ -238,6 +282,33 @@ impl Dispatch<ExtIdleNotificationV1, Watch> for Heard {
             ext_idle_notification_v1::Event::Resumed => {
                 heard.notices.push(Notice::Resumed(*watch));
             }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZwlrOutputPowerV1, u32> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &ZwlrOutputPowerV1,
+        event: zwlr_output_power_v1::Event,
+        name: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_output_power_v1::Event::Mode {
+                mode: wayland_client::WEnum::Value(mode),
+            } => {
+                if let Some((_, _, lit)) =
+                    heard.lit.iter_mut().find(|(followed, ..)| followed == name)
+                {
+                    *lit = Some(mode == zwlr_output_power_v1::Mode::On);
+                }
+                heard.tell_dark();
+            }
+            // Out of the layout: it counts as neither dark nor lit.
+            zwlr_output_power_v1::Event::Failed => heard.forget(*name),
             _ => {}
         }
     }

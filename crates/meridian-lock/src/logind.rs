@@ -22,6 +22,8 @@ pub struct Handlers {
     /// The machine is about to sleep, and waits until
     /// [`Logind::allow_sleep`], or until logind runs out of patience.
     pub sleeping: Box<dyn Fn()>,
+    /// The machine woke from sleep.
+    pub woke: Box<dyn Fn()>,
 }
 
 pub struct Logind {
@@ -85,8 +87,11 @@ impl Logind {
                 };
                 if starting {
                     (sleeping.sleeping)();
-                } else if let Some(logind) = weak.upgrade() {
-                    logind.delay_sleep();
+                } else {
+                    if let Some(logind) = weak.upgrade() {
+                        logind.delay_sleep();
+                    }
+                    (sleeping.woke)();
                 }
             },
         )];

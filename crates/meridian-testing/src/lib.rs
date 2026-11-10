@@ -37,7 +37,8 @@ pub use self::{
 pub use meridian::{
     WindowId,
     control::{
-        Fake, Image, KeyAction, LayerInfo, OutputInfo, Rect, Switch, TouchAction, WindowInfo,
+        Fake, Image, KeyAction, LayerInfo, OutputInfo, Rect, Request, Switch, TouchAction,
+        WindowInfo,
     },
 };
 pub use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::ContentPurpose;

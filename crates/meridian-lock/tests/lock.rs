@@ -23,8 +23,8 @@ use std::{
 use glib::{prelude::*, variant::Handle};
 use meridian_dm::pin::{self, Pins};
 use meridian_testing::{
-    Client, Fake, Image, KeyAction, Locker, Locking, Reply, Service, Session, SessionBuilder,
-    Window, wait_until,
+    Client, Fake, Image, KeyAction, Locker, Locking, Reply, Request, Service, Session,
+    SessionBuilder, Window, wait_until,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
@@ -1024,6 +1024,58 @@ fn idling_suspends_once_asked_to() {
     daemon.keep_busy(Duration::from_millis(1500));
     assert_eq!(suspends(), 0, "input keeps it awake");
     wait_until("the machine suspended", || suspends() == 1);
+}
+
+#[test]
+fn a_phone_sleeps_soon_after_its_screen_goes_dark() {
+    let Some(daemon) = Daemon::start_with(
+        60,
+        0,
+        &[("org/meridian/behaviour", "device-type", "'phone'")],
+        |_| Vec::new(),
+    ) else {
+        return;
+    };
+    let suspends = || daemon.logind.calls_to("Suspend").len();
+    daemon.session.compositor().request(Request::OutputPower {
+        output: None,
+        on: false,
+    });
+    thread::sleep(Duration::from_millis(3000));
+    assert_eq!(suspends(), 0, "it waits for the screen to be lit again at once");
+    wait_until("the phone asleep", || suspends() == 1);
+    daemon.logind.emit(
+        MANAGER_PATH,
+        MANAGER,
+        "PrepareForSleep",
+        Some(&(false,).to_variant()),
+    );
+    wait_until("the phone asleep again", || suspends() == 2);
+}
+
+#[test]
+fn a_computer_s_or_a_phone_s_screen_lit_again_does_not_sleep() {
+    for device in ["'desktop'", "'phone'"] {
+        let Some(daemon) = Daemon::start_with(
+            60,
+            0,
+            &[("org/meridian/behaviour", "device-type", device)],
+            |_| Vec::new(),
+        ) else {
+            return;
+        };
+        let compositor = daemon.session.compositor();
+        compositor.request(Request::OutputPower {
+            output: None,
+            on: false,
+        });
+        if device == "'phone'" {
+            thread::sleep(Duration::from_millis(2000));
+            compositor.move_pointer(200, 200);
+        }
+        thread::sleep(Duration::from_millis(7000));
+        assert!(daemon.logind.calls_to("Suspend").is_empty(), "{device}");
+    }
 }
 
 #[test]

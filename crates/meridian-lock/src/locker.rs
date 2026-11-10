@@ -4,7 +4,10 @@
 //! a while after that, before the machine sleeps, as another terminal is
 //! switched to, and when logind asks. It suspends the machine once the
 //! session has been idle as long as Meridian's behavior settings say for
-//! the battery or the plug it runs on, and nothing plays.
+//! the battery or the plug it runs on, and nothing plays. A phone or a
+//! tablet sleeps soon after its screen goes dark, as long as nothing plays
+//! and no window keeps the session awake, and again after a wake that
+//! leaves it dark.
 //! Either way a second invocation hands its request to the first and waits
 //! for the unlock.
 
@@ -27,6 +30,9 @@ use crate::{
 const REFUSED: &str = "the compositor refused to lock the session";
 const SUSPEND_ON_BATTERY: &str = "idle-suspend-on-battery";
 const SUSPEND_PLUGGED_IN: &str = "idle-suspend-plugged-in";
+/// How long a phone's or a tablet's screen is dark, and the session
+/// unused, before it sleeps: long enough to light it again at once.
+const SLEEP_AFTER_DARK: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct Locker {
     application: gio::Application,
@@ -46,6 +52,12 @@ struct Daemon {
     upower: Option<gio::DBusProxy>,
     idle: Option<Rc<Idle>>,
     suspend_due: Cell<bool>,
+    /// Every display is dark, and has been for [`SLEEP_AFTER_DARK`] since
+    /// it went or the machine woke; the wait for that.
+    dark: Cell<bool>,
+    dark_long: Cell<bool>,
+    dark_wait: RefCell<Option<glib::SourceId>>,
+    unused: Cell<bool>,
     players: Rc<Players>,
     logind: Option<Rc<Logind>>,
 }
@@ -159,7 +171,7 @@ impl Locker {
             });
         }
         let weak = Rc::downgrade(self);
-        let idle = Idle::connect(move |notice| with(&weak, |locker| locker.on_idle(notice)));
+        let idle = Idle::connect(move |notice| with_rc(&weak, |locker| locker.on_idle(notice)));
         if !idle.as_ref().is_some_and(|idle| idle.notifies()) {
             tracing::warn!(
                 "the compositor offers no idle notifications, so the session never locks when idle"
@@ -168,7 +180,8 @@ impl Locker {
         if !idle.as_ref().is_some_and(|idle| idle.powers()) {
             tracing::warn!("the compositor cannot turn displays off, so they stay on when idle");
         }
-        let (lock, unlock, left, sleeping) = (
+        let (lock, unlock, left, sleeping, woke) = (
+            Rc::downgrade(self),
             Rc::downgrade(self),
             Rc::downgrade(self),
             Rc::downgrade(self),
@@ -179,9 +192,15 @@ impl Locker {
             unlock: Box::new(move || with(&unlock, Self::unlock)),
             left: Box::new(move || with(&left, Self::on_left)),
             sleeping: Box::new(move || with(&sleeping, Self::on_sleeping)),
+            woke: Box::new(move || with_rc(&woke, Self::on_woke)),
         });
         let weak = Rc::downgrade(self);
-        let players = Players::watch(move || with(&weak, Self::suspend_when_quiet));
+        let players = Players::watch(move || {
+            with(&weak, |locker| {
+                locker.suspend_when_quiet();
+                locker.sleep_when_dark();
+            });
+        });
         self.daemon.replace(Some(Daemon {
             _hold: self.application.hold(),
             screensaver,
@@ -190,6 +209,10 @@ impl Locker {
             upower,
             idle,
             suspend_due: Cell::new(false),
+            dark: Cell::new(false),
+            dark_long: Cell::new(false),
+            dark_wait: RefCell::default(),
+            unused: Cell::new(false),
             players,
             logind,
         }));
@@ -213,7 +236,7 @@ impl Locker {
         }
     }
 
-    fn on_idle(&self, notice: Notice) {
+    fn on_idle(self: &Rc<Self>, notice: Notice) {
         let idle = self
             .daemon
             .borrow()
@@ -239,7 +262,62 @@ impl Locker {
             }
             Notice::Resumed(Watch::Suspend) => self.set_suspend_due(false),
             Notice::Resumed(Watch::Lock) => {}
+            Notice::Idle(Watch::Sleep) => {
+                self.with_daemon(|daemon| daemon.unused.set(true));
+                self.sleep_when_dark();
+            }
+            Notice::Resumed(Watch::Sleep) => self.with_daemon(|daemon| daemon.unused.set(false)),
+            Notice::Dark(dark) => {
+                self.with_daemon(|daemon| daemon.dark.set(dark));
+                self.wait_in_the_dark();
+            }
         }
+    }
+
+    fn with_daemon(&self, act: impl FnOnce(&Daemon)) {
+        if let Some(daemon) = self.daemon.borrow().as_ref() {
+            act(daemon);
+        }
+    }
+
+    fn wait_in_the_dark(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.with_daemon(|daemon| {
+            daemon.dark_long.set(false);
+            if let Some(wait) = daemon.dark_wait.take() {
+                wait.remove();
+            }
+            if daemon.dark.get() {
+                let wait = glib::timeout_add_local_once(SLEEP_AFTER_DARK, move || {
+                    with_rc(&weak, |locker| {
+                        locker.with_daemon(|daemon| {
+                            daemon.dark_wait.take();
+                            daemon.dark_long.set(true);
+                        });
+                        locker.sleep_when_dark();
+                    });
+                });
+                daemon.dark_wait.replace(Some(wait));
+            }
+        });
+    }
+
+    fn sleep_when_dark(&self) {
+        if !meridian_device::Device::current().handheld() {
+            return;
+        }
+        let due = self.daemon.borrow().as_ref().is_some_and(|daemon| {
+            daemon.dark_long.get()
+                && daemon.unused.get()
+                && !daemon.players.list().iter().any(|player| player.playing)
+        });
+        if due && self.logind().is_some_and(|logind| logind.suspend()) {
+            self.with_daemon(|daemon| daemon.dark_long.set(false));
+        }
+    }
+
+    fn on_woke(self: &Rc<Self>) {
+        self.wait_in_the_dark();
     }
 
     fn set_suspend_due(&self, due: bool) {
@@ -308,6 +386,16 @@ impl Locker {
         let idle_delay = delay(daemon.session.as_ref(), "idle-delay", 300);
         let lock_delay = delay(daemon.screensaver.as_ref(), "lock-delay", 0);
         if let Some(idle) = &daemon.idle {
+            let sleeps = meridian_device::Device::current().handheld();
+            #[expect(clippy::cast_possible_truncation, reason = "a few seconds")]
+            idle.watch(
+                Watch::Sleep,
+                if sleeps {
+                    SLEEP_AFTER_DARK.as_millis() as u32
+                } else {
+                    0
+                },
+            );
             idle.watch(Watch::Dim, idle_delay.saturating_mul(1000) / 6 * 5);
             idle.watch(Watch::Blank, idle_delay.saturating_mul(1000));
             idle.watch(
@@ -382,6 +470,10 @@ impl Locker {
 }
 
 fn with(locker: &Weak<Locker>, act: impl FnOnce(&Locker)) {
+    with_rc(locker, |locker| act(locker));
+}
+
+fn with_rc(locker: &Weak<Locker>, act: impl FnOnce(&Rc<Locker>)) {
     if let Some(locker) = locker.upgrade() {
         act(&locker);
     }
