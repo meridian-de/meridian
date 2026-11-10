@@ -838,6 +838,11 @@ impl Bars {
                 self.show_today();
                 self.open(spot);
             }
+            // Over the whole display, nothing of the bar is covered to
+            // close it by.
+            "control-center" if self.whole_on().is_some() && self.open.as_ref() == Some(&spot) => {
+                self.menu_closed();
+            }
             "window" | "keyboard-layout" | "system-monitor" | "now-playing" | "privacy"
             | "control-center" => {
                 self.open(spot);

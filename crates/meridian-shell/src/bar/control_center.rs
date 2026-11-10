@@ -5,7 +5,8 @@
 //! D-Bus; each part is left out while its service is missing. A button can
 //! open a page of its own in place of the card: what is shown fades out,
 //! the card takes the page's height, and the page grows out of what opened
-//! it as it fades in; going back, it shrinks into it as it fades out.
+//! it as it fades in; going back, it shrinks into it as it fades out. On a
+//! Mobile display it is over the whole screen in place of a card.
 
 mod airplane;
 mod bluetooth;
@@ -19,6 +20,7 @@ mod notices;
 mod parts;
 mod sound;
 mod stream;
+mod whole;
 
 use std::{collections::HashMap, rc::Rc};
 
@@ -210,6 +212,7 @@ pub(super) struct Center {
     hdr: Option<hdr::Hdr>,
     custom: custom::Custom,
     notices: notices::Notices,
+    pulled: bool,
 }
 
 impl Center {
@@ -270,6 +273,7 @@ impl Center {
             hdr: hdr::Hdr::new(sender),
             custom: custom::Custom::new(sender),
             notices: notices::Notices::default(),
+            pulled: false,
         }
     }
 
@@ -282,6 +286,7 @@ impl Center {
         self.card_placed = None;
         self.tile_page = 0;
         self.editing.end();
+        self.pulled = false;
     }
 
     fn kept(&self, key: &str, fallback: bool) -> bool {
@@ -795,7 +800,7 @@ impl Bars {
             .opens_menu()
             .tooltip(gettext("Control Center"))
             .on_placed(move |placed| Message::Center(Event::ButtonPlaced(output.clone(), placed)));
-        if self.open.as_ref() != Some(spot) {
+        if self.open.as_ref() != Some(spot) || self.whole_on().is_some() {
             return button;
         }
         button
@@ -854,13 +859,22 @@ impl Bars {
     }
 
     fn card_across(&self, output: &str) -> f32 {
+        let whole = self.whole_on().map(|whole| whole.name.as_str());
         self.outputs
             .iter()
             .find(|shown| shown.name == output)
             .map_or(CARD_ACROSS, |shown| {
                 #[expect(clippy::cast_precision_loss, reason = "widths of a display")]
                 let width = shown.width as f32;
-                CARD_ACROSS.min(width - CARD_MARGIN.left - CARD_MARGIN.right)
+                if whole == Some(output) {
+                    if Self::sideways(shown) {
+                        width / 2.0
+                    } else {
+                        width
+                    }
+                } else {
+                    CARD_ACROSS.min(width - CARD_MARGIN.left - CARD_MARGIN.right)
+                }
             })
     }
 
@@ -893,6 +907,7 @@ impl Bars {
 
     fn page_view(&self, style: &Style, shown: Page) -> View<Message> {
         match shown {
+            Page::Card if let Some(output) = self.whole_on() => self.whole_card(style, output),
             Page::Card => {
                 let mut parts = vec![self.top_row(style)];
                 parts.extend(self.controls_view(style));

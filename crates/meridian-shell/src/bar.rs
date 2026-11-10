@@ -38,7 +38,9 @@ use self::{
     tray::Tray,
 };
 use crate::{
-    Shell, apps,
+    Shell,
+    app_grid::Pull,
+    apps,
     kept_settings::KeptSettings,
     monitor, motion, now_playing,
     program::{self, Enabled},
@@ -68,6 +70,7 @@ const ACTIONS: &[&str] = &[
     "previous-track",
 ];
 const BRIGHTNESS_OSD: &str = "brightness-osd";
+const CENTER_PULL: &str = "control-center-pull";
 
 pub struct Bar {
     app: App<Bars>,
@@ -114,7 +117,7 @@ impl Drop for Bar {
         for heard in self.listeners.meridian.drain(..) {
             heard.abort();
         }
-        for name in ACTIONS.iter().chain([&BRIGHTNESS_OSD]) {
+        for name in ACTIONS.iter().chain([&BRIGHTNESS_OSD, &CENTER_PULL]) {
             self.application.remove_action(name);
         }
         self.app.with(|bars| bars.shell.wayland.keep_awake(false));
@@ -135,6 +138,14 @@ fn add_actions(application: &gio::Application, sender: &Sender<Message>) {
     action.connect_activate(move |_, level| {
         if let Some(level) = level.and_then(glib::Variant::get::<f64>) {
             told.send(Message::BrightnessShown(level.clamp(0.0, 1.0)));
+        }
+    });
+    application.add_action(&action);
+    let action = gio::SimpleAction::new(CENTER_PULL, Some(glib::VariantTy::STRING));
+    let told = sender.clone();
+    action.connect_activate(move |_, word| {
+        if let Some(pull) = word.and_then(|word| word.str()).and_then(Pull::parse) {
+            told.send(Message::PullCenter(pull));
         }
     });
     application.add_action(&action);
@@ -284,6 +295,7 @@ enum Message {
     Center(control_center::Event),
     Action(String, bool),
     BrightnessShown(f64),
+    PullCenter(Pull),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -882,6 +894,7 @@ impl Component for Bars {
             Message::BrightnessShown(level) => {
                 self.show_level("display-brightness-symbolic", level, 1.0);
             }
+            Message::PullCenter(pull) => self.center_pulled(pull),
         }
     }
 
@@ -895,6 +908,7 @@ impl Component for Bars {
             .iter()
             .map(|output| self.strip(style, output))
             .chain(chips)
+            .chain(self.whole_center(style))
             .collect()
     }
 }

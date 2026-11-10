@@ -2927,7 +2927,19 @@ fn mobile_layout_shows_with_a_touchscreen_and_flips_the_layout() {
     center.open_menu();
     center.click(NETWORK_TOGGLE);
     wait_until("the Mobile layout", || layout() == "'mobile'");
-    center.click(NETWORK_TOGGLE);
+    // Mobile, the card is over the whole display: its content starts at
+    // the display's left and right under the bar, where the card's starts
+    // its 380 px and 12 px margin from the right and its 12 px gap lower.
+    let compositor = center.session.compositor();
+    wait_until("the Control Center over the whole display", || {
+        compositor
+            .layers()
+            .iter()
+            .any(|layer| layer.namespace == "control-center")
+    });
+    compositor.settle();
+    let (x, y) = NETWORK_TOGGLE;
+    center.click((x - (960 - 12 - 380), y - 12));
     wait_until("the Desktop layout", || layout() == "'desktop'");
 }
 
@@ -5158,6 +5170,39 @@ fn on_a_mobile_display_banners_are_centred() {
         (layer.x + layer.width / 2 - width / 2).abs() <= 1,
         "{layer:?} on a display {width} wide"
     );
+}
+
+#[test]
+fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
+    let center = Center::start_with(&[("org/meridian/behaviour", "layout", "'mobile'")]);
+    let compositor = center.session.compositor();
+    let whole = || {
+        compositor
+            .layers()
+            .into_iter()
+            .find(|layer| layer.namespace == "control-center")
+    };
+    for close in ["button", "Escape"] {
+        center.click(STATUS);
+        wait_until("the Control Center", || whole().is_some());
+        compositor.settle();
+        let layer = whole().expect("the Control Center");
+        let usable = compositor.outputs()[0].usable;
+        assert_eq!(
+            (layer.x, layer.y, layer.width, layer.height),
+            (usable.x, usable.y, usable.width, usable.height),
+            "{layer:?}"
+        );
+        assert!(!center.menu_shown(), "a card shown too");
+        if close == "button" {
+            center.click(STATUS);
+        } else {
+            center.key("Escape");
+        }
+        wait_until(&format!("the Control Center gone by {close}"), || {
+            whole().is_none()
+        });
+    }
 }
 
 #[test]
