@@ -157,9 +157,16 @@ impl State {
     }
 
     pub(crate) fn fade_restyle(&mut self, after: &Look) {
-        if !restyled(&self.shell.desktop.look, after) {
-            return;
+        if restyled(&self.shell.desktop.look, after) {
+            self.picture_until_drawn("style");
         }
+    }
+
+    pub(crate) fn fade_relayout(&mut self) {
+        self.picture_until_drawn("layout");
+    }
+
+    fn picture_until_drawn(&mut self, what: &str) {
         let animations = self.shell.desktop.animations;
         if !animations.enabled {
             return;
@@ -179,7 +186,7 @@ impl State {
             }
         };
         self.backend.log_event(
-            "style",
+            what,
             format_args!("outputs={} awaited={}", pictures.len(), awaited.len()),
         );
         self.shell.theme_fade = Some(ThemeFade::held(
