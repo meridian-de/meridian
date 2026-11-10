@@ -137,6 +137,7 @@ pub struct Wayland {
     pub globals: Globals,
     pointer: RefCell<Option<WlPointer>>,
     watch: RefCell<Option<glib::SourceId>>,
+    outputs_changed: RefCell<Vec<Box<dyn Fn()>>>,
 }
 
 #[derive(Debug)]
@@ -191,6 +192,7 @@ impl Wayland {
             globals,
             pointer: RefCell::default(),
             watch: RefCell::default(),
+            outputs_changed: RefCell::default(),
         });
         let fd = wayland.connection.as_fd().as_raw_fd();
         let weak = Rc::downgrade(&wayland);
@@ -221,6 +223,20 @@ impl Wayland {
 
     pub fn outputs(&self) -> Vec<Output> {
         self.state.borrow().outputs.clone()
+    }
+
+    /// Calls `changed` each time displays come or go, or are named.
+    pub fn on_outputs_changed(&self, changed: impl Fn() + 'static) {
+        self.outputs_changed.borrow_mut().push(Box::new(changed));
+    }
+
+    fn output_names(&self) -> Vec<String> {
+        let state = self.state.borrow();
+        state
+            .outputs
+            .iter()
+            .map(|output| output.name.clone())
+            .collect()
     }
 
     /// The windows as they were last described; none when the compositor
@@ -328,17 +344,25 @@ impl Wayland {
 
     fn dispatch(&self) -> Result<(), Error> {
         self.connection.flush().map_err(|_| Error::Lost)?;
-        let mut queue = self.queue.borrow_mut();
-        if let Some(guard) = queue.prepare_read() {
-            match guard.read() {
-                Ok(_) => {}
-                Err(WaylandError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(_) => return Err(Error::Lost),
+        let before = self.output_names();
+        {
+            let mut queue = self.queue.borrow_mut();
+            if let Some(guard) = queue.prepare_read() {
+                match guard.read() {
+                    Ok(_) => {}
+                    Err(WaylandError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(_) => return Err(Error::Lost),
+                }
+            }
+            queue
+                .dispatch_pending(&mut self.state.borrow_mut())
+                .map_err(|_| Error::Lost)?;
+        }
+        if self.output_names() != before {
+            for changed in self.outputs_changed.borrow().iter() {
+                changed();
             }
         }
-        queue
-            .dispatch_pending(&mut self.state.borrow_mut())
-            .map_err(|_| Error::Lost)?;
         Ok(())
     }
 }

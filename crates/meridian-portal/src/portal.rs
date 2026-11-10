@@ -101,7 +101,7 @@ impl Portal {
         let sessions = Sessions::new(connection);
         let recorder = Recorder::new(Rc::clone(&sessions), wayland.cloned());
         Ok(Self {
-            _settings: Settings::export(connection)?,
+            _settings: Settings::export(connection, wayland)?,
             _access: Access::export(connection)?,
             _screenshot: Screenshot::export(connection, display)?,
             _screen_cast: ScreenCast::export(connection, &recorder)?,

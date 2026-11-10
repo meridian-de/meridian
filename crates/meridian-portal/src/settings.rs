@@ -1,13 +1,21 @@
 //! org.freedesktop.impl.portal.Settings: the desktop settings a sandboxed
 //! toolkit needs before it has a window of its own, and which it cannot
 //! read from `GSettings` because the schemas live outside the sandbox.
+//! Toolkits read them here outside a sandbox too where they can.
+//!
+//! While a display in the Mobile layout is the only one, apps are told of
+//! no window buttons: their windows are held filling it, and close from
+//! the overview.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gio::{DBusConnection, prelude::*};
 use glib::Variant;
 
-use crate::portal::{self, OBJECT_PATH, Registration};
+use crate::{
+    portal::{self, OBJECT_PATH, Registration},
+    wayland::Wayland,
+};
 
 const NAME: &str = "org.freedesktop.impl.portal.Settings";
 const INTERFACE: &str = r#"<node>
@@ -44,13 +52,21 @@ const SCHEMAS: [&str; 7] = [
 ];
 const APPEARANCE_KEYS: [&str; 4] = ["color-scheme", "accent-color", "contrast", "reduced-motion"];
 const MERIDIAN_SCHEMA: &str = "org.meridian.appearance";
+const WM_SCHEMA: &str = "org.gnome.desktop.wm.preferences";
+const BUTTON_LAYOUT: &str = "button-layout";
+const NO_BUTTONS: &str = ":";
 
 pub struct Settings {
     _registration: Registration,
     _schemas: Rc<Schemas>,
 }
 
-struct Schemas(Vec<(&'static str, gio::Settings)>);
+struct Schemas {
+    listed: Vec<(&'static str, gio::Settings)>,
+    behaviour: Option<gio::Settings>,
+    wayland: Option<Rc<Wayland>>,
+    no_buttons: Cell<bool>,
+}
 
 enum Call {
     ReadAll(Vec<String>),
@@ -76,15 +92,39 @@ impl DBusMethodCall for Call {
 }
 
 impl Settings {
-    pub fn export(connection: &DBusConnection) -> Result<Self, glib::Error> {
-        let schemas = Rc::new(Schemas(
-            SCHEMAS
+    pub fn export(
+        connection: &DBusConnection,
+        wayland: Option<&Rc<Wayland>>,
+    ) -> Result<Self, glib::Error> {
+        let schemas = Rc::new(Schemas {
+            listed: SCHEMAS
                 .into_iter()
                 .chain([MERIDIAN_SCHEMA])
                 .filter_map(|name| installed(name).map(|settings| (name, settings)))
                 .collect(),
-        ));
-        for &(name, ref settings) in &schemas.0 {
+            behaviour: meridian_device::behaviour_settings(),
+            wayland: wayland.cloned(),
+            no_buttons: Cell::new(false),
+        });
+        schemas.no_buttons.set(schemas.mobile_alone());
+        if let Some(behaviour) = &schemas.behaviour {
+            let (connection, weak) = (connection.clone(), Rc::downgrade(&schemas));
+            behaviour.connect_changed(None, move |_, key| {
+                let followed = [meridian_device::LAYOUT, meridian_device::DEVICE_TYPE];
+                if let Some(schemas) = weak.upgrade().filter(|_| followed.contains(&key)) {
+                    schemas.follow_layout(&connection);
+                }
+            });
+        }
+        if let Some(wayland) = wayland {
+            let (connection, weak) = (connection.clone(), Rc::downgrade(&schemas));
+            wayland.on_outputs_changed(move || {
+                if let Some(schemas) = weak.upgrade() {
+                    schemas.follow_layout(&connection);
+                }
+            });
+        }
+        for &(name, ref settings) in &schemas.listed {
             let (connection, weak) = (connection.clone(), Rc::downgrade(&schemas));
             settings.connect_changed(None, move |settings, key| {
                 if let Some(schemas) = weak.upgrade() {
@@ -150,8 +190,41 @@ fn appearance_keys(schema: &str, key: &str) -> &'static [&'static str] {
 }
 
 impl Schemas {
+    fn mobile_alone(&self) -> bool {
+        if !meridian_device::mobile_layout(self.behaviour.as_ref()) {
+            return false;
+        }
+        let outputs = self
+            .wayland
+            .as_ref()
+            .map(|wayland| wayland.outputs())
+            .unwrap_or_default();
+        outputs.len() <= 1
+            || outputs
+                .iter()
+                .all(|output| meridian_displays::is_built_in(&output.name))
+    }
+
+    fn follow_layout(&self, connection: &DBusConnection) {
+        let alone = self.mobile_alone();
+        if self.no_buttons.replace(alone) == alone {
+            return;
+        }
+        if let Some(value) = self.value(WM_SCHEMA, BUTTON_LAYOUT) {
+            emit(connection, WM_SCHEMA, BUTTON_LAYOUT, value);
+        }
+    }
+
+    fn told(&self, schema: &str, key: &str, value: Variant) -> Variant {
+        if schema == WM_SCHEMA && key == BUTTON_LAYOUT && self.no_buttons.get() {
+            NO_BUTTONS.to_variant()
+        } else {
+            value
+        }
+    }
+
     fn named(&self, name: &str) -> Option<&gio::Settings> {
-        self.0
+        self.listed
             .iter()
             .find(|(known, _)| *known == name)
             .map(|(_, settings)| settings)
@@ -211,7 +284,8 @@ impl Schemas {
         } else if namespace == MERIDIAN_SCHEMA {
             None
         } else {
-            self.key(namespace, key).map(|settings| settings.value(key))
+            self.key(namespace, key)
+                .map(|settings| self.told(namespace, key, settings.value(key)))
         }
     }
 
@@ -230,7 +304,10 @@ impl Schemas {
             .map(|schema| schema.list_keys())
             .unwrap_or_default()
             .into_iter()
-            .map(|key| (key.to_string(), settings.value(&key)))
+            .map(|key| {
+                let value = self.told(name, &key, settings.value(&key));
+                (key.to_string(), value)
+            })
             .collect()
     }
 
@@ -239,7 +316,7 @@ impl Schemas {
             patterns.is_empty() || patterns.iter().any(|pattern| matches(pattern, name))
         };
         std::iter::once(APPEARANCE)
-            .chain(self.0.iter().map(|(name, _)| *name))
+            .chain(self.listed.iter().map(|(name, _)| *name))
             .filter(|name| *name != MERIDIAN_SCHEMA)
             .filter(|name| wanted(name))
             .map(|name| (name.to_owned(), self.namespace(name)))
@@ -247,24 +324,30 @@ impl Schemas {
     }
 
     fn changed(&self, connection: &DBusConnection, schema: &str, key: &str, value: &Variant) {
-        let emit = |namespace: &str, key: &str, value: Variant| {
-            let _ = connection.emit_signal(
-                None,
-                OBJECT_PATH,
-                NAME,
-                "SettingChanged",
-                Some(&(namespace, key, value).to_variant()),
-            );
-        };
         if schema != MERIDIAN_SCHEMA {
-            emit(schema, key, value.clone());
+            emit(
+                connection,
+                schema,
+                key,
+                self.told(schema, key, value.clone()),
+            );
         }
         for mirrored in appearance_keys(schema, key) {
             if let Some(value) = self.appearance(mirrored) {
-                emit(APPEARANCE, mirrored, value);
+                emit(connection, APPEARANCE, mirrored, value);
             }
         }
     }
+}
+
+fn emit(connection: &DBusConnection, namespace: &str, key: &str, value: Variant) {
+    let _ = connection.emit_signal(
+        None,
+        OBJECT_PATH,
+        NAME,
+        "SettingChanged",
+        Some(&(namespace, key, value).to_variant()),
+    );
 }
 
 #[cfg(test)]

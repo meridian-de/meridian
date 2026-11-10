@@ -2975,6 +2975,8 @@ dependencies = [
  "glib-unix",
  "libc",
  "meridian-accent",
+ "meridian-device",
+ "meridian-displays",
  "meridian-i18n",
  "meridian-malloc",
  "meridian-testing",
