@@ -257,7 +257,12 @@ fn a_driven_motion_is_as_far_along_as_its_driver() {
         },
     );
     let motion = Motion::new(&grow, [1.0, 1.0, 0.0, 0.0], [0.0; 4], now, 1.0);
-    let at = |control_center: f32| motion.driven(Drives { control_center });
+    let at = |control_center: f32| {
+        motion.driven(Drives {
+            control_center,
+            ..Drives::default()
+        })
+    };
     assert_eq!(at(0.0), Some([1.0, 1.0, 0.0, 0.0]));
     assert_eq!(at(0.5), Some([1.5, 2.0, 0.0, 0.0]));
     assert_eq!(at(1.0), Some([2.0, 3.0, 0.0, 0.0]));

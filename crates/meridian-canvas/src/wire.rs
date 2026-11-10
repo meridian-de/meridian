@@ -225,6 +225,7 @@ impl Writer<'_> {
     fn driver(&mut self, by: Driver) {
         self.u8(match by {
             Driver::ControlCenter => 0,
+            Driver::CenterSlid => 1,
         });
     }
 
@@ -929,6 +930,7 @@ impl Reader<'_, '_> {
             6 => Curve::Driven {
                 by: match self.u8()? {
                     0 => Driver::ControlCenter,
+                    1 => Driver::CenterSlid,
                     _ => return Err("no driver has this byte"),
                 },
             },

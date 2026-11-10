@@ -503,18 +503,25 @@ pub enum Driver {
     /// How far the Control Center is in over the whole display the surface
     /// is on, from 0 shut to 1 open.
     ControlCenter,
+    /// How far the Control Center's sheet is slid out of its place over the
+    /// whole display, as a share of its height, from 0 in place to 1 all the
+    /// way out: what keeps what is on it still on the screen as it slides.
+    /// It stays at 0 where the sheet fades in place rather than sliding.
+    CenterSlid,
 }
 
 /// Where each driver is, from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Drives {
     pub control_center: f32,
+    pub center_slid: f32,
 }
 
 impl Drives {
     pub fn of(&self, driver: Driver) -> f32 {
         match driver {
             Driver::ControlCenter => self.control_center,
+            Driver::CenterSlid => self.center_slid,
         }
     }
 }

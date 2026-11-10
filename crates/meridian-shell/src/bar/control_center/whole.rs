@@ -10,8 +10,10 @@
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Sides,
-    Surface, Swipe, View, column, empty, label, layer, overlay, row, scroll,
+    Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Pose, Sides,
+    Surface, Swipe, View,
+    canvas::{Driver, Point},
+    column, empty, label, layer, overlay, row, scroll,
     style::{Style, Tier},
 };
 
@@ -215,11 +217,25 @@ impl Bars {
                 .holds_presses()
                 .on_press_within(|x, y| Message::Center(Event::PressedAt(x, y)));
         }
+        // As Meridian slides the sheet, what is on it stays where it is on
+        // the screen, the sheet's edge uncovering it: slid along, it would
+        // pass under the header's time.
+        #[expect(clippy::cast_precision_loss, reason = "the height of a display")]
+        let height = output.height as f32;
+        let content = content.driven(
+            Driver::CenterSlid,
+            Pose {
+                offset: Point { x: 0.0, y: height },
+                scale: 1.0,
+                opacity: 1.0,
+            },
+        );
         let editing = self.center.editing.on;
         let root = overlay([
             empty().expand(true, true).part(style, Tier::Backdrop),
             content,
-        ]);
+        ])
+        .clip();
         let root = if editing {
             root
         } else {

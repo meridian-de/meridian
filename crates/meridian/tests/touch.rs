@@ -1058,6 +1058,96 @@ fn a_group_scaled_by_the_control_center_is_sharp_at_either_end() {
 }
 
 #[test]
+fn what_the_control_center_moves_by_its_slide_stays_still_as_it_comes() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    probe.down(1, (480.0, 2.0));
+    probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 318.0));
+    wait_until(
+        || {
+            with.center_told()
+                .first()
+                .is_some_and(|told| told.starts_with("open "))
+        },
+        "the Control Center taken open",
+    );
+    let shot = probe.session.screenshot();
+    let mut center = Painted::over_all(
+        probe.session.connect(),
+        "control-center",
+        zwlr_layer_shell_v1::Layer::Top,
+    );
+    let id = |n| NodeId(std::num::NonZeroU32::new(n).expect("not zero"));
+    let rect = |x, y, size: u32, color| {
+        NodeData::Rectangle(Rectangle {
+            rect: Rect {
+                x,
+                y,
+                width: size as f32,
+                height: size as f32,
+            },
+            radii: Radii::default(),
+            color,
+            bottom: None,
+            border: None,
+        })
+    };
+    #[expect(clippy::cast_precision_loss, reason = "the height of the output")]
+    let height = shot.height as f32;
+    center.edit(&[
+        Edit::Size {
+            width: shot.width,
+            height: shot.height,
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Node {
+            id: id(2),
+            node: rect(0.0, 0.0, shot.width.max(shot.height), [0.2, 0.2, 0.2, 1.0]),
+        },
+        Edit::Node {
+            id: id(3),
+            node: NodeData::Group(Group {
+                translation: Point { x: 0.0, y: 100.0 },
+                ..Group::default()
+            }),
+        },
+        Edit::Node {
+            id: id(4),
+            node: rect(20.0, 0.0, 40, [1.0, 0.0, 0.0, 1.0]),
+        },
+        Edit::Children {
+            group: id(3),
+            children: vec![id(4)],
+        },
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2), id(3)],
+        },
+        Edit::Root(Some(id(1))),
+        Edit::Animate(Animation {
+            node: id(3),
+            channel: Channel::Translation,
+            target: [0.0, 100.0 + height, 0.0, 0.0],
+            velocity: None,
+            curve: Curve::Driven {
+                by: Driver::CenterSlid,
+            },
+            cookie: 0,
+        }),
+    ]);
+    // Half way down, the square is where it is laid out rather than half
+    // the display up with the sheet.
+    wait_until(
+        || close_to(probe.session.screenshot().pixel(40, 120), [0xff, 0, 0]),
+        "the square where it is laid out",
+    );
+    probe.up(1);
+}
+
+#[test]
 fn a_finger_handed_over_by_the_control_center_takes_it_shut() {
     let with = WithShell::configured(mobile);
     let probe = &with.probe;

@@ -113,7 +113,8 @@ width, its names on two lines, and the dock gives way where it would cover
 the tiles.
 
 A finger down from the top edge brings the Control Center in the same way,
-sliding down from under the panel and back up under it as it goes. It
+sliding down from under the panel and back up under it as it goes, its
+tiles staying where they are as its edge uncovers them. It
 takes the whole screen rather than a card: the row of buttons, a page of
 tiles and then the notifications, or with the display on its side the
 notifications on the left half and the tiles on the right, level with the

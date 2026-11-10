@@ -162,6 +162,14 @@ impl Shell {
             _ => 0.0,
         }
     }
+
+    /// How far the Control Center's sheet on `output` is slid out of its
+    /// place at `now`, as a share of its height: not at all at rest, or
+    /// where it fades in place.
+    pub fn center_slid(&self, output: &Output, now: Instant) -> f64 {
+        self.layer_pose(output, Pulled::Center.namespace(), now)
+            .map_or(0.0, |(_, slid)| slid.abs())
+    }
 }
 
 fn pulled_layer(output: &Output, pulled: Pulled) -> Option<crate::layers::LayerSurface> {
