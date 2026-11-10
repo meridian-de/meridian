@@ -6781,8 +6781,8 @@ mod control_center {
     use super::*;
 
     const SCHEMA: &str = "org.meridian.control-center";
-    const ADD: (i32, i32) = (859, 389);
-    const FIRST_TILE: i32 = 458;
+    const ADD: (i32, i32) = (859, 444);
+    const FIRST_TILE: i32 = 513;
     const EDIT_X: i32 = 799;
     const REMOVE_X: i32 = 845;
     const LAMP: &str =
@@ -6820,6 +6820,14 @@ mod control_center {
         assert_eq!(settings.get(SCHEMA, "visible-rows"), "6");
         settings.click(DOWN.0, DOWN.1);
         settings.wait_value(SCHEMA, "visible-rows", "5");
+    }
+
+    #[test]
+    fn the_room_at_the_header_s_sides_goes_up_a_step() {
+        const UP: (i32, i32) = (848, 363);
+        let settings = with_lamp();
+        settings.click(UP.0, UP.1);
+        settings.wait_value(SCHEMA, "header-sides", "18");
     }
 
     #[test]

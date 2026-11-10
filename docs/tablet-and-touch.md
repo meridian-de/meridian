@@ -124,7 +124,9 @@ takes no taps there, so only the pull opens it. While it is open, notifications 
 As it comes, the panel becomes its header, following the finger: its
 background fades into the Control Center's, and its clock grows into a
 larger time at the top left with the date under it, while the rest of the
-panel's applets fade away.
+panel's applets fade away. Header Side Room on the Control Center page of
+Settings keeps the time and the date that far from the sides, clear of the
+screen's rounded corners.
 Banners come down the middle of the screen rather than at its right.
 
 On a phone the panel starts with a Space at each end, clear of the screen's

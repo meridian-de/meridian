@@ -22,8 +22,11 @@ const LAYOUT: &str = "layout";
 const ROWS: &str = "visible-rows";
 const TINT: &str = "tint-tiles";
 const TOP_ROW_GLASS: &str = "top-row-glass";
+const HEADER_SIDES: &str = "header-sides";
 const FEWEST_ROWS: f64 = 2.0;
 const MOST_ROWS: f64 = 6.0;
+const MOST_SIDES: f64 = 96.0;
+const SIDES_STEP: f64 = 2.0;
 /// How a tile of one's own is named in the layout, before its id.
 const PREFIX: &str = "custom:";
 const DEFAULT_ICON: &str = "utilities-terminal-symbolic";
@@ -69,6 +72,9 @@ pub enum Message {
     /// The rows of a page typed, or set.
     RowsTyped(String),
     Rows(f64),
+    /// The room at the header's sides typed, or set.
+    SidesTyped(String),
+    Sides(f64),
     /// A switch of the schema flipped, by its key.
     Flip(&'static str),
     Edit(Option<String>),
@@ -89,6 +95,7 @@ struct Editing {
 struct ControlCenter {
     settings: Option<gio::Settings>,
     rows_typed: Option<String>,
+    sides_typed: Option<String>,
     editing: Option<Editing>,
 }
 
@@ -96,6 +103,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(ControlCenter {
         settings: installed_settings(sender, "org.meridian.control-center"),
         rows_typed: None,
+        sides_typed: None,
         editing: None,
     })
 }
@@ -144,6 +152,68 @@ impl ControlCenter {
     }
 }
 
+impl ControlCenter {
+    fn look(&self, style: &Style, settings: &gio::Settings) -> View<Shown> {
+        let flip = |key, title: String, subtitle: String| {
+            switch_row(
+                style,
+                title,
+                subtitle,
+                settings.boolean(key),
+                Shown::ControlCenter(Message::Flip(key)),
+            )
+            .key(key)
+        };
+        let rows_on_page = settings.int(ROWS);
+        let header_sides = settings.int(HEADER_SIDES);
+        let look = [
+            spin_row(
+                style,
+                gettext("Rows of Tiles"),
+                gettext("Tiles that do not fit go on to the next page"),
+                self.rows_typed
+                    .as_deref()
+                    .unwrap_or(&rows_on_page.to_string()),
+                f64::from(rows_on_page),
+                Steps::new(FEWEST_ROWS, MOST_ROWS, 1.0),
+                |text| Shown::ControlCenter(Message::RowsTyped(text)),
+                |rows| Shown::ControlCenter(Message::Rows(rows)),
+            )
+            .key(ROWS),
+            flip(
+                TINT,
+                gettext("Tint Tiles That Are On"),
+                gettext("Otherwise only a tile's round icon lights up"),
+            ),
+            flip(
+                TOP_ROW_GLASS,
+                gettext("Top Row Background"),
+                gettext("Behind its buttons and the battery"),
+            ),
+            spin_row(
+                style,
+                gettext("Header Side Room"),
+                gettext("Kept clear of a Mobile display's rounded corners, in pixels"),
+                self.sides_typed
+                    .as_deref()
+                    .unwrap_or(&header_sides.to_string()),
+                f64::from(header_sides),
+                Steps::new(0.0, MOST_SIDES, SIDES_STEP),
+                |text| Shown::ControlCenter(Message::SidesTyped(text)),
+                |sides| Shown::ControlCenter(Message::Sides(sides)),
+            )
+            .key(HEADER_SIDES),
+        ];
+        preferences_group(
+            gettext("Look"),
+            "",
+            None,
+            Some(boxed_list(style, false, None, look)),
+        )
+        .key("look")
+    }
+}
+
 impl Page for ControlCenter {
     fn update(&mut self, _: &Ui, message: &Shown) {
         let message = match message {
@@ -160,6 +230,12 @@ impl Page for ControlCenter {
                 #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
                 write(settings, ROWS, &(rows.round() as i32).to_variant());
                 self.rows_typed = None;
+            }
+            Message::SidesTyped(text) => self.sides_typed = Some(text.clone()),
+            Message::Sides(sides) => {
+                #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
+                write(settings, HEADER_SIDES, &(sides.round() as i32).to_variant());
+                self.sides_typed = None;
             }
             Message::Flip(key) => {
                 write(settings, key, &(!settings.boolean(key)).to_variant());
@@ -275,51 +351,9 @@ impl Page for ControlCenter {
             Shown::ControlCenter(Message::Edit(None)),
         )
         .key("add");
-        let flip = |key, title: String, subtitle: String| {
-            switch_row(
-                style,
-                title,
-                subtitle,
-                settings.boolean(key),
-                Shown::ControlCenter(Message::Flip(key)),
-            )
-            .key(key)
-        };
-        let rows_on_page = settings.int(ROWS);
-        let look = [
-            spin_row(
-                style,
-                gettext("Rows of Tiles"),
-                gettext("Tiles that do not fit go on to the next page"),
-                self.rows_typed
-                    .as_deref()
-                    .unwrap_or(&rows_on_page.to_string()),
-                f64::from(rows_on_page),
-                Steps::new(FEWEST_ROWS, MOST_ROWS, 1.0),
-                |text| Shown::ControlCenter(Message::RowsTyped(text)),
-                |rows| Shown::ControlCenter(Message::Rows(rows)),
-            )
-            .key(ROWS),
-            flip(
-                TINT,
-                gettext("Tint Tiles That Are On"),
-                gettext("Otherwise only a tile's round icon lights up"),
-            ),
-            flip(
-                TOP_ROW_GLASS,
-                gettext("Top Row Background"),
-                gettext("Behind its buttons and the battery"),
-            ),
-        ];
         preferences_page([
             description,
-            preferences_group(
-                gettext("Look"),
-                "",
-                None,
-                Some(boxed_list(style, false, None, look)),
-            )
-            .key("look"),
+            self.look(style, settings),
             preferences_group(
                 gettext("Tiles of Your Own"),
                 gettext(
