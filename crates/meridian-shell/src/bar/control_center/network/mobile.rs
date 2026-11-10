@@ -43,6 +43,7 @@ const SETTINGS_PAGE: &str = "mobile-network";
 pub(in crate::bar) enum Heard {
     Switch,
     Roaming,
+    Unlock,
     Open,
 }
 
@@ -233,7 +234,7 @@ impl Network {
         !self.modems.is_empty()
     }
 
-    fn tile_modem(&self) -> Option<&Modem> {
+    pub(super) fn tile_modem(&self) -> Option<&Modem> {
         modem_shown(&self.modems, &self.snapshot.modem_links)
             .map(|(shown, _)| shown)
             .or(self.modems.first())
@@ -361,6 +362,13 @@ impl Bars {
         match event {
             Heard::Switch => network.set_data_on(!network.data_on()),
             Heard::Roaming => network.switch_roaming(),
+            // Asked once the card is gone, which would otherwise take the
+            // focus back.
+            Heard::Unlock => {
+                network.sim_lock.ask_again();
+                self.menu_closed();
+                self.check_sim_lock();
+            }
             Heard::Open => self.turn_to(Page::Mobile),
         }
     }
@@ -397,6 +405,18 @@ impl Bars {
             .map(|modem| heading(&status(modem, true), None))
             .into_iter()
             .collect();
+        if network
+            .tile_modem()
+            .is_some_and(|modem| modem.state == State::Locked)
+        {
+            list.push(choice(
+                style,
+                Some("system-lock-screen-symbolic"),
+                &gettext("Unlock SIM…"),
+                false,
+                heard(Heard::Unlock),
+            ));
+        }
         list.extend(network.data_connection().map(|gsm| {
             choice(
                 style,

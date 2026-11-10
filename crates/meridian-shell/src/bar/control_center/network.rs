@@ -13,6 +13,7 @@
 //! number of changes close together.
 
 mod mobile;
+mod sim_lock;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -220,6 +221,7 @@ pub(in crate::bar) enum Heard {
     Changed,
     Modems(Vec<Modem>),
     Mobile(mobile::Heard),
+    SimLock(sim_lock::Heard),
     Strength(String, u8),
     Settled,
     Read(Box<Snapshot>),
@@ -243,6 +245,7 @@ pub(super) struct Network {
     switched: Option<bool>,
     data_switched: Option<bool>,
     set_up: HashSet<String>,
+    sim_lock: sim_lock::SimLock,
     vpn_asked: Option<bool>,
     settling: Option<Timer>,
     reading: Option<glib::JoinHandle<()>>,
@@ -277,6 +280,7 @@ impl Network {
             switched: None,
             data_switched: None,
             set_up: HashSet::new(),
+            sim_lock: sim_lock::SimLock::default(),
             vpn_asked: None,
             settling: None,
             reading: None,
@@ -396,8 +400,10 @@ impl Bars {
                 self.center.network.sort_modem_links();
                 self.center.place_mobile_data();
                 self.set_up_mobile_data();
+                self.check_sim_lock();
             }
             Heard::Mobile(heard) => self.mobile_heard(heard),
+            Heard::SimLock(heard) => self.sim_lock_heard(heard),
             Heard::Strength(path, strength) => {
                 let snapshot = &mut self.center.network.snapshot;
                 if let Some(point) = snapshot

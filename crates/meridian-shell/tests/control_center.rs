@@ -17,8 +17,8 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 use meridian_testing::{
-    Call, Client, Compositor, ICCID, Image, KeyAction, MODEM_PATH, ModemManager, PLAYER_PATH,
-    Properties, Service, ServiceBuilder, Session, Song, Tailscaled, Window, wait_until,
+    Call, Client, Compositor, ICCID, Image, KeyAction, MODEM_PATH, ModemManager, PIN, PLAYER_PATH,
+    PUK, Properties, Service, ServiceBuilder, Session, Song, Tailscaled, Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -1430,6 +1430,112 @@ fn a_sim_with_a_connection_saved_for_it_gets_no_other() {
     let _modems = ModemManager::start_with_sim(&center.session, ICCID, "00101");
     let_services_be_read();
     assert!(center.network().calls_to("AddConnection").is_empty());
+}
+
+const DESKTOP: (i32, i32) = (20, 300);
+
+fn sent(modems: &ModemManager, method: &str) -> Vec<String> {
+    modems
+        .sim_calls(method)
+        .iter()
+        .map(|call| call.parameters.print(false).to_string())
+        .collect()
+}
+
+fn answer(center: &Center, lit: [u8; 3], text: &str) {
+    wait_until("a question", || {
+        center.screenshot().pixel(DESKTOP.0, DESKTOP.1) != lit
+    });
+    // Its card has the keyboard a moment after it shows.
+    thread::sleep(Duration::from_millis(500));
+    let compositor = center.session.compositor();
+    compositor.settle();
+    compositor.type_text(text);
+    compositor.tap("Return");
+}
+
+#[test]
+fn a_locked_sim_is_asked_for_its_pin_once_and_opened_with_it_when_it_locks_again() {
+    let center = Center::start();
+    let lit = center.screenshot().pixel(DESKTOP.0, DESKTOP.1);
+    let modems = ModemManager::start_locked(&center.session);
+    answer(&center, lit, PIN);
+    wait_until("the PIN sent", || sent(&modems, "SendPin").len() == 1);
+    assert_eq!(sent(&modems, "SendPin"), [format!("('{PIN}',)")]);
+    modems.set_locked(false);
+    wait_until("the question gone", || {
+        center.screenshot().pixel(DESKTOP.0, DESKTOP.1) == lit
+    });
+    let_services_be_read();
+    modems.set_locked(true);
+    wait_until("the PIN sent again", || sent(&modems, "SendPin").len() == 2);
+    assert_eq!(sent(&modems, "SendPin")[1], format!("('{PIN}',)"));
+    assert_eq!(center.screenshot().pixel(DESKTOP.0, DESKTOP.1), lit);
+}
+
+#[test]
+fn a_wrong_pin_is_asked_for_again_and_not_kept() {
+    let center = Center::start();
+    let lit = center.screenshot().pixel(DESKTOP.0, DESKTOP.1);
+    let modems = ModemManager::start_locked(&center.session);
+    answer(&center, lit, "0000");
+    wait_until("the wrong PIN sent", || sent(&modems, "SendPin").len() == 1);
+    modems.set(
+        "UnlockRetries",
+        HashMap::from([(2u32, 2u32), (4, 10)]).to_variant(),
+    );
+    let_services_be_read();
+    answer(&center, lit, PIN);
+    wait_until("the PIN sent", || sent(&modems, "SendPin").len() == 2);
+    // Locked again without having opened, it is asked, not sent the wrong
+    // one.
+    modems.set("SignalQuality", (10u32, true).to_variant());
+    let_services_be_read();
+    assert_eq!(
+        sent(&modems, "SendPin"),
+        ["('0000',)".to_owned(), format!("('{PIN}',)")]
+    );
+}
+
+#[test]
+fn a_blocked_sim_is_opened_with_its_puk_and_given_a_new_pin() {
+    let center = Center::start();
+    let lit = center.screenshot().pixel(DESKTOP.0, DESKTOP.1);
+    let modems = ModemManager::start_locked(&center.session);
+    wait_until("the PIN to be asked", || {
+        center.screenshot().pixel(DESKTOP.0, DESKTOP.1) != lit
+    });
+    modems.set("UnlockRequired", 4u32.to_variant());
+    let_services_be_read();
+    answer(&center, lit, PUK);
+    answer(&center, lit, "4321");
+    wait_until("the PUK sent", || !sent(&modems, "SendPuk").is_empty());
+    assert_eq!(sent(&modems, "SendPuk"), [format!("('{PUK}', '4321')")]);
+    assert!(sent(&modems, "SendPin").is_empty());
+}
+
+#[test]
+fn a_question_for_the_pin_left_comes_back_only_from_the_page_of_mobile_data() {
+    let center = Center::start_with(&[("org/meridian/control-center", "layout", WITH_MOBILE_DATA)]);
+    let lit = center.screenshot().pixel(DESKTOP.0, DESKTOP.1);
+    let modems = ModemManager::start_locked(&center.session);
+    wait_until("the PIN to be asked", || {
+        center.screenshot().pixel(DESKTOP.0, DESKTOP.1) != lit
+    });
+    thread::sleep(Duration::from_millis(500));
+    center.session.compositor().settle();
+    center.key("Escape");
+    wait_until("the question gone", || {
+        center.screenshot().pixel(DESKTOP.0, DESKTOP.1) == lit
+    });
+    modems.set("SignalQuality", (10u32, true).to_variant());
+    let_services_be_read();
+    assert_eq!(center.screenshot().pixel(DESKTOP.0, DESKTOP.1), lit);
+    center.open_menu();
+    center.click_and_settle(MOBILE_PAGE);
+    center.click(choice_under(1, 0));
+    answer(&center, lit, PIN);
+    wait_until("the PIN sent", || sent(&modems, "SendPin").len() == 1);
 }
 
 #[test]

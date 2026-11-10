@@ -11,7 +11,7 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 
-use crate::{Service, Session};
+use crate::{Call, Service, Session};
 
 pub const MODEM_PATH: &str = "/org/freedesktop/ModemManager1/Modem/0";
 const SIM_PATH: &str = "/org/freedesktop/ModemManager1/SIM/0";
@@ -19,7 +19,12 @@ const SIM_PATH: &str = "/org/freedesktop/ModemManager1/SIM/0";
 pub const ICCID: &str = "8949000000000000001";
 const MODEM: &str = "org.freedesktop.ModemManager1.Modem";
 const MODEM_3GPP: &str = "org.freedesktop.ModemManager1.Modem.Modem3gpp";
+/// The PIN and the PUK of the modem's SIM.
+pub const PIN: &str = "1234";
+pub const PUK: &str = "12345678";
 const SIM_XML: &str = r#"<node><interface name="org.freedesktop.ModemManager1.Sim">
+  <method name="SendPin"><arg type="s" direction="in"/></method>
+  <method name="SendPuk"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
   <property name="SimIdentifier" type="s" access="read"/>
   <property name="OperatorIdentifier" type="s" access="read"/>
   <property name="OperatorName" type="s" access="read"/>
@@ -45,6 +50,17 @@ impl ModemManager {
     /// As [`ModemManager::start`], the SIM numbered `iccid` and of the
     /// operator whose network has `code`.
     pub fn start_with_sim(session: &Session, iccid: &str, code: &str) -> Self {
+        Self::started(session, iccid, code, false)
+    }
+
+    /// With a modem whose SIM waits for its PIN, three tries left at it.
+    /// The SIM takes its PIN and its PUK and turns others down; the test
+    /// has the modem go on from there.
+    pub fn start_locked(session: &Session) -> Self {
+        Self::started(session, ICCID, "26201", true)
+    }
+
+    fn started(session: &Session, iccid: &str, code: &str, locked: bool) -> Self {
         let interface = |properties: &[(&str, Variant)]| {
             properties
                 .iter()
@@ -55,7 +71,12 @@ impl ModemManager {
             (
                 MODEM.to_owned(),
                 interface(&[
-                    ("State", 8i32.to_variant()),
+                    ("State", if locked { 2i32 } else { 8 }.to_variant()),
+                    ("UnlockRequired", if locked { 2u32 } else { 1 }.to_variant()),
+                    (
+                        "UnlockRetries",
+                        HashMap::from([(2u32, 3u32), (4, 10)]).to_variant(),
+                    ),
                     ("SignalQuality", (64u32, true).to_variant()),
                     ("AccessTechnologies", (1u32 << 14).to_variant()),
                     (
@@ -85,7 +106,7 @@ impl ModemManager {
                     Ok(Some((HashMap::from([(path, modem)]),).to_variant()))
                 },
             )
-            .properties(
+            .object_with_properties(
                 SIM_PATH,
                 SIM_XML,
                 &[
@@ -93,9 +114,33 @@ impl ModemManager {
                     ("OperatorIdentifier", code.to_variant()),
                     ("OperatorName", "Home Mobile".to_variant()),
                 ],
+                |call, _| {
+                    let code = call.parameters.child_value(0);
+                    let right = if call.method == "SendPuk" { PUK } else { PIN };
+                    if code.str() == Some(right) {
+                        Ok(None)
+                    } else {
+                        Err((
+                            "org.freedesktop.ModemManager1.Error.MobileEquipment.IncorrectPassword"
+                                .to_owned(),
+                            "incorrect password".to_owned(),
+                        ))
+                    }
+                },
             )
             .start(session.system_bus().address());
         Self { service, modem }
+    }
+
+    /// What the SIM was asked to do by `method`.
+    pub fn sim_calls(&self, method: &str) -> Vec<Call> {
+        self.service.calls_to(method)
+    }
+
+    /// Has the SIM wait for its PIN, or no longer.
+    pub fn set_locked(&self, locked: bool) {
+        self.set("UnlockRequired", if locked { 2u32 } else { 1 }.to_variant());
+        self.set("State", if locked { 2i32 } else { 8 }.to_variant());
     }
 
     /// Sets a property of the modem, telling whoever follows it.

@@ -1,7 +1,7 @@
 //! Mobile modems as `ModemManager` tells of them on the system bus: how far
-//! along each is, its SIM, the network it is registered on, how strong its
-//! signal is and the technology it reaches the network over; and the access
-//! points operators give out.
+//! along each is, its SIM and what unlocks it, the network it is registered
+//! on, how strong its signal is and the technology it reaches the network
+//! over; and the access points operators give out.
 
 mod providers;
 
@@ -50,6 +50,30 @@ impl State {
             6 | 7 => Self::Searching,
             8..=11 => Self::Registered,
             _ => Self::Unusable,
+        }
+    }
+}
+
+/// What a modem waits for before its SIM can be used.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Lock {
+    #[default]
+    None,
+    Pin,
+    /// The SIM's PUK, after too many wrong PINs.
+    Puk,
+    /// A code other than the SIM's own, as a modem tied to one operator
+    /// asks for.
+    Other,
+}
+
+impl Lock {
+    fn from_raw(lock: u32) -> Self {
+        match lock {
+            0 | 1 => Self::None,
+            2 => Self::Pin,
+            4 => Self::Puk,
+            _ => Self::Other,
         }
     }
 }
@@ -141,6 +165,10 @@ pub struct Modem {
     /// Its object's path, which `NetworkManager` gives its device as `Udi`.
     pub path: String,
     pub state: State,
+    pub lock: Lock,
+    /// How many tries are left at what `lock` waits for, when the modem
+    /// tells.
+    pub tries: Option<u32>,
     /// How strong the signal is, in percent.
     pub signal: u8,
     pub technology: Option<Technology>,
@@ -177,8 +205,12 @@ fn modems(objects: &Objects) -> Vec<(Modem, Option<String>)> {
             let sim = get::<ObjectPath>(modem, "Sim")
                 .map(|sim| sim.as_str().to_owned())
                 .filter(|sim| sim != "/");
+            let lock: u32 = get(modem, "UnlockRequired").unwrap_or(0);
             let read = Modem {
                 path: path.as_str().to_owned(),
+                lock: Lock::from_raw(lock),
+                tries: get::<HashMap<u32, u32>>(modem, "UnlockRetries")
+                    .and_then(|tries| tries.get(&lock).copied()),
                 state: State::from_raw(
                     get(modem, "State").unwrap_or(0),
                     get(modem, "StateFailedReason").unwrap_or(0),
@@ -237,6 +269,53 @@ async fn read_sim(connection: &gio::DBusConnection, path: &str) -> Option<Sim> {
             None
         }
     }
+}
+
+async fn call_sim(
+    connection: &gio::DBusConnection,
+    sim: &str,
+    method: &str,
+    parameters: glib::Variant,
+) -> Result<(), glib::Error> {
+    connection
+        .call_future(
+            Some(SERVICE),
+            sim,
+            SIM,
+            method,
+            Some(&parameters),
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            -1,
+        )
+        .await
+        .map(drop)
+}
+
+/// Unlocks the SIM at the path `sim` with its PIN.
+///
+/// # Errors
+/// When the PIN is wrong, which costs a try, or the modem cannot be asked.
+pub async fn send_pin(
+    connection: &gio::DBusConnection,
+    sim: &str,
+    pin: &str,
+) -> Result<(), glib::Error> {
+    call_sim(connection, sim, "SendPin", (pin,).to_variant()).await
+}
+
+/// Unlocks the SIM at the path `sim` with its PUK, giving it `pin` as its
+/// new PIN.
+///
+/// # Errors
+/// When the PUK is wrong, which costs a try, or the modem cannot be asked.
+pub async fn send_puk(
+    connection: &gio::DBusConnection,
+    sim: &str,
+    puk: &str,
+    pin: &str,
+) -> Result<(), glib::Error> {
+    call_sim(connection, sim, "SendPuk", (puk, pin).to_variant()).await
 }
 
 async fn read_with(connection: &gio::DBusConnection, sims: &Sims) -> Vec<Modem> {
@@ -434,6 +513,11 @@ mod tests {
                             ("State", 11i32.to_variant()),
                             ("SignalQuality", (64u32, true).to_variant()),
                             ("AccessTechnologies", (1u32 << 14).to_variant()),
+                            ("UnlockRequired", 1u32.to_variant()),
+                            (
+                                "UnlockRetries",
+                                HashMap::from([(2u32, 3u32), (4, 10)]).to_variant(),
+                            ),
                             (
                                 "Sim",
                                 ObjectPath::try_from("/org/freedesktop/ModemManager1/SIM/3")
@@ -458,6 +542,11 @@ mod tests {
                     &[
                         ("State", (-1i32).to_variant()),
                         ("StateFailedReason", 2u32.to_variant()),
+                        ("UnlockRequired", 4u32.to_variant()),
+                        (
+                            "UnlockRetries",
+                            HashMap::from([(2u32, 0u32), (4, 10)]).to_variant(),
+                        ),
                         (
                             "Sim",
                             ObjectPath::try_from("/")
@@ -477,6 +566,8 @@ mod tests {
                     Modem {
                         path: "/org/freedesktop/ModemManager1/Modem/0".to_owned(),
                         state: State::NoSim,
+                        lock: Lock::Puk,
+                        tries: Some(10),
                         ..Modem::default()
                     },
                     None
@@ -485,6 +576,8 @@ mod tests {
                     Modem {
                         path: "/org/freedesktop/ModemManager1/Modem/1".to_owned(),
                         state: State::Registered,
+                        lock: Lock::None,
+                        tries: None,
                         signal: 64,
                         technology: Some(Technology::Lte),
                         roaming: true,

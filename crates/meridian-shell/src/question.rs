@@ -45,6 +45,8 @@ pub enum Typed {
     Text,
     /// Digits, no more than this many.
     Digits(usize),
+    /// Digits kept from view as a password is, no more than this many.
+    Pin(usize),
     Password,
 }
 
@@ -188,7 +190,9 @@ impl Component for Cards {
             Message::Typed(id, text) => {
                 if let Some(card) = self.card(id) {
                     card.text = match card.question.typed {
-                        Typed::Digits(most) if text.as_str().chars().count() > most => {
+                        Typed::Digits(most) | Typed::Pin(most)
+                            if text.as_str().chars().count() > most =>
+                        {
                             Secret::from(text.as_str().chars().take(most).collect::<String>())
                         }
                         _ => text,
@@ -365,6 +369,7 @@ impl Card {
         let id = self.asked.0.id;
         let typed = match self.question.typed {
             Typed::Password => secret_entry(&self.text).revealed(self.revealed),
+            Typed::Pin(_) => secret_entry(&self.text).revealed(self.revealed).digits(),
             Typed::Digits(_) => entry(self.text.as_str()).digits(),
             Typed::Text | Typed::Nothing => entry(self.text.as_str()),
         }
@@ -375,7 +380,7 @@ impl Card {
         .expand(true, false)
         .key("entry");
         // It takes no focus, so that the typing stays with the field.
-        let peek = (self.question.typed == Typed::Password).then(|| {
+        let peek = matches!(self.question.typed, Typed::Password | Typed::Pin(_)).then(|| {
             icon(
                 if self.revealed {
                     "view-conceal-symbolic"
