@@ -725,6 +725,7 @@ const LOGIND_XML: &str = r#"<node><interface name="org.freedesktop.login1.Manage
 fn holding_the_power_button(
     button: PowerButton,
     refusing: bool,
+    handheld: bool,
 ) -> (Session, Service, Bus, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("a directory");
     let bus = Bus::start(directory.path());
@@ -751,6 +752,7 @@ fn holding_the_power_button(
         config.power_key = true;
         config.shortcuts = false;
         config.desktop.behaviour.power_button = button;
+        config.desktop.behaviour.handheld = handheld;
         config
             .environment
             .push(("DBUS_SYSTEM_BUS_ADDRESS".into(), address.into()));
@@ -773,7 +775,8 @@ fn holding_the_power_button(
 
 #[test]
 fn the_power_button_held_from_logind_suspends() {
-    let (session, logind, _bus, _directory) = holding_the_power_button(PowerButton::Suspend, false);
+    let (session, logind, _bus, _directory) =
+        holding_the_power_button(PowerButton::Suspend, false, false);
     session.key("XF86PowerOff", KeyAction::Tap);
     wait_until(|| !logind.calls_to("Suspend").is_empty(), "a suspend");
     assert_eq!(
@@ -786,15 +789,30 @@ fn the_power_button_held_from_logind_suspends() {
 #[test]
 fn the_power_button_held_from_logind_powers_off_when_set_to() {
     let (session, logind, _bus, _directory) =
-        holding_the_power_button(PowerButton::PowerOff, false);
+        holding_the_power_button(PowerButton::PowerOff, false, false);
     session.key("XF86PowerOff", KeyAction::Tap);
     wait_until(|| !logind.calls_to("PowerOff").is_empty(), "a power off");
     assert!(logind.calls_to("Suspend").is_empty());
 }
 
 #[test]
+fn a_handheld_s_power_button_turns_the_screen_off_and_on() {
+    let (session, logind, _bus, _directory) =
+        holding_the_power_button(PowerButton::Suspend, false, true);
+    let dark = || session.outputs().iter().all(|output| !output.powered);
+    session.key("XF86PowerOff", KeyAction::Tap);
+    wait_until(dark, "the screen dark");
+    session.key("XF86PowerOff", KeyAction::Tap);
+    wait_until(|| !dark(), "the screen lit");
+    session.settle();
+    assert!(!dark(), "the press that lit the screen turned it off again");
+    assert!(logind.calls_to("Suspend").is_empty());
+}
+
+#[test]
 fn a_suspend_logind_refuses_leaves_the_displays_dark() {
-    let (session, logind, _bus, _directory) = holding_the_power_button(PowerButton::Suspend, true);
+    let (session, logind, _bus, _directory) =
+        holding_the_power_button(PowerButton::Suspend, true, false);
     session.key("XF86PowerOff", KeyAction::Press);
     wait_until(|| !logind.calls_to("Suspend").is_empty(), "a suspend");
     let dark = || session.outputs().iter().all(|output| !output.powered);

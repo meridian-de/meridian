@@ -302,32 +302,35 @@ impl Page for Power {
                 )
                 .key("suspend"),
             );
-            groups.push(
-                preferences_group(
-                    "",
-                    "",
-                    None,
-                    [boxed_list(
-                        style,
-                        false,
+            // A phone's or a tablet's button turns the screen off and on.
+            if !meridian_device::Device::current().handheld() {
+                groups.push(
+                    preferences_group(
+                        "",
+                        "",
                         None,
-                        [choices(
-                            ui,
+                        [boxed_list(
                             style,
-                            behaviour,
-                            "power-button",
-                            gettext("Power Button"),
-                            gettext("What pressing it does"),
-                            vec![
-                                Choice::new("power-off", gettext("Power Off")),
-                                Choice::new("suspend", gettext("Suspend")),
-                            ],
+                            false,
                             None,
+                            [choices(
+                                ui,
+                                style,
+                                behaviour,
+                                "power-button",
+                                gettext("Power Button"),
+                                gettext("What pressing it does"),
+                                vec![
+                                    Choice::new("power-off", gettext("Power Off")),
+                                    Choice::new("suspend", gettext("Suspend")),
+                                ],
+                                None,
+                            )],
                         )],
-                    )],
-                )
-                .key("button"),
-            );
+                    )
+                    .key("button"),
+                );
+            }
         }
         preferences_page(groups)
     }

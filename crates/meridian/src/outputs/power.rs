@@ -32,6 +32,16 @@ impl State {
         self.enabled(output) && !self.shell.unlit.contains(output)
     }
 
+    pub(crate) fn displays_dark(&self) -> bool {
+        let mut outputs = self
+            .shell
+            .outputs
+            .iter()
+            .filter(|output| self.enabled(output));
+        outputs.next().is_some_and(|first| !self.lit(first))
+            && outputs.all(|output| !self.lit(output))
+    }
+
     pub(crate) fn set_lit(&mut self, output: &Output, lit: bool) {
         if !self.enabled(output) || self.lit(output) == lit {
             return;

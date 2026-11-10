@@ -94,6 +94,7 @@ impl State {
         // Only a press lights the displays: the power button is let go of
         // after the machine was told to sleep and turned them off.
         if pressed {
+            self.idle.pressed_in_the_dark = self.displays_dark();
             self.seat_used();
         } else {
             self.seat_stirred();

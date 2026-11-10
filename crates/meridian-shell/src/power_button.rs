@@ -1,7 +1,10 @@
 //! The power button, which meridian tells the shell of. While the shell
 //! runs, logind leaves the button alone and the shell does what
 //! `org.meridian.behaviour` asks. Should logind refuse, the displays go
-//! dark, locked as sleep would have left them.
+//! dark, locked as sleep would have left them. On a phone or a tablet the
+//! button locks and turns the screen off; the device then sleeps on its
+//! own, and meridian lights the screen for a press on a dark one without
+//! telling the shell.
 
 use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
 
@@ -56,6 +59,18 @@ impl PowerButton {
     }
 
     fn pressed(&self) {
+        // As the lock does before the machine sleeps.
+        let lock = self
+            .screensaver
+            .as_ref()
+            .is_none_or(|screensaver| screensaver.boolean("lock-enabled"));
+        if meridian_device::Device::current().handheld() {
+            if lock {
+                session::lock();
+            }
+            session::tell_meridian("output power off");
+            return;
+        }
         let chosen = self
             .behaviour
             .as_ref()
@@ -64,11 +79,6 @@ impl PowerButton {
             Some("power-off") => "PowerOff",
             _ => "Suspend",
         };
-        // As the lock does before the machine sleeps.
-        let lock = self
-            .screensaver
-            .as_ref()
-            .is_none_or(|screensaver| screensaver.boolean("lock-enabled"));
         glib::spawn_future_local(async move {
             if let Err(error) = session::logind(method).await {
                 tracing::warn!("{method} failed, so the displays only go dark: {error}");

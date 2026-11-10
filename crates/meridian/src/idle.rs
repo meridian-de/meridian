@@ -39,6 +39,7 @@ pub struct Idle {
     notifications: Vec<ExtIdleNotificationV1>,
     inhibitors: Vec<ZwpIdleInhibitorV1>,
     used: Instant,
+    pub(crate) pressed_in_the_dark: bool,
     held: Option<Instant>,
 }
 
@@ -50,6 +51,7 @@ impl Idle {
             notifications: Vec::new(),
             inhibitors: Vec::new(),
             used: Instant::now(),
+            pressed_in_the_dark: false,
             held: None,
         }
     }

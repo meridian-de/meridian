@@ -114,7 +114,12 @@ fn ask(bus: &gio::DBusConnection, button: PowerButton) -> bool {
 
 impl State {
     pub(crate) fn power_button(&mut self) {
+        let handheld = self.shell.desktop.behaviour.handheld;
+        if handheld && self.idle.pressed_in_the_dark {
+            return;
+        }
         match &self.power_key {
+            Some(_) if handheld => self.darken(),
             Some(power_key) => {
                 let _ = power_key
                     .presses
