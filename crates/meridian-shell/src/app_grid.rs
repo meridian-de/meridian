@@ -56,6 +56,7 @@ const MOST_COLUMNS: f32 = 8.0;
 const MOST_ROWS: f32 = 4.0;
 const MOST_ROWS_SMALL: f32 = 6.0;
 const MOBILE_COLUMNS: f32 = 4.0;
+const ROWS_UNDER_DOCK: usize = 3;
 const TWO_LINES_MORE: f32 = 12.0;
 const SEARCH_ABOVE: f32 = 48.0;
 const SEARCH_WIDTH: f32 = 280.0;
@@ -154,6 +155,7 @@ impl AppGrid {
                 size: (0, 0),
                 tiles: Tiles::FULL,
                 dock: None,
+                under_dock: true,
                 pages: Vec::new(),
                 shown_folders: Vec::new(),
                 page: 0,
@@ -231,7 +233,8 @@ impl AppGrid {
         }
     }
 
-    /// Runs `listener` as it opens, with true, and once it is gone.
+    /// Runs `listener` as it opens, with whether the dock goes over it, and
+    /// once it is gone, with false.
     pub fn connect_shown(&self, listener: impl Fn(bool) + 'static) {
         self.shown_listener.replace(Some(Box::new(listener)));
     }
@@ -350,6 +353,7 @@ struct Grid {
     size: (usize, usize),
     tiles: Tiles,
     dock: Option<(Edge, f32)>,
+    under_dock: bool,
     pages: Vec<Vec<Tile>>,
     shown_folders: Vec<Rc<Folder>>,
     page: usize,
@@ -394,14 +398,17 @@ impl Grid {
         }
         self.lay_out();
         self.open = true;
-        self.tell_shown(true);
+        self.tell_shown(self.under_dock);
     }
 
     fn lay_out(&mut self) {
+        self.under_dock = true;
         let (size, tiles) = if self.display().is_some() {
             let (width, height) = self.display_size();
             if self.mobile() {
-                fitting_mobile(width, height, Room::of(self.dock))
+                let (fit, under_dock) = fitting_mobile(width, height, Room::of(self.dock));
+                self.under_dock = under_dock;
+                fit
             } else {
                 fitting(width, height, Room::of(self.dock))
             }
@@ -483,6 +490,18 @@ impl Grid {
     fn tell_shown(&self, shown: bool) {
         if let Some(listener) = &*self.shown_listener.borrow() {
             listener(shown);
+        }
+    }
+
+    fn room(&self) -> Room {
+        let room = Room::of(self.dock);
+        if self.under_dock {
+            room
+        } else {
+            Room {
+                below: DOTS_BELOW_FREE,
+                ..room
+            }
         }
     }
 
@@ -907,7 +926,7 @@ impl Grid {
                 1.0
             })
             .margin(Sides {
-                bottom: Room::of(self.dock).below,
+                bottom: self.room().below,
                 ..Sides::default()
             });
         let (scale, opacity) = if self.folder_shown {
@@ -1132,12 +1151,25 @@ fn fitting(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
     ((columns as usize, rows as usize), tiles)
 }
 
+fn fitting_mobile(width: f32, height: f32, room: Room) -> (((usize, usize), Tiles), bool) {
+    let fit = fitting_mobile_in(width, height, room);
+    let (_, rows) = fit.0;
+    if rows >= ROWS_UNDER_DOCK || room.below <= DOTS_BELOW_FREE {
+        return (fit, true);
+    }
+    let free = Room {
+        below: DOTS_BELOW_FREE,
+        ..room
+    };
+    (fitting_mobile_in(width, height, free), false)
+}
+
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "a few whole rows, clamped"
 )]
-fn fitting_mobile(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
+fn fitting_mobile_in(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
     let across = width - room.left - room.right - 2.0 * BESIDE_PAGES_LEAST;
     let down = height - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
     let by_columns = across / (MOBILE_COLUMNS * TILE_WIDTH);
@@ -1254,7 +1286,8 @@ mod tests {
     #[test]
     fn a_mobile_display_s_pages_take_four_columns_across_its_width() {
         let room = Room::of(Some((Edge::Bottom, 76.0)));
-        let ((columns, rows), tiles) = fitting_mobile(400.0, 869.0, room);
+        let (((columns, rows), tiles), under_dock) = fitting_mobile(400.0, 869.0, room);
+        assert!(under_dock);
         assert_eq!(columns, 4);
         assert!(tiles.two_lines);
         let across = 400.0 - 2.0 * BESIDE_PAGES_LEAST;
@@ -1265,6 +1298,16 @@ mod tests {
         let down = 869.0 - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
         assert!((4..=6).contains(&rows), "{rows} rows");
         assert!(float(rows) * tiles.height() <= down);
+    }
+
+    #[test]
+    fn a_mobile_display_on_its_side_has_the_dock_give_way_to_its_pages() {
+        let room = Room::of(Some((Edge::Bottom, 76.0)));
+        let (((_, rows), tiles), under_dock) = fitting_mobile(869.0, 400.0, room);
+        assert!(!under_dock);
+        // The gaps above and under the pages may go, but nothing is cut.
+        let pages = 400.0 - PAGES_TOP - DOTS - DOTS_BELOW_FREE;
+        assert!(float(rows) * tiles.height() <= pages, "{rows} of {tiles:?}");
     }
 
     #[test]

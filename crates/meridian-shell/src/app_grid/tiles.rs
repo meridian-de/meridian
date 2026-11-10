@@ -18,7 +18,7 @@ use meridian_toolkit::{
 
 use super::{
     DOTS, FOLDER_DOTS_ABOVE, FOLDER_PADDING, FOLDER_TITLE, FOLDER_TITLE_BELOW, Grid, ICON_SIZE,
-    Message, PAGES_TOP, Room, Tile, Tiles, cell, drags::Board, float, folders::Folder,
+    Message, PAGES_TOP, Tile, Tiles, cell, drags::Board, float, folders::Folder,
 };
 use crate::apps;
 
@@ -249,7 +249,7 @@ impl Grid {
             Board::Pages => {
                 let (width, height) = self.display_size();
                 let (columns, rows) = self.size;
-                let room = Room::of(self.dock);
+                let room = self.room();
                 let across = width - room.left - room.right;
                 let area = height - PAGES_TOP - DOTS - room.below;
                 (
