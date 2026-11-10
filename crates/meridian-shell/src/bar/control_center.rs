@@ -772,6 +772,11 @@ impl Bars {
         }
         indicators.extend(self.network_indicators());
         indicators.extend(self.bluetooth_indicator());
+        if self.quiet() == Some(true) {
+            indicators.push(
+                symbol("notifications-disabled-symbolic", ICON).align(Align::Center, Align::Center),
+            );
+        }
         // A Mobile display's bar takes no taps: the volume, which only
         // opens the card, and the power button are left to the Control
         // Center.
