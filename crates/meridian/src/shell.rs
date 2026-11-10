@@ -108,13 +108,18 @@ impl State {
         let now = Instant::now();
         // Where it shows: spread out in the overview, when it is.
         let shown = window.pose(now);
-        let from = self
+        let overview = self
             .shell
             .overview
             .as_ref()
-            .filter(|overview| overview.active)
+            .filter(|overview| overview.active);
+        let from = overview
             .and_then(|overview| overview.pose(id, now, shown))
             .unwrap_or(shown);
+        // Its card thrown away goes on down as it fades.
+        let down = overview
+            .and_then(|overview| overview.thrown_left(window.workspace, now))
+            .unwrap_or(0.0);
         let rate = window
             .motion
             .map(|going| going.rate(now, window.target_pose()));
@@ -135,7 +140,9 @@ impl State {
         let to = if modal {
             from.shrunk()
         } else {
-            Pose { alpha: 0.0, ..from }
+            let mut to = Pose { alpha: 0.0, ..from };
+            to.frame.loc.y += down;
+            to
         };
         if let Some(motion) = self.shell.motion(Kind::Close, from, Some(to)) {
             self.shell.closing.push(Closing {

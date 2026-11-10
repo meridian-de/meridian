@@ -84,7 +84,11 @@ Every window opens on a workspace of its own, a dialog with its parent, so
 the row of workspaces is the row of windows and one sideways swipe along the
 bottom edge goes from one to the next. The overview shows them as one row of
 large cards, each with its app's icon and name under it; a sideways drag
-moves the row, a tap opens a card, and a card dragged down closes its window.
+moves the row and a tap opens a card. A card is never carried elsewhere: a
+drag down pulls it, giving less the further it goes, and let go low enough
+or flicked it slides down and out as its window closes. Let go sooner it
+springs back, and so does a card whose app keeps its window open, to ask
+about unsaved work for instance.
 
 Home is the desktop with every window on the display put aside, where a
 finger flicked up from the bottom edge goes; held still a moment before it

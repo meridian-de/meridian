@@ -158,7 +158,7 @@ struct Press {
     velocity: Point<f64, Logical>,
     moved: Instant,
     line: Option<f64>,
-    stream: Option<WorkspaceId>,
+    card: Option<WorkspaceId>,
     beside: bool,
     row: Option<Point<f64, Logical>>,
     one_each: bool,
@@ -199,7 +199,7 @@ impl Press {
         }
         let far = point - self.at;
         let up = -far.y >= LEAST_DRAG && -far.y > far.x.abs();
-        let beside = self.window.is_none() && self.stream.is_none() && self.row.is_none();
+        let beside = self.window.is_none() && self.card.is_none() && self.row.is_none();
         self.grid = self.one_each && beside && up;
         self.grid.then_some(true)
     }
@@ -288,7 +288,7 @@ impl Overview {
                 from,
                 dragged: Some(pointer),
                 line,
-                stream: None,
+                card: None,
                 ..
             }) if dragged == id => {
                 let pose = if from.is_none() {
@@ -400,17 +400,31 @@ impl Overview {
         if let Some(Press {
             at,
             dragged: Some(pointer),
-            stream: Some(taken),
+            card: Some(taken),
             ..
         }) = self.pressed
             && taken == workspace
         {
-            return (pointer.y - at.y).max(0.0);
+            return resisted(pointer.y - at.y, self.card_reach(workspace, now)).0;
         }
         self.thrown
             .as_ref()
             .filter(|thrown| thrown.workspace == workspace)
             .map_or(0.0, |thrown| thrown.down.value(now).max(0.0))
+    }
+
+    /// How far a card thrown away down still has to go at `now`.
+    pub fn thrown_left(&self, workspace: WorkspaceId, now: Instant) -> Option<f64> {
+        let thrown = self
+            .thrown
+            .as_ref()
+            .filter(|thrown| thrown.workspace == workspace && thrown.down.target() > 0.0)?;
+        Some((thrown.down.target() - thrown.down.value(now)).max(0.0))
+    }
+
+    fn card_reach(&self, workspace: WorkspaceId, now: Instant) -> f64 {
+        self.resting_card(workspace, now)
+            .map_or(1.0, |card| card.frame.size.h)
     }
 
     /// The stream whose card is away, its place asking whether to end it,
@@ -462,7 +476,7 @@ impl Overview {
         &mut self,
         workspace: WorkspaceId,
         (down, velocity): (f64, f64),
-        away: Option<f64>,
+        (away, asks): (Option<f64>, bool),
         speed: f64,
         now: Instant,
     ) {
@@ -471,7 +485,7 @@ impl Overview {
         self.thrown = Some(Thrown {
             workspace,
             down: Animated::let_go(down, velocity, away.unwrap_or(0.0), spring, now),
-            asked: if away.is_some() {
+            asked: if away.is_some() && asks {
                 asked.toward(1.0, spring, now)
             } else {
                 asked
@@ -723,7 +737,7 @@ impl Overview {
             self.place_at(windows, point, now)
                 .or(pictured.map(|(id, _, _)| id))
         };
-        let stream = window
+        let card = window
             .filter(|_| pictured.is_none())
             .and_then(|id| streams.of_window(windows, id)?.workspace);
         Press {
@@ -735,7 +749,7 @@ impl Overview {
             velocity: Point::default(),
             moved: now,
             line,
-            stream,
+            card,
             beside: window.is_none()
                 && closing.is_none()
                 && !ending
@@ -1201,8 +1215,7 @@ impl State {
                 }
                 press.dragged = Some(point);
                 press.line = line;
-                let press_one_each = press.one_each;
-                let streamed = press.stream.is_some();
+                let card = press.card.is_some();
                 let now = Instant::now();
                 let elapsed = now.saturating_duration_since(press.moved).as_secs_f64();
                 if elapsed > 0.0 {
@@ -1212,8 +1225,8 @@ impl State {
                 }
                 let past = line.is_some_and(|line| point.y >= line);
                 overview.mark_closing(past, speed, now);
-                // A stream's card goes down with the press, and nowhere else.
-                if streamed {
+                // A card goes down with the press, and nowhere else.
+                if card {
                     self.queue_frame();
                     return;
                 }
@@ -1225,9 +1238,8 @@ impl State {
                 } else if let Some(index) = overview.index_of(Some(id)) {
                     overview.places[index].motion.shift(by);
                 }
-                // Held over a card at the side, it waits there to slide over;
-                // on a Mobile display it is only taken down or put back.
-                let over = overview.peek_at(point, now).filter(|_| !press_one_each);
+                // Held over a card at the side, it waits there to slide over.
+                let over = overview.peek_at(point, now);
                 if over != overview.waiting.map(|(workspace, _)| workspace) {
                     overview.waiting = over.map(|workspace| (workspace, now));
                 }
@@ -1332,9 +1344,6 @@ impl State {
         let now = Instant::now();
         let line = self.close_line(point);
         let speed = self.overview_speed();
-        let mobile = self
-            .mobile_output()
-            .map(|output| output_area(&output).to_f64());
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
@@ -1345,6 +1354,10 @@ impl State {
             }
             return;
         }
+        if pressed {
+            self.overview_press_down(point, now, line);
+            return;
+        }
         let on_close_button = |overview: &Overview, id: WindowId| {
             self.shell
                 .windows
@@ -1352,22 +1365,6 @@ impl State {
                 .find(|window| window.id == id)
                 .is_some_and(|window| overview.on_close_button(id, window.pose(now), now, point))
         };
-        if pressed {
-            let closing = overview
-                .closer()
-                .filter(|&id| on_close_button(overview, id));
-            let mut press = overview.press_at(
-                &self.shell.windows,
-                &self.shell.workspaces,
-                &self.shell.streams,
-                (point, now),
-                closing,
-                line,
-            );
-            press.one_each = mobile.is_some_and(|area| area.contains(point));
-            overview.pressed = Some(press);
-            return;
-        }
         let Some(press) = overview.pressed else {
             return;
         };
@@ -1414,7 +1411,7 @@ impl State {
         }
         overview.mark_closing(false, speed, now);
         if press.one_each {
-            self.mobile_let_go(press, point, workspace, carried);
+            self.mobile_let_go(point, workspace);
             return;
         }
         match (press.window, press.dragged, workspace) {
@@ -1433,27 +1430,49 @@ impl State {
         }
     }
 
-    fn mobile_let_go(
-        &mut self,
-        press: Press,
-        point: Point<f64, Logical>,
-        workspace: Option<WorkspaceId>,
-        carried: Option<Pose>,
-    ) {
-        match (press.window, press.dragged, workspace) {
-            (Some(id), Some(_), _) => {
-                self.drop_on_workspace(id, None, None, carried, true, false);
-            }
-            (_, _, Some(workspace)) => {
-                self.overview_workspace(workspace);
-                self.close_overview(self.focused());
-            }
-            _ => {
-                let chosen = self.shell.overview.as_ref().and_then(|overview| {
+    fn overview_press_down(&mut self, point: Point<f64, Logical>, now: Instant, line: Option<f64>) {
+        let one_each = self
+            .mobile_output()
+            .is_some_and(|output| output_area(&output).to_f64().contains(point));
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
+        let windows = &self.shell.windows;
+        let closing = overview.closer().filter(|&id| {
+            windows
+                .iter()
+                .find(|window| window.id == id)
+                .is_some_and(|window| overview.on_close_button(id, window.pose(now), now, point))
+        });
+        let mut press = overview.press_at(
+            windows,
+            &self.shell.workspaces,
+            &self.shell.streams,
+            (point, now),
+            closing,
+            line,
+        );
+        press.one_each = one_each;
+        // There a window's card is its workspace, taken down whole.
+        if one_each && press.card.is_none() {
+            press.card = press.window.and_then(|id| {
+                let window = windows.iter().find(|window| window.id == id)?;
+                Some(window.workspace)
+            });
+        }
+        overview.pressed = Some(press);
+    }
+
+    fn mobile_let_go(&mut self, point: Point<f64, Logical>, workspace: Option<WorkspaceId>) {
+        if let Some(workspace) = workspace {
+            self.overview_workspace(workspace);
+            self.close_overview(self.focused());
+        } else {
+            let chosen =
+                self.shell.overview.as_ref().and_then(|overview| {
                     overview.place_at(&self.shell.windows, point, Instant::now())
                 });
-                self.close_overview(chosen);
-            }
+            self.close_overview(chosen);
         }
     }
 
@@ -1490,22 +1509,29 @@ impl State {
             }
             return true;
         }
-        if let (Some(workspace), Some(_)) = (press.stream, press.dragged) {
+        if let (Some(workspace), Some(_)) = (press.card, press.dragged) {
             overview.mark_closing(false, speed, now);
             let stream = streams.of_workspace(workspace);
             let closes = press.closes(point, now);
-            let away = if closes && stream.is_some_and(|stream| stream.question.is_some()) {
-                overview
-                    .resting_card(workspace, now)
-                    .map(|card| card.frame.size.h)
-            } else {
-                if let Some(stream) = stream.filter(|_| closes) {
+            let reach = overview.card_reach(workspace, now);
+            let away = match stream {
+                Some(stream) if closes && stream.question.is_none() => {
                     stream.ask_to_disconnect();
+                    None
                 }
-                None
+                _ => closes.then_some(reach),
             };
-            let down = (point.y - press.at.y).max(0.0);
-            overview.throw(workspace, (down, press.velocity.y), away, speed, now);
+            let (down, follows) = resisted(point.y - press.at.y, reach);
+            let velocity = press.velocity.y * follows;
+            let asks = stream.is_some();
+            overview.throw(workspace, (down, velocity), (away, asks), speed, now);
+            // Away, it waits for the window's app to close it, as one let
+            // go to close does.
+            let closing = press.window.filter(|_| closes && !asks);
+            if let Some(id) = closing {
+                overview.closing = Some((id, now));
+                self.close(id);
+            }
             return true;
         }
         let Some((id, stream)) = press
@@ -1644,6 +1670,19 @@ impl State {
         }
         overview.closing = None;
         overview.mark_closing(false, speed, now);
+        let workspace = self
+            .shell
+            .windows
+            .iter()
+            .find(|window| window.id == id)
+            .map(|window| window.workspace);
+        if overview
+            .thrown
+            .as_ref()
+            .is_some_and(|thrown| Some(thrown.workspace) == workspace)
+        {
+            overview.answered(Answer::Keep, speed, now);
+        }
         // Laid out again, it goes to its place from where it is held.
         for flight in &mut overview.flights {
             if flight.id == id {
@@ -2290,6 +2329,12 @@ impl Shell {
             _ => 0.0,
         }
     }
+}
+
+fn resisted(raw: f64, reach: f64) -> (f64, f64) {
+    let (raw, reach) = (raw.max(0.0), reach.max(1.0));
+    let follows = reach / (raw + reach);
+    (raw * follows, follows * follows)
 }
 
 fn workspace_stamp(
