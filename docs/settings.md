@@ -12,8 +12,20 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   Network to join a hidden one, and for each network its details: address,
   router, DNS, signal, band, auto-join, metered, private address, the password
   and a QR code to join from a phone.
-- **Network** (`network`): wired connections, mobile broadband and VPNs, each
-  with its details; Tailscale (status, exit node, this machine's address on the
+- **Mobile Network** (`mobile-network`): listed while ModemManager tells of a
+  mobile modem. Mobile Data and Data While Roaming, which is off until it is
+  switched on; the network type (the newest of 5G, LTE, 3G and 2G the modem
+  uses, with the older ones under it to fall back to); the operator, left to
+  the modem or picked from the networks a scan finds; and the access point,
+  picked from those the operator database (mobile-broadband-provider-info)
+  has for the SIM's operator or added by hand. A modem with more than one SIM
+  slot has a SIM row to pick the one in use. The SIM's PIN lock is switched
+  and the PIN changed here, a SIM that waits for its PIN or PUK is unlocked,
+  and the phone number, operator, signal and IMEI are shown.
+- **Network** (`network`): Airplane Mode, which switches Wi-Fi, Bluetooth and
+  mobile modems off together and brings back those that were on; wired
+  connections, phones sharing their connection and VPNs, each with its
+  details; Tailscale (status, exit node, this machine's address on the
   tailnet, peers online); the virtual networks of libvirt, read only; and the
   proxy, which apps read from the desktop's proxy settings.
 - **Bluetooth** (`bluetooth`): devices, with their battery where they report

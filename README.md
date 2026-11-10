@@ -51,8 +51,9 @@ rather than left to chance.
 - [Streaming](docs/streaming.md) the whole session to another machine running
   Meridian, for games on a tablet from the PC: H.265 on the GPU at both ends, its
   sound, and every key, finger and gamepad back the other way.
-- A [settings app](docs/settings.md) covering displays, Wi-Fi, Bluetooth,
-  Tailscale, sound per app, power, input, appearance and the rest.
+- A [settings app](docs/settings.md) covering displays, Wi-Fi, mobile
+  networks, Bluetooth, Tailscale, sound per app, power, input, appearance and
+  the rest.
 - [Touch](docs/tablet-and-touch.md) on the same desktop: the screen turns
   with the device, and an on-screen keyboard in your own layouts can float or
   split.

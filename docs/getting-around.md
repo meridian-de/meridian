@@ -118,6 +118,31 @@ Under the grid are the notifications.
   Control Center page of Settings and then placed like the others.
 - While an app records sound, the Sound slider gains a microphone row: mute,
   input volume, and the choice of input.
+- With a mobile modem in the machine, a Mobile Data tile and an Airplane
+  Mode tile are put on the card the first time the modem is seen. Mobile Data
+  switches data alone and shows the operator and the network; its page has
+  Data While Roaming. Airplane Mode switches Wi-Fi, Bluetooth and the modem
+  off together, and Wi-Fi or Bluetooth can be switched back on while it stays
+  on. On a machine without a modem, Airplane Mode is among Add Controls.
+
+## Mobile networks
+
+While a modem with a SIM is on, the panel shows its signal as bars beside the
+Wi-Fi icon, with the network in small letters before them while mobile data is
+on: G, E, 3G, H, H+, LTE or 5G, and R on another operator's network. Empty
+bars pulse while the modem looks for a network. In Airplane Mode an airplane
+stands in place of the radios' icons.
+
+A SIM seen for the first time is set up by itself when the operator database
+has its operator: mobile data on, roaming off. For an operator the database
+lacks, a notification leads to Settings, where an access point is added.
+
+A SIM locked with a PIN asks for it on a card once the session starts, with
+the tries left, and for the PUK and a new PIN after too many wrong ones. The
+PIN is kept in memory until the session ends, so a modem that starts again is
+unlocked without asking; it is never written to disk. The lock screen does
+not ask. A card that was dismissed leaves the offer to unlock on the Mobile
+Data tile's page and in Settings > Mobile Network.
 
 ## Notifications
 
