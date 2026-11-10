@@ -747,6 +747,29 @@ fn on_a_mobile_display_a_finger_down_from_the_top_takes_the_control_center_open(
     );
 }
 
+/// A Mobile display's bar takes no finger, so a pull from anywhere on it
+/// brings the Control Center, past the edge's own band.
+#[test]
+fn on_a_mobile_display_a_finger_down_from_anywhere_on_the_bar_takes_the_control_center_open() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    let _bar = probe
+        .session
+        .open(Solid::new("bar", BAR).size(300, 40).layered(Layered {
+            anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+            zone: 40,
+            ..Layered::default()
+        }));
+    probe.session.settle();
+    probe.down(1, (480.0, 34.0));
+    probe.slide(&HashMap::from([(1, (480.0, 34.0))]), (0.0, 250.0));
+    probe.up(1);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "kept"),
+        "the Control Center kept open",
+    );
+}
+
 #[test]
 fn on_a_mobile_display_a_finger_lifted_early_lets_the_control_center_go_back() {
     let with = WithShell::configured(mobile);

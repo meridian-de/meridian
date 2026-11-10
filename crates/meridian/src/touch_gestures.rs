@@ -326,8 +326,17 @@ impl State {
         if self.locked() || self.overview_active() {
             return false;
         }
-        self.output_at(at)
-            .is_some_and(|output| on_edge(output_area(&output).to_f64(), Edge::Top, at))
+        self.output_at(at).is_some_and(|output| {
+            let area = output_area(&output).to_f64();
+            // The bar of a Mobile display takes no finger: a pull down
+            // from anywhere on it opens the Control Center.
+            let bar = if self.mobile_output().as_ref() == Some(&output) {
+                f64::from(bar_height(&output))
+            } else {
+                0.0
+            };
+            on_edge(area, Edge::Top, at) || at.y - area.loc.y < bar
+        })
     }
 
     fn release_resting(&mut self) {
