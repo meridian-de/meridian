@@ -1,6 +1,7 @@
 //! Icons from the session's icon theme, found as the freedesktop icon theme
 //! specification says: in the theme, then in those it inherits from, then in
-//! hicolor.
+//! hicolor, then as a file of its own in a base directory, as apps keep
+//! icons in `/usr/share/pixmaps`.
 
 use std::{
     collections::HashSet,
@@ -14,6 +15,7 @@ const FALLBACK: &str = "hicolor";
 #[derive(Debug, Default)]
 pub struct IconTheme {
     themes: Vec<Theme>,
+    bases: Vec<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -63,7 +65,7 @@ impl IconTheme {
         {
             themes.push(theme);
         }
-        Self { themes }
+        Self { themes, bases }
     }
 
     /// The file of an icon meant to be `size` pixels at `scale`.
@@ -71,6 +73,14 @@ impl IconTheme {
         self.themes
             .iter()
             .find_map(|theme| theme.find(icon, size, scale))
+            .or_else(|| {
+                self.bases.iter().find_map(|base| {
+                    EXTENSIONS
+                        .iter()
+                        .map(|extension| base.join(format!("{icon}.{extension}")))
+                        .find(|file| file.is_file())
+                })
+            })
     }
 }
 
@@ -302,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_is_found_in_the_theme_before_its_parents() {
+    fn an_icon_is_found_in_the_theme_before_its_parents_and_then_unthemed() {
         let base = tempfile::tempdir().unwrap();
         let write = |path: &str, text: &str| {
             let path = base.path().join(path);
@@ -323,8 +333,10 @@ mod tests {
         let bases = [base.path().to_owned()];
         let (child, _) = Theme::read(&bases, "Child").unwrap();
         let (parent, _) = Theme::read(&bases, "Parent").unwrap();
+        write("pixmaps/four.svg", "");
         let theme = IconTheme {
             themes: vec![child, parent],
+            bases: vec![base.path().join("pixmaps")],
         };
         assert_eq!(
             theme.find("one", 16, 1),
@@ -333,6 +345,10 @@ mod tests {
         assert_eq!(
             theme.find("two", 16, 1),
             Some(base.path().join("Parent/b/two.png"))
+        );
+        assert_eq!(
+            theme.find("four", 16, 1),
+            Some(base.path().join("pixmaps/four.svg"))
         );
         assert_eq!(theme.find("three", 16, 1), None);
     }
