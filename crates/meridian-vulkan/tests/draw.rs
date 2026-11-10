@@ -98,6 +98,33 @@ fn a_solid_fill_reads_back() {
 }
 
 #[test]
+fn half_floats_read_back_whole() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (6, 4);
+    let target = renderer
+        .create_texture(ABGR_HALF, size, "test")
+        .expect("a target");
+    let dark = [0.0123, 0.5, 2.0, 1.0];
+    clear(&mut renderer, &target, dark);
+    let read = renderer
+        .read_halves(&target, region(size))
+        .expect("the texture is read back");
+    let texels = read.halves().expect("the copy ends");
+    assert_eq!(texels.len(), 24);
+    for texel in texels {
+        for (channel, wanted) in texel.iter().zip(dark) {
+            assert!((channel - wanted).abs() <= wanted / 1000.0, "{texel:?}");
+        }
+    }
+    assert!(read.rgba().is_err());
+    let bytes = renderer
+        .create_texture(ABGR, size, "test")
+        .expect("a target");
+    assert!(renderer.read_halves(&bytes, region(size)).is_err());
+}
+
+#[test]
 fn an_image_empty_or_larger_than_the_gpu_makes_is_refused() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");

@@ -573,6 +573,7 @@ pub struct Readback {
     swapped: bool,
     /// Copied from a texture whose fourth channel is padding.
     opaque: bool,
+    halves: bool,
 }
 
 impl fmt::Debug for Readback {
@@ -609,6 +610,9 @@ impl Readback {
     /// # Errors
     /// When waiting for the GPU fails.
     pub fn rgba(&self) -> Result<Vec<u8>, VulkanError> {
+        if self.halves {
+            return Err(VulkanError::Misuse("half floats read back as bytes"));
+        }
         self.ended.wait(None)?;
         let mut pixels = self.mapped.bytes().to_vec();
         for pixel in pixels.chunks_exact_mut(4) {
@@ -620,6 +624,40 @@ impl Readback {
             }
         }
         Ok(pixels)
+    }
+
+    /// The picture as red, green, blue and alpha, rows top first, as the
+    /// half floats it was read from held them, waiting for the GPU to copy
+    /// it.
+    ///
+    /// # Errors
+    /// When waiting for the GPU fails, or it was read as bytes.
+    pub fn halves(&self) -> Result<Vec<[f32; 4]>, VulkanError> {
+        if !self.halves {
+            return Err(VulkanError::Misuse("bytes read back as half floats"));
+        }
+        self.ended.wait(None)?;
+        Ok(self
+            .mapped
+            .bytes()
+            .chunks_exact(8)
+            .map(|texel| {
+                let channel = |at: usize| half(u16::from_le_bytes([texel[at], texel[at + 1]]));
+                [channel(0), channel(2), channel(4), channel(6)]
+            })
+            .collect())
+    }
+}
+
+fn half(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
+    let exponent = i32::from((bits >> 10) & 0x1f);
+    let fraction = f32::from(bits & 0x3ff);
+    sign * match exponent {
+        0 => fraction * 2_f32.powi(-24),
+        0x1f if fraction == 0.0 => f32::INFINITY,
+        0x1f => f32::NAN,
+        _ => (1.0 + fraction / 1024.0) * 2_f32.powi(exponent - 15),
     }
 }
 
@@ -1467,16 +1505,43 @@ impl Renderer {
     /// # Errors
     /// When the GPU cannot copy it or there is no memory to copy it into.
     pub fn read(&mut self, texture: &Texture, region: Region) -> Result<Readback, VulkanError> {
+        self.copy_back(texture, region, false)
+    }
+
+    /// Copies `region` of a texture of half floats back as it is, with
+    /// none of the precision bytes would lose: for [`Readback::halves`].
+    ///
+    /// # Errors
+    /// When the texture is not of half floats, the GPU cannot copy it or
+    /// there is no memory to copy it into.
+    pub fn read_halves(
+        &mut self,
+        texture: &Texture,
+        region: Region,
+    ) -> Result<Readback, VulkanError> {
+        if texture.format().vk != vk::Format::R16G16B16A16_SFLOAT {
+            return Err(VulkanError::Misuse("half floats read from another format"));
+        }
+        self.copy_back(texture, region, true)
+    }
+
+    fn copy_back(
+        &mut self,
+        texture: &Texture,
+        region: Region,
+        halves: bool,
+    ) -> Result<Readback, VulkanError> {
         let region = region.within(texture.size());
         if region.width == 0 || region.height == 0 {
             return Err(VulkanError::Misuse("nothing to read back"));
         }
         let format = texture.format();
         let eight_bit = [vk::Format::R8G8B8A8_UNORM, vk::Format::B8G8R8A8_UNORM];
-        let direct = eight_bit.contains(&format.vk);
+        let direct = halves || eight_bit.contains(&format.vk);
+        let texel = if halves { 8 } else { 4 };
         let mapped = Arc::new(Mapped::new(
             &self.device,
-            region.width as usize * region.height as usize * 4,
+            region.width as usize * region.height as usize * texel,
             vk::BufferUsageFlags::TRANSFER_DST,
             Host::Reads,
         )?);
@@ -1535,6 +1600,7 @@ impl Renderer {
             height: region.height,
             swapped: direct && format.vk == vk::Format::B8G8R8A8_UNORM,
             opaque: !format.alpha,
+            halves,
         })
     }
 
