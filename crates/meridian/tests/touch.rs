@@ -10,8 +10,11 @@ use meridian::{
     settings::WorkspaceCount,
 };
 
+use meridian_canvas::{Edit, Group, NodeData, NodeId};
 use support::{
-    Heard, Session, Solid, close_to,
+    Heard, Session, Solid,
+    canvas::Painted,
+    close_to,
     heard::{Pointing, Touching},
     solid::{Layered, Running},
     wait_until,
@@ -877,6 +880,45 @@ fn on_a_mobile_display_the_control_center_slides_up_under_the_bar_as_the_shell_c
         || with.center_told().last().is_some_and(|told| told == "shut"),
         "the shell told the Control Center is shut",
     );
+}
+
+#[test]
+fn a_finger_handed_over_by_the_control_center_takes_it_shut() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    let shot = probe.session.screenshot();
+    let mut center = Painted::over_all(
+        probe.session.connect(),
+        "control-center",
+        zwlr_layer_shell_v1::Layer::Top,
+    );
+    let root = NodeId(std::num::NonZeroU32::new(1).expect("not zero"));
+    center.edit(&[
+        Edit::Size {
+            width: shot.width,
+            height: shot.height,
+        },
+        Edit::Node {
+            id: root,
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Root(Some(root)),
+    ]);
+    probe.session.settle();
+    probe.down(1, (480.0, 600.0));
+    wait_until(
+        || center.told().touched.is_some(),
+        "the finger down on the Control Center",
+    );
+    center.pull_shut();
+    probe.slide(&HashMap::from([(1, (480.0, 600.0))]), (0.0, -500.0));
+    probe.up(1);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "shut"),
+        "the Control Center taken shut",
+    );
+    assert!(with.center_told()[0].starts_with("open "));
+    assert!(center.told().cancelled, "the shell still has the finger");
 }
 
 #[test]

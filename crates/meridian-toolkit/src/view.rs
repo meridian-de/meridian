@@ -73,6 +73,13 @@ pub enum Axis {
     Down,
 }
 
+/// Which way a finger goes to take a layer shut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Swipe {
+    Down,
+    Up,
+}
+
 impl Axis {
     pub(crate) fn other(self) -> Self {
         match self {
@@ -740,6 +747,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) opens_menu: bool,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) moves_window: bool,
+    pub(crate) shut_by: Option<Swipe>,
     pub(crate) window: Option<WindowControl>,
     pub(crate) access: Option<Box<Access<M>>>,
 }
@@ -789,6 +797,7 @@ impl<M> Default for Handlers<M> {
             opens_menu: false,
             cursor: None,
             moves_window: false,
+            shut_by: None,
             window: None,
             access: None,
         }
@@ -804,6 +813,7 @@ impl<M> Handlers<M> {
             || self.drag.is_some()
             || self.carries.is_some()
             || self.moves_window
+            || self.shut_by.is_some()
             || self.window.is_some()
     }
 }
@@ -1480,6 +1490,16 @@ impl<M> View<M> {
     #[must_use]
     pub fn moves_window(mut self) -> Self {
         self.handlers.moves_window = true;
+        self
+    }
+
+    /// Has a finger dragged over it the way `swipe` goes hand its layer to
+    /// the compositor, which takes it shut with the finger as an edge pull
+    /// does: on what drags no other way, and where no list under the
+    /// finger scrolls that way any more.
+    #[must_use]
+    pub fn shut_by(mut self, swipe: Swipe) -> Self {
+        self.handlers.shut_by = Some(swipe);
         self
     }
 

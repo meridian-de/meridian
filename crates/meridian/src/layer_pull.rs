@@ -11,6 +11,7 @@
 use std::time::Instant;
 
 use glib::prelude::*;
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use crate::{
     animation::{Animated, Spring},
@@ -18,8 +19,10 @@ use crate::{
     gestures::Tracker,
     layers::{Layer, layer_geometry, map_of, stacked},
     outputs::Output,
+    serial::Serial,
     shell::output_area,
     state::{Shell, State},
+    touch_gestures::TouchGesture,
 };
 
 const RISE: f64 = 48.0;
@@ -251,6 +254,40 @@ impl State {
             }
         }
         Response::Done
+    }
+
+    pub(crate) fn pull_shut_asked(&mut self, surface: &WlSurface, serial: Serial) {
+        let Some(press) = self.seat.touch.held_press(serial) else {
+            return;
+        };
+        let slot = press.slot;
+        if !press.focus.0.id().same_client_as(&surface.id()) || self.shell.layer_pull.is_some() {
+            return;
+        }
+        let Some(&start) = self.finger_places.get(&slot) else {
+            return;
+        };
+        let found = self.shell.outputs.iter().find_map(|output| {
+            [Pulled::Grid { under: false }, Pulled::Center]
+                .into_iter()
+                .find(|&pulled| {
+                    pulled_layer(output, pulled).is_some_and(|layer| layer.wl_surface() == surface)
+                })
+                .map(|pulled| (output.clone(), pulled))
+        });
+        let Some((output, pulled)) = found else {
+            return;
+        };
+        self.take_finger_from_client(slot);
+        self.touches.remove(&slot);
+        match pulled {
+            Pulled::Grid { .. } => self.grid_pull_begin(output),
+            Pulled::Center => self.center_pull_begin(output),
+        }
+        self.touch_gesture = Some(TouchGesture::Pulling {
+            finger: slot,
+            start,
+        });
     }
 
     fn layer_pull_begin(&mut self, output: Output, pulled: Pulled, open: bool) {

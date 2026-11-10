@@ -22,8 +22,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
-    Output, Paint, Sender, Sides, Spring, Surface, Timer, View, column, empty, entry, icon, layer,
-    overlay, pages, row, stack,
+    Output, Paint, Sender, Sides, Spring, Surface, Swipe, Timer, View, column, empty, entry, icon,
+    layer, overlay, pages, row, stack,
     style::{Choices, Style, Tier},
 };
 
@@ -988,12 +988,17 @@ impl Grid {
         layers.extend(self.pages_menu(style));
         let takes = self.carried.is_some();
         // The field keeps the focus, reading the keys first.
-        overlay(layers)
+        let root = overlay(layers)
             .on_key(keys::struck)
             .focusable(false)
             .on_press(Message::Beside)
             .on_secondary_press(Message::PagesMenu)
-            .on_carried(move |carry| carried(takes, Board::Pages, &carry))
+            .on_carried(move |carry| carried(takes, Board::Pages, &carry));
+        if self.mobile() {
+            root.shut_by(Swipe::Down)
+        } else {
+            root
+        }
     }
 
     fn search(&self, style: &Style) -> View<Message> {

@@ -38,6 +38,7 @@ use crate::{
     },
     scene::{self, Id},
     security::unsandboxed,
+    serial::Serial,
     settings::Animations,
     state::State,
     user_data::ThreadBound,
@@ -47,7 +48,7 @@ mod icons;
 
 pub use icons::{Unready, icon_pixels};
 
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
@@ -938,6 +939,9 @@ impl Requests<MeridianCanvasV1> for Object {
             }
             meridian_canvas_v1::Request::Round { radius } => {
                 pending(&self.0, |pending| pending.0.push(Step::Round(radius)));
+            }
+            meridian_canvas_v1::Request::PullShut { serial, .. } => {
+                state.pull_shut_asked(&self.0, Serial::from(serial));
             }
             meridian_canvas_v1::Request::Destroy => {}
         }

@@ -17,7 +17,7 @@ use crate::{
     tree::{Glide, Node, Place, Rest, Scrolled, Shown},
     view::{
         Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Dropped, Finger, Lifting,
-        MakesIcon, Phase, Touch, WindowControl,
+        MakesIcon, Phase, Swipe, Touch, WindowControl,
     },
 };
 
@@ -41,6 +41,7 @@ pub(crate) enum WindowAsk {
     Move,
     Control(WindowControl),
     Menu(f32, f32),
+    PullShut,
 }
 
 /// How fast a flung scroll view slows, per second, as GTK's kinetic
@@ -209,6 +210,7 @@ impl Fingers {
                     match moved(root, press, at, now, told) {
                         Some(Away::Lift(lift)) => lifts.push(lift),
                         Some(Away::Window) => self.asks.push(WindowAsk::Move),
+                        Some(Away::Layer) => self.asks.push(WindowAsk::PullShut),
                         None => {}
                     }
                 }
@@ -758,6 +760,7 @@ fn handled<M>(node: &Node<M>, handle: Option<NodeId>) -> bool {
 enum Away<M> {
     Lift(Lift<M>),
     Window,
+    Layer,
 }
 
 fn reading_fingers<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
@@ -1112,6 +1115,7 @@ fn moved<M>(
     {
         press.target = outer;
     }
+    let shuts = far && shuts(root, press);
     let (node, frame) = find(root, press.target, Frame::SURFACE)?;
     let Held::Gesture {
         dragging,
@@ -1133,6 +1137,10 @@ fn moved<M>(
         dragged(node, press, DragPhase::Moved, told);
     } else if far {
         *long = None;
+        if shuts && !draggable {
+            press.held = Held::Lifted(Rc::new(Cell::new(false)));
+            return Some(Away::Layer);
+        }
         if draggable && node.handlers.drag.is_none() && node.handlers.moves_window {
             // The compositor has the press from here on.
             press.held = Held::Lifted(Rc::new(Cell::new(false)));
@@ -1162,26 +1170,68 @@ fn moved<M>(
                 press.held = Held::Lifted(turned_down);
                 return Some(Away::Lift(lift));
             }
-        } else if let Some((scroll, axis)) = scroller(root, press.target)
-            && let Some(scrolled) = scrolled(root, scroll)
-            && dragged_by(scrolled, press.by)
-        {
-            if let Some(paged) = &mut scrolled.paged {
-                paged.held = true;
-                scrolled.stop(now);
-            }
-            let offset = scrolled.offset;
-            let took = along(axis, press.at);
-            press.held = Held::Scroll {
-                scroll,
-                axis,
-                took,
-                offset,
-                recent: vec![(at, took)],
-            };
+        } else {
+            scroll_with(root, press, at, now);
         }
     }
     None
+}
+
+fn scroll_with<M>(root: &mut Node<M>, press: &mut Press, at: Instant, now: Instant) {
+    let Some((scroll, axis)) = scroller(root, press.target) else {
+        return;
+    };
+    let Some(scrolled) = scrolled(root, scroll).filter(|scrolled| dragged_by(scrolled, press.by))
+    else {
+        return;
+    };
+    if let Some(paged) = &mut scrolled.paged {
+        paged.held = true;
+        scrolled.stop(now);
+    }
+    let offset = scrolled.offset;
+    let took = along(axis, press.at);
+    press.held = Held::Scroll {
+        scroll,
+        axis,
+        took,
+        offset,
+        recent: vec![(at, took)],
+    };
+}
+
+fn shuts<M>(root: &Node<M>, press: &Press) -> bool {
+    let beginning = matches!(
+        press.held,
+        Held::Gesture {
+            dragging: false,
+            ..
+        }
+    );
+    if !beginning || press.by == Finger::Pointer {
+        return false;
+    }
+    let Some(swipe) = deepest(root, Frame::SURFACE, press.from, &|node| {
+        node.handlers.shut_by.is_some()
+    })
+    .and_then(|id| find(root, id, Frame::SURFACE))
+    .and_then(|(node, _)| node.handlers.shut_by) else {
+        return false;
+    };
+    let (dx, dy) = (press.at.0 - press.from.0, press.at.1 - press.from.1);
+    let along = if swipe == Swipe::Down { dy } else { -dy };
+    if along <= dx.abs() {
+        return false;
+    }
+    let scrolls_on = scroller(root, press.target)
+        .filter(|&(_, axis)| axis == Axis::Down)
+        .and_then(|(scroll, _)| find(root, scroll, Frame::SURFACE))
+        .is_some_and(|(node, _)| match &node.shown {
+            Shown::Scroll(scrolled) if swipe == Swipe::Down => scrolled.offset > 0.0,
+            Shown::Scroll(scrolled) => scrolled.offset < scrolled.most,
+            _ => false,
+        });
+    !scrolls_on
 }
 
 fn dragged_by(scrolled: &Scrolled, finger: Finger) -> bool {
@@ -1399,15 +1449,15 @@ fn mark<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, press
 mod tests {
     use std::time::Instant;
 
-    use super::{Fingers, LONG_PRESS, SPRING_LOADING, TOOLTIP_WAIT};
+    use super::{Fingers, LONG_PRESS, SPRING_LOADING, TOOLTIP_WAIT, WindowAsk};
     use crate::{
         draw::drawn,
         seat::Input,
         tree::Node,
         tree::Shown,
         view::{
-            Align, Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Finger, Phase, Touch,
-            View, column, empty, label, lazy_grid, overlay, pages, row, scroll,
+            Align, Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Finger, Phase, Swipe,
+            Touch, View, column, empty, label, lazy_grid, overlay, pages, row, scroll,
         },
     };
 
@@ -1528,6 +1578,36 @@ mod tests {
         surface.take(&Input::Up {
             by: Finger::Pointer,
         })
+    }
+
+    #[test]
+    fn a_finger_down_over_a_layer_shut_by_it_is_handed_over_once_its_list_scrolls_no_further() {
+        let mut surface = Surface::new(list().shut_by(Swipe::Down));
+        let drag = |surface: &mut Surface, (x, from): (f32, f32), (to_x, to): (f32, f32)| {
+            surface.take(&down(x, from));
+            surface.take(&moved(f32::midpoint(x, to_x), f32::midpoint(from, to)));
+            surface.take(&moved(to_x, to));
+            surface.take(&UP);
+            std::mem::take(&mut surface.fingers.asks)
+        };
+        assert_eq!(drag(&mut surface, (100.0, 90.0), (100.0, 10.0)), []);
+        assert!(offset(&surface).0 > 0.0, "the list not scrolled down");
+        assert_eq!(
+            drag(&mut surface, (100.0, 10.0), (100.0, 50.0)),
+            [],
+            "handed over off the top of the list"
+        );
+        let mut top = Surface::new(list().shut_by(Swipe::Down));
+        assert_eq!(
+            drag(&mut top, (100.0, 20.0), (190.0, 40.0)),
+            [],
+            "handed over going across"
+        );
+        assert_eq!(
+            drag(&mut top, (100.0, 20.0), (100.0, 80.0)),
+            [WindowAsk::PullShut]
+        );
+        assert!(offset(&top).0.abs() < f32::EPSILON, "the list moved");
     }
 
     #[test]

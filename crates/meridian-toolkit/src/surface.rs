@@ -207,6 +207,12 @@ impl Painted {
         }
     }
 
+    fn pull_shut(&self, seat: &WlSeat, serial: u32) {
+        if let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 5) {
+            canvas.pull_shut(seat, serial);
+        }
+    }
+
     fn told(&self) -> std::sync::MutexGuard<'_, Told> {
         self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -314,6 +320,10 @@ pub struct LayerSurface {
 showing!(LayerSurface, layer);
 
 impl LayerSurface {
+    pub(crate) fn pull_shut(&self, seat: &WlSeat, serial: u32) {
+        self.painted.pull_shut(seat, serial);
+    }
+
     /// Whether something in front covers it whole, as a fullscreen window
     /// covers the top layer, so that it is not shown.
     pub(crate) fn covered(&self) -> bool {

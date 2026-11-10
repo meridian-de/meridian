@@ -308,6 +308,13 @@ impl State {
     }
 
     pub(crate) fn hold_window_by_finger(&mut self, slot: u32, grab: FingerGrab) {
+        self.take_finger_from_client(slot);
+        if let Some((_, held)) = self.seat.touch.window.replace((slot, grab)) {
+            self.let_go_of_window(held);
+        }
+    }
+
+    pub(crate) fn take_finger_from_client(&mut self, slot: u32) {
         let touch = &mut self.seat.touch;
         let client = touch
             .fingers
@@ -321,9 +328,6 @@ impl State {
             touch
                 .fingers
                 .retain(|(_, (other, _))| !other.id().same_client_as(&surface.id()));
-        }
-        if let Some((_, held)) = self.seat.touch.window.replace((slot, grab)) {
-            self.let_go_of_window(held);
         }
     }
 

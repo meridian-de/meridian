@@ -9,8 +9,8 @@
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Surface, View,
-    column, empty, label, layer, overlay, row, scroll,
+    Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Surface,
+    Swipe, View, column, empty, label, layer, overlay, row, scroll,
     style::{Style, Tier},
 };
 
@@ -180,16 +180,23 @@ impl Bars {
                 .holds_presses()
                 .on_press_within(|x, y| Message::Center(Event::PressedAt(x, y)));
         }
+        let editing = self.center.editing.on;
         let root = overlay([
             empty().expand(true, true).part(style, Tier::Backdrop),
             content,
-        ])
-        .focusable(false)
-        .on_press(Message::Center(Event::Close))
-        .on_key(|keystroke| {
-            (keystroke.pressed && keystroke.keysym == Keysym::Escape)
-                .then_some(Message::Center(Event::Close))
-        });
+        ]);
+        let root = if editing {
+            root
+        } else {
+            root.shut_by(Swipe::Up)
+        };
+        let root = root
+            .focusable(false)
+            .on_press(Message::Center(Event::Close))
+            .on_key(|keystroke| {
+                (keystroke.pressed && keystroke.keysym == Keysym::Escape)
+                    .then_some(Message::Center(Event::Close))
+            });
         let surface = layer(
             NAMESPACE,
             // Down to the bottom edge, over a dock that keeps room, but

@@ -89,18 +89,22 @@ overview on any display, bring the app grid in under the finger: the cards
 rise a little and fade while the grid slides up from the bottom edge, both
 as far as the finger has gone. Let go past halfway, or flicked, it opens;
 let go sooner, it goes back. Opened or closed any other way on a Mobile
-display, the grid slides in and out the same way. With no window open the first swipe up from the bottom edge goes
-straight to the grid. Three fingers down on the grid take it away again. On
-a Mobile display the grid has four columns across the whole width, its
-names on two lines, and the dock gives way where it would cover the tiles.
+display, the grid slides in and out the same way. With no window open the
+first swipe up from the bottom edge goes straight to the grid. Three fingers
+down on the grid take it away again, and on a Mobile display so does one
+finger swiped down over it once its tiles scroll no further, the grid
+following the finger down. There the grid has four columns across the whole
+width, its names on two lines, and the dock gives way where it would cover
+the tiles.
 
 A finger down from the top edge brings the Control Center in the same way,
 sliding down from under the panel and back up under it as it goes. It
 takes the whole screen under the panel rather than a card: the row of
 buttons, a page of tiles and then the notifications, or with the display on
 its side the tiles on the left half and the notifications on the right. A
-finger up from the bottom edge, or three fingers up, take it away before
-anything else; so do Escape and a tap on its background. The panel itself
+finger swiped up over it, a finger up from the bottom edge or three fingers
+up take it away before anything else; so do Escape and a tap on its
+background. The panel itself
 takes no taps there, so only the pull opens it. While it is open, notifications go straight into its list.
 Banners come down the middle of the screen rather than at its right.
 

@@ -17,8 +17,16 @@ use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_output::WlOutput, wl_registry, wl_shm,
-        wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
+        wl_buffer::WlBuffer,
+        wl_compositor::WlCompositor,
+        wl_output::WlOutput,
+        wl_registry,
+        wl_seat::WlSeat,
+        wl_shm,
+        wl_shm::WlShm,
+        wl_shm_pool::WlShmPool,
+        wl_surface::WlSurface,
+        wl_touch::{self, WlTouch},
     },
 };
 use wayland_protocols::wp::alpha_modifier::v1::client::{
@@ -65,6 +73,10 @@ pub struct Told {
     /// The sizes of the images of outputs made.
     pub ready: Vec<(u32, u32)>,
     copied: Option<Result<(), String>>,
+    /// The serial of the last finger down on the surface.
+    pub touched: Option<u32>,
+    /// Its touches were canceled.
+    pub cancelled: bool,
 }
 
 pub struct Painted {
@@ -78,6 +90,7 @@ pub struct Painted {
     shm: WlShm,
     role: Role,
     output: WlOutput,
+    seat: Option<WlSeat>,
 }
 
 enum Role {
@@ -108,6 +121,41 @@ impl Painted {
         })
     }
 
+    /// A layer surface over all of the output named `namespace`, holding
+    /// the keyboard as the shell's app grid and Control Center do, hearing
+    /// fingers on it.
+    pub fn over_all(
+        stream: std::os::unix::net::UnixStream,
+        namespace: &str,
+        layer: zwlr_layer_shell_v1::Layer,
+    ) -> Self {
+        let mut painted = Self::shown(stream, |globals, handle, surface| {
+            let shell: ZwlrLayerShellV1 = globals.bind(handle, 1..=4, ()).expect("layer shell");
+            let layer =
+                shell.get_layer_surface(surface, None, layer, namespace.to_owned(), handle, ());
+            layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+            layer.set_keyboard_interactivity(
+                zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+            );
+            Role::Layer(layer)
+        });
+        let handle = painted.queue.handle();
+        let seat: WlSeat = painted.globals.bind(&handle, 5..=9, ()).expect("a seat");
+        seat.get_touch(&handle, ());
+        painted.seat = Some(seat);
+        painted.roundtrip();
+        painted
+    }
+
+    /// Has the compositor take its layer shut with the finger last down
+    /// on it.
+    pub fn pull_shut(&mut self) {
+        let serial = self.told.touched.expect("a finger down");
+        let seat = self.seat.as_ref().expect("a seat");
+        self.canvas.pull_shut(seat, serial);
+        self.roundtrip();
+    }
+
     /// A window of `app_id`, its canvas as round at its corners as
     /// `radius` says, as the toolkit's windows are.
     pub fn window(stream: std::os::unix::net::UnixStream, app_id: &str, radius: u32) -> Self {
@@ -132,7 +180,7 @@ impl Painted {
         let handle = queue.handle();
         let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
         let manager: MeridianCanvasManagerV1 = globals
-            .bind(&handle, 1..=3, ())
+            .bind(&handle, 1..=5, ())
             .expect("meridian_canvas_manager_v1");
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
         let output: WlOutput = globals.bind(&handle, 1..=4, ()).expect("an output");
@@ -151,6 +199,7 @@ impl Painted {
             shm,
             role,
             output,
+            seat: None,
         };
         while painted.told.configured.is_none() {
             painted.roundtrip();
@@ -443,7 +492,6 @@ impl Dispatch<MeridianCanvasV1, ()> for Told {
         match event {
             meridian_canvas_v1::Event::Started { .. } => told.started += 1,
             meridian_canvas_v1::Event::Settled { cookie } => told.settled.push(cookie),
-            // Not sent to the version bound here.
             meridian_canvas_v1::Event::Covered { .. } => {}
         }
     }
@@ -497,6 +545,23 @@ impl Dispatch<MeridianCanvasCopyV1, ()> for Told {
     }
 }
 
+impl Dispatch<WlTouch, ()> for Told {
+    fn event(
+        told: &mut Self,
+        _: &WlTouch,
+        event: wl_touch::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_touch::Event::Down { serial, .. } => told.touched = Some(serial),
+            wl_touch::Event::Cancel => told.cancelled = true,
+            _ => {}
+        }
+    }
+}
+
 macro_rules! quiet {
     ($($interface:ty),*) => {$(
         impl Dispatch<$interface, ()> for Told {
@@ -520,6 +585,7 @@ quiet!(
     WlShmPool,
     WlBuffer,
     WlOutput,
+    WlSeat,
     ZwlrLayerShellV1,
     xdg_toplevel::XdgToplevel,
     MeridianCanvasManagerV1,
