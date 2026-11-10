@@ -2906,6 +2906,31 @@ fn the_rotation_lock_holds_the_screen_as_it_is() {
     });
 }
 
+#[test]
+fn mobile_layout_shows_with_a_touchscreen_and_flips_the_layout() {
+    let center = Center::start();
+    let layout = || center.setting("org.meridian.behaviour", "layout");
+    set_control_center(
+        &center,
+        "layout",
+        "[('mobile-layout', 'medium'), ('media', 'large')]",
+    );
+    center.open_menu();
+    center.click(NETWORK_TOGGLE);
+    center.session.compositor().settle();
+    assert_eq!(layout(), "'automatic'", "flipped with no touchscreen");
+    center.key("Escape");
+    center
+        .session
+        .compositor()
+        .fake(meridian_testing::Fake::Touchscreen(true));
+    center.open_menu();
+    center.click(NETWORK_TOGGLE);
+    wait_until("the Mobile layout", || layout() == "'mobile'");
+    center.click(NETWORK_TOGGLE);
+    wait_until("the Desktop layout", || layout() == "'desktop'");
+}
+
 fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
     let image = center.screenshot();
     let lit: Vec<i32> = (500..940)

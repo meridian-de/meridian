@@ -241,6 +241,8 @@ impl Center {
             (gio::Settings::clone(followed), handler)
         })
         .collect();
+        let changed = sender.clone();
+        display.on_touchscreen(move |_| changed.send(Message::Center(Event::Changed)));
         let airplane = (settings.behaviour.as_ref()).is_some_and(|behaviour| {
             behaviour.has_key(AIRPLANE_MODE) && behaviour.boolean(AIRPLANE_MODE)
         });
