@@ -39,6 +39,12 @@ impl ModemManager {
     /// With a modem registered on Home Mobile over LTE, its signal at 64%,
     /// and Home Mobile's SIM in it.
     pub fn start(session: &Session) -> Self {
+        Self::start_with_sim(session, ICCID, "26201")
+    }
+
+    /// As [`ModemManager::start`], the SIM numbered `iccid` and of the
+    /// operator whose network has `code`.
+    pub fn start_with_sim(session: &Session, iccid: &str, code: &str) -> Self {
         let interface = |properties: &[(&str, Variant)]| {
             properties
                 .iter()
@@ -83,8 +89,8 @@ impl ModemManager {
                 SIM_PATH,
                 SIM_XML,
                 &[
-                    ("SimIdentifier", ICCID.to_variant()),
-                    ("OperatorIdentifier", "26201".to_variant()),
+                    ("SimIdentifier", iccid.to_variant()),
+                    ("OperatorIdentifier", code.to_variant()),
                     ("OperatorName", "Home Mobile".to_variant()),
                 ],
             )

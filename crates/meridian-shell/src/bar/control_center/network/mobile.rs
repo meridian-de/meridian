@@ -1,20 +1,27 @@
 //! Mobile data on the card, while `ModemManager` tells of a modem: a tile
 //! switching whether the connection for its SIM comes up by itself, with
 //! the operator and what the modem reaches it over under its name; and a
-//! page where data on another operator's network is allowed.
+//! page where data on another operator's network is allowed. A SIM with no
+//! connection saved for it gets one, to its operator's first access point
+//! for the internet, with data on and none abroad.
 
-use std::collections::HashMap;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use glib::variant::ToVariant;
-use meridian_i18n::gettext;
-use meridian_modem::{Modem, State};
+use meridian_i18n::{gettext, gettext_f};
+use meridian_modem::{AccessPoint, Modem, Sim, State};
 use meridian_toolkit::{Align, View, empty, style::Style, switch};
 
 use super::{
-    CONNECTION, DEVICE, Link, MANAGER, Network, PATH, Properties, UNAVAILABLE, get, modem_shown,
-    object_path,
+    CONNECTION, DEVICE, Link, MANAGER, Network, PATH, Properties, SETTINGS, SETTINGS_PATH,
+    UNAVAILABLE, call, get, modem_shown, object_path,
 };
 use crate::{
+    apps,
     bar::{
         Bars, Message,
         control_center::{
@@ -28,6 +35,9 @@ use crate::{
 
 const ON_ICON: &str = "network-cellular-signal-excellent-symbolic";
 const OFF_ICON: &str = "network-cellular-disabled-symbolic";
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
+const SETTINGS_PAGE: &str = "mobile-network";
 
 #[derive(Clone, Copy)]
 pub(in crate::bar) enum Heard {
@@ -79,6 +89,113 @@ fn connection_for<'a>(saved: &'a [Gsm], iccid: Option<&str>) -> Option<&'a Gsm> 
         .iter()
         .find(|gsm| iccid.is_some() && gsm.sim().as_deref() == iccid)
         .or_else(|| saved.iter().find(|gsm| gsm.sim().is_none()))
+}
+
+fn new_connection(sim: &Sim, point: &AccessPoint) -> HashMap<String, Properties> {
+    let name = [&point.operator, &sim.operator]
+        .into_iter()
+        .find(|name| !name.is_empty())
+        .cloned()
+        .unwrap_or_else(|| gettext("Mobile Data"));
+    let mut gsm = Properties::from([
+        ("apn".to_owned(), point.apn.to_variant()),
+        ("home-only".to_owned(), true.to_variant()),
+        ("sim-id".to_owned(), sim.iccid.to_variant()),
+    ]);
+    for (key, value) in [("username", &point.username), ("password", &point.password)] {
+        if !value.is_empty() {
+            gsm.insert(key.to_owned(), value.to_variant());
+        }
+    }
+    HashMap::from([
+        (
+            "connection".to_owned(),
+            Properties::from([
+                ("id".to_owned(), name.to_variant()),
+                ("type".to_owned(), "gsm".to_variant()),
+                (
+                    "uuid".to_owned(),
+                    glib::uuid_string_random().as_str().to_variant(),
+                ),
+                ("autoconnect".to_owned(), true.to_variant()),
+            ]),
+        ),
+        ("gsm".to_owned(), gsm),
+    ])
+}
+
+async fn tell_no_access_point(operator: String) {
+    let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
+        return;
+    };
+    let told = Rc::new(Cell::new(0_u32));
+    // Kept by what hears of the notification, until it is pressed or gone.
+    let hearing: Rc<RefCell<Option<gio::SignalSubscription>>> = Rc::default();
+    let (id, kept) = (Rc::clone(&told), Rc::clone(&hearing));
+    hearing.replace(Some(bus.subscribe_to_signal(
+        Some(NOTIFICATIONS),
+        Some(NOTIFICATIONS),
+        None,
+        Some(NOTIFICATIONS_PATH),
+        None,
+        gio::DBusSignalFlags::NONE,
+        move |signal| {
+            let of = signal
+                .parameters
+                .try_child_value(0)
+                .and_then(|of| of.get::<u32>());
+            if id.get() == 0 || of != Some(id.get()) {
+                return;
+            }
+            if signal.signal_name == "ActionInvoked" {
+                apps::open_settings_page(SETTINGS_PAGE);
+            }
+            if matches!(signal.signal_name, "ActionInvoked" | "NotificationClosed") {
+                kept.take();
+            }
+        },
+    )));
+    let body = if operator.is_empty() {
+        gettext("No access point is known for this SIM. Add one in Settings.")
+    } else {
+        gettext_f(
+            "No access point is known for {operator}. Add one in Settings.",
+            &[("operator", &operator)],
+        )
+    };
+    let arguments = (
+        gettext("Mobile Network"),
+        0_u32,
+        "network-cellular-offline-symbolic",
+        gettext("Mobile Data Is Not Set Up"),
+        body,
+        ["default", &gettext("Open Settings")].as_slice(),
+        HashMap::<String, glib::Variant>::new(),
+        -1_i32,
+    )
+        .to_variant();
+    let reply = bus
+        .call_future(
+            Some(NOTIFICATIONS),
+            NOTIFICATIONS_PATH,
+            NOTIFICATIONS,
+            "Notify",
+            Some(&arguments),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+        )
+        .await;
+    match reply.map(|reply| reply.get::<(u32,)>()) {
+        Ok(Some((shown,))) => told.set(shown),
+        Ok(None) => {
+            hearing.take();
+        }
+        Err(error) => {
+            tracing::warn!("a SIM without an access point was not told of: {error}");
+            hearing.take();
+        }
+    }
 }
 
 fn status(modem: &Modem, on: bool) -> String {
@@ -198,6 +315,47 @@ impl Network {
 }
 
 impl Bars {
+    pub(super) fn set_up_mobile_data(&mut self) {
+        let network = &mut self.center.network;
+        if !network.snapshot.read || network.data_connection().is_some() {
+            return;
+        }
+        let sim = network
+            .tile_modem()
+            .filter(|modem| {
+                matches!(
+                    modem.state,
+                    State::Off | State::Searching | State::Registered
+                )
+            })
+            .and_then(|modem| modem.sim.clone())
+            .filter(|sim| !sim.iccid.is_empty() && !sim.operator_code.is_empty());
+        let (Some(connection), Some(sim)) = (network.connection.clone(), sim) else {
+            return;
+        };
+        if !network.set_up.insert(sim.iccid.clone()) {
+            return;
+        }
+        glib::spawn_future_local(async move {
+            let (code, operator) = (sim.operator_code.clone(), sim.operator.clone());
+            let points = gio::spawn_blocking(move || {
+                meridian_modem::installed_access_points(&code, &operator)
+            })
+            .await
+            .unwrap_or_default();
+            match points.first() {
+                Some(point) => call(
+                    &connection,
+                    SETTINGS_PATH,
+                    SETTINGS,
+                    "AddConnection",
+                    Some((new_connection(&sim, point),).to_variant()),
+                ),
+                None => tell_no_access_point(sim.operator).await,
+            }
+        });
+    }
+
     pub(super) fn mobile_heard(&mut self, event: Heard) {
         let network = &mut self.center.network;
         match event {
@@ -317,6 +475,34 @@ mod tests {
             get::<bool>(&changed["connection"], "autoconnect"),
             Some(false)
         );
+    }
+
+    #[test]
+    fn a_connection_made_for_a_sim_is_its_alone_and_stays_at_home() {
+        let sim = Sim {
+            iccid: "1".to_owned(),
+            operator: "Lodger".to_owned(),
+            ..Sim::default()
+        };
+        let point = AccessPoint {
+            operator: "Home Mobile".to_owned(),
+            apn: "internet.home".to_owned(),
+            username: "home".to_owned(),
+            ..AccessPoint::default()
+        };
+        let made = Gsm {
+            path: String::new(),
+            settings: new_connection(&sim, &point),
+        };
+        assert!(made.comes_up() && !made.roams());
+        assert_eq!(made.sim().as_deref(), Some("1"));
+        let text = |group: &str, key: &str| get::<String>(&made.settings[group], key);
+        assert_eq!(text("connection", "id").as_deref(), Some("Home Mobile"));
+        assert_eq!(text("connection", "type").as_deref(), Some("gsm"));
+        assert_eq!(text("gsm", "apn").as_deref(), Some("internet.home"));
+        assert_eq!(text("gsm", "username").as_deref(), Some("home"));
+        assert_eq!(text("gsm", "password"), None);
+        assert_eq!(text("connection", "uuid").map(|uuid| uuid.len()), Some(36));
     }
 
     #[test]

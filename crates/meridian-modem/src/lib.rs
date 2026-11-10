@@ -1,6 +1,9 @@
 //! Mobile modems as `ModemManager` tells of them on the system bus: how far
 //! along each is, its SIM, the network it is registered on, how strong its
-//! signal is and the technology it reaches the network over.
+//! signal is and the technology it reaches the network over; and the access
+//! points operators give out.
+
+mod providers;
 
 use std::{
     cell::RefCell,
@@ -9,6 +12,8 @@ use std::{
 };
 
 use glib::variant::{ObjectPath, ToVariant};
+
+pub use self::providers::{AccessPoint, access_points, installed_access_points};
 
 const SERVICE: &str = "org.freedesktop.ModemManager1";
 const PATH: &str = "/org/freedesktop/ModemManager1";

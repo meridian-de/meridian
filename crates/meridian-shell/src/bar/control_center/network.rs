@@ -14,7 +14,11 @@
 
 mod mobile;
 
-use std::{collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Duration,
+};
 
 use gio::prelude::*;
 use glib::variant::ObjectPath;
@@ -192,6 +196,7 @@ fn chosen(links: &[Link]) -> Option<&Link> {
 #[derive(Debug, Clone, Default)]
 pub(in crate::bar) struct Snapshot {
     running: bool,
+    read: bool,
     links: Vec<Link>,
     modem_links: Vec<Link>,
     gsm: Vec<mobile::Gsm>,
@@ -237,6 +242,7 @@ pub(super) struct Network {
     modems: Vec<Mobile>,
     switched: Option<bool>,
     data_switched: Option<bool>,
+    set_up: HashSet<String>,
     vpn_asked: Option<bool>,
     settling: Option<Timer>,
     reading: Option<glib::JoinHandle<()>>,
@@ -270,6 +276,7 @@ impl Network {
             modems: Vec::new(),
             switched: None,
             data_switched: None,
+            set_up: HashSet::new(),
             vpn_asked: None,
             settling: None,
             reading: None,
@@ -388,6 +395,7 @@ impl Bars {
                 self.center.network.modems_told(modems);
                 self.center.network.sort_modem_links();
                 self.center.place_mobile_data();
+                self.set_up_mobile_data();
             }
             Heard::Mobile(heard) => self.mobile_heard(heard),
             Heard::Strength(path, strength) => {
@@ -406,23 +414,7 @@ impl Bars {
                 self.center.network.settling = None;
                 self.read_network();
             }
-            Heard::Read(snapshot) => {
-                let network = &mut self.center.network;
-                network.reading = None;
-                network.switched = None;
-                network.data_switched = None;
-                let mut snapshot = *snapshot;
-                for point in &mut snapshot.in_reach {
-                    if let Some(shown) =
-                        (network.snapshot.in_reach.iter()).find(|shown| shown.path == point.path)
-                    {
-                        point.bars = bars_from(shown.bars, point.strength);
-                    }
-                }
-                snapshot.points = strongest(&snapshot.in_reach, &snapshot.active_point);
-                network.snapshot = snapshot;
-                network.sort_modem_links();
-            }
+            Heard::Read(snapshot) => self.network_read(*snapshot),
             Heard::Switch => {
                 let network = &mut self.center.network;
                 let on = !network.on();
@@ -477,6 +469,24 @@ impl Bars {
                 self.turn_to(Page::Network);
             }
         }
+    }
+
+    fn network_read(&mut self, mut snapshot: Snapshot) {
+        let network = &mut self.center.network;
+        network.reading = None;
+        network.switched = None;
+        network.data_switched = None;
+        for point in &mut snapshot.in_reach {
+            if let Some(shown) =
+                (network.snapshot.in_reach.iter()).find(|shown| shown.path == point.path)
+            {
+                point.bars = bars_from(shown.bars, point.strength);
+            }
+        }
+        snapshot.points = strongest(&snapshot.in_reach, &snapshot.active_point);
+        network.snapshot = snapshot;
+        network.sort_modem_links();
+        self.set_up_mobile_data();
     }
 
     fn network_connected(&mut self, connection: gio::DBusConnection) {
@@ -1132,6 +1142,7 @@ fn properties_changed(path: &str, interface: &str, parameters: &glib::Variant) -
 async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
     let manager = properties(connection, PATH, MANAGER).await;
     let mut snapshot = Snapshot {
+        read: true,
         wifi_on: get(&manager, "WirelessEnabled").unwrap_or(false),
         primary: get(&manager, "PrimaryConnectionType").unwrap_or_default(),
         ..Snapshot::default()

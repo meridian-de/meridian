@@ -144,6 +144,9 @@ const ACTIVE_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManage
 </interface></node>"#;
 const SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings">
   <method name="ListConnections"><arg type="ao" direction="out"/></method>
+  <method name="AddConnection">
+    <arg type="a{sa{sv}}" direction="in"/><arg type="o" direction="out"/>
+  </method>
 </interface></node>"#;
 const CONNECTION_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManager.Settings.Connection">
   <method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method>
@@ -375,7 +378,10 @@ fn network_manager(session: &Session, vpn: bool) -> Service {
             ACTIVE_XML,
             &[("Id", "Wired connection 1".to_variant())],
         )
-        .object(&format!("{NM}/Settings"), SETTINGS_XML, move |_| {
+        .object(&format!("{NM}/Settings"), SETTINGS_XML, move |call| {
+            if call.method == "AddConnection" {
+                return Ok(Some((path(&format!("{NM}/Settings/9")),).to_variant()));
+            }
             let mut saved = vec![path(MOBILE_SAVED)];
             if vpn {
                 saved.push(path(OFFICE));
@@ -1353,6 +1359,77 @@ fn with_modem() -> (Center, ModemManager) {
     let network = center.network().properties(NM);
     network.set("Devices", paths(&[PORT, WIRED, PHONE, WIFI, MOBILE]));
     (center, modems)
+}
+
+fn operators(center: &Center) {
+    let folder = center
+        .session
+        .directory()
+        .join("data/mobile-broadband-provider-info");
+    fs::create_dir_all(&folder).expect("the database's folder");
+    fs::write(
+        folder.join("serviceproviders.xml"),
+        r#"<?xml version="1.0"?>
+<!DOCTYPE serviceproviders SYSTEM "serviceproviders.2.dtd">
+<serviceproviders format="2.0"><country code="xx"><provider>
+  <name>Test Mobile</name>
+  <gsm>
+    <network-id mcc="001" mnc="01"/>
+    <apn value="mms.test"><usage type="mms"/></apn>
+    <apn value="internet.test"><usage type="internet"/><username>test</username></apn>
+  </gsm>
+</provider></country></serviceproviders>"#,
+    )
+    .expect("the database");
+}
+
+#[test]
+fn a_sim_not_seen_before_gets_a_connection_to_its_operator_s_access_point() {
+    let center = Center::start();
+    operators(&center);
+    let _modems = ModemManager::start_with_sim(&center.session, "8900000000000000002", "00101");
+    let (settings,) = wait_called(center.network(), "AddConnection")
+        .parameters
+        .get::<(HashMap<String, HashMap<String, Variant>>,)>()
+        .expect("a connection");
+    let text = |group: &str, key: &str| settings[group][key].get::<String>();
+    assert_eq!(text("connection", "type").as_deref(), Some("gsm"));
+    assert_eq!(text("gsm", "apn").as_deref(), Some("internet.test"));
+    assert_eq!(text("gsm", "username").as_deref(), Some("test"));
+    assert_eq!(
+        text("gsm", "sim-id").as_deref(),
+        Some("8900000000000000002")
+    );
+    assert_eq!(settings["gsm"]["home-only"].get::<bool>(), Some(true));
+    assert_eq!(
+        settings["connection"]["autoconnect"].get::<bool>(),
+        Some(true)
+    );
+    // Told of again, the SIM is not set up a second time.
+    center
+        .network()
+        .properties(NM)
+        .set("ActiveConnections", paths(&[ACTIVE]));
+    let_services_be_read();
+    assert_eq!(center.network().calls_to("AddConnection").len(), 1);
+}
+
+#[test]
+fn a_sim_of_an_operator_the_database_lacks_is_told_of_and_gets_no_connection() {
+    let center = Center::start();
+    operators(&center);
+    let _modems = ModemManager::start_with_sim(&center.session, "8900000000000000003", "00177");
+    wait_until("a banner", || center.banner_shown());
+    assert!(center.network().calls_to("AddConnection").is_empty());
+}
+
+#[test]
+fn a_sim_with_a_connection_saved_for_it_gets_no_other() {
+    let center = Center::start();
+    operators(&center);
+    let _modems = ModemManager::start_with_sim(&center.session, ICCID, "00101");
+    let_services_be_read();
+    assert!(center.network().calls_to("AddConnection").is_empty());
 }
 
 #[test]
