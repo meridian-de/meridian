@@ -1,15 +1,22 @@
-//! Windows on a display in the Mobile layout: held maximized with no room around
-//! them, while dialogs float and another display lays windows out as a
-//! desktop does.
+//! Windows on a display in the Mobile layout: held maximized with no room
+//! around them, each on a workspace of its own, while dialogs float and
+//! another display lays windows out as a desktop does.
 
 mod support;
 
-use meridian::control::{Request, Switch};
+use meridian::control::{Request, Response, Switch};
 
 use support::{Heard, Session, Solid, frame, wait_until};
 
 fn mobile() -> Session {
     Session::configured(|config| config.desktop.behaviour.mobile_layout = true)
+}
+
+fn workspaces(session: &Session) -> (usize, usize) {
+    match session.request(Request::Workspaces(None)) {
+        Response::Workspaces { count, active } => (count, active),
+        other => panic!("workspaces: {other:?}"),
+    }
 }
 
 #[test]
@@ -155,4 +162,84 @@ fn an_app_too_wide_for_a_mobile_display_is_scaled_down_to_fit_until_it_leaves() 
     heard.wait_since(mark, "the layout's scale", |heard| {
         *heard == Heard::PreferredScale(120)
     });
+}
+
+#[test]
+fn each_window_on_a_mobile_display_opens_on_a_workspace_of_its_own_and_none_is_left_empty() {
+    let session = mobile();
+    assert_eq!(workspaces(&session), (1, 1));
+    let (_first_client, first) = session.open_window(Solid::new("first", 0xFF0000));
+    session.settle();
+    assert_eq!(
+        workspaces(&session),
+        (1, 1),
+        "an empty workspace after the window"
+    );
+    let (_second_client, second) = session.open_window(Solid::new("second", 0x00FF00));
+    wait_until(
+        || workspaces(&session) == (2, 2),
+        "the second window on a workspace of its own, shown",
+    );
+    assert_eq!(session.window(first.id).workspace, 1);
+    assert_eq!(session.window(second.id).workspace, 2);
+}
+
+#[test]
+fn a_window_opening_on_a_mobile_display_goes_right_after_the_one_shown() {
+    let session = mobile();
+    let (_first_client, first) = session.open_window(Solid::new("first", 0xFF0000));
+    let (_second_client, second) = session.open_window(Solid::new("second", 0x00FF00));
+    wait_until(|| workspaces(&session) == (2, 2), "two workspaces");
+    session.request(Request::Workspaces(Some(1)));
+    wait_until(|| workspaces(&session) == (2, 1), "the first shown");
+    let (_third_client, third) = session.open_window(Solid::new("third", 0x0000FF));
+    wait_until(|| workspaces(&session) == (3, 2), "the third shown second");
+    assert_eq!(session.window(first.id).workspace, 1);
+    assert_eq!(session.window(third.id).workspace, 2);
+    assert_eq!(session.window(second.id).workspace, 3);
+}
+
+#[test]
+fn a_dialog_on_a_mobile_display_stays_on_its_parent_s_workspace() {
+    let session = mobile();
+    let _client = session.open(Solid::new("family", 0xFF0000).with_child());
+    session.wait_count(2);
+    session.settle();
+    assert_eq!(workspaces(&session), (1, 1));
+    assert!(session.windows().iter().all(|window| window.workspace == 1));
+}
+
+#[test]
+fn the_window_shown_on_a_mobile_display_closing_shows_the_one_before_it() {
+    let session = mobile();
+    let (_first_client, first) = session.open_window(Solid::new("first", 0xFF0000));
+    let (second_client, _second) = session.open_window(Solid::new("second", 0x00FF00));
+    wait_until(|| workspaces(&session) == (2, 2), "two workspaces");
+    drop(second_client);
+    wait_until(
+        || workspaces(&session) == (1, 1),
+        "the first window's workspace alone, shown",
+    );
+    assert!(session.window(first.id).focused);
+}
+
+#[test]
+fn switched_to_mobile_the_windows_sharing_a_workspace_get_one_each() {
+    let session = Session::start();
+    let (_first_client, first) = session.open_window(Solid::new("first", 0xFF0000).size(300, 200));
+    let (_second_client, second) =
+        session.open_window(Solid::new("second", 0x00FF00).size(300, 200));
+    session.settle();
+    session.change_settings(|desktop| desktop.behaviour.mobile_layout = true);
+    wait_until(
+        || workspaces(&session).0 == 2,
+        "a workspace for each window",
+    );
+    assert_eq!(workspaces(&session), (2, 1));
+    assert_eq!(
+        session.window(second.id).workspace,
+        1,
+        "the window used last moved"
+    );
+    assert_eq!(session.window(first.id).workspace, 2);
 }

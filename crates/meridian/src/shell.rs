@@ -440,6 +440,7 @@ impl State {
             self.apply_window_rule(id);
             self.follow_display(id);
             self.keep_picture_in_picture(id);
+            self.give_own_workspace(id);
             self.swallow_terminal(id);
             self.shell.find_covering();
         }

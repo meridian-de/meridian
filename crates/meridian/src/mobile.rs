@@ -7,6 +7,9 @@
 //! single size float as they would elsewhere, and a display plugged in lays
 //! windows out as a desktop does.
 //!
+//! Each app's window there has a workspace of its own, so that the row of
+//! workspaces is the row of windows; its dialogs go with it.
+//!
 //! An app whose window will not go as narrow as the display is scaled down
 //! until it fits: its client is given smaller pixels than the layout's, so
 //! it sees a wider display and lays its window out at a width it takes,
@@ -25,12 +28,17 @@ use crate::{
     state::{ClientState, State},
     tiling::Fit,
     window::{Window, WindowId},
+    workspaces::WorkspaceId,
 };
 
 const MOST_SCALED: f64 = 2.0;
 
 fn fills_on_mobile(window: &Window) -> bool {
     window.parent().is_none() && !window.modal() && !window.picture_in_picture && !window.one_size()
+}
+
+fn owns_workspace(window: &Window) -> bool {
+    window.mapped && window.parent().is_none() && !window.picture_in_picture && !window.sticky
 }
 
 impl State {
@@ -159,6 +167,54 @@ impl State {
         let ids: Vec<WindowId> = self.shell.windows.iter().map(|window| window.id).collect();
         for id in ids {
             self.fit_to_layout(id);
+        }
+        self.tidy_workspaces();
+    }
+
+    fn shared_workspace(&self, id: WindowId) -> Option<WorkspaceId> {
+        let mobile = self.mobile_output()?.name();
+        let window = self
+            .shell
+            .window(id)
+            .filter(|window| owns_workspace(window))?;
+        let workspace = window.workspace;
+        (self.shell.workspaces.output_of(workspace) == Some(mobile.as_str())).then_some(())?;
+        self.shell
+            .windows
+            .iter()
+            .any(|other| other.id != id && other.workspace == workspace && owns_workspace(other))
+            .then_some(workspace)
+    }
+
+    pub(crate) fn give_own_workspace(&mut self, id: WindowId) {
+        let Some(shared) = self.shared_workspace(id) else {
+            return;
+        };
+        let Some(own) = self.shell.workspaces.add_after(shared) else {
+            return;
+        };
+        self.send_to_workspace(id, own);
+        self.activate_workspace(own, None);
+    }
+
+    pub(crate) fn spread_on_mobile(&mut self) {
+        loop {
+            let crowded = self.shell.focus_order.iter().rev().find_map(|&id| {
+                let shared = self.shared_workspace(id)?;
+                let used_last = self.shell.focus_order.iter().copied().find(|&other| {
+                    self.shell
+                        .window(other)
+                        .is_some_and(|window| window.workspace == shared && owns_workspace(window))
+                });
+                (used_last != Some(id)).then_some((id, shared))
+            });
+            let Some((id, shared)) = crowded else {
+                return;
+            };
+            let Some(own) = self.shell.workspaces.add_after(shared) else {
+                return;
+            };
+            self.send_to_workspace(id, own);
         }
     }
 }

@@ -370,7 +370,7 @@ pub struct Closing {
 impl Shell {
     pub fn new(desktop: Desktop) -> Self {
         let mut workspaces = Workspaces::default();
-        workspaces.tidy(desktop.workspaces, |_| false);
+        workspaces.tidy(desktop.workspaces, None, |_| false);
         let mut cursor = Cursor::default();
         cursor.set_theme(&desktop.look.cursor_theme, desktop.look.cursor_size);
         Self {

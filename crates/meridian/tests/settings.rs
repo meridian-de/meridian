@@ -536,44 +536,33 @@ fn along_the_bottom(session: &Session, x: f64, by: f64) {
 }
 
 #[test]
-fn on_a_phone_one_finger_along_the_bottom_goes_between_workspaces_until_set_not_to() {
-    let workspaces: (&str, &[(&str, &str)]) = ("org/meridian/workspaces", &[("dynamic", "false")]);
-    let count: (&str, &[(&str, &str)]) = (
-        "org/gnome/desktop/wm/preferences",
-        &[("num-workspaces", "2")],
-    );
-    let keyfile = Keyfile::new(&[
-        ("org/meridian/behaviour", &[("device-type", "'phone'")]),
-        workspaces,
-        count,
-    ]);
+fn on_a_phone_one_finger_along_the_bottom_goes_between_windows_until_set_not_to() {
+    let keyfile = Keyfile::new(&[("org/meridian/behaviour", &[("device-type", "'phone'")])]);
     let session = keyfile.session();
     session.request(Request::Fake(Fake::Touchscreen(true)));
     let active = || match session.request(Request::Workspaces(None)) {
         Response::Workspaces { count, active } => (count, active),
         other => panic!("workspaces: {other:?}"),
     };
-    wait_until(|| active() == (2, 1), "two workspaces");
-    along_the_bottom(&session, 600.0, -500.0);
-    wait_until(|| active() == (2, 2), "the second workspace shown");
-    keyfile.write(&[
-        (
-            "org/meridian/behaviour",
-            &[
-                ("device-type", "'phone'"),
-                ("bottom-edge-gestures", "false"),
-            ],
-        ),
-        workspaces,
-        count,
-    ]);
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    let (_first_client, _first) = session.open_window(Solid::new("first", 0xFF0000));
+    let (_second_client, _second) = session.open_window(Solid::new("second", 0x00FF00));
+    wait_until(|| active() == (2, 2), "a workspace for each window");
     along_the_bottom(&session, 100.0, 500.0);
+    wait_until(|| active() == (2, 1), "the first window shown");
+    keyfile.write(&[(
+        "org/meridian/behaviour",
+        &[
+            ("device-type", "'phone'"),
+            ("bottom-edge-gestures", "false"),
+        ],
+    )]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    along_the_bottom(&session, 600.0, -500.0);
     session.settle();
     assert_eq!(
         active(),
-        (2, 2),
-        "the workspace changed with the gesture set off"
+        (2, 1),
+        "the window shown changed with the gesture set off"
     );
 }
 
