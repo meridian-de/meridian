@@ -149,6 +149,8 @@ pub struct Behaviour {
     /// The session runs on a phone or a tablet, whose power button turns
     /// the screen off and on instead of suspending.
     pub handheld: bool,
+    /// Two taps on a handheld's dark screen light it.
+    pub double_tap_to_wake: bool,
     /// One finger from the bottom edge of a touchscreen stands in for three:
     /// up and held, the overview; along it, the workspaces.
     pub bottom_edge_gestures: bool,
@@ -183,6 +185,7 @@ impl Default for Behaviour {
             on_screen_keyboard_pinned: false,
             phone: false,
             handheld: false,
+            double_tap_to_wake: false,
             bottom_edge_gestures: false,
             pointer_hides_while_typing: false,
             pointer_hides_when_still: None,

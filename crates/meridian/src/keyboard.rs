@@ -35,6 +35,7 @@ const KEYCODES: std::ops::RangeInclusive<u32> = 8..=767;
 const ABOVE_TAB: u32 = 49;
 const MUTE: u32 = 121;
 const POWER: u32 = 124;
+const WAKE_UP: u32 = 151;
 const COMPOSE: u32 = 135;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,7 +96,9 @@ impl State {
         // after the machine was told to sleep and turned them off.
         if pressed {
             self.idle.pressed_in_the_dark = self.displays_dark();
-            self.seat_used();
+            if self.wakes(code) {
+                self.seat_used();
+            }
         } else {
             self.seat_stirred();
         }
@@ -578,6 +581,13 @@ fn typed_keysym(character: char) -> Keysym {
     match character {
         '\n' | '\r' => Keysym::Return,
         _ => xkb::utf32_to_keysym(u32::from(character)),
+    }
+}
+
+impl State {
+    fn wakes(&self, code: Keycode) -> bool {
+        let behaviour = &self.shell.desktop.behaviour;
+        code.raw() != WAKE_UP || !behaviour.handheld || behaviour.double_tap_to_wake
     }
 }
 

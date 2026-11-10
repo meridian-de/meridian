@@ -4,7 +4,7 @@ use std::{collections::HashMap, time::Duration};
 
 use meridian::{
     Config,
-    control::{Fake, PointerAction, Request, Response, Switch, TouchAction},
+    control::{Fake, KeyAction, PointerAction, Request, Response, Switch, TouchAction},
     settings::WorkspaceCount,
 };
 
@@ -823,4 +823,72 @@ fn without_standing_in_a_finger_along_the_bottom_stays_on_its_workspace() {
     probe.up(1);
     probe.session.settle();
     assert_eq!(workspaces(&probe.session), (2, 1), "the workspace changed");
+}
+
+fn dark(session: &Session) -> bool {
+    session.outputs().iter().all(|output| !output.powered)
+}
+
+fn darkened(handheld: bool, double_tap_to_wake: bool) -> Probe {
+    let probe = Probe::configured(|config| {
+        config.desktop.behaviour.handheld = handheld;
+        config.desktop.behaviour.double_tap_to_wake = double_tap_to_wake;
+    });
+    probe.session.request(Request::OutputPower {
+        output: None,
+        on: false,
+    });
+    wait_until(|| dark(&probe.session), "the screen dark");
+    probe
+}
+
+fn tap(probe: &Probe, at: (f64, f64)) {
+    probe.down(1, at);
+    probe.up(1);
+}
+
+#[test]
+fn two_taps_on_a_handheld_s_dark_screen_light_it_and_reach_no_app() {
+    let probe = darkened(true, true);
+    let mark = probe.client.heard().mark();
+    tap(&probe, probe.at(50, 50));
+    probe.session.settle();
+    assert!(dark(&probe.session), "one tap lit the screen");
+    tap(&probe, probe.at(60, 55));
+    wait_until(|| !dark(&probe.session), "the screen lit");
+    assert_eq!(probe.touches_since(mark), [], "the taps reached the app");
+}
+
+#[test]
+fn taps_apart_or_with_double_tap_off_leave_a_handheld_s_screen_dark() {
+    let probe = darkened(true, true);
+    tap(&probe, probe.at(20, 20));
+    tap(&probe, probe.at(300, 250));
+    probe.session.settle();
+    assert!(dark(&probe.session), "taps far apart lit the screen");
+
+    let probe = darkened(true, false);
+    tap(&probe, probe.at(50, 50));
+    tap(&probe, probe.at(50, 50));
+    probe.session.settle();
+    assert!(dark(&probe.session), "a double tap lit it with the switch off");
+}
+
+#[test]
+fn a_finger_lights_a_computer_s_dark_screen() {
+    let probe = darkened(false, false);
+    tap(&probe, probe.at(50, 50));
+    wait_until(|| !dark(&probe.session), "the screen lit");
+}
+
+#[test]
+fn a_touchscreen_s_wake_up_key_follows_double_tap_to_wake() {
+    let probe = darkened(true, false);
+    probe.session.key("XF86WakeUp", KeyAction::Tap);
+    probe.session.settle();
+    assert!(dark(&probe.session), "lit with the switch off");
+
+    let probe = darkened(true, true);
+    probe.session.key("XF86WakeUp", KeyAction::Tap);
+    wait_until(|| !dark(&probe.session), "the screen lit");
 }

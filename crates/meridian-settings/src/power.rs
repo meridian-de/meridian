@@ -303,7 +303,28 @@ impl Page for Power {
                 .key("suspend"),
             );
             // A phone's or a tablet's button turns the screen off and on.
-            if !meridian_device::Device::current().handheld() {
+            if meridian_device::Device::current().handheld() {
+                groups.push(
+                    preferences_group(
+                        "",
+                        "",
+                        None,
+                        [boxed_list(
+                            style,
+                            false,
+                            None,
+                            [switch(
+                                style,
+                                behaviour,
+                                "double-tap-to-wake",
+                                gettext("Double Tap to Wake"),
+                                gettext("Two quick taps on the dark screen turn it on"),
+                            )],
+                        )],
+                    )
+                    .key("wake"),
+                );
+            } else {
                 groups.push(
                     preferences_group(
                         "",

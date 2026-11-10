@@ -506,6 +506,9 @@ impl Store {
             let device = meridian_device::Device::of(Some(behaviour));
             desktop.behaviour.phone = device == meridian_device::Device::Phone;
             desktop.behaviour.handheld = device.handheld();
+            desktop.behaviour.double_tap_to_wake = followed_device(behaviour, "double-tap-to-wake")
+                .get()
+                .unwrap_or_default();
             desktop.behaviour.bottom_edge_gestures =
                 followed_device(behaviour, "bottom-edge-gestures")
                     .get()

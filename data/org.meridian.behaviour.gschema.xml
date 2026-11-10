@@ -108,6 +108,11 @@
       <summary>One finger from the bottom edge for the three-finger gestures</summary>
       <description>A finger up from the bottom edge and held opens the overview, following the finger, and one along the bottom edge goes between workspaces, as three fingers do. A short swipe up still only brings out a hidden dock. On by default on phones.</description>
     </key>
+    <key name="double-tap-to-wake" type="b">
+      <default>false</default>
+      <summary>Two taps on the dark screen light it</summary>
+      <description>On a phone or a tablet a touch on the dark screen goes to no app and does not light it; with this on, two quick taps close together do. On by default on phones and tablets.</description>
+    </key>
     <key name="pointer-hides-while-typing" type="b">
       <default>false</default>
       <summary>Hide the pointer while typing</summary>

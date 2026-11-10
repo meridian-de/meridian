@@ -49,6 +49,12 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
     (DOCK_SCHEMA, "edge-portrait", &[Device::Phone], "'right'"),
     (
         BEHAVIOUR_SCHEMA,
+        "double-tap-to-wake",
+        &[Device::Phone, Device::Tablet],
+        "true",
+    ),
+    (
+        BEHAVIOUR_SCHEMA,
         "bottom-edge-gestures",
         &[Device::Phone],
         "true",

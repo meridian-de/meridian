@@ -79,6 +79,9 @@ impl State {
     }
 
     pub(crate) fn touch_down(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
+        if self.dark_touch_down(id, at, time) {
+            return;
+        }
         self.seat_used();
         self.rest_pointer();
         self.backend.log_event(
@@ -133,6 +136,9 @@ impl State {
     }
 
     pub(crate) fn touch_moved(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {
+        if self.dark_touch_moved(id, at) {
+            return;
+        }
         self.seat_used();
         if let Some(place) = self.finger_places.get_mut(&id) {
             *place = at;
@@ -186,6 +192,9 @@ impl State {
     }
 
     pub(crate) fn touch_up(&mut self, id: u32, time: InputTime) {
+        if self.dark_touch_up(id, time) {
+            return;
+        }
         self.seat_used();
         self.backend
             .log_event("input", format_args!("touch up id={id}"));
@@ -217,6 +226,9 @@ impl State {
     /// that all their touches were canceled, so every finger on a surface
     /// goes.
     pub(crate) fn touch_cancelled(&mut self, id: u32) {
+        if self.dark_touch_cancelled(id) {
+            return;
+        }
         if self.touch_gesture_cancelled(id) {
             self.finger_places.clear();
             return;

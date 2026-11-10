@@ -20,6 +20,7 @@ pub mod control;
 mod cpu;
 mod cursor;
 mod curtain;
+mod dark_taps;
 mod dialogs;
 mod disk;
 mod dispatch;
