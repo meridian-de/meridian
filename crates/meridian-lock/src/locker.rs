@@ -131,6 +131,10 @@ impl Locker {
                     with(&weak, Self::update_suspend_timeout);
                 });
             }
+            let weak = Rc::downgrade(self);
+            behaviour.connect_changed(Some(meridian_device::DEVICE_TYPE), move |_, _| {
+                with(&weak, Self::update_idle_timeout);
+            });
         }
         let upower = gio::DBusProxy::for_bus_sync(
             gio::BusType::System,
@@ -296,14 +300,13 @@ impl Locker {
         let Some(daemon) = daemon.as_ref() else {
             return;
         };
-        let idle_delay = daemon
-            .session
-            .as_ref()
-            .map_or(300, |session| session.uint("idle-delay"));
-        let lock_delay = daemon
-            .screensaver
-            .as_ref()
-            .map_or(0, |screensaver| screensaver.uint("lock-delay"));
+        let delay = |settings: Option<&gio::Settings>, key: &str, otherwise: u32| {
+            settings
+                .and_then(|settings| meridian_device::value(settings, key).get::<u32>())
+                .unwrap_or(otherwise)
+        };
+        let idle_delay = delay(daemon.session.as_ref(), "idle-delay", 300);
+        let lock_delay = delay(daemon.screensaver.as_ref(), "lock-delay", 0);
         if let Some(idle) = &daemon.idle {
             idle.watch(Watch::Dim, idle_delay.saturating_mul(1000) / 6 * 5);
             idle.watch(Watch::Blank, idle_delay.saturating_mul(1000));

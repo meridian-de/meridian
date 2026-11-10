@@ -239,7 +239,11 @@ impl Page for Power {
             }
         }
         if let Some(session) = &self.session {
-            let delays = [60u32, 120, 180, 240, 300, 480, 600, 720, 900, 0];
+            let delays: &[u32] = if meridian_device::Device::current().handheld() {
+                &[15, 30, 60, 120, 300, 600, 1800, 0]
+            } else {
+                &[60, 120, 180, 240, 300, 480, 600, 720, 900, 0]
+            };
             groups.push(
                 preferences_group(
                     gettext("Screen"),
@@ -256,7 +260,7 @@ impl Page for Power {
                             "idle-delay",
                             gettext("Blank Screen Delay"),
                             gettext("How long without input before the screen turns off"),
-                            seconds(&delays),
+                            seconds(delays),
                             Some(describe_seconds),
                         )],
                     )],

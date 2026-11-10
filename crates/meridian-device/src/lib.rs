@@ -15,6 +15,8 @@ pub const DEVICE_TYPE: &str = "device-type";
 
 const PANEL_SCHEMA: &str = "org.meridian.panel";
 const DOCK_SCHEMA: &str = "org.meridian.dock";
+const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
+const SCREENSAVER_SCHEMA: &str = "org.gnome.desktop.screensaver";
 const HOSTNAMED_PATIENCE_MS: i32 = 2000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,6 +39,13 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
     ),
     (PANEL_SCHEMA, "layouts", &[Device::Phone], PHONE_PANEL),
     (DOCK_SCHEMA, "visibility", &[Device::Phone], "'dodge'"),
+    (SESSION_SCHEMA, "idle-delay", &[Device::Phone], "30"),
+    (
+        SCREENSAVER_SCHEMA,
+        "lock-delay",
+        &[Device::Phone, Device::Tablet],
+        "5",
+    ),
     (DOCK_SCHEMA, "edge-portrait", &[Device::Phone], "'right'"),
     (
         BEHAVIOUR_SCHEMA,
@@ -53,6 +62,11 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
 ];
 
 impl Device {
+    /// Held in the hand, with the power button and the screen of a phone.
+    pub fn handheld(self) -> bool {
+        matches!(self, Self::Phone | Self::Tablet)
+    }
+
     pub const ALL: [Self; 4] = [Self::Phone, Self::Tablet, Self::Laptop, Self::Desktop];
 
     pub fn name(self) -> &'static str {
@@ -201,12 +215,16 @@ mod tests {
             .status()
             .expect("glib-compile-schemas runs");
         assert!(status.success());
-        gio::SettingsSchemaSource::from_directory(directory, None, false)
-            .expect("the schemas compiled")
+        gio::SettingsSchemaSource::from_directory(
+            directory,
+            gio::SettingsSchemaSource::default().as_ref(),
+            false,
+        )
+        .expect("the schemas compiled")
     }
 
     fn settings(source: &gio::SettingsSchemaSource, id: &str) -> gio::Settings {
-        let schema = source.lookup(id, false).expect("the schema compiled");
+        let schema = source.lookup(id, true).expect("the schema compiled");
         gio::Settings::new_full(&schema, Some(&gio::memory_settings_backend_new()), None)
     }
 

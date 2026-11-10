@@ -2883,6 +2883,7 @@ dependencies = [
  "libc",
  "libpam-sys",
  "meridian-control",
+ "meridian-device",
  "meridian-dm",
  "meridian-face",
  "meridian-i18n",
