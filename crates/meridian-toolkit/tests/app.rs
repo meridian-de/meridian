@@ -4165,3 +4165,50 @@ fn a_window_is_as_round_as_it_says() {
         })
         .unwrap();
 }
+
+#[derive(Default)]
+struct Plateless {
+    told: Vec<f32>,
+}
+
+impl Component for Plateless {
+    type Message = f32;
+
+    fn update(&mut self, light: f32) {
+        self.told.push(light);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<f32>> {
+        vec![
+            layer(
+                "plateless",
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    namespace: "test".to_owned(),
+                    ..LayerOptions::default()
+                },
+                empty().least(100.0, 40.0),
+            )
+            .on_behind(|light| light),
+        ]
+    }
+}
+
+#[test]
+fn a_layer_is_told_how_light_what_is_behind_it_is() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Plateless::default());
+            run_until("told what is behind", || {
+                app.with(|plateless| !plateless.told.is_empty())
+            });
+            let light = app.with(|plateless| plateless.told[0]);
+            assert!((0.0..=1.0).contains(&light), "{light}");
+        })
+        .unwrap();
+}

@@ -70,6 +70,7 @@ pub struct Surface<M> {
     gone: Option<M>,
     output: Option<OnOutput<M>>,
     covered: Option<OnCovered<M>>,
+    behind: Option<OnBehind<M>>,
     made: Option<OnMade<M>>,
     copied: Option<OnCopied<M>>,
     close: Option<M>,
@@ -86,6 +87,7 @@ type OnCopied<M> = Rc<dyn Fn(Result<Pixels, CopyError>) -> M>;
 
 type OnOutput<M> = Rc<dyn Fn(String) -> M>;
 type OnCovered<M> = Rc<dyn Fn(bool) -> M>;
+type OnBehind<M> = Rc<dyn Fn(f32) -> M>;
 
 type OnMade<M> = Box<dyn Fn(WlSurface) -> M>;
 
@@ -187,6 +189,16 @@ impl<M> Surface<M> {
         self
     }
 
+    /// Has a layer's component told what `behind` makes of how light what
+    /// is behind all of the layer is, from 0 for black to 1 for white, as
+    /// the eye judges it: once the compositor first measured it, and as it
+    /// changes. A layer with no plate draws over it light or dark by it.
+    #[must_use]
+    pub fn on_behind(mut self, behind: impl Fn(f32) -> M + 'static) -> Self {
+        self.behind = Some(Rc::new(behind));
+        self
+    }
+
     /// Has the component told `message` when a window is asked to close,
     /// by the compositor or as the window it is a dialog of goes: it
     /// closes once no longer described.
@@ -235,6 +247,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         gone: None,
         output: None,
         covered: None,
+        behind: None,
         made: None,
         copied: None,
         close: None,
@@ -271,6 +284,7 @@ pub fn copy<M>(
         gone: None,
         output: None,
         covered: None,
+        behind: None,
         made: None,
         copied: Some(Rc::new(copied)),
         close: None,
@@ -293,6 +307,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: View<M>) -> Surfa
         gone: None,
         output: None,
         covered: None,
+        behind: None,
         made: None,
         copied: None,
         close: None,
@@ -316,6 +331,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         gone: None,
         output: None,
         covered: None,
+        behind: None,
         made: None,
         copied: None,
         close: None,
@@ -610,6 +626,11 @@ struct Shown<M> {
     output: Option<String>,
     told_covered: Option<OnCovered<M>>,
     covered: bool,
+    /// Told how light what is behind a layer is, what it was told last,
+    /// and the size measured.
+    told_behind: Option<OnBehind<M>>,
+    behind: Option<u32>,
+    gauged: Option<(u32, u32)>,
     told_close: Option<M>,
     told_state: Option<OnState<M>>,
     state: Option<WindowState>,
@@ -987,6 +1008,7 @@ impl<C: Component + 'static> Running<C> {
                 shown.root.tell_laid_out(&mut told);
                 told.extend(shown.went_on(&self.display));
                 told.extend(shown.covered_told());
+                told.extend(shown.behind_told());
                 shown.tell_access();
             }
         }
@@ -1073,6 +1095,10 @@ impl<C: Component + 'static> Running<C> {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "a surface shown starts with a field for all it is told"
+)]
 fn describe<M>(
     display: &Display,
     asked: &async_channel::Sender<(Key, Request)>,
@@ -1148,6 +1174,9 @@ fn describe<M>(
             output: None,
             told_covered: described.covered,
             covered: false,
+            told_behind: described.behind,
+            behind: None,
+            gauged: None,
             told_close: described.close,
             told_state: described.state,
             state: None,
@@ -1342,6 +1371,27 @@ impl<M> Shown<M> {
         })
     }
 
+    /// Keeps what is behind a layer measured over all of it while its
+    /// component wants to be told, and what it is told of it, as that
+    /// changes.
+    fn behind_told(&mut self) -> Option<M> {
+        let Shell::Layer { surface, .. } = &self.surface else {
+            return None;
+        };
+        let wanted = self.told_behind.as_ref().and_then(|_| surface.size());
+        if wanted != self.gauged {
+            surface.gauge(wanted);
+            self.gauged = wanted;
+            self.behind = None;
+        }
+        let tell = self.told_behind.as_ref()?;
+        let light = surface.behind()?;
+        (self.behind != Some(light)).then(|| {
+            self.behind = Some(light);
+            tell(light as f32 / 255.0)
+        })
+    }
+
     fn went_on(&mut self, display: &Display) -> Option<M> {
         let tell = self.told_output.as_ref()?;
         let Shell::Layer { surface, .. } = &self.surface else {
@@ -1450,6 +1500,7 @@ impl<M> Shown<M> {
         self.told_gone = described.gone;
         self.told_output = described.output;
         self.told_covered = described.covered;
+        self.told_behind = described.behind;
         self.told_close = described.close;
         self.told_state = described.state;
         self.told_shortcuts = described.shortcuts;

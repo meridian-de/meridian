@@ -148,6 +148,7 @@ pub(crate) struct Told {
     pub(crate) input: Vec<(Input, Instant)>,
     settled: Vec<u32>,
     covered: bool,
+    behind: Option<u32>,
     placed: Option<Bounds>,
     /// Its role's state was set since it last committed.
     uncommitted: bool,
@@ -223,6 +224,19 @@ impl Painted {
                 f64::from(height),
             );
         }
+    }
+
+    /// Has what is behind all of it, `size` large, measured from now on,
+    /// or no longer with none; committed at once, there being nothing else
+    /// to commit with it.
+    fn gauge(&self, size: Option<(u32, u32)>) {
+        let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 6) else {
+            return;
+        };
+        let (width, height) = size.unwrap_or_default();
+        canvas.gauge(0.0, 0.0, f64::from(width), f64::from(height));
+        self.surface.commit();
+        self.display.flush();
     }
 
     fn told(&self) -> std::sync::MutexGuard<'_, Told> {
@@ -345,6 +359,14 @@ impl LayerSurface {
     /// covers the top layer, so that it is not shown.
     pub(crate) fn covered(&self) -> bool {
         self.painted.told().covered
+    }
+
+    pub(crate) fn gauge(&self, size: Option<(u32, u32)>) {
+        self.painted.gauge(size);
+    }
+
+    pub(crate) fn behind(&self) -> Option<u32> {
+        self.painted.told().behind
     }
 
     pub(crate) fn output(&self) -> Option<WlOutput> {
@@ -1286,6 +1308,7 @@ impl Dispatch<MeridianCanvasV1, Shared> for Heard {
         match event {
             meridian_canvas_v1::Event::Settled { cookie } => told.settled.push(cookie),
             meridian_canvas_v1::Event::Covered { covered } => told.covered = covered != 0,
+            meridian_canvas_v1::Event::Behind { light } => told.behind = Some(light),
             _ => return,
         }
         heard.changed = true;
