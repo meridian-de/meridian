@@ -1322,6 +1322,26 @@ fn docked_the_keys_keep_the_room_windows_keep_from_the_sides() {
     editor.wait_typed("q");
 }
 
+#[test]
+fn on_a_mobile_display_docked_keys_leave_a_strip_under_the_space_bar() {
+    let keyboard = Keyboard::start_with(Session::builder().setting(
+        "org/meridian/behaviour",
+        "layout",
+        "'mobile'",
+    ));
+    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    let surface = keyboard.surface().expect("the keyboard's surface");
+    assert_eq!(surface.width, keyboard.display_width());
+    let middle = surface.x + surface.width / 2;
+    let bottom = surface.y + surface.height;
+    keyboard.tap_at((middle, bottom - 10));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(editor.typed(), "", "the strip typed");
+    keyboard.tap_at((middle, bottom - 40));
+    editor.wait_typed(" ");
+}
+
 /// A phone on its side floats its keys until set otherwise, so that the
 /// app keeps its whole height.
 #[test]

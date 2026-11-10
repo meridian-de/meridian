@@ -482,6 +482,48 @@ fn a_finger_on_the_bottom_edge_over_the_keys_reaches_them_at_once() {
     assert!(reached, "the finger held back from the keys");
 }
 
+#[test]
+fn on_a_mobile_display_a_finger_up_from_under_the_keys_opens_the_overview() {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        config.desktop.behaviour.bottom_edge_gestures = true;
+    });
+    let keys = keyboard(&session);
+    // With nothing open the swipe would go on to the app grid.
+    let (_editor, _) = editor(&session);
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    wait_until(|| shown(&session), "the keyboard up");
+    let x = f64::from(SIZE.0 / 2);
+    let bottom = f64::from(SIZE.1 - 2);
+    session.request(Request::Touch(TouchAction::Down {
+        finger: 1,
+        x,
+        y: bottom,
+    }));
+    for step in 1..=10 {
+        let y = bottom - 45.0 * f64::from(step);
+        session.request(Request::Touch(TouchAction::Move { finger: 1, x, y }));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    session.request(Request::Touch(TouchAction::Up { finger: 1 }));
+    wait_until(
+        || {
+            matches!(
+                session.request(Request::Overview(None)),
+                Response::Overview { active: true, .. }
+            )
+        },
+        "the overview open",
+    );
+    let touched = keys
+        .heard()
+        .heard()
+        .iter()
+        .any(|heard| matches!(heard, Heard::Touch(Touching::Down { .. })));
+    assert!(!touched, "the keys touched");
+}
+
 /// Pinned, the keys stay up as a key is typed on a hardware keyboard and
 /// as the text field goes out of use, and go down only when sent down.
 #[test]

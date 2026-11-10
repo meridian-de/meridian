@@ -2800,6 +2800,7 @@ dependencies = [
  "glib-unix",
  "meridian-control",
  "meridian-device",
+ "meridian-displays",
  "meridian-emoji",
  "meridian-i18n",
  "meridian-malloc",

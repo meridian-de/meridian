@@ -147,6 +147,10 @@ impl Kept {
         })
     }
 
+    /// Whether the built-in display is in the Mobile layout.
+    pub fn mobile_layout(&self) -> bool {
+        meridian_device::mobile_layout(self.behaviour.as_ref())
+    }
 
     pub fn set_mode(&self, orientation: Orientation, mode: Mode) {
         self.write(&orientation.key("mode"), &mode.nick().to_variant());
@@ -317,6 +321,7 @@ impl Kept {
                         | "window-gaps"
                         | "tile-gap-outer"
                         | "on-screen-keyboard-pinned"
+                        | meridian_device::LAYOUT
                         | meridian_device::DEVICE_TYPE
                 ) {
                     changed();

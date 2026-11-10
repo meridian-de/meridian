@@ -45,6 +45,7 @@ const ROW_LOWEST: i32 = 32;
 const ROW_TALLEST: i32 = 72;
 const HEIGHT_LEAST: f64 = 0.7;
 const HEIGHT_MOST: f64 = 1.5;
+const STRIP: f32 = 24.0;
 /// The one-handed keys: this much of the display's width, at most this.
 const ONE_HANDED: f64 = 0.78;
 const ONE_HANDED_WIDEST: i32 = 480;
@@ -109,11 +110,39 @@ impl Keys {
             .or_else(|| self.outputs.first())
     }
 
+    /// Whether `display` is in the Mobile layout: windows do not tile
+    /// there, so docked keys reach its edges, and they leave a strip under
+    /// their last row.
+    pub(super) fn on_mobile(&self, display: &Output) -> bool {
+        let names: Vec<&str> = self
+            .outputs
+            .iter()
+            .map(|output| output.name.as_str())
+            .collect();
+        self.kept.mobile_layout() && meridian_displays::turning(&names) == Some(&display.name)
+    }
+
+    fn docked_gap(&self, display: &Output) -> i32 {
+        if self.on_mobile(display) {
+            0
+        } else {
+            self.kept.docked_gap()
+        }
+    }
+
+    fn strip(&self, display: &Output) -> f32 {
+        if self.mode != Mode::Floating && self.on_mobile(display) {
+            STRIP
+        } else {
+            0.0
+        }
+    }
+
     pub(super) fn take_up_kept(&mut self) {
-        let Some(orientation) = self
-            .output()
-            .map(|output| Orientation::of(output.width, output.height))
-        else {
+        let Some((orientation, mobile)) = self.output().map(|output| {
+            let orientation = Orientation::of(output.width, output.height);
+            (orientation, self.on_mobile(output))
+        }) else {
             return;
         };
         self.orientation = orientation;
@@ -125,10 +154,10 @@ impl Keys {
         self.centred = self.kept.centred_width(orientation);
         self.one_handed_side = self.kept.side();
         self.floating = self.kept.floating(orientation);
-        let mode = if self.login_screen {
-            Mode::Docked
-        } else {
-            self.kept.mode(orientation)
+        let mode = match self.kept.mode(orientation) {
+            _ if self.login_screen => Mode::Docked,
+            Mode::Split | Mode::Centred if mobile => Mode::Docked,
+            mode => mode,
         };
         self.apply_mode(mode);
     }
@@ -183,7 +212,7 @@ impl Keys {
     }
 
     fn widest_centred(&self, display: &Output) -> i32 {
-        let sides = 2 * self.kept.docked_gap() + (PADDING.left + PADDING.right) as i32;
+        let sides = 2 * self.docked_gap(display) + (PADDING.left + PADDING.right) as i32;
         (display.width - sides).max(NARROWEST)
     }
 
@@ -212,7 +241,7 @@ impl Keys {
             let keys = (self.floating_now(display).2 as f32).max(TOOLBAR_WIDTH);
             keys + PADDING.left + PADDING.right + FLOATING_MARGIN.left + FLOATING_MARGIN.right
         } else {
-            height += self.kept.docked_gap() as f32;
+            height += self.docked_gap(display) as f32 + self.strip(display);
             display.width as f32
         };
         (width.ceil() as i32, height.ceil() as i32)
@@ -264,14 +293,17 @@ impl Keys {
                 .least(self.centred_now(display) as f32, 0.0)
                 .align(Align::Center, Align::Fill);
         }
-        let plate = column([content.margin(PADDING)]);
+        let plate = column([content.margin(Sides {
+            bottom: PADDING.bottom + self.strip(display),
+            ..PADDING
+        })]);
         if floating {
             return plate
                 .part(style, Tier::Card)
                 .radius(CARD_RADIUS)
                 .margin(FLOATING_MARGIN);
         }
-        let gap = self.kept.docked_gap() as f32;
+        let gap = self.docked_gap(display) as f32;
         let plate = plate.part(style, Tier::Bar);
         if gap > 0.0 {
             plate.radius(CARD_RADIUS).margin(Sides {

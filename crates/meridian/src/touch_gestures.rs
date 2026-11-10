@@ -272,6 +272,11 @@ impl State {
     }
 
     fn keys_at(&self, output: &Output, at: Point<f64, Logical>) -> bool {
+        if self.mobile_output().as_ref() == Some(output)
+            && on_edge(output_area(output).to_f64(), Edge::Bottom, at)
+        {
+            return false;
+        }
         let within = at - output.current_location().to_f64();
         self.shell.on_screen_keyboard.up()
             && stacked(&map_of(output), Layer::Overlay)

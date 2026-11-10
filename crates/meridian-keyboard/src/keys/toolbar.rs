@@ -159,7 +159,11 @@ impl Keys {
     }
 
     fn modes_menu(&self, style: &Style) -> View<Message> {
-        let items = Mode::ALL.into_iter().map(|mode| {
+        let mobile = self.output().is_some_and(|display| self.on_mobile(display));
+        let offered = Mode::ALL
+            .into_iter()
+            .filter(|mode| !(mobile && matches!(mode, Mode::Split | Mode::Centred)));
+        let items = offered.map(|mode| {
             let (name, text) = match mode {
                 Mode::Docked => ("input-keyboard-symbolic", gettext("Docked")),
                 Mode::Centred => ("format-justify-center-symbolic", gettext("Centred")),
