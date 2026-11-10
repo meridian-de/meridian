@@ -3,6 +3,11 @@
 //! of every workspace to go to or drag a window onto. Windows stay where
 //! they are for their clients and keep drawing; only where they are drawn
 //! changes.
+//!
+//! On a Mobile display, where each window has a workspace of its own, the
+//! row of workspaces is the row of windows: a large card each with its
+//! app's icon and name under it, no strip, a sideways drag anywhere taking
+//! the row and a tap on any card opening its window.
 
 mod layout;
 mod row;
@@ -29,12 +34,15 @@ use crate::{
     shell::output_area,
     state::{Shell, State},
     stream_workspaces::Streams,
+    toplevels::icon::icon_of,
+    typeset::{Text, one_line},
     window::{Window, WindowId, center},
     workspaces::{WorkspaceId, Workspaces},
 };
 use glib::prelude::*;
 
-use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, placed_pose, strip};
+use self::layout::{CARD_RADIUS, card, inside, lay_out, lift, mobile_card, placed_pose, strip};
+pub use self::layout::{LABEL_BELOW, LABEL_ICON, LABEL_ICON_GAP};
 pub use self::row::CardShown;
 use self::row::View;
 use self::search::Search;
@@ -114,6 +122,21 @@ pub struct Overview {
     reduced: bool,
     laid: bool,
     search: Search,
+    /// The app's icon and name under each card of a Mobile display.
+    pub labels: Vec<CardLabel>,
+}
+
+/// The icon and name of the app whose window a card of a Mobile display
+/// holds, under the card.
+#[derive(Debug)]
+pub struct CardLabel {
+    pub workspace: WorkspaceId,
+    window: WindowId,
+    app_id: String,
+    /// In the icon theme.
+    pub icon: String,
+    pub name: Text,
+    pub icon_id: Id,
 }
 
 #[derive(Debug)]
@@ -137,6 +160,7 @@ struct Press {
     stream: Option<WorkspaceId>,
     beside: bool,
     row: Option<Point<f64, Logical>>,
+    one_each: bool,
 }
 
 #[derive(Debug)]
@@ -153,6 +177,20 @@ enum Answer {
 }
 
 impl Press {
+    fn takes_row(&mut self, point: Point<f64, Logical>) -> Option<Point<f64, Logical>> {
+        if !self.beside && !self.one_each {
+            return None;
+        }
+        let far = point - self.at;
+        let across = far.x.abs() >= LEAST_DRAG && far.x.abs() > far.y.abs();
+        let deciding = self.dragged.is_none();
+        let last = self
+            .row
+            .or_else(|| (across && deciding).then_some(self.at))?;
+        self.row = Some(point);
+        Some(last)
+    }
+
     fn closes(&self, pointer: Point<f64, Logical>, now: Instant) -> bool {
         let past = self.line.is_some_and(|line| pointer.y >= line);
         let flicked = now.saturating_duration_since(self.moved) <= FLICK_RECENT
@@ -541,6 +579,15 @@ impl Overview {
         self.selected.filter(|_| self.active)
     }
 
+    /// Whether a window selected is shown lifted, with its title: not on
+    /// a Mobile display, where its card is labeled.
+    pub fn lifts(&self, id: WindowId) -> bool {
+        self.places
+            .iter()
+            .find(|place| place.id == id)
+            .is_none_or(|place| !self.views[place.view].one_each)
+    }
+
     /// The window whose close button shows: the pointer is over it, and
     /// it is not being dragged.
     pub fn closer(&self) -> Option<WindowId> {
@@ -681,6 +728,7 @@ impl Overview {
                 && !ending
                 && self.workspace_at(point).is_none(),
             row: None,
+            one_each: false,
         }
     }
 
@@ -834,6 +882,7 @@ impl State {
             reduced: self.shell.desktop.animations.reduced,
             laid: false,
             search: Search::default(),
+            labels: Vec::new(),
         });
         self.lay_out_overview();
         self.select(self.focused());
@@ -1100,14 +1149,13 @@ impl State {
             overview.closer = None;
             return;
         }
-        if let Some(press) = overview.pressed.as_mut().filter(|press| press.beside) {
-            let far = point - press.at;
-            let across = far.x.abs() >= LEAST_DRAG && far.x.abs() > far.y.abs();
-            if let Some(last) = press.row.or_else(|| across.then_some(press.at)) {
-                press.row = Some(point);
-                self.overview_row_move(last.x - point.x);
-                return;
-            }
+        if let Some(last) = overview
+            .pressed
+            .as_mut()
+            .and_then(|press| press.takes_row(point))
+        {
+            self.overview_row_move(last.x - point.x);
+            return;
         }
         if let Some(press) = overview.pressed.as_mut()
             && let Some(id) = press.window
@@ -1135,6 +1183,7 @@ impl State {
                 }
                 press.dragged = Some(point);
                 press.line = line;
+                let press_one_each = press.one_each;
                 let streamed = press.stream.is_some();
                 let now = Instant::now();
                 let elapsed = now.saturating_duration_since(press.moved).as_secs_f64();
@@ -1158,8 +1207,9 @@ impl State {
                 } else if let Some(index) = overview.index_of(Some(id)) {
                     overview.places[index].motion.shift(by);
                 }
-                // Held over a card at the side, it waits there to slide over.
-                let over = overview.peek_at(point, now);
+                // Held over a card at the side, it waits there to slide over;
+                // on a Mobile display it is only taken down or put back.
+                let over = overview.peek_at(point, now).filter(|_| !press_one_each);
                 if over != overview.waiting.map(|(workspace, _)| workspace) {
                     overview.waiting = over.map(|workspace| (workspace, now));
                 }
@@ -1247,6 +1297,9 @@ impl State {
         let now = Instant::now();
         let line = self.close_line(point);
         let speed = self.overview_speed();
+        let mobile = self
+            .mobile_output()
+            .map(|output| output_area(&output).to_f64());
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
@@ -1268,14 +1321,16 @@ impl State {
             let closing = overview
                 .closer()
                 .filter(|&id| on_close_button(overview, id));
-            overview.pressed = Some(overview.press_at(
+            let mut press = overview.press_at(
                 &self.shell.windows,
                 &self.shell.workspaces,
                 &self.shell.streams,
                 (point, now),
                 closing,
                 line,
-            ));
+            );
+            press.one_each = mobile.is_some_and(|area| area.contains(point));
+            overview.pressed = Some(press);
             return;
         }
         let Some(press) = overview.pressed else {
@@ -1318,6 +1373,10 @@ impl State {
             return;
         }
         overview.mark_closing(false, speed, now);
+        if press.one_each {
+            self.mobile_let_go(press, point, workspace, carried);
+            return;
+        }
         match (press.window, press.dragged, workspace) {
             (Some(id), Some(_), _) => {
                 let from = press.from.map(|(from, _)| from);
@@ -1329,6 +1388,30 @@ impl State {
             (_, _, Some(workspace)) => self.overview_workspace(workspace),
             _ => {
                 let chosen = overview.place_at(&self.shell.windows, point, now);
+                self.close_overview(chosen);
+            }
+        }
+    }
+
+    fn mobile_let_go(
+        &mut self,
+        press: Press,
+        point: Point<f64, Logical>,
+        workspace: Option<WorkspaceId>,
+        carried: Option<Pose>,
+    ) {
+        match (press.window, press.dragged, workspace) {
+            (Some(id), Some(_), _) => {
+                self.drop_on_workspace(id, None, None, carried, true, false);
+            }
+            (_, _, Some(workspace)) => {
+                self.overview_workspace(workspace);
+                self.close_overview(self.focused());
+            }
+            _ => {
+                let chosen = self.shell.overview.as_ref().and_then(|overview| {
+                    overview.place_at(&self.shell.windows, point, Instant::now())
+                });
                 self.close_overview(chosen);
             }
         }
@@ -1717,7 +1800,11 @@ impl State {
 
     fn lay_out_strip(&self, overview: &mut Overview) {
         let mut old = std::mem::take(&mut overview.strip);
+        let mobile = self.mobile_output();
         for output in &self.shell.outputs {
+            if mobile.as_ref() == Some(output) {
+                continue;
+            }
             let Some(row) = self.shell.workspaces.row(&output.name()) else {
                 continue;
             };
@@ -1788,6 +1875,9 @@ impl State {
     }
 
     fn card_of(&self, output: &Output, strip: bool) -> Rectangle<f64, Logical> {
+        if self.mobile_output().as_ref() == Some(output) {
+            return mobile_card(usable_area(output), self.card_bottom_room(output));
+        }
         let size = output_area(output).size;
         card(
             usable_area(output),
@@ -1835,14 +1925,40 @@ impl State {
         &self,
         workspace: WorkspaceId,
         windows: Vec<(WindowId, Rectangle<i32, Logical>)>,
-        frame: Rectangle<f64, Logical>,
+        (frame, one_each): (Rectangle<f64, Logical>, bool),
     ) -> (Vec<Spread>, Vec<Spread>) {
+        if one_each {
+            return self.fill_card(windows, frame.to_i32_round());
+        }
         if self.shell.streams.of_workspace(workspace).is_none() {
             return self.spread_over(windows, inside(frame));
         }
         let card = frame.to_i32_round();
         let placed = windows.into_iter().map(|(id, _)| (id, card, 0)).collect();
         (placed, Vec::new())
+    }
+
+    fn fill_card(
+        &self,
+        windows: Vec<(WindowId, Rectangle<i32, Logical>)>,
+        card: Rectangle<i32, Logical>,
+    ) -> (Vec<Spread>, Vec<Spread>) {
+        let (dialogs, windows): (Vec<_>, Vec<_>) = windows
+            .into_iter()
+            .partition(|&(id, _)| self.attached_to(id).is_some());
+        let placed: Vec<Spread> = windows.into_iter().map(|(id, _)| (id, card, 0)).collect();
+        let over_parents = dialogs
+            .into_iter()
+            .filter_map(|(id, dialog)| {
+                let parent = self.attached_to(id)?;
+                let real = self.shell.window(parent)?.frame();
+                placed
+                    .iter()
+                    .any(|(placed, ..)| *placed == parent)
+                    .then(|| (id, over_placed_parent(dialog, real, card), 0))
+            })
+            .collect();
+        (placed, over_parents)
     }
 
     fn spread_over(
@@ -1866,37 +1982,56 @@ impl State {
         (placed, over_parents)
     }
 
+    fn windows_in_card(
+        &self,
+        workspace: WorkspaceId,
+        shown: bool,
+        area: Rectangle<i32, Logical>,
+    ) -> Vec<(WindowId, Rectangle<i32, Logical>)> {
+        self.shell
+            .windows
+            .iter()
+            .filter(|window| {
+                if window.sticky {
+                    shown
+                        && self.shell.shows(window)
+                        && area.to_f64().contains(center(window.frame()))
+                } else {
+                    window.workspace == workspace && window.shown()
+                }
+            })
+            .map(|window| (window.id, window.frame()))
+            .collect()
+    }
+
     fn lay_out_overview(&mut self) {
         let now = Instant::now();
         let speed = self.spread_speed();
         let mut laid = Vec::new();
         let mut views = Vec::new();
+        let mobile = self.mobile_output();
+        let mut labelled = Vec::new();
         for output in &self.shell.outputs {
             let Some(row) = self.shell.workspaces.row(&output.name()) else {
                 continue;
             };
+            let one_each = mobile.as_ref() == Some(output);
             let area = output_area(output);
-            let frame = self.card_of(output, row.ids().len() > 1);
+            let frame = self.card_of(output, row.ids().len() > 1 && !one_each);
             let view = views.len();
             for &workspace in row.ids() {
                 let shown = workspace == row.active();
-                let windows: Vec<(WindowId, Rectangle<i32, Logical>)> = self
-                    .shell
-                    .windows
-                    .iter()
-                    .filter(|window| {
-                        if window.sticky {
-                            shown
-                                && self.shell.shows(window)
-                                && area.to_f64().contains(center(window.frame()))
-                        } else {
-                            window.workspace == workspace && window.shown()
-                        }
-                    })
-                    .map(|window| (window.id, window.frame()))
-                    .collect();
+                let windows = self.windows_in_card(workspace, shown, area);
+                if one_each
+                    && let Some(&(own, _)) = windows
+                        .iter()
+                        .find(|&&(id, _)| self.attached_to(id).is_none())
+                {
+                    labelled.push((workspace, own, frame.size.w));
+                }
                 let first = laid.len();
-                let (placed, over_parents) = self.lay_out_card(workspace, windows, frame);
+                let (placed, over_parents) =
+                    self.lay_out_card(workspace, windows, (frame, one_each));
                 let group = first..first + placed.len();
                 laid.extend(
                     placed
@@ -1905,16 +2040,14 @@ impl State {
                         .map(|(id, frame, row)| (id, frame, group.clone(), row, workspace, view)),
                 );
             }
-            views.push(View::new(
-                output.clone(),
-                row.ids().to_vec(),
-                row.active(),
-                frame,
-            ));
+            let mut view = View::new(output.clone(), row.ids().to_vec(), row.active(), frame);
+            view.one_each = one_each;
+            views.push(view);
         }
         let Some(mut overview) = self.shell.overview.take() else {
             return;
         };
+        self.label_cards(&mut overview, &labelled);
         for view in &mut views {
             if let Some(old) = overview.views.iter().find(|old| old.output == view.output) {
                 view.follows(old, now, speed);
@@ -1971,6 +2104,56 @@ impl State {
         self.shell.overview = Some(overview);
     }
 
+    fn label_cards(&self, overview: &mut Overview, labelled: &[(WorkspaceId, WindowId, f64)]) {
+        let mut old = std::mem::take(&mut overview.labels);
+        for &(workspace, id, width) in labelled {
+            let Some(window) = self.shell.window(id) else {
+                continue;
+            };
+            let app_id = window.app_id();
+            if let Some(index) = old
+                .iter()
+                .position(|label| label.window == id && label.app_id == app_id)
+            {
+                let mut label = old.swap_remove(index);
+                label.workspace = workspace;
+                overview.labels.push(label);
+                continue;
+            }
+            let entry = self.desktop_entry(&app_id);
+            let read = |key: &str| {
+                entry
+                    .as_ref()?
+                    .locale_string("Desktop Entry", key, None)
+                    .ok()
+                    .map(String::from)
+                    .filter(|text| !text.is_empty())
+            };
+            let icon = window
+                .toplevel()
+                .and_then(|toplevel| icon_of(toplevel.wl_surface())?.name.clone())
+                .or_else(|| read("Icon"))
+                .unwrap_or_else(|| "application-x-executable".to_owned());
+            let name = read("Name")
+                .or_else(|| Some(window.title()).filter(|title| !title.is_empty()))
+                .unwrap_or_else(|| app_id.clone());
+            let room = (width - LABEL_ICON - LABEL_ICON_GAP).max(1.0);
+            let name = self.shell.typesetter.set(
+                &one_line(&name),
+                &self.shell.desktop.look.title_font,
+                Some(room),
+            );
+            overview.labels.push(CardLabel {
+                workspace,
+                window: id,
+                app_id,
+                icon,
+                name,
+                icon_id: Id::new(),
+            });
+        }
+    }
+
     fn select(&mut self, id: Option<WindowId>) {
         // A window waiting on its modal dialog is picked as the dialog, which
         // stays over it.
@@ -2013,9 +2196,10 @@ impl State {
             else {
                 continue;
             };
+            let lifts = overview.lifts(window.id);
             let place = &mut overview.places[index];
             let from = place.motion.pose(now, window.pose(now));
-            let frame = if lifted {
+            let frame = if lifted && lifts {
                 lift(place.frame.to_f64())
             } else {
                 place.frame.to_f64()
@@ -2023,6 +2207,7 @@ impl State {
             place.motion = Motion::new(Kind::Spread, from, Some(placed_pose(frame)), now, speed);
         }
         overview.title = id
+            .filter(|&id| overview.lifts(id))
             .and_then(|id| self.shell.windows.iter().find(|window| window.id == id))
             .map(Window::title)
             .filter(|title| !title.is_empty())

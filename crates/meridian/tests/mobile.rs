@@ -4,7 +4,7 @@
 
 mod support;
 
-use meridian::control::{Request, Response, Switch};
+use meridian::control::{Place, Request, Response, Switch};
 
 use support::{Heard, Session, Solid, frame, wait_until};
 
@@ -242,4 +242,85 @@ fn switched_to_mobile_the_windows_sharing_a_workspace_get_one_each() {
         "the window used last moved"
     );
     assert_eq!(session.window(first.id).workspace, 2);
+}
+
+fn overview_place(session: &Session, id: meridian::WindowId) -> Option<Place> {
+    match session.request(Request::Overview(None)) {
+        Response::Overview { places, .. } => places.into_iter().find(|place| place.id == id),
+        other => panic!("overview: {other:?}"),
+    }
+}
+
+fn overview_open(session: &Session) -> bool {
+    matches!(
+        session.request(Request::Overview(None)),
+        Response::Overview { active: true, .. }
+    )
+}
+
+fn two_in_the_overview(session: &Session) -> [support::solid::Running; 2] {
+    let (first, _) = session.open_window(Solid::new("first", 0xFF0000));
+    let (second, _) = session.open_window(Solid::new("second", 0x00FF00));
+    wait_until(|| workspaces(session) == (2, 2), "two workspaces");
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(session), "the overview open");
+    session.settle();
+    [first, second]
+}
+
+#[test]
+fn in_the_overview_a_mobile_display_s_window_fills_a_card_three_fifths_as_wide() {
+    let session = mobile();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000));
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let (width, height) = session.size;
+    let place = overview_place(&session, window.id).expect("a place for the window");
+    let card = (f64::from(width) * 0.6).round() as i32;
+    assert_eq!(
+        (place.x, place.width),
+        ((width - card) / 2, card),
+        "{place:?}"
+    );
+    let shape = f64::from(height) / f64::from(width);
+    assert!(
+        (f64::from(place.height) / f64::from(place.width) - shape).abs() < 0.01,
+        "{place:?}"
+    );
+}
+
+#[test]
+fn a_card_dragged_across_in_a_mobile_display_s_overview_takes_the_row_along() {
+    let session = mobile();
+    let _clients = two_in_the_overview(&session);
+    let (width, height) = session.size;
+    let middle = (width / 2, height / 2);
+    session.drag(middle, (middle.0 + width / 2, middle.1));
+    wait_until(
+        || workspaces(&session) == (2, 1),
+        "the first window's card shown",
+    );
+    assert!(overview_open(&session));
+    let on: Vec<u32> = session
+        .windows()
+        .iter()
+        .map(|window| window.workspace)
+        .collect();
+    assert!(on.contains(&1) && on.contains(&2), "a window moved: {on:?}");
+}
+
+#[test]
+fn a_card_at_the_side_tapped_in_a_mobile_display_s_overview_opens_its_window() {
+    let session = mobile();
+    let _clients = two_in_the_overview(&session);
+    let (_, height) = session.size;
+    session.click(40, height / 2);
+    wait_until(|| !overview_open(&session), "the overview closed");
+    assert_eq!(workspaces(&session), (2, 1));
+    let focused = session.windows().into_iter().find(|window| window.focused);
+    assert_eq!(
+        focused.map(|window| window.app_id).as_deref(),
+        Some("first")
+    );
 }

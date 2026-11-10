@@ -293,7 +293,7 @@ pub fn output_elements(
     let snapping = shell.snapping.as_ref();
     let overview = shell.overview.as_ref();
     let selected = overview.and_then(|overview| {
-        let id = overview.selected()?;
+        let id = overview.selected().filter(|&id| overview.lifts(id))?;
         let window = windows.iter().find(|window| window.id == id)?;
         let pose = overview.pose(id, now, window.pose(now))?;
         Some((id, pose, f64::from(window.frame().size.w)))
@@ -1388,6 +1388,7 @@ impl<'a> Painter<'a> {
         ringed: &[Option<WorkspaceId>],
     ) {
         let shown = overview.progress(self.now) as f32;
+        self.card_labels(output, overview);
         self.overview_strip(
             output,
             overview,
@@ -1451,6 +1452,51 @@ impl<'a> Painter<'a> {
                 && let Some(element) = self.elements.last_mut()
             {
                 element.opaque = vec![element.geometry];
+            }
+        }
+    }
+
+    fn card_labels(&mut self, output: &Output, overview: &Overview) {
+        let content = overview.content(self.now) as f32;
+        if content <= 0.0 || overview.labels.is_empty() {
+            return;
+        }
+        let origin = self.place.origin.to_f64();
+        let side = overview::LABEL_ICON;
+        let pixels = (side * self.place.scale.x).ceil() as u32;
+        for card in overview.cards(output, self.now) {
+            let Some(label) = overview
+                .labels
+                .iter()
+                .find(|label| label.workspace == card.workspace)
+            else {
+                continue;
+            };
+            let alpha = content * card.alpha;
+            let text = label.name.size;
+            let width = side + overview::LABEL_ICON_GAP + text.w;
+            let left = card.frame.loc.x + (card.frame.size.w - width) / 2.0;
+            let top = card.frame.loc.y + card.frame.size.h + overview::LABEL_BELOW;
+            let at = Point::from((
+                left + side + overview::LABEL_ICON_GAP,
+                top + (side - text.h) / 2.0,
+            ));
+            self.text(&label.name, at, (1.0, 1.0), overview::WHITE_INK, alpha);
+            let Some(icon) = self.assets.theme_icons.icon(&label.icon, (pixels, pixels)) else {
+                continue;
+            };
+            let area = Rectangle::new(Point::from((left, top)), (side, side).into());
+            if icon.symbolic {
+                let area = Rectangle::new(area.loc - origin, area.size);
+                self.icon(
+                    label.icon_id,
+                    icon.texture,
+                    area,
+                    overview::WHITE_INK,
+                    alpha,
+                );
+            } else {
+                self.texture(label.icon_id, area, &icon.texture, alpha);
             }
         }
     }

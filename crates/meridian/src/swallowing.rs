@@ -134,29 +134,30 @@ impl State {
     }
 
     fn is_terminal(&self, app_id: &str) -> bool {
-        if app_id.is_empty() || app_id.contains('/') {
-            return false;
-        }
-        let name = format!("applications/{app_id}.desktop");
-        let Some(path) = self
-            .data_directories()
-            .into_iter()
-            .map(|directory| directory.join(&name))
-            .find(|path| path.is_file())
-        else {
-            return false;
-        };
-        let entry = glib::KeyFile::new();
-        entry
-            .load_from_file(&path, glib::KeyFileFlags::NONE)
-            .is_ok()
-            && entry
+        self.desktop_entry(app_id).is_some_and(|entry| {
+            entry
                 .string_list("Desktop Entry", "Categories")
                 .is_ok_and(|categories| {
                     categories
                         .iter()
                         .any(|category| category == "TerminalEmulator")
                 })
+        })
+    }
+
+    pub(crate) fn desktop_entry(&self, app_id: &str) -> Option<glib::KeyFile> {
+        if app_id.is_empty() || app_id.contains('/') {
+            return None;
+        }
+        let name = format!("applications/{app_id}.desktop");
+        let path = self
+            .data_directories()
+            .into_iter()
+            .map(|directory| directory.join(&name))
+            .find(|path| path.is_file())?;
+        let entry = glib::KeyFile::new();
+        entry.load_from_file(&path, glib::KeyFileFlags::NONE).ok()?;
+        Some(entry)
     }
 
     fn data_directories(&self) -> Vec<PathBuf> {

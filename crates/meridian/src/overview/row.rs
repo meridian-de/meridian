@@ -31,6 +31,8 @@ pub(super) struct View {
     pub offset: Animated,
     /// Where fingers hold the row instead, while they do.
     pub held: Option<f64>,
+    /// A Mobile display's: a window to each card.
+    pub one_each: bool,
 }
 
 /// A card as it is drawn.
@@ -61,6 +63,7 @@ impl View {
             glide: Animated::at(1.0),
             offset: Animated::at(index as f64),
             held: None,
+            one_each: false,
         }
     }
 

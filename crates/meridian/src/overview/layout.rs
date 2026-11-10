@@ -61,6 +61,33 @@ pub(super) fn card(
     )
 }
 
+const MOBILE_CARD_SHARE: f64 = 0.6;
+/// Under a card of a Mobile display: how far below it its app's icon and
+/// name are, how large the icon is and how far from the name.
+pub const LABEL_BELOW: f64 = 12.0;
+pub const LABEL_ICON: f64 = 24.0;
+pub const LABEL_ICON_GAP: f64 = 8.0;
+
+pub(super) fn mobile_card(usable: Rectangle<i32, Logical>, bottom: f64) -> Rectangle<f64, Logical> {
+    let usable = usable.to_f64();
+    let top = f64::from(MARGIN);
+    let label = LABEL_BELOW + LABEL_ICON;
+    let shape = usable.size.h / usable.size.w.max(1.0);
+    let room = (usable.size.h - top - bottom - label).max(1.0);
+    let w = (usable.size.w * MOBILE_CARD_SHARE)
+        .min(room / shape)
+        .round();
+    let h = (w * shape).round();
+    Rectangle::new(
+        (
+            (usable.loc.x + (usable.size.w - w) / 2.0).round(),
+            (usable.loc.y + top + (room - h) / 2.0).round(),
+        )
+            .into(),
+        (w, h).into(),
+    )
+}
+
 pub(super) fn inside(card: Rectangle<f64, Logical>) -> Rectangle<i32, Logical> {
     let card = card.to_i32_round();
     Rectangle::new(
