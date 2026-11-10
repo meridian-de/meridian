@@ -26,6 +26,7 @@ use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     App, Component, Output, Sender, Surface, Timer,
+    canvas::Color,
     style::{Choices, Style},
 };
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -269,6 +270,7 @@ enum Message {
     Shown,
     Covered(String, bool),
     Behind(String, f32),
+    Tint(String, Option<Color>),
     Keyboard(bool, bool),
     Layouts(Layouts),
     Recording(bool),
@@ -327,6 +329,7 @@ struct Bars {
     placed: HashMap<String, Vec<Placement>>,
     covered: HashSet<String>,
     shades: HashMap<String, crate::edge::Shade>,
+    tints: HashMap<String, Color>,
     kept_on: Option<String>,
     now: Option<glib::DateTime>,
     tick: Option<Timer>,
@@ -381,6 +384,7 @@ impl Bars {
             placed: HashMap::new(),
             covered: HashSet::new(),
             shades: HashMap::new(),
+            tints: HashMap::new(),
             kept_on: None,
             now: None,
             tick: None,
@@ -858,6 +862,12 @@ impl Component for Bars {
             Message::Behind(output, light) => {
                 let shade = self.shades.entry(output).or_default();
                 *shade = shade.after(light);
+            }
+            Message::Tint(output, Some(color)) => {
+                self.tints.insert(output, color);
+            }
+            Message::Tint(output, None) => {
+                self.tints.remove(&output);
             }
             Message::Covered(output, covered) => {
                 if covered {

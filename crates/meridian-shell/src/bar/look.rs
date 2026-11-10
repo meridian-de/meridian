@@ -23,6 +23,7 @@ const SHADOW_ROOM: f32 = 10.0;
 const SCHEME_SIDES: f32 = 4.0;
 const ISLAND_SIDES: f32 = 3.0;
 const ATTACHED_SIDES: f32 = 6.0;
+const TINT_REACH: u32 = 16;
 
 pub(super) fn thickness(look: Look, height: f32) -> f32 {
     if look.floats() {
@@ -133,9 +134,15 @@ impl Bars {
                 let name = output.name.clone();
                 move |covered| Message::Covered(name.clone(), covered)
             });
-        if look == Look::Transparent {
+        let strip = if look.plateless() {
             let name = output.name.clone();
             strip.on_behind(move |light| Message::Behind(name.clone(), light))
+        } else {
+            strip
+        };
+        if look == Look::AppColor {
+            let name = output.name.clone();
+            strip.on_tint(TINT_REACH, move |tint| Message::Tint(name.clone(), tint))
         } else {
             strip
         }
@@ -191,10 +198,15 @@ impl Bars {
         };
         let height = self.height();
         match look {
-            Look::Transparent => {
-                let shade = self.shades.get(&output.name).copied().unwrap_or_default();
+            Look::Transparent | Look::AppColor => {
                 let bar = overlay([laid().margin(sides(SCHEME_SIDES))]).least(0.0, height);
-                edge::plateless(bar, shade)
+                match self.tints.get(&output.name) {
+                    Some(&color) if look == Look::AppColor => edge::tinted(bar, color),
+                    _ => {
+                        let shade = self.shades.get(&output.name).copied().unwrap_or_default();
+                        edge::plateless(bar, shade)
+                    }
+                }
             }
             Look::Scheme => {
                 let lanes = laid().margin(sides(SCHEME_SIDES));

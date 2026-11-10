@@ -62,7 +62,7 @@ impl EdgeStyle {
     }
 
     /// The style shown: `scheme`, `solid`, `floating`, `floating-bar`,
-    /// `attached` or `transparent`.
+    /// `attached`, `transparent` or `app-color`.
     pub fn shown(&self) -> String {
         self.settings
             .as_ref()
@@ -79,6 +79,22 @@ impl EdgeStyle {
         let Some(settings) = &self.settings else {
             return Vec::new();
         };
+        let mut offered = vec![
+            Choice::new("scheme", gettext("Default")),
+            Choice::new("solid", gettext("Solid")),
+            Choice::new("floating", gettext("Floating Islands")),
+            Choice::new("floating-bar", gettext("Floating Bar")),
+            Choice::new("attached", gettext("Attached")),
+            Choice::new("transparent", gettext("Transparent")),
+        ];
+        // Only the panel takes the color of the window under it.
+        let takes_app_color = settings
+            .settings_schema()
+            .filter(|schema| schema.has_key("style"))
+            .is_some_and(|schema| schema.key("style").range_check(&"app-color".to_variant()));
+        if takes_app_color {
+            offered.push(Choice::new("app-color", gettext("App Color")));
+        }
         let mut rows = vec![choices(
             ui,
             style,
@@ -86,14 +102,7 @@ impl EdgeStyle {
             "style",
             gettext("Style"),
             "",
-            vec![
-                Choice::new("scheme", gettext("Default")),
-                Choice::new("solid", gettext("Solid")),
-                Choice::new("floating", gettext("Floating Islands")),
-                Choice::new("floating-bar", gettext("Floating Bar")),
-                Choice::new("attached", gettext("Attached")),
-                Choice::new("transparent", gettext("Transparent")),
-            ],
+            offered,
             None,
         )];
         if self.shown() == "solid" {

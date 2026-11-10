@@ -1576,6 +1576,27 @@ fn a_transparent_bar_is_drawn_dark_over_light_and_light_over_dark() {
     });
 }
 
+#[test]
+fn an_app_color_bar_runs_on_into_the_window_under_it() {
+    let panel = Panel::start_with(&[(PANEL, "style", "'app-color'")]);
+    let compositor = panel.session.compositor();
+    let (width, top) = (compositor.outputs()[0].width, panel.usable_top());
+    let wallpaper = panel.screenshot().pixel(width / 3, top + 40);
+    // Along the bar's top, above its applets.
+    let bar = || panel.screenshot().pixel(width / 3, 1);
+    wait_until("the wallpaper through the bar", || bar() == wallpaper);
+    let _window = Window::open(compositor, "under");
+    let under = compositor.wait_window("under");
+    compositor.maximize(under.id, true);
+    compositor.settle();
+    let color = panel.screenshot().pixel(width / 3, top + 40);
+    assert_ne!(color, wallpaper);
+    wait_until("the window's colour along the bar", || bar() == color);
+    compositor.maximize(under.id, false);
+    compositor.minimize(under.id, true);
+    wait_until("the wallpaper through the bar again", || bar() == wallpaper);
+}
+
 /// Centered at the width set, its top corners curving out into the edge it
 /// hangs from.
 #[test]

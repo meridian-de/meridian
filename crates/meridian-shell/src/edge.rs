@@ -44,6 +44,9 @@ pub enum Look {
     Attached,
     /// No plate at all, what is on it light or dark by what is behind.
     Transparent,
+    /// Filled with the color along the top of the window below it, and
+    /// Transparent where no window is.
+    AppColor,
 }
 
 /// Whether what is behind a part with no plate reads as light or dark,
@@ -90,6 +93,7 @@ impl Look {
             "floating-bar" => Self::FloatingBar,
             "attached" => Self::Attached,
             "transparent" => Self::Transparent,
+            "app-color" => Self::AppColor,
             _ => Self::Scheme,
         }
     }
@@ -104,7 +108,13 @@ impl Look {
 
     /// Whether it is glass, while the session's style has glass.
     pub fn glass(self) -> bool {
-        !matches!(self, Self::Solid(_) | Self::Transparent)
+        !matches!(self, Self::Solid(_) | Self::Transparent | Self::AppColor)
+    }
+
+    /// Whether it has no plate of its own: what is on it is drawn light or
+    /// dark by what is behind.
+    pub fn plateless(self) -> bool {
+        matches!(self, Self::Transparent | Self::AppColor)
     }
 }
 
@@ -124,6 +134,18 @@ pub fn across<M>(style: &Style, edge: Edge, part: View<M>) -> View<M> {
 /// black shows more on it.
 pub fn solid<M>(part: View<M>, color: Color) -> View<M> {
     part.fill(color).foreground(text_on(color))
+}
+
+/// `part` filled with `color`, taken from the window it runs on into,
+/// gliding to the next it is given, what is on it white or near black,
+/// whichever shows more.
+pub fn tinted<M>(part: View<M>, color: Color) -> View<M> {
+    let shade = if text_on(color)[0] > 0.5 {
+        Shade::Dark
+    } else {
+        Shade::Light
+    };
+    plateless(part.fill(color).recolors(Spring::SWIFT), shade)
 }
 
 /// `part` with no plate, what is on it drawn for `shade` behind it, going

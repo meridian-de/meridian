@@ -8,7 +8,7 @@ once, each with settings of its own, such as a second clock for another city.
 
 ### Styles
 
-Settings > Panel offers six looks:
+Settings > Panel offers seven looks:
 
 - **Default** follows the light or dark style, edge to edge.
 - **Solid** is one colour, black to begin with, picked with the colour button
@@ -23,6 +23,10 @@ Settings > Panel offers six looks:
   their text and icons white over what is dark and near black over what is
   light. Over something about as light as it is dark they stay as they were,
   so they do not flicker.
+- **App Color** fills the bar with the colour along the top of the window
+  right under it, so that the app's header runs on up to the top of the
+  display, its text white or near black by that colour. Over the desktop,
+  the app grid or the overview it is Transparent. It is a phone's default.
 
 Floating Islands, Floating Bar and Attached take a width, from 30% to 100% of
 the display, centred. At 100% their sides line up with the edges of tiled
@@ -75,12 +79,13 @@ open beside it, and it fits between the panel and the bottom.
 
 ### Styles
 
-The dock takes the panel's six styles, set on its own, with its own colour
-for Solid. Floating Bar is the dock's default, and Transparent a phone's.
-Default and Solid run along the whole edge; the floating styles and Attached
-can too, with Along the Whole Edge, and otherwise are as long as what is on
-them, in the middle of the edge. Along the whole edge, the floating styles end
-as far in from the display's ends, and from the panel, as tiled windows do.
+The dock takes the panel's styles but App Color, set on its own, with its own
+colour for Solid. Floating Bar is the dock's default, and Transparent a
+phone's. Default and Solid run along the whole edge; the floating styles and
+Attached can too, with Along the Whole Edge, and otherwise are as long as what
+is on them, in the middle of the edge. Along the whole edge, the floating
+styles end as far in from the display's ends, and from the panel, as tiled
+windows do.
 
 ### When it shows
 

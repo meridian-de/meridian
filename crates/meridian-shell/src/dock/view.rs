@@ -121,7 +121,7 @@ impl Row {
             .on_output(Message::OnOutput)
             .on_shown(Message::Shown)
             .on_covered(Message::Covered);
-        if self.look() == Look::Transparent {
+        if self.look().plateless() {
             dock.on_behind(Message::Behind)
         } else {
             dock
@@ -157,7 +157,7 @@ impl Row {
         let content = overlay(layers).expand(true, true).offset(dx, dy);
         let content = match foreground(style, look) {
             Some(color) => content.foreground(color),
-            None if look == Look::Transparent => edge::plateless(content, self.shade),
+            None if look.plateless() => edge::plateless(content, self.shade),
             None => content,
         };
         let content = if self.following {
@@ -190,7 +190,7 @@ impl Row {
         };
         let (left, right) = self.plate_ends(laid);
         let plate = match look {
-            Look::Transparent => return Vec::new(),
+            Look::Transparent | Look::AppColor => return Vec::new(),
             Look::Scheme => edge::across(style, on.edge, empty()),
             Look::Solid(color) => edge::solid(empty(), color),
             Look::FloatingBar => empty().radius(PLATE_RADIUS).part(style, Tier::Bar),
@@ -479,7 +479,7 @@ fn foreground(style: &Style, look: Look) -> Option<Color> {
         Look::Solid(color) => Some(edge::text_on(color)),
         Look::Scheme | Look::Attached if style.glass => Some(style.glass(Tier::Bar).foreground),
         Look::Scheme | Look::Attached => Some(style.dialog.foreground),
-        Look::FloatingBar | Look::Floating | Look::Transparent => None,
+        Look::FloatingBar | Look::Floating | Look::Transparent | Look::AppColor => None,
     }
 }
 
