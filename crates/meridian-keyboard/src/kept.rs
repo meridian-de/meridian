@@ -139,11 +139,14 @@ impl Kept {
             .map_or(0, |behaviour| behaviour.int("tile-gap-outer").max(1))
     }
 
+    /// The mode kept for `orientation`, else the device's default.
     pub fn mode(&self, orientation: Orientation) -> Mode {
         self.settings.as_ref().map_or(Mode::Docked, |settings| {
-            Mode::from_nick(&settings.string(&orientation.key("mode")))
+            let mode = meridian_device::value(settings, &orientation.key("mode"));
+            Mode::from_nick(mode.str().unwrap_or_default())
         })
     }
+
 
     pub fn set_mode(&self, orientation: Orientation, mode: Mode) {
         self.write(&orientation.key("mode"), &mode.nick().to_variant());
@@ -310,7 +313,11 @@ impl Kept {
             behaviour.connect_changed(None, move |_, key| {
                 if matches!(
                     key,
-                    "edge-tiling" | "window-gaps" | "tile-gap-outer" | "on-screen-keyboard-pinned"
+                    "edge-tiling"
+                        | "window-gaps"
+                        | "tile-gap-outer"
+                        | "on-screen-keyboard-pinned"
+                        | meridian_device::DEVICE_TYPE
                 ) {
                     changed();
                 }

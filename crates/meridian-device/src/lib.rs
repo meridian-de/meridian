@@ -18,6 +18,7 @@ pub const LAYOUT: &str = "layout";
 
 const PANEL_SCHEMA: &str = "org.meridian.panel";
 const DOCK_SCHEMA: &str = "org.meridian.dock";
+const KEYBOARD_SCHEMA: &str = "org.meridian.keyboard";
 const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
 const SCREENSAVER_SCHEMA: &str = "org.gnome.desktop.screensaver";
 const HOSTNAMED_PATIENCE_MS: i32 = 2000;
@@ -61,8 +62,19 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         &[Device::Phone],
         "true",
     ),
-    (DOCK_SCHEMA, "applets", &[Device::Phone], "[('center', 'apps')]"),
+    (
+        DOCK_SCHEMA,
+        "applets",
+        &[Device::Phone],
+        "[('center', 'apps')]",
+    ),
     (DOCK_SCHEMA, "show-running-apps", &[Device::Phone], "false"),
+    (
+        KEYBOARD_SCHEMA,
+        "mode-landscape",
+        &[Device::Phone],
+        "'floating'",
+    ),
 ];
 
 impl Device {

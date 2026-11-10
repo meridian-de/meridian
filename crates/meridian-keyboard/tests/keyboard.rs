@@ -1322,6 +1322,20 @@ fn docked_the_keys_keep_the_room_windows_keep_from_the_sides() {
     editor.wait_typed("q");
 }
 
+/// A phone on its side floats its keys until set otherwise, so that the
+/// app keeps its whole height.
+#[test]
+fn a_phone_on_its_side_floats_its_keys() {
+    let keyboard = Keyboard::start_with(Session::builder().setting(
+        "org/meridian/behaviour",
+        "device-type",
+        "'phone'",
+    ));
+    keyboard.bring_up();
+    let surface = keyboard.surface().expect("the keyboard's surface");
+    assert!(surface.width < keyboard.display_width(), "{surface:?}");
+}
+
 #[test]
 fn the_pin_keeps_the_keys_up_and_lets_them_go() {
     let keyboard = Keyboard::start();

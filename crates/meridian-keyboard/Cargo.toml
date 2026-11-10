@@ -13,6 +13,7 @@ gio.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
 meridian-control.workspace = true
+meridian-device.workspace = true
 meridian-emoji.workspace = true
 meridian-i18n.workspace = true
 meridian-malloc.workspace = true
