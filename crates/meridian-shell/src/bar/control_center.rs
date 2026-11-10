@@ -141,6 +141,7 @@ pub(super) enum Event {
     TakeOff(String),
     ControlPlaced(String, Placed),
     GridPlaced(Placed),
+    TilesRoom(f32),
     AddPlaced(Placed),
     ResetPlaced(Placed),
     Reset,
@@ -219,6 +220,7 @@ pub(super) struct Center {
     custom: custom::Custom,
     notices: notices::Notices,
     pulled: bool,
+    tiles_room: Option<f32>,
     torch: Option<torch::Torch>,
 }
 
@@ -281,6 +283,7 @@ impl Center {
             custom: custom::Custom::new(sender),
             notices: notices::Notices::default(),
             pulled: false,
+            tiles_room: None,
             torch: torch::Torch::find(),
         }
     }
@@ -667,6 +670,7 @@ impl Bars {
             Event::TakeOff(id) => self.take_off(&id),
             Event::ControlPlaced(id, placed) => self.center.editing.placed(id, placed),
             Event::GridPlaced(placed) => self.center.editing.grid = Some(placed),
+            Event::TilesRoom(height) => self.center.tiles_room = Some(height),
             Event::AddPlaced(placed) => self.center.editing.add = Some(placed),
             Event::ResetPlaced(placed) => self.center.editing.reset = Some(placed),
             Event::Reset => self.reset_pressed(),
@@ -942,7 +946,7 @@ impl Bars {
         let center = &self.center;
         let keyed = |page: Page| {
             self.page_view(style, page)
-                .margin(self.under_header())
+                .margin(self.under_header(page))
                 .key(page)
                 .animate(TURN)
         };

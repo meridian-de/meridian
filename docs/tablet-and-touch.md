@@ -115,7 +115,8 @@ A finger down from the top edge brings the Control Center in the same way,
 sliding down from under the panel and back up under it as it goes. It
 takes the whole screen rather than a card: the row of buttons, a page of
 tiles and then the notifications, or with the display on its side the
-tiles on the left half and the notifications on the right. A
+notifications on the left half and the tiles on the right, level with the
+time and with as many rows to a page as the height holds. A
 finger swiped up over it, a finger up from the bottom edge or three fingers
 up take it away before anything else; so do Escape and a tap on its
 background. The panel itself

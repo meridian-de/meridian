@@ -437,7 +437,7 @@ impl Bars {
             return pills;
         }
         let sizes: Vec<Size> = shown.iter().map(|&(_, size)| size).collect();
-        let placed = layout::pack(&sizes, self.center.rows());
+        let placed = layout::pack(&sizes, self.tile_rows());
         let count = layout::page_count(&placed);
         let showing = self.center.tile_page.min(whole(count - 1));
         let pitch = self.tile_pitch();
@@ -516,6 +516,26 @@ impl Bars {
         }
         parts.extend(pills);
         Some(column(parts))
+    }
+
+    pub(super) fn tile_rows(&self) -> u32 {
+        let room = self
+            .whole_on()
+            .filter(|output| Self::sideways(output))
+            .and(self.center.tiles_room);
+        room.map_or_else(
+            || self.center.rows(),
+            |room| {
+                let fit = (room - DOTS_ABOVE - crate::app_grid::DOTS + SPACING) / (TILE + SPACING);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a few rows, at least the two a large tile takes"
+                )]
+                let rows = fit.floor().max(2.0) as u32;
+                rows
+            },
+        )
     }
 
     fn settings_page(&self, control: &Control) -> Option<&'static str> {

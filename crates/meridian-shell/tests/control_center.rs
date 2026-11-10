@@ -2927,10 +2927,10 @@ fn mobile_layout_shows_with_a_touchscreen_and_flips_the_layout() {
     center.open_menu();
     center.click(NETWORK_TOGGLE);
     wait_until("the Mobile layout", || layout() == "'mobile'");
-    // Mobile, the card is over the whole display: its content starts at
-    // the display's left and right under the bar's header, where the
-    // card's starts its 380 px and 12 px margin from the right, and its
-    // 12 px gap lower than the bar.
+    // Mobile, the card is over the whole display, which is on its side:
+    // the tiles take its right half, from its middle, beside the bar's
+    // header, where the card's start its 380 px and 12 px margin from the
+    // right, and its 12 px gap lower than the bar.
     let compositor = center.session.compositor();
     wait_until("the Control Center over the whole display", || {
         compositor
@@ -2940,7 +2940,7 @@ fn mobile_layout_shows_with_a_touchscreen_and_flips_the_layout() {
     });
     compositor.settle();
     let (x, y) = NETWORK_TOGGLE;
-    center.click((x - (960 - 12 - 380), y - 12 + HEADER_ROOM));
+    center.click((x - (960 - 12 - 380) + 960 / 2, y - 12));
     wait_until("the Desktop layout", || layout() == "'desktop'");
 }
 
@@ -5303,6 +5303,42 @@ fn on_a_mobile_display_the_bar_becomes_the_header_of_the_control_center() {
     wait_until("the header further in", || {
         compositor.settle();
         first_drawn().is_some_and(|x| (60..70).contains(&x))
+    });
+}
+
+#[test]
+fn on_a_mobile_display_on_its_side_a_page_of_tiles_fits_its_height() {
+    // The large player in two rows, two tiles beside it, and a third under
+    // them in a third row: on the next page with two rows a page.
+    const THIRD_ROW: (i32, i32) = (520, 240);
+    const EMPTY: (i32, i32) = (520, 600);
+    let center = Center::start_with(&[
+        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/meridian/control-center", "visible-rows", "2"),
+        (
+            "org/meridian/control-center",
+            "layout",
+            "[('media', 'large'), ('mobile-layout', 'medium'), ('dark-style', 'medium'), \
+             ('do-not-disturb', 'medium')]",
+        ),
+    ]);
+    center
+        .session
+        .compositor()
+        .fake(meridian_testing::Fake::Touchscreen(true));
+    activate(&center, "control-center", Vec::new());
+    let compositor = center.session.compositor();
+    wait_until("the third row on the first page", || {
+        compositor.settle();
+        let image = center.screenshot();
+        let (tile, empty) = (
+            image.pixel(THIRD_ROW.0, THIRD_ROW.1),
+            image.pixel(EMPTY.0, EMPTY.1),
+        );
+        (0..3)
+            .map(|channel| u32::from(tile[channel].abs_diff(empty[channel])))
+            .sum::<u32>()
+            > 30
     });
 }
 

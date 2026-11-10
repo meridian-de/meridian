@@ -1,10 +1,11 @@
 //! The Control Center over the whole of a Mobile display, under the bar and
 //! over the dock: the card's top row, tiles and notifications on the
 //! backdrop the app grid has, reaching up under the bar and its header and
-//! down to the bottom edge, or with the display on its side the tiles on
-//! the left half and the notifications on the right. A finger down from
-//! the top edge brings it in, and Meridian poses it while the finger has
-//! it. The tray is there too, behind a chevron in the top row.
+//! down to the bottom edge, or with the display on its side the
+//! notifications on the left half and the tiles on the right, a page of
+//! them as many rows as fit. A finger down from the top edge brings it in,
+//! and Meridian poses it while the finger has it. The tray is there too,
+//! behind a chevron in the top row.
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
@@ -82,14 +83,22 @@ impl Bars {
                 .expand(true, true)
                 .key("notices")
         });
-        // The tiles at their own height, the notifications taking the rest.
+        // The tiles at their own height, the notifications taking the rest;
+        // on its side the tiles take the rest of their half, which tells how
+        // many rows of them fit.
+        let sideways = Self::sideways(output);
         let mut tiles = vec![self.top_row(style)];
         tiles.extend(self.tray_row(style));
-        tiles.extend(
-            self.controls_view(style)
-                .map(|controls| controls.expand(true, false)),
-        );
-        if !Self::sideways(output) {
+        tiles.extend(self.controls_view(style).map(|controls| {
+            if sideways {
+                overlay([controls.align(Align::Fill, Align::Start)])
+                    .expand(true, true)
+                    .on_placed(|placed| Message::Center(Event::TilesRoom(placed.height)))
+            } else {
+                controls.expand(true, false)
+            }
+        }));
+        if !sideways {
             tiles.push(notices);
             return column(tiles).spacing(SPACING);
         }
@@ -99,17 +108,26 @@ impl Bars {
                 .most_across(inside)
                 .align(Align::Start, Align::Fill)
         };
+        // The tiles beside the header, level with its time, and the
+        // notifications under it.
+        let under_header = Sides {
+            top: self.header_room(&output.name),
+            ..Sides::default()
+        };
         row([
+            half(column([notices])).margin(under_header),
             half(column(tiles).spacing(SPACING)),
-            half(column([notices])),
         ])
         .spacing(CARD_PADDING.left + CARD_PADDING.right)
     }
 
-    pub(super) fn under_header(&self) -> Sides {
+    pub(super) fn under_header(&self, page: Page) -> Sides {
         let Some(output) = self.whole_on() else {
             return Sides::default();
         };
+        if page == Page::Card && Self::sideways(output) {
+            return Sides::default();
+        }
         Sides {
             top: self.header_room(&output.name),
             ..Sides::default()
