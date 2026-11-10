@@ -2,8 +2,8 @@
 //! only one, while the Layout setting or a phone's own default says so.
 //! Each app's own window fills the room the panel and the dock leave and is
 //! held maximized, with no room around it: it is not restored, moved or
-//! tiled there, and its app is told it cannot be maximized, so that it
-//! leaves that button out. Dialogs, pictures in pictures and windows of a
+//! tiled there, it has no titlebar of Meridian's, and its app is told it
+//! cannot be maximized or minimized, so that it leaves those buttons out. Dialogs, pictures in pictures and windows of a
 //! single size float as they would elsewhere, and a display plugged in lays
 //! windows out as a desktop does.
 //!
@@ -83,6 +83,7 @@ impl State {
         };
         let held = self.mobile_holds(window);
         let fills = window.fills();
+        let retitled = window.held_filling != held;
         let client = window.toplevel().and_then(|toplevel| {
             toplevel.with_asked(|state| state.held_maximized = held);
             if toplevel.configured() {
@@ -93,8 +94,13 @@ impl State {
         if let Some(client) = client {
             self.unfit_app(&client);
         }
+        if let Some(window) = self.shell.window_mut(id) {
+            window.held_filling = held;
+        }
         if held && !fills {
             self.set_maximized(id, true);
+        } else if retitled {
+            self.refit(id);
         }
     }
 

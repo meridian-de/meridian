@@ -114,6 +114,8 @@ pub enum Heard {
     Decorated(bool),
     /// Whether the compositor said its window can be maximized.
     Maximizable(bool),
+    /// Whether the compositor said its window can be minimized.
+    Minimizable(bool),
     /// A popup it opened is shown.
     PopupShown,
     /// The compositor dismissed a popup it opened.

@@ -252,6 +252,14 @@ impl State {
 
     pub(crate) fn open(&mut self, id: WindowId) {
         self.apply_titlebar_rule(id);
+        // Before any size is worked out, which a titlebar would take from.
+        let held = self
+            .shell
+            .window(id)
+            .is_some_and(|window| self.mobile_holds(window));
+        if let Some(window) = self.shell.window_mut(id) {
+            window.held_filling = held;
+        }
         let in_place_of = self.terminal_to_swallow(id);
         if let Some(window) = self.shell.window_mut(id) {
             window.in_place_of = in_place_of;

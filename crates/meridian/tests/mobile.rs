@@ -6,7 +6,7 @@ mod support;
 
 use meridian::control::{Place, Request, Response, Switch};
 
-use support::{Heard, Session, Solid, frame, wait_until};
+use support::{Decorations, Heard, Session, Solid, frame, wait_until};
 
 fn mobile() -> Session {
     Session::configured(|config| config.desktop.behaviour.mobile_layout = true)
@@ -50,15 +50,38 @@ fn a_window_on_a_mobile_display_stays_maximized_and_in_place() {
 }
 
 #[test]
-fn an_app_on_a_mobile_display_is_told_its_window_cannot_be_maximized_and_elsewhere_that_it_can() {
+fn an_app_on_a_mobile_display_is_told_its_window_cannot_be_maximized_or_minimized() {
     let session = Session::start();
     let (client, _) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200).with_input());
     let heard = client.heard();
     heard.wait_for("maximizable", |heard| *heard == Heard::Maximizable(true));
+    heard.wait_for("minimizable", |heard| *heard == Heard::Minimizable(true));
+    let mark = heard.mark();
     session.change_settings(|desktop| desktop.behaviour.mobile_layout = true);
-    heard.wait_for("not maximizable", |heard| {
+    heard.wait_since(mark, "not maximizable", |heard| {
         *heard == Heard::Maximizable(false)
     });
+    heard.wait_since(mark, "not minimizable", |heard| {
+        *heard == Heard::Minimizable(false)
+    });
+}
+
+#[test]
+fn a_window_framed_by_meridian_has_no_titlebar_on_a_mobile_display() {
+    let session = mobile();
+    let (_client, window) = session.open_window(
+        Solid::new("framed", 0xFF0000)
+            .size(300, 200)
+            .decorations(Decorations::Server),
+    );
+    let (width, height) = session.size;
+    wait_until(
+        || frame(&session.window(window.id)) == (0, 0, width, height),
+        "the window filling the display",
+    );
+    session.settle();
+    let shot = session.screenshot();
+    support::assert_color(&shot, (width / 2, 5), support::RED);
 }
 
 #[test]

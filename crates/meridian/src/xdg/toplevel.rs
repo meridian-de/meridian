@@ -76,8 +76,9 @@ pub struct ToplevelState {
     pub states: States,
     /// Who draws its frame, told to a toplevel that asked about it.
     pub decoration: Option<Mode>,
-    /// Held maximized, as on a phone's display: told it cannot be
-    /// maximized, it leaves out a button that would do nothing.
+    /// Held maximized, as on a Mobile display: told it cannot be
+    /// maximized or minimized, it leaves out buttons that would do
+    /// nothing.
     pub held_maximized: bool,
 }
 
@@ -316,7 +317,11 @@ impl Toplevel {
                 capabilities
                     .into_iter()
                     .filter(|&capability| {
-                        !asked.held_maximized || capability != WmCapabilities::Maximize
+                        !asked.held_maximized
+                            || !matches!(
+                                capability,
+                                WmCapabilities::Maximize | WmCapabilities::Minimize
+                            )
                     })
                     .flat_map(|capability| u32::from(capability).to_ne_bytes())
                     .collect(),

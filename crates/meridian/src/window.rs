@@ -111,6 +111,9 @@ pub struct Window {
     pub shadow: Option<bool>,
     /// A rule keeps the titlebar off its frame.
     pub titlebar_off: bool,
+    /// Held filling a Mobile display, where it has no titlebar: it closes
+    /// from the overview.
+    pub held_filling: bool,
     /// Placed on its first map, and left where the user put it afterwards.
     pub placed: bool,
     /// What of an output it lies over.
@@ -252,6 +255,7 @@ impl Window {
             wants_frame: false,
             shadow: None,
             titlebar_off: false,
+            held_filling: false,
             placed: false,
             fit: Fit::Floating,
             fullscreen_on: None,
@@ -767,7 +771,7 @@ impl Window {
 
     /// The titlebar's height out of fullscreen.
     pub fn framed_titlebar_height(&self) -> i32 {
-        if self.decorated && !self.titlebar_off {
+        if self.decorated && !self.titlebar_off && !self.held_filling {
             titlebar::HEIGHT
         } else {
             0
