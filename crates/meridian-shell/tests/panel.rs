@@ -2321,8 +2321,35 @@ fn a_phone_s_bar_is_taller_until_its_height_is_set() {
 fn a_phone_s_bar_keeps_clear_of_its_corners() {
     let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
     wait_until("the phone's bar", || panel.usable_top() == 40);
-    panel.session.compositor().click(34, 20);
-    wait_until("Search to open past the Space", || search_shown(&panel));
+    // Where the first thing drawn on the bar is, from its left end.
+    let first_drawn = || {
+        let image = panel.screenshot();
+        (0..panel.usable_top())
+            .filter_map(|y| {
+                let end = image.pixel(0, y);
+                (0..200).find(|&x| {
+                    image
+                        .pixel(x, y)
+                        .iter()
+                        .zip(end)
+                        .any(|(&channel, end)| channel.abs_diff(end) > 40)
+                })
+            })
+            .min()
+            .unwrap_or(200)
+    };
+    let kept = first_drawn();
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.meridian.panel",
+        "layouts",
+        "{'': [('start', 'clock'), ('end', 'control-center')]}",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the time nearer the end without the Space", || {
+        first_drawn() + 10 < kept
+    });
 }
 
 #[test]

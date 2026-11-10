@@ -5172,6 +5172,32 @@ fn on_a_mobile_display_banners_are_centred() {
     );
 }
 
+fn activate(center: &Center, name: &str, parameters: Vec<Variant>) {
+    center
+        .session
+        .session_bus()
+        .connect()
+        .call_sync(
+            Some("org.meridian.Shell"),
+            "/org/meridian/Shell",
+            "org.gtk.Actions",
+            "Activate",
+            Some(
+                &(
+                    name,
+                    parameters,
+                    std::collections::HashMap::<String, Variant>::new(),
+                )
+                    .to_variant(),
+            ),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the action run");
+}
+
 #[test]
 fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
     let center = Center::start_with(&[("org/meridian/behaviour", "layout", "'mobile'")]);
@@ -5182,8 +5208,14 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
             .into_iter()
             .find(|layer| layer.namespace == "control-center")
     };
-    for close in ["button", "Escape"] {
-        center.click(STATUS);
+    center.click(STATUS);
+    compositor.settle();
+    assert!(
+        whole().is_none() && !center.menu_shown(),
+        "the bar opened it"
+    );
+    for close in ["Escape", "background"] {
+        activate(&center, "control-center", Vec::new());
         wait_until("the Control Center", || whole().is_some());
         compositor.settle();
         let layer = whole().expect("the Control Center");
@@ -5194,10 +5226,10 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
             "{layer:?}"
         );
         assert!(!center.menu_shown(), "a card shown too");
-        if close == "button" {
-            center.click(STATUS);
-        } else {
+        if close == "Escape" {
             center.key("Escape");
+        } else {
+            center.click((usable.x + usable.width / 2, usable.y + usable.height - 8));
         }
         wait_until(&format!("the Control Center gone by {close}"), || {
             whole().is_none()

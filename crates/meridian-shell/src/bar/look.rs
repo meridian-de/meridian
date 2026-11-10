@@ -112,6 +112,13 @@ impl Bars {
         } else {
             bar
         };
+        // On a Mobile display it only shows: a finger down from anywhere on
+        // it is Meridian's, bringing the Control Center in.
+        let root = if self.mobile_bar(&output.name) {
+            root.inert()
+        } else {
+            root
+        };
         let name = output.name.clone();
         layer(&output.name, options, root)
             .on_made(move |surface| Message::Made(name.clone(), surface))

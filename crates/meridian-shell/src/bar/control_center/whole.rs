@@ -29,6 +29,10 @@ impl Bars {
         crate::mobile::display(&self.outputs).filter(|mobile| mobile.name == open.output)
     }
 
+    pub(in crate::bar) fn mobile_bar(&self, output: &str) -> bool {
+        crate::mobile::display(&self.outputs).is_some_and(|mobile| mobile.name == output)
+    }
+
     pub(super) fn sideways(output: &Output) -> bool {
         output.width > output.height
     }

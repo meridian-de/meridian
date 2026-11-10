@@ -33,8 +33,8 @@ pub enum Device {
     Desktop,
 }
 
-const PHONE_PANEL: &str = "{'': [('start', 'space'), ('start', 'search'), ('start', 'clock'), \
-     ('end', 'tray'), ('end', 'privacy'), ('end', 'control-center'), ('end', 'space#2')]}";
+const PHONE_PANEL: &str = "{'': [('start', 'space'), ('start', 'clock'), \
+     ('end', 'privacy'), ('end', 'control-center'), ('end', 'space#2')]}";
 
 const PHONE_CONTROLS: &str = "[('network', 'medium'), ('media', 'large'), \
      ('mobile-data', 'medium'), ('bluetooth', 'medium'), ('do-not-disturb', 'small'), \

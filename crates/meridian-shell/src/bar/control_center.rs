@@ -772,7 +772,11 @@ impl Bars {
         }
         indicators.extend(self.network_indicators());
         indicators.extend(self.bluetooth_indicator());
-        if let Some((level, silent)) = center.volume() {
+        // A Mobile display's bar takes no taps: the volume, which only
+        // opens the card, and the power button are left to the Control
+        // Center.
+        let mobile = self.mobile_bar(&spot.output);
+        if let Some((level, silent)) = center.volume().filter(|_| !mobile) {
             indicators
                 .push(symbol(volume_icon(level, silent), ICON).align(Align::Center, Align::Center));
         }
@@ -792,7 +796,10 @@ impl Bars {
             }
             indicators.push(row(shown).spacing(BATTERY_SPACING));
         }
-        indicators.push(icon("system-shutdown-symbolic", ICON).align(Align::Center, Align::Center));
+        if !mobile {
+            indicators
+                .push(icon("system-shutdown-symbolic", ICON).align(Align::Center, Align::Center));
+        }
         let output = spot.output.clone();
         let button = self
             .button(
