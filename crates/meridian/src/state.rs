@@ -1028,8 +1028,8 @@ impl State {
         if previous.night_light != self.shell.desktop.night_light {
             self.follow_night_light();
         }
-        if previous.behaviour.phone != self.shell.desktop.behaviour.phone {
-            self.fit_all_to_phone();
+        if previous.behaviour.mobile_layout != self.shell.desktop.behaviour.mobile_layout {
+            self.fit_all_to_layout();
         }
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();

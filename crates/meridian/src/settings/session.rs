@@ -193,7 +193,7 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 24] = [
+const BEHAVIOUR_KEYS: [&str; 25] = [
     "resize-with-right-button",
     "edge-tiling",
     "cascade-windows",
@@ -216,6 +216,7 @@ const BEHAVIOUR_KEYS: [&str; 24] = [
     "on-screen-keyboard-pinned",
     "bottom-edge-gestures",
     meridian_device::DEVICE_TYPE,
+    meridian_device::LAYOUT,
     "pointer-hides-while-typing",
     "pointer-hides-when-still",
 ];
@@ -504,7 +505,7 @@ impl Store {
             desktop.behaviour.on_screen_keyboard_pinned =
                 behaviour.boolean("on-screen-keyboard-pinned");
             let device = meridian_device::Device::of(Some(behaviour));
-            desktop.behaviour.phone = device == meridian_device::Device::Phone;
+            desktop.behaviour.mobile_layout = meridian_device::mobile_layout(Some(behaviour));
             desktop.behaviour.handheld = device.handheld();
             desktop.behaviour.double_tap_to_wake = followed_device(behaviour, "double-tap-to-wake")
                 .get()

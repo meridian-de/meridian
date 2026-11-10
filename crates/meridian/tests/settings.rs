@@ -592,3 +592,31 @@ fn set_as_a_phone_the_session_fills_its_display_with_each_window() {
         "the window maximized",
     );
 }
+
+#[test]
+fn a_tablet_in_the_mobile_layout_fills_its_display_and_a_phone_in_the_desktop_one_does_not() {
+    let keyfile = Keyfile::new(&[(
+        "org/meridian/behaviour",
+        &[("device-type", "'tablet'"), ("layout", "'mobile'")],
+    )]);
+    let session = keyfile.session();
+    let (_client, window) = session.open_window(Solid::new("held", 0xFF0000).size(300, 200));
+    let maximized = |session: &Session, id| {
+        session
+            .windows()
+            .iter()
+            .any(|shown| shown.id == id && shown.maximized)
+    };
+    wait_until(|| maximized(&session, window.id), "the window maximized");
+    keyfile.write(&[(
+        "org/meridian/behaviour",
+        &[("device-type", "'phone'"), ("layout", "'desktop'")],
+    )]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let (_other, free) = session.open_window(Solid::new("free", 0x00FF00).size(300, 200));
+    session.settle();
+    assert!(
+        !maximized(&session, free.id),
+        "a window maximized on a phone in the Desktop layout"
+    );
+}

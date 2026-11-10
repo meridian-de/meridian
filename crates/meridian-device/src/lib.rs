@@ -12,6 +12,9 @@ pub const BEHAVIOUR_SCHEMA: &str = "org.meridian.behaviour";
 /// Which device the session is on: `automatic`, as its chassis tells, or
 /// one named.
 pub const DEVICE_TYPE: &str = "device-type";
+/// How the built-in display is laid out: `automatic`, as its device
+/// type, `mobile` or `desktop`.
+pub const LAYOUT: &str = "layout";
 
 const PANEL_SCHEMA: &str = "org.meridian.panel";
 const DOCK_SCHEMA: &str = "org.meridian.dock";
@@ -122,6 +125,19 @@ impl Device {
         static OF_THIS_MACHINE: OnceLock<Device> = OnceLock::new();
         *OF_THIS_MACHINE
             .get_or_init(|| chassis().map_or(Self::Desktop, |chassis| Self::of_chassis(&chassis)))
+    }
+}
+
+/// Whether the built-in display, or the only one, is in the Mobile layout,
+/// as `behaviour` says: by its Layout, or by the device on Automatic.
+pub fn mobile_layout(behaviour: Option<&gio::Settings>) -> bool {
+    let layout = behaviour
+        .filter(|behaviour| has_key(behaviour, LAYOUT))
+        .map(|behaviour| behaviour.string(LAYOUT));
+    match layout.as_deref() {
+        Some("mobile") => true,
+        Some("desktop") => false,
+        _ => Device::of(behaviour) == Device::Phone,
     }
 }
 
@@ -274,6 +290,22 @@ mod tests {
         assert_eq!(Device::of(Some(&behaviour)), Device::Phone);
         behaviour.set_string(DEVICE_TYPE, "desktop").unwrap();
         assert_eq!(Device::of(Some(&behaviour)), Device::Desktop);
+    }
+
+    #[test]
+    fn the_layout_follows_the_device_unless_one_is_chosen() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = schemas(directory.path());
+        let behaviour = settings(&source, BEHAVIOUR_SCHEMA);
+        behaviour.set_string(DEVICE_TYPE, "phone").unwrap();
+        assert!(mobile_layout(Some(&behaviour)));
+        behaviour.set_string(LAYOUT, "desktop").unwrap();
+        assert!(!mobile_layout(Some(&behaviour)));
+        behaviour.set_string(DEVICE_TYPE, "tablet").unwrap();
+        behaviour.set_string(LAYOUT, "mobile").unwrap();
+        assert!(mobile_layout(Some(&behaviour)));
+        behaviour.reset(LAYOUT);
+        assert!(!mobile_layout(Some(&behaviour)));
     }
 
     #[test]

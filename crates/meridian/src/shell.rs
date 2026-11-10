@@ -225,7 +225,7 @@ impl State {
         }
         self.keep_resize_anchor(id);
         self.keep_opened(id);
-        self.fit_app_to_phone(id);
+        self.fit_app_to_mobile(id);
         self.overview_sync();
         let has_buffer = scene::is_mapped(root);
         match (was_mapped, has_buffer) {
@@ -281,7 +281,7 @@ impl State {
         if !fitted {
             window.ask_size(size);
         }
-        let held = self.phone_holds(window);
+        let held = self.mobile_holds(window);
         if let Some(toplevel) = window.toplevel() {
             toplevel.with_asked(|state| {
                 state.bounds = bounds;
@@ -1065,7 +1065,7 @@ impl State {
     }
 
     pub(crate) fn arrange(&mut self, id: WindowId, fit: Fit, fullscreen: Option<Output>) {
-        let fit = self.phone_fit(id, fit);
+        let fit = self.mobile_fit(id, fit);
         let Some(window) = self.shell.window(id) else {
             return;
         };
@@ -1110,7 +1110,7 @@ impl State {
         let held = self
             .shell
             .window(id)
-            .is_some_and(|window| self.phone_holds(window));
+            .is_some_and(|window| self.mobile_holds(window));
         let Some(window) = self.shell.window_mut(id) else {
             return;
         };

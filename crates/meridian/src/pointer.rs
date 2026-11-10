@@ -756,7 +756,7 @@ impl State {
         let window = self
             .shell
             .window(id)
-            .filter(|window| !window.fullscreen() && !self.phone_holds(window))?;
+            .filter(|window| !window.fullscreen() && !self.mobile_holds(window))?;
         Some(MoveGrab {
             start,
             window: id,

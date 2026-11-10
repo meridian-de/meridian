@@ -174,7 +174,7 @@ impl State {
                     .get(&app)
                     .is_some_and(|kept| kept.maximized)
         });
-        if as_last || self.ruled_maximized(id) || self.phone_holds(window) {
+        if as_last || self.ruled_maximized(id) || self.mobile_holds(window) {
             self.set_maximized(id, true);
         }
     }

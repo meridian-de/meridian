@@ -250,6 +250,16 @@
       <summary>The kind of device</summary>
       <description>Picks the defaults that differ between phones, tablets, laptops and desktops, such as the panel's height and when the dock shows; a setting changed by hand keeps its value. Automatic follows the chassis the system tells.</description>
     </key>
+    <key name="layout" type="s">
+      <choices>
+        <choice value="automatic"/>
+        <choice value="mobile"/>
+        <choice value="desktop"/>
+      </choices>
+      <default>'automatic'</default>
+      <summary>The layout of the built-in display</summary>
+      <description>Mobile holds every app's window filling the built-in display, or the only display, each on a workspace of its own, with the overview as a row of cards and the Control Center over the whole screen; Desktop lays windows out freely. Automatic is Mobile on a phone and Desktop on anything else. A display plugged in is always laid out as a desktop.</description>
+    </key>
     <key name="airplane-mode" type="b">
       <default>false</default>
       <summary>Airplane Mode</summary>

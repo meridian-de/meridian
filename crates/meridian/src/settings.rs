@@ -143,9 +143,9 @@ pub struct Behaviour {
     /// field going out of use or a key typed on a hardware keyboard leaves
     /// it up.
     pub on_screen_keyboard_pinned: bool,
-    /// The session runs on a phone, whose own display holds every app's
-    /// window filling it.
-    pub phone: bool,
+    /// The built-in display, or the only one, is in the Mobile layout: it
+    /// holds every app's window filling it.
+    pub mobile_layout: bool,
     /// The session runs on a phone or a tablet, whose power button turns
     /// the screen off and on instead of suspending.
     pub handheld: bool,
@@ -183,7 +183,7 @@ impl Default for Behaviour {
             rotation_locked: false,
             on_screen_keyboard_opens: true,
             on_screen_keyboard_pinned: false,
-            phone: false,
+            mobile_layout: false,
             handheld: false,
             double_tap_to_wake: false,
             bottom_edge_gestures: false,

@@ -316,7 +316,7 @@ impl Page for Behaviour {
                     behaviour,
                     meridian_device::DEVICE_TYPE,
                     gettext("Device Type"),
-                    gettext("Picks the defaults of the panel, the dock and the gestures, and on a phone keeps windows filling the screen; settings changed by hand keep their values"),
+                    gettext("Picks the defaults of the panel, the dock, the gestures and the power button; settings changed by hand keep their values"),
                     std::iter::once(Choice::new(
                         "automatic",
                         gettext_f(
@@ -331,11 +331,42 @@ impl Page for Behaviour {
                     )
                     .collect(),
                     None,
+                ),
+                choices(
+                    ui,
+                    style,
+                    behaviour,
+                    meridian_device::LAYOUT,
+                    gettext("Layout"),
+                    gettext("Mobile keeps every window filling the built-in screen, one to a workspace; a display plugged in is always laid out as a desktop"),
+                    vec![
+                        Choice::new(
+                            "automatic",
+                            gettext_f(
+                                "Automatic ({layout})",
+                                &[(
+                                    "layout",
+                                    &layout_name(Device::of(Some(behaviour)) == Device::Phone),
+                                )],
+                            ),
+                        ),
+                        Choice::new("mobile", layout_name(true)),
+                        Choice::new("desktop", layout_name(false)),
+                    ],
+                    None,
                 )],
             )
             .key("device"),
         );
         preferences_page(groups)
+    }
+}
+
+fn layout_name(mobile: bool) -> String {
+    if mobile {
+        gettext("Mobile")
+    } else {
+        gettext("Desktop")
     }
 }
 

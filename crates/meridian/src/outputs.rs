@@ -524,7 +524,7 @@ impl State {
                 window.move_fit_to(&target);
             }
             self.refit(*id);
-            self.fit_to_phone(*id);
+            self.fit_to_layout(*id);
         }
         self.rehome_layers();
         for output in self.shell.outputs.clone() {
