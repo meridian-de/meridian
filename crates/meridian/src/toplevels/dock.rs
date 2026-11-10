@@ -206,7 +206,7 @@ impl State {
 
     fn box_of(&self, window: &Window) -> Rectangle<i32, Logical> {
         let frame = window.frame();
-        if self.shell.workspaces.shows(window) {
+        if self.shell.workspaces.shows(window) && !window.aside {
             frame
         } else {
             Rectangle::new(frame.loc, (0, 0).into())

@@ -1474,6 +1474,28 @@ fn a_dodging_dock_hides_under_a_tiled_window_out_of_use_too() {
 }
 
 #[test]
+fn a_dodging_dock_comes_out_as_the_desktop_is_shown() {
+    let dock = Dock::start();
+    let compositor = dock.session.compositor();
+    let (_alpha, window) = dock.open(ALPHA);
+    dock.gsettings("org.meridian.dock", "visibility", "dodge");
+    wait_until("the dock to give its room back", || {
+        dock.usable_bottom() == dock.height
+    });
+    let shown = || {
+        let icon = dock.icon_of(window.id);
+        icon.y + icon.height <= dock.height
+    };
+    let hidden = || dock.icon_of(window.id).y >= dock.height;
+    dock.move_pointer(dock.width / 2, dock.height / 2);
+    compositor.maximize(window.id, true);
+    wait_until("the dock to hide under the window", hidden);
+
+    compositor.chord(&["Super_L", "d"]);
+    wait_until("the dock to come out over the desktop", shown);
+}
+
+#[test]
 fn a_dock_out_over_a_window_stays_while_an_icon_is_dragged() {
     let dock = Dock::start();
     let compositor = dock.session.compositor();
