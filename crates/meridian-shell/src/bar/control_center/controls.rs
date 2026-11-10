@@ -660,7 +660,13 @@ impl super::Center {
                     .map(|&(id, size)| (id.to_owned(), size))
                     .collect()
             },
-            |settings| layout::read(settings.get("layout")),
+            |settings| {
+                layout::read(
+                    meridian_device::value(settings, "layout")
+                        .get()
+                        .unwrap_or_default(),
+                )
+            },
         )
     }
 

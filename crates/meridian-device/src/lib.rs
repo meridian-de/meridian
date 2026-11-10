@@ -18,6 +18,7 @@ pub const LAYOUT: &str = "layout";
 
 const PANEL_SCHEMA: &str = "org.meridian.panel";
 const DOCK_SCHEMA: &str = "org.meridian.dock";
+const CONTROL_CENTER_SCHEMA: &str = "org.meridian.control-center";
 const KEYBOARD_SCHEMA: &str = "org.meridian.keyboard";
 const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
@@ -35,6 +36,13 @@ pub enum Device {
 const PHONE_PANEL: &str = "{'': [('start', 'space'), ('start', 'search'), ('start', 'clock'), \
      ('end', 'tray'), ('end', 'privacy'), ('end', 'control-center'), ('end', 'space#2')]}";
 
+const PHONE_CONTROLS: &str = "[('network', 'medium'), ('media', 'large'), \
+     ('mobile-data', 'medium'), ('bluetooth', 'medium'), ('do-not-disturb', 'small'), \
+     ('torch', 'small'), ('display', 'medium'), ('sound', 'medium'), \
+     ('airplane-mode', 'small'), ('rotation-lock', 'small'), ('dark-style', 'small'), \
+     ('night-light', 'small'), ('mobile-layout', 'medium'), ('power-mode', 'medium'), \
+     ('auto-brightness', 'medium'), ('glass', 'medium')]";
+
 const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
     (
         PANEL_SCHEMA,
@@ -43,6 +51,12 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         "40",
     ),
     (PANEL_SCHEMA, "layouts", &[Device::Phone], PHONE_PANEL),
+    (
+        CONTROL_CENTER_SCHEMA,
+        "layout",
+        &[Device::Phone],
+        PHONE_CONTROLS,
+    ),
     (DOCK_SCHEMA, "visibility", &[Device::Phone], "'dodge'"),
     (SESSION_SCHEMA, "idle-delay", &[Device::Phone], "30"),
     (

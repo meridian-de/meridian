@@ -106,7 +106,9 @@ impl ControlCenter {
     }
 
     fn layout(settings: &gio::Settings) -> Vec<(String, String)> {
-        settings.get(LAYOUT)
+        meridian_device::value(settings, LAYOUT)
+            .get()
+            .unwrap_or_default()
     }
 
     fn save(&mut self) {
