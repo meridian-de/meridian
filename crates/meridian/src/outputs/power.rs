@@ -46,10 +46,14 @@ impl State {
         if !self.enabled(output) || self.lit(output) == lit {
             return;
         }
+        let was_dark = self.displays_dark();
         if lit {
             self.shell.unlit.retain(|other| other != output);
         } else {
             self.shell.unlit.push(output.clone());
+        }
+        if self.displays_dark() != was_dark {
+            self.darkness_changed();
         }
         self.tell_power(output);
         self.count_screen_time();

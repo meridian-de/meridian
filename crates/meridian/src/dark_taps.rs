@@ -94,4 +94,12 @@ impl State {
     pub(crate) fn dark_touch_cancelled(&mut self, id: u32) -> bool {
         self.dark_taps.fingers.remove(&id).is_some()
     }
+
+    pub(crate) fn darkness_changed(&mut self) {
+        self.dark_taps = DarkTaps::default();
+        if self.displays_dark() {
+            self.cancel_touches();
+            self.touch_gesture = None;
+        }
+    }
 }

@@ -968,6 +968,44 @@ fn taps_apart_or_with_double_tap_off_leave_a_handheld_s_screen_dark() {
     );
 }
 
+fn power(probe: &Probe, on: bool) {
+    probe
+        .session
+        .request(Request::OutputPower { output: None, on });
+    wait_until(|| dark(&probe.session) != on, "the screen lit or dark");
+}
+
+#[test]
+fn a_finger_never_lifted_from_an_edge_as_the_screen_went_dark_holds_nothing_after() {
+    let probe = Probe::configured(|config| config.desktop.behaviour.handheld = true);
+    probe.down(1, (480.0, 2.0));
+    probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 150.0));
+    power(&probe, false);
+    power(&probe, true);
+    let mark = probe.client.heard().mark();
+    probe.down(2, probe.at(50, 50));
+    probe.up(2);
+    probe.session.settle();
+    assert!(
+        matches!(
+            probe.touches_since(mark).first(),
+            Some(Touching::Down { .. })
+        ),
+        "the finger after reached nothing"
+    );
+}
+
+#[test]
+fn a_finger_never_lifted_from_the_dark_screen_keeps_no_double_tap_from_lighting_it() {
+    let probe = darkened(true, true);
+    probe.down(3, probe.at(200, 200));
+    power(&probe, true);
+    power(&probe, false);
+    tap(&probe, probe.at(50, 50));
+    tap(&probe, probe.at(55, 50));
+    wait_until(|| !dark(&probe.session), "the screen lit");
+}
+
 #[test]
 fn a_finger_lights_a_computer_s_dark_screen() {
     let probe = darkened(false, false);
