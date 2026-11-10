@@ -1597,6 +1597,53 @@ fn an_app_color_bar_runs_on_into_the_window_under_it() {
     wait_until("the wallpaper through the bar again", || bar() == wallpaper);
 }
 
+#[test]
+fn a_banner_leaves_an_app_color_bar_the_window_s_colour() {
+    let panel = Panel::start_with(&[
+        ("org/meridian/behaviour", "layout", "'mobile'"),
+        (PANEL, "style", "'app-color'"),
+    ]);
+    let compositor = panel.session.compositor();
+    let (width, top) = (compositor.outputs()[0].width, panel.usable_top());
+    let _window = Window::open(compositor, "under");
+    let under = compositor.wait_window("under");
+    compositor.maximize(under.id, true);
+    compositor.settle();
+    let color = panel.screenshot().pixel(width / 3, top + 40);
+    let bar = || panel.screenshot().pixel(width / 3, 1);
+    wait_until("the window's colour along the bar", || bar() == color);
+    let mut notify = panel.session.command("gdbus");
+    notify.args([
+        "call",
+        "--session",
+        "--dest",
+        "org.freedesktop.Notifications",
+        "--object-path",
+        "/org/freedesktop/Notifications",
+        "--method",
+        "org.freedesktop.Notifications.Notify",
+        "Tester",
+        "0",
+        "",
+        "Something happened",
+        "",
+        "[]",
+        "{}",
+        "10000",
+    ]);
+    let sent = notify.output().expect("gdbus runs");
+    assert!(
+        sent.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sent.stderr)
+    );
+    wait_until("a banner", || {
+        panel.screenshot().pixel(width / 2, top + 50) != color
+    });
+    compositor.settle();
+    assert_eq!(bar(), color, "the bar lost the window's colour");
+}
+
 /// Centered at the width set, its top corners curving out into the edge it
 /// hangs from.
 #[test]

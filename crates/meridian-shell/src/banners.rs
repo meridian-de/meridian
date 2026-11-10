@@ -251,6 +251,7 @@ impl Component for Showing {
                 .least(width, 0.0)
                 .most_across(width)
                 .on_pointer(move |at| Message::Pointed(id, at.is_some()))
+                .solid()
                 .key(id)
                 .animate(SLIDE)
                 .arrives_from(width + EDGE, 0.0, id)
@@ -274,6 +275,9 @@ impl Component for Showing {
                 keyboard,
                 output,
                 namespace: "notifications".to_owned(),
+                // The room round the banners, for their shadows, is the
+                // windows' under it.
+                passive: true,
                 ..LayerOptions::default()
             },
             column(banners).spacing(SPACING).margin(ROOM),
