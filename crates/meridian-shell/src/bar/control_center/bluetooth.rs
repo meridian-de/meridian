@@ -134,6 +134,18 @@ impl Bluetooth {
     pub(super) fn shows(&self) -> bool {
         self.shown().is_some()
     }
+
+    pub(super) fn powered(&self) -> bool {
+        self.shown().is_some_and(|shown| shown.powered)
+    }
+
+    pub(super) fn set_powered(&mut self, on: bool) {
+        if let Some(shown) = &self.shown {
+            bus::set_property(&shown.adapter, "Powered", on.to_variant());
+            self.switched = Some(on);
+        }
+        self.shown = self.read();
+    }
 }
 
 impl Drop for Bluetooth {
@@ -163,18 +175,16 @@ impl Bars {
                 }
                 bluetooth.objects = Some(objects);
                 bluetooth.shown = bluetooth.read();
+                // `BlueZ` switches its adapters on as the computer starts.
+                if self.center.airplane && bluetooth.powered() {
+                    bluetooth.set_powered(false);
+                }
             }
             Heard::Changed => {
                 bluetooth.switched = None;
                 bluetooth.shown = bluetooth.read();
             }
-            Heard::Switch => {
-                if let Some(shown) = &bluetooth.shown {
-                    bus::set_property(&shown.adapter, "Powered", (!shown.powered).to_variant());
-                    bluetooth.switched = Some(!shown.powered);
-                }
-                bluetooth.shown = bluetooth.read();
-            }
+            Heard::Switch => bluetooth.set_powered(!bluetooth.powered()),
             // Connecting can take a while; the list follows once `BlueZ`
             // says.
             Heard::Device(path) => {

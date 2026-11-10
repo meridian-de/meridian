@@ -112,6 +112,7 @@ const MANAGER_XML: &str = r#"<node><interface name="org.freedesktop.NetworkManag
   <property name="Devices" type="ao" access="read"/>
   <property name="ActiveConnections" type="ao" access="read"/>
   <property name="WirelessEnabled" type="b" access="readwrite"/>
+  <property name="WwanEnabled" type="b" access="readwrite"/>
   <property name="PrimaryConnectionType" type="s" access="read"/>
   <property name="State" type="u" access="read"/>
 </interface></node>"#;
@@ -299,6 +300,7 @@ fn network_manager(session: &Session, vpn: bool) -> Service {
                 ("Devices", paths(&[PORT, WIRED, PHONE, WIFI])),
                 ("ActiveConnections", paths(&[ACTIVE])),
                 ("WirelessEnabled", true.to_variant()),
+                ("WwanEnabled", true.to_variant()),
                 ("PrimaryConnectionType", "802-3-ethernet".to_variant()),
                 ("State", 70u32.to_variant()),
             ],
@@ -1544,9 +1546,94 @@ fn mobile_data_is_put_after_the_sliders_the_first_time_a_modem_is_seen() {
     let layout = || center.setting("org.meridian.control-center", "layout");
     assert!(!layout().contains("mobile-data"));
     let _modems = ModemManager::start(&center.session);
-    wait_until("Mobile Data on the controls", || {
-        layout().contains("('sound', 'medium'), ('mobile-data', 'medium')")
+    wait_until("Mobile Data and Airplane Mode on the controls", || {
+        layout()
+            .contains("('sound', 'medium'), ('mobile-data', 'medium'), ('airplane-mode', 'medium')")
     });
+}
+
+impl Center {
+    fn set_airplane_mode(&self, on: bool) {
+        let mut command = self.session.command("gsettings");
+        command.args([
+            "set",
+            "org.meridian.behaviour",
+            "airplane-mode",
+            if on { "true" } else { "false" },
+        ]);
+        assert!(command.status().expect("gsettings runs").success());
+    }
+
+    fn last_set(service: &Service, name: &str) -> Option<Variant> {
+        (service.calls_to("Set").iter().rev()).find_map(|call| {
+            let (set, to) = call.parameters.get::<(String, Variant)>()?;
+            (set == name).then_some(to)
+        })
+    }
+}
+
+#[test]
+fn airplane_mode_switches_the_radios_off_together_and_those_that_were_on_back_on() {
+    let center = Center::start();
+    let_services_be_read();
+    // Its symbol comes before the icons there are.
+    let icons = |image: &Image| -> Vec<[u8; 3]> {
+        (800..900)
+            .flat_map(|x| (8..24).map(move |y| image.pixel(x, y)))
+            .collect()
+    };
+    let before = icons(&center.screenshot());
+    center.set_airplane_mode(true);
+    for (service, radio) in [
+        (center.network(), "WirelessEnabled"),
+        (center.network(), "WwanEnabled"),
+        (center.bluez(), "Powered"),
+    ] {
+        wait_set(service, radio, &false.to_variant());
+    }
+    wait_until("its symbol in the bar", || {
+        icons(&center.screenshot()) != before
+    });
+    assert_eq!(
+        center.setting("org.meridian.behaviour", "airplane-mode-restores"),
+        "['wifi', 'bluetooth']"
+    );
+    center.set_airplane_mode(false);
+    for (service, radio) in [
+        (center.network(), "WirelessEnabled"),
+        (center.network(), "WwanEnabled"),
+        (center.bluez(), "Powered"),
+    ] {
+        wait_set(service, radio, &true.to_variant());
+    }
+    wait_until("its symbol gone", || icons(&center.screenshot()) == before);
+}
+
+#[test]
+fn a_radio_that_was_off_stays_off_once_airplane_mode_ends() {
+    let center = Center::start();
+    center
+        .bluez()
+        .properties(ADAPTER)
+        .set("Powered", false.to_variant());
+    let_services_be_read();
+    center.set_airplane_mode(true);
+    wait_set(center.network(), "WwanEnabled", &false.to_variant());
+    center.set_airplane_mode(false);
+    wait_set(center.network(), "WwanEnabled", &true.to_variant());
+    wait_set(center.network(), "WirelessEnabled", &true.to_variant());
+    let_services_be_read();
+    let switched_on = Center::last_set(center.bluez(), "Powered").and_then(|on| on.get::<bool>());
+    assert_ne!(switched_on, Some(true));
+}
+
+#[test]
+fn a_session_started_in_airplane_mode_has_bluetooth_and_the_modems_off() {
+    let center = Center::start_with(&[("org/meridian/behaviour", "airplane-mode", "true")]);
+    wait_set(center.bluez(), "Powered", &false.to_variant());
+    wait_set(center.network(), "WwanEnabled", &false.to_variant());
+    // Wi-Fi is as it was left: it may have been switched back on.
+    assert_eq!(Center::last_set(center.network(), "WirelessEnabled"), None);
 }
 
 fn mobile_setting(center: &Center, group: &str, key: &str) -> Option<bool> {
@@ -2672,7 +2759,8 @@ fn a_control_is_taken_off_by_its_badge_and_put_back_from_the_list() {
         !layout(&center).contains("dark-style")
     });
     center.click_and_settle(ADD_CONTROLS);
-    center.click(choice(0));
+    // Under Airplane Mode, which no card starts with.
+    center.click(choice(1));
     wait_until("Dark Style put back at the end", || {
         layout(&center).ends_with("('dark-style', 'small')]")
     });

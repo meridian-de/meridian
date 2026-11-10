@@ -18,7 +18,7 @@ use meridian_toolkit::{
     style::Style, symbol,
 };
 
-use super::{CARD_PADDING, Event, custom::Made};
+use super::{CARD_PADDING, Event, airplane::AIRPLANE_MODE, custom::Made};
 use crate::{
     app_grid::dots,
     bar::{Bars, Message},
@@ -172,6 +172,14 @@ pub(super) const CONTROLS: &[Control] = &[
         made: None,
     },
     Control {
+        id: Cow::Borrowed(AIRPLANE_MODE),
+        title: Cow::Borrowed(gettext_noop("Airplane Mode")),
+        icon: Cow::Borrowed("airplane-mode-symbolic"),
+        sizes: BUTTON_SIZES,
+        settings_page: Some("network"),
+        made: None,
+    },
+    Control {
         id: Cow::Borrowed("stream"),
         title: Cow::Borrowed(gettext_noop("Stream")),
         icon: Cow::Borrowed("video-display-symbolic"),
@@ -310,6 +318,7 @@ impl Switched {
             "animations" => Self::Interface("enable-animations"),
             "performance-overlay" => Self::Behaviour("performance-overlay"),
             "rotation-lock" => Self::Behaviour("rotation-locked"),
+            AIRPLANE_MODE => Self::Behaviour(AIRPLANE_MODE),
             _ => return None,
         })
     }

@@ -32,6 +32,11 @@
       <summary>Whether Mobile Data was put on the controls</summary>
       <description>Set once a modem is first seen and the control put on a layout the user made; taken off after that, it is not put back.</description>
     </key>
+    <key name="airplane-mode-placed" type="b">
+      <default>false</default>
+      <summary>Whether Airplane Mode was put on the controls</summary>
+      <description>Set once a modem is first seen and the control put on the layout; taken off after that, it is not put back.</description>
+    </key>
     <key name="custom-tiles" type="a(sssssss)">
       <default>[]</default>
       <summary>Tiles that run commands</summary>

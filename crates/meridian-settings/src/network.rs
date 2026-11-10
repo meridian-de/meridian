@@ -19,7 +19,7 @@ use crate::{
     chooser,
     connection_details::{self, Details, InUse},
     proxy::Proxy,
-    rows::{SUFFIX_SPACING, row_button},
+    rows::{self, SUFFIX_SPACING, row_button},
     tailscale::Tailscale,
     virtual_networks::VirtualNetworks,
     window::{Asked, Message as Shown, Page, Ui},
@@ -226,6 +226,7 @@ struct Network {
     tailscale: Tailscale,
     proxy: Option<Proxy>,
     virtual_networks: VirtualNetworks,
+    behaviour: Option<gio::Settings>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
@@ -238,6 +239,9 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         tailscale: Tailscale::follow(sender),
         proxy: Proxy::follow(sender),
         virtual_networks: VirtualNetworks::default(),
+        behaviour: rows::installed_settings(sender, "org.meridian.behaviour").filter(|behaviour| {
+            (behaviour.settings_schema()).is_some_and(|schema| schema.has_key("airplane-mode"))
+        }),
     })
 }
 
@@ -266,6 +270,28 @@ impl Page for Network {
     fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
         let snapshot = self.nm.snapshot.borrow();
         let mut groups = Vec::new();
+        if let Some(behaviour) = &self.behaviour {
+            groups.push(
+                preferences_group(
+                    "",
+                    "",
+                    None,
+                    [boxed_list(
+                        style,
+                        false,
+                        None,
+                        [rows::switch(
+                            style,
+                            behaviour,
+                            "airplane-mode",
+                            gettext("Airplane Mode"),
+                            gettext("Wi-Fi, Bluetooth and mobile networks off together"),
+                        )],
+                    )],
+                )
+                .key("airplane"),
+            );
+        }
         if !snapshot.links.is_empty() {
             groups.push(
                 preferences_group(

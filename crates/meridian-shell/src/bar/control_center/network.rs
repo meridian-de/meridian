@@ -364,12 +364,24 @@ impl Network {
         }
     }
 
-    fn set_wifi_on(&self, on: bool) {
+    pub(super) fn wifi_on(&self) -> bool {
+        self.snapshot.wifi_device.is_some() && self.snapshot.wifi_on
+    }
+
+    pub(super) fn set_wifi_on(&self, on: bool) {
+        self.set_radio_on("WirelessEnabled", on);
+    }
+
+    pub(super) fn set_modems_on(&self, on: bool) {
+        self.set_radio_on("WwanEnabled", on);
+    }
+
+    fn set_radio_on(&self, radio: &str, on: bool) {
         self.call(
             PATH,
             "org.freedesktop.DBus.Properties",
             "Set",
-            Some((MANAGER, "WirelessEnabled", on.to_variant()).to_variant()),
+            Some((MANAGER, radio, on.to_variant()).to_variant()),
         );
     }
 }
@@ -399,6 +411,7 @@ impl Bars {
                 self.center.network.modems_told(modems);
                 self.center.network.sort_modem_links();
                 self.center.place_mobile_data();
+                self.center.place_airplane_mode();
                 self.set_up_mobile_data();
                 self.check_sim_lock();
             }
@@ -548,6 +561,11 @@ impl Bars {
             sender.send(heard(Heard::Modems(modems)));
         }));
         network.connection = Some(connection);
+        // `NetworkManager` keeps the modems off by itself; this is for one
+        // that forgot, or was set up anew.
+        if self.center.airplane {
+            self.center.network.set_modems_on(false);
+        }
     }
 
     fn network_changed(&mut self) {

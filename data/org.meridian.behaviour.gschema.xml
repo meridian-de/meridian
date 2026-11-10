@@ -250,5 +250,15 @@
       <summary>The kind of device</summary>
       <description>Picks the defaults that differ between phones, tablets, laptops and desktops, such as the panel's height and when the dock shows; a setting changed by hand keeps its value. Automatic follows the chassis the system tells.</description>
     </key>
+    <key name="airplane-mode" type="b">
+      <default>false</default>
+      <summary>Airplane Mode</summary>
+      <description>Wi-Fi, Bluetooth and mobile modems are switched off together as this is set, and what was on is switched back on as it is unset. Wi-Fi or Bluetooth can be switched on again while it is set.</description>
+    </key>
+    <key name="airplane-mode-restores" type="as">
+      <default>[]</default>
+      <summary>The radios Airplane Mode switches back on</summary>
+      <description>Those of "wifi" and "bluetooth" that were on when Airplane Mode was set.</description>
+    </key>
   </schema>
 </schemalist>

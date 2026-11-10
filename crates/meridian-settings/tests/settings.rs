@@ -5033,14 +5033,15 @@ mod network {
   <method name="Delete"/>
 </interface></node>"#;
 
-    const USB_SWITCH: (i32, i32) = (840, 152);
-    const USB_DETAILS: (i32, i32) = (792, 152);
-    const PROXY_MODE: i32 = 442;
-    const HTTP_PROXY: (i32, i32) = (600, 498);
-    const VIRTUAL_NETWORK: (i32, i32) = (600, 577);
-    const VIRTUAL_MACHINE: (i32, i32) = (600, 632);
+    const AIRPLANE_SWITCH: (i32, i32) = (840, 98);
+    const USB_SWITCH: (i32, i32) = (840, 231);
+    const USB_DETAILS: (i32, i32) = (792, 231);
+    const PROXY_MODE: i32 = 521;
+    const HTTP_PROXY: (i32, i32) = (600, 577);
+    const VIRTUAL_NETWORK: (i32, i32) = (600, 656);
+    const VIRTUAL_MACHINE: (i32, i32) = (600, 711);
     const CONNECT_ON_ITS_OWN: (i32, i32) = (649, 632);
-    const PHONE_SWITCH: (i32, i32) = (840, 207);
+    const PHONE_SWITCH: (i32, i32) = (840, 286);
     const WIFI_SWITCH: (i32, i32) = (853, 87);
     const HOME_ROW: (i32, i32) = (600, 137);
     const OFFICE_ROW: (i32, i32) = (600, 192);
@@ -5051,8 +5052,8 @@ mod network {
     const SHOW_PASSWORD: (i32, i32) = (636, 610);
     const FORGET_HOME: (i32, i32) = (479, 728);
     const JOIN_HIDDEN: (i32, i32) = (653, 455);
-    const WORK_SWITCH: (i32, i32) = (840, 325);
-    const WORK_DETAILS: (i32, i32) = (792, 325);
+    const WORK_SWITCH: (i32, i32) = (840, 404);
+    const WORK_DETAILS: (i32, i32) = (792, 404);
     const REMOVE_WORK: (i32, i32) = (479, 639);
     const BLUETOOTH_SWITCH: (i32, i32) = (853, 92);
     const HEADPHONES_ROW: (i32, i32) = (600, 153);
@@ -5061,9 +5062,9 @@ mod network {
     const SPEAKER_ROW: (i32, i32) = (600, 365);
     const TRUSTED_SWITCH: (i32, i32) = (640, 688);
     const FORGET_HEADPHONES: (i32, i32) = (478, 760);
-    const TAILSCALE_SWITCH: (i32, i32) = (853, 392);
-    const EXIT_NODE: (i32, i32) = (830, 498);
-    const ROUTER_CHOICE: (i32, i32) = (832, 580);
+    const TAILSCALE_SWITCH: (i32, i32) = (853, 471);
+    const EXIT_NODE: (i32, i32) = (830, 577);
+    const ROUTER_CHOICE: (i32, i32) = (832, 659);
 
     const ADAPTER: &str = "/org/bluez/hci0";
     const HEADPHONES: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
@@ -5545,6 +5546,17 @@ esac
         wait_until("Fedora under it", || {
             under(&compositor.screenshot()) != folded
         });
+    }
+
+    #[test]
+    fn airplane_mode_is_switched_on_the_network_page() {
+        let page = open(super::Page::Network);
+        page.settings.click(AIRPLANE_SWITCH.0, AIRPLANE_SWITCH.1);
+        page.settings
+            .wait_value("org.meridian.behaviour", "airplane-mode", "true");
+        page.settings.click(AIRPLANE_SWITCH.0, AIRPLANE_SWITCH.1);
+        page.settings
+            .wait_value("org.meridian.behaviour", "airplane-mode", "false");
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! the card takes the page's height, and the page grows out of what opened
 //! it as it fades in; going back, it shrinks into it as it fades out.
 
+mod airplane;
 mod bluetooth;
 mod controls;
 mod custom;
@@ -32,6 +33,7 @@ use meridian_toolkit::{
 };
 
 use self::{
+    airplane::{AIRPLANE_MODE, AIRPLANE_MODE_PLACED},
     controls::{AUTO_BRIGHTNESS, AUTO_BRIGHTNESS_PLACED, MOBILE_DATA, MOBILE_DATA_PLACED},
     parts::{TOP_BUTTON, TOP_SYMBOL, choice, page, top_button},
     sound::{KeyStep, Slider, volume_icon},
@@ -204,6 +206,7 @@ pub(super) struct Center {
     tile_page: usize,
     network: network::Network,
     bluetooth: bluetooth::Bluetooth,
+    airplane: bool,
     hdr: Option<hdr::Hdr>,
     custom: custom::Custom,
     notices: notices::Notices,
@@ -238,6 +241,9 @@ impl Center {
             (gio::Settings::clone(followed), handler)
         })
         .collect();
+        let airplane = (settings.behaviour.as_ref()).is_some_and(|behaviour| {
+            behaviour.has_key(AIRPLANE_MODE) && behaviour.boolean(AIRPLANE_MODE)
+        });
         Self {
             services: Services::default(),
             page: Page::Card,
@@ -258,6 +264,7 @@ impl Center {
             tile_page: 0,
             network: network::Network::new(sender),
             bluetooth: bluetooth::Bluetooth::new(sender),
+            airplane,
             hdr: hdr::Hdr::new(sender),
             custom: custom::Custom::new(sender),
             notices: notices::Notices::default(),
@@ -317,6 +324,19 @@ impl Center {
         );
     }
 
+    fn place_airplane_mode(&self) {
+        self.place_once(
+            AIRPLANE_MODE,
+            AIRPLANE_MODE_PLACED,
+            self.network.mobile_shows(),
+            |layout| {
+                (layout.iter())
+                    .position(|(id, _)| id == MOBILE_DATA)
+                    .map(|at| at + 1)
+            },
+        );
+    }
+
     fn place_once(
         &self,
         id: &str,
@@ -336,7 +356,7 @@ impl Center {
             return;
         }
         let mut layout = self.layout();
-        if settings.user_value("layout").is_some() && !layout.iter().any(|(kept, _)| kept == id) {
+        if !layout.iter().any(|(kept, _)| kept == id) {
             let at = before(&layout).unwrap_or(layout.len());
             layout.insert(at, (id.to_owned(), Size::Medium));
             self.keep(&layout);
@@ -567,6 +587,7 @@ impl Bars {
             Event::Changed => {
                 self.ask_for_light_sensor();
                 self.center.place_auto_brightness();
+                self.follow_airplane_mode();
             }
             Event::ButtonPlaced(output, placed) => {
                 self.center.buttons.insert(output, placed);
@@ -732,6 +753,10 @@ impl Bars {
                 self.privacy_pill(style, streamed, self.stop_recording(placed))
                     .map(|pill| pill.align(Align::Start, Align::Center)),
             );
+        }
+        if center.airplane {
+            indicators
+                .push(symbol("airplane-mode-symbolic", ICON).align(Align::Center, Align::Center));
         }
         indicators.extend(self.network_indicators());
         indicators.extend(self.bluetooth_indicator());
