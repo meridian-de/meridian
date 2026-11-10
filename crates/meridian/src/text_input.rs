@@ -56,6 +56,12 @@ impl TextInput {
         self.field(self.active.as_ref()?)
     }
 
+    /// Whether the field in use is of the app with `surface`.
+    pub fn in_app_of(&self, surface: &ObjectId) -> bool {
+        self.active_field()
+            .is_some_and(|field| field.object.id().same_client_as(surface))
+    }
+
     /// The surface the field in use is on, and where on it the text cursor
     /// is, as last reported by the app, in layout coordinates instead of
     /// client coordinates.

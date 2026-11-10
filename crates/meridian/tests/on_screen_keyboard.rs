@@ -132,6 +132,28 @@ fn not_opening_by_itself_a_text_field_touched_leaves_it_down_but_it_comes_up_whe
 }
 
 #[test]
+fn a_field_coming_into_use_untouched_leaves_it_down() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let (_other, other) = session.open_window(
+        Solid::new("other editor", EDITOR)
+            .size(400, 200)
+            .with_text_field(),
+    );
+    session.move_window(other.id, 520, 40);
+    let (_touched, touched) = editor(&session);
+    tap(&session, 300.0, 140.0);
+    wait_until(|| shown(&session), "the keyboard up");
+    session.request(Request::OnScreenKeyboard(Some(Switch::Off)));
+    session.settle();
+    session.request(Request::Close(touched));
+    session.settle();
+    std::thread::sleep(Duration::from_millis(300));
+    session.settle();
+    assert!(!shown(&session), "up for the field of the window left");
+}
+
+#[test]
 fn going_from_one_text_field_to_another_it_stays_up() {
     let session = Session::start();
     let _keys = keyboard(&session);

@@ -164,7 +164,7 @@ iio-sensor-proxy tells of one, reads something near it, as in a pocket.
 
 `meridian-keyboard` shows the keys on a plate along the bottom of the built-in
 screen (or the first one, with none built in), which is there at once when a
-text field comes into use after a finger touched the screen. A key pressed on
+text field comes into use after a finger touched its app. A key pressed on
 a hardware keyboard sends it down, fading out, as does the text field going
 out of use, the button with the arrow down, or a finger slid down the row of
 buttons over the keys. The pin beside that button keeps it up: pinned, only

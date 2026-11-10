@@ -1,7 +1,7 @@
 //! The on-screen keyboard: the layer surface meridian-keyboard shows its keys
 //! on, which is there at once as it comes up and fades out going down, as
 //! menus do. It comes up by itself as a text field comes into use after a
-//! finger touched the screen, unless set to come up only when asked for; a
+//! finger touched its app, unless set to come up only when asked for; a
 //! key pressed on a hardware keyboard sends it down, as does the field going
 //! out of use.
 //!
@@ -32,7 +32,7 @@ use calloop::{
     timer::{TimeoutAction, Timer},
 };
 use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
-use wayland_server::Resource;
+use wayland_server::{Resource, backend::ObjectId, protocol::wl_surface::WlSurface};
 
 use meridian_motion::Animated;
 
@@ -58,7 +58,7 @@ pub fn keyboard_room(output: &Output) -> i32 {
 #[derive(Debug)]
 pub struct OnScreenKeyboard {
     shown: Animated,
-    touched: bool,
+    touched: Option<ObjectId>,
     field: bool,
     next_field: Option<RegistrationToken>,
     moved: Option<(WindowId, i32)>,
@@ -71,7 +71,7 @@ impl Default for OnScreenKeyboard {
     fn default() -> Self {
         Self {
             shown: Animated::at(0.0),
-            touched: false,
+            touched: None,
             field: false,
             next_field: None,
             moved: None,
@@ -330,8 +330,8 @@ impl State {
         self.move_back();
     }
 
-    pub(crate) fn pressed_by_finger(&mut self, finger: bool) {
-        self.shell.on_screen_keyboard.touched = finger;
+    pub(crate) fn pressed_by_finger(&mut self, surface: Option<&WlSurface>) {
+        self.shell.on_screen_keyboard.touched = surface.map(Resource::id);
     }
 
     pub(crate) fn text_field_in_use(&mut self, in_use: bool) {
@@ -363,7 +363,8 @@ impl State {
     }
 
     pub(crate) fn text_field_enabled(&mut self) {
-        if self.shell.on_screen_keyboard.touched
+        let touched = self.shell.on_screen_keyboard.touched.as_ref();
+        if touched.is_some_and(|surface| self.shell.text_input.in_app_of(surface))
             && self.shell.desktop.behaviour.on_screen_keyboard_opens
         {
             self.show_on_screen_keyboard(true);
@@ -373,7 +374,7 @@ impl State {
     /// A key pressed on a hardware keyboard, which types instead, unless
     /// the keys are pinned up.
     pub(crate) fn hardware_key_pressed(&mut self) {
-        self.pressed_by_finger(false);
+        self.pressed_by_finger(None);
         if !self.shell.desktop.behaviour.on_screen_keyboard_pinned {
             self.show_on_screen_keyboard(false);
         }
