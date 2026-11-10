@@ -140,6 +140,12 @@ pub struct WindowState {
     pub no_maximize: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tint {
+    Window([u32; 3]),
+    None,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Told {
     configure: Option<u32>,
@@ -149,6 +155,7 @@ pub(crate) struct Told {
     settled: Vec<u32>,
     covered: bool,
     behind: Option<u32>,
+    tinted: Option<Tint>,
     placed: Option<Bounds>,
     /// Its role's state was set since it last committed.
     uncommitted: bool,
@@ -235,6 +242,16 @@ impl Painted {
         };
         let (width, height) = size.unwrap_or_default();
         canvas.gauge(0.0, 0.0, f64::from(width), f64::from(height));
+        self.surface.commit();
+        self.display.flush();
+    }
+
+    fn tint(&self, asked: Option<(u32, u32, u32)>) {
+        let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 6) else {
+            return;
+        };
+        let (width, height, below) = asked.unwrap_or_default();
+        canvas.tint(0.0, f64::from(height), f64::from(width), f64::from(below));
         self.surface.commit();
         self.display.flush();
     }
@@ -367,6 +384,14 @@ impl LayerSurface {
 
     pub(crate) fn behind(&self) -> Option<u32> {
         self.painted.told().behind
+    }
+
+    pub(crate) fn tint(&self, asked: Option<(u32, u32, u32)>) {
+        self.painted.tint(asked);
+    }
+
+    pub(crate) fn tinted(&self) -> Option<Tint> {
+        self.painted.told().tinted
     }
 
     pub(crate) fn output(&self) -> Option<WlOutput> {
@@ -1309,6 +1334,10 @@ impl Dispatch<MeridianCanvasV1, Shared> for Heard {
             meridian_canvas_v1::Event::Settled { cookie } => told.settled.push(cookie),
             meridian_canvas_v1::Event::Covered { covered } => told.covered = covered != 0,
             meridian_canvas_v1::Event::Behind { light } => told.behind = Some(light),
+            meridian_canvas_v1::Event::Tinted { red, green, blue } => {
+                told.tinted = Some(Tint::Window([red, green, blue]));
+            }
+            meridian_canvas_v1::Event::Untinted => told.tinted = Some(Tint::None),
             _ => return,
         }
         heard.changed = true;

@@ -32,8 +32,8 @@ use crate::{
     seat::Input,
     surface::{
         Anchor, Bounds, CopyError, CopySurface, IconSurface, KeyboardInteractivity, LayerOptions,
-        LayerSurface, LockSurface, Parent, Placement, PopupSurface, Room, Showing, WindowOptions,
-        WindowState, WindowSurface,
+        LayerSurface, LockSurface, Parent, Placement, PopupSurface, Room, Showing, Tint,
+        WindowOptions, WindowState, WindowSurface,
     },
     text_input::TextInput,
     tree::{Node, Place, Popover, Rest},
@@ -71,6 +71,7 @@ pub struct Surface<M> {
     output: Option<OnOutput<M>>,
     covered: Option<OnCovered<M>>,
     behind: Option<OnBehind<M>>,
+    tint: Option<(u32, OnTint<M>)>,
     made: Option<OnMade<M>>,
     copied: Option<OnCopied<M>>,
     close: Option<M>,
@@ -88,6 +89,7 @@ type OnCopied<M> = Rc<dyn Fn(Result<Pixels, CopyError>) -> M>;
 type OnOutput<M> = Rc<dyn Fn(String) -> M>;
 type OnCovered<M> = Rc<dyn Fn(bool) -> M>;
 type OnBehind<M> = Rc<dyn Fn(f32) -> M>;
+type OnTint<M> = Rc<dyn Fn(Option<meridian_style::Color>) -> M>;
 
 type OnMade<M> = Box<dyn Fn(WlSurface) -> M>;
 
@@ -199,6 +201,21 @@ impl<M> Surface<M> {
         self
     }
 
+    /// Has a layer's component told what `tint` makes of the color along
+    /// the top of the window shown up to `below` logical pixels below the
+    /// layer, once the compositor first read it and as it changes, or of
+    /// none being there: over the desktop, in the overview or under
+    /// another layer. A bar is filled with it to run on into the window.
+    #[must_use]
+    pub fn on_tint(
+        mut self,
+        below: u32,
+        tint: impl Fn(Option<meridian_style::Color>) -> M + 'static,
+    ) -> Self {
+        self.tint = Some((below, Rc::new(tint)));
+        self
+    }
+
     /// Has the component told `message` when a window is asked to close,
     /// by the compositor or as the window it is a dialog of goes: it
     /// closes once no longer described.
@@ -248,6 +265,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface
         output: None,
         covered: None,
         behind: None,
+        tint: None,
         made: None,
         copied: None,
         close: None,
@@ -285,6 +303,7 @@ pub fn copy<M>(
         output: None,
         covered: None,
         behind: None,
+        tint: None,
         made: None,
         copied: Some(Rc::new(copied)),
         close: None,
@@ -308,6 +327,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: View<M>) -> Surfa
         output: None,
         covered: None,
         behind: None,
+        tint: None,
         made: None,
         copied: None,
         close: None,
@@ -332,6 +352,7 @@ pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View
         output: None,
         covered: None,
         behind: None,
+        tint: None,
         made: None,
         copied: None,
         close: None,
@@ -630,6 +651,9 @@ struct Shown<M> {
     /// and the size measured.
     told_behind: Option<OnBehind<M>>,
     behind: Option<u32>,
+    told_tint: Option<(u32, OnTint<M>)>,
+    tint: Option<Tint>,
+    tinting: Option<(u32, u32, u32)>,
     gauged: Option<(u32, u32)>,
     told_close: Option<M>,
     told_state: Option<OnState<M>>,
@@ -1008,7 +1032,7 @@ impl<C: Component + 'static> Running<C> {
                 shown.root.tell_laid_out(&mut told);
                 told.extend(shown.went_on(&self.display));
                 told.extend(shown.covered_told());
-                told.extend(shown.behind_told());
+                told.extend(shown.measured_told().into_iter().flatten());
                 shown.tell_access();
             }
         }
@@ -1176,6 +1200,9 @@ fn describe<M>(
             covered: false,
             told_behind: described.behind,
             behind: None,
+            told_tint: described.tint,
+            tint: None,
+            tinting: None,
             gauged: None,
             told_close: described.close,
             told_state: described.state,
@@ -1392,6 +1419,37 @@ impl<M> Shown<M> {
         })
     }
 
+    fn measured_told(&mut self) -> [Option<M>; 2] {
+        [self.behind_told(), self.tint_told()]
+    }
+
+    fn tint_told(&mut self) -> Option<M> {
+        let Shell::Layer { surface, .. } = &self.surface else {
+            return None;
+        };
+        let wanted = self.told_tint.as_ref().and_then(|&(below, _)| {
+            let (width, height) = surface.size()?;
+            Some((width, height, below))
+        });
+        if wanted != self.tinting {
+            surface.tint(wanted);
+            self.tinting = wanted;
+            self.tint = None;
+        }
+        let (_, tell) = self.told_tint.as_ref()?;
+        let tint = surface.tinted()?;
+        (self.tint != Some(tint)).then(|| {
+            self.tint = Some(tint);
+            #[expect(clippy::cast_precision_loss, reason = "a channel of 255")]
+            tell(match tint {
+                Tint::Window([red, green, blue]) => {
+                    Some([red, green, blue, 255].map(|channel| channel as f32 / 255.0))
+                }
+                Tint::None => None,
+            })
+        })
+    }
+
     fn went_on(&mut self, display: &Display) -> Option<M> {
         let tell = self.told_output.as_ref()?;
         let Shell::Layer { surface, .. } = &self.surface else {
@@ -1501,6 +1559,7 @@ impl<M> Shown<M> {
         self.told_output = described.output;
         self.told_covered = described.covered;
         self.told_behind = described.behind;
+        self.told_tint = described.tint;
         self.told_close = described.close;
         self.told_state = described.state;
         self.told_shortcuts = described.shortcuts;

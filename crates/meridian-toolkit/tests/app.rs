@@ -4212,3 +4212,65 @@ fn a_layer_is_told_how_light_what_is_behind_it_is() {
         })
         .unwrap();
 }
+
+#[derive(Default)]
+struct Tinted {
+    told: Vec<Option<[f32; 4]>>,
+}
+
+impl Component for Tinted {
+    type Message = Option<[f32; 4]>;
+
+    fn update(&mut self, tint: Option<[f32; 4]>) {
+        self.told.push(tint);
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<Self::Message>> {
+        vec![
+            layer(
+                "tinted",
+                LayerOptions {
+                    layer: Layer::Overlay,
+                    anchor: Anchor::Top | Anchor::Left,
+                    namespace: "test".to_owned(),
+                    ..LayerOptions::default()
+                },
+                empty().least(100.0, 40.0),
+            )
+            .on_tint(20, |tint| tint),
+        ]
+    }
+}
+
+#[test]
+fn a_layer_is_told_the_colour_of_the_window_below_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Tinted::default());
+            run_until("told no window is below", || {
+                app.with(|tinted| tinted.told.last() == Some(&None))
+            });
+            let _window = meridian_testing::Window::open(compositor, "below");
+            let below = compositor.wait_window("below");
+            compositor.move_window(below.id, 0, 50);
+            run_until("told the window's colour", || {
+                app.with(|tinted| matches!(tinted.told.last(), Some(Some(_))))
+            });
+            let tint = app.with(|tinted| tinted.told.last().copied().flatten().unwrap());
+            let shown = compositor
+                .screenshot()
+                .pixel(below.width / 2, 50 + below.height / 2);
+            for (told, shown) in tint.iter().zip(shown) {
+                assert!(
+                    (told * 255.0 - f32::from(shown)).abs() <= 1.0,
+                    "{tint:?} told, {shown:?} shown"
+                );
+            }
+            assert!((tint[3] - 1.0).abs() < f32::EPSILON);
+        })
+        .unwrap();
+}
