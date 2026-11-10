@@ -155,6 +155,9 @@ pub(crate) struct Swipe {
     along: Option<Along>,
     progress: Tracker,
     hold: Option<Hold>,
+    /// Made on the display itself rather than a touchpad, so that the app
+    /// grid and the Control Center keep under the fingers.
+    on_screen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,7 +236,7 @@ impl State {
             return;
         };
         swipe.total += delta;
-        let total = swipe.total;
+        let (total, on_screen) = (swipe.total, swipe.on_screen);
         let (along, by) = match swipe.along {
             Some(along) => (along, delta.x),
             None if total.x.hypot(total.y) < DECIDING => return,
@@ -294,6 +297,7 @@ impl State {
                 }
                 self.overview_hold(progress.clamp(0.0, 1.0));
             }
+            Along::Grid | Along::Center if on_screen => self.layer_pull_follow(total.y, now),
             Along::Grid => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, now),
             Along::Center => self.layer_pull_hold(total.y / layer_pull::TRAVEL, now),
             Along::Nothing => {}
@@ -387,6 +391,13 @@ impl State {
             self.focus(self.front_on(&name));
         }
         self.repoint(InputTime::now());
+    }
+
+    pub(crate) fn swipe_begin_on_screen(&mut self, time: InputTime) {
+        self.gesture(Gesture::SwipeBegin { fingers: 3 }, time);
+        if let Some(swipe) = self.swipe.as_mut() {
+            swipe.on_screen = true;
+        }
     }
 
     pub(crate) fn gesture(&mut self, gesture: Gesture, time: InputTime) {

@@ -1252,6 +1252,46 @@ fn from_home_on_a_mobile_display_a_finger_up_takes_the_app_grid_open() {
 }
 
 #[test]
+fn from_home_on_a_mobile_display_the_app_grid_comes_up_under_the_finger() {
+    const GRID: u32 = 0x3050a0;
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    rise(probe, 450.0);
+    probe.up(1);
+    wait_until(|| !probe.shows_window(), "the window put aside");
+    rise(probe, 300.0);
+    wait_until(
+        || {
+            with.grid_told()
+                .first()
+                .is_some_and(|told| told.starts_with("open "))
+        },
+        "the grid taken open",
+    );
+    let session = &probe.session;
+    let _grid = session.open(Solid::new("app-grid", GRID).layered(Layered {
+        layer: zwlr_layer_shell_v1::Layer::Overlay,
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+        ..Layered::default()
+    }));
+    #[expect(clippy::cast_possible_truncation, reason = "a place on the output")]
+    let finger = (BOTTOM - 300.0) as i32;
+    wait_until(
+        || close_to(session.screenshot().pixel(480, finger + 16), rgb(GRID)),
+        "the grid under the finger",
+    );
+    assert!(
+        !close_to(session.screenshot().pixel(480, finger - 16), rgb(GRID)),
+        "the grid ahead of the finger"
+    );
+    probe.up(1);
+}
+
+#[test]
 fn standing_in_for_three_fingers_a_finger_up_past_the_dock_opens_the_overview() {
     let with = WithShell::configured(standing_in);
     let probe = &with.probe;

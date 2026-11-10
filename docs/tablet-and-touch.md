@@ -104,7 +104,8 @@ rise a little and fade while the grid slides up from the bottom edge, both
 as far as the finger has gone. Let go past halfway, or flicked, it opens;
 let go sooner, it goes back. Opened or closed any other way on a Mobile
 display, the grid slides in and out the same way. With no window open the
-first swipe up from the bottom edge goes straight to the grid. Three fingers
+first swipe up from the bottom edge goes straight to the grid, its edge
+under the finger from the start. Three fingers
 down on the grid take it away again, and on a Mobile display so does one
 finger swiped down over it once its tiles scroll no further, the grid
 following the finger down. There the grid has four columns across the whole
