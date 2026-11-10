@@ -8,7 +8,7 @@ once, each with settings of its own, such as a second clock for another city.
 
 ### Styles
 
-Settings > Panel offers five looks:
+Settings > Panel offers six looks:
 
 - **Default** follows the light or dark style, edge to edge.
 - **Solid** is one colour, black to begin with, picked with the colour button
@@ -19,10 +19,14 @@ Settings > Panel offers five looks:
 - **Floating Bar** rounds the whole bar and floats it clear of the edges.
 - **Attached** hangs the bar from the top edge, its upper corners curving out
   into the edge.
+- **Transparent** has no bar: the applets sit on whatever is under them,
+  their text and icons white over what is dark and near black over what is
+  light. Over something about as light as it is dark they stay as they were,
+  so they do not flicker.
 
 Floating Islands, Floating Bar and Attached take a width, from 30% to 100% of
 the display, centred. At 100% their sides line up with the edges of tiled
-windows. Every style but Solid follows the glass setting.
+windows. Default, the floating styles and Attached follow the glass setting.
 
 ### Laying it out
 
@@ -71,12 +75,12 @@ open beside it, and it fits between the panel and the bottom.
 
 ### Styles
 
-The dock takes the panel's five styles, set on its own, with its own colour
-for Solid. Floating Bar is the dock's default. Default and Solid run along the
-whole edge; the other three can too, with Along the Whole Edge, and otherwise
-are as long as what is on them, in the middle of the edge. Along the whole
-edge, the floating styles end as far in from the display's ends, and from the
-panel, as tiled windows do.
+The dock takes the panel's six styles, set on its own, with its own colour
+for Solid. Floating Bar is the dock's default, and Transparent a phone's.
+Default and Solid run along the whole edge; the floating styles and Attached
+can too, with Along the Whole Edge, and otherwise are as long as what is on
+them, in the middle of the edge. Along the whole edge, the floating styles end
+as far in from the display's ends, and from the panel, as tiled windows do.
 
 ### When it shows
 

@@ -4713,3 +4713,35 @@ fn program_in_dock(shown: &str) -> (Dock, PathBuf) {
     });
     (dock, events)
 }
+
+#[test]
+fn a_transparent_dock_s_line_is_dark_over_light_and_light_over_dark() {
+    let dock = Dock::start_with(
+        Dock::builder()
+            .setting("org/meridian/dock", "style", "'transparent'")
+            .setting(
+                "org/meridian/dock",
+                "applets",
+                "[('center', 'apps'), ('center', 'separator'), ('center', 'trash')]",
+            ),
+    );
+    // Between the one pinned app and the trash, along the middle.
+    let line = || {
+        let image = dock.screenshot();
+        let y = dock.dock_centre().1;
+        (dock.width / 2 - 4..=dock.width / 2 + 4)
+            .map(|x| image.pixel(x, y))
+            .collect::<Vec<_>>()
+    };
+    wait_until("a dark line on the light wallpaper", || {
+        line()
+            .iter()
+            .any(|pixel| pixel.iter().all(|&channel| channel < 0xD0 - 20))
+    });
+    dock.gsettings("org.gnome.desktop.background", "primary-color", "#000000");
+    wait_until("a light line on the black wallpaper", || {
+        line()
+            .iter()
+            .any(|pixel| pixel.iter().all(|&channel| channel > 30))
+    });
+}

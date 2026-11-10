@@ -2786,7 +2786,7 @@ fn the_panel_style() {
     let settings = Settings::standard();
     settings.open(Page::Panel);
     settings.pick(PANEL_STYLE, &["End"]);
-    settings.wait_value("org.meridian.panel", "style", "'attached'");
+    settings.wait_value("org.meridian.panel", "style", "'transparent'");
     settings.pick(PANEL_STYLE, &["Home"]);
     settings.wait_value("org.meridian.panel", "style", "'scheme'");
 }

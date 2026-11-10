@@ -268,6 +268,7 @@ enum Message {
     Made(String, WlSurface),
     Shown,
     Covered(String, bool),
+    Behind(String, f32),
     Keyboard(bool, bool),
     Layouts(Layouts),
     Recording(bool),
@@ -325,6 +326,7 @@ struct Bars {
     outputs: Vec<Output>,
     placed: HashMap<String, Vec<Placement>>,
     covered: HashSet<String>,
+    shades: HashMap<String, crate::edge::Shade>,
     kept_on: Option<String>,
     now: Option<glib::DateTime>,
     tick: Option<Timer>,
@@ -378,6 +380,7 @@ impl Bars {
             outputs: shell.display.outputs(),
             placed: HashMap::new(),
             covered: HashSet::new(),
+            shades: HashMap::new(),
             kept_on: None,
             now: None,
             tick: None,
@@ -852,6 +855,10 @@ impl Component for Bars {
             Message::Outputs(outputs) => self.outputs(outputs),
             Message::Made(output, surface) => self.made(output, &surface),
             Message::Shown => program::shell_shown(),
+            Message::Behind(output, light) => {
+                let shade = self.shades.entry(output).or_default();
+                *shade = shade.after(light);
+            }
             Message::Covered(output, covered) => {
                 if covered {
                     self.covered.insert(output);

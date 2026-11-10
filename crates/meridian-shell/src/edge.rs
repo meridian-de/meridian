@@ -5,9 +5,9 @@
 //! ends flaring into it.
 
 use meridian_toolkit::{
-    Align, BoxShadow, Paint, Segment, Sides, Trace, View,
+    Align, BoxShadow, Paint, Segment, Sides, Spring, Trace, View,
     canvas::{Color, Point},
-    empty, overlay, path,
+    empty, overlay, path, stack,
     style::{Style, Tier},
     tier_glass,
 };
@@ -42,6 +42,40 @@ pub enum Look {
     FloatingBar,
     /// Hung from the edge, flaring into it.
     Attached,
+    /// No plate at all, what is on it light or dark by what is behind.
+    Transparent,
+}
+
+/// Whether what is behind a part with no plate reads as light or dark,
+/// which what is on it is drawn against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Shade {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl Shade {
+    /// What `light`, from 0 to 1, makes of what was `self`: it goes over
+    /// only past a margin either side of the middle, so that what is
+    /// behind hovering about it does not flicker.
+    pub fn after(self, light: f32) -> Self {
+        if light >= 0.55 {
+            Self::Light
+        } else if light <= 0.45 {
+            Self::Dark
+        } else {
+            self
+        }
+    }
+
+    /// What is drawn over it: white over dark, near black over light.
+    pub fn foreground(self) -> Color {
+        match self {
+            Self::Dark => [1.0, 1.0, 1.0, 1.0],
+            Self::Light => [0.11, 0.11, 0.13, 1.0],
+        }
+    }
 }
 
 impl Look {
@@ -55,6 +89,7 @@ impl Look {
             "floating" => Self::Floating,
             "floating-bar" => Self::FloatingBar,
             "attached" => Self::Attached,
+            "transparent" => Self::Transparent,
             _ => Self::Scheme,
         }
     }
@@ -69,7 +104,7 @@ impl Look {
 
     /// Whether it is glass, while the session's style has glass.
     pub fn glass(self) -> bool {
-        !matches!(self, Self::Solid(_))
+        !matches!(self, Self::Solid(_) | Self::Transparent)
     }
 }
 
@@ -89,6 +124,12 @@ pub fn across<M>(style: &Style, edge: Edge, part: View<M>) -> View<M> {
 /// black shows more on it.
 pub fn solid<M>(part: View<M>, color: Color) -> View<M> {
     part.fill(color).foreground(text_on(color))
+}
+
+/// `part` with no plate, what is on it drawn for `shade` behind it, going
+/// over to the other with a short cross-fade.
+pub fn plateless<M>(part: View<M>, shade: Shade) -> View<M> {
+    stack(shade, [part.foreground(shade.foreground()).key(shade)]).crossfade(Spring::SWIFT)
 }
 
 /// An island, or a floating bar, rimmed and casting the bar tier's shadow

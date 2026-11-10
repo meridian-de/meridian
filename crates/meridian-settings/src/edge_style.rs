@@ -61,8 +61,8 @@ impl EdgeStyle {
         self.choosing_color
     }
 
-    /// The style shown: `scheme`, `solid`, `floating`, `floating-bar` or
-    /// `attached`.
+    /// The style shown: `scheme`, `solid`, `floating`, `floating-bar`,
+    /// `attached` or `transparent`.
     pub fn shown(&self) -> String {
         self.settings
             .as_ref()
@@ -92,6 +92,7 @@ impl EdgeStyle {
                 Choice::new("floating", gettext("Floating Islands")),
                 Choice::new("floating-bar", gettext("Floating Bar")),
                 Choice::new("attached", gettext("Attached")),
+                Choice::new("transparent", gettext("Transparent")),
             ],
             None,
         )];

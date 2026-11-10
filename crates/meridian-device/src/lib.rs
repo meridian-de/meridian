@@ -58,6 +58,7 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         PHONE_CONTROLS,
     ),
     (DOCK_SCHEMA, "visibility", &[Device::Phone], "'dodge'"),
+    (DOCK_SCHEMA, "style", &[Device::Phone], "'transparent'"),
     (SESSION_SCHEMA, "idle-delay", &[Device::Phone], "30"),
     (
         SCREENSAVER_SCHEMA,

@@ -1540,6 +1540,42 @@ fn the_bar_follows_the_style_or_is_the_colour_chosen() {
     });
 }
 
+#[test]
+fn a_transparent_bar_is_drawn_dark_over_light_and_light_over_dark() {
+    let panel = Panel::start_with(&[(PANEL, "style", "'transparent'")]);
+    let (width, top) = (
+        panel.session.compositor().outputs()[0].width,
+        panel.usable_top(),
+    );
+    // The darkest and the lightest of the bar's pixels.
+    let extremes = || {
+        let image = panel.screenshot();
+        let mut lightness = (0..top)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| image.pixel(x, y).into_iter().min().unwrap_or(0));
+        let first = lightness.next().unwrap_or(0);
+        lightness.fold((first, first), |(low, high), pixel| {
+            (low.min(pixel), high.max(pixel))
+        })
+    };
+    wait_until("dark text on the light wallpaper", || {
+        let (low, high) = extremes();
+        low < 60 && high < 230
+    });
+    let mut command = panel.session.command("gsettings");
+    command.args([
+        "set",
+        "org.gnome.desktop.background",
+        "primary-color",
+        "#000000",
+    ]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("white text on the black wallpaper", || {
+        let (low, high) = extremes();
+        low < 20 && high > 235
+    });
+}
+
 /// Centered at the width set, its top corners curving out into the edge it
 /// hangs from.
 #[test]

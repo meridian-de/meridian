@@ -126,13 +126,19 @@ impl Bars {
             root
         };
         let name = output.name.clone();
-        layer(&output.name, options, root)
+        let strip = layer(&output.name, options, root)
             .on_made(move |surface| Message::Made(name.clone(), surface))
             .on_shown(Message::Shown)
             .on_covered({
                 let name = output.name.clone();
                 move |covered| Message::Covered(name.clone(), covered)
-            })
+            });
+        if look == Look::Transparent {
+            let name = output.name.clone();
+            strip.on_behind(move |light| Message::Behind(name.clone(), light))
+        } else {
+            strip
+        }
     }
 
     fn body(
@@ -185,6 +191,11 @@ impl Bars {
         };
         let height = self.height();
         match look {
+            Look::Transparent => {
+                let shade = self.shades.get(&output.name).copied().unwrap_or_default();
+                let bar = overlay([laid().margin(sides(SCHEME_SIDES))]).least(0.0, height);
+                edge::plateless(bar, shade)
+            }
             Look::Scheme => {
                 let lanes = laid().margin(sides(SCHEME_SIDES));
                 edge::across(style, Edge::Top, overlay([lanes]).least(0.0, height)).solid()

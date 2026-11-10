@@ -267,6 +267,7 @@ enum Message {
     Sized(f32, f32),
     Shown,
     Covered(bool),
+    Behind(f32),
     /// What came onto the dock since it was last told is to show.
     Arrived,
     Pointer(Option<f32>),
@@ -318,6 +319,7 @@ struct Row {
     told_grid: Option<(Edge, i32)>,
     shown: bool,
     covered: bool,
+    shade: crate::edge::Shade,
     arriving: bool,
     fit: f32,
     grown: f32,
@@ -382,6 +384,7 @@ impl Row {
             told_grid: None,
             shown: false,
             covered: false,
+            shade: crate::edge::Shade::default(),
             arriving: false,
             fit: 1.0,
             grown: 1.0,
@@ -1045,6 +1048,7 @@ impl Component for Row {
                 self.shown = true;
                 crate::program::shell_shown();
             }
+            Message::Behind(light) => self.shade = self.shade.after(light),
             Message::Covered(covered) => {
                 self.covered = covered;
                 for applet in self.programs.values() {

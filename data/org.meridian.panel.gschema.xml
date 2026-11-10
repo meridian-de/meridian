@@ -8,10 +8,11 @@
         <choice value="floating"/>
         <choice value="floating-bar"/>
         <choice value="attached"/>
+        <choice value="transparent"/>
       </choices>
       <default>'scheme'</default>
       <summary>How the top bar looks</summary>
-      <description>"scheme" follows the light or dark style; "solid" is a bar of the colour in solid-color whatever the style; "floating" leaves the bar clear, with its items on islands of their own; "floating-bar" rounds the whole bar and floats it clear of the edges; "attached" hangs the bar from the top edge, its upper corners curving out into the edge.</description>
+      <description>"scheme" follows the light or dark style; "solid" is a bar of the colour in solid-color whatever the style; "floating" leaves the bar clear, with its items on islands of their own; "floating-bar" rounds the whole bar and floats it clear of the edges; "attached" hangs the bar from the top edge, its upper corners curving out into the edge; "transparent" has no bar at all, its text and icons white over what is dark under them and near black over what is light.</description>
     </key>
     <key name="solid-color" type="s">
       <default>'#000000'</default>
