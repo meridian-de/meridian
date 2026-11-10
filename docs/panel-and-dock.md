@@ -87,7 +87,8 @@ Settings > Dock offers three ways:
 - **Autohide**: hidden until the pointer reaches its edge.
 
 It never shows over an app in fullscreen. While the app grid is open it always
-shows, over the grid.
+shows, over the grid, but in the Mobile layout it hides where it would cover
+the grid's tiles, as on a phone turned on its side.
 
 The same page sets the icon size, whether the dock shows only the apps with
 windows on the workspace shown, whether minimized windows keep drawing in their
@@ -109,7 +110,7 @@ Apps at the other; a shorter dock runs the three together.
 | Applet | What it shows |
 | --- | --- |
 | Show Apps | Opens the app grid; its icon can be changed behind its gear |
-| Apps | The pinned apps, then the running ones |
+| Apps | The pinned apps, then the running ones; with Show Running Apps off, behind its gear, only the pinned ones |
 | Separator | A line between applets; place as many as you like |
 | Space | Room kept empty, its width in pixels or percent of the display |
 | Minimized Windows | A live picture of each minimized window |

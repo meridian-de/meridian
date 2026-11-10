@@ -16,7 +16,9 @@ a video, the edge is the window's.
 | Gesture | What it does |
 | --- | --- |
 | One finger in from the dock's edge | Brings out a hidden dock for a few moments |
+| One finger down from the top edge | Opens the Control Center |
 | Three or more fingers up or down | Opens or closes the overview, as on a touchpad |
+| Three or more fingers up in the overview, or down on the app grid | Brings the app grid in, or takes it away |
 | Three or more fingers sideways | Moves between workspaces |
 | Three fingers spread apart, or pinched together | Makes the window in use fullscreen, or puts it back |
 
@@ -58,22 +60,55 @@ block it adds to `~/.config/gtk-4.0/gtk.css` so the two never show at once.
 The rest of that file is left alone; taking the block out brings GTK's loupe
 back until the shell next starts.
 
-## On a phone
+## The Mobile layout
 
-A phone runs the same desktop, with the panel and the dock. Each app's window
-on the phone's own screen fills the room they leave and stays that way: it is
-not restored, moved or tiled there, and apps leave their maximize button out.
+The built-in display, or the only one, can be laid out as a phone's: the
+Mobile layout. Layout, in Settings > Behaviour, is Automatic, Mobile or
+Desktop; Automatic is Mobile on a phone and Desktop on anything else. With a
+touchscreen, the Mobile Layout tile in the Control Center switches between
+the two, and so does `meridian layout`. The screen is held as it was while
+the windows take their new sizes, then fades into them. A monitor plugged in
+is always laid out as a desktop, so a docked phone has free windows there.
+
+Each app's window on a Mobile display fills the room the panel and the dock
+leave and stays that way: it is not restored, moved or tiled, and has no
+window buttons and no titlebar. It closes from the overview, or with Alt+F4.
 Dialogs, pictures in pictures and windows of a single size float as they do
-elsewhere, and a monitor plugged in lays windows out as a desktop does. An app
-that will not go as narrow as the screen is shown smaller until it fits, by
-half at most, drawn as sharp as at its own size; X11 apps are left as they
-are.
+elsewhere. An app that will not go as narrow as the screen is shown smaller
+until it fits, by half at most, drawn as sharp as at its own size; X11 apps
+are left as they are.
 
-The phone's panel starts with a Space at each end, clear of the screen's
-rounded corners, and nothing in the middle, where a camera's hole usually is;
-widen or move the Spaces on the Panel page to fit the screen. The dock starts
-along the right edge while the phone is held upright and along the bottom when
-it is turned on its side.
+Every window opens on a workspace of its own, a dialog with its parent, so
+the row of workspaces is the row of windows and one sideways swipe along the
+bottom edge goes from one to the next. The overview shows them as one row of
+large cards, each with its app's icon and name under it; a sideways drag
+moves the row, a tap opens a card, and a card dragged down closes its window.
+
+A swipe up over the overview's background, or three fingers up in the
+overview on any display, bring the app grid in under the finger: the cards
+rise a little and fade while the grid fades in, both as far as the finger
+has gone. Let go past halfway, or flicked, it opens; let go sooner, it goes
+back. With no window open the first swipe up from the bottom edge goes
+straight to the grid. Three fingers down on the grid take it away again. On
+a Mobile display the grid has four columns across the whole width, its
+names on two lines, and the dock gives way where it would cover the tiles.
+
+A finger down from the top edge brings the Control Center in the same way.
+It takes the whole screen under the panel rather than a card: the row of
+buttons, a page of tiles and then the notifications, or with the display on
+its side the tiles on the left half and the notifications on the right. A
+finger up from the bottom edge, or three fingers up, take it away before
+anything else; so do the panel's button, Escape and a tap on its
+background. While it is open, notifications go straight into its list.
+Banners come down the middle of the screen rather than at its right.
+
+On a phone the panel starts with a Space at each end, clear of the screen's
+rounded corners, nothing in the middle, where a camera's hole usually is,
+and the time alone on its clock. Widen or move the Spaces on the Panel page
+to fit the screen. The dock starts along the bottom with only the pinned
+apps. The Control Center starts with Wi-Fi, Mobile Data, the player,
+Bluetooth, Do Not Disturb, Torch and the sliders on its first page; Torch
+lights the camera's flash and is there only on a device that has one.
 
 ## The screen going off on phones and tablets
 
@@ -207,16 +242,22 @@ down.
 
 ### Modes and size
 
-The keyboard button at the left of the row opens a menu of four ways to set
+The keyboard button at the left of the row opens a menu of the ways to set
 the keys out:
 
 - **Docked**: along the bottom of the screen, as wide as it.
+- **Centred**: along the bottom, narrower than the screen, in its middle.
 - **Floating**: a small keyboard over the windows that takes no room from
   them. The handle under its keys drags it anywhere on the screen.
 - **Split**: along the bottom in two halves at the sides, for the thumbs.
 - **One-handed**: along the bottom, the keys narrowed to one side. Beside them,
   one button makes them full width again and the arrow moves them to the other
   side.
+
+In the Mobile layout Split and Centred are left out, and docked keys leave an
+empty strip of about 24 pixels under their last row: the bottom edge's swipes
+start there, and the space bar stays clear of a rounded screen's corners. A
+phone turned on its side starts with its keys floating.
 
 The resize button puts a frame with handles around the keys, and nothing types
 while it is there. Along the bottom, a finger dragged up or down anywhere on
