@@ -609,7 +609,8 @@ impl Bars {
         self.interface
             .as_ref()
             .filter(|interface| interface.has_key(key))
-            .map_or(fallback, |interface| interface.boolean(key))
+            .and_then(|interface| meridian_device::value(interface, key).get::<bool>())
+            .unwrap_or(fallback)
     }
 
     fn quiet(&self) -> Option<bool> {
