@@ -4,9 +4,9 @@
 
 mod support;
 
-use meridian::control::{Place, Request, Response, Switch};
+use meridian::control::{Place, PointerAction, Request, Response, Switch};
 
-use support::{Decorations, Heard, Session, Solid, frame, wait_until};
+use support::{BTN_LEFT, Decorations, Heard, Session, Solid, close_to, frame, wait_until};
 
 fn mobile() -> Session {
     Session::configured(|config| config.desktop.behaviour.mobile_layout = true)
@@ -346,4 +346,61 @@ fn a_card_at_the_side_tapped_in_a_mobile_display_s_overview_opens_its_window() {
         focused.map(|window| window.app_id).as_deref(),
         Some("first")
     );
+}
+
+fn slow_drag_up(session: &Session, rise: i32) {
+    let (width, height) = session.size;
+    let to = |y: i32| {
+        session.request(Request::Pointer(PointerAction::MoveTo {
+            x: f64::from(width / 2),
+            y: f64::from(y),
+        }));
+    };
+    let from = height - 30;
+    to(from);
+    session.request(Request::Pointer(PointerAction::Press(BTN_LEFT)));
+    for step in 1..=4 {
+        to(from - rise * step / 4);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
+}
+
+fn let_go(session: &Session) {
+    session.request(Request::Pointer(PointerAction::Release(BTN_LEFT)));
+}
+
+fn second_card_shows(session: &Session) -> bool {
+    session.settle();
+    let (width, height) = session.size;
+    close_to(
+        session.screenshot().pixel(width / 2, height / 2),
+        [0x00, 0xFF, 0x00],
+    )
+}
+
+#[test]
+fn a_drag_up_under_the_cards_of_a_mobile_display_s_overview_takes_the_app_grid_open() {
+    let session = mobile();
+    let _clients = two_in_the_overview(&session);
+    assert!(second_card_shows(&session));
+    slow_drag_up(&session, 220);
+    assert!(!second_card_shows(&session), "the cards not fading");
+    let_go(&session);
+    wait_until(
+        || !overview_open(&session),
+        "the overview closed under the grid",
+    );
+    assert_eq!(workspaces(&session), (2, 2), "another window shown");
+}
+
+#[test]
+fn a_short_drag_up_under_the_cards_of_a_mobile_display_s_overview_lets_the_grid_go_back() {
+    let session = mobile();
+    let _clients = two_in_the_overview(&session);
+    slow_drag_up(&session, 60);
+    let_go(&session);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(overview_open(&session), "the overview closed");
+    assert!(second_card_shows(&session), "the cards not back");
 }

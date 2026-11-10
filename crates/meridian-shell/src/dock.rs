@@ -36,7 +36,7 @@ use self::{
 };
 use crate::{
     Shell,
-    app_grid::AppGrid,
+    app_grid::{AppGrid, Pull},
     apps,
     bar::dots,
     edge::{Edge, Look},
@@ -143,6 +143,14 @@ fn add_actions(application: &gio::Application, sender: &Sender<Message>) {
     let told = sender.clone();
     show_apps.connect_activate(move |_, _| told.send(Message::ToggleApps));
     application.add_action(&show_apps);
+    let pull = gio::SimpleAction::new("app-grid-pull", Some(glib::VariantTy::STRING));
+    let told = sender.clone();
+    pull.connect_activate(move |_, word| {
+        if let Some(pull) = word.and_then(|word| word.str()).and_then(Pull::parse) {
+            told.send(Message::PullApps(pull));
+        }
+    });
+    application.add_action(&pull);
     let overview = gio::SimpleAction::new("overview", Some(glib::VariantTy::BOOLEAN));
     let told = sender.clone();
     overview.connect_activate(move |_, open| {
@@ -271,6 +279,7 @@ enum Message {
     MenuClosed,
     Chose(String, Choice),
     ToggleApps,
+    PullApps(Pull),
     Overview(bool),
     RevealAWhile,
     Risen(f32),
@@ -1066,6 +1075,7 @@ impl Component for Row {
             }
             Message::Chose(key, choice) => self.chose(&key, choice),
             Message::ToggleApps => self.toggle_apps(),
+            Message::PullApps(pull) => self.app_grid.pull(pull),
             Message::Overview(open) => self.overview(open),
             Message::RevealAWhile => self.reveal_a_while(),
             Message::Risen(rise) => self.follow_finger(rise),

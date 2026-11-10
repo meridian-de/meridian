@@ -146,6 +146,7 @@ impl AppGrid {
                 output: None,
                 open: false,
                 vanishing: None,
+                pulled: false,
                 apps: Vec::new(),
                 stale: true,
                 size: (0, 0),
@@ -242,6 +243,11 @@ impl AppGrid {
         self.app.sender().send(Message::Close);
     }
 
+    /// Taken open or shut by fingers, as Meridian tells.
+    pub fn pull(&self, pull: Pull) {
+        self.app.sender().send(Message::Pull(pull));
+    }
+
     /// Kept hidden on the display named, as the dock goes on it, to open
     /// there as it was made.
     pub fn go_on(&self, output: String) {
@@ -255,10 +261,36 @@ impl AppGrid {
     }
 }
 
+/// What fingers taking the grid do to it, which Meridian fades and zooms
+/// as they go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pull {
+    /// Taken, open on the display named or opening there: shown at once,
+    /// and hidden at once.
+    Open(String),
+    /// Let go open, it comes and goes as ever again.
+    Kept,
+    /// Let go shut.
+    Shut,
+}
+
+impl Pull {
+    /// What Meridian's word for it says.
+    pub fn parse(word: &str) -> Option<Self> {
+        match word.split_once(' ') {
+            Some(("open", output)) => Some(Self::Open(output.to_owned())),
+            None if word == "kept" => Some(Self::Kept),
+            None if word == "shut" => Some(Self::Shut),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Message {
     Toggle(Option<String>),
     Close,
+    Pull(Pull),
     GoOn(String),
     DockReaches(Edge, f32),
     Vanish,
@@ -308,6 +340,7 @@ struct Grid {
     output: Option<String>,
     open: bool,
     vanishing: Option<Timer>,
+    pulled: bool,
     apps: Vec<(gio_unix::DesktopAppInfo, Searchable)>,
     /// Apps were installed or removed, or folders changed, since the pages
     /// were made.
@@ -403,7 +436,22 @@ impl Grid {
         self.folder_shown = false;
     }
 
+    fn pull(&mut self, pull: Pull) {
+        match pull {
+            Pull::Open(output) => {
+                self.pulled = true;
+                if !self.open || self.vanishing.is_some() {
+                    self.open_on(Some(output));
+                }
+            }
+            Pull::Kept => self.pulled = false,
+            Pull::Shut if self.pulled => self.close(),
+            Pull::Shut => {}
+        }
+    }
+
     fn gone(&mut self) {
+        self.pulled = false;
         self.tell_shown(false);
         self.lay_out_hidden();
     }
@@ -674,6 +722,7 @@ impl Component for Grid {
         match message {
             Message::Toggle(output) => self.toggle(output),
             Message::Close => self.close(),
+            Message::Pull(pull) => self.pull(pull),
             Message::GoOn(output) => self.go_on(output),
             Message::DockReaches(edge, depth) => self.keep_clear_of_dock(edge, depth),
             Message::Vanish => self.vanish(),
@@ -791,16 +840,17 @@ impl Component for Grid {
             passive: !held,
             ..LayerOptions::default()
         };
-        let mut surfaces = vec![
-            layer(
-                "app-grid",
-                options("app-grid", true),
-                self.pages_root(style),
-            )
-            .zooming(Spring::SWIFT, ZOOMED)
-            .hidden(!self.open)
-            .on_gone(Message::Gone),
-        ];
+        let pages = layer(
+            "app-grid",
+            options("app-grid", true),
+            self.pages_root(style),
+        );
+        let pages = if self.pulled {
+            pages
+        } else {
+            pages.zooming(Spring::SWIFT, ZOOMED)
+        };
+        let mut surfaces = vec![pages.hidden(!self.open).on_gone(Message::Gone)];
         if self.folder_described() {
             // Kept for a drag begun on it, the card is gone from sight and
             // lets what is under it be carried over.

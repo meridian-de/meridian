@@ -656,6 +656,19 @@ impl WithShell {
             })
     }
 
+    fn grid_told(&self) -> Vec<String> {
+        self.shell
+            .calls_to("Activate")
+            .iter()
+            .filter_map(|call| {
+                let (action, parameters, _) =
+                    call.parameters
+                        .get::<(String, Vec<glib::Variant>, HashMap<String, glib::Variant>)>()?;
+                (action == "app-grid-pull").then(|| parameters.first()?.get::<String>())?
+            })
+            .collect()
+    }
+
     #[track_caller]
     fn wait_told(&self, action: &str) {
         wait_until(
@@ -1004,4 +1017,49 @@ fn a_handheld_s_dark_screen_with_nothing_near_lights_to_its_wake_up_key() {
         || with.calls("ReleaseProximity") == 1,
         "the proximity sensor let go of once lit",
     );
+}
+
+/// Three fingers on the touchpad up by `rise`, lifted after a moment so
+/// that they let go slowly.
+fn three_up(session: &Session, rise: f64) {
+    let swipe = |action| session.request(Request::Pointer(action));
+    swipe(PointerAction::SwipeBegin { fingers: 3 });
+    swipe(PointerAction::SwipeBy { dx: 0.0, dy: -20.0 });
+    swipe(PointerAction::SwipeBy {
+        dx: 0.0,
+        dy: 20.0 - rise,
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    swipe(PointerAction::SwipeEnd { cancelled: false });
+}
+
+#[test]
+fn three_fingers_up_in_the_overview_take_the_app_grid_open() {
+    let with = WithShell::start();
+    let session = &with.probe.session;
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_active(session), "the overview open");
+    three_up(session, 220.0);
+    wait_until(
+        || with.grid_told().last().is_some_and(|told| told == "kept"),
+        "the grid kept open",
+    );
+    let told = with.grid_told();
+    assert!(told[0].starts_with("open "), "{told:?}");
+    assert_eq!(told.len(), 2, "{told:?}");
+    wait_until(|| !overview_active(session), "the overview closed under it");
+}
+
+#[test]
+fn three_fingers_lifted_early_let_the_app_grid_go_back() {
+    let with = WithShell::start();
+    let session = &with.probe.session;
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_active(session), "the overview open");
+    three_up(session, 60.0);
+    wait_until(
+        || with.grid_told().last().is_some_and(|told| told == "shut"),
+        "the grid gone back",
+    );
+    assert!(overview_active(session), "the overview closed");
 }

@@ -279,6 +279,8 @@ pub struct Shell {
     pub scratchpad: Scratchpad,
     /// The windows spread out to pick one from, and while they go back.
     pub overview: Option<Overview>,
+    /// The app grid while fingers take it open or shut, and as it settles.
+    pub grid_pull: Option<crate::grid_pull::GridPull>,
     /// How far the dock's plate at rest reaches up from the bottom of its
     /// output, as the dock tells: none while it is not there.
     pub dock_reach: i32,
@@ -409,6 +411,10 @@ impl Shell {
                 .overview
                 .as_ref()
                 .is_some_and(|overview| overview.animating(Instant::now()))
+            || self
+                .grid_pull
+                .as_ref()
+                .is_some_and(|pull| pull.animating(Instant::now()))
             || self.windows.iter().any(|window| {
                 let now = Instant::now();
                 window.motion.is_some()
@@ -1424,6 +1430,7 @@ impl State {
         self.answer_titlebar_buttons(now);
         self.draw_switcher();
         self.draw_overview();
+        self.settle_grid_pull(now);
         self.lift_curtain(now);
         let dark = self.shell.desktop.look.dark;
         let (gpu, clients) = (self.backend.gpu(), &self.clients);

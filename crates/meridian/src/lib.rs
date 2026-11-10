@@ -36,6 +36,7 @@ mod gestures;
 mod glass;
 mod global_shortcuts;
 mod grabs;
+mod grid_pull;
 mod handlers;
 mod hdr;
 mod held_pointer;

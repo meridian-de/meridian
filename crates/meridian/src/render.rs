@@ -39,6 +39,7 @@ use crate::{
     curtain::Curtain,
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     glass::CardGlass,
+    grid_pull,
     idle_dim::IdleDim,
     layers::{BELOW, Layer, LayerSurface, layer_geometry, map_of, stacked, top_menu_open},
     lock::Locked,
@@ -1670,7 +1671,26 @@ impl<'a> Painter<'a> {
                     }
                     _ => (shell.layer_shown(namespace, output, self.now), 0),
                 };
-                self.layer_surface(surface, layer, alpha, raised);
+                let posing = Posing::default();
+                match shell
+                    .grid_pose(output, self.now)
+                    .filter(|_| namespace.starts_with(grid_pull::NAMESPACE))
+                {
+                    Some((shown, zoom)) => {
+                        let posing = Posing {
+                            origin: self
+                                .place
+                                .physical_rect(output_area(output).to_f64())
+                                .size
+                                .to_point()
+                                .downscale(2.0),
+                            stretch: Scale::from(zoom),
+                            ..posing
+                        };
+                        self.layer_surface(surface, layer, alpha * shown, raised, posing);
+                    }
+                    None => self.layer_surface(surface, layer, alpha, raised, posing),
+                }
             }
         }
     }
@@ -1685,11 +1705,18 @@ impl<'a> Painter<'a> {
             .filter(|surface| on_screen_keyboard::over_lock(surface))
         {
             let alpha = shell.layer_shown(surface.namespace(), output, self.now);
-            self.layer_surface(surface, Layer::Overlay, alpha, 0);
+            self.layer_surface(surface, Layer::Overlay, alpha, 0, Posing::default());
         }
     }
 
-    fn layer_surface(&mut self, surface: &LayerSurface, layer: Layer, alpha: f32, raised: i32) {
+    fn layer_surface(
+        &mut self,
+        surface: &LayerSurface,
+        layer: Layer,
+        alpha: f32,
+        raised: i32,
+        posing: Posing,
+    ) {
         let Some(geometry) = layer_geometry(surface).filter(|_| alpha > 0.0) else {
             return;
         };
@@ -1709,10 +1736,10 @@ impl<'a> Painter<'a> {
         if !BELOW.contains(&layer) {
             for (popup, offset) in popups_of(surface.wl_surface()) {
                 let at = physical(origin + offset);
-                self.surface_tree(popup.wl_surface(), at, alpha);
+                self.posed_surface_tree(popup.wl_surface(), at, alpha, posing);
             }
         }
-        self.surface_tree(surface.wl_surface(), physical(origin), alpha);
+        self.posed_surface_tree(surface.wl_surface(), physical(origin), alpha, posing);
     }
 
     fn card_layers(&mut self, output: &Output, shell: &Shell, card: &CardShown, cover: f32) {

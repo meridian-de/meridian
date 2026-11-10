@@ -1,8 +1,8 @@
 //! Touchpad gestures: apps zoom with a pinch and go back and forth with a
 //! four finger swipe, handed to the window under the pointer. Three fingers
 //! belong to the desktop: across, they take the workspaces with them, up or
-//! down, the overview, and spread apart or pinched, the window in use into
-//! fullscreen and out.
+//! down, the overview, up from the overview, the app grid, and spread apart
+//! or pinched, the window in use into fullscreen and out.
 
 use std::{
     collections::VecDeque,
@@ -12,6 +12,7 @@ use std::{
 use crate::{
     animation::Spring,
     geometry::{Logical, Point},
+    grid_pull,
     outputs::Output,
     seat::events::InputTime,
     shell::output_area,
@@ -31,7 +32,7 @@ const PINCHED: f64 = 0.8;
 /// How far the offset is taken past the ends of the row at most, in
 /// workspaces, however far the fingers go.
 const RUBBER: f64 = 0.3;
-const COAST: Duration = Duration::from_millis(150);
+pub(crate) const COAST: Duration = Duration::from_millis(150);
 const LATELY: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Default)]
@@ -160,6 +161,7 @@ enum Along {
     Workspaces,
     Opening,
     Closing,
+    Grid,
     Nothing,
 }
 
@@ -179,7 +181,8 @@ impl State {
             Gesture::PinchUpdate { scale, .. } if self.pinch.is_some() => self.pinched(scale),
             Gesture::PinchEnd { .. } if self.pinch.is_some() => self.pinch = None,
             Gesture::SwipeBegin { fingers: 3 }
-                if !self.locked() && !self.desktop_out_of_reach() =>
+                if !self.locked()
+                    && (!self.desktop_out_of_reach() || self.grid_open().is_some()) =>
             {
                 self.swipe = Some(Swipe::default());
             }
@@ -216,6 +219,11 @@ impl State {
     fn swipe_moved(&mut self, delta: Point<f64, Logical>) {
         let now = Instant::now();
         let overview = self.overview_active();
+        let grid = self.grid_open();
+        let output = grid.clone().or_else(|| self.current_output());
+        let nothing_open = output.as_ref().is_some_and(|output| {
+            self.mobile_output().as_ref() == Some(output) && self.nothing_open_on(output)
+        });
         let Some(swipe) = self.swipe.as_mut() else {
             return;
         };
@@ -225,16 +233,29 @@ impl State {
             Some(along) => (along, delta.x),
             None if total.x.hypot(total.y) < DECIDING => return,
             None => {
-                let along = if total.x.abs() > total.y.abs() {
+                let along = if grid.is_some() {
+                    if total.y > total.x.abs() {
+                        Along::Grid
+                    } else {
+                        Along::Nothing
+                    }
+                } else if total.x.abs() > total.y.abs() {
                     Along::Workspaces
                 } else if overview && total.y > 0.0 {
                     Along::Closing
-                } else if !overview && total.y < 0.0 {
+                } else if overview || (nothing_open && total.y < 0.0) {
+                    Along::Grid
+                } else if total.y < 0.0 {
                     Along::Opening
                 } else {
                     Along::Nothing
                 };
                 swipe.along = Some(along);
+                if along == Along::Grid
+                    && let Some(output) = output
+                {
+                    self.grid_pull_begin(output);
+                }
                 (along, total.x)
             }
         };
@@ -256,6 +277,7 @@ impl State {
                 }
                 self.overview_hold(progress);
             }
+            Along::Grid => self.grid_pull_hold(-total.y / grid_pull::TRAVEL, now),
             Along::Nothing => {}
         }
     }
@@ -294,6 +316,7 @@ impl State {
                     self.swipe_desktop_let_go(&hold, cancelled, now);
                 }
             }
+            Some(Along::Grid) => self.grid_pull_let_go(cancelled, now),
             Some(Along::Opening | Along::Closing) => {
                 let speed = if cancelled {
                     0.0

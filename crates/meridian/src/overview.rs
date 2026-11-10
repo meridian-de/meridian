@@ -23,6 +23,7 @@ use crate::{
     animation::{Animated, Kind, Motion, Pose, Spring},
     geometry::{Logical, Point, Rectangle, Size},
     gestures::{Hold, rubber, snap},
+    grid_pull,
     layers::usable_area,
     outputs::Output,
     render::stream::{CHIP_ROOM, close_button as stream_close_button},
@@ -124,6 +125,7 @@ pub struct Overview {
     search: Search,
     /// The app's icon and name under each card of a Mobile display.
     pub labels: Vec<CardLabel>,
+    pub(crate) grid: Option<crate::grid_pull::Pull>,
 }
 
 /// The icon and name of the app whose window a card of a Mobile display
@@ -161,6 +163,7 @@ struct Press {
     beside: bool,
     row: Option<Point<f64, Logical>>,
     one_each: bool,
+    grid: bool,
 }
 
 #[derive(Debug)]
@@ -178,7 +181,7 @@ enum Answer {
 
 impl Press {
     fn takes_row(&mut self, point: Point<f64, Logical>) -> Option<Point<f64, Logical>> {
-        if !self.beside && !self.one_each {
+        if (!self.beside && !self.one_each) || self.grid {
             return None;
         }
         let far = point - self.at;
@@ -189,6 +192,17 @@ impl Press {
             .or_else(|| (across && deciding).then_some(self.at))?;
         self.row = Some(point);
         Some(last)
+    }
+
+    fn takes_grid(&mut self, point: Point<f64, Logical>) -> Option<bool> {
+        if self.grid {
+            return Some(false);
+        }
+        let far = point - self.at;
+        let up = -far.y >= LEAST_DRAG && -far.y > far.x.abs();
+        let beside = self.window.is_none() && self.stream.is_none() && self.row.is_none();
+        self.grid = self.one_each && beside && up;
+        self.grid.then_some(true)
     }
 
     fn closes(&self, pointer: Point<f64, Logical>, now: Instant) -> bool {
@@ -378,7 +392,7 @@ impl Overview {
             .filter(|thrown| thrown.workspace == workspace)
             .map_or(0.0, |thrown| thrown.asked.value(now).clamp(0.0, 1.0));
         let mut moved = frame;
-        moved.loc.y += down;
+        moved.loc.y += down - self.grid.map_or(0.0, |grid| grid.rise(now));
         let left = (1.0 - down / frame.size.h.max(1.0)).clamp(0.0, 1.0) * (1.0 - asked);
         (moved, left as f32)
     }
@@ -729,6 +743,7 @@ impl Overview {
                 && self.workspace_at(point).is_none(),
             row: None,
             one_each: false,
+            grid: false,
         }
     }
 
@@ -883,6 +898,7 @@ impl State {
             laid: false,
             search: Search::default(),
             labels: Vec::new(),
+            grid: None,
         });
         self.lay_out_overview();
         self.select(self.focused());
@@ -1139,6 +1155,9 @@ impl State {
     }
 
     pub(crate) fn overview_hover(&mut self, point: Point<f64, Logical>) {
+        if self.overview_grid_drag(point) {
+            return;
+        }
         self.stream_closer_follows(point);
         let line = self.close_line(point);
         let speed = self.overview_speed();
@@ -1244,6 +1263,23 @@ impl State {
         }
     }
 
+    fn overview_grid_drag(&mut self, point: Point<f64, Logical>) -> bool {
+        let Some((first, at)) = self
+            .shell
+            .overview
+            .as_mut()
+            .and_then(|overview| overview.pressed.as_mut())
+            .and_then(|press| Some((press.takes_grid(point)?, press.at)))
+        else {
+            return false;
+        };
+        if first && let Some(output) = self.mobile_output() {
+            self.grid_pull_begin(output);
+        }
+        self.grid_pull_hold((at.y - point.y) / grid_pull::TRAVEL, Instant::now());
+        true
+    }
+
     pub(crate) fn overview_pointer_away(&mut self) {
         if let Some(overview) = self.shell.overview.as_mut() {
             overview.closer = None;
@@ -1339,6 +1375,11 @@ impl State {
         if press.row.is_some() {
             overview.pressed = None;
             self.overview_row_release(false);
+            return;
+        }
+        if press.grid {
+            overview.pressed = None;
+            self.grid_pull_let_go(false, now);
             return;
         }
         let on_strip = overview.workspace_at(point).is_some();
@@ -1870,7 +1911,7 @@ impl State {
         }
     }
 
-    fn overview_speed(&self) -> f64 {
+    pub(crate) fn overview_speed(&self) -> f64 {
         self.shell.desktop.animations.pace()
     }
 

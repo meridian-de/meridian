@@ -357,10 +357,11 @@ impl State {
         map_of(&output).arrange(&output);
         layer.configure(true);
         // Show Apps opened over the overview takes its place: the overview
-        // closes under it.
+        // closes under it, or once fingers have taken it open.
         if layer.namespace().starts_with("app-grid")
             && has_buffer(surface)
             && self.overview_active()
+            && self.shell.grid_pull.is_none()
         {
             self.close_overview(None);
         }
