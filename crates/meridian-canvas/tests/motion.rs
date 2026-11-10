@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use meridian_canvas::{Animation, Channel, Curve, Motion, NodeId, Sine};
+use meridian_canvas::{Animation, Channel, Curve, Driver, Drives, Motion, NodeId, Sine};
 
 fn animation(channel: Channel, target: [f32; 4], curve: Curve) -> Animation {
     Animation {
@@ -244,4 +244,31 @@ fn twice_as_fast_it_arrives_in_half_the_time() {
         quick.abs_diff(usual / 2) < Duration::from_millis(30),
         "{quick:?} {usual:?}"
     );
+}
+
+#[test]
+fn a_driven_motion_is_as_far_along_as_its_driver() {
+    let now = Instant::now();
+    let grow = animation(
+        Channel::Scale,
+        [2.0, 3.0, 0.0, 0.0],
+        Curve::Driven {
+            by: Driver::ControlCenter,
+        },
+    );
+    let motion = Motion::new(&grow, [1.0, 1.0, 0.0, 0.0], [0.0; 4], now, 1.0);
+    let at = |control_center: f32| motion.driven(Drives { control_center });
+    assert_eq!(at(0.0), Some([1.0, 1.0, 0.0, 0.0]));
+    assert_eq!(at(0.5), Some([1.5, 2.0, 0.0, 0.0]));
+    assert_eq!(at(1.0), Some([2.0, 3.0, 0.0, 0.0]));
+    assert_eq!(at(7.0), at(1.0), "past its end it stays there");
+    assert!(motion.is_driven());
+    assert_eq!(
+        motion.value(now + Duration::from_secs(9)),
+        [1.0, 1.0, 0.0, 0.0]
+    );
+    assert_eq!(motion.ends(), None);
+    let fade = animation(Channel::Opacity, [0.0; 4], Curve::Spring { response: 0.3 });
+    let timed = Motion::new(&fade, [1.0, 0.0, 0.0, 0.0], [0.0; 4], now, 1.0);
+    assert_eq!(timed.driven(Drives::default()), None);
 }

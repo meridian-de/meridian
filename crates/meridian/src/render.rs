@@ -206,6 +206,9 @@ pub fn output_elements(
         now,
     );
     painter.blackout = blackout;
+    painter.drives = meridian_canvas::Drives {
+        control_center: shell.center_shown(output, now) as f32,
+    };
     painter.curtain(output, shell.curtain.as_ref());
     painter.idle_dim(output, shell.idle_dim.as_ref());
     let cursor_start = painter.elements.len();
@@ -494,6 +497,7 @@ struct Painter<'a> {
     elements: Vec<OutputElement>,
     blackout: Option<&'a [WindowId]>,
     rounded: Option<f64>,
+    drives: meridian_canvas::Drives,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -593,6 +597,7 @@ impl<'a> Painter<'a> {
             elements: Vec::new(),
             blackout: None,
             rounded: None,
+            drives: meridian_canvas::Drives::default(),
         }
     }
 
@@ -825,6 +830,7 @@ impl<'a> Painter<'a> {
             assets: self.assets,
             shape,
             stretch,
+            drives: self.drives,
         };
         scene::surface_elements(self.renderer, surface, at, scale, alpha, painting)
     }

@@ -488,6 +488,35 @@ pub enum Curve {
     /// `sines`, as bars do while something plays. It takes over from `x`
     /// within its first few tenths of a second.
     Wave { swing: [f32; 4], sines: [Sine; 3] },
+    /// Following what Meridian drives in place of time: at `x` while `by`
+    /// is at 0, at the target once it is at 1, and that far along between,
+    /// as a header grows with a sheet the fingers bring down. It never
+    /// comes to rest of itself, and the channel stays set to `x`: setting
+    /// it to anything else ends the animation, and another driven one
+    /// sent goes from `x` too.
+    Driven { by: Driver },
+}
+
+/// What a driven animation follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Driver {
+    /// How far the Control Center is in over the whole display the surface
+    /// is on, from 0 shut to 1 open.
+    ControlCenter,
+}
+
+/// Where each driver is, from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Drives {
+    pub control_center: f32,
+}
+
+impl Drives {
+    pub fn of(&self, driver: Driver) -> f32 {
+        match driver {
+            Driver::ControlCenter => self.control_center,
+        }
+    }
 }
 
 /// One sine of a wave: its frequency in radians a second, how far it goes

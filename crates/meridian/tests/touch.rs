@@ -10,7 +10,10 @@ use meridian::{
     settings::WorkspaceCount,
 };
 
-use meridian_canvas::{Edit, Group, NodeData, NodeId};
+use meridian_canvas::{
+    Animation, Channel, Curve, Driver, Edit, FillRule, Group, NodeData, NodeId, Paint, Path,
+    PathElement, Point, Radii, Rect, Rectangle,
+};
 use support::{
     Heard, Session, Solid,
     canvas::Painted,
@@ -880,6 +883,178 @@ fn on_a_mobile_display_the_control_center_slides_up_under_the_bar_as_the_shell_c
         || with.center_told().last().is_some_and(|told| told == "shut"),
         "the shell told the Control Center is shut",
     );
+}
+
+#[test]
+fn a_canvas_drawn_by_the_control_center_follows_it_in_and_out() {
+    const RED: [u8; 3] = [0xff, 0, 0];
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    let mut bar = Painted::at_top_left(session.connect(), (300, 40));
+    let id = |n| NodeId(std::num::NonZeroU32::new(n).expect("not zero"));
+    bar.edit(&[
+        Edit::Size {
+            width: 300,
+            height: 40,
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Node {
+            id: id(2),
+            node: NodeData::Group(Group {
+                opacity: 0.0,
+                ..Group::default()
+            }),
+        },
+        Edit::Node {
+            id: id(3),
+            node: NodeData::Rectangle(Rectangle {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 300.0,
+                    height: 40.0,
+                },
+                radii: Radii::default(),
+                color: [1.0, 0.0, 0.0, 1.0],
+                bottom: None,
+                border: None,
+            }),
+        },
+        Edit::Children {
+            group: id(2),
+            children: vec![id(3)],
+        },
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2)],
+        },
+        Edit::Root(Some(id(1))),
+        Edit::Animate(Animation {
+            node: id(2),
+            channel: Channel::Opacity,
+            target: [1.0, 0.0, 0.0, 0.0],
+            velocity: None,
+            curve: Curve::Driven {
+                by: Driver::ControlCenter,
+            },
+            cookie: 0,
+        }),
+    ]);
+    session.settle();
+    let filled = || session.screenshot().pixel(20, 20);
+    assert!(!close_to(filled(), RED), "shut, at its start");
+    let _center = session.open(Solid::new("control-center", 0x303030).layered(Layered {
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+        ..Layered::default()
+    }));
+    wait_until(|| close_to(filled(), RED), "open, at its end");
+    let slide = Request::Slide {
+        layer: Slid::Center,
+        open: false,
+        output: None,
+    };
+    assert_eq!(session.request(slide), Response::Done);
+    let mut between = false;
+    wait_until(
+        || {
+            let [red, ..] = filled();
+            between |= (0x40..0xc0).contains(&red);
+            !close_to(filled(), RED) && red < 0x40
+        },
+        "shut again, at its start",
+    );
+    assert!(between, "between as it slid");
+}
+
+#[test]
+fn a_group_scaled_by_the_control_center_is_sharp_at_either_end() {
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    let mut bar = Painted::at_top_left(session.connect(), (300, 40));
+    let id = |n| NodeId(std::num::NonZeroU32::new(n).expect("not zero"));
+    let at = |x: f32, scale: f32| {
+        NodeData::Group(Group {
+            translation: Point { x, y: 5.0 },
+            scale: Point { x: scale, y: scale },
+            ..Group::default()
+        })
+    };
+    // A slanted edge, which shows a picture stretched from where it is
+    // drawn smaller.
+    let square = |n| Edit::Node {
+        id: id(n),
+        node: NodeData::Path(Path {
+            elements: vec![
+                PathElement::Move(Point { x: 0.0, y: 0.0 }),
+                PathElement::Line(Point { x: 10.0, y: 0.0 }),
+                PathElement::Line(Point { x: 0.0, y: 10.0 }),
+                PathElement::Close,
+            ],
+            paint: Paint::Fill {
+                rule: FillRule::NonZero,
+                color: [1.0, 0.0, 0.0, 1.0],
+            },
+        }),
+    };
+    let mut edits = vec![
+        Edit::Size {
+            width: 300,
+            height: 40,
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Group(Group::default()),
+        },
+    ];
+    // Driven from 1 to 2, drawn at 2 and drawn at 1.
+    for (group, x, scale) in [(2, 20.0, 1.0), (4, 100.0, 2.0), (6, 180.0, 1.0)] {
+        edits.extend([
+            Edit::Node {
+                id: id(group),
+                node: at(x, scale),
+            },
+            square(group + 1),
+            Edit::Children {
+                group: id(group),
+                children: vec![id(group + 1)],
+            },
+        ]);
+    }
+    edits.extend([
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2), id(4), id(6)],
+        },
+        Edit::Root(Some(id(1))),
+        Edit::Animate(Animation {
+            node: id(2),
+            channel: Channel::Scale,
+            target: [2.0, 2.0, 0.0, 0.0],
+            velocity: None,
+            curve: Curve::Driven {
+                by: Driver::ControlCenter,
+            },
+            cookie: 0,
+        }),
+    ]);
+    bar.edit(&edits);
+    session.settle();
+    let alike = |x: i32| {
+        let shot = session.screenshot();
+        (0..30)
+            .all(|across| (5..30).all(|y| shot.pixel(20 + across, y) == shot.pixel(x + across, y)))
+    };
+    assert!(alike(180), "shut, as drawn at 1");
+    let _center = session.open(Solid::new("control-center", 0x303030).layered(Layered {
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+        ..Layered::default()
+    }));
+    wait_until(|| alike(100), "open, as drawn at 2");
 }
 
 #[test]

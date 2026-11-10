@@ -5,9 +5,10 @@
 use std::num::NonZeroU32;
 
 use crate::{
-    Animation, Border, Cap, Channel, Clip, Color, Contrast, Curve, DropShadow, Edit, FillRule,
-    Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId, Paint, Path,
-    PathElement, Point, Radii, Rect, Rectangle, Shadow, Sine, Spinner, Stroke, Text, limits,
+    Animation, Border, Cap, Channel, Clip, Color, Contrast, Curve, Driver, DropShadow, Edit,
+    FillRule, Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId,
+    Paint, Path, PathElement, Point, Radii, Rect, Rectangle, Shadow, Sine, Spinner, Stroke, Text,
+    limits,
 };
 
 const SIZE: u8 = 1;
@@ -221,6 +222,12 @@ impl Writer<'_> {
         }
     }
 
+    fn driver(&mut self, by: Driver) {
+        self.u8(match by {
+            Driver::ControlCenter => 0,
+        });
+    }
+
     fn animation(&mut self, animation: &Animation) {
         self.u8(ANIMATE);
         self.id(animation.node);
@@ -318,6 +325,10 @@ impl Writer<'_> {
                     self.f32(amplitude);
                     self.within(sine.phase, -limits::WAVE_PHASE, limits::WAVE_PHASE);
                 }
+            }
+            Curve::Driven { by } => {
+                self.u8(6);
+                self.driver(*by);
             }
         }
         self.u32(animation.cookie);
@@ -915,6 +926,12 @@ impl Reader<'_, '_> {
                 }
                 Curve::Wave { swing, sines }
             }
+            6 => Curve::Driven {
+                by: match self.u8()? {
+                    0 => Driver::ControlCenter,
+                    _ => return Err("no driver has this byte"),
+                },
+            },
             _ => return Err("no curve has this byte"),
         })
     }

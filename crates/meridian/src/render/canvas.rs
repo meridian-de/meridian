@@ -8,9 +8,9 @@ mod spinner;
 use std::{cell::RefCell, time::Instant};
 
 use meridian_canvas::{
-    Cap, Channel, Contrast as CanvasContrast, FillRule, Filter, Glass, Group, Icon, Image, Join,
-    NodeData, NodeId, Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Stroke, Text,
-    limits,
+    Cap, Channel, Contrast as CanvasContrast, Drives, FillRule, Filter, Glass, Group, Icon, Image,
+    Join, NodeData, NodeId, Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Stroke,
+    Text, limits,
 };
 use meridian_vulkan::{Renderer, Texture};
 use tiny_skia_path::{LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, StrokeDash};
@@ -57,6 +57,8 @@ pub struct Painting<'a> {
     /// How much larger than at its own scale it is drawn, as a window is in
     /// the overview.
     pub stretch: Scale<f64>,
+    /// How far along what drives animations is on the output.
+    pub drives: Drives,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -481,7 +483,10 @@ impl Building<'_, '_> {
         };
         let ids = node.attached.ids;
         let (spot, painting) = (self.spot, self.painting);
-        match &*self.canvas.shown(id, &node.data, painting.now) {
+        match &*self
+            .canvas
+            .shown(id, &node.data, painting.now, painting.drives)
+        {
             NodeData::Group(group) => self.group(id, group, placing, depth, drawn),
             NodeData::Rectangle(filled) => rectangle(drawn, ids, filled, placing, spot, painting),
             NodeData::Image(image) => {
@@ -523,7 +528,17 @@ impl Building<'_, '_> {
             return None;
         }
         let mut seen = rest.clone();
-        if rest.opacity <= 0.0 {
+        // One driven is drawn as it is at either end, where it rests a
+        // while, and between from a picture at the end it is driven to.
+        if let Some([x, y, ..]) = self.canvas.driven_to(id, Channel::Scale) {
+            if (group.scale.x, group.scale.y) == (x, y) {
+                return None;
+            }
+            (seen.scale.x, seen.scale.y) = (x, y);
+            if let Some([x, y, ..]) = self.canvas.driven_to(id, Channel::Translation) {
+                (seen.translation.x, seen.translation.y) = (x, y);
+            }
+        } else if rest.opacity <= 0.0 {
             (seen.scale.x, seen.scale.y) = (from_x, from_y);
             if let Some([x, y, ..]) = self.canvas.started_from(id, Channel::Translation) {
                 (seen.translation.x, seen.translation.y) = (x, y);
@@ -1420,6 +1435,7 @@ mod tests {
             assets: &Assets::default(),
             shape: None,
             stretch: Scale::from(1.0),
+            drives: Drives::default(),
         };
         let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
         let texture = renderer::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");

@@ -608,6 +608,7 @@ impl Gpu {
                 assets: &self.assets,
                 shape: None,
                 stretch: Scale::from(1.0),
+                drives: meridian_canvas::Drives::default(),
             },
         )
     }

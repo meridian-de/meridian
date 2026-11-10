@@ -145,6 +145,25 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// How far the Control Center is in over the whole of `output` at
+    /// `now`: as far as the fingers or its slide have it, all the way once
+    /// it is open and at rest, else not at all.
+    pub fn center_shown(&self, output: &Output, now: Instant) -> f64 {
+        match &self.layer_pull {
+            Some(pull) if pull.pulled == Pulled::Center && pull.output == *output => {
+                if pull.phase == Phase::Leaving {
+                    0.0
+                } else {
+                    pull.pull.value(now)
+                }
+            }
+            _ if shows(output, Pulled::Center) => 1.0,
+            _ => 0.0,
+        }
+    }
+}
+
 fn pulled_layer(output: &Output, pulled: Pulled) -> Option<crate::layers::LayerSurface> {
     stacked(&map_of(output), pulled.layer())
         .into_iter()
