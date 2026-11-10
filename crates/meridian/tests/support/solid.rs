@@ -81,6 +81,7 @@ use wayland_protocols::wp::text_input::zv3::client::{
     zwp_text_input_manager_v3, zwp_text_input_v3,
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
     dialog::v1::client::{xdg_dialog_v1, xdg_wm_dialog_v1},
@@ -231,6 +232,9 @@ pub struct Solid {
     pub icon_name: Option<String>,
     /// What it calls its window, over xdg-toplevel-tag.
     pub tag: Option<String>,
+    /// The activation token it was started with, which its window
+    /// activates with before it first maps.
+    pub started_with: Option<String>,
     /// Shows another machine of this name, fullscreen on a stream
     /// workspace.
     pub stream: Option<String>,
@@ -415,6 +419,7 @@ impl Solid {
             content: None,
             icon_name: None,
             tag: None,
+            started_with: None,
             stream: None,
             icon_color: None,
             icon_memory_reused: false,
@@ -563,6 +568,11 @@ impl Solid {
 
     pub fn tagged(mut self, tag: &str) -> Self {
         self.tag = Some(tag.to_owned());
+        self
+    }
+
+    pub fn started_with(mut self, token: &str) -> Self {
+        self.started_with = Some(token.to_owned());
         self
     }
 
@@ -914,6 +924,7 @@ struct Client {
     idle_inhibitors: Option<zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1>,
     icons: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
     tags: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
+    activation: Option<XdgActivationV1>,
     streams: Option<MeridianStreamWorkspacesV1>,
     icon_memory: Option<File>,
     awaiting_frame: Vec<usize>,
@@ -980,6 +991,7 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         idle_inhibitors: globals.bind(&handle, 1..=1, ()).ok(),
         icons: globals.bind(&handle, 1..=1, ()).ok(),
         tags: globals.bind(&handle, 1..=1, ()).ok(),
+        activation: globals.bind(&handle, 1..=1, ()).ok(),
         streams: globals.bind(&handle, 1..=1, ()).ok(),
         icon_memory: None,
         awaiting_frame: Vec::new(),
@@ -1202,11 +1214,7 @@ impl Client {
             inhibitors.inhibit_shortcuts(&surface, seat, handle, ());
         }
         if !child {
-            self.set_icon(&toplevel, handle);
-            if let Some(tag) = &self.options.tag {
-                let tags = self.tags.as_ref().expect("xdg_toplevel_tag_manager_v1");
-                tags.set_toplevel_tag(&toplevel, tag.clone());
-            }
+            self.introduce(&toplevel, &surface, handle);
         }
         if self.options.inhibit_idle && !child {
             let inhibitors = self
@@ -1242,6 +1250,22 @@ impl Client {
             drawn: false,
             closed: false,
         });
+    }
+
+    fn introduce(
+        &mut self,
+        toplevel: &xdg_toplevel::XdgToplevel,
+        surface: &wl_surface::WlSurface,
+        handle: &QueueHandle<Self>,
+    ) {
+        self.set_icon(toplevel, handle);
+        if let Some(tag) = &self.options.tag {
+            let tags = self.tags.as_ref().expect("xdg_toplevel_tag_manager_v1");
+            tags.set_toplevel_tag(toplevel, tag.clone());
+        }
+        if let (Some(token), Some(activation)) = (&self.options.started_with, &self.activation) {
+            activation.activate(token.clone(), surface);
+        }
     }
 
     fn describe(&self, surface: &wl_surface::WlSurface, handle: &QueueHandle<Self>) {
@@ -3022,6 +3046,7 @@ ignore_events!(
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
     xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1,
+    XdgActivationV1,
     xdg_toplevel_icon_v1::XdgToplevelIconV1,
     zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,

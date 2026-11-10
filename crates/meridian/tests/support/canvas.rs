@@ -156,6 +156,17 @@ impl Painted {
         self.roundtrip();
     }
 
+    /// Tells the compositor the finger last down on it was let go on
+    /// `icon`, and asks for an activation token with that press: the
+    /// token.
+    pub fn launch_from(&mut self, icon: (f64, f64, f64, f64)) -> String {
+        let serial = self.told.touched.expect("a finger down");
+        self.canvas
+            .launch_from(serial, icon.0, icon.1, icon.2, icon.3);
+        self.roundtrip();
+        super::handoff::token_alone(&self.surface, Some(serial))
+    }
+
     /// A window of `app_id`, its canvas as round at its corners as
     /// `radius` says, as the toolkit's windows are.
     pub fn window(stream: std::os::unix::net::UnixStream, app_id: &str, radius: u32) -> Self {
@@ -180,7 +191,7 @@ impl Painted {
         let handle = queue.handle();
         let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
         let manager: MeridianCanvasManagerV1 = globals
-            .bind(&handle, 1..=5, ())
+            .bind(&handle, 1..=6, ())
             .expect("meridian_canvas_manager_v1");
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
         let output: WlOutput = globals.bind(&handle, 1..=4, ()).expect("an output");

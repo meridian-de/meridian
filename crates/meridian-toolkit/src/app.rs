@@ -1381,7 +1381,16 @@ impl<M> Shown<M> {
     }
 
     fn ask_window(&mut self, display: &Display) {
-        let asks = std::mem::take(&mut self.drawn.fingers.asks);
+        let mut asks = std::mem::take(&mut self.drawn.fingers.asks);
+        asks.retain(|ask| {
+            let WindowAsk::LaunchFrom(icon) = *ask else {
+                return true;
+            };
+            if let Some((_, serial)) = display.pressed() {
+                self.surface.showing().launch_from(serial, icon);
+            }
+            false
+        });
         if let Shell::Layer { surface, .. } = &self.surface {
             for ask in asks {
                 if let (WindowAsk::PullShut, Some((seat, serial))) = (ask, display.pressed()) {
@@ -1399,7 +1408,7 @@ impl<M> Shown<M> {
         }
         for ask in asks {
             match ask {
-                WindowAsk::PullShut => {}
+                WindowAsk::PullShut | WindowAsk::LaunchFrom(_) => {}
                 WindowAsk::Move => {
                     if let Some((seat, serial)) = display.pressed() {
                         surface.start_move(&seat, serial);

@@ -36,6 +36,11 @@ pub fn beside<D: Dispatch<wl_registry::WlRegistry, GlobalListContents> + 'static
 /// A token for the input a window got with this serial, or for none.
 pub fn token(surface: &WlSurface, serial: Option<u32>) -> String {
     let _turn = Turns::of(surface).hold();
+    token_alone(surface, serial)
+}
+
+/// The same for a surface of a client no other thread reads for.
+pub fn token_alone(surface: &WlSurface, serial: Option<u32>) -> String {
     let (globals, mut queue) = beside::<Asking>(surface);
     let handle = queue.handle();
     let activation: XdgActivationV1 = globals.bind(&handle, 1..=1, ()).expect("xdg_activation_v1");

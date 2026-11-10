@@ -147,6 +147,9 @@ pub struct Window {
     /// Where Meridian placed it as it opened, kept inside the room on its
     /// output as its client resizes it, until something else places it.
     pub opened: Option<Opened>,
+    /// The icon in the layout it was started from, as its app said before
+    /// it first mapped.
+    pub launched_from: Option<Rectangle<i32, Logical>>,
     /// How far it looks the window in use, from 0 to 1: on its way while
     /// the focus changes.
     pub in_use: Animated,
@@ -270,6 +273,7 @@ impl Window {
             reshape_from: None,
             resize_anchor: None,
             opened: None,
+            launched_from: None,
             in_use: Animated::at(0.0),
             dimmed: Animated::at(0.0),
             buttons: [Animated::at(0.0); 3],

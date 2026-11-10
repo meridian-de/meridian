@@ -458,6 +458,7 @@ impl State {
             self.give_own_workspace(id);
             self.swallow_terminal(id);
             self.shell.find_covering();
+            self.grow_from_icon(id);
         }
         // A window made for a drag opens under the pointer.
         if opening {
@@ -493,6 +494,24 @@ impl State {
             self.focus(Some(id));
         }
         self.tidy_workspaces();
+    }
+
+    fn grow_from_icon(&mut self, id: WindowId) {
+        let mobile = self.mobile_output();
+        let Some(window) = self.shell.window(id) else {
+            return;
+        };
+        let on_mobile = mobile.is_some_and(|output| {
+            self.shell.workspaces.output_of(window.workspace) == Some(output.name().as_str())
+        });
+        let Some(icon) = window.launched_from.filter(|_| on_mobile) else {
+            return;
+        };
+        let here = window.target_pose();
+        let growing = self.shell.motion(Kind::Restore, here.iconified(icon), None);
+        if let Some(window) = self.shell.window_mut(id) {
+            window.set_out(growing.as_ref());
+        }
     }
 
     fn float_as_opened(&mut self, id: WindowId) {

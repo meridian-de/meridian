@@ -48,7 +48,7 @@ mod icons;
 
 pub use icons::{Unready, icon_pixels};
 
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
@@ -942,6 +942,16 @@ impl Requests<MeridianCanvasV1> for Object {
             }
             meridian_canvas_v1::Request::PullShut { serial, .. } => {
                 state.pull_shut_asked(&self.0, Serial::from(serial));
+            }
+            meridian_canvas_v1::Request::LaunchFrom {
+                serial,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let icon = Rectangle::new((x, y).into(), (width, height).into());
+                state.launch_from(&self.0, Serial::from(serial), icon);
             }
             meridian_canvas_v1::Request::Destroy => {}
         }

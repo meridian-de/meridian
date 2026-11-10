@@ -213,6 +213,18 @@ impl Painted {
         }
     }
 
+    fn launch_from(&self, serial: u32, [x, y, width, height]: [f32; 4]) {
+        if let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 6) {
+            canvas.launch_from(
+                serial,
+                f64::from(x),
+                f64::from(y),
+                f64::from(width),
+                f64::from(height),
+            );
+        }
+    }
+
     fn told(&self) -> std::sync::MutexGuard<'_, Told> {
         self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -262,6 +274,7 @@ pub(crate) trait Showing {
     fn edit(&self, edits: &[Edit]);
     fn wl_surface(&self) -> &WlSurface;
     fn want_cursor(&self, cursor: Option<Cursor>);
+    fn launch_from(&self, _serial: u32, _icon: [f32; 4]) {}
 }
 
 macro_rules! showing {
@@ -305,6 +318,10 @@ macro_rules! showing {
 
             fn want_cursor(&self, cursor: Option<Cursor>) {
                 self.painted.told().cursor = cursor;
+            }
+
+            fn launch_from(&self, serial: u32, icon: [f32; 4]) {
+                self.painted.launch_from(serial, icon);
             }
         }
     };

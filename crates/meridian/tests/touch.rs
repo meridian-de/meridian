@@ -1385,3 +1385,51 @@ fn three_fingers_lifted_early_let_the_app_grid_go_back() {
     );
     assert!(overview_active(session), "the overview closed");
 }
+
+#[test]
+fn on_a_mobile_display_an_app_started_from_an_icon_opens_out_of_it() {
+    const LAUNCHED: u32 = 0x30a050;
+    let with = WithShell::configured(slowed);
+    let probe = &with.probe;
+    let session = &probe.session;
+    let shot = session.screenshot();
+    let mut launcher = Painted::over_all(
+        session.connect(),
+        "launcher",
+        zwlr_layer_shell_v1::Layer::Top,
+    );
+    let root = NodeId(std::num::NonZeroU32::new(1).expect("not zero"));
+    launcher.edit(&[
+        Edit::Size {
+            width: shot.width,
+            height: shot.height,
+        },
+        Edit::Node {
+            id: root,
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Root(Some(root)),
+    ]);
+    session.settle();
+    probe.down(1, (60.0, 60.0));
+    wait_until(
+        || launcher.told().touched.is_some(),
+        "the finger down on the icon",
+    );
+    probe.up(1);
+    let token = launcher.launch_from((40.0, 40.0, 40.0, 40.0));
+    launcher.destroy_surface();
+    session.settle();
+    let _app = session.open(Solid::new("launched", LAUNCHED).started_with(&token));
+    session.wait_window("launched");
+    let far = (session.size.0 - 40, session.size.1 / 2);
+    let first = session.screenshot();
+    assert!(
+        !close_to(first.pixel(far.0, far.1), rgb(LAUNCHED)),
+        "the window filled the display at once"
+    );
+    wait_until(
+        || close_to(session.screenshot().pixel(far.0, far.1), rgb(LAUNCHED)),
+        "the window grown to fill the display",
+    );
+}

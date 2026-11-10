@@ -78,7 +78,10 @@ window buttons and no titlebar. It closes from the overview, or with Alt+F4.
 Dialogs, pictures in pictures and windows of a single size float as they do
 elsewhere. An app that will not go as narrow as the screen is shown smaller
 until it fits, by half at most, drawn as sharp as at its own size; X11 apps
-are left as they are.
+are left as they are. An app started from its icon, in the dock, the app
+grid or search, opens growing out of that icon, when its window says it is
+the one that start asked for, as apps handed an activation token do; any
+other window is there at once.
 
 Every window opens on a workspace of its own, a dialog with its parent, so
 the row of workspaces is the row of windows and one sideways swipe along the

@@ -18,11 +18,13 @@ use wayland_protocols::xdg::activation::v1::server::{
     xdg_activation_v1::{self, XdgActivationV1},
 };
 use wayland_server::{
-    Client, DataInit, DisplayHandle, New, Resource, protocol::wl_surface::WlSurface,
+    Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
+    protocol::wl_surface::WlSurface,
 };
 
 use crate::{
     dispatch::{Binds, Requests},
+    geometry::{Logical, Rectangle},
     seat::serials,
     security::unguessable_name,
     serial::Serial,
@@ -37,15 +39,27 @@ pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, XdgActivationV1, _>(VERSION, Activation);
 }
 
-/// The tokens given out and not used yet.
+/// The tokens given out and not used yet, and where the newest press let
+/// go on an icon was.
 #[derive(Debug, Default)]
-pub struct Tokens(VecDeque<Token>);
+pub struct Tokens {
+    given: VecDeque<Token>,
+    launched: Option<Launched>,
+}
 
 #[derive(Debug)]
 struct Token {
     name: String,
     made: Instant,
     for_input: bool,
+    from: Option<Rectangle<i32, Logical>>,
+}
+
+#[derive(Debug)]
+struct Launched {
+    client: ClientId,
+    serial: Serial,
+    from: Rectangle<i32, Logical>,
 }
 
 impl State {
@@ -65,14 +79,47 @@ impl State {
         since_entered && (focused || pressed) && serials::sent(token, serial)
     }
 
-    fn activate(&mut self, name: &str, window: Option<crate::window::WindowId>) {
-        let tokens = &mut self.activation.0;
+    pub(crate) fn launch_from(
+        &mut self,
+        surface: &WlSurface,
+        serial: Serial,
+        icon: Rectangle<f64, Logical>,
+    ) {
+        let (Some(client), Some(origin)) = (surface.client(), self.shell.surface_origin(surface))
+        else {
+            return;
+        };
+        let from = Rectangle::new(icon.loc + origin.to_f64(), icon.size).to_i32_round();
+        self.activation.launched = Some(Launched {
+            client: client.id(),
+            serial,
+            from,
+        });
+    }
+
+    fn activate(&mut self, name: &str, surface: &WlSurface) {
+        let tokens = &mut self.activation.given;
         let Some(at) = tokens.iter().position(|token| token.name == name) else {
             return;
         };
         let token = tokens.remove(at).expect("the token found");
+        let window = self
+            .shell
+            .windows
+            .iter_mut()
+            .find(|window| window.wl_surface() == surface);
+        // Activated before it first maps, it opens out of the icon it was
+        // started from.
+        if let Some(window) = window.filter(|window| !window.placed) {
+            window.launched_from = token.from;
+        }
         // A window not mapped yet takes the focus when it maps anyway.
-        let Some(id) = window else {
+        let Some(id) = self
+            .shell
+            .window_by_surface(surface)
+            .filter(|window| window.mapped)
+            .map(|window| window.id)
+        else {
             return;
         };
         if token.for_input && token.made.elapsed() < TOKEN_LIFETIME {
@@ -114,12 +161,7 @@ impl Requests<XdgActivationV1> for Activation {
                 data_init.init(id, Asking::default());
             }
             xdg_activation_v1::Request::Activate { token, surface } => {
-                let window = state
-                    .shell
-                    .window_by_surface(&surface)
-                    .filter(|window| window.mapped)
-                    .map(|window| window.id);
-                state.activate(&token, window);
+                state.activate(&token, &surface);
             }
             _ => {}
         }
@@ -160,8 +202,16 @@ impl Requests<XdgActivationTokenV1> for Asking {
                 self.given.store(true, Ordering::Relaxed);
                 let serial = *self.serial.lock().expect("the token's serial");
                 let for_input = serial.is_some_and(|serial| state.for_input(resource, serial));
+                let client = resource.client().map(|client| client.id());
+                let from = state
+                    .activation
+                    .launched
+                    .take_if(|launched| {
+                        Some(launched.serial) == serial && Some(&launched.client) == client.as_ref()
+                    })
+                    .map(|launched| launched.from);
                 let name = unguessable_name();
-                let tokens = &mut state.activation.0;
+                let tokens = &mut state.activation.given;
                 if tokens.len() == KEPT {
                     tokens.pop_front();
                 }
@@ -169,6 +219,7 @@ impl Requests<XdgActivationTokenV1> for Asking {
                     name: name.clone(),
                     made: Instant::now(),
                     for_input,
+                    from,
                 });
                 resource.done(name);
             }

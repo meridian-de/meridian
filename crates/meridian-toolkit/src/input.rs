@@ -42,6 +42,7 @@ pub(crate) enum WindowAsk {
     Control(WindowControl),
     Menu(f32, f32),
     PullShut,
+    LaunchFrom([f32; 4]),
 }
 
 /// How fast a flung scroll view slows, per second, as GTK's kinetic
@@ -334,6 +335,9 @@ impl Fingers {
         if !frame.covers(node, press.at) {
             return;
         }
+        if node.handlers.press.is_some() || node.handlers.finger_press.is_some() {
+            self.asks.push(WindowAsk::LaunchFrom(icon_in(node, frame)));
+        }
         if let Some(control) = node.handlers.window {
             self.asks.push(WindowAsk::Control(control));
         } else if node.handlers.moves_window && node.handlers.press.is_none() {
@@ -625,6 +629,41 @@ impl Frame {
     fn may_hold<M>(self, node: &Node<M>, at: (f32, f32)) -> bool {
         node.handlers.spills || self.covers(node, at)
     }
+}
+
+fn icon_in<M>(node: &Node<M>, frame: Frame) -> [f32; 4] {
+    fn first<M>(node: &Node<M>, frame: Frame) -> Option<[f32; 4]> {
+        match &node.shown {
+            // Drawn at its size in the middle of its place, as `draw` has it.
+            Shown::Icon(icon) => {
+                let [x, y, width, height] = drawn_over(node, frame);
+                let size = icon.size * frame.scale;
+                return Some([
+                    x + ((width - size) / 2.0).floor(),
+                    y + ((height - size) / 2.0).floor(),
+                    size,
+                    size,
+                ]);
+            }
+            Shown::Picture(_) => return Some(drawn_over(node, frame)),
+            _ => {}
+        }
+        let inner = frame.within(node);
+        node.children
+            .iter()
+            .filter(|child| node.shown.shows(child))
+            .find_map(|child| first(child, inner.of(child)))
+    }
+    first(node, frame).unwrap_or_else(|| drawn_over(node, frame))
+}
+
+fn drawn_over<M>(node: &Node<M>, frame: Frame) -> [f32; 4] {
+    [
+        frame.x,
+        frame.y,
+        node.place.width * frame.scale,
+        node.place.height * frame.scale,
+    ]
 }
 
 pub(crate) fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
@@ -1457,7 +1496,7 @@ mod tests {
         tree::Shown,
         view::{
             Align, Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Finger, Phase, Swipe,
-            Touch, View, column, empty, label, lazy_grid, overlay, pages, row, scroll,
+            Touch, View, column, empty, label, lazy_grid, overlay, pages, row, scroll, themed_icon,
         },
     };
 
@@ -1608,6 +1647,24 @@ mod tests {
             [WindowAsk::PullShut]
         );
         assert!(offset(&top).0.abs() < f32::EPSILON, "the list moved");
+    }
+
+    #[test]
+    fn a_view_tapped_starts_what_it_starts_from_its_icon() {
+        let tile = || {
+            column([themed_icon(["app".to_owned()], 24.0), label("App")])
+                .align(Align::Start, Align::Start)
+                .on_press(Told::Pressed(1))
+        };
+        let mut surface = Surface::new(row([empty().least(20.0, 40.0), tile()]));
+        assert_eq!(clicked(&mut surface, 30.0, 10.0), [Told::Pressed(1)]);
+        assert_eq!(
+            surface.fingers.asks,
+            [WindowAsk::LaunchFrom([22.0, 0.0, 24.0, 24.0])]
+        );
+        let mut still = Surface::new(row([empty().least(20.0, 40.0), label("Text")]));
+        clicked(&mut still, 30.0, 10.0);
+        assert_eq!(still.fingers.asks, [], "asked for a view that does nothing");
     }
 
     #[test]
