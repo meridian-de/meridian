@@ -18,9 +18,30 @@ pub fn is_built_in(connector: &str) -> bool {
     BUILT_IN.iter().any(|kind| connector.starts_with(kind))
 }
 
+/// Of the displays on `connectors`, the one that turns with the device and
+/// is laid out as the device is: the built-in one, else the only one.
+pub fn turning<'a>(connectors: &[&'a str]) -> Option<&'a str> {
+    connectors
+        .iter()
+        .copied()
+        .find(|connector| is_built_in(connector))
+        .or(match connectors {
+            [only] => Some(*only),
+            _ => None,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_built_in_display_turns_else_the_only_one() {
+        assert_eq!(turning(&["HDMI-A-1", "eDP-1"]), Some("eDP-1"));
+        assert_eq!(turning(&["HDMI-A-1"]), Some("HDMI-A-1"));
+        assert_eq!(turning(&["HDMI-A-1", "DP-1"]), None);
+        assert_eq!(turning(&[]), None);
+    }
 
     #[test]
     fn panels_are_built_in_and_displays_plugged_in_are_not() {

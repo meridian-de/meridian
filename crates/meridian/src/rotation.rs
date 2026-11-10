@@ -304,9 +304,14 @@ impl State {
     }
 
     pub(crate) fn turning_output(&self) -> Option<Output> {
-        let outputs = &self.shell.outputs;
-        self.built_in_output()
-            .or_else(|| (outputs.len() == 1).then(|| outputs[0].clone()))
+        let names: Vec<String> = self.shell.outputs.iter().map(Output::name).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let turning = meridian_displays::turning(&names)?;
+        self.shell
+            .outputs
+            .iter()
+            .find(|output| output.name() == turning)
+            .cloned()
     }
 
     pub(crate) fn follow_accelerometer(&mut self, follower: glib::MainContext) {
