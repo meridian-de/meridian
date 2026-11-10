@@ -109,8 +109,9 @@ under the finger from the start. Three fingers
 down on the grid take it away again, and on a Mobile display so does one
 finger swiped down over it once its tiles scroll no further, the grid
 following the finger down. There the grid has four columns across the whole
-width, its names on two lines, and the dock gives way where it would cover
-the tiles.
+width, its names on two lines, its rows spread from under the search down to
+the bottom, and the dock stays under it: an app is pinned to the dock from
+its tile's menu.
 
 A finger down from the top edge brings the Control Center in the same way,
 sliding down from under the panel and back up under it as it goes, its

@@ -57,7 +57,6 @@ const MOST_COLUMNS: f32 = 8.0;
 const MOST_ROWS: f32 = 4.0;
 const MOST_ROWS_SMALL: f32 = 6.0;
 const MOBILE_COLUMNS: f32 = 4.0;
-const ROWS_UNDER_DOCK: usize = 3;
 const TWO_LINES_MORE: f32 = 12.0;
 const SEARCH_ABOVE: f32 = 48.0;
 const SEARCH_WIDTH: f32 = 280.0;
@@ -355,6 +354,9 @@ struct Grid {
     size: (usize, usize),
     tiles: Tiles,
     dock: Option<(Edge, f32)>,
+    /// The pages leave the dock its room, for it to go over them; else, on
+    /// a Mobile display, it stays under the grid, and its apps are pinned
+    /// from their tiles' menus.
     under_dock: bool,
     pages: Vec<Vec<Tile>>,
     shown_folders: Vec<Rc<Folder>>,
@@ -440,9 +442,8 @@ impl Grid {
         let (size, tiles) = if self.display().is_some() {
             let (width, height) = self.display_size();
             if self.mobile() {
-                let (fit, under_dock) = fitting_mobile(width, height, Room::of(self.dock));
-                self.under_dock = under_dock;
-                fit
+                self.under_dock = false;
+                fitting_mobile(width, height)
             } else {
                 fitting(width, height, Room::of(self.dock))
             }
@@ -540,14 +541,10 @@ impl Grid {
     }
 
     fn room(&self) -> Room {
-        let room = Room::of(self.dock);
         if self.under_dock {
-            room
+            Room::of(self.dock)
         } else {
-            Room {
-                below: DOTS_BELOW_FREE,
-                ..room
-            }
+            Room::FREE
         }
     }
 
@@ -1187,6 +1184,7 @@ fn fitting(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
     let tiles = Tiles {
         scale: by_columns.min(by_rows).clamp(Tiles::SMALLEST, 1.0),
         two_lines: false,
+        pitch: 0.0,
     };
     let most_rows = (MOST_ROWS / tiles.scale).floor().min(MOST_ROWS_SMALL);
     let columns = (across / tiles.width())
@@ -1198,26 +1196,14 @@ fn fitting(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
     ((columns as usize, rows as usize), tiles)
 }
 
-fn fitting_mobile(width: f32, height: f32, room: Room) -> (((usize, usize), Tiles), bool) {
-    let fit = fitting_mobile_in(width, height, room);
-    let (_, rows) = fit.0;
-    if rows >= ROWS_UNDER_DOCK || room.below <= DOTS_BELOW_FREE {
-        return (fit, true);
-    }
-    let free = Room {
-        below: DOTS_BELOW_FREE,
-        ..room
-    };
-    (fitting_mobile_in(width, height, free), false)
-}
-
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "a few whole rows, clamped"
 )]
-fn fitting_mobile_in(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
-    let across = width - room.left - room.right - 2.0 * BESIDE_PAGES_LEAST;
+fn fitting_mobile(width: f32, height: f32) -> ((usize, usize), Tiles) {
+    let room = Room::FREE;
+    let across = width - 2.0 * BESIDE_PAGES_LEAST;
     let down = height - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
     let below_icon = TILE_HEIGHT + TWO_LINES_MORE - ICON_SIZE;
     let by_rows = (down / FEWEST_ROWS - below_icon) / ICON_SIZE;
@@ -1225,24 +1211,25 @@ fn fitting_mobile_in(width: f32, height: f32, room: Room) -> ((usize, usize), Ti
     // rows let them, and as many columns as fit go across: a page holds
     // about as many apps either way.
     let by_columns = if width > height {
-        fitting_mobile_in(height, width, Room::of(None)).1.scale
+        fitting_mobile(height, width).1.scale
     } else {
         across / (MOBILE_COLUMNS * TILE_WIDTH)
     };
     let tiles = Tiles {
         scale: by_columns.min(by_rows).clamp(Tiles::SMALLEST, 1.0),
         two_lines: true,
+        pitch: 0.0,
     };
-    let columns = (across / tiles.width()).floor().max(MOBILE_COLUMNS);
     let columns = if width > height {
-        columns
+        (across / tiles.width()).floor().max(MOBILE_COLUMNS)
     } else {
         MOBILE_COLUMNS
     };
     let rows = (down / tiles.height())
         .floor()
         .clamp(FEWEST_ROWS, MOST_ROWS_SMALL);
-    ((columns as usize, rows as usize), tiles)
+    let pitch = (down / rows).floor();
+    ((columns as usize, rows as usize), Tiles { pitch, ..tiles })
 }
 
 fn beside_pages(width: f32) -> f32 {
@@ -1257,6 +1244,12 @@ struct Room {
 }
 
 impl Room {
+    const FREE: Self = Self {
+        left: 0.0,
+        right: 0.0,
+        below: DOTS_BELOW_FREE,
+    };
+
     fn of(dock: Option<(Edge, f32)>) -> Self {
         let (left, right, below) = match dock {
             Some((Edge::Left, depth)) => (depth, 0.0, DOTS_BELOW_FREE),
@@ -1272,7 +1265,7 @@ fn cell(slot: usize, columns: usize, tiles: Tiles) -> (f32, f32) {
     let columns = columns.max(1);
     (
         float(slot % columns) * tiles.width(),
-        float(slot / columns) * tiles.height(),
+        float(slot / columns) * tiles.row() + tiles.in_row(),
     )
 }
 
@@ -1285,12 +1278,14 @@ fn cell(slot: usize, columns: usize, tiles: Tiles) -> (f32, f32) {
 struct Tiles {
     scale: f32,
     two_lines: bool,
+    pitch: f32,
 }
 
 impl Tiles {
     const FULL: Self = Self {
         scale: 1.0,
         two_lines: false,
+        pitch: 0.0,
     };
     /// The smallest, its icon half as large.
     const SMALLEST: f32 = 0.5;
@@ -1306,6 +1301,18 @@ impl Tiles {
 
     fn icon(self) -> f32 {
         (ICON_SIZE * self.scale).round()
+    }
+
+    fn row(self) -> f32 {
+        self.height().max(self.pitch)
+    }
+
+    fn in_row(self) -> f32 {
+        ((self.row() - self.height()) / 2.0).floor()
+    }
+
+    fn touching(self) -> Self {
+        Self { pitch: 0.0, ..self }
     }
 }
 
@@ -1345,9 +1352,7 @@ mod tests {
 
     #[test]
     fn a_mobile_display_s_pages_take_four_columns_across_its_width() {
-        let room = Room::of(Some((Edge::Bottom, 76.0)));
-        let (((columns, rows), tiles), under_dock) = fitting_mobile(400.0, 869.0, room);
-        assert!(under_dock);
+        let ((columns, rows), tiles) = fitting_mobile(400.0, 869.0);
         assert_eq!(columns, 4);
         assert!(tiles.two_lines);
         let across = 400.0 - 2.0 * BESIDE_PAGES_LEAST;
@@ -1355,26 +1360,30 @@ mod tests {
             (float(columns) * tiles.width() - across).abs() <= 2.0,
             "{tiles:?}"
         );
-        let down = 869.0 - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
-        assert!((4..=6).contains(&rows), "{rows} rows");
-        assert!(float(rows) * tiles.height() <= down);
+        assert!((5..=6).contains(&rows), "{rows} rows");
     }
 
     #[test]
-    fn a_mobile_display_on_its_side_has_the_dock_give_way_to_its_pages() {
-        let room = Room::of(Some((Edge::Bottom, 76.0)));
-        let (((_, rows), tiles), under_dock) = fitting_mobile(869.0, 400.0, room);
-        assert!(!under_dock);
-        // The gaps above and under the pages may go, but nothing is cut.
+    fn a_mobile_display_s_rows_reach_from_the_search_to_the_dots() {
+        let ((_, rows), tiles) = fitting_mobile(400.0, 869.0);
+        let down = 869.0 - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - DOTS_BELOW_FREE;
+        let block = float(rows) * tiles.row();
+        assert!(tiles.row() > tiles.height(), "{tiles:?}");
+        assert!(
+            block <= down && down - block < float(rows),
+            "{block} of {down}"
+        );
+        // On its side the gaps above and under the pages may go, but
+        // nothing is cut.
+        let ((_, rows), tiles) = fitting_mobile(869.0, 400.0);
         let pages = 400.0 - PAGES_TOP - DOTS - DOTS_BELOW_FREE;
-        assert!(float(rows) * tiles.height() <= pages, "{rows} of {tiles:?}");
+        assert!(float(rows) * tiles.row() <= pages, "{rows} of {tiles:?}");
     }
 
     #[test]
     fn a_mobile_display_on_its_side_takes_as_many_columns_as_fit_at_its_upright_size() {
-        let room = Room::of(Some((Edge::Bottom, 76.0)));
-        let (((_, _), upright), _) = fitting_mobile(400.0, 869.0, room);
-        let (((columns, _), tiles), _) = fitting_mobile(869.0, 400.0, room);
+        let (_, upright) = fitting_mobile(400.0, 869.0);
+        let ((columns, _), tiles) = fitting_mobile(869.0, 400.0);
         // No larger than upright: smaller only where two rows need it.
         assert!(
             tiles.width() <= upright.width(),

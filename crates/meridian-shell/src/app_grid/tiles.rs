@@ -70,7 +70,7 @@ impl Grid {
                 Some(_) => (false, 0),
                 None => (false, slot),
             };
-            let (x, y) = cell(at, columns, self.tiles);
+            let (x, y) = cell(at, columns, self.tiles_of(board));
             let (x, y) = (corner.0 + x, corner.1 + y);
             // In a view of its own, so as not to show one carried.
             let faded = overlay([self.tile_view(style, tile, Some(board))])
@@ -244,6 +244,13 @@ impl Grid {
         }
     }
 
+    pub(super) fn tiles_of(&self, board: Board) -> Tiles {
+        match board {
+            Board::Pages => self.tiles,
+            Board::Folder => self.tiles.touching(),
+        }
+    }
+
     pub(super) fn corner_in_page(&self, board: Board) -> (f32, f32) {
         match board {
             Board::Pages => {
@@ -254,7 +261,7 @@ impl Grid {
                 let area = height - PAGES_TOP - DOTS - room.below;
                 (
                     room.left + ((across - float(columns) * self.tiles.width()) / 2.0).floor(),
-                    ((area - float(rows) * self.tiles.height()) / 2.0).floor(),
+                    ((area - float(rows) * self.tiles.row()) / 2.0).floor(),
                 )
             }
             Board::Folder => (0.0, 0.0),
