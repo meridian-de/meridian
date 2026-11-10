@@ -209,6 +209,7 @@ pub fn output_elements(
     painter.drives = meridian_canvas::Drives {
         control_center: shell.center_shown(output, now) as f32,
         center_slid: shell.center_slid(output, now) as f32,
+        center_opaque: shell.center_opaque() as f32,
     };
     painter.curtain(output, shell.curtain.as_ref());
     painter.idle_dim(output, shell.idle_dim.as_ref());

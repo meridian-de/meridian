@@ -262,6 +262,7 @@ fn every_kind() -> Vec<Edit> {
         velocity: None,
         curve: Curve::Driven {
             by: Driver::ControlCenter,
+            until: 0.25,
         },
         cookie: 0,
     }));
@@ -971,6 +972,7 @@ fn a_driven_animation_leaves_the_value_as_it_was_set() {
         velocity: None,
         curve: Curve::Driven {
             by: Driver::ControlCenter,
+            until: 1.0,
         },
         cookie: 0,
     };

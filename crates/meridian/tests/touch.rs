@@ -939,6 +939,7 @@ fn a_canvas_drawn_by_the_control_center_follows_it_in_and_out() {
             velocity: None,
             curve: Curve::Driven {
                 by: Driver::ControlCenter,
+                until: 1.0,
             },
             cookie: 0,
         }),
@@ -1037,6 +1038,7 @@ fn a_group_scaled_by_the_control_center_is_sharp_at_either_end() {
             velocity: None,
             curve: Curve::Driven {
                 by: Driver::ControlCenter,
+                until: 1.0,
             },
             cookie: 0,
         }),
@@ -1134,6 +1136,7 @@ fn what_the_control_center_moves_by_its_slide_stays_still_as_it_comes() {
             velocity: None,
             curve: Curve::Driven {
                 by: Driver::CenterSlid,
+                until: 1.0,
             },
             cookie: 0,
         }),

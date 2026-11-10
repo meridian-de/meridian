@@ -275,7 +275,7 @@ pub(crate) struct Look {
     pub(crate) arrival: Option<(Point, f32, Key)>,
     pub(crate) folds: bool,
     pub(crate) held: Option<Point>,
-    pub(crate) driven: Option<(Driver, Pose)>,
+    pub(crate) driven: Option<(Driver, f32, Pose)>,
 }
 
 /// How a view shows against where it is laid out.
@@ -2143,8 +2143,15 @@ impl<M> View<M> {
     /// header that grows as the Control Center comes down, the small clock
     /// it takes the place of. It is posed by moving its group, as a leap is.
     #[must_use]
-    pub fn driven(mut self, by: Driver, to: Pose) -> Self {
-        self.look.driven = Some((by, to));
+    pub fn driven(self, by: Driver, to: Pose) -> Self {
+        self.driven_until(by, 1.0, to)
+    }
+
+    /// The same, all the way posed once `by` is at `until` and staying so
+    /// on to 1: what changes as soon as a sheet coming down is under it.
+    #[must_use]
+    pub fn driven_until(mut self, by: Driver, until: f32, to: Pose) -> Self {
+        self.look.driven = Some((by, until.clamp(f32::MIN_POSITIVE, 1.0), to));
         self
     }
 

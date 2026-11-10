@@ -489,12 +489,13 @@ pub enum Curve {
     /// within its first few tenths of a second.
     Wave { swing: [f32; 4], sines: [Sine; 3] },
     /// Following what Meridian drives in place of time: at `x` while `by`
-    /// is at 0, at the target once it is at 1, and that far along between,
-    /// as a header grows with a sheet the fingers bring down. It never
-    /// comes to rest of itself, and the channel stays set to `x`: setting
-    /// it to anything else ends the animation, and another driven one
-    /// sent goes from `x` too.
-    Driven { by: Driver },
+    /// is at 0, at the target once it is at `until`, from above 0 to 1, and
+    /// that far along between, as a header grows with a sheet the fingers
+    /// bring down and its colors change as soon as the sheet is under it.
+    /// It never comes to rest of itself, and the channel stays set to `x`:
+    /// setting it to anything else ends the animation, and another driven
+    /// one sent goes from `x` too.
+    Driven { by: Driver, until: f32 },
 }
 
 /// What a driven animation follows.
@@ -515,6 +516,10 @@ pub enum Driver {
 pub struct Drives {
     pub control_center: f32,
     pub center_slid: f32,
+    /// How far in the Control Center is once its sheet is opaque: a drive
+    /// of it that ends sooner ends there instead, for what changes as the
+    /// sheet comes behind it to change as the sheet shows.
+    pub center_opaque: f32,
 }
 
 impl Drives {

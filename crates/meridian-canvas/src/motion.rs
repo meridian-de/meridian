@@ -36,6 +36,7 @@ struct Driven {
     from: f64,
     to: f64,
     by: Driver,
+    until: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -128,7 +129,12 @@ impl Motion {
                     now,
                     pace,
                 )),
-                Curve::Driven { by } => Part::Driven(Driven { from, to, by }),
+                Curve::Driven { by, until } => Part::Driven(Driven {
+                    from,
+                    to,
+                    by,
+                    until: f64::from(until),
+                }),
             }
         };
         Self {
@@ -196,7 +202,12 @@ impl Motion {
         }
         Some(self.each(|part| match part {
             Part::Driven(drive) => {
-                let along = f64::from(drives.of(drive.by).clamp(0.0, 1.0));
+                let until = if drive.by == Driver::ControlCenter {
+                    drive.until.max(f64::from(drives.center_opaque))
+                } else {
+                    drive.until
+                };
+                let along = (f64::from(drives.of(drive.by)) / until).clamp(0.0, 1.0);
                 drive.from + (drive.to - drive.from) * along
             }
             _ => 0.0,

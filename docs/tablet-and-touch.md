@@ -100,8 +100,8 @@ edge brings in the app grid.
 
 A swipe up over the overview's background, or three fingers up in the
 overview on any display, bring the app grid in under the finger: the cards
-rise a little and fade while the grid slides up from the bottom edge, both
-as far as the finger has gone. Let go past halfway, or flicked, it opens;
+rise a little and fade while the grid slides up from the bottom edge,
+fading in over the first of its way, both as far as the finger has gone. Let go past halfway, or flicked, it opens;
 let go sooner, it goes back. Opened or closed any other way on a Mobile
 display, the grid slides in and out the same way. With no window open the
 first swipe up from the bottom edge goes straight to the grid, its edge

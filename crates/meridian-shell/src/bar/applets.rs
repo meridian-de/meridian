@@ -9,11 +9,11 @@ use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Anchor, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING, MenuItem, Output,
-    Paint, Side, Sides, Spring, Surface, View, canvas::Driver, empty, icon, label, layer, menu,
-    menu_card, overlay, row, style::Style,
+    Paint, Side, Sides, Spring, Surface, View, empty, icon, label, layer, menu, menu_card, overlay,
+    row, style::Style,
 };
 
-use super::{Bars, Message, Spot, dots, header, privacy::is_streamed};
+use super::{Bars, Message, Spot, dots, privacy::is_streamed};
 use crate::{apps, edge::Look, now_playing, program, search_card, session, system_monitor};
 
 pub(super) const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
@@ -170,7 +170,7 @@ impl Bars {
             // the Control Center's header, whose own top row shows the
             // status.
             if mobile && placement.kind() != "clock" {
-                applet = applet.driven(Driver::ControlCenter, header::FADED);
+                applet = self.fading(&output.name, applet);
             }
             if !self.stays(placement.kind()) {
                 applet = applet.gives_way(rank(lane, at, in_lane.len()));
@@ -204,7 +204,7 @@ impl Bars {
             .unwrap_or_default();
             let more = self.more_view(style, on_glass, output, lane, placed);
             let more = if mobile {
-                more.driven(Driver::ControlCenter, header::FADED)
+                self.fading(&output.name, more)
             } else {
                 more
             };
@@ -246,7 +246,7 @@ impl Bars {
                     })
                     .align(Align::Start, Align::Center);
                 shown.push(if islands {
-                    self.island(style, row, self.mobile_bar(&output.name))
+                    self.island(style, row, self.apart(&output.name))
                         .collapses()
                 } else {
                     row

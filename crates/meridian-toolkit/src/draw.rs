@@ -674,7 +674,7 @@ impl Drawing<'_> {
             return;
         };
         let look = &node.look;
-        let drive = look.driven.map(|(by, pose)| {
+        let drive = look.driven.map(|(by, until, pose)| {
             let (translation, scale) = posed_as(look, node.place, pose.offset, pose.scale);
             let opacity = if node.handlers.insensitive {
                 pose.opacity * INSENSITIVE
@@ -683,6 +683,7 @@ impl Drawing<'_> {
             };
             tree::Drive {
                 by,
+                until,
                 from,
                 to: [
                     [translation.x, translation.y, 0.0, 0.0],
@@ -700,7 +701,13 @@ impl Drawing<'_> {
             .collect();
         let was = std::mem::replace(&mut node.sent.drive, drive);
         let (targets, curve) = match drive {
-            Some(drive) => (drive.to, Curve::Driven { by: drive.by }),
+            Some(drive) => (
+                drive.to,
+                Curve::Driven {
+                    by: drive.by,
+                    until: drive.until,
+                },
+            ),
             None if was.is_some() => (from, curve(Spring::QUICK)),
             None => return,
         };
@@ -2330,6 +2337,7 @@ mod tests {
                     animation.curve
                         == Curve::Driven {
                             by: Driver::ControlCenter,
+                            until: 1.0,
                         }
                 })
                 .map(|animation| (animation.channel, animation.target))

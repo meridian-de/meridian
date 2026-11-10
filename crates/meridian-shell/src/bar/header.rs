@@ -43,11 +43,25 @@ impl Bars {
         if self.mobile_bar(output) { ROOM } else { 0.0 }
     }
 
+    pub(super) fn passed(&self, output: &str, header: bool) -> f32 {
+        let depth = self.bar_bottom() + if header { ROOM } else { 0.0 };
+        #[expect(clippy::cast_precision_loss, reason = "the height of a display")]
+        self.outputs
+            .iter()
+            .find(|shown| shown.name == output && shown.height > 0)
+            .map_or(1.0, |shown| (depth / shown.height as f32).min(1.0))
+    }
+
+    pub(super) fn fading(&self, output: &str, view: View<Message>) -> View<Message> {
+        view.driven_until(Driver::ControlCenter, self.passed(output, false), FADED)
+    }
+
     pub(super) fn growing(&self, output: &str, time: View<Message>) -> View<Message> {
         let name = output.to_owned();
         let time = time.on_placed(move |placed| Message::ClockPlaced(name.clone(), placed));
         match self.clocks.get(output) {
-            Some(&placed) => time.driven(Driver::ControlCenter, self.grown(placed, 0.0)),
+            Some(&placed) => overlay([self.fading(output, time)])
+                .driven(Driver::ControlCenter, self.grown(placed)),
             None => time,
         }
     }
@@ -64,7 +78,10 @@ impl Bars {
             .font(super::applets::FONT)
             .least(placed.width, placed.height)
             .opacity(0.0)
-            .driven(Driver::ControlCenter, self.grown(placed, 1.0))
+            .driven_until(Driver::ControlCenter, self.passed(output, false), SHOWN)
+            .align(Align::Start, Align::Start);
+        let time = overlay([time])
+            .driven(Driver::ControlCenter, self.grown(placed))
             .align(Align::Start, Align::Start)
             .margin(Sides {
                 top: placed.y,
@@ -75,7 +92,7 @@ impl Bars {
         Some(time)
     }
 
-    fn grown(&self, placed: Placed, opacity: f32) -> Pose {
+    fn grown(&self, placed: Placed) -> Pose {
         let off = |from: f32, length: f32, to: f32| to - from + (GROWN - 1.0) * length / 2.0;
         Pose {
             offset: Point {
@@ -83,7 +100,7 @@ impl Bars {
                 y: off(placed.y, placed.height, self.bar_bottom() + GAP),
             },
             scale: GROWN,
-            opacity,
+            opacity: 1.0,
         }
     }
 
@@ -112,7 +129,11 @@ impl Bars {
             .font(DATE_FONT)
             .opacity(0.0)
             .offset(0.0, -DATE_RISE)
-            .driven(Driver::ControlCenter, SHOWN)
+            .driven_until(
+                Driver::ControlCenter,
+                self.passed(&output.name, true),
+                SHOWN,
+            )
             .align(Align::Start, Align::Start)
             .margin(Sides {
                 top: below,

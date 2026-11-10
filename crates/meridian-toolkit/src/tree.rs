@@ -284,6 +284,7 @@ pub(crate) struct Sent {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Drive {
     pub(crate) by: Driver,
+    pub(crate) until: f32,
     pub(crate) from: [[f32; 4]; 3],
     pub(crate) to: [[f32; 4]; 3],
 }

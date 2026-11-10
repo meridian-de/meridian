@@ -254,6 +254,7 @@ fn a_driven_motion_is_as_far_along_as_its_driver() {
         [2.0, 3.0, 0.0, 0.0],
         Curve::Driven {
             by: Driver::ControlCenter,
+            until: 1.0,
         },
     );
     let motion = Motion::new(&grow, [1.0, 1.0, 0.0, 0.0], [0.0; 4], now, 1.0);
@@ -276,4 +277,51 @@ fn a_driven_motion_is_as_far_along_as_its_driver() {
     let fade = animation(Channel::Opacity, [0.0; 4], Curve::Spring { response: 0.3 });
     let timed = Motion::new(&fade, [1.0, 0.0, 0.0, 0.0], [0.0; 4], now, 1.0);
     assert_eq!(timed.driven(Drives::default()), None);
+}
+
+#[test]
+fn a_motion_driven_until_part_of_the_way_is_there_from_then_on() {
+    let now = Instant::now();
+    let fade = animation(
+        Channel::Opacity,
+        [0.0; 4],
+        Curve::Driven {
+            by: Driver::CenterSlid,
+            until: 0.25,
+        },
+    );
+    let motion = Motion::new(&fade, [1.0, 0.0, 0.0, 0.0], [0.0; 4], now, 1.0);
+    let at = |center_slid: f32| {
+        motion.driven(Drives {
+            center_slid,
+            ..Drives::default()
+        })
+    };
+    assert_eq!(at(0.0), Some([1.0, 0.0, 0.0, 0.0]));
+    assert_eq!(at(0.125), Some([0.5, 0.0, 0.0, 0.0]));
+    assert_eq!(at(0.25), Some([0.0, 0.0, 0.0, 0.0]));
+    assert_eq!(at(0.9), at(0.25));
+}
+
+#[test]
+fn a_motion_driven_until_part_of_the_way_ends_once_the_sheet_is_opaque() {
+    let now = Instant::now();
+    let fade = animation(
+        Channel::Opacity,
+        [0.0; 4],
+        Curve::Driven {
+            by: Driver::ControlCenter,
+            until: 0.25,
+        },
+    );
+    let motion = Motion::new(&fade, [1.0, 0.0, 0.0, 0.0], [0.0; 4], now, 1.0);
+    let at = |center_opaque: f32| {
+        motion.driven(Drives {
+            control_center: 0.25,
+            center_opaque,
+            ..Drives::default()
+        })
+    };
+    assert_eq!(at(0.0), Some([0.0, 0.0, 0.0, 0.0]));
+    assert_eq!(at(1.0), Some([0.75, 0.0, 0.0, 0.0]));
 }

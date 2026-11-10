@@ -222,11 +222,12 @@ impl Writer<'_> {
         }
     }
 
-    fn driver(&mut self, by: Driver) {
+    fn drive(&mut self, by: Driver, until: f32) {
         self.u8(match by {
             Driver::ControlCenter => 0,
             Driver::CenterSlid => 1,
         });
+        self.positive(until, 1.0);
     }
 
     fn animation(&mut self, animation: &Animation) {
@@ -327,9 +328,9 @@ impl Writer<'_> {
                     self.within(sine.phase, -limits::WAVE_PHASE, limits::WAVE_PHASE);
                 }
             }
-            Curve::Driven { by } => {
+            Curve::Driven { by, until } => {
                 self.u8(6);
-                self.driver(*by);
+                self.drive(*by, *until);
             }
         }
         self.u32(animation.cookie);
@@ -933,6 +934,7 @@ impl Reader<'_, '_> {
                     1 => Driver::CenterSlid,
                     _ => return Err("no driver has this byte"),
                 },
+                until: self.positive(1.0, "a drive ends out of bounds")?,
             },
             _ => return Err("no curve has this byte"),
         })

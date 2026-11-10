@@ -29,6 +29,7 @@ const RISE: f64 = 48.0;
 /// How far the fingers take a layer all the way open or shut, in logical
 /// pixels.
 pub const TRAVEL: f64 = 300.0;
+const OPAQUE_AT: f64 = 0.25;
 
 /// Which layer the fingers have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,8 +128,8 @@ impl Shell {
     /// Where the layer `namespace` on `output` is drawn while the fingers
     /// have it or it settles from them, its own layers (the grid's folder)
     /// with it: its opacity, and how many of its own heights it is slid
-    /// down out of its place, where nothing of it shows. With reduced motion
-    /// it stays and fades instead.
+    /// down out of its place, where nothing of it shows, fading in as it
+    /// starts to come. With reduced motion it stays and only fades.
     pub fn layer_pose(&self, output: &Output, namespace: &str, now: Instant) -> Option<(f32, f64)> {
         let pull = self.layer_pull.as_ref().filter(|pull| {
             pull.output == *output && namespace.starts_with(pull.pulled.namespace())
@@ -140,8 +141,20 @@ impl Shell {
         Some(if pull.pull.reduced {
             (shown as f32, 0.0)
         } else {
-            (1.0, pull.pulled.away() * (1.0 - shown))
+            (
+                (shown / OPAQUE_AT).min(1.0) as f32,
+                pull.pulled.away() * (1.0 - shown),
+            )
         })
+    }
+
+    /// How far in the Control Center is once its sheet is opaque.
+    pub fn center_opaque(&self) -> f64 {
+        if self.desktop.animations.reduced {
+            1.0
+        } else {
+            OPAQUE_AT
+        }
     }
 }
 

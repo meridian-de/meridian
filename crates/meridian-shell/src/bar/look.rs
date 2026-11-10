@@ -73,12 +73,24 @@ impl Bars {
         gap + ((width - 2.0 * gap).max(0.0) * (100.0 - percent) / 200.0).floor()
     }
 
-    pub(super) fn island(&self, style: &Style, run: View<Message>, apart: bool) -> View<Message> {
+    pub(super) fn apart(&self, output: &str) -> Option<f32> {
+        self.mobile_bar(output).then(|| self.passed(output, false))
+    }
+
+    pub(super) fn island(
+        &self,
+        style: &Style,
+        run: View<Message>,
+        apart: Option<f32>,
+    ) -> View<Message> {
         let height = self.height();
         let run = run.margin(sides(ISLAND_SIDES));
-        if apart {
-            let plate = edge::plain_or_glass(style, empty().radius(height / 2.0))
-                .driven(Driver::ControlCenter, header::FADED);
+        if let Some(until) = apart {
+            let plate = edge::plain_or_glass(style, empty().radius(height / 2.0)).driven_until(
+                Driver::ControlCenter,
+                until,
+                header::FADED,
+            );
             return overlay([plate, run.foreground(edge::foreground(style))]).least(0.0, height);
         }
         let island = overlay([run]).least(0.0, height).radius(height / 2.0);
@@ -219,7 +231,7 @@ impl Bars {
         let height = self.height();
         // On a Mobile display the plate fades out on its own as the bar
         // becomes the Control Center's header, what is on it staying.
-        let apart = self.mobile_bar(&output.name);
+        let apart = self.apart(&output.name);
         match look {
             Look::Transparent | Look::AppColor | Look::Scheme | Look::Solid(_) => {
                 let lanes = overlay([laid().margin(sides(SCHEME_SIDES))]).least(0.0, height);
@@ -236,9 +248,10 @@ impl Bars {
                 .solid(),
             Look::FloatingBar => {
                 let lanes = overlay([laid().margin(sides(ISLAND_SIDES))]);
-                let bar = if apart {
+                let bar = if let Some(until) = apart {
                     let plate = edge::plain_or_glass(style, empty().radius(height / 2.0));
-                    aimed(plated(plate, lanes, edge::foreground(style)), width, height).solid()
+                    let plated = plated(plate, lanes, edge::foreground(style), until);
+                    aimed(plated, width, height).solid()
                 } else {
                     let bar = aimed(lanes, width, height).radius(height / 2.0);
                     edge::plain_or_glass(style, bar).solid()
@@ -252,13 +265,13 @@ impl Bars {
             }
             Look::Attached => {
                 let flare = side.min(ATTACHED_RADIUS);
-                let bar = if apart {
+                let bar = if let Some(until) = apart {
                     let plate = edge::attached(style, Edge::Top, flare, height, empty());
                     let lanes = laid()
                         .margin(sides(ATTACHED_SIDES + flare))
                         .least(0.0, height)
                         .align(Align::Fill, Align::Start);
-                    plated(plate, lanes, edge::foreground(style))
+                    plated(plate, lanes, edge::foreground(style), until)
                 } else {
                     let lanes = laid().margin(sides(ATTACHED_SIDES));
                     edge::attached(style, Edge::Top, flare, height, lanes)
@@ -277,30 +290,37 @@ impl Bars {
         look: Look,
         output: &Output,
         lanes: View<Message>,
-        apart: bool,
+        apart: Option<f32>,
     ) -> View<Message> {
         let tint = self
             .tints
             .get(&output.name)
             .filter(|_| look == Look::AppColor);
         match (look, tint) {
-            (_, Some(&color)) if apart => overlay([
-                empty()
-                    .fill(color)
-                    .recolors(Spring::SWIFT)
-                    .driven(Driver::ControlCenter, header::FADED),
-                edge::plateless(lanes, Shade::of(color)),
-            ]),
-            (_, Some(&color)) => edge::tinted(lanes, color),
-            (Look::Scheme, _) if apart => {
-                let plate = edge::across(style, Edge::Top, empty());
-                plated(plate, lanes, edge::foreground(style)).solid()
-            }
-            (Look::Scheme, _) => edge::across(style, Edge::Top, lanes).solid(),
-            (Look::Solid(color), _) if apart => {
-                plated(empty().fill(color), lanes, edge::text_on(color)).solid()
-            }
-            (Look::Solid(color), _) => edge::solid(lanes, color).solid(),
+            (_, Some(&color)) => match apart {
+                Some(until) => overlay([
+                    empty().fill(color).recolors(Spring::SWIFT).driven_until(
+                        Driver::ControlCenter,
+                        until,
+                        header::FADED,
+                    ),
+                    edge::plateless(lanes, Shade::of(color)),
+                ]),
+                None => edge::tinted(lanes, color),
+            },
+            (Look::Scheme, _) => match apart {
+                Some(until) => {
+                    let plate = edge::across(style, Edge::Top, empty());
+                    plated(plate, lanes, edge::foreground(style), until).solid()
+                }
+                None => edge::across(style, Edge::Top, lanes).solid(),
+            },
+            (Look::Solid(color), _) => match apart {
+                Some(until) => {
+                    plated(empty().fill(color), lanes, edge::text_on(color), until).solid()
+                }
+                None => edge::solid(lanes, color).solid(),
+            },
             _ => {
                 let shade = self.shades.get(&output.name).copied().unwrap_or_default();
                 edge::plateless(lanes, shade)
@@ -309,9 +329,14 @@ impl Bars {
     }
 }
 
-fn plated(plate: View<Message>, part: View<Message>, foreground: Color) -> View<Message> {
+fn plated(
+    plate: View<Message>,
+    part: View<Message>,
+    foreground: Color,
+    until: f32,
+) -> View<Message> {
     overlay([
-        plate.driven(Driver::ControlCenter, header::FADED),
+        plate.driven_until(Driver::ControlCenter, until, header::FADED),
         part.foreground(foreground),
     ])
 }
