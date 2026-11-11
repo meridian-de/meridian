@@ -588,6 +588,51 @@ fn the_app_switcher_shows_the_other_cards_once_one_is_thrown_away() {
     assert!(overview_open(&session), "the overview closed");
 }
 
+fn close_all_shows(session: &Session) -> bool {
+    let shot = session.screenshot();
+    let (width, height) = session.size;
+    (height / 2 - 60..height / 2 + 60).step_by(2).any(|y| {
+        (0..width)
+            .step_by(2)
+            .any(|x| shot.pixel(x, y).iter().all(|&channel| channel > 200))
+    })
+}
+
+#[test]
+fn close_all_stays_out_of_sight_as_a_thrown_card_s_place_is_filled() {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.2;
+    });
+    let (_first, _) = session.open_window(Solid::new("first", 0xFF0000));
+    let (_second, _) = session.open_window(Solid::new("second", 0x0000FF));
+    let (_third, _) = session.open_window(Solid::new("third", 0x00FF00));
+    wait_until(|| workspaces(&session) == (3, 3), "three workspaces");
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    assert!(!close_all_shows(&session), "Close All in sight at first");
+    let (width, height) = session.size;
+    slow_hold(&session, (width / 2, height / 2), (0, 4 - height / 2));
+    let_go(&session);
+    wait_until(|| session.windows().len() == 2, "the third window closed");
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(1500) {
+        assert!(!close_all_shows(&session), "Close All in sight");
+    }
+    session.settle();
+    slow_hold(&session, (width * 4 / 5, height / 2), (-width * 3 / 5, 0));
+    let_go(&session);
+    wait_until(
+        || {
+            session.settle();
+            close_all_shows(&session)
+        },
+        "Close All past the last card",
+    );
+}
+
 #[test]
 fn a_card_close_all_threw_up_whose_window_stays_comes_back() {
     let session = mobile();

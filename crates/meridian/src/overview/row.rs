@@ -36,6 +36,9 @@ pub(super) struct View {
     /// Past the last card, room for Close All: on a Mobile display's row
     /// while an app has a card in it.
     pub closes_all: bool,
+    /// The offset going to the card beside one whose app ended, while it
+    /// is not taken otherwise: Close All stays out of sight meanwhile.
+    filling: Option<Animated>,
 }
 
 /// A card as it is drawn.
@@ -68,6 +71,7 @@ impl View {
             held: None,
             one_each: false,
             closes_all: false,
+            filling: None,
         }
     }
 
@@ -87,7 +91,10 @@ impl View {
         let mut current = old.offset_at(now);
         // Resting past the last card, on Close All, it stays there.
         let resting = old.held.unwrap_or_else(|| old.offset.target());
-        if old.closes_all && self.closes_all && resting > old.ids.len() as f64 - 0.5 {
+        let on_close_all =
+            old.closes_all && self.closes_all && resting > old.ids.len() as f64 - 0.5;
+        let ended = old.index(old.active).is_some() && self.index(old.active).is_none();
+        if on_close_all {
             target = self.ids.len() as f64;
             current += self.ids.len() as f64 - old.ids.len() as f64;
         } else if let (Some(was), Some(is)) = (old.index(old.active), self.index(old.active)) {
@@ -98,6 +105,10 @@ impl View {
         } else {
             Animated::at(current).toward(target, Spring::SMOOTH.at_speed(speed), now)
         };
+        // The card in the middle gone, the one beside it comes to the middle
+        // across where Close All's room now is.
+        let still_filling = old.filling.is_some_and(|filling| filling == old.offset);
+        self.filling = (!on_close_all && (ended || still_filling)).then_some(self.offset);
         self.held = old.held.map(|_| current);
         let shown = old.card(now);
         if old.frame == self.frame {
@@ -180,14 +191,19 @@ impl View {
     }
 
     /// The room past the last card where Close All is, as large as a card,
-    /// when the row has it.
+    /// when the row has it and shows it: not while the card beside one whose
+    /// app ended comes to the middle, only once fingers take the row there.
     pub fn past_the_end(
         &self,
         progress: f64,
         reduced: bool,
         now: Instant,
     ) -> Option<Rectangle<f64, Logical>> {
-        self.closes_all.then(|| {
+        let filling = self.held.is_none()
+            && self
+                .filling
+                .is_some_and(|filling| filling == self.offset && !filling.done(now));
+        (self.closes_all && !filling).then(|| {
             let mut frame = self.opened(progress, reduced, now);
             frame.loc.x += self.shift_at(self.ids.len(), progress, reduced, now);
             frame
