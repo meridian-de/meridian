@@ -121,7 +121,6 @@ impl State {
                 Response::Done
             }
             Request::Style(ask) => return self.ask_style(ask, reply),
-            Request::Layout(choice) => return self.ask_layout(choice, reply),
             Request::Overview(switch) => self.overview_request(switch),
             Request::OverviewSearch(signal) => self.overview_search_signal(signal),
             Request::Slide {

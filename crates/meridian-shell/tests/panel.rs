@@ -1600,7 +1600,7 @@ fn an_app_color_bar_runs_on_into_the_window_under_it() {
 #[test]
 fn a_mobile_display_s_bar_has_no_plate_whatever_the_style() {
     let panel = Panel::start_with(&[
-        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/meridian/behaviour", "device-type", "'phone'"),
         (PANEL, "style", "'solid'"),
         (PANEL, "solid-color", "'#ff0000'"),
     ]);
@@ -1620,7 +1620,7 @@ fn a_mobile_display_s_bar_has_no_plate_whatever_the_style() {
 #[test]
 fn a_banner_leaves_an_app_color_bar_the_window_s_colour() {
     let panel = Panel::start_with(&[
-        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/meridian/behaviour", "device-type", "'phone'"),
         (PANEL, "style", "'app-color'"),
     ]);
     let compositor = panel.session.compositor();
@@ -2687,7 +2687,7 @@ fn with_two_layouts() -> Panel {
 #[test]
 fn over_a_mobile_display_the_tray_is_in_the_control_center() {
     let panel = Panel::start_with(&[
-        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/meridian/behaviour", "device-type", "'phone'"),
         ("org/meridian/control-center", "tray-unfolded", "true"),
     ]);
     let app = tray_app(&panel, &["Open"]);

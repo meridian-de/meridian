@@ -50,7 +50,6 @@ pub(super) const AUTO_BRIGHTNESS: &str = "auto-brightness";
 pub(super) const AUTO_BRIGHTNESS_PLACED: &str = "auto-brightness-placed";
 pub(super) const MOBILE_DATA: &str = "mobile-data";
 pub(super) const MOBILE_DATA_PLACED: &str = "mobile-data-placed";
-pub(super) const MOBILE_LAYOUT: &str = "mobile-layout";
 const MADE_PREFIX: &str = "custom:";
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
 const TILE_SIZES: &[Size] = &[Size::Medium, Size::Small];
@@ -277,14 +276,6 @@ pub(super) const CONTROLS: &[Control] = &[
         made: None,
     },
     Control {
-        id: Cow::Borrowed(MOBILE_LAYOUT),
-        title: Cow::Borrowed(gettext_noop("Mobile Layout")),
-        icon: Cow::Borrowed("phone-symbolic"),
-        sizes: BUTTON_SIZES,
-        settings_page: Some("behaviour"),
-        made: None,
-    },
-    Control {
         id: Cow::Borrowed("microphone"),
         title: Cow::Borrowed(gettext_noop("Mute Microphone")),
         icon: Cow::Borrowed("microphone-disabled-symbolic"),
@@ -370,7 +361,6 @@ impl Bars {
             "power-mode" => bus::owned(center.services.profiles.as_ref())
                 .then(|| center.power_modes().1 != "balanced"),
             "do-not-disturb" => self.quiet(),
-            MOBILE_LAYOUT => self.mobile_layout(),
             "torch" => self.center.torch.as_ref().map(super::torch::Torch::lit),
             "hdr" => {
                 let capable = self.center.hdr.as_ref()?.capable();
@@ -385,15 +375,6 @@ impl Bars {
                 Some(settings.boolean(key))
             }
         }
-    }
-
-    fn mobile_layout(&self) -> Option<bool> {
-        let behaviour = (self.center.settings.behaviour.as_ref())
-            .filter(|behaviour| behaviour.has_key(meridian_device::LAYOUT))?;
-        self.shell
-            .display
-            .touchscreen()
-            .then(|| meridian_device::mobile_layout(Some(behaviour)))
     }
 
     pub(super) fn shown_in(&self, layout: &[(String, Size)]) -> Vec<(&Control, Size)> {
@@ -619,14 +600,6 @@ impl Bars {
                 self.shell.wayland.keep_awake(awake);
             }
             "power-mode" => self.center.next_power_mode(),
-            MOBILE_LAYOUT => {
-                if let (Some(mobile), Some(behaviour)) =
-                    (self.mobile_layout(), &self.center.settings.behaviour)
-                {
-                    let layout = if mobile { "desktop" } else { "mobile" };
-                    let _ = behaviour.set_string(meridian_device::LAYOUT, layout);
-                }
-            }
             "hdr" => self.hdr_pressed(),
             "torch" => self.torch_pressed(),
             made if made.starts_with(MADE_PREFIX) => self.made_pressed(made),

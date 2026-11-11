@@ -6843,17 +6843,17 @@ mod mobile {
     const HOME_GRID: (i32, i32) = (1150, 453);
     const DOCK_STYLE: (i32, i32) = (1150, 571);
 
-    fn in_layout(layout: &str) -> Settings {
+    fn on_a_phone() -> Settings {
         Settings::start(Session::builder().size(1600, 900).setting(
             "org/meridian/behaviour",
-            "layout",
-            layout,
+            "device-type",
+            "'phone'",
         ))
     }
 
     #[test]
     fn in_the_mobile_layout_its_page_follows_the_dock_s() {
-        let settings = in_layout("'mobile'").at(Page::Dock);
+        let settings = on_a_phone().at(Page::Dock);
         settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
         settings.click(SWITCH_X, BATTERY);
         settings.wait_value(SCHEMA, "battery-percentage", "true");
@@ -6864,8 +6864,8 @@ mod mobile {
         // Settings keeps the size it filled the display at, a little in.
         const UNDER_DOCK: (i32, i32) = (148, 860);
         const DO_NOT_DISTURB: (i32, i32) = (1190, 107);
-        let settings = in_layout("'mobile'").at(Page::Dock);
-        settings.set("org.meridian.behaviour", "layout", "'desktop'");
+        let settings = on_a_phone().at(Page::Dock);
+        settings.set("org.meridian.behaviour", "device-type", "'desktop'");
         settings.session.compositor().settle();
         settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
         settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
@@ -6875,7 +6875,7 @@ mod mobile {
 
     #[test]
     fn the_clock_leaves_the_system_s_format_for_its_own() {
-        let settings = in_layout("'mobile'").at(Page::Mobile);
+        let settings = on_a_phone().at(Page::Mobile);
         settings.click(SWITCH_X, CLOCK);
         settings.wait_value(SCHEMA, "clock-format", "'12h'");
         settings.click(SWITCH_X, CLOCK);
@@ -6884,7 +6884,7 @@ mod mobile {
 
     #[test]
     fn side_room_is_set_by_its_slider() {
-        let settings = in_layout("'mobile'").at(Page::Mobile);
+        let settings = on_a_phone().at(Page::Mobile);
         settings.click(SIDE_ROOM.0, SIDE_ROOM.1);
         wait_until("side room about half its most", || {
             settings
@@ -6896,7 +6896,7 @@ mod mobile {
 
     #[test]
     fn the_bar_s_height_is_its_own() {
-        let settings = in_layout("'mobile'").at(Page::Mobile);
+        let settings = on_a_phone().at(Page::Mobile);
         settings.click(HEIGHT.0, HEIGHT.1);
         wait_until("the height about halfway", || {
             settings
@@ -6913,7 +6913,7 @@ mod mobile {
 
     #[test]
     fn home_s_grid_is_chosen() {
-        let settings = in_layout("'mobile'").at(Page::Mobile);
+        let settings = on_a_phone().at(Page::Mobile);
         settings.click_to_open(HOME_GRID.0, HOME_GRID.1);
         settings.keys(&["End", "Return"]);
         settings.wait_value(SCHEMA, "home-grid", "'6x6'");
@@ -6921,7 +6921,7 @@ mod mobile {
 
     #[test]
     fn the_dock_s_style_is_kept() {
-        let settings = in_layout("'mobile'").at(Page::Mobile);
+        let settings = on_a_phone().at(Page::Mobile);
         settings.click_to_open(DOCK_STYLE.0, DOCK_STYLE.1);
         settings.keys(&["End", "Return"]);
         settings.wait_value(SCHEMA, "dock-style", "'solid'");

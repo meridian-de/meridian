@@ -1324,10 +1324,10 @@ fn docked_the_keys_keep_the_room_windows_keep_from_the_sides() {
 
 #[test]
 fn on_a_mobile_display_docked_keys_leave_a_strip_under_the_space_bar() {
-    let keyboard = Keyboard::start_with(Session::builder().setting(
+    let keyboard = Keyboard::start_with(Session::builder().size(600, 1000).setting(
         "org/meridian/behaviour",
-        "layout",
-        "'mobile'",
+        "device-type",
+        "'phone'",
     ));
     let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
     keyboard.bring_up();

@@ -12,9 +12,6 @@ pub const BEHAVIOUR_SCHEMA: &str = "org.meridian.behaviour";
 /// Which device the session is on: `automatic`, as its chassis tells, or
 /// one named.
 pub const DEVICE_TYPE: &str = "device-type";
-/// How the built-in display is laid out: `automatic`, as its device
-/// type, `mobile` or `desktop`.
-pub const LAYOUT: &str = "layout";
 
 const PANEL_SCHEMA: &str = "org.meridian.panel";
 const DOCK_SCHEMA: &str = "org.meridian.dock";
@@ -40,7 +37,7 @@ const PHONE_CONTROLS: &str = "[('network', 'medium'), ('media', 'large'), \
      ('mobile-data', 'medium'), ('bluetooth', 'medium'), ('do-not-disturb', 'small'), \
      ('torch', 'small'), ('display', 'medium'), ('sound', 'medium'), \
      ('airplane-mode', 'small'), ('rotation-lock', 'small'), ('dark-style', 'small'), \
-     ('night-light', 'small'), ('mobile-layout', 'medium'), ('power-mode', 'medium'), \
+     ('night-light', 'small'), ('power-mode', 'medium'), \
      ('auto-brightness', 'medium'), ('glass', 'medium')]";
 
 const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
@@ -159,16 +156,9 @@ impl Device {
 }
 
 /// Whether the built-in display, or the only one, is in the Mobile layout,
-/// as `behaviour` says: by its Layout, or by the device on Automatic.
+/// as it is on a phone.
 pub fn mobile_layout(behaviour: Option<&gio::Settings>) -> bool {
-    let layout = behaviour
-        .filter(|behaviour| has_key(behaviour, LAYOUT))
-        .map(|behaviour| behaviour.string(LAYOUT));
-    match layout.as_deref() {
-        Some("mobile") => true,
-        Some("desktop") => false,
-        _ => Device::of(behaviour) == Device::Phone,
-    }
+    Device::of(behaviour) == Device::Phone
 }
 
 /// `org.meridian.behaviour`, if it is installed.
@@ -323,19 +313,17 @@ mod tests {
     }
 
     #[test]
-    fn the_layout_follows_the_device_unless_one_is_chosen() {
+    fn only_a_phone_is_laid_out_as_mobile() {
         let directory = tempfile::tempdir().unwrap();
         let source = schemas(directory.path());
         let behaviour = settings(&source, BEHAVIOUR_SCHEMA);
-        behaviour.set_string(DEVICE_TYPE, "phone").unwrap();
-        assert!(mobile_layout(Some(&behaviour)));
-        behaviour.set_string(LAYOUT, "desktop").unwrap();
-        assert!(!mobile_layout(Some(&behaviour)));
-        behaviour.set_string(DEVICE_TYPE, "tablet").unwrap();
-        behaviour.set_string(LAYOUT, "mobile").unwrap();
-        assert!(mobile_layout(Some(&behaviour)));
-        behaviour.reset(LAYOUT);
-        assert!(!mobile_layout(Some(&behaviour)));
+        let mobile = |device: Device| {
+            behaviour.set_string(DEVICE_TYPE, device.name()).unwrap();
+            mobile_layout(Some(&behaviour))
+        };
+        let laid_out: Vec<bool> = Device::ALL.into_iter().map(mobile).collect();
+        assert_eq!(laid_out, [true, false, false, false]);
+        assert!(!has_key(&behaviour, "layout"), "a layout to choose");
     }
 
     #[test]

@@ -129,9 +129,9 @@ mod settings {
         wait_until("the buttons read as set", || {
             buttons().as_deref() == Some(layout)
         });
-        portal.set("org.meridian.behaviour", "layout", "mobile");
+        portal.set("org.meridian.behaviour", "device-type", "phone");
         wait_until("no buttons read", || buttons().as_deref() == Some(":"));
-        portal.set("org.meridian.behaviour", "layout", "desktop");
+        portal.set("org.meridian.behaviour", "device-type", "desktop");
         wait_until("the buttons read as set again", || {
             buttons().as_deref() == Some(layout)
         });

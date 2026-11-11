@@ -733,7 +733,11 @@ fn the_glass_under_the_card_is_as_tall_as_the_card() {
 }
 
 fn mobile() -> Searching {
-    Searching::start_in(Session::builder().setting("org/meridian/behaviour", "layout", "'mobile'"))
+    Searching::start_in(Session::builder().setting(
+        "org/meridian/behaviour",
+        "device-type",
+        "'phone'",
+    ))
 }
 
 fn sheet(searching: &Searching) -> Option<(i32, i32, i32, i32)> {

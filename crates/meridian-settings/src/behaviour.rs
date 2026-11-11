@@ -4,8 +4,7 @@
 //! shell saves screenshots and recordings.
 
 use gio::prelude::*;
-use meridian_device::Device;
-use meridian_i18n::{gettext, gettext_f};
+use meridian_i18n::gettext;
 use std::rc::Rc;
 
 use meridian_toolkit::{
@@ -305,77 +304,7 @@ impl Page for Behaviour {
             )
             .key("keyboard"),
         );
-        groups.push(
-            group(
-                style,
-                gettext("Device"),
-                "",
-                [choices(
-                    ui,
-                    style,
-                    behaviour,
-                    meridian_device::DEVICE_TYPE,
-                    gettext("Device Type"),
-                    gettext("Picks the defaults of the panel, the dock, the gestures and the power button; settings changed by hand keep their values"),
-                    std::iter::once(Choice::new(
-                        "automatic",
-                        gettext_f(
-                            "Automatic ({device})",
-                            &[("device", &device_name(Device::of_this_machine()))],
-                        ),
-                    ))
-                    .chain(
-                        Device::ALL
-                            .into_iter()
-                            .map(|device| Choice::new(device.name(), device_name(device))),
-                    )
-                    .collect(),
-                    None,
-                ),
-                choices(
-                    ui,
-                    style,
-                    behaviour,
-                    meridian_device::LAYOUT,
-                    gettext("Layout"),
-                    gettext("Mobile keeps every window filling the built-in screen, one to a workspace; a display plugged in is always laid out as a desktop"),
-                    vec![
-                        Choice::new(
-                            "automatic",
-                            gettext_f(
-                                "Automatic ({layout})",
-                                &[(
-                                    "layout",
-                                    &layout_name(Device::of(Some(behaviour)) == Device::Phone),
-                                )],
-                            ),
-                        ),
-                        Choice::new("mobile", layout_name(true)),
-                        Choice::new("desktop", layout_name(false)),
-                    ],
-                    None,
-                )],
-            )
-            .key("device"),
-        );
         preferences_page(groups)
-    }
-}
-
-fn layout_name(mobile: bool) -> String {
-    if mobile {
-        gettext("Mobile")
-    } else {
-        gettext("Desktop")
-    }
-}
-
-fn device_name(device: Device) -> String {
-    match device {
-        Device::Phone => gettext("Phone"),
-        Device::Tablet => gettext("Tablet"),
-        Device::Laptop => gettext("Laptop"),
-        Device::Desktop => gettext("Desktop"),
     }
 }
 

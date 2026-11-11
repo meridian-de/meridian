@@ -2913,44 +2913,6 @@ fn the_rotation_lock_holds_the_screen_as_it_is() {
     });
 }
 
-#[test]
-fn mobile_layout_shows_with_a_touchscreen_and_flips_the_layout() {
-    let center = Center::start();
-    let layout = || center.setting("org.meridian.behaviour", "layout");
-    set_control_center(
-        &center,
-        "layout",
-        "[('mobile-layout', 'medium'), ('media', 'large')]",
-    );
-    center.open_menu();
-    center.click(NETWORK_TOGGLE);
-    center.session.compositor().settle();
-    assert_eq!(layout(), "'automatic'", "flipped with no touchscreen");
-    center.key("Escape");
-    center
-        .session
-        .compositor()
-        .fake(meridian_testing::Fake::Touchscreen(true));
-    center.open_menu();
-    center.click(NETWORK_TOGGLE);
-    wait_until("the Mobile layout", || layout() == "'mobile'");
-    // Mobile, the card is over the whole display, which is on its side:
-    // the tiles take its right half, from its middle, beside the bar's
-    // header, where the card's start its 380 px and 12 px margin from the
-    // right, and its 12 px gap lower than the bar.
-    let compositor = center.session.compositor();
-    wait_until("the Control Center over the whole display", || {
-        compositor
-            .layers()
-            .iter()
-            .any(|layer| layer.namespace == "control-center")
-    });
-    compositor.settle();
-    let (x, y) = NETWORK_TOGGLE;
-    center.click((x - (960 - 12 - 380) + 960 / 2, y - 12));
-    wait_until("the Desktop layout", || layout() == "'desktop'");
-}
-
 fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
     let image = center.screenshot();
     let lit: Vec<i32> = (500..940)
@@ -5161,7 +5123,7 @@ fn a_banner_casts_its_shadow_all_round() {
 
 #[test]
 fn on_a_mobile_display_banners_are_centred() {
-    let center = Center::start_with(&[("org/meridian/behaviour", "layout", "'mobile'")]);
+    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
     let _notifier = Notifier::send(&center.session, true);
     let compositor = center.session.compositor();
     let banners = || {
@@ -5208,7 +5170,7 @@ fn activate(center: &Center, name: &str, parameters: Vec<Variant>) {
 
 #[test]
 fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
-    let center = Center::start_with(&[("org/meridian/behaviour", "layout", "'mobile'")]);
+    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
     let compositor = center.session.compositor();
     let whole = || {
         compositor
@@ -5249,7 +5211,7 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
 
 #[test]
 fn a_finger_down_on_mobile_home_brings_the_control_center() {
-    let center = Center::start_with(&[("org/meridian/behaviour", "layout", "'mobile'")]);
+    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
     let compositor = center.session.compositor();
     compositor.fake(meridian_testing::Fake::Touchscreen(true));
     compositor.settle();
@@ -5273,7 +5235,7 @@ const HEADER_ROOM: i32 = 64;
 fn on_a_mobile_display_the_bar_becomes_the_header_of_the_control_center() {
     // The bar's clock shows the date too, the header's time alone.
     let center = Center::start_with(&[
-        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/meridian/behaviour", "device-type", "'phone'"),
         ("org/gnome/desktop/interface", "clock-show-date", "true"),
     ]);
     let compositor = center.session.compositor();
@@ -5359,7 +5321,7 @@ fn drawn_on_mobile_bar(center: &Center, right: bool) -> usize {
 #[test]
 fn a_mobile_display_s_clock_follows_the_system_until_set() {
     let center = Center::start_with(&[
-        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/meridian/behaviour", "device-type", "'phone'"),
         ("org/gnome/desktop/interface", "clock-format", "'12h'"),
     ]);
     let_services_be_read();
@@ -5375,7 +5337,7 @@ fn a_mobile_display_s_clock_follows_the_system_until_set() {
 #[test]
 fn a_mobile_display_s_bar_writes_the_battery_s_percentage_as_set() {
     let center = Center::start_with(&[
-        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/meridian/behaviour", "device-type", "'phone'"),
         (
             "org/gnome/desktop/interface",
             "show-battery-percentage",
@@ -5399,12 +5361,12 @@ fn on_a_mobile_display_on_its_side_a_page_of_tiles_fits_its_height() {
     const THIRD_ROW: (i32, i32) = (520, 240);
     const EMPTY: (i32, i32) = (520, 600);
     let center = Center::start_with(&[
-        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/meridian/behaviour", "device-type", "'phone'"),
         ("org/meridian/control-center", "visible-rows", "2"),
         (
             "org/meridian/control-center",
             "layout",
-            "[('media', 'large'), ('mobile-layout', 'medium'), ('dark-style', 'medium'), \
+            "[('media', 'large'), ('glass', 'medium'), ('dark-style', 'medium'), \
              ('do-not-disturb', 'medium')]",
         ),
     ]);

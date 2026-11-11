@@ -506,7 +506,7 @@ fn a_mobile_display_s_home_starts_the_apps_not_in_its_dock() {
     dock.click((drawn.0 + 4, drawn.1 + 12));
     dock.wait_launched(BETA);
     assert_eq!(dock.launches(ALPHA), 0, "the app in the dock started");
-    dock.gsettings("org.meridian.behaviour", "layout", "desktop");
+    dock.gsettings("org.meridian.behaviour", "device-type", "desktop");
     wait_until("home gone", || home().is_none());
 }
 
@@ -805,7 +805,7 @@ fn a_mobile_display_s_dock_is_in_its_own_style() {
     const RED: u32 = 0xc0_1c_28;
     let dock = Dock::start_mobile(
         Dock::builder()
-            .setting("org/meridian/behaviour", "layout", "'mobile'")
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
             .setting("org/meridian/dock", "style", "'scheme'"),
     );
     dock.gsettings("org.meridian.mobile", "dock-solid-color", "#c01c28");

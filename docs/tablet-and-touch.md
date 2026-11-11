@@ -64,13 +64,11 @@ back until the shell next starts.
 
 ## The Mobile layout
 
-The built-in display, or the only one, can be laid out as a phone's: the
-Mobile layout. Layout, in Settings > Behaviour, is Automatic, Mobile or
-Desktop; Automatic is Mobile on a phone and Desktop on anything else. With a
-touchscreen, the Mobile Layout tile in the Control Center switches between
-the two, and so does `meridian layout`. The screen is held as it was while
-the windows take their new sizes, then fades into them. A monitor plugged in
-is always laid out as a desktop, so a docked phone has free windows there.
+A phone's own screen is laid out as a phone's: the Mobile layout. Every
+other screen, a tablet's, a laptop's or a desktop's, is laid out as a
+desktop, and nothing switches between the two. A monitor plugged into a
+phone is laid out as a desktop, so a docked phone has free windows there
+while its own screen stays Mobile.
 
 Each app's window on a Mobile display fills the room the panel leaves and
 stays that way: it is not restored, moved or tiled, and has no window

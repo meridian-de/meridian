@@ -71,7 +71,7 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
             if shown { "up" } else { "down" }
         ));
     }
-    if let Some(said) = style_answer(answer).or_else(|| layout_answer(answer)) {
+    if let Some(said) = style_answer(answer) {
         return Some(said);
     }
     if request == "overview" {
@@ -516,21 +516,6 @@ fn style_in_use(answer: &Value, accent: &Value) -> String {
         vec!["sound".to_owned(), word(&answer["sound"])],
     ])
     .join("\n")
-}
-
-fn layout_answer(answer: &Value) -> Option<String> {
-    let layout = answer.get("layout").and_then(Value::as_str)?;
-    Some(format!(
-        "The built-in display is in the {} layout",
-        titled(layout)
-    ))
-}
-
-fn titled(word: &str) -> String {
-    let mut letters = word.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
 }
 
 #[cfg(test)]

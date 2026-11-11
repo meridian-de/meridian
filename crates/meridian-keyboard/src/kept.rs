@@ -316,7 +316,6 @@ impl Kept {
                         | "window-gaps"
                         | "tile-gap-outer"
                         | "on-screen-keyboard-pinned"
-                        | meridian_device::LAYOUT
                         | meridian_device::DEVICE_TYPE
                 ) {
                     changed();

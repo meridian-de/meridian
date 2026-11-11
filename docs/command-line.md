@@ -107,7 +107,6 @@ answers with each part by name and a list answers with `choices`, each with its
 | `meridian input touch down\|move F X Y`, `up\|cancel F` | A finger on the touchscreen, as if there |
 | `meridian pointer` | Where the pointer is |
 | `meridian on-screen-keyboard [on\|off\|toggle]` | Brings the on-screen keyboard up or sends it down, or says whether it is up |
-| `meridian layout [mobile\|desktop\|automatic\|toggle]` | Lays the built-in display out as on a phone or as on a desktop, or says which; automatic is Mobile on a phone only |
 | `meridian priority` | Which app CPU time and VRAM are put first for |
 | `meridian performance` | The last second's frames: how many, how long the CPU and GPU took, how long input waited to show, how many were late |
 | `meridian gpu-memory` | The compositor's graphics memory by what holds it (window pictures, glyphs, glass, wallpaper) and how much it keeps for reuse |

@@ -15,8 +15,8 @@ use std::{
 use meridian::{
     config::SettingsSource,
     control::{
-        Fake, KeyAction, LayoutChoice, Request, Response, StyleAsk, StyleInUse, StyleKind,
-        StyleSide, Switch, TouchAction,
+        Fake, KeyAction, Request, Response, StyleAsk, StyleInUse, StyleKind, StyleSide, Switch,
+        TouchAction,
     },
 };
 use tempfile::TempDir;
@@ -583,27 +583,8 @@ fn set_as_a_phone_the_session_fills_its_display_with_each_window() {
 }
 
 #[test]
-fn the_layout_toggled_is_kept_and_told() {
-    let keyfile = Keyfile::new(&[("org/meridian/behaviour", &[("device-type", "'tablet'")])]);
-    let session = keyfile.session();
-    let layout = |choice| match session.request(Request::Layout(choice)) {
-        Response::Layout { mobile } => mobile,
-        other => panic!("layout: {other:?}"),
-    };
-    assert!(!layout(None));
-    assert!(layout(Some(LayoutChoice::Toggle)));
-    wait_until(|| layout(None), "the Mobile layout in use");
-    let kept = std::fs::read_to_string(&keyfile.path).unwrap();
-    assert!(kept.contains("layout='mobile'"), "{kept}");
-    assert!(!layout(Some(LayoutChoice::Automatic)));
-}
-
-#[test]
-fn a_tablet_in_the_mobile_layout_fills_its_display_and_a_phone_in_the_desktop_one_does_not() {
-    let keyfile = Keyfile::new(&[(
-        "org/meridian/behaviour",
-        &[("device-type", "'tablet'"), ("layout", "'mobile'")],
-    )]);
+fn a_phone_fills_its_display_with_each_window_and_a_tablet_does_not() {
+    let keyfile = Keyfile::new(&[("org/meridian/behaviour", &[("device-type", "'phone'")])]);
     let session = keyfile.session();
     let (_client, window) = session.open_window(Solid::new("held", 0xFF0000).size(300, 200));
     let maximized = |session: &Session, id| {
@@ -613,15 +594,12 @@ fn a_tablet_in_the_mobile_layout_fills_its_display_and_a_phone_in_the_desktop_on
             .any(|shown| shown.id == id && shown.maximized)
     };
     wait_until(|| maximized(&session, window.id), "the window maximized");
-    keyfile.write(&[(
-        "org/meridian/behaviour",
-        &[("device-type", "'phone'"), ("layout", "'desktop'")],
-    )]);
+    keyfile.write(&[("org/meridian/behaviour", &[("device-type", "'tablet'")])]);
     std::thread::sleep(std::time::Duration::from_millis(500));
     let (_other, free) = session.open_window(Solid::new("free", 0x00FF00).size(300, 200));
     session.settle();
     assert!(
         !maximized(&session, free.id),
-        "a window maximized on a phone in the Desktop layout"
+        "a window maximized on a tablet"
     );
 }

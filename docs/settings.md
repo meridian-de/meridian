@@ -79,10 +79,15 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
   swallowing, the hot corner and what the overview shows, one finger from the
   bottom edge for the three-finger swipes, Num Lock at start, the performance
   overlay, putting the focused app first, where and how screenshots and
-  recordings are saved, and the device type. The device type, told by the
-  machine or picked by hand, sets the defaults that differ between a phone, a
-  tablet, a laptop and a desktop: the panel's and the dock's, and the bottom
-  edge's gestures. A setting changed by hand keeps its value whatever the type.
+  recordings are saved.
+
+The kind of machine, told by the system, sets the defaults that differ
+between a phone, a tablet, a laptop and a desktop: the panel's and the
+dock's, the bottom edge's gestures and the power button. A setting changed
+by hand keeps its value whatever the kind. A phone's own screen is laid out
+as a phone's (the Mobile layout), every other screen as a desktop. Where the
+system tells the kind wrong, `gsettings set org.meridian.behaviour
+device-type phone` (or `tablet`, `laptop`, `desktop`) names it.
 - **Multitasking** (`multitasking`): workspaces as many as are used, or a
   fixed number.
 - **Window Rules** (`window-rules`): see [windows](windows.md#window-rules).
