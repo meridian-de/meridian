@@ -114,9 +114,17 @@ impl State {
             Request::Maximize(maximized) => self.set_maximized(id, maximized),
             Request::Fullscreen(fullscreen) => self.set_fullscreen(id, fullscreen),
             Request::Close => self.close(id),
-            Request::Icon(icon) => {
+            Request::Icon(surface, rect) => {
+                // A surface taking its icon away leaves one another put
+                // elsewhere, as home and the dock each do for their own
+                // apps.
                 if let Some(window) = self.shell.window_mut(id) {
-                    window.icon = icon;
+                    match rect {
+                        Some(rect) => window.icon = Some((surface, rect)),
+                        None => {
+                            window.icon.take_if(|(on, _)| *on == surface);
+                        }
+                    }
                 }
                 // Going into its place as the dock makes room for it, it
                 // follows the place.

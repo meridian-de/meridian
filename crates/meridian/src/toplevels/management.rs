@@ -61,8 +61,8 @@ pub enum Request {
     Fullscreen(bool),
     Close,
     /// Where on one of the dock's surfaces the window's icon is; none for
-    /// nowhere.
-    Icon(Option<(WlSurface, Rectangle<i32, Logical>)>),
+    /// nowhere on that surface.
+    Icon(WlSurface, Option<Rectangle<i32, Logical>>),
 }
 
 #[derive(Debug)]
@@ -358,12 +358,11 @@ impl Requests<ZwlrForeignToplevelHandleV1> for HandleData {
                 y,
                 width,
                 height,
-            } => Request::Icon((width > 0 && height > 0).then(|| {
-                (
-                    surface,
-                    Rectangle::new((x, y).into(), (width, height).into()),
-                )
-            })),
+            } => Request::Icon(
+                surface,
+                (width > 0 && height > 0)
+                    .then(|| Rectangle::new((x, y).into(), (width, height).into())),
+            ),
             _ => return,
         };
         if state.toplevels.management.live(resource) {

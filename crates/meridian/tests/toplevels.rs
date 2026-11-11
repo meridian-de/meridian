@@ -679,6 +679,42 @@ fn a_window_minimizes_into_its_icon_on_the_dock() {
     assert_eq!((back.x, back.y), (window.x, window.y));
 }
 
+#[test]
+fn a_dock_taking_an_icon_away_leaves_the_one_another_dock_shows() {
+    let session = Session::start();
+    let first = Dock::with_bar(session.connect());
+    let second = Dock::with_bar(session.connect());
+    let (_iconic, window) = session.open_window(Solid::new("iconic", 0x3060C0));
+    let (_other, other) = session.open_window(Solid::new("other", 0xC06030));
+    for dock in [&first, &second] {
+        dock.heard().wait_for("other", told("other", ACTIVATED, 1));
+    }
+    first.show_icon("iconic", (100, 4, 40, 40));
+    wait_until(
+        || {
+            session
+                .window(window.id)
+                .icon
+                .is_some_and(|icon| icon.x == 100)
+        },
+        "the first dock's icon",
+    );
+    // Asked after the first, the second's icon for another window comes
+    // once its taking away is done.
+    second.show_icon("iconic", (0, 0, 0, 0));
+    second.show_icon("other", (200, 4, 40, 40));
+    wait_until(
+        || session.window(other.id).icon.is_some(),
+        "the second dock's icon",
+    );
+    assert_eq!(session.window(window.id).icon.map(|icon| icon.x), Some(100));
+    first.show_icon("iconic", (0, 0, 0, 0));
+    wait_until(
+        || session.window(window.id).icon.is_none(),
+        "the first dock's icon gone",
+    );
+}
+
 fn slowed(minimize: MinimizeEffect) -> Session {
     Session::configured(|config| {
         config.desktop.animations = Animations {
