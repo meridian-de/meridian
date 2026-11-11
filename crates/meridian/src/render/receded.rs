@@ -1,11 +1,12 @@
 //! Home on a Mobile display as an app covers it, with glass off: its
 //! surfaces drawn into a picture, and the picture drawn smaller about the
 //! display's middle and darkened as far as the app covers home. Home is
-//! drawn again only where it changes, so a launch or a close costs one
-//! picture of it. With glass on, home stays where it is under the glass
-//! across the display.
+//! drawn again only where it changes, and the picture is kept a while after
+//! home shows whole again, so a launch, a close or the app switcher opening
+//! over home draws only what changed of it. With glass on, home stays where
+//! it is under the glass across the display.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Instant};
 
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 
@@ -43,6 +44,8 @@ pub struct Picture {
     drawn: bool,
     history: Rc<History>,
     ids: [Id; 2],
+    /// When home last stopped receding, while it does not.
+    pub left: Option<Instant>,
 }
 
 impl Picture {
@@ -54,6 +57,7 @@ impl Picture {
             drawn: false,
             history: Rc::default(),
             ids: [Id::new(), Id::new()],
+            left: None,
         })
     }
 
@@ -140,17 +144,19 @@ fn picture(
 }
 
 /// Puts home, from its topmost element to the wallpaper, back among what
-/// `painted` shows as it recedes, as `receding` says; lets go of its
-/// picture while it does not.
+/// `painted` shows as it recedes, as `receding` says; keeps its picture
+/// as it was while it does not, from `now`.
 pub fn recede(
     renderer: &mut Renderer,
     target: &Target,
-    size: Size<i32, Physical>,
+    (size, now): (Size<i32, Physical>, Instant),
     painted: &mut Painted,
     kept: &mut Option<Picture>,
 ) {
     let Some(receding) = painted.home.take() else {
-        *kept = None;
+        if let Some(picture) = kept {
+            picture.left.get_or_insert(now);
+        }
         return;
     };
     let first = match receding.first {
@@ -177,6 +183,7 @@ pub fn recede(
     let Some(picture) = kept.as_mut() else {
         return;
     };
+    picture.left = None;
     let home: Vec<OutputElement> = painted.elements.drain(first..painted.wallpaper).collect();
     let taken = home.len();
     if let Err(error) = picture.update(renderer, home) {

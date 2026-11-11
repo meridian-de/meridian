@@ -56,7 +56,8 @@ pub struct Panes {
     gauges: HashMap<Id, Gauge>,
     tints: HashMap<Id, Gauge>,
     tops: HashMap<WindowId, (Gauge, u64)>,
-    /// Home on a Mobile display while an app covers part of it.
+    /// Home on a Mobile display while an app covers part of it, and kept
+    /// as long as a backdrop of glass gone once home shows whole.
     pub home: Option<super::receded::Picture>,
 }
 
@@ -71,19 +72,29 @@ impl Panes {
             .min()
     }
 
-    /// When the backdrop of glass gone is let go of, if one is kept.
+    /// When the first of the backdrop of glass gone and the picture of home
+    /// no longer receding is let go of, if one is kept.
     pub fn spare_until(&self) -> Option<Instant> {
-        self.spare.as_ref().map(|(_, since)| *since + SPARE_FOR)
+        self.spare
+            .as_ref()
+            .map(|(_, since)| *since)
+            .into_iter()
+            .chain(self.home.as_ref().and_then(|home| home.left))
+            .min()
+            .map(|since| since + SPARE_FOR)
     }
 
-    /// Lets go of the backdrop of glass gone once it was kept its while.
+    /// Lets go of the backdrop of glass gone and the picture of home no
+    /// longer receding once each was kept its while.
     pub fn let_go_of_spare(&mut self, now: Instant) {
-        self.spare
-            .take_if(|(_, since)| now.saturating_duration_since(*since) >= SPARE_FOR);
+        let over = |since: Instant| now.saturating_duration_since(since) >= SPARE_FOR;
+        self.spare.take_if(|(_, since)| over(*since));
+        self.home.take_if(|home| home.left.is_some_and(over));
     }
 
     pub fn let_go_of_spare_at_once(&mut self) {
         self.spare = None;
+        self.home.take_if(|home| home.left.is_some());
     }
 
     fn keep(&mut self, backdrop: Backdrop, now: Instant) {

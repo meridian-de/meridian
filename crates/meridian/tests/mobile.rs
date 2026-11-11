@@ -4,6 +4,8 @@
 
 mod support;
 
+use std::path::Path;
+
 use meridian::control::{Place, PointerAction, Request, Response, Switch};
 
 use support::{
@@ -634,17 +636,18 @@ fn home_of(configure: impl FnOnce(&mut meridian::Config)) -> (Session, Running) 
     (session, home)
 }
 
-fn home_under_a_window(glass: bool) -> (Session, Running, Running) {
+fn home_under_a_window(glass: bool, log: Option<&Path>) -> (Session, Running, Running) {
     let (session, home) = home_of(|config| {
         config.desktop.behaviour.mobile_layout = true;
         config.desktop.glass = glass;
+        config.pacing_log = log.map(Path::to_path_buf);
     });
     let (window, _) = session.open_window(Solid::new("red", 0xFF0000));
     (session, home, window)
 }
 
 fn beside_the_switcher(glass: bool) -> [u8; 3] {
-    let (session, _home, _window) = home_under_a_window(glass);
+    let (session, _home, _window) = home_under_a_window(glass, None);
     session.request(Request::Overview(Some(Switch::On)));
     wait_until(|| overview_open(&session), "the overview open");
     session.settle();
@@ -685,7 +688,7 @@ fn home_shows_through_the_shell_s_glass_behind_a_mobile_display_s_app_switcher()
 
 #[test]
 fn a_tap_beside_the_cards_of_a_mobile_display_s_app_switcher_goes_home() {
-    let (session, _home, _window) = home_under_a_window(false);
+    let (session, _home, _window) = home_under_a_window(false, None);
     session.request(Request::Overview(Some(Switch::On)));
     wait_until(|| overview_open(&session), "the overview open");
     session.settle();
@@ -697,6 +700,58 @@ fn a_tap_beside_the_cards_of_a_mobile_display_s_app_switcher_goes_home() {
         "home shown",
     );
     assert!(session.windows().iter().all(|window| !window.focused));
+}
+
+fn switcher_opened_again(glass: bool) -> (Vec<String>, (i32, i32)) {
+    let folder = tempfile::tempdir().expect("a folder for the log");
+    let log = folder.path().join("pacing");
+    let (session, _home, _window) = home_under_a_window(glass, Some(&log));
+    let (_, height) = session.size;
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    session.click(60, height / 2);
+    wait_until(|| !overview_open(&session), "the overview closed");
+    session.settle();
+    let seen = std::fs::read_to_string(&log).expect("the log").len();
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open again");
+    session.settle();
+    let lines = std::fs::read_to_string(&log).expect("the log");
+    let frames: Vec<String> = lines[seen..]
+        .lines()
+        .filter_map(|line| line.strip_prefix("gpu ")?.split(" passes=").nth(1))
+        .map(str::to_owned)
+        .collect();
+    assert!(!frames.is_empty(), "no frame drawn");
+    (frames, session.size)
+}
+
+#[test]
+fn a_mobile_display_s_app_switcher_opened_again_over_home_does_not_picture_it_again() {
+    let (frames, (width, height)) = switcher_opened_again(false);
+    let whole = format!("{width}x{height}:");
+    assert!(
+        frames.iter().all(|passes| {
+            passes
+                .split(',')
+                .filter_map(|pass| pass.strip_prefix(&whole)?.split('/').nth(1))
+                .all(|count| count == "1")
+        }),
+        "home pictured again: {frames:?}"
+    );
+}
+
+#[test]
+fn a_mobile_display_s_app_switcher_opened_again_over_home_does_not_blur_it_again() {
+    let (frames, (width, height)) = switcher_opened_again(true);
+    let halved = format!("{}x{}:", width / 2, height / 2);
+    assert!(
+        frames
+            .iter()
+            .all(|passes| !passes.split(',').any(|pass| pass.starts_with(&halved))),
+        "home blurred again: {frames:?}"
+    );
 }
 
 const BAR: i32 = 43;

@@ -912,7 +912,7 @@ impl Gpu {
         render::receded::recede(
             &mut self.renderer,
             target,
-            size,
+            (size, now),
             &mut painted,
             &mut panes.home,
         );
