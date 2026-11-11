@@ -917,7 +917,11 @@ impl Row {
     }
 
     fn toggle_apps(&self) {
-        self.app_grid.toggle(self.output.clone());
+        if self.on_mobile() {
+            session::tell_meridian("home");
+        } else {
+            self.app_grid.toggle(self.output.clone());
+        }
     }
 
     /// Goes over the app grid while it is open, shown whether or not it

@@ -142,6 +142,10 @@ impl State {
                 self.end_launch(&token);
                 Response::Done
             }
+            Request::Home => {
+                self.go_home();
+                Response::Done
+            }
             Request::KeyboardLayouts(switch) => self.keyboard_layouts_request(switch),
             Request::MoveToWorkspace { window, workspace } => {
                 self.move_to_workspace_request(window, workspace)

@@ -167,6 +167,9 @@ pub enum Request {
     DockReach(i32),
     /// The app started with this activation token ended without a window.
     LaunchEnded(String),
+    /// Goes home, every window shown put aside, as a finger flicked up
+    /// from the bottom edge does.
+    Home,
     /// Brings the on-screen keyboard up or sends it down, if asked, and
     /// answers whether it is up.
     OnScreenKeyboard(Option<Switch>),

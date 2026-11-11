@@ -642,6 +642,26 @@ fn a_mobile_display_s_dock_stays_on_home_under_the_apps() {
 }
 
 #[test]
+fn show_apps_on_a_mobile_display_goes_home() {
+    let dock = Dock::start_mobile(Dock::builder().setting(
+        "org/meridian/behaviour",
+        "device-type",
+        "'phone'",
+    ));
+    let (_beta, beta) = dock.open(BETA);
+    wait_until("the app focused", || dock.info(beta.id).focused);
+    let compositor = dock.session.compositor();
+    compositor.chord(&["Super_L", "a"]);
+    wait_until("home", || !dock.info(beta.id).focused);
+    dock.settle();
+    let grid_held = compositor
+        .layers()
+        .into_iter()
+        .any(|layer| layer.namespace == "app-grid" && layer.keyboard == "exclusive");
+    assert!(!grid_held, "the grid opened");
+}
+
+#[test]
 fn a_phone_on_its_side_has_its_dock_along_the_bottom() {
     let dock = Dock::start_mobile(Dock::builder().setting(
         "org/meridian/behaviour",

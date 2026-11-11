@@ -160,6 +160,8 @@ pub fn parse(
         ("dock-reach", _) => Err("dock-reach takes a number of pixels".into()),
         ("launch-ended", [token]) => single(Request::LaunchEnded((*token).to_owned())),
         ("launch-ended", _) => Err("launch-ended takes the launch's activation token".into()),
+        ("home", []) => single(Request::Home),
+        ("home", _) => Err("home takes nothing".into()),
         (
             "output" | "layer" | "priority" | "performance" | "color" | "quit" | "input" | "test"
             | "shortcut" | "rule" | "version" | "pointer" | "lock",

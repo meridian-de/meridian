@@ -117,6 +117,7 @@ bottom. An app in the dock is not on the pages. The Mobile page's Home Grid
 sets how many columns and rows of icons a page has, held upright, and the
 icons are as large as that leaves room for. A tap on an icon starts its
 app, a long press opens its menu, and a sideways swipe turns the page.
+A Mobile display has no app grid: Show Apps (Meta+A) goes home there.
 Home is where a finger flicked up from the bottom edge goes, every window
 on the display put aside; held still a moment before it lifts, it opens
 the overview.
