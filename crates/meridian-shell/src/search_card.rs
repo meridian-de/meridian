@@ -557,10 +557,9 @@ impl Card {
         };
         let started = match choice {
             AppChoice::Pin(pinned) => {
-                if let (Some(settings), Some(id)) =
-                    (&self.settings, gio::prelude::AppInfoExt::id(&app))
-                {
-                    apps::pin_to_dock(settings, &id, *pinned);
+                if let Some(id) = gio::prelude::AppInfoExt::id(&app) {
+                    let mobile = self.mobile_settings();
+                    crate::mobile::dock_app(self.settings.as_ref(), mobile.as_ref(), &id, *pinned);
                 }
                 false
             }
@@ -590,6 +589,12 @@ impl Card {
             }
             Way::Closed => {}
         }
+    }
+
+    fn mobile_settings(&self) -> Option<gio::Settings> {
+        self.display()
+            .filter(|display| display.mobile)
+            .and_then(|_| crate::mobile::settings())
     }
 
     fn display(&self) -> Option<&Output> {
@@ -678,10 +683,13 @@ impl Card {
     fn menu(&self, style: &Style) -> Option<View<Message>> {
         let (at, x, y) = self.menu?;
         let app = self.hits.get(at).and_then(Hit::app)?;
-        let pinned = match (&self.settings, gio::prelude::AppInfoExt::id(app)) {
-            (Some(settings), Some(id)) => Some(apps::pinned(settings).contains(&id.to_string())),
-            _ => None,
-        };
+        let mobile = self.mobile_settings();
+        let pinned = gio::prelude::AppInfoExt::id(app)
+            .filter(|_| self.settings.is_some() || mobile.is_some())
+            .map(|id| {
+                crate::mobile::docked(self.settings.as_ref(), mobile.as_ref())
+                    .contains(&id.to_string())
+            });
         let sections = apps::app_menu_items(
             app,
             vec![MenuItem::new(gettext("Open"), Message::Chose(at))],

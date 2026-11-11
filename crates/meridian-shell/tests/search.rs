@@ -403,6 +403,37 @@ fn an_app_is_pinned_to_the_dock_from_its_row_s_menu() {
     assert_eq!(searching.launches(BETA), 0);
 }
 
+/// On a Mobile display an app pinned from Search goes into that display's
+/// own dock, not the desktop dock's.
+#[test]
+fn an_app_pinned_from_search_on_a_mobile_display_goes_into_its_dock() {
+    let searching = Searching::start_in(Session::builder().setting(
+        "org/meridian/behaviour",
+        "layout",
+        "'mobile'",
+    ));
+    let (x, y) = row_menu(&searching, "beta");
+    searching
+        .session
+        .compositor()
+        .click(x + 60, y + MENU_FIRST + 2 * MENU_NEXT + 2 * MENU_RULE);
+    let mobile_dock = || {
+        let mut command = searching.session.command("gsettings");
+        command.args(["get", "org.meridian.mobile", "dock-apps"]);
+        let output = command.output().expect("gsettings runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    wait_until("Beta in the Mobile dock", || {
+        mobile_dock().contains(&format!("'{BETA}.desktop'"))
+    });
+    assert!(
+        !searching
+            .setting("favorite-apps")
+            .contains(&format!("'{BETA}.desktop'")),
+        "pinned to the desktop dock"
+    );
+}
+
 #[test]
 fn escape_closes_a_row_s_menu_and_leaves_the_card_open() {
     let searching = Searching::start();

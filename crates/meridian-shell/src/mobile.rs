@@ -49,6 +49,39 @@ pub fn set_dock_apps(mobile: &gio::Settings, ids: &[String]) {
     }
 }
 
+/// The apps in the dock: a Mobile display's own few when `mobile`, its
+/// settings, are given, else those pinned in `dock`, `org.meridian.dock`.
+pub fn docked(dock: Option<&gio::Settings>, mobile: Option<&gio::Settings>) -> Vec<String> {
+    let pinned = || dock.map_or_else(Vec::new, crate::apps::pinned);
+    match mobile {
+        Some(mobile) => dock_apps(mobile, pinned),
+        None => pinned(),
+    }
+}
+
+/// Puts the app whose desktop file is `id` in the dock, at its end, or
+/// takes it out: a Mobile display's when `mobile` is given, else the one
+/// `dock` pins for.
+pub fn dock_app(
+    dock: Option<&gio::Settings>,
+    mobile: Option<&gio::Settings>,
+    id: &str,
+    kept: bool,
+) {
+    match (mobile, dock) {
+        (Some(mobile), _) => {
+            let mut ids = docked(dock, Some(mobile));
+            ids.retain(|docked| docked != id);
+            if kept {
+                ids.push(id.to_owned());
+            }
+            set_dock_apps(mobile, &ids);
+        }
+        (None, Some(dock)) => crate::apps::pin_to_dock(dock, id, kept),
+        (None, None) => {}
+    }
+}
+
 /// What a Mobile display's bar shows, whatever the panel's layout: the
 /// time at the start, the privacy pill and the status icons at the end.
 pub fn bar_layout() -> Vec<Placement> {
