@@ -134,16 +134,26 @@ takes no taps there, so only the pull opens it. While it is open, notifications 
 
 As it comes, the panel becomes its header, following the finger: its
 clock grows into a larger time at the top left with the date under it, while the rest of the
-panel's applets fade away. Header Side Room on the Control Center page of
-Settings keeps the time and the date that far from the sides, clear of the
-screen's rounded corners.
+panel's applets fade away. The header keeps its time and date as far from
+the sides as the panel keeps its own (Side Room, below).
 Banners come down the middle of the screen rather than at its right.
 
-On a phone the panel starts with a Space at each end, clear of the screen's
-rounded corners, nothing in the middle, where a camera's hole usually is,
-and the time alone on its clock. Widen or move the Spaces on the Panel page
-to fit the screen. The dock starts along the bottom with only the pinned
-apps. The Control Center starts with Wi-Fi, Mobile Data, the player,
+The panel on a Mobile display has the time at its left and the status icons
+at its right, and nothing in the middle, where a camera's hole usually is.
+The panel and the dock there have their own settings, on the Mobile page of
+Settings, which is listed while the built-in display is in the Mobile
+layout; the Panel and Dock pages change nothing on a Mobile display. For the
+panel, 24-Hour Clock follows the system's time format until it is set there,
+Battery Percentage writes the percentage beside the battery, and Side Room
+keeps the time and the icons that far from the sides, clear of the screen's
+rounded corners. The dock there holds the pinned apps alone, whatever the
+Dock page places on it, and apps running without being pinned are found in
+the overview. It keeps out of the way of apps until a swipe up from the
+bottom edge brings it out. Its Style is Transparent, its icons alone, or
+Solid, a bar along the whole edge in the colour chosen under it.
+
+On a phone the dock starts along the bottom with only the pinned apps. The
+Control Center starts with Wi-Fi, Mobile Data, the player,
 Bluetooth, Do Not Disturb, Torch and the sliders on its first page; Torch
 lights the camera's flash and is there only on a device that has one.
 

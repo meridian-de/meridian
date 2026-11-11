@@ -114,7 +114,9 @@ impl Row {
                 minimized.push(window.id);
             }
         }
-        if !self.setting_flag("show-running-apps", true) {
+        // A Mobile display's dock holds the pinned apps only, the apps
+        // running being in the overview.
+        if self.on_mobile() || !self.setting_flag("show-running-apps", true) {
             wanted.retain(|entry| entry.pinned);
         }
         if self.has_applet("minimized") && self.setting_flag("hide-minimized-apps", true) {

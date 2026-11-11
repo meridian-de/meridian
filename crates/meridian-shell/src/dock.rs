@@ -75,6 +75,7 @@ struct Listeners {
     apps: u64,
     settings: Option<(gio::Settings, glib::SignalHandlerId)>,
     behaviour: Option<(gio::Settings, glib::SignalHandlerId)>,
+    mobile: Option<(gio::Settings, glib::SignalHandlerId)>,
     panel: Option<(gio::Settings, glib::SignalHandlerId)>,
     _enabled: Option<Rc<Enabled>>,
     devices: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
@@ -118,6 +119,7 @@ impl Drop for Dock {
         for (settings, handler) in [
             listeners.settings.take(),
             listeners.behaviour.take(),
+            listeners.mobile.take(),
             listeners.panel.take(),
         ]
         .into_iter()
@@ -202,14 +204,22 @@ fn follow(
     let behaviour = room::behaviour().map(|behaviour| {
         let told = sender.clone();
         let handler = behaviour.connect_changed(None, move |_, key| {
-            told.send(if key == meridian_device::DEVICE_TYPE {
-                Message::Settings
-            } else {
-                Message::Refresh
-            });
+            // Its look and hiding are another's on a display going Mobile.
+            told.send(
+                if [meridian_device::DEVICE_TYPE, meridian_device::LAYOUT].contains(&key) {
+                    Message::Settings
+                } else {
+                    Message::Refresh
+                },
+            );
         });
         meridian_device::Device::of(Some(&behaviour));
         (behaviour, handler)
+    });
+    let mobile = crate::mobile::settings().map(|mobile| {
+        let told = sender.clone();
+        let handler = mobile.connect_changed(None, move |_, _| told.send(Message::Settings));
+        (mobile, handler)
     });
     let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
     let enabled = panel.as_ref().map(|panel| {
@@ -236,6 +246,7 @@ fn follow(
         apps,
         settings,
         behaviour,
+        mobile,
         panel,
         _enabled: enabled,
         devices: devices::watch(sender),
@@ -303,6 +314,7 @@ struct Row {
     sender: Sender<Message>,
     shell: Rc<Shell>,
     settings: Option<gio::Settings>,
+    mobile: Option<gio::Settings>,
     app_grid: Rc<AppGrid>,
     enabled: Option<Rc<Enabled>>,
     row: Vec<Item>,
@@ -368,6 +380,7 @@ impl Row {
             sender,
             shell: Rc::clone(shell),
             settings,
+            mobile: crate::mobile::settings(),
             app_grid,
             enabled: None,
             row: Vec::new(),
@@ -428,7 +441,12 @@ impl Row {
             .map_or(fallback, |settings| settings.boolean(key))
     }
 
+    /// The applets placed, lane by lane: on a Mobile display the pinned
+    /// apps alone.
     fn placements(&self) -> Vec<Placement> {
+        if self.on_mobile() {
+            return vec![Placement::new(Lane::Center, "apps")];
+        }
         self.settings
             .as_ref()
             .filter(|settings| motion::has_key(settings, meridian_applets::DOCK_APPLETS))
@@ -535,6 +553,16 @@ impl Row {
                 }
             })
             .collect()
+    }
+
+    fn on_mobile(&self) -> bool {
+        self.display().is_some_and(|display| {
+            crate::mobile::display(&self.outputs).is_some_and(|mobile| mobile.name == display.name)
+        })
+    }
+
+    fn mobile_settings(&self) -> Option<&gio::Settings> {
+        self.mobile.as_ref().filter(|_| self.on_mobile())
     }
 
     fn display(&self) -> Option<&Output> {
@@ -651,6 +679,13 @@ impl Row {
     }
 
     fn look(&self) -> Look {
+        if let Some(mobile) = self.mobile_settings() {
+            let style = match mobile.string("dock-style").as_str() {
+                "solid" => "solid",
+                _ => "transparent",
+            };
+            return Look::named(style, &mobile.string("dock-solid-color"));
+        }
         let string = |key: &str, fallback: &str| {
             self.settings
                 .as_ref()

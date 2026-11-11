@@ -5227,14 +5227,9 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
         wait_until("the Control Center", || whole().is_some());
         compositor.settle();
         let layer = whole().expect("the Control Center");
-        // From the top edge, under the bar, down to the bottom edge, over
-        // the dock, which keeps room.
+        // From the top edge, under the bar, down to the bottom edge.
         let output = &compositor.outputs()[0];
         let usable = output.usable;
-        assert!(
-            usable.y + usable.height < output.height,
-            "no dock: {usable:?}"
-        );
         assert_eq!(
             (layer.x, layer.y, layer.width, layer.height),
             (0, 0, output.width, output.height),
@@ -5306,10 +5301,74 @@ fn on_a_mobile_display_the_bar_becomes_the_header_of_the_control_center() {
         )),
         "the bar's status shows over the Control Center"
     );
-    set_control_center(&center, "header-sides", "60");
+    let mut command = center.session.command("gsettings");
+    command.args(["set", "org.meridian.mobile", "side-room", "60"]);
+    assert!(command.status().expect("gsettings runs").success());
     wait_until("the header further in", || {
         compositor.settle();
         first_drawn().is_some_and(|x| (60..70).contains(&x))
+    });
+}
+
+fn drawn_on_mobile_bar(center: &Center, right: bool) -> usize {
+    let compositor = center.session.compositor();
+    compositor.settle();
+    let output = compositor.outputs()[0].clone();
+    let bar = output.usable.y;
+    let image = center.screenshot();
+    let middle = image.pixel(output.width / 2, bar / 2);
+    let across = if right {
+        output.width / 2..output.width
+    } else {
+        0..output.width / 2
+    };
+    across
+        .flat_map(|x| (0..bar).map(move |y| (x, y)))
+        .filter(|&(x, y)| {
+            let seen = image.pixel(x, y);
+            (0..3)
+                .map(|channel| u32::from(seen[channel].abs_diff(middle[channel])))
+                .sum::<u32>()
+                > 90
+        })
+        .count()
+}
+
+/// A Mobile display's bar tells the time as the system does until the
+/// Mobile layout's settings say otherwise.
+#[test]
+fn a_mobile_display_s_clock_follows_the_system_until_set() {
+    let center = Center::start_with(&[
+        ("org/meridian/behaviour", "layout", "'mobile'"),
+        ("org/gnome/desktop/interface", "clock-format", "'12h'"),
+    ]);
+    let_services_be_read();
+    let twelve_hours = drawn_on_mobile_bar(&center, false);
+    let mut command = center.session.command("gsettings");
+    command.args(["set", "org.meridian.mobile", "clock-format", "24h"]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the time without AM or PM", || {
+        drawn_on_mobile_bar(&center, false) + 40 < twelve_hours
+    });
+}
+
+#[test]
+fn a_mobile_display_s_bar_writes_the_battery_s_percentage_as_set() {
+    let center = Center::start_with(&[
+        ("org/meridian/behaviour", "layout", "'mobile'"),
+        (
+            "org/gnome/desktop/interface",
+            "show-battery-percentage",
+            "true",
+        ),
+    ]);
+    let_services_be_read();
+    let without = drawn_on_mobile_bar(&center, true);
+    let mut command = center.session.command("gsettings");
+    command.args(["set", "org.meridian.mobile", "battery-percentage", "true"]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the percentage written", || {
+        drawn_on_mobile_bar(&center, true) > without + 40
     });
 }
 

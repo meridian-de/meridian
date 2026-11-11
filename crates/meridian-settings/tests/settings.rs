@@ -31,6 +31,7 @@ enum Page {
     Panel,
     ControlCenter,
     Dock,
+    Mobile,
     Search,
     Keyboard,
     Shortcuts,
@@ -63,6 +64,7 @@ impl Page {
             Self::Panel => "panel",
             Self::ControlCenter => "control-center",
             Self::Dock => "dock",
+            Self::Mobile => "mobile",
             Self::Search => "search",
             Self::Keyboard => "keyboard",
             Self::Shortcuts => "shortcuts",
@@ -6828,12 +6830,83 @@ mod passwords {
     }
 }
 
+mod mobile {
+    use super::*;
+
+    const SCHEMA: &str = "org.meridian.mobile";
+    const UNDER_DOCK: (i32, i32) = (140, 851);
+    const SWITCH_X: i32 = 1190;
+    const CLOCK: i32 = 170;
+    const BATTERY: i32 = 224;
+    const SIDE_ROOM: (i32, i32) = (1114, 280);
+    const DOCK_STYLE: (i32, i32) = (1150, 398);
+
+    fn in_layout(layout: &str) -> Settings {
+        Settings::start(Session::builder().size(1600, 900).setting(
+            "org/meridian/behaviour",
+            "layout",
+            layout,
+        ))
+    }
+
+    #[test]
+    fn in_the_mobile_layout_its_page_follows_the_dock_s() {
+        let settings = in_layout("'mobile'").at(Page::Dock);
+        settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
+        settings.click(SWITCH_X, BATTERY);
+        settings.wait_value(SCHEMA, "battery-percentage", "true");
+    }
+
+    #[test]
+    fn out_of_the_mobile_layout_its_page_is_not_listed() {
+        // Settings keeps the size it filled the display at, a little in.
+        const UNDER_DOCK: (i32, i32) = (148, 860);
+        const DO_NOT_DISTURB: (i32, i32) = (1190, 107);
+        let settings = in_layout("'mobile'").at(Page::Dock);
+        settings.set("org.meridian.behaviour", "layout", "'desktop'");
+        settings.session.compositor().settle();
+        settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
+        settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
+        settings.wait_value("org.gnome.desktop.notifications", "show-banners", "false");
+        assert_eq!(settings.get(SCHEMA, "battery-percentage"), "false");
+    }
+
+    #[test]
+    fn the_clock_leaves_the_system_s_format_for_its_own() {
+        let settings = in_layout("'mobile'").at(Page::Mobile);
+        settings.click(SWITCH_X, CLOCK);
+        settings.wait_value(SCHEMA, "clock-format", "'12h'");
+        settings.click(SWITCH_X, CLOCK);
+        settings.wait_value(SCHEMA, "clock-format", "'24h'");
+    }
+
+    #[test]
+    fn side_room_is_set_by_its_slider() {
+        let settings = in_layout("'mobile'").at(Page::Mobile);
+        settings.click(SIDE_ROOM.0, SIDE_ROOM.1);
+        wait_until("side room about half its most", || {
+            settings
+                .get(SCHEMA, "side-room")
+                .parse::<i32>()
+                .is_ok_and(|room| (40..=56).contains(&room))
+        });
+    }
+
+    #[test]
+    fn the_dock_s_style_is_kept() {
+        let settings = in_layout("'mobile'").at(Page::Mobile);
+        settings.click_to_open(DOCK_STYLE.0, DOCK_STYLE.1);
+        settings.keys(&["End", "Return"]);
+        settings.wait_value(SCHEMA, "dock-style", "'solid'");
+    }
+}
+
 mod control_center {
     use super::*;
 
     const SCHEMA: &str = "org.meridian.control-center";
-    const ADD: (i32, i32) = (859, 444);
-    const FIRST_TILE: i32 = 513;
+    const ADD: (i32, i32) = (859, 389);
+    const FIRST_TILE: i32 = 458;
     const EDIT_X: i32 = 799;
     const REMOVE_X: i32 = 845;
     const LAMP: &str =
@@ -6871,14 +6944,6 @@ mod control_center {
         assert_eq!(settings.get(SCHEMA, "visible-rows"), "6");
         settings.click(DOWN.0, DOWN.1);
         settings.wait_value(SCHEMA, "visible-rows", "5");
-    }
-
-    #[test]
-    fn the_room_at_the_header_s_sides_goes_up_a_step() {
-        const UP: (i32, i32) = (848, 363);
-        let settings = with_lamp();
-        settings.click(UP.0, UP.1);
-        settings.wait_value(SCHEMA, "header-sides", "18");
     }
 
     #[test]

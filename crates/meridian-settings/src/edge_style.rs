@@ -1,5 +1,5 @@
-//! The Style row of the panel or the dock, and the color of a solid one,
-//! which meridian-shell reads from the same keys of each.
+//! The Style row of the panel, the dock or a Mobile display's dock, and the
+//! color of a solid one, which meridian-shell reads.
 
 use std::rc::Rc;
 
@@ -25,19 +25,45 @@ pub enum Message {
 /// draft `draft` and its messages told to its page through `told`.
 pub struct EdgeStyle {
     settings: Option<gio::Settings>,
+    keys: Keys,
+    offered: fn(&gio::Settings) -> Vec<Choice>,
     draft: &'static str,
     told: fn(Message) -> Shown,
     choosing_color: bool,
 }
 
+/// The keys holding the style and the color of a solid one.
+pub struct Keys {
+    pub style: &'static str,
+    pub color: &'static str,
+}
+
 impl EdgeStyle {
+    /// The panel's or the dock's, in their `style` and `solid-color`.
     pub fn new(
         settings: Option<gio::Settings>,
         draft: &'static str,
         told: fn(Message) -> Shown,
     ) -> Self {
+        let keys = Keys {
+            style: "style",
+            color: "solid-color",
+        };
+        Self::with_keys(settings, keys, edge_styles, draft, told)
+    }
+
+    /// One in `keys` of `settings`, `offered` the styles it can have.
+    pub fn with_keys(
+        settings: Option<gio::Settings>,
+        keys: Keys,
+        offered: fn(&gio::Settings) -> Vec<Choice>,
+        draft: &'static str,
+        told: fn(Message) -> Shown,
+    ) -> Self {
         Self {
             settings,
+            keys,
+            offered,
             draft,
             told,
             choosing_color: false,
@@ -50,7 +76,7 @@ impl EdgeStyle {
             Message::Color(color) => {
                 self.choosing_color = false;
                 if let Some(settings) = &self.settings {
-                    write(settings, "solid-color", &hex(*color).to_variant());
+                    write(settings, self.keys.color, &hex(*color).to_variant());
                 }
             }
             Message::Close => self.choosing_color = false,
@@ -61,13 +87,12 @@ impl EdgeStyle {
         self.choosing_color
     }
 
-    /// The style shown: `scheme`, `solid`, `floating`, `floating-bar`,
-    /// `attached`, `transparent` or `app-color`.
+    /// The style shown, as it is written: `solid` for a solid one.
     pub fn shown(&self) -> String {
         self.settings
             .as_ref()
             .and_then(|settings| {
-                meridian_device::value(settings, "style")
+                meridian_device::value(settings, self.keys.style)
                     .str()
                     .map(str::to_owned)
             })
@@ -79,34 +104,18 @@ impl EdgeStyle {
         let Some(settings) = &self.settings else {
             return Vec::new();
         };
-        let mut offered = vec![
-            Choice::new("scheme", gettext("Default")),
-            Choice::new("solid", gettext("Solid")),
-            Choice::new("floating", gettext("Floating Islands")),
-            Choice::new("floating-bar", gettext("Floating Bar")),
-            Choice::new("attached", gettext("Attached")),
-            Choice::new("transparent", gettext("Transparent")),
-        ];
-        // Only the panel takes the color of the window under it.
-        let takes_app_color = settings
-            .settings_schema()
-            .filter(|schema| schema.has_key("style"))
-            .is_some_and(|schema| schema.key("style").range_check(&"app-color".to_variant()));
-        if takes_app_color {
-            offered.push(Choice::new("app-color", gettext("App Color")));
-        }
         let mut rows = vec![choices(
             ui,
             style,
             settings,
-            "style",
+            self.keys.style,
             gettext("Style"),
             "",
-            offered,
+            (self.offered)(settings),
             None,
         )];
         if self.shown() == "solid" {
-            let color = parse_hex(&settings.string("solid-color"));
+            let color = parse_hex(&settings.string(self.keys.color));
             let swatch = empty()
                 .least(24.0, 24.0)
                 .radius(6.0)
@@ -122,7 +131,7 @@ impl EdgeStyle {
                     [swatch],
                     Some((self.told)(Message::ChooseColor)),
                 )
-                .key("solid-color"),
+                .key(self.keys.color),
             );
         }
         rows
@@ -134,7 +143,7 @@ impl EdgeStyle {
             return None;
         }
         let settings = self.settings.as_ref()?;
-        let current = parse_hex(&settings.string("solid-color"));
+        let current = parse_hex(&settings.string(self.keys.color));
         let text = ui
             .draft(self.draft)
             .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
@@ -154,4 +163,24 @@ impl EdgeStyle {
             told(Message::Close),
         ))
     }
+}
+
+fn edge_styles(settings: &gio::Settings) -> Vec<Choice> {
+    let mut offered = vec![
+        Choice::new("scheme", gettext("Default")),
+        Choice::new("solid", gettext("Solid")),
+        Choice::new("floating", gettext("Floating Islands")),
+        Choice::new("floating-bar", gettext("Floating Bar")),
+        Choice::new("attached", gettext("Attached")),
+        Choice::new("transparent", gettext("Transparent")),
+    ];
+    // Only the panel takes the color of the window under it.
+    let takes_app_color = settings
+        .settings_schema()
+        .filter(|schema| schema.has_key("style"))
+        .is_some_and(|schema| schema.key("style").range_check(&"app-color".to_variant()));
+    if takes_app_color {
+        offered.push(Choice::new("app-color", gettext("App Color")));
+    }
+    offered
 }

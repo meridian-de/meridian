@@ -75,7 +75,6 @@ const CARD_ACROSS: f32 = 380.0;
 const CARD_RADIUS: f32 = 32.0;
 const SPACING: f32 = 10.0;
 const TOP_SPACING: f32 = 7.0;
-const HEADER_SIDES: i32 = 16;
 const BATTERY_FONT: &str = "Adwaita Sans 11.25";
 const BATTERY_OPACITY: f32 = 0.8;
 const BATTERY_SIDES: f32 = 12.0;
@@ -306,15 +305,6 @@ impl Center {
             .as_ref()
             .filter(|settings| settings.has_key(key))
             .map_or(fallback, |settings| settings.boolean(key))
-    }
-
-    pub(in crate::bar) fn header_sides(&self) -> i32 {
-        const KEY: &str = "header-sides";
-        self.settings
-            .layout
-            .as_ref()
-            .filter(|settings| settings.has_key(KEY))
-            .map_or(HEADER_SIDES, |settings| settings.int(KEY).max(0))
     }
 
     fn top_row_backed(&self) -> bool {
@@ -818,8 +808,17 @@ impl Bars {
             indicators
                 .push(symbol(volume_icon(level, silent), ICON).align(Align::Center, Align::Center));
         }
-        let written = self.clock_flag("show-battery-percentage", false);
+        // A Mobile display's bar has its own word on the percentage, which
+        // goes beside the battery there.
+        let written = if mobile {
+            self.mobile.as_ref().is_some_and(|settings| {
+                settings.has_key("battery-percentage") && settings.boolean("battery-percentage")
+            })
+        } else {
+            self.clock_flag("show-battery-percentage", false)
+        };
         let inside = written
+            && !mobile
             && self.settings.as_ref().is_some_and(|panel| {
                 panel.has_key(PERCENTAGE_PLACE) && panel.string(PERCENTAGE_PLACE) == "inside"
             });

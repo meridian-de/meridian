@@ -178,6 +178,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     };
     let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
     watch(panel.clone(), None, Message::Settings);
+    watch(crate::mobile::settings(), None, Message::Settings);
     watch(
         motion::settings_if_installed("org.gnome.desktop.interface"),
         None,
@@ -326,6 +327,7 @@ struct Bars {
     interface: Option<KeptSettings>,
     notifications: Option<KeptSettings>,
     behaviour: Option<KeptSettings>,
+    mobile: Option<KeptSettings>,
     enabled: Option<Rc<Enabled>>,
     outputs: Vec<Output>,
     placed: HashMap<String, Vec<Placement>>,
@@ -382,6 +384,7 @@ impl Bars {
             notifications: motion::settings_if_installed("org.gnome.desktop.notifications")
                 .map(KeptSettings::new),
             behaviour: room::behaviour().map(KeptSettings::new),
+            mobile: crate::mobile::settings().map(KeptSettings::new),
             enabled: None,
             outputs: shell.display.outputs(),
             placed: HashMap::new(),
@@ -437,10 +440,14 @@ impl Bars {
         let mut placed_once: Vec<String> = Vec::new();
         let mut placed = HashMap::new();
         for output in &self.outputs {
-            let layout = self.settings.as_ref().map_or_else(
-                || meridian_applets::default_layout(None),
-                |settings| meridian_applets::layout(settings, &output.name),
-            );
+            let layout = if self.mobile_bar(&output.name) {
+                crate::mobile::bar_layout()
+            } else {
+                self.settings.as_ref().map_or_else(
+                    || meridian_applets::default_layout(None),
+                    |settings| meridian_applets::layout(settings, &output.name),
+                )
+            };
             let mut shown: Vec<Placement> = Vec::new();
             for placement in layout {
                 let once = BuiltIn::find(placement.kind()).map(|built_in| built_in.once);

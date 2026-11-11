@@ -30,9 +30,16 @@ const FADED: Pose = Pose {
     ..SHOWN
 };
 
+const SIDE_ROOM: i32 = 16;
+
 impl Bars {
-    fn header_sides(&self) -> f32 {
-        let sides = self.center.header_sides();
+    pub(super) fn header_sides(&self) -> f32 {
+        const KEY: &str = "side-room";
+        let sides = self
+            .mobile
+            .as_ref()
+            .filter(|settings| settings.has_key(KEY))
+            .map_or(SIDE_ROOM, |settings| settings.int(KEY).max(0));
         #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
         {
             sides as f32
@@ -67,14 +74,13 @@ impl Bars {
     }
 
     fn grown_time(&self, output: &str, placed: Placed) -> Option<View<Message>> {
-        let clock = self
-            .placed
+        self.placed
             .get(output)?
             .iter()
             .find(|placement| placement.kind() == "clock")?;
-        // As wide as the bar's clock, which may show the date too, for the
-        // two to grow about the same middle and land at the same left.
-        let time = label(self.clock_written(&clock.instance, false))
+        // As wide as the bar's clock, for the two to grow about the same
+        // middle and land at the same left.
+        let time = label(self.mobile_time())
             .font(super::applets::FONT)
             .least(placed.width, placed.height)
             .opacity(0.0)

@@ -2442,7 +2442,7 @@ fn a_phone_s_bar_is_taller_until_its_height_is_set() {
 }
 
 #[test]
-fn a_phone_s_bar_keeps_clear_of_its_corners() {
+fn a_phone_s_bar_keeps_clear_of_its_corners_as_set() {
     let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
     wait_until("the phone's bar", || panel.usable_top() == 40);
     // Where the first thing drawn on the bar is, from its left end.
@@ -2468,12 +2468,13 @@ fn a_phone_s_bar_keeps_clear_of_its_corners() {
         "set",
         "org.meridian.panel",
         "layouts",
-        "{'': [('start', 'clock'), ('end', 'control-center')]}",
+        "{'': [('end', 'control-center')]}",
     ]);
     assert!(command.status().expect("gsettings runs").success());
-    wait_until("the time nearer the end without the Space", || {
-        first_drawn() + 10 < kept
-    });
+    let mut command = panel.session.command("gsettings");
+    command.args(["set", "org.meridian.mobile", "side-room", "0"]);
+    assert!(command.status().expect("gsettings runs").success());
+    wait_until("the time nearer the end", || first_drawn() + 10 < kept);
 }
 
 #[test]

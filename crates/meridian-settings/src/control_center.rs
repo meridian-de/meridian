@@ -22,11 +22,8 @@ const LAYOUT: &str = "layout";
 const ROWS: &str = "visible-rows";
 const TINT: &str = "tint-tiles";
 const TOP_ROW_GLASS: &str = "top-row-glass";
-const HEADER_SIDES: &str = "header-sides";
 const FEWEST_ROWS: f64 = 2.0;
 const MOST_ROWS: f64 = 6.0;
-const MOST_SIDES: f64 = 96.0;
-const SIDES_STEP: f64 = 2.0;
 /// How a tile of one's own is named in the layout, before its id.
 const PREFIX: &str = "custom:";
 const DEFAULT_ICON: &str = "utilities-terminal-symbolic";
@@ -72,9 +69,6 @@ pub enum Message {
     /// The rows of a page typed, or set.
     RowsTyped(String),
     Rows(f64),
-    /// The room at the header's sides typed, or set.
-    SidesTyped(String),
-    Sides(f64),
     /// A switch of the schema flipped, by its key.
     Flip(&'static str),
     Edit(Option<String>),
@@ -95,7 +89,6 @@ struct Editing {
 struct ControlCenter {
     settings: Option<gio::Settings>,
     rows_typed: Option<String>,
-    sides_typed: Option<String>,
     editing: Option<Editing>,
 }
 
@@ -103,7 +96,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(ControlCenter {
         settings: installed_settings(sender, "org.meridian.control-center"),
         rows_typed: None,
-        sides_typed: None,
         editing: None,
     })
 }
@@ -165,7 +157,6 @@ impl ControlCenter {
             .key(key)
         };
         let rows_on_page = settings.int(ROWS);
-        let header_sides = settings.int(HEADER_SIDES);
         let look = [
             spin_row(
                 style,
@@ -190,19 +181,6 @@ impl ControlCenter {
                 gettext("Top Row Background"),
                 gettext("Behind its buttons and the battery"),
             ),
-            spin_row(
-                style,
-                gettext("Header Side Room"),
-                gettext("Kept clear of a Mobile display's rounded corners, in pixels"),
-                self.sides_typed
-                    .as_deref()
-                    .unwrap_or(&header_sides.to_string()),
-                f64::from(header_sides),
-                Steps::new(0.0, MOST_SIDES, SIDES_STEP),
-                |text| Shown::ControlCenter(Message::SidesTyped(text)),
-                |sides| Shown::ControlCenter(Message::Sides(sides)),
-            )
-            .key(HEADER_SIDES),
         ];
         preferences_group(
             gettext("Look"),
@@ -230,12 +208,6 @@ impl Page for ControlCenter {
                 #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
                 write(settings, ROWS, &(rows.round() as i32).to_variant());
                 self.rows_typed = None;
-            }
-            Message::SidesTyped(text) => self.sides_typed = Some(text.clone()),
-            Message::Sides(sides) => {
-                #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
-                write(settings, HEADER_SIDES, &(sides.round() as i32).to_variant());
-                self.sides_typed = None;
             }
             Message::Flip(key) => {
                 write(settings, key, &(!settings.boolean(key)).to_variant());

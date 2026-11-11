@@ -194,7 +194,7 @@ impl Bars {
         self.calendar.read = events;
     }
 
-    fn twelve_hour(&self) -> bool {
+    pub(super) fn twelve_hour(&self) -> bool {
         self.interface.as_ref().is_some_and(|interface| {
             interface.has_key("clock-format") && interface.enum_("clock-format") == 1
         })

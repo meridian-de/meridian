@@ -223,7 +223,14 @@ impl Bars {
         let height = self.height();
         match look {
             Look::Transparent | Look::AppColor | Look::Scheme | Look::Solid(_) => {
-                let lanes = overlay([laid().margin(sides(SCHEME_SIDES))]).least(0.0, height);
+                // A Mobile display's bar keeps the header's room from the
+                // sides, clear of the screen's rounded corners.
+                let ends = if self.mobile_bar(&output.name) {
+                    self.header_sides()
+                } else {
+                    SCHEME_SIDES
+                };
+                let lanes = overlay([laid().margin(sides(ends))]).least(0.0, height);
                 self.across(style, look, output, lanes)
             }
             Look::Floating => aimed(overlay([laid()]), width, height)

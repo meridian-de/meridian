@@ -21,7 +21,25 @@ pub(super) enum Visibility {
 
 impl Row {
     pub(super) fn apply_visibility(&mut self) {
-        let wanted = match self
+        // On a Mobile display it always keeps out of the way of the app
+        // filling it, until a swipe up from the bottom edge brings it out.
+        let wanted = if self.on_mobile() {
+            Visibility::Dodge
+        } else {
+            self.visibility_set()
+        };
+        if std::mem::replace(&mut self.visibility, wanted) == wanted {
+            return;
+        }
+        if wanted == Visibility::Always {
+            self.reveal(true);
+        } else {
+            self.keep_clear();
+        }
+    }
+
+    fn visibility_set(&self) -> Visibility {
+        match self
             .settings
             .as_ref()
             .map(|settings| meridian_device::value(settings, "visibility"))
@@ -31,14 +49,6 @@ impl Row {
             Some("autohide") => Visibility::Autohide,
             Some("dodge") => Visibility::Dodge,
             _ => Visibility::Always,
-        };
-        if std::mem::replace(&mut self.visibility, wanted) == wanted {
-            return;
-        }
-        if wanted == Visibility::Always {
-            self.reveal(true);
-        } else {
-            self.keep_clear();
         }
     }
 

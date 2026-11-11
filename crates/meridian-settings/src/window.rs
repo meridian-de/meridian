@@ -19,7 +19,7 @@ use meridian_toolkit::{
 
 use crate::{
     appearance, applet_sources, applets, autostart, behaviour, bluetooth, connection_details,
-    control_center, date_time, default_apps, displays, dock, edge_style, fonts, keyboard,
+    control_center, date_time, default_apps, displays, dock, edge_style, fonts, keyboard, mobile,
     mobile_network, mouse, multitasking, network, notifications, panel, power, privacy,
     rows::write, screen_time, search, shortcuts, sound, streaming, themes, users, wifi,
     window_rules,
@@ -270,6 +270,12 @@ const SECTIONS: [(&str, &[Entry]); 5] = [
                 Some(dock::page),
             ),
             entry(
+                mobile::NAME,
+                gettext_noop("Mobile"),
+                "phone-symbolic",
+                Some(mobile::page),
+            ),
+            entry(
                 "notifications",
                 gettext_noop("Notifications"),
                 "preferences-system-notifications-symbolic",
@@ -512,6 +518,7 @@ pub enum Message {
     Network(network::Message),
     Wifi(wifi::Message),
     MobileNetwork(mobile_network::Message),
+    Mobile(mobile::Message),
     Displays(displays::Message),
     Bluetooth(bluetooth::Message),
     /// To the details of a saved connection shown.
@@ -535,6 +542,7 @@ pub struct Settings {
     held: Option<gio::ApplicationHoldGuard>,
     pages: Vec<Option<Box<dyn Page>>>,
     shown: usize,
+    behaviour: Option<gio::Settings>,
     page_shown: bool,
     ui: Ui,
     asked: Option<Rc<Asked>>,
@@ -571,6 +579,7 @@ impl Settings {
             sender,
             held: Some(held),
             shown: 0,
+            behaviour: None,
             page_shown: false,
             ui: Ui {
                 display: Some(display),
@@ -585,6 +594,8 @@ impl Settings {
             state: WindowState::default(),
             width: 0.0,
         };
+        settings.behaviour =
+            crate::rows::installed_settings(&settings.sender, meridian_device::BEHAVIOUR_SCHEMA);
         settings.show(0);
         follow_modems(&settings.sender);
         let sender = settings.sender.clone();
@@ -593,7 +604,12 @@ impl Settings {
     }
 
     fn lists(&self, entry: &Entry, place: usize) -> bool {
-        entry.name != mobile_network::NAME || !self.ui.modems.is_empty() || place == self.shown
+        let wanted = match entry.name {
+            mobile_network::NAME => !self.ui.modems.is_empty(),
+            mobile::NAME => meridian_device::mobile_layout(self.behaviour.as_ref()),
+            _ => true,
+        };
+        wanted || place == self.shown
     }
 
     fn show(&mut self, at: usize) {

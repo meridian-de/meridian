@@ -397,11 +397,10 @@ impl Bars {
             }
             "window" => self.window_view(style, on_glass, spot)?,
             "clock" => {
-                let time = label(self.clock_text(&placement.instance)).font(FONT);
                 let time = if self.mobile_bar(&spot.output) {
-                    self.growing(&spot.output, time)
+                    self.growing(&spot.output, label(self.mobile_time()).font(FONT))
                 } else {
-                    time
+                    label(self.clock_text(&placement.instance)).font(FONT)
                 };
                 self.opening(spot, button(time, SIDES), || self.calendar_card(style))
             }

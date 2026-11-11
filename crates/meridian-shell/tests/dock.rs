@@ -108,6 +108,33 @@ impl Dock {
         apps: &[&str],
         shell: impl FnOnce(&Session) -> Command,
     ) -> Self {
+        let dock = Self::started(builder, apps, shell);
+        wait_until("the dock to take room", || {
+            let area = dock.usable();
+            dock.usable_bottom() < dock.height || area.x > 0 || area.x + area.width < dock.width
+        });
+        dock.settle();
+        dock
+    }
+
+    fn start_mobile(builder: SessionBuilder) -> Self {
+        let dock = Self::started(builder, &[ALPHA, BETA], |session| session.command(SHELL));
+        wait_until("the dock", || {
+            dock.session
+                .compositor()
+                .layers()
+                .iter()
+                .any(|layer| layer.namespace == "dock" && layer.width > 0)
+        });
+        dock.settle();
+        dock
+    }
+
+    fn started(
+        builder: SessionBuilder,
+        apps: &[&str],
+        shell: impl FnOnce(&Session) -> Command,
+    ) -> Self {
         let session = builder.start();
         fs::create_dir_all(session.directory().join("data/applications"))
             .expect("the applications directory");
@@ -116,18 +143,12 @@ impl Dock {
         }
         let shell = session.client(shell(&session));
         let output = session.compositor().outputs()[0].clone();
-        let dock = Self {
+        Self {
             session,
             shell,
             width: output.width,
             height: output.height,
-        };
-        wait_until("the dock to take room", || {
-            let area = dock.usable();
-            dock.usable_bottom() < dock.height || area.x > 0 || area.x + area.width < dock.width
-        });
-        dock.settle();
-        dock
+        }
     }
 
     fn settle(&self) {
@@ -381,27 +402,50 @@ fn a_dock_moved_to_a_side_keeps_its_size() {
 }
 
 #[test]
-fn a_phone_s_dock_gives_its_room_to_windows_until_set() {
+fn a_phone_s_dock_gives_its_room_to_windows_whatever_set() {
     let dock = Dock::start_with(Dock::builder().size(400, 869));
     dock.gsettings("org.meridian.behaviour", "device-type", "phone");
-    wait_until("the room given back", || {
+    let given_back = || {
         let area = dock.usable();
         dock.usable_bottom() == dock.height && area.x + area.width == dock.width
-    });
+    };
+    wait_until("the room given back", given_back);
     dock.gsettings("org.meridian.dock", "visibility", "always");
-    wait_until("the room taken at the bottom", || {
-        let area = dock.usable();
-        dock.usable_bottom() < dock.height && area.x + area.width == dock.width
-    });
+    dock.settle();
+    pause(500);
+    assert!(given_back(), "{:?}", dock.usable());
+}
+
+/// A phone's dock holds the pinned apps alone: neither the applets the
+/// Dock page places nor apps running that are not pinned.
+#[test]
+fn a_phone_s_dock_holds_the_pinned_apps_alone() {
+    let dock = Dock::start_mobile(
+        Dock::builder()
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/dock",
+                "applets",
+                &list(&["show-apps", "trash", "apps"]),
+            ),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_stray_window, stray) = dock.open("stray");
+    let icon = dock.resting_icon(alpha.id);
+    let middle = icon.x + icon.width / 2;
+    assert!(
+        (middle - dock.width / 2).abs() <= 2,
+        "the pinned app beside others: {icon:?}"
+    );
+    assert_eq!(dock.info(stray.id).icon, None, "the unpinned app on the dock");
 }
 
 #[test]
 fn on_a_mobile_display_the_dock_stays_under_the_app_grid() {
-    let dock = Dock::start_with(
+    let dock = Dock::start_mobile(
         Dock::builder()
             .size(400, 869)
-            .setting("org/meridian/behaviour", "layout", "'mobile'")
-            .setting("org/meridian/dock", "visibility", "'always'"),
+            .setting("org/meridian/behaviour", "layout", "'mobile'"),
     );
     let compositor = dock.session.compositor();
     let layer_of = |namespace: &str| {
@@ -421,16 +465,20 @@ fn on_a_mobile_display_the_dock_stays_under_the_app_grid() {
 
 #[test]
 fn a_phone_on_its_side_has_its_dock_along_the_bottom() {
-    let dock = Dock::start_with(
-        Dock::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting("org/meridian/dock", "visibility", "'always'"),
+    let dock = Dock::start_mobile(
+        Dock::builder().setting("org/meridian/behaviour", "device-type", "'phone'"),
     );
-    let area = dock.usable();
-    assert!(
-        dock.usable_bottom() < dock.height && area.x + area.width == dock.width,
-        "{area:?}"
-    );
+    let compositor = dock.session.compositor();
+    let mut along = None;
+    wait_until("the dock", || {
+        along = compositor
+            .layers()
+            .into_iter()
+            .find(|layer| layer.namespace == "dock" && layer.width > 0)
+            .map(|layer| (layer.x, layer.y + layer.height, layer.width));
+        along.is_some()
+    });
+    assert_eq!(along, Some((0, dock.height, dock.width)));
 }
 
 #[test]
@@ -488,6 +536,31 @@ fn the_dock_s_default_and_solid_styles_are_a_bar_along_the_whole_edge() {
     wait_until("a bar of the style's colours from end to end", || {
         let corners = corners(&dock.screenshot());
         corners[0] == corners[1] && corners != clear && corners[0] != RED
+    });
+}
+
+#[test]
+fn a_mobile_display_s_dock_is_in_its_own_style() {
+    const RED: u32 = 0xc0_1c_28;
+    let dock = Dock::start_mobile(
+        Dock::builder()
+            .setting("org/meridian/behaviour", "layout", "'mobile'")
+            .setting("org/meridian/dock", "style", "'scheme'"),
+    );
+    dock.gsettings("org.meridian.mobile", "dock-solid-color", "#c01c28");
+    dock.gsettings("org.meridian.mobile", "dock-style", "solid");
+    wait_until("a red bar from end to end", || {
+        let image = dock.screenshot();
+        [2, dock.width / 4, dock.width - 3]
+            .iter()
+            .all(|&x| close_to(image.pixel(x, dock.height - 1), RED, 4))
+    });
+    dock.gsettings("org.meridian.mobile", "dock-style", "transparent");
+    wait_until("no bar at the edge", || {
+        let image = dock.screenshot();
+        [2, dock.width - 3]
+            .iter()
+            .all(|&x| !close_to(image.pixel(x, dock.height - 1), RED, 4))
     });
 }
 

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="meridian">
+  <schema id="org.meridian.mobile" path="/org/meridian/mobile/">
+    <key name="clock-format" type="s">
+      <choices>
+        <choice value="system"/>
+        <choice value="24h"/>
+        <choice value="12h"/>
+      </choices>
+      <default>'system'</default>
+      <summary>How the time is written on a Mobile display's bar</summary>
+      <description>"system" follows the session's clock format; "24h" and "12h" write it that way whatever the session's is.</description>
+    </key>
+    <key name="side-room" type="i">
+      <range min="0" max="96"/>
+      <default>16</default>
+      <summary>How far a Mobile display's bar keeps from the sides</summary>
+      <description>In pixels, at each side: room for a display's rounded corners, which the time and the icons on the bar would otherwise run into. The Control Center's header there keeps the same room.</description>
+    </key>
+    <key name="battery-percentage" type="b">
+      <default>false</default>
+      <summary>Write the battery's percentage on a Mobile display's bar</summary>
+    </key>
+    <key name="dock-style" type="s">
+      <choices>
+        <choice value="transparent"/>
+        <choice value="solid"/>
+      </choices>
+      <default>'transparent'</default>
+      <summary>How the dock looks on a Mobile display</summary>
+      <description>"transparent" has no plate, its icons alone; "solid" is a bar along the whole edge in the colour in dock-solid-color.</description>
+    </key>
+    <key name="dock-solid-color" type="s">
+      <default>'#000000'</default>
+      <summary>The colour of a solid dock on a Mobile display</summary>
+      <description>As "#rrggbb". The icons' names and marks are white or black, whichever shows better on it.</description>
+    </key>
+  </schema>
+</schemalist>
