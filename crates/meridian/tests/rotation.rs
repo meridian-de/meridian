@@ -206,3 +206,21 @@ fn a_window_in_the_overview_takes_the_shape_its_turned_display_gives_it() {
         },
     );
 }
+
+#[test]
+fn a_phone_on_its_side_keeps_home_upright_and_turns_an_app() {
+    let session = Session::builder()
+        .system_bus()
+        .size(640, 960)
+        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .start();
+    let sensors = sensors(&session);
+    turn(&sensors, "left-up");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(size(&session), (640, 960), "home turned on its side");
+    let compositor = session.compositor();
+    let window = Window::open(compositor, "app");
+    wait_until("the app on its side", || size(&session) == (960, 640));
+    drop(window);
+    wait_until("home upright again", || size(&session) == (640, 960));
+}

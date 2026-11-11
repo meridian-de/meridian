@@ -1452,6 +1452,7 @@ impl State {
         self.draw_switcher();
         self.draw_overview();
         self.settle_layer_pull(now);
+        self.turn_for_home();
         self.lift_curtain(now);
         let dark = self.shell.desktop.look.dark;
         let (gpu, clients) = (self.backend.gpu(), &self.clients);

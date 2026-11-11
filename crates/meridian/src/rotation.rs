@@ -2,9 +2,10 @@
 //! holds it, it follows the orientation the accelerometer tells through
 //! iio-sensor-proxy on the system bus. The picture from
 //! before it turns is held over it and fades into the turned one, and
-//! fingers on the touchscreen turn with it.
+//! fingers on the touchscreen turn with it. A phone's display stays upright
+//! while home shows with nothing over it, and turns only for an app.
 
-use std::{cell::RefCell, thread};
+use std::{cell::RefCell, thread, time::Instant};
 
 use calloop::{LoopHandle, channel};
 use gio::prelude::*;
@@ -350,6 +351,11 @@ impl State {
         let Some(output) = self.turning_output() else {
             return;
         };
+        let orientation = if self.home_in_front(&output) {
+            Orientation::Normal
+        } else {
+            orientation
+        };
         let transform = orientation.transform();
         if output.current_transform() == transform {
             return;
@@ -366,6 +372,19 @@ impl State {
             return;
         }
         info!("{} turned to {transform:?}", output.name());
+    }
+}
+
+impl State {
+    fn home_in_front(&self, output: &Output) -> bool {
+        self.mobile_output().as_ref() == Some(output)
+            && self.shell.home_covered(output, Instant::now()) <= 0.0
+    }
+
+    pub(crate) fn turn_for_home(&mut self) {
+        if self.mobile_output().is_some() {
+            self.reconsider_rotation();
+        }
     }
 }
 
