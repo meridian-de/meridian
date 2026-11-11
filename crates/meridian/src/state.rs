@@ -863,6 +863,7 @@ impl State {
             let address = system_bus.clone();
             meridian_realtime::start(Arc::new(move || session::system_bus(address.as_deref())));
         }
+        state.rotation.upright = config.phone_upright;
         // Otherwise only on a system bus of its own, as in tests.
         if (config.accelerometer || system_bus.is_some())
             && let Some(follower) = crate::rotation::watch(&state.loop_handle, system_bus.clone())

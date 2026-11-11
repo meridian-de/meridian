@@ -374,8 +374,9 @@ then fades into it. Fingers on the touchscreen, and a pen drawing on the
 screen itself, turn with the display, and the keyboard lays out its keys for
 it. The accelerometer is only read while it can
 turn the display. A phone's screen stays upright while home shows, with
-Search or the Control Center over it, and turns only while an app is in
-front: going home turns it upright again once the app is gone.
+Search or the Control Center over it, while it is locked and on the login
+screen, and turns only while an app is in front: going home turns it
+upright again once the app is gone.
 
 The Rotation Lock tile in the Control Center holds the screen as it is, turned
 or not; its setting is `rotation-locked` in `org.meridian.behaviour`. The login

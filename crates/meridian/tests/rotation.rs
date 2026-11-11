@@ -2,7 +2,7 @@
 //! on the session's own system bus tells it.
 
 use glib::prelude::*;
-use meridian_testing::{Service, Session, Window, wait_until};
+use meridian_testing::{Locker, Locking, Service, Session, Window, wait_until};
 
 const SENSORS: &str = "net.hadess.SensorProxy";
 const SENSORS_PATH: &str = "/net/hadess/SensorProxy";
@@ -223,4 +223,23 @@ fn a_phone_on_its_side_keeps_home_upright_and_turns_an_app() {
     wait_until("the app on its side", || size(&session) == (960, 640));
     drop(window);
     wait_until("home upright again", || size(&session) == (640, 960));
+}
+
+#[test]
+fn a_phone_on_its_side_shows_the_lock_screen_upright() {
+    let session = Session::builder()
+        .system_bus()
+        .size(640, 960)
+        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .start();
+    let sensors = sensors(&session);
+    turn(&sensors, "left-up");
+    let compositor = session.compositor();
+    let _window = Window::open(compositor, "app");
+    wait_until("the app on its side", || size(&session) == (960, 640));
+    let locker = Locker::lock(compositor, 0x20_40_60);
+    locker.wait_for(Locking::Locked);
+    wait_until("the lock screen upright", || size(&session) == (640, 960));
+    locker.unlock();
+    wait_until("the app on its side again", || size(&session) == (960, 640));
 }

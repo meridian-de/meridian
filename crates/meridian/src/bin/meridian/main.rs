@@ -814,6 +814,7 @@ fn compositor(cli: Compositor) -> ExitCode {
         sets_depth: !cli.greeter,
         desktop_session: cli.session,
         accelerometer: cli.session || cli.greeter,
+        phone_upright: cli.greeter,
         cgroups: cli.session.then(meridian_dmem::Places::system),
         realtime: backend == BackendKind::Tty,
         // Itself, as it is running, should the file be replaced meanwhile.

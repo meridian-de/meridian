@@ -3,7 +3,8 @@
 //! iio-sensor-proxy on the system bus. The picture from
 //! before it turns is held over it and fades into the turned one, and
 //! fingers on the touchscreen turn with it. A phone's display stays upright
-//! while home shows with nothing over it, and turns only for an app.
+//! while home shows with nothing over it, while locked and on the login
+//! screen, and turns only for an app.
 
 use std::{cell::RefCell, thread, time::Instant};
 
@@ -59,6 +60,7 @@ pub struct Rotation {
     orientation: Option<Orientation>,
     follower: Option<glib::MainContext>,
     claimed: bool,
+    pub(crate) upright: bool,
 }
 
 /// Follows the accelerometer on the system bus at `address`, or the
@@ -351,7 +353,7 @@ impl State {
         let Some(output) = self.turning_output() else {
             return;
         };
-        let orientation = if self.home_in_front(&output) {
+        let orientation = if self.held_upright(&output) {
             Orientation::Normal
         } else {
             orientation
@@ -376,9 +378,11 @@ impl State {
 }
 
 impl State {
-    fn home_in_front(&self, output: &Output) -> bool {
+    fn held_upright(&self, output: &Output) -> bool {
         self.mobile_output().as_ref() == Some(output)
-            && self.shell.home_covered(output, Instant::now()) <= 0.0
+            && (self.rotation.upright
+                || self.locked()
+                || self.shell.home_covered(output, Instant::now()) <= 0.0)
     }
 
     pub(crate) fn turn_for_home(&mut self) {
