@@ -75,8 +75,9 @@ const CARRY_WAIT: Duration = meridian_motion::SPRING_LOADING;
 const SHRINK_REACH: f64 = 240.0;
 const CLOSE_LINE: f64 = 0.15;
 const CLOSE_SHRINK: f64 = 0.6;
-/// A window flicked down this fast, in logical pixels a second, is closed
-/// wherever it is let go, when it moved that fast this recently.
+/// A window flicked down, or a card on a Mobile display up, this fast, in
+/// logical pixels a second, is closed wherever it is let go, when it moved
+/// that fast this recently.
 const FLICK_SPEED: f64 = 1200.0;
 const FLICK_RECENT: Duration = Duration::from_millis(80);
 /// How long a window let go to close waits for its app before it goes back.
@@ -168,7 +169,18 @@ struct Press {
 struct Thrown {
     workspace: WorkspaceId,
     down: Animated,
+    up: bool,
     asked: Animated,
+}
+
+impl Thrown {
+    fn on_its_side(&self, distance: f64) -> f64 {
+        if self.up {
+            distance.min(0.0)
+        } else {
+            distance.max(0.0)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,12 +204,29 @@ impl Press {
         Some(last)
     }
 
+    fn toward(&self) -> f64 {
+        if self.one_each { -1.0 } else { 1.0 }
+    }
+
+    fn pulled(&self, pointer: Point<f64, Logical>) -> f64 {
+        (pointer.y - self.at.y) * self.toward()
+    }
+
+    fn line_of(&self, (top, bottom): (f64, f64)) -> f64 {
+        if self.one_each { top } else { bottom }
+    }
+
+    fn past(&self, pointer: Point<f64, Logical>) -> bool {
+        self.line
+            .is_some_and(|line| (pointer.y - line) * self.toward() >= 0.0)
+    }
+
     fn closes(&self, pointer: Point<f64, Logical>, now: Instant) -> bool {
-        let past = self.line.is_some_and(|line| pointer.y >= line);
+        let pulled = self.velocity.y * self.toward();
         let flicked = now.saturating_duration_since(self.moved) <= FLICK_RECENT
-            && self.velocity.y >= FLICK_SPEED
-            && self.velocity.y > 2.0 * self.velocity.x.abs();
-        past || flicked
+            && pulled >= FLICK_SPEED
+            && pulled > 2.0 * self.velocity.x.abs();
+        self.past(pointer) || flicked
     }
 }
 
@@ -380,34 +409,32 @@ impl Overview {
             .map_or(0.0, |thrown| thrown.asked.value(now).clamp(0.0, 1.0));
         let mut moved = frame;
         moved.loc.y += down - self.grid.map_or(0.0, |grid| grid.rise(now));
-        let left = (1.0 - down / frame.size.h.max(1.0)).clamp(0.0, 1.0) * (1.0 - asked);
+        let left = (1.0 - down.abs() / frame.size.h.max(1.0)).clamp(0.0, 1.0) * (1.0 - asked);
         (moved, left as f32)
     }
 
     fn card_down(&self, workspace: WorkspaceId, now: Instant) -> f64 {
-        if let Some(Press {
-            at,
-            dragged: Some(pointer),
-            card: Some(taken),
-            ..
-        }) = self.pressed
-            && taken == workspace
+        if let Some(press) = self.pressed
+            && let Some(pointer) = press.dragged
+            && press.card == Some(workspace)
         {
-            return resisted(pointer.y - at.y, self.card_reach(workspace, now)).0;
+            let reach = self.card_reach(workspace, now);
+            return press.toward() * resisted(press.pulled(pointer), reach).0;
         }
         self.thrown
             .as_ref()
             .filter(|thrown| thrown.workspace == workspace)
-            .map_or(0.0, |thrown| thrown.down.value(now).max(0.0))
+            .map_or(0.0, |thrown| thrown.on_its_side(thrown.down.value(now)))
     }
 
-    /// How far a card thrown away down still has to go at `now`.
+    /// How far a card thrown away still has to go at `now`, down, or up
+    /// when less than nothing.
     pub fn thrown_left(&self, workspace: WorkspaceId, now: Instant) -> Option<f64> {
         let thrown = self
             .thrown
             .as_ref()
-            .filter(|thrown| thrown.workspace == workspace && thrown.down.target() > 0.0)?;
-        Some((thrown.down.target() - thrown.down.value(now)).max(0.0))
+            .filter(|thrown| thrown.workspace == workspace && thrown.down.target() != 0.0)?;
+        Some(thrown.on_its_side(thrown.down.target() - thrown.down.value(now)))
     }
 
     fn card_reach(&self, workspace: WorkspaceId, now: Instant) -> f64 {
@@ -473,6 +500,7 @@ impl Overview {
         self.thrown = Some(Thrown {
             workspace,
             down: Animated::let_go(down, velocity, away.unwrap_or(0.0), spring, now),
+            up: down < 0.0 || away.is_some_and(|away| away < 0.0),
             asked: if away.is_some() && asks {
                 asked.toward(1.0, spring, now)
             } else {
@@ -712,7 +740,6 @@ impl Overview {
         streams: &Streams,
         (point, now): (Point<f64, Logical>, Instant),
         closing: Option<WindowId>,
-        line: Option<f64>,
     ) -> Press {
         let ending = self.stream_close_at(streams, point).is_some()
             || self.answer_at(streams, point, now).is_some();
@@ -736,7 +763,7 @@ impl Overview {
             closing,
             velocity: Point::default(),
             moved: now,
-            line,
+            line: None,
             card,
             beside: window.is_none()
                 && closing.is_none()
@@ -1156,7 +1183,7 @@ impl State {
 
     pub(crate) fn overview_hover(&mut self, point: Point<f64, Logical>) {
         self.stream_closer_follows(point);
-        let line = self.close_line(point);
+        let lines = self.close_lines(point);
         let speed = self.overview_speed();
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
@@ -1198,7 +1225,7 @@ impl State {
                     });
                 }
                 press.dragged = Some(point);
-                press.line = line;
+                press.line = lines.map(|lines| press.line_of(lines));
                 let card = press.card.is_some();
                 let now = Instant::now();
                 let elapsed = now.saturating_duration_since(press.moved).as_secs_f64();
@@ -1207,9 +1234,9 @@ impl State {
                     press.velocity = (press.velocity + velocity).downscale(2.0);
                     press.moved = now;
                 }
-                let past = line.is_some_and(|line| point.y >= line);
+                let past = press.past(point);
                 overview.mark_closing(past, speed, now);
-                // A card goes down with the press, and nowhere else.
+                // A card goes with the press, up or down, and nowhere else.
                 if card {
                     self.queue_frame();
                     return;
@@ -1309,7 +1336,7 @@ impl State {
     pub(crate) fn overview_button(&mut self, pressed: bool) {
         let point = self.shell.pointer;
         let now = Instant::now();
-        let line = self.close_line(point);
+        let lines = self.close_lines(point);
         let speed = self.overview_speed();
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
@@ -1322,7 +1349,7 @@ impl State {
             return;
         }
         if pressed {
-            self.overview_press_down(point, now, line);
+            self.overview_press_down(point, now, lines);
             return;
         }
         let on_close_button = |overview: &Overview, id: WindowId| {
@@ -1392,7 +1419,12 @@ impl State {
         }
     }
 
-    fn overview_press_down(&mut self, point: Point<f64, Logical>, now: Instant, line: Option<f64>) {
+    fn overview_press_down(
+        &mut self,
+        point: Point<f64, Logical>,
+        now: Instant,
+        lines: Option<(f64, f64)>,
+    ) {
         let one_each = self
             .mobile_output()
             .is_some_and(|output| output_area(&output).to_f64().contains(point));
@@ -1412,10 +1444,10 @@ impl State {
             &self.shell.streams,
             (point, now),
             closing,
-            line,
         );
         press.one_each = one_each;
-        // There a window's card is its workspace, taken down whole.
+        press.line = lines.map(|lines| press.line_of(lines));
+        // There a window's card is its workspace, pulled whole.
         if one_each && press.card.is_none() {
             press.card = press.window.and_then(|id| {
                 let window = windows.iter().find(|window| window.id == id)?;
@@ -1481,18 +1513,19 @@ impl State {
                     stream.ask_to_disconnect();
                     None
                 }
-                _ => closes.then_some(reach),
+                _ => closes.then_some(press.toward() * reach),
             };
-            let (down, follows) = resisted(point.y - press.at.y, reach);
+            let (pulled, follows) = resisted(press.pulled(point), reach);
             let velocity = press.velocity.y * follows;
             let asks = stream.is_some();
+            let down = press.toward() * pulled;
             overview.throw(workspace, (down, velocity), (away, asks), speed, now);
-            // Away, it waits for the window's app to close it, as one let
-            // go to close does.
-            let closing = press.window.filter(|_| closes && !asks);
-            if let Some(id) = closing {
+            // Away, it waits for the window to go, as one let go to close
+            // does. Only a card on a Mobile display is a window's.
+            let ending = press.window.filter(|_| closes && !asks);
+            if let Some(id) = ending {
                 overview.closing = Some((id, now));
-                self.close(id);
+                self.end_app(id);
             }
             return true;
         }
@@ -1655,9 +1688,12 @@ impl State {
         self.spread_again(selected);
     }
 
-    fn close_line(&self, point: Point<f64, Logical>) -> Option<f64> {
+    fn close_lines(&self, point: Point<f64, Logical>) -> Option<(f64, f64)> {
         let area = output_area(&self.output_at(point)?).to_f64();
-        Some(area.loc.y + area.size.h * (1.0 - CLOSE_LINE))
+        Some((
+            area.loc.y + area.size.h * CLOSE_LINE,
+            area.loc.y + area.size.h * (1.0 - CLOSE_LINE),
+        ))
     }
 
     fn grow_into_place(&mut self, id: WindowId) {

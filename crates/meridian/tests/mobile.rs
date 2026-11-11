@@ -422,18 +422,7 @@ fn greenish([r, g, b]: [u8; 3]) -> bool {
 }
 
 #[test]
-fn a_card_dragged_down_in_a_mobile_display_s_overview_closes_its_window() {
-    let session = mobile();
-    let _clients = two_in_the_overview(&session);
-    let (width, height) = session.size;
-    slow_hold(&session, (width / 2, height / 2), (0, height / 2 - 4));
-    let_go(&session);
-    wait_until(|| session.windows().len() == 1, "the second window closed");
-    assert_eq!(session.windows()[0].app_id, "first");
-}
-
-#[test]
-fn a_card_dragged_down_short_in_a_mobile_display_s_overview_resists_and_goes_back() {
+fn a_card_dragged_down_in_a_mobile_display_s_overview_stays() {
     let session = mobile();
     let _clients = two_in_the_overview(&session);
     let second = session
@@ -443,16 +432,40 @@ fn a_card_dragged_down_short_in_a_mobile_display_s_overview_resists_and_goes_bac
         .expect("the second window");
     let place = overview_place(&session, second.id).expect("a place for the card");
     let (width, height) = session.size;
-    let down = place.height / 3;
-    slow_hold(&session, (width / 2, height / 2), (60, down));
+    slow_hold(&session, (width / 2, height / 2), (0, height / 2 - 4));
+    session.settle();
+    assert!(
+        greenish(session.screenshot().pixel(width / 2, place.y + 2)),
+        "the card went down"
+    );
+    let_go(&session);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(session.windows().len(), 2, "a window closed");
+    assert!(overview_open(&session), "the overview closed");
+}
+
+#[test]
+fn a_card_dragged_up_short_in_a_mobile_display_s_overview_resists_and_goes_back() {
+    let session = mobile();
+    let _clients = two_in_the_overview(&session);
+    let second = session
+        .windows()
+        .into_iter()
+        .find(|window| window.app_id == "second")
+        .expect("the second window");
+    let place = overview_place(&session, second.id).expect("a place for the card");
+    let (width, height) = session.size;
+    let up = place.height / 3;
+    slow_hold(&session, (width / 2, height / 2), (60, -up));
     session.settle();
     let shot = session.screenshot();
+    let bottom = place.y + place.height;
     assert!(
-        greenish(shot.pixel(width / 2, place.y + down - 4)),
-        "the card went down as far as the pointer"
+        greenish(shot.pixel(width / 2, bottom - up + 4)),
+        "the card went up as far as the pointer"
     );
     assert!(
-        !greenish(shot.pixel(width / 2, place.y + 2)),
+        !greenish(shot.pixel(width / 2, bottom - 2)),
         "the card stayed in its place"
     );
     assert!(
@@ -472,7 +485,7 @@ fn a_card_dragged_down_short_in_a_mobile_display_s_overview_resists_and_goes_bac
 }
 
 #[test]
-fn a_card_thrown_down_whose_app_keeps_it_open_comes_back() {
+fn a_card_thrown_up_whose_window_stays_open_comes_back() {
     let session = mobile();
     let (_first, _) = session.open_window(Solid::new("first", 0xFF0000));
     let (_second, _) = session.open_window(Solid::new("second", 0x00FF00).staying_open());
@@ -481,7 +494,7 @@ fn a_card_thrown_down_whose_app_keeps_it_open_comes_back() {
     wait_until(|| overview_open(&session), "the overview open");
     session.settle();
     let (width, height) = session.size;
-    slow_hold(&session, (width / 2, height / 2), (0, height / 2 - 4));
+    slow_hold(&session, (width / 2, height / 2), (0, 4 - height / 2));
     let_go(&session);
     std::thread::sleep(std::time::Duration::from_millis(300));
     let middle = session.screenshot().pixel(width / 2, height / 2);
@@ -491,7 +504,7 @@ fn a_card_thrown_down_whose_app_keeps_it_open_comes_back() {
 }
 
 #[test]
-fn a_card_thrown_down_goes_on_down_as_its_window_closes() {
+fn a_card_thrown_up_goes_on_up_as_its_window_closes() {
     let session = Session::configured(|config| {
         config.desktop.behaviour.mobile_layout = true;
         config.desktop.animations.enabled = true;
@@ -505,27 +518,28 @@ fn a_card_thrown_down_goes_on_down_as_its_window_closes() {
         .expect("the second window");
     let place = overview_place(&session, second.id).expect("a place for the card");
     let (width, height) = session.size;
-    slow_hold(&session, (width / 2, height / 2), (0, height / 2 - 4));
+    slow_hold(&session, (width / 2, height / 2), (0, 4 - height / 2));
     let_go(&session);
     wait_until(|| session.windows().len() == 1, "the second window closed");
-    // Where its top is seen, down the middle of the display, as it fades.
-    let mut tops = Vec::new();
+    // Where its bottom is seen, up the middle of the display, as it fades.
+    let mut bottoms = Vec::new();
     for _ in 0..20 {
         let shot = session.screenshot();
-        if let Some(top) = (place.y..height)
+        if let Some(bottom) = (0..place.y + place.height)
+            .rev()
             .step_by(2)
             .find(|&y| greenish(shot.pixel(width / 2, y)))
         {
-            tops.push(top);
+            bottoms.push(bottom);
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let (first, last) = (tops.first(), tops.last());
+    let (first, last) = (bottoms.first(), bottoms.last());
     assert!(
         first
             .zip(last)
-            .is_some_and(|(first, last)| last - first > 20),
-        "the card not going on down: {tops:?}"
+            .is_some_and(|(first, last)| first - last > 20),
+        "the card not going on up: {bottoms:?}"
     );
 }
 

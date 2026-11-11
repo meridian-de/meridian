@@ -116,7 +116,7 @@ impl State {
         let from = overview
             .and_then(|overview| overview.pose(id, now, shown))
             .unwrap_or(shown);
-        // Its card thrown away goes on down as it fades.
+        // Its card thrown away goes on its way as it fades.
         let down = overview
             .and_then(|overview| overview.thrown_left(window.workspace, now))
             .unwrap_or(0.0);

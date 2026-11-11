@@ -439,7 +439,25 @@ pub(crate) fn put_in_scope(bus: &gio::DBusConnection, id: &str, pid: u32) {
     }
 }
 
-fn unit_escape(name: &str) -> String {
+pub(crate) fn kill_unit(address: Option<String>, unit: String) {
+    let killing = std::thread::Builder::new()
+        .name("kill-unit".to_owned())
+        .spawn(move || {
+            if let Some(bus) = bus(address.as_deref()) {
+                call(
+                    &bus,
+                    SYSTEMD,
+                    "KillUnit",
+                    &(unit.as_str(), "all", libc::SIGKILL).to_variant(),
+                );
+            }
+        });
+    if let Err(error) = killing {
+        warn!("cannot kill an app's unit: {error}");
+    }
+}
+
+pub(crate) fn unit_escape(name: &str) -> String {
     name.bytes()
         .map(|byte| match byte {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b':' | b'_' | b'.' => {
