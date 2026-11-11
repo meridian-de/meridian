@@ -252,7 +252,8 @@ impl State {
         }
         let output = self.output_at(at)?;
         let edge = dock_edge(&output);
-        (!self.covers(&output)
+        (self.mobile_output().as_ref() != Some(&output)
+            && !self.covers(&output)
             && !self.keys_at(&output, at)
             && on_edge(output_area(&output).to_f64(), edge, at))
         .then_some(edge)
@@ -296,9 +297,9 @@ impl State {
 
     fn dock_rises_at(&self, start: Point<f64, Logical>) -> bool {
         !self.over_desktop()
-            && self
-                .output_at(start)
-                .is_some_and(|output| dock_edge(&output) == Edge::Bottom)
+            && self.output_at(start).is_some_and(|output| {
+                dock_edge(&output) == Edge::Bottom && self.mobile_output() != Some(output)
+            })
     }
 
     fn over_desktop(&self) -> bool {

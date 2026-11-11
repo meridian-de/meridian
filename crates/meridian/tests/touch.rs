@@ -1277,6 +1277,37 @@ fn standing_in_for_three_fingers_a_finger_let_go_on_its_way_up_goes_home() {
 }
 
 #[test]
+fn on_a_mobile_display_a_finger_up_from_the_bottom_brings_no_dock_out() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    rise(probe, 450.0);
+    std::thread::sleep(Duration::from_millis(150));
+    probe.up(1);
+    wait_until(|| overview_active(&probe.session), "the overview open");
+    assert!(
+        !with.told().iter().any(|told| told == "reveal-dock"),
+        "the dock brought out"
+    );
+}
+
+#[test]
+fn on_a_mobile_display_a_finger_up_from_the_bottom_edge_alone_brings_no_dock_out() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    rise(probe, 250.0);
+    std::thread::sleep(Duration::from_millis(300));
+    probe.up(1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !with.told().iter().any(|told| told == "reveal-dock"),
+        "the dock brought out"
+    );
+}
+
+#[test]
 fn standing_in_for_three_fingers_a_finger_up_past_the_dock_opens_the_overview() {
     let with = WithShell::configured(standing_in);
     let probe = &with.probe;

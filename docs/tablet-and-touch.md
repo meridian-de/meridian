@@ -138,8 +138,8 @@ Battery Percentage writes the percentage beside the battery, and Side Room
 keeps the time and the icons that far from the sides, clear of the screen's
 rounded corners. The dock there holds the pinned apps alone, whatever the
 Dock page places on it, and apps running without being pinned are found in
-the overview. It keeps out of the way of apps until a swipe up from the
-bottom edge brings it out. Its Style is Transparent, its icons alone, or
+the overview. It shows only where no app is in the way, and the bottom edge
+does not bring it out: there one finger swipes as three do. Its Style is Transparent, its icons alone, or
 Solid, a bar along the whole edge in the colour chosen under it.
 
 On a phone the dock starts along the bottom with only the pinned apps. The
