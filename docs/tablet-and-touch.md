@@ -142,11 +142,15 @@ the finger rests, slowing to almost nothing or still for 0.3 seconds, the
 other apps' cards, their names and the glass behind them come in, and let
 go then the overview stays open. Moving on fast takes them away again. Let
 go without resting, moving up or past halfway the finger goes home, else
-the app comes back. A tap on the icon of an app already
+the app comes back. With the overview open, a finger up from the bottom
+edge goes home too; with no app open, it does nothing. A card thrown up
+ends its app, and the card beside it takes its place. A tap on the icon
+of an app already
 running brings its window back out of the card the tap shows, as the app
 grew when it started.
 
-Three fingers up in the overview, on any display, bring the app grid in
+Three fingers up in the overview, on a display in the desktop layout,
+bring the app grid in
 under the fingers: the cards rise a little and fade while the grid slides up
 from the bottom edge, fading in over the first of its way, both as far as
 the fingers have gone. Let go past halfway, or flicked, it opens; let go

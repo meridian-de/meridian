@@ -1459,6 +1459,26 @@ fn on_a_mobile_display_a_finger_flung_up_from_the_bottom_goes_home() {
 }
 
 #[test]
+fn on_a_mobile_display_a_finger_up_from_the_bottom_over_the_switcher_goes_home() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    probe.session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_active(&probe.session), "the switcher open");
+    probe.session.settle();
+    rise(probe, 450.0);
+    probe.up(1);
+    wait_until(|| !overview_active(&probe.session), "the switcher closed");
+    wait_until(|| !probe.shows_window(), "the app gone home");
+    assert!(
+        !with.told().iter().any(|told| told == "app-grid-pull"),
+        "the app grid taken open"
+    );
+}
+
+#[test]
 fn on_a_mobile_display_a_finger_up_from_the_bottom_edge_alone_brings_no_dock_out() {
     let with = WithShell::configured(mobile);
     let probe = &with.probe;
