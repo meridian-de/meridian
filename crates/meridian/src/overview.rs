@@ -162,7 +162,6 @@ struct Press {
     beside: bool,
     row: Option<Point<f64, Logical>>,
     one_each: bool,
-    grid: bool,
 }
 
 #[derive(Debug)]
@@ -180,7 +179,7 @@ enum Answer {
 
 impl Press {
     fn takes_row(&mut self, point: Point<f64, Logical>) -> Option<Point<f64, Logical>> {
-        if (!self.beside && !self.one_each) || self.grid {
+        if !self.beside && !self.one_each {
             return None;
         }
         let far = point - self.at;
@@ -191,17 +190,6 @@ impl Press {
             .or_else(|| (across && deciding).then_some(self.at))?;
         self.row = Some(point);
         Some(last)
-    }
-
-    fn takes_grid(&mut self, point: Point<f64, Logical>) -> Option<bool> {
-        if self.grid {
-            return Some(false);
-        }
-        let far = point - self.at;
-        let up = -far.y >= LEAST_DRAG && -far.y > far.x.abs();
-        let beside = self.window.is_none() && self.card.is_none() && self.row.is_none();
-        self.grid = self.one_each && beside && up;
-        self.grid.then_some(true)
     }
 
     fn closes(&self, pointer: Point<f64, Logical>, now: Instant) -> bool {
@@ -756,7 +744,6 @@ impl Overview {
                 && self.workspace_at(point).is_none(),
             row: None,
             one_each: false,
-            grid: false,
         }
     }
 
@@ -1168,9 +1155,6 @@ impl State {
     }
 
     pub(crate) fn overview_hover(&mut self, point: Point<f64, Logical>) {
-        if self.overview_grid_drag(point) {
-            return;
-        }
         self.stream_closer_follows(point);
         let line = self.close_line(point);
         let speed = self.overview_speed();
@@ -1274,23 +1258,6 @@ impl State {
         }
     }
 
-    fn overview_grid_drag(&mut self, point: Point<f64, Logical>) -> bool {
-        let Some((first, at)) = self
-            .shell
-            .overview
-            .as_mut()
-            .and_then(|overview| overview.pressed.as_mut())
-            .and_then(|press| Some((press.takes_grid(point)?, press.at)))
-        else {
-            return false;
-        };
-        if first && let Some(output) = self.mobile_output() {
-            self.grid_pull_begin(output);
-        }
-        self.layer_pull_follow(point.y - at.y, Instant::now());
-        true
-    }
-
     pub(crate) fn overview_pointer_away(&mut self) {
         if let Some(overview) = self.shell.overview.as_mut() {
             overview.closer = None;
@@ -1371,11 +1338,6 @@ impl State {
         if press.row.is_some() {
             overview.pressed = None;
             self.overview_row_release(false);
-            return;
-        }
-        if press.grid {
-            overview.pressed = None;
-            self.layer_pull_let_go(false, now);
             return;
         }
         let on_strip = overview.workspace_at(point).is_some();

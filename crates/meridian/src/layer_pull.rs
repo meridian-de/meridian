@@ -259,10 +259,8 @@ impl State {
         open: bool,
         output: Option<&str>,
     ) -> Response {
-        let pulled = match layer {
-            Slid::Grid => Pulled::Grid { under: false },
-            Slid::Center => Pulled::Center,
-        };
+        let Slid::Center = layer;
+        let pulled = Pulled::Center;
         if self
             .shell
             .layer_pull

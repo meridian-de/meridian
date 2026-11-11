@@ -480,9 +480,6 @@ impl State {
 
     fn dock_rises(&mut self, start: Point<f64, Logical>, at: Point<f64, Logical>, time: InputTime) {
         let stands_in = self.stands_in();
-        let home = self
-            .mobile_output()
-            .is_some_and(|output| self.nothing_open_on(&output));
         let Some(TouchGesture::Rising {
             finger, dock, edge, ..
         }) = self.touch_gesture.as_mut()
@@ -490,13 +487,6 @@ impl State {
             return;
         };
         if *dock {
-            return;
-        }
-        // With nothing open the dock is out already, and what comes is the
-        // app grid, from the edge under the finger.
-        if stands_in && home && *edge == Edge::Bottom {
-            let finger = *finger;
-            self.stand_in(finger, start, at, time);
             return;
         }
         let (rise, _) = away_from(*edge, start, at);

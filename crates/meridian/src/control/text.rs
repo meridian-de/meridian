@@ -205,16 +205,15 @@ const WINDOW_VERBS: [&str; 12] = [
 
 fn slide(words: &[&str]) -> Result<Line, ParseError> {
     let [layer, way, rest @ ..] = words else {
-        return Err("slide takes app-grid or control-center, in or out, and a display".into());
+        return Err("slide takes control-center, in or out, and a display".into());
     };
     if rest.len() > 1 {
         return Err("slide takes one display at most".into());
     }
     Ok(Line::of(Request::Slide {
         layer: match *layer {
-            "app-grid" => Slid::Grid,
             "control-center" => Slid::Center,
-            _ => return Err(format!("{layer} does not slide: app-grid or control-center").into()),
+            _ => return Err(format!("{layer} does not slide: control-center does").into()),
         },
         open: match *way {
             "in" => true,

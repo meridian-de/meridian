@@ -102,23 +102,13 @@ about unsaved work for instance.
 
 Home is the desktop with every window on the display put aside, where a
 finger flicked up from the bottom edge goes; held still a moment before it
-lifts, it opens the overview. From home the next swipe up from the bottom
-edge brings in the app grid.
+lifts, it opens the overview.
 
-A swipe up over the overview's background, or three fingers up in the
-overview on any display, bring the app grid in under the finger: the cards
-rise a little and fade while the grid slides up from the bottom edge,
-fading in over the first of its way, both as far as the finger has gone. Let go past halfway, or flicked, it opens;
-let go sooner, it goes back. Opened or closed any other way on a Mobile
-display, the grid slides in and out the same way. With no window open the
-first swipe up from the bottom edge goes straight to the grid, its edge
-under the finger from the start. Three fingers
-down on the grid take it away again, and on a Mobile display so does one
-finger swiped down over it once its tiles scroll no further, the grid
-following the finger down. There the grid has four columns across the whole
-width, its names on two lines, its rows spread from under the search down to
-the bottom, and the dock stays under it: an app is pinned to the dock from
-its tile's menu.
+Three fingers up in the overview, on any display, bring the app grid in
+under the fingers: the cards rise a little and fade while the grid slides up
+from the bottom edge, fading in over the first of its way, both as far as
+the fingers have gone. Let go past halfway, or flicked, it opens; let go
+sooner, it goes back. Three fingers down on the grid take it away again.
 
 A finger down from the top edge brings the Control Center in the same way,
 sliding down from under the panel and back up under it as it goes, its

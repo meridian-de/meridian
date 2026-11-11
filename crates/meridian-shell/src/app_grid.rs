@@ -22,8 +22,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
-    Output, Paint, Sender, Sides, Spring, Surface, Swipe, Timer, View, column, empty, entry, icon,
-    layer, overlay, pages, row, stack,
+    Output, Paint, Sender, Sides, Spring, Surface, Timer, View, column, empty, entry, icon, layer,
+    overlay, pages, row, stack,
     style::{Choices, Style, Tier},
 };
 
@@ -37,7 +37,6 @@ use crate::{
     apps::{self, AppChoice},
     edge::Edge,
     search::{Searchable, remember_started},
-    session,
 };
 
 const OVERLAY: &str = "apps";
@@ -56,8 +55,6 @@ const FEWEST_ROWS: f32 = 2.0;
 const MOST_COLUMNS: f32 = 8.0;
 const MOST_ROWS: f32 = 4.0;
 const MOST_ROWS_SMALL: f32 = 6.0;
-const MOBILE_COLUMNS: f32 = 4.0;
-const TWO_LINES_MORE: f32 = 12.0;
 const SEARCH_ABOVE: f32 = 48.0;
 const SEARCH_WIDTH: f32 = 280.0;
 const SEARCH_HEIGHT: f32 = 36.0;
@@ -155,7 +152,6 @@ impl AppGrid {
                 size: (0, 0),
                 tiles: Tiles::FULL,
                 dock: None,
-                under_dock: true,
                 pages: Vec::new(),
                 shown_folders: Vec::new(),
                 page: 0,
@@ -298,7 +294,6 @@ enum Message {
     Pull(Pull),
     GoOn(String),
     DockReaches(Edge, f32),
-    NotSlid(bool, Option<String>),
     Vanish,
     Gone,
     Stale,
@@ -354,10 +349,6 @@ struct Grid {
     size: (usize, usize),
     tiles: Tiles,
     dock: Option<(Edge, f32)>,
-    /// The pages leave the dock its room, for it to go over them; else, on
-    /// a Mobile display, it stays under the grid, and its apps are pinned
-    /// from their tiles' menus.
-    under_dock: bool,
     pages: Vec<Vec<Tile>>,
     shown_folders: Vec<Rc<Folder>>,
     page: usize,
@@ -392,38 +383,6 @@ impl Grid {
     }
 
     fn open_on(&mut self, output: Option<String>) {
-        if !self.pulled
-            && let Some(mobile) = crate::mobile::display(&self.outputs)
-            && output.as_ref().or(self.output.as_ref()) == Some(&mobile.name)
-        {
-            self.slide(true, Some(mobile.name.clone()));
-            return;
-        }
-        self.show_on(output);
-    }
-
-    fn slide(&self, open: bool, output: Option<String>) {
-        let sender = self.sender.clone();
-        glib::spawn_future_local(async move {
-            let mut words = vec!["slide", "app-grid", if open { "in" } else { "out" }];
-            words.extend(output.as_deref());
-            if let Err(error) = session::ask_meridian(&words).await {
-                tracing::warn!("meridian did not slide the app grid: {error}");
-                sender.send(Message::NotSlid(open, output));
-            }
-        });
-    }
-
-    fn not_slid(&mut self, open: bool, output: Option<String>) {
-        if open {
-            self.show_on(output);
-        } else {
-            self.pulled = false;
-            self.close_now();
-        }
-    }
-
-    fn show_on(&mut self, output: Option<String>) {
         self.vanishing = None;
         let sender = self.sender.clone();
         self.shell
@@ -434,19 +393,13 @@ impl Grid {
         }
         self.lay_out();
         self.open = true;
-        self.tell_shown(self.under_dock);
+        self.tell_shown(true);
     }
 
     fn lay_out(&mut self) {
-        self.under_dock = true;
         let (size, tiles) = if self.display().is_some() {
             let (width, height) = self.display_size();
-            if self.mobile() {
-                self.under_dock = false;
-                fitting_mobile(width, height)
-            } else {
-                fitting(width, height, Room::of(self.dock))
-            }
+            fitting(width, height, Room::of(self.dock))
         } else {
             ((6, 4), Tiles::FULL)
         };
@@ -466,18 +419,6 @@ impl Grid {
     }
 
     fn close(&mut self) {
-        if !self.open || self.vanishing.is_some() {
-            return;
-        }
-        if !self.pulled && self.mobile() {
-            self.pulled = true;
-            self.slide(false, None);
-            return;
-        }
-        self.close_now();
-    }
-
-    fn close_now(&mut self) {
         if !self.open || self.vanishing.is_some() {
             return;
         }
@@ -541,16 +482,7 @@ impl Grid {
     }
 
     fn room(&self) -> Room {
-        if self.under_dock {
-            Room::of(self.dock)
-        } else {
-            Room::FREE
-        }
-    }
-
-    fn mobile(&self) -> bool {
-        crate::mobile::display(&self.outputs)
-            .is_some_and(|mobile| self.output.as_deref() == Some(mobile.name.as_str()))
+        Room::of(self.dock)
     }
 
     fn display(&self) -> Option<&Output> {
@@ -791,7 +723,6 @@ impl Component for Grid {
         session.for_shell()
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm for each message")]
     fn update(&mut self, message: Message) {
         match message {
             Message::Toggle(output) => self.toggle(output),
@@ -799,7 +730,6 @@ impl Component for Grid {
             Message::Pull(pull) => self.pull(pull),
             Message::GoOn(output) => self.go_on(output),
             Message::DockReaches(edge, depth) => self.keep_clear_of_dock(edge, depth),
-            Message::NotSlid(open, output) => self.not_slid(open, output),
             Message::Vanish => self.vanish(),
             Message::Gone => self.gone(),
             Message::Stale => self.stale = true,
@@ -985,17 +915,12 @@ impl Grid {
         layers.extend(self.pages_menu(style));
         let takes = self.carried.is_some();
         // The field keeps the focus, reading the keys first.
-        let root = overlay(layers)
+        overlay(layers)
             .on_key(keys::struck)
             .focusable(false)
             .on_press(Message::Beside)
             .on_secondary_press(Message::PagesMenu)
-            .on_carried(move |carry| carried(takes, Board::Pages, &carry));
-        if self.mobile() {
-            root.shut_by(Swipe::Down)
-        } else {
-            root
-        }
+            .on_carried(move |carry| carried(takes, Board::Pages, &carry))
     }
 
     fn search(&self, style: &Style) -> View<Message> {
@@ -1183,8 +1108,6 @@ fn fitting(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
     let by_rows = (down / FEWEST_ROWS - (TILE_HEIGHT - ICON_SIZE)) / ICON_SIZE;
     let tiles = Tiles {
         scale: by_columns.min(by_rows).clamp(Tiles::SMALLEST, 1.0),
-        two_lines: false,
-        pitch: 0.0,
     };
     let most_rows = (MOST_ROWS / tiles.scale).floor().min(MOST_ROWS_SMALL);
     let columns = (across / tiles.width())
@@ -1194,42 +1117,6 @@ fn fitting(width: f32, height: f32, room: Room) -> ((usize, usize), Tiles) {
         .floor()
         .clamp(FEWEST_ROWS, most_rows);
     ((columns as usize, rows as usize), tiles)
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "a few whole rows, clamped"
-)]
-fn fitting_mobile(width: f32, height: f32) -> ((usize, usize), Tiles) {
-    let room = Room::FREE;
-    let across = width - 2.0 * BESIDE_PAGES_LEAST;
-    let down = height - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
-    let below_icon = TILE_HEIGHT + TWO_LINES_MORE - ICON_SIZE;
-    let by_rows = (down / FEWEST_ROWS - below_icon) / ICON_SIZE;
-    // On its side the tiles keep the size they have upright, where the
-    // rows let them, and as many columns as fit go across: a page holds
-    // about as many apps either way.
-    let by_columns = if width > height {
-        fitting_mobile(height, width).1.scale
-    } else {
-        across / (MOBILE_COLUMNS * TILE_WIDTH)
-    };
-    let tiles = Tiles {
-        scale: by_columns.min(by_rows).clamp(Tiles::SMALLEST, 1.0),
-        two_lines: true,
-        pitch: 0.0,
-    };
-    let columns = if width > height {
-        (across / tiles.width()).floor().max(MOBILE_COLUMNS)
-    } else {
-        MOBILE_COLUMNS
-    };
-    let rows = (down / tiles.height())
-        .floor()
-        .clamp(FEWEST_ROWS, MOST_ROWS_SMALL);
-    let pitch = (down / rows).floor();
-    ((columns as usize, rows as usize), Tiles { pitch, ..tiles })
 }
 
 fn beside_pages(width: f32) -> f32 {
@@ -1244,12 +1131,6 @@ struct Room {
 }
 
 impl Room {
-    const FREE: Self = Self {
-        left: 0.0,
-        right: 0.0,
-        below: DOTS_BELOW_FREE,
-    };
-
     fn of(dock: Option<(Edge, f32)>) -> Self {
         let (left, right, below) = match dock {
             Some((Edge::Left, depth)) => (depth, 0.0, DOTS_BELOW_FREE),
@@ -1265,28 +1146,20 @@ fn cell(slot: usize, columns: usize, tiles: Tiles) -> (f32, f32) {
     let columns = columns.max(1);
     (
         float(slot % columns) * tiles.width(),
-        float(slot / columns) * tiles.row() + tiles.in_row(),
+        float(slot / columns) * tiles.height(),
     )
 }
 
 /// How large the places of a page are: full size, or smaller on a display
 /// where the fewest columns and rows do not fit at full size. Names keep
-/// their font, so a tile loses height only with its icon; on a Mobile
-/// display they take two lines of a smaller one, so that apps of one
-/// family are told apart.
+/// their font, so a tile loses height only with its icon.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Tiles {
     scale: f32,
-    two_lines: bool,
-    pitch: f32,
 }
 
 impl Tiles {
-    const FULL: Self = Self {
-        scale: 1.0,
-        two_lines: false,
-        pitch: 0.0,
-    };
+    const FULL: Self = Self { scale: 1.0 };
     /// The smallest, its icon half as large.
     const SMALLEST: f32 = 0.5;
 
@@ -1295,24 +1168,11 @@ impl Tiles {
     }
 
     fn height(self) -> f32 {
-        let more = if self.two_lines { TWO_LINES_MORE } else { 0.0 };
-        TILE_HEIGHT + more - ICON_SIZE + self.icon()
+        TILE_HEIGHT - ICON_SIZE + self.icon()
     }
 
     fn icon(self) -> f32 {
         (ICON_SIZE * self.scale).round()
-    }
-
-    fn row(self) -> f32 {
-        self.height().max(self.pitch)
-    }
-
-    fn in_row(self) -> f32 {
-        ((self.row() - self.height()) / 2.0).floor()
-    }
-
-    fn touching(self) -> Self {
-        Self { pitch: 0.0, ..self }
     }
 }
 
@@ -1348,50 +1208,6 @@ mod tests {
         assert!(rows > 4, "{rows} rows");
         let down = 869.0 - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
         assert!(float(rows) * tiles.height() <= down);
-    }
-
-    #[test]
-    fn a_mobile_display_s_pages_take_four_columns_across_its_width() {
-        let ((columns, rows), tiles) = fitting_mobile(400.0, 869.0);
-        assert_eq!(columns, 4);
-        assert!(tiles.two_lines);
-        let across = 400.0 - 2.0 * BESIDE_PAGES_LEAST;
-        assert!(
-            (float(columns) * tiles.width() - across).abs() <= 2.0,
-            "{tiles:?}"
-        );
-        assert!((5..=6).contains(&rows), "{rows} rows");
-    }
-
-    #[test]
-    fn a_mobile_display_s_rows_reach_from_the_search_to_the_dots() {
-        let ((_, rows), tiles) = fitting_mobile(400.0, 869.0);
-        let down = 869.0 - PAGES_TOP - ROOM_ABOVE - DOTS - ROOM_BELOW - DOTS_BELOW_FREE;
-        let block = float(rows) * tiles.row();
-        assert!(tiles.row() > tiles.height(), "{tiles:?}");
-        assert!(
-            block <= down && down - block < float(rows),
-            "{block} of {down}"
-        );
-        // On its side the gaps above and under the pages may go, but
-        // nothing is cut.
-        let ((_, rows), tiles) = fitting_mobile(869.0, 400.0);
-        let pages = 400.0 - PAGES_TOP - DOTS - DOTS_BELOW_FREE;
-        assert!(float(rows) * tiles.row() <= pages, "{rows} of {tiles:?}");
-    }
-
-    #[test]
-    fn a_mobile_display_on_its_side_takes_as_many_columns_as_fit_at_its_upright_size() {
-        let (_, upright) = fitting_mobile(400.0, 869.0);
-        let ((columns, _), tiles) = fitting_mobile(869.0, 400.0);
-        // No larger than upright: smaller only where two rows need it.
-        assert!(
-            tiles.width() <= upright.width(),
-            "{tiles:?} against {upright:?}"
-        );
-        let across = 869.0 - 2.0 * BESIDE_PAGES_LEAST;
-        assert_eq!(columns, (across / tiles.width()).floor() as usize);
-        assert!(columns > 4, "{columns} columns");
     }
 
     #[test]

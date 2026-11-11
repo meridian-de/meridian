@@ -229,9 +229,6 @@ impl State {
         let grid = self.grid_open();
         let center = self.center_open();
         let output = grid.clone().or_else(|| self.current_output());
-        let nothing_open = output.as_ref().is_some_and(|output| {
-            self.mobile_output().as_ref() == Some(output) && self.nothing_open_on(output)
-        });
         let Some(swipe) = self.swipe.as_mut() else {
             return;
         };
@@ -257,7 +254,7 @@ impl State {
                     Along::Workspaces
                 } else if overview && total.y > 0.0 {
                     Along::Closing
-                } else if overview || (nothing_open && total.y < 0.0) {
+                } else if overview {
                     Along::Grid
                 } else if total.y < 0.0 {
                     Along::Opening

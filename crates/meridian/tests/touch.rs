@@ -1190,51 +1190,6 @@ fn a_finger_handed_over_by_the_control_center_takes_it_shut() {
 }
 
 #[test]
-fn on_a_mobile_display_the_app_grid_slides_up_from_the_bottom_as_the_shell_opens_it() {
-    const GRID: u32 = 0x3050a0;
-    let with = WithShell::configured(slowed);
-    let session = &with.probe.session;
-    let slide = Request::Slide {
-        layer: Slid::Grid,
-        open: true,
-        output: None,
-    };
-    assert_eq!(session.request(slide), Response::Done);
-    wait_until(
-        || {
-            with.grid_told()
-                .first()
-                .is_some_and(|told| told.starts_with("open "))
-        },
-        "the shell told to show the grid",
-    );
-    let _grid = session.open(Solid::new("app-grid", GRID).layered(Layered {
-        layer: zwlr_layer_shell_v1::Layer::Overlay,
-        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
-        ..Layered::default()
-    }));
-    let bottom = i32::try_from(session.screenshot().height).expect("a height") - 4;
-    let mut shot = session.screenshot();
-    wait_until(
-        || {
-            shot = session.screenshot();
-            close_to(shot.pixel(480, bottom), rgb(GRID))
-        },
-        "the grid come up from the bottom",
-    );
-    assert!(
-        !close_to(shot.pixel(480, 4), rgb(GRID)),
-        "the grid in at once"
-    );
-    wait_until(
-        || with.grid_told().last().is_some_and(|told| told == "kept"),
-        "the shell told the grid is kept open",
-    );
-    assert!(close_to(session.screenshot().pixel(480, 4), rgb(GRID)));
-}
-
-#[test]
 fn over_a_fullscreen_window_a_finger_from_the_top_brings_the_bar_in_first() {
     let with = WithShell::start();
     let session = &with.probe.session;
@@ -1319,69 +1274,6 @@ fn standing_in_for_three_fingers_a_finger_let_go_on_its_way_up_goes_home() {
     wait_until(|| !probe.shows_window(), "the window put aside");
     std::thread::sleep(Duration::from_millis(300));
     assert!(!overview_active(&probe.session), "the overview opened");
-}
-
-#[test]
-fn from_home_on_a_mobile_display_a_finger_up_takes_the_app_grid_open() {
-    let with = WithShell::configured(|config| {
-        mobile(config);
-        standing_in(config);
-    });
-    let probe = &with.probe;
-    rise(probe, 450.0);
-    probe.up(1);
-    wait_until(|| !probe.shows_window(), "the window put aside");
-    rise(probe, 450.0);
-    wait_until(
-        || {
-            with.grid_told()
-                .first()
-                .is_some_and(|told| told.starts_with("open "))
-        },
-        "the grid taken open",
-    );
-    probe.up(1);
-    assert!(!overview_active(&probe.session), "the overview opened");
-}
-
-#[test]
-fn from_home_on_a_mobile_display_the_app_grid_comes_up_under_the_finger() {
-    const GRID: u32 = 0x3050a0;
-    let with = WithShell::configured(|config| {
-        mobile(config);
-        standing_in(config);
-    });
-    let probe = &with.probe;
-    rise(probe, 450.0);
-    probe.up(1);
-    wait_until(|| !probe.shows_window(), "the window put aside");
-    rise(probe, 300.0);
-    wait_until(
-        || {
-            with.grid_told()
-                .first()
-                .is_some_and(|told| told.starts_with("open "))
-        },
-        "the grid taken open",
-    );
-    let session = &probe.session;
-    let _grid = session.open(Solid::new("app-grid", GRID).layered(Layered {
-        layer: zwlr_layer_shell_v1::Layer::Overlay,
-        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
-        ..Layered::default()
-    }));
-    #[expect(clippy::cast_possible_truncation, reason = "a place on the output")]
-    let finger = (BOTTOM - 300.0) as i32;
-    wait_until(
-        || close_to(session.screenshot().pixel(480, finger + 16), rgb(GRID)),
-        "the grid under the finger",
-    );
-    assert!(
-        !close_to(session.screenshot().pixel(480, finger - 16), rgb(GRID)),
-        "the grid ahead of the finger"
-    );
-    probe.up(1);
 }
 
 #[test]

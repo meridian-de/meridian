@@ -85,8 +85,8 @@ pub enum Request {
     Overview(Option<Switch>),
     /// What the shell tells of the search it shows over the overview.
     OverviewSearch(SearchSignal),
-    /// The shell has its app grid or Control Center slid in or out on a
-    /// display, the Mobile one unless named.
+    /// The shell has its Control Center slid in or out on a display, the
+    /// Mobile one unless named.
     Slide {
         layer: Slid,
         open: bool,
@@ -206,7 +206,6 @@ pub enum LayoutSwitch {
 /// A layer of the shell Meridian slides in and out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slid {
-    Grid,
     Center,
 }
 

@@ -156,8 +156,7 @@ impl Grid {
         let (left, top) = self.corner_of(board);
         let across = ((x - left) / self.tiles.width()).clamp(0.0, float(columns));
         let column = (across as usize).min(columns.saturating_sub(1));
-        let row = (((y - top) / self.tiles_of(board).row()).max(0.0) as usize)
-            .min(rows.saturating_sub(1));
+        let row = (((y - top) / self.tiles.height()).max(0.0) as usize).min(rows.saturating_sub(1));
         (row * columns + column, across - float(column))
     }
 

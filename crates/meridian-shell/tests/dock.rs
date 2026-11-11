@@ -445,29 +445,6 @@ fn a_phone_s_dock_holds_the_pinned_apps_alone() {
 }
 
 #[test]
-fn on_a_mobile_display_the_dock_stays_under_the_app_grid() {
-    let dock = Dock::start_mobile(Dock::builder().size(400, 869).setting(
-        "org/meridian/behaviour",
-        "layout",
-        "'mobile'",
-    ));
-    let compositor = dock.session.compositor();
-    let layer_of = |namespace: &str| {
-        compositor
-            .layers()
-            .into_iter()
-            .find(|layer| layer.namespace == namespace && layer.width > 0)
-            .map(|layer| layer.layer)
-    };
-    dock.settle();
-    compositor.chord(&["Super_L", "a"]);
-    wait_until("the grid", || layer_of("app-grid").is_some());
-    dock.settle();
-    pause(500);
-    assert_eq!(layer_of("dock").as_deref(), Some("top"));
-}
-
-#[test]
 fn a_phone_on_its_side_has_its_dock_along_the_bottom() {
     let dock = Dock::start_mobile(Dock::builder().setting(
         "org/meridian/behaviour",
