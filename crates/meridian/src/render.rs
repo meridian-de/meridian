@@ -1393,6 +1393,23 @@ impl<'a> Painter<'a> {
         ));
     }
 
+    fn close_all(&mut self, output: &Output, overview: &Overview) {
+        let (Some(title), Some((frame, alpha))) =
+            (&overview.close_all, overview.close_all_at(output, self.now))
+        else {
+            return;
+        };
+        let text = frame.loc + Point::from((overview::TITLE_PAD_X, overview::TITLE_PAD_Y));
+        self.text(&title.text, text, (1.0, 1.0), title.ink, alpha);
+        self.shape(RoundedRect::new(
+            title.pill,
+            Rectangle::new(frame.loc - self.place.origin.to_f64(), frame.size),
+            overview::TITLE_PILL,
+            Radii::all(frame.size.h / 2.0),
+            alpha,
+        ));
+    }
+
     fn spread_window(
         &mut self,
         window: &mut Window,
@@ -1510,6 +1527,7 @@ impl<'a> Painter<'a> {
             overview.content(self.now) as f32,
         );
         if overview.switcher(output) {
+            self.close_all(output, overview);
             return;
         }
         let glass = shell.desktop.glass;

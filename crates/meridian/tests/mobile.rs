@@ -544,6 +544,56 @@ fn a_card_thrown_up_goes_on_up_as_its_window_closes() {
 }
 
 #[test]
+fn a_mobile_display_s_app_switcher_goes_home_as_its_last_card_is_thrown_away() {
+    let session = mobile();
+    let (_client, _window) = session.open_window(Solid::new("only", 0x00FF00));
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let (width, height) = session.size;
+    slow_hold(&session, (width / 2, height / 2), (0, 4 - height / 2));
+    let_go(&session);
+    wait_until(|| session.windows().is_empty(), "the window closed");
+    wait_until(|| !overview_open(&session), "the overview closed");
+}
+
+#[test]
+fn a_card_close_all_threw_up_whose_window_stays_comes_back() {
+    let session = mobile();
+    let (_client, window) = session.open_window(Solid::new("kept", 0x00FF00).staying_open());
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let place = overview_place(&session, window.id).expect("a place for the card");
+    let (width, _) = session.size;
+    let middle = place.y + place.height / 2;
+    session.drag((width - 40, middle), (40, middle));
+    session.settle();
+    // Past the end, the card peeks in at the left, its right edge where
+    // its left one was less the gap between cards.
+    let side = place.x - 40;
+    assert!(
+        greenish(session.screenshot().pixel(side, middle)),
+        "the card not at the side"
+    );
+    session.click(width / 2, middle);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        !greenish(session.screenshot().pixel(side, middle)),
+        "the card not thrown up"
+    );
+    wait_until(
+        || {
+            session.settle();
+            greenish(session.screenshot().pixel(side, middle))
+        },
+        "the card back",
+    );
+    assert_eq!(session.windows().len(), 1);
+    assert!(overview_open(&session), "the overview closed");
+}
+
+#[test]
 fn a_card_in_a_mobile_display_s_app_switcher_has_no_close_button() {
     let session = mobile();
     let (_client, window) = session.open_window(Solid::new("only", 0x00FF00));

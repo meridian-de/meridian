@@ -2564,6 +2564,7 @@ dependencies = [
  "meridian-displays",
  "meridian-dmem",
  "meridian-glsl",
+ "meridian-i18n",
  "meridian-icons",
  "meridian-kms",
  "meridian-malloc",

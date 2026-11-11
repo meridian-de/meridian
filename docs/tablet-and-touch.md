@@ -107,16 +107,19 @@ bottom edge goes from one to the next. The overview shows them as one row of
 large cards, each with its app's icon and name under it, home behind them
 receded as it is behind an app; a sideways drag moves the row, a tap
 opens a card, and a tap beside the cards goes home. A card is never
-carried elsewhere and has no close button: a
-drag up pulls it, giving less the further it goes, and let go high enough
-or flicked it slides up and out as its app is ended. Let go sooner it
-springs back; a drag down does nothing. The app is ended outright, not
-asked to close, so none stays behind a question about unsaved work, and
-what it had not saved is lost. An app in a unit of its own, as apps
-started from home, the dock or search are, ends with every process of the
-unit; one started from a terminal ends alone, the terminal staying. A
-window of a service other than its app's own, such as a portal's dialog,
-is asked to close instead, and its card springs back if the window stays.
+carried elsewhere and has no close button: a drag up pulls it, giving less
+the further it goes, and let go high enough or flicked it slides up and
+out as its app is ended. Let go sooner it springs back; a drag down does
+nothing. Past the last card, Close All ends every app, their cards flying
+up together. Once no app is left, home shows.
+
+An app is ended outright there, not asked to close, so none stays behind a
+question about unsaved work, and what it had not saved is lost. An app in
+a unit of its own, as apps started from home, the dock or search are, ends
+with every process of the unit; one started from a terminal ends alone,
+the terminal staying. A window of a service other than its app's own,
+such as a portal's dialog, is asked to close instead, and its card comes
+back if the window stays.
 
 Home is under the windows: every app's icon on pages over the wallpaper,
 with the folders and in the order the app grid keeps, the dock along the

@@ -48,6 +48,7 @@ use self::row::View;
 use self::search::Search;
 pub(crate) use self::title::{DARK_INK, WHITE_INK, set_title};
 pub use self::title::{TITLE_BELOW, TITLE_PAD_X, TITLE_PAD_Y, TITLE_PILL, Title};
+use meridian_i18n::gettext;
 use meridian_vulkan::Texture;
 
 /// How far the highlight reaches out around the selected window.
@@ -82,6 +83,7 @@ const FLICK_SPEED: f64 = 1200.0;
 const FLICK_RECENT: Duration = Duration::from_millis(80);
 /// How long a window let go to close waits for its app before it goes back.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
+const FINGERTIP: f64 = 48.0;
 /// The rim of a window that closes when let go: how wide, and its color,
 /// premultiplied.
 pub const CLOSE_RIM: f64 = 4.0;
@@ -125,6 +127,10 @@ pub struct Overview {
     search: Search,
     /// The app's icon and name under each card of a Mobile display.
     pub labels: Vec<CardLabel>,
+    /// Close All, set, while a Mobile display's row has it past its last
+    /// card.
+    pub close_all: Option<Title>,
+    cleared: Option<Cleared>,
     pub(crate) grid: Option<crate::layer_pull::Pull>,
 }
 
@@ -181,6 +187,13 @@ impl Thrown {
             distance.max(0.0)
         }
     }
+}
+
+#[derive(Debug)]
+struct Cleared {
+    output: Output,
+    down: Animated,
+    since: Instant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -421,15 +434,47 @@ impl Overview {
             let reach = self.card_reach(workspace, now);
             return press.toward() * resisted(press.pulled(pointer), reach).0;
         }
+        if let Some(cleared) = self.cleared_with(workspace) {
+            return cleared.down.value(now).min(0.0);
+        }
         self.thrown
             .as_ref()
             .filter(|thrown| thrown.workspace == workspace)
             .map_or(0.0, |thrown| thrown.on_its_side(thrown.down.value(now)))
     }
 
+    fn cleared_with(&self, workspace: WorkspaceId) -> Option<&Cleared> {
+        let cleared = self.cleared.as_ref()?;
+        self.views
+            .iter()
+            .any(|view| view.output == cleared.output && view.ids.contains(&workspace))
+            .then_some(cleared)
+    }
+
+    /// Where Close All is on `output` at `now`, and how far it shows: in
+    /// the middle of the room past the last card, while no card is thrown.
+    pub fn close_all_at(
+        &self,
+        output: &Output,
+        now: Instant,
+    ) -> Option<(Rectangle<f64, Logical>, f32)> {
+        let title = self.close_all.as_ref().filter(|_| self.cleared.is_none())?;
+        let view = self.views.iter().find(|view| view.output == *output)?;
+        let room = view.past_the_end(self.progress(now), self.reduced, now)?;
+        let size = title.size.to_f64();
+        let at = Point::from((
+            room.loc.x + (room.size.w - size.w) / 2.0,
+            room.loc.y + (room.size.h - size.h) / 2.0,
+        ));
+        Some((Rectangle::new(at, size), self.content(now) as f32))
+    }
+
     /// How far a card thrown away still has to go at `now`, down, or up
     /// when less than nothing.
     pub fn thrown_left(&self, workspace: WorkspaceId, now: Instant) -> Option<f64> {
+        if let Some(cleared) = self.cleared_with(workspace) {
+            return Some((cleared.down.target() - cleared.down.value(now)).min(0.0));
+        }
         let thrown = self
             .thrown
             .as_ref()
@@ -937,6 +982,8 @@ impl State {
             laid: false,
             search: Search::default(),
             labels: Vec::new(),
+            close_all: None,
+            cleared: None,
             grid: None,
         });
         self.lay_out_overview();
@@ -973,6 +1020,7 @@ impl State {
         overview.riding = None;
         overview.closing = None;
         overview.thrown = None;
+        overview.cleared = None;
         overview.rim = Animated::at(0.0);
         let searching = overview.search.active;
         overview.search.withdraw(now, speed);
@@ -1000,9 +1048,10 @@ impl State {
         else {
             return;
         };
-        if overview.index_of(Some(id)).is_none() {
+        let Some(index) = overview.index_of(Some(id)) else {
             return;
-        }
+        };
+        let switcher = overview.views[overview.places[index].view].output.clone();
         overview.places.retain(|place| place.id != id);
         overview.flights.retain(|flight| flight.id != id);
         overview.closer.take_if(|&mut closer| closer == id);
@@ -1016,6 +1065,17 @@ impl State {
         let selected = overview.selected.take().filter(|&selected| selected != id);
         self.lay_out_overview();
         self.select(selected);
+        // A Mobile display's app switcher with no app left goes home.
+        let emptied = self.shell.overview.as_ref().is_some_and(|overview| {
+            overview
+                .views
+                .iter()
+                .any(|view| view.output == switcher && view.one_each && !view.closes_all)
+        });
+        if emptied {
+            self.close_overview(None);
+            self.go_home();
+        }
     }
 
     pub(crate) fn overview_hold(&mut self, progress: f64) {
@@ -1095,7 +1155,7 @@ impl State {
             return;
         };
         hold.moved(by / view.pitch(now), now);
-        view.held = Some(rubber(hold.raw, view.ids.len().saturating_sub(1)));
+        view.held = Some(rubber(hold.raw, view.last()));
     }
 
     pub(crate) fn overview_row_release(&mut self, cancelled: bool) {
@@ -1116,12 +1176,7 @@ impl State {
         };
         let current = view.offset_at(now);
         let velocity = if cancelled { 0.0 } else { hold.speed(now) };
-        let target = snap(
-            hold.raw,
-            velocity,
-            hold.start,
-            view.ids.len().saturating_sub(1),
-        );
+        let target = snap(hold.raw, velocity, hold.start, view.last());
         view.held = None;
         view.offset = Animated::landing(
             current,
@@ -1476,14 +1531,54 @@ impl State {
             self.close_overview(self.focused());
             return;
         }
-        let chosen = self
-            .shell
-            .overview
-            .as_ref()
-            .and_then(|overview| overview.place_at(&self.shell.windows, point, Instant::now()));
+        let now = Instant::now();
+        let Some(overview) = self.shell.overview.as_ref() else {
+            return;
+        };
+        let on_close_all = self.mobile_output().is_some_and(|output| {
+            overview
+                .close_all_at(&output, now)
+                .is_some_and(|(button, _)| touched(button).contains(point))
+        });
+        if on_close_all {
+            self.close_all();
+            return;
+        }
+        let chosen = overview.place_at(&self.shell.windows, point, now);
         self.close_overview(chosen);
         if chosen.is_none() {
             self.go_home();
+        }
+    }
+
+    fn close_all(&mut self) {
+        let now = Instant::now();
+        let speed = self.overview_speed();
+        let Some(output) = self.mobile_output() else {
+            return;
+        };
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
+        let Some(view) = overview.views.iter().position(|view| view.output == output) else {
+            return;
+        };
+        let reach = overview.views[view].card(now).size.h;
+        overview.cleared = Some(Cleared {
+            output,
+            down: Animated::at(0.0).toward(-reach, Spring::SMOOTH.at_speed(speed), now),
+            since: now,
+        });
+        let ending: Vec<WindowId> = overview
+            .places
+            .iter()
+            .filter(|place| place.view == view)
+            .map(|place| place.id)
+            .collect();
+        for id in ending {
+            if self.attached_to(id).is_none() {
+                self.end_app(id);
+            }
         }
     }
 
@@ -1674,6 +1769,18 @@ impl State {
         let Some(overview) = self.shell.overview.as_mut() else {
             return;
         };
+        // Cards Close All threw up whose apps keep their windows come back.
+        if let Some(cleared) = overview.cleared.as_mut()
+            && now.saturating_duration_since(cleared.since) >= CLOSE_WAIT
+        {
+            if cleared.down.target() != 0.0 {
+                cleared.down = cleared
+                    .down
+                    .toward(0.0, Spring::SMOOTH.at_speed(speed), now);
+            } else if cleared.down.done(now) {
+                overview.cleared = None;
+            }
+        }
         let Some((id, since)) = overview.closing else {
             return;
         };
@@ -2113,6 +2220,7 @@ impl State {
             let area = output_area(output);
             let frame = self.card_of(output, row.ids().len() > 1 && !one_each);
             let view = views.len();
+            let labelled_before = labelled.len();
             for &workspace in row.ids() {
                 let shown = workspace == row.active();
                 let windows = self.windows_in_card(workspace, shown, area);
@@ -2136,6 +2244,7 @@ impl State {
             }
             let mut view = View::new(output.clone(), row.ids().to_vec(), row.active(), frame);
             view.one_each = one_each;
+            view.closes_all = one_each && labelled.len() > labelled_before;
             views.push(view);
         }
         let Some(mut overview) = self.shell.overview.take() else {
@@ -2199,6 +2308,13 @@ impl State {
     }
 
     fn label_cards(&self, overview: &mut Overview, labelled: &[(WorkspaceId, WindowId, f64)]) {
+        if !labelled.is_empty() {
+            let font = &self.shell.desktop.look.title_font;
+            let typesetter = &self.shell.typesetter;
+            overview.close_all.get_or_insert_with(|| {
+                set_title(typesetter, &gettext("Close All"), font, WHITE_INK)
+            });
+        }
         let mut old = std::mem::take(&mut overview.labels);
         for &(workspace, id, width) in labelled {
             let Some(window) = self.shell.window(id) else {
@@ -2344,6 +2460,14 @@ impl Shell {
             _ => 0.0,
         }
     }
+}
+
+fn touched(button: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
+    let grown = (FINGERTIP - button.size.h).max(0.0) / 2.0;
+    Rectangle::new(
+        (button.loc.x - grown, button.loc.y - grown).into(),
+        (button.size.w + 2.0 * grown, button.size.h + 2.0 * grown).into(),
+    )
 }
 
 fn resisted(raw: f64, reach: f64) -> (f64, f64) {

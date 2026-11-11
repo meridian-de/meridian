@@ -82,7 +82,11 @@ struct App(Child);
 
 impl App {
     fn start(session: &Session, directory: &Path) -> Self {
-        let socket = directory.join("app");
+        Self::named(session, directory, "app")
+    }
+
+    fn named(session: &Session, directory: &Path, name: &str) -> Self {
+        let socket = directory.join(name);
         let listener = UnixListener::bind(&socket).unwrap();
         let child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "app", "--ignored"])
@@ -261,4 +265,38 @@ fn a_card_thrown_up_asks_a_window_of_another_s_service_to_close() {
     throw_up(&session);
     gone(&session);
     assert!(app.0.try_wait().unwrap().is_none(), "the service ended");
+}
+
+fn card_middle(session: &Session) -> (i32, i32) {
+    match session.request(Request::Overview(None)) {
+        Response::Overview { places, .. } => {
+            let place = places.first().expect("a card");
+            (session.size.0 / 2, place.y + place.height / 2)
+        }
+        other => panic!("overview: {other:?}"),
+    }
+}
+
+#[test]
+fn close_all_past_the_last_card_ends_every_app_and_goes_home() {
+    let tree = Tree::new();
+    let session = tree.session(None);
+    let mut first = App::named(&session, tree.directory.path(), "first");
+    tree.put_in(first.pid(), "session.slice", "vte-spawn-1.scope");
+    wait_until(|| session.windows().len() == 1, "the first app's window");
+    let mut second = App::named(&session, tree.directory.path(), "second");
+    tree.put_in(second.pid(), "session.slice", "vte-spawn-2.scope");
+    wait_until(|| session.windows().len() == 2, "the second app's window");
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let (width, _) = session.size;
+    let middle = card_middle(&session);
+    session.drag((width - 40, middle.1), (40, middle.1));
+    session.settle();
+    session.click(middle.0, middle.1);
+    assert_eq!(first.ended().signal(), Some(libc::SIGKILL));
+    assert_eq!(second.ended().signal(), Some(libc::SIGKILL));
+    gone(&session);
+    wait_until(|| !overview_open(&session), "the overview closed");
 }

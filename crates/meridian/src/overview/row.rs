@@ -33,6 +33,9 @@ pub(super) struct View {
     pub held: Option<f64>,
     /// A Mobile display's: a window to each card.
     pub one_each: bool,
+    /// Past the last card, room for Close All: on a Mobile display's row
+    /// while an app has a card in it.
+    pub closes_all: bool,
 }
 
 /// A card as it is drawn.
@@ -64,6 +67,7 @@ impl View {
             offset: Animated::at(index as f64),
             held: None,
             one_each: false,
+            closes_all: false,
         }
     }
 
@@ -79,9 +83,14 @@ impl View {
     /// to where the workspaces are now, and going on to the one shown, and
     /// its card gliding to where this one has it.
     pub fn follows(&mut self, old: &View, now: Instant, speed: f64) {
-        let target = self.active_index() as f64;
+        let mut target = self.active_index() as f64;
         let mut current = old.offset_at(now);
-        if let (Some(was), Some(is)) = (old.index(old.active), self.index(old.active)) {
+        // Resting past the last card, on Close All, it stays there.
+        let resting = old.held.unwrap_or_else(|| old.offset.target());
+        if old.closes_all && self.closes_all && resting > old.ids.len() as f64 - 0.5 {
+            target = self.ids.len() as f64;
+            current += self.ids.len() as f64 - old.ids.len() as f64;
+        } else if let (Some(was), Some(is)) = (old.index(old.active), self.index(old.active)) {
             current += is as f64 - was as f64;
         }
         self.offset = if (current - target).abs() < 1e-6 {
@@ -98,6 +107,12 @@ impl View {
             self.from = shown;
             self.glide = Animated::at(0.0).toward(1.0, Spring::SMOOTH.at_speed(speed), now);
         }
+    }
+
+    /// The last place in the row the middle rests on: the last card, or the
+    /// room past it for Close All.
+    pub fn last(&self) -> usize {
+        (self.ids.len() + usize::from(self.closes_all)).saturating_sub(1)
     }
 
     /// Which workspace is in the middle at `now`, as a place in the row.
@@ -151,15 +166,32 @@ impl View {
     /// of where its workspace is, and shrinks back there, whichever is the
     /// one shown.
     pub fn shift(&self, workspace: WorkspaceId, progress: f64, reduced: bool, now: Instant) -> f64 {
-        let Some(index) = self.index(workspace) else {
-            return 0.0;
-        };
+        self.index(workspace)
+            .map_or(0.0, |index| self.shift_at(index, progress, reduced, now))
+    }
+
+    fn shift_at(&self, index: usize, progress: f64, reduced: bool, now: Instant) -> f64 {
         let pitch = if reduced {
             self.pitch(now)
         } else {
             self.opened(progress, false, now).size.w + CARD_GAP * progress
         };
         (index as f64 - self.offset_at(now)) * pitch
+    }
+
+    /// The room past the last card where Close All is, as large as a card,
+    /// when the row has it.
+    pub fn past_the_end(
+        &self,
+        progress: f64,
+        reduced: bool,
+        now: Instant,
+    ) -> Option<Rectangle<f64, Logical>> {
+        self.closes_all.then(|| {
+            let mut frame = self.opened(progress, reduced, now);
+            frame.loc.x += self.shift_at(self.ids.len(), progress, reduced, now);
+            frame
+        })
     }
 
     /// The cards the output shows.
