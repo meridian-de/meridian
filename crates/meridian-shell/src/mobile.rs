@@ -18,6 +18,24 @@ pub fn settings() -> Option<gio::Settings> {
     crate::motion::settings_if_installed(SCHEMA)
 }
 
+/// How tall the bar over a Mobile display is, as `bar-height` says, within
+/// the schema's range.
+pub const BAR_HEIGHT: &str = "bar-height";
+const BAR_HEIGHTS: (i32, i32) = (32, 64);
+const DEFAULT_BAR_HEIGHT: i32 = 40;
+
+pub fn bar_height(mobile: Option<&gio::Settings>) -> f32 {
+    let height = mobile
+        .filter(|mobile| crate::motion::has_key(mobile, BAR_HEIGHT))
+        .map_or(DEFAULT_BAR_HEIGHT, |mobile| {
+            mobile.int(BAR_HEIGHT).clamp(BAR_HEIGHTS.0, BAR_HEIGHTS.1)
+        });
+    #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
+    {
+        height as f32
+    }
+}
+
 /// The most apps a Mobile display's dock holds.
 pub const MOST_DOCK_APPS: usize = 5;
 const DOCK_APPS: &str = "dock-apps";

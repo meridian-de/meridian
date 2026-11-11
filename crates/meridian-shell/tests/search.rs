@@ -407,16 +407,18 @@ fn an_app_is_pinned_to_the_dock_from_its_row_s_menu() {
 /// own dock, not the desktop dock's.
 #[test]
 fn an_app_pinned_from_search_on_a_mobile_display_goes_into_its_dock() {
-    let searching = Searching::start_in(Session::builder().setting(
-        "org/meridian/behaviour",
-        "layout",
-        "'mobile'",
-    ));
-    let (x, y) = row_menu(&searching, "beta");
-    searching
-        .session
-        .compositor()
-        .click(x + 60, y + MENU_FIRST + 2 * MENU_NEXT + 2 * MENU_RULE);
+    let searching = mobile();
+    let compositor = searching.session.compositor();
+    compositor.chord(&["Super_L", "x"]);
+    wait_until("the sheet", || sheet(&searching).is_some());
+    compositor.settle();
+    compositor.type_text("beta");
+    compositor.settle();
+    // The first row: under the bar's room, the field and the line.
+    let (x, y) = (200, 40 + 54 + 1 + 8 + 22);
+    compositor.right_click(x, y);
+    compositor.settle();
+    compositor.click(x + 60, y + MENU_FIRST + 2 * MENU_NEXT + 2 * MENU_RULE);
     let mobile_dock = || {
         let mut command = searching.session.command("gsettings");
         command.args(["get", "org.meridian.mobile", "dock-apps"]);
@@ -728,4 +730,48 @@ fn the_glass_under_the_card_is_as_tall_as_the_card() {
     compositor.key("BackSpace", KeyAction::Tap);
     wait_until("the glass gone from under the rows", || !spills(400));
     assert!(spills(204));
+}
+
+fn mobile() -> Searching {
+    Searching::start_in(Session::builder().setting("org/meridian/behaviour", "layout", "'mobile'"))
+}
+
+fn sheet(searching: &Searching) -> Option<(i32, i32, i32, i32)> {
+    searching
+        .session
+        .compositor()
+        .layers()
+        .into_iter()
+        .find(|layer| layer.namespace == "search")
+        .map(|layer| (layer.x, layer.y, layer.width, layer.height))
+}
+
+#[test]
+fn on_a_mobile_display_search_is_a_sheet_over_the_whole_display() {
+    let searching = mobile();
+    let compositor = searching.session.compositor();
+    let output = compositor.outputs().remove(0);
+    let whole = Some((0, 0, output.width, output.height));
+    let low = (output.width / 2, output.height * 3 / 4);
+    let home = compositor.screenshot().pixel(low.0, low.1);
+    for ends in ["Return", "Escape"] {
+        compositor.chord(&["Super_L", "x"]);
+        wait_until("the sheet", || sheet(&searching) == whole);
+        compositor.settle();
+        let shot = compositor.screenshot();
+        let backdrop = shot.pixel(low.0, low.1);
+        assert_ne!(backdrop, home, "home showing low on the display");
+        let symbol =
+            |top: i32| (top..top + 54).any(|y| (20..40).any(|x| shot.pixel(x, y) != backdrop));
+        assert!(symbol(40), "no field under the bar");
+        assert!(!symbol(200), "a field lower down");
+        compositor.type_text("beta");
+        compositor.settle();
+        compositor.key(ends, KeyAction::Tap);
+        wait_until(&format!("the sheet gone by {ends}"), || {
+            sheet(&searching).is_none()
+        });
+    }
+    assert_eq!(searching.launches(BETA), 1);
+    assert_eq!(searching.launches(ALPHA), 0);
 }

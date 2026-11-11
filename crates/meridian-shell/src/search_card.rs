@@ -6,7 +6,10 @@
 //! keyboard, and over the overview, which draws no text and so hands it
 //! every key typed there, in order; what the compositor needs to know of
 //! that, that there is text and that it has ended, it is told over the
-//! control socket.
+//! control socket. Over a Mobile display it is a sheet over the whole
+//! display instead (`sheet`).
+
+mod sheet;
 
 use std::{
     cell::{Cell, RefCell},
@@ -25,6 +28,7 @@ use meridian_toolkit::{
 
 use crate::{
     Shell,
+    app_grid::Pull,
     apps::{self, AppChoice},
     calculator, motion,
     search::{
@@ -36,6 +40,7 @@ use crate::{
 /// The app action meridian runs on its shortcut, and the bar on a click;
 /// its name among the overlays too.
 pub const ACTION: &str = "search";
+const PULL: &str = "search-pull";
 const WIDTH: f32 = 680.0;
 const TOP: f32 = 0.22;
 const MAX_APPS: usize = 10;
@@ -161,6 +166,7 @@ impl SearchCard {
                 shell: Rc::clone(shell),
                 application: application.clone(),
                 settings: motion::settings_if_installed("org.meridian.dock"),
+                mobile: crate::mobile::settings(),
                 apps: Vec::new(),
                 stale: true,
                 outputs,
@@ -176,6 +182,7 @@ impl SearchCard {
                 selected: 0,
                 sight: 0,
                 menu: None,
+                pulled: false,
             }),
         });
         let sender = search.app.sender();
@@ -219,6 +226,14 @@ impl SearchCard {
         let sender = self.app.sender();
         end.connect_activate(move |_, _| sender.send(Message::End));
         application.add_action(&end);
+        let pull = gio::SimpleAction::new(PULL, Some(glib::VariantTy::STRING));
+        let sender = self.app.sender();
+        pull.connect_activate(move |_, word| {
+            if let Some(pull) = word.and_then(|word| word.str()).and_then(Pull::parse) {
+                sender.send(Message::Pull(pull));
+            }
+        });
+        application.add_action(&pull);
     }
 
     fn toggle(&self) {
@@ -253,6 +268,8 @@ enum Message {
     Drawn(u64),
     Stale,
     Outputs(Vec<Output>),
+    Pull(Pull),
+    NotSlid(Option<String>),
 }
 
 struct Card {
@@ -260,6 +277,7 @@ struct Card {
     shell: Rc<Shell>,
     application: gio::Application,
     settings: Option<gio::Settings>,
+    mobile: Option<gio::Settings>,
     apps: Vec<(String, gio_unix::DesktopAppInfo, Searchable)>,
     stale: bool,
     outputs: Vec<Output>,
@@ -276,6 +294,7 @@ struct Card {
     selected: usize,
     sight: u64,
     menu: Option<(usize, f32, f32)>,
+    pulled: bool,
 }
 
 impl Card {
@@ -293,7 +312,7 @@ impl Card {
         self.show();
     }
 
-    fn close(&mut self) {
+    fn closed(&mut self) {
         if self.way != Way::Alone {
             return;
         }
@@ -604,8 +623,8 @@ impl Card {
             .or_else(|| self.outputs.first())
     }
 
-    fn card(&self, style: &Style, width: f32) -> View<Message> {
-        let field = row([
+    fn field(&self) -> View<Message> {
+        row([
             icon("system-search-symbolic", FIELD_SYMBOL)
                 .opacity(FIELD_SYMBOL_OPACITY)
                 .align(Align::Center, Align::Center),
@@ -636,10 +655,13 @@ impl Card {
             left: FIELD_SIDES,
             right: FIELD_SIDES,
             ..Sides::default()
-        });
-        let mut parts = vec![field];
+        })
+    }
+
+    fn parts(&self, style: &Style, width: f32, grows_to: Option<f32>) -> Vec<View<Message>> {
+        let mut parts = vec![self.field()];
         if self.listed {
-            let results = self.results(style, width);
+            let results = self.results(style, width, grows_to);
             // Emptied, or before the card is drawn, the rows fold away
             // under the field, as the card closes over them.
             parts.push(if self.drawn && self.finding() {
@@ -648,6 +670,11 @@ impl Card {
                 results.cut_down(0.0)
             });
         }
+        parts
+    }
+
+    fn card(&self, style: &Style, width: f32) -> View<Message> {
+        let parts = self.parts(style, width, Some(LIST_HEIGHT));
         // Cut to the card inside it, which would cut off its own shadow.
         let inside = column(parts).radius(RADIUS).clip().animate(Spring::SWIFT);
         overlay([inside])
@@ -657,7 +684,30 @@ impl Card {
             .animate(Spring::SWIFT)
     }
 
-    fn results(&self, style: &Style, width: f32) -> View<Message> {
+    fn placed_card(&self, style: &Style, overview: bool) -> View<Message> {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "sizes of displays are well within f32"
+        )]
+        let (width, top) = self.display().map_or((WIDTH, 0.0), |output| {
+            (
+                WIDTH.min(output.width as f32),
+                (output.height as f32 * TOP).round(),
+            )
+        });
+        let card = self.card(style, width);
+        let card = if overview {
+            card.solid()
+        } else {
+            card.holds_presses()
+        };
+        card.align(Align::Center, Align::Start).margin(Sides {
+            top,
+            ..Sides::default()
+        })
+    }
+
+    fn results(&self, style: &Style, width: f32, grows_to: Option<f32>) -> View<Message> {
         let list = if self.hits.is_empty() {
             label(gettext("Nothing found"))
                 .opacity(NONE_OPACITY)
@@ -673,11 +723,12 @@ impl Card {
             )
             .brought_into_sight(selected, selected, self.sight)
         };
-        column([
-            empty().least(0.0, 1.0).fill(Paint::Current(LINE)),
-            scroll(Axis::Down, overlay([list.margin(Sides::all(ROWS_PADDING))]))
-                .grows_to(LIST_HEIGHT),
-        ])
+        let list = scroll(Axis::Down, overlay([list.margin(Sides::all(ROWS_PADDING))]));
+        let line = empty().least(0.0, 1.0).fill(Paint::Current(LINE));
+        match grows_to {
+            Some(most) => column([line, list.grows_to(most)]),
+            None => column([line, list.expand(true, true)]).expand(true, true),
+        }
     }
 
     fn menu(&self, style: &Style) -> Option<View<Message>> {
@@ -715,7 +766,7 @@ impl Component for Card {
 
     fn update(&mut self, message: Message) {
         match message {
-            Message::Open(output) => self.open(output),
+            Message::Open(output) => self.open_by_itself(output),
             Message::Close => self.close(),
             Message::Begin(output) => self.begin(output),
             Message::Key(key) => self.key(&key),
@@ -733,6 +784,8 @@ impl Component for Card {
             Message::Drawn(opened) => self.drawn |= opened == self.opened,
             Message::Stale => self.stale = true,
             Message::Outputs(outputs) => self.outputs = outputs,
+            Message::Pull(pull) => self.pulled(pull),
+            Message::NotSlid(output) => self.not_slid(output),
         }
     }
 
@@ -741,28 +794,11 @@ impl Component for Card {
             return Vec::new();
         }
         let overview = self.way == Way::Overview;
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "sizes of displays are well within f32"
-        )]
-        let (width, top) = self.display().map_or((WIDTH, 0.0), |output| {
-            (
-                WIDTH.min(output.width as f32),
-                (output.height as f32 * TOP).round(),
-            )
-        });
-        let card = self.card(style, width);
-        // Over the overview, which a press beside it is for, the card alone
-        // takes the pointer.
-        let card = if overview {
-            card.solid()
-        } else {
-            card.holds_presses()
-        };
-        let mut layers = vec![card.align(Align::Center, Align::Start).margin(Sides {
-            top,
-            ..Sides::default()
-        })];
+        let sheet = self.sheet_on();
+        let mut layers = vec![match sheet {
+            Some(output) => self.sheet(style, output).holds_presses(),
+            None => self.placed_card(style, overview),
+        }];
         layers.extend(self.menu(style));
         let root = overlay(layers);
         let root = if overview {
@@ -770,30 +806,32 @@ impl Component for Card {
         } else {
             root.on_press(Message::Close)
         };
-        vec![
-            // Opened again as it fades out, a card is there at once in
-            // place of the going one.
-            layer(
-                ACTION,
-                LayerOptions {
-                    layer: Layer::Overlay,
-                    anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-                    exclusive_zone: -1,
-                    keyboard: if overview {
-                        KeyboardInteractivity::None
-                    } else {
-                        KeyboardInteractivity::Exclusive
-                    },
-                    output: self.output.clone(),
-                    namespace: "search".to_owned(),
-                    passive: overview,
-                    ..LayerOptions::default()
+        let surface = layer(
+            ACTION,
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+                exclusive_zone: -1,
+                keyboard: if overview {
+                    KeyboardInteractivity::None
+                } else {
+                    KeyboardInteractivity::Exclusive
                 },
-                root,
-            )
-            .fading_out(Spring::SWIFT)
-            .on_shown(Message::Drawn(self.opened)),
-        ]
+                output: self.output.clone(),
+                namespace: "search".to_owned(),
+                passive: overview,
+                ..LayerOptions::default()
+            },
+            root,
+        )
+        .on_shown(Message::Drawn(self.opened));
+        // Opened again as it fades out, a card is there at once in place of
+        // the going one. A sheet has slid out of sight as it goes.
+        vec![if sheet.is_some() {
+            surface
+        } else {
+            surface.fading_out(Spring::SWIFT)
+        }]
     }
 }
 

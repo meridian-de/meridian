@@ -36,9 +36,6 @@ const ICON_SHARE: f32 = 0.62;
 const SMALLEST_ICON: f32 = 24.0;
 const GRID: &str = "home-grid";
 const DEFAULT_GRID: (usize, usize) = (4, 6);
-const BAR_HEIGHT: &str = "bar-height";
-const BAR_HEIGHTS: (i32, i32) = (32, 64);
-const DEFAULT_BAR_HEIGHT: i32 = 40;
 
 pub(super) struct Kept {
     pub(super) mobile: Option<gio::Settings>,
@@ -83,7 +80,7 @@ impl Home {
             let told = app.sender();
             mobile.connect_changed(None, move |_, key| match key {
                 "dock-apps" => told.send(Message::Pinned),
-                GRID | BAR_HEIGHT => told.send(Message::HomeSettings),
+                GRID | crate::mobile::BAR_HEIGHT => told.send(Message::HomeSettings),
                 _ => {}
             });
         }
@@ -141,16 +138,7 @@ impl Grid {
     }
 
     pub(super) fn bar_height(&self) -> f32 {
-        let height = self
-            .mobile()
-            .filter(|mobile| crate::motion::has_key(mobile, BAR_HEIGHT))
-            .map_or(DEFAULT_BAR_HEIGHT, |mobile| {
-                mobile.int(BAR_HEIGHT).clamp(BAR_HEIGHTS.0, BAR_HEIGHTS.1)
-            });
-        #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
-        {
-            height as f32
-        }
+        crate::mobile::bar_height(self.mobile())
     }
 
     pub(super) fn home_made(&mut self, surface: WlSurface) {

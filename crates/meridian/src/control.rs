@@ -212,6 +212,7 @@ pub enum LayoutSwitch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slid {
     Center,
+    Search,
 }
 
 /// How the search over the overview stands, as the shell has it.

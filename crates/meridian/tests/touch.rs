@@ -890,6 +890,67 @@ fn on_a_mobile_display_the_control_center_slides_up_under_the_bar_as_the_shell_c
 }
 
 #[test]
+fn on_a_mobile_display_search_slides_up_and_back_down_as_the_shell_asks() {
+    const SEARCH: u32 = 0x30a050;
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    let slide = |open| Request::Slide {
+        layer: Slid::Search,
+        open,
+        output: None,
+    };
+    assert_eq!(session.request(slide(true)), Response::Done);
+    wait_until(
+        || {
+            with.search_told()
+                .last()
+                .is_some_and(|told| told.starts_with("open "))
+        },
+        "the shell told to open Search",
+    );
+    let _search = session.open(Solid::new("search", SEARCH).layered(Layered {
+        layer: zwlr_layer_shell_v1::Layer::Overlay,
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+        zone: -1,
+        ..Layered::default()
+    }));
+    let height = i32::try_from(session.screenshot().height).expect("a height");
+    let mut shot = session.screenshot();
+    wait_until(
+        || {
+            shot = session.screenshot();
+            close_to(shot.pixel(480, height - 10), rgb(SEARCH))
+        },
+        "Search came up from the bottom",
+    );
+    assert!(
+        !close_to(shot.pixel(480, 10), rgb(SEARCH)),
+        "there at once, top and all"
+    );
+    wait_until(
+        || close_to(session.screenshot().pixel(480, 10), rgb(SEARCH)),
+        "Search open over the whole display",
+    );
+    assert_eq!(session.request(slide(false)), Response::Done);
+    wait_until(
+        || {
+            shot = session.screenshot();
+            !close_to(shot.pixel(480, 10), rgb(SEARCH))
+        },
+        "Search gone down from the top",
+    );
+    assert!(
+        close_to(shot.pixel(480, height - 10), rgb(SEARCH)),
+        "gone at once, bottom and all"
+    );
+    wait_until(
+        || with.search_told().last().is_some_and(|told| told == "shut"),
+        "the shell told Search is shut",
+    );
+}
+
+#[test]
 fn a_canvas_drawn_by_the_control_center_follows_it_in_and_out() {
     const RED: [u8; 3] = [0xff, 0, 0];
     let with = WithShell::configured(slowed);
