@@ -633,10 +633,14 @@ impl Overview {
     /// Whether a window selected is shown lifted, with its title: not on
     /// a Mobile display, where its card is labeled.
     pub fn lifts(&self, id: WindowId) -> bool {
+        !self.on_a_card(id)
+    }
+
+    fn on_a_card(&self, id: WindowId) -> bool {
         self.places
             .iter()
             .find(|place| place.id == id)
-            .is_none_or(|place| !self.views[place.view].one_each)
+            .is_some_and(|place| self.views[place.view].one_each)
     }
 
     /// The window whose close button shows: the pointer is over it, and
@@ -1285,7 +1289,8 @@ impl State {
         let streams = &self.shell.streams;
         overview.closer = kept
             .or(hovered)
-            .filter(|&id| streams.of_window(&self.shell.windows, id).is_none());
+            .filter(|&id| streams.of_window(&self.shell.windows, id).is_none())
+            .filter(|&id| !overview.on_a_card(id));
         if std::mem::replace(&mut overview.under_pointer, hovered) != hovered
             && let Some(hovered) = hovered
         {

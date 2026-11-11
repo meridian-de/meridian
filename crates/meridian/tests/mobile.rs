@@ -543,6 +543,26 @@ fn a_card_thrown_up_goes_on_up_as_its_window_closes() {
     );
 }
 
+#[test]
+fn a_card_in_a_mobile_display_s_app_switcher_has_no_close_button() {
+    let session = mobile();
+    let (_client, window) = session.open_window(Solid::new("only", 0x00FF00));
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let place = overview_place(&session, window.id).expect("a place for the card");
+    session.request(Request::Pointer(PointerAction::MoveTo {
+        x: f64::from(place.x + place.width / 2),
+        y: f64::from(place.y + place.height / 2),
+    }));
+    session.settle();
+    let corner = (place.x + place.width - 6, place.y + 6);
+    assert!(
+        greenish(session.screenshot().pixel(corner.0, corner.1)),
+        "a close button over the card's corner"
+    );
+}
+
 const HOME: [u8; 3] = [0x3B, 0x4C, 0x66];
 
 fn home_under_a_window(glass: bool) -> (Session, Running, Running) {
