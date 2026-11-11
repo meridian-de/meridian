@@ -124,10 +124,17 @@ impl State {
         else {
             return;
         };
-        self.launch_taken(&token.name, id, false);
         if token.for_input && token.made.elapsed() < TOKEN_LIFETIME {
+            // Brought back from home on a Mobile display, it grows out of the
+            // card as it did opening.
+            let home = self
+                .shell
+                .window(id)
+                .is_some_and(|window| window.aside && self.on_mobile(window));
+            self.launch_taken(&token.name, id, home);
             self.focus(Some(id));
         } else {
+            self.launch_taken(&token.name, id, false);
             self.want_attention(id);
         }
     }

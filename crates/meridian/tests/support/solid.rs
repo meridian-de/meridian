@@ -839,11 +839,43 @@ impl Solid {
     }
 }
 
+/// Activates a client's window with `token`, as an app started again
+/// brings forward the window it has open.
+pub fn activate(client: &Running, token: &str) {
+    let Heard::Opened {
+        surface,
+        activation,
+        ..
+    } = client.heard().wait_for("the window", |heard| {
+        matches!(
+            heard,
+            Heard::Opened {
+                shell: Shell::Toplevel(_),
+                ..
+            }
+        )
+    })
+    else {
+        unreachable!()
+    };
+    activation
+        .expect("xdg_activation_v1")
+        .activate(token.to_owned(), &surface);
+    let backend = surface
+        .backend()
+        .upgrade()
+        .expect("the client is connected");
+    Connection::from_backend(backend)
+        .flush()
+        .expect("the activation sent");
+}
+
 /// Changes a client's layer surface from the test, and commits the change.
 pub fn relayer(client: &Running, change: impl FnOnce(&zwlr_layer_surface_v1::ZwlrLayerSurfaceV1)) {
     let Heard::Opened {
         surface,
         shell: Shell::Layer(layer),
+        ..
     } = client.heard().wait_for("the layer surface", |heard| {
         matches!(
             heard,
@@ -1228,6 +1260,7 @@ impl Client {
         self.hear(Heard::Opened {
             surface: surface.clone(),
             shell: Shell::Toplevel(toplevel.clone()),
+            activation: self.activation.clone(),
         });
         self.windows.push(Window {
             surface,
@@ -1340,6 +1373,7 @@ impl Client {
         self.hear(Heard::Opened {
             surface: surface.clone(),
             shell: Shell::Layer(layer.clone()),
+            activation: self.activation.clone(),
         });
         self.windows.push(Window {
             surface,

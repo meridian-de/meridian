@@ -127,8 +127,10 @@ icons are as large as that leaves room for. A tap on an icon starts its
 app, a long press opens its menu, and a sideways swipe turns the page.
 A Mobile display has no app grid: Show Apps (Meta+A) goes home there.
 Home is where a finger flicked up from the bottom edge goes, every window
-on the display put aside; held still a moment before it lifts, it opens
-the overview.
+on the display shrinking into its app's icon; held still a moment before
+it lifts, it opens the overview. A tap on the icon of an app already
+running brings its window back out of the card the tap shows, as the app
+grew when it started.
 
 Three fingers up in the overview, on any display, bring the app grid in
 under the fingers: the cards rise a little and fade while the grid slides up

@@ -502,7 +502,7 @@ impl State {
         self.tidy_workspaces();
     }
 
-    fn mobile_icon(&self, id: WindowId) -> Option<Rectangle<i32, Logical>> {
+    pub(crate) fn mobile_icon(&self, id: WindowId) -> Option<Rectangle<i32, Logical>> {
         let mobile = self.mobile_output()?;
         let window = self.shell.window(id)?;
         if self.shell.workspaces.output_of(window.workspace) != Some(mobile.name().as_str()) {

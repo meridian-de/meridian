@@ -58,7 +58,7 @@ impl State {
             .flatten()
     }
 
-    fn on_mobile(&self, window: &Window) -> bool {
+    pub(crate) fn on_mobile(&self, window: &Window) -> bool {
         self.mobile_output()
             .is_some_and(|mobile| self.home_output(window).as_ref() == Some(&mobile))
     }

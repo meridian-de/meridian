@@ -1,6 +1,7 @@
 //! Showing the desktop: the windows of the workspaces shown move aside, off
-//! the nearest edge of their display, and come back when the shortcut is
-//! used again, or when a window opens or is focused.
+//! the nearest edge of their display, or on a Mobile display into their
+//! icons on home, and come back when the shortcut is used again, or when a
+//! window opens or is focused.
 
 use std::time::Instant;
 
@@ -48,8 +49,13 @@ impl State {
                     .and_then(|overview| overview.pose(id, now, pose))
                     .unwrap_or(pose)
             });
+            // On a Mobile display an app goes home into its icon there.
+            let to = match self.mobile_icon(id) {
+                Some(icon) => from.map(|from| from.iconified(icon)),
+                None => self.aside_pose(id),
+            };
             let motion = from
-                .zip(self.aside_pose(id))
+                .zip(to)
                 .and_then(|(from, to)| self.shell.motion(Kind::Minimize, from, Some(to)));
             if let Some(window) = self.shell.window_mut(id) {
                 window.aside = true;
@@ -92,9 +98,18 @@ impl State {
         }
         let now = Instant::now();
         for id in ids {
+            // On a Mobile display an app comes back out of the card a tap on
+            // its icon shows, or else out of its icon.
             let from = match self.shell.window(id) {
                 Some(window) if window.motion.is_some() => Some(window.pose(now)),
-                _ => self.aside_pose(id),
+                Some(window) => self
+                    .launch_pose(id, now)
+                    .or_else(|| {
+                        self.mobile_icon(id)
+                            .map(|icon| window.rest_pose().iconified(icon))
+                    })
+                    .or_else(|| self.aside_pose(id)),
+                None => None,
             };
             let motion = from.and_then(|from| self.shell.motion(Kind::Restore, from, None));
             if let Some(window) = self.shell.window_mut(id) {

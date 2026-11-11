@@ -234,24 +234,24 @@ impl State {
         {
             self.launch_taken(&token, id, true);
         }
-        let Some(card) = self.shell.launches.of_window(id) else {
+        let Some(from) = self.launch_pose(id, now) else {
             return false;
-        };
-        let (frame, ..) = card.shown(now);
-        let Some(window) = self.shell.window(id) else {
-            return false;
-        };
-        let here = window.target_pose();
-        let from = Pose {
-            frame,
-            alpha: 0.0,
-            ..here
         };
         let growing = self.shell.motion(Kind::Restore, from, None);
         if let Some(window) = self.shell.window_mut(id) {
             window.set_out(growing.as_ref());
         }
         true
+    }
+
+    pub(crate) fn launch_pose(&self, id: WindowId, now: Instant) -> Option<Pose> {
+        let (frame, ..) = self.shell.launches.of_window(id)?.shown(now);
+        let here = self.shell.window(id)?.target_pose();
+        Some(Pose {
+            frame,
+            alpha: 0.0,
+            ..here
+        })
     }
 }
 

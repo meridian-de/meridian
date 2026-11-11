@@ -19,7 +19,7 @@ use support::{
     canvas::{Painted, Pulled},
     close_to,
     heard::{Pointing, Touching},
-    solid::{Layered, Running},
+    solid::{self, Layered, Running},
     wait_until,
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -1853,6 +1853,83 @@ fn on_a_mobile_display_an_app_that_quits_shrinks_back_into_its_icon() {
     });
     assert!(shrinking, "the window faded where it was");
     assert!(!close_to(home, before), "the app before it came up");
+}
+
+#[test]
+fn on_a_mobile_display_an_app_sent_home_shrinks_back_into_its_icon() {
+    const LAUNCHED: u32 = 0x30a050;
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    let token = launch_token(&with, (40.0, 400.0, 40.0, 40.0), "launched");
+    let _app = session.open(Solid::new("launched", LAUNCHED).started_with(&token));
+    session.wait_window("launched");
+    let corner = (20, 60);
+    wait_until(
+        || {
+            close_to(
+                session.screenshot().pixel(corner.0, corner.1),
+                rgb(LAUNCHED),
+            )
+        },
+        "the window grown to fill the display",
+    );
+    assert_eq!(session.request(Request::Home), Response::Done);
+    let mut shrinking = false;
+    settled_after(session, corner, |image| {
+        let (top, icon) = (image.pixel(corner.0, corner.1), image.pixel(60, 420));
+        shrinking |= !close_to(top, rgb(LAUNCHED)) && close_to(icon, rgb(LAUNCHED));
+    });
+    assert!(shrinking, "the window went off the edge");
+}
+
+#[test]
+fn on_a_mobile_display_an_app_brought_back_from_home_grows_out_of_its_icon() {
+    const LAUNCHED: u32 = 0x30a050;
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    let icon = (40.0, 400.0, 40.0, 40.0);
+    let token = launch_token(&with, icon, "launched");
+    let app = session.open(
+        Solid::new("launched", LAUNCHED)
+            .started_with(&token)
+            .with_input(),
+    );
+    session.wait_window("launched");
+    let corner = (20, 60);
+    wait_until(
+        || {
+            close_to(
+                session.screenshot().pixel(corner.0, corner.1),
+                rgb(LAUNCHED),
+            )
+        },
+        "the window grown to fill the display",
+    );
+    assert_eq!(session.request(Request::Home), Response::Done);
+    settled_after(session, corner, |_| {});
+    // Started under another name, its card is the style's color, and the
+    // window can be told from it.
+    let again = launch_token(&with, icon, "again");
+    solid::activate(&app, &again);
+    // Below the icon, clear of the card's own icon on its way to the middle.
+    let below = (300, 520);
+    let green = |pixel: [u8; 3]| {
+        i32::from(pixel[1]) - i32::midpoint(i32::from(pixel[0]), i32::from(pixel[2]))
+    };
+    let mut from_the_edge = false;
+    wait_until(
+        || {
+            let image = session.screenshot();
+            let (edge, near) = (
+                image.pixel(corner.0, corner.1),
+                image.pixel(below.0, below.1),
+            );
+            from_the_edge |= green(edge) > green(near) + 24;
+            close_to(edge, rgb(LAUNCHED)) && close_to(near, rgb(LAUNCHED))
+        },
+        "the window back",
+    );
+    assert!(!from_the_edge, "the window came in from the edge");
 }
 
 fn settled_after(
