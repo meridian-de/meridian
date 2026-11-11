@@ -7,7 +7,7 @@
 //! every key typed there, in order; what the compositor needs to know of
 //! that, that there is text and that it has ended, it is told over the
 //! control socket. Over a Mobile display it is a sheet over the whole
-//! display instead (`sheet`).
+//! display instead, its field at the bottom (`sheet`).
 
 mod sheet;
 
@@ -663,12 +663,17 @@ impl Card {
         if self.listed {
             let results = self.results(style, width, grows_to);
             // Emptied, or before the card is drawn, the rows fold away
-            // under the field, as the card closes over them.
-            parts.push(if self.drawn && self.finding() {
+            // into the field, as the card closes over them.
+            let results = if self.drawn && self.finding() {
                 results
             } else {
                 results.cut_down(0.0)
-            });
+            };
+            if grows_to.is_some() {
+                parts.push(results);
+            } else {
+                parts.insert(0, results);
+            }
         }
         parts
     }
@@ -727,7 +732,7 @@ impl Card {
         let line = empty().least(0.0, 1.0).fill(Paint::Current(LINE));
         match grows_to {
             Some(most) => column([line, list.grows_to(most)]),
-            None => column([line, list.expand(true, true)]).expand(true, true),
+            None => column([list.grows_to(f32::INFINITY), line]),
         }
     }
 

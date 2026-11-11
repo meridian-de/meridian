@@ -414,11 +414,13 @@ fn an_app_pinned_from_search_on_a_mobile_display_goes_into_its_dock() {
     compositor.settle();
     compositor.type_text("beta");
     compositor.settle();
-    // The first row: under the bar's room, the field and the line.
-    let (x, y) = (200, 40 + 54 + 1 + 8 + 22);
+    // The one row: over the room under the field, the field and the line.
+    let height = compositor.outputs().remove(0).height;
+    let (x, y) = (200, height - 16 - 54 - 1 - 8 - 22);
     compositor.right_click(x, y);
     compositor.settle();
-    compositor.click(x + 60, y + MENU_FIRST + 2 * MENU_NEXT + 2 * MENU_RULE);
+    // With no room under the row, the menu opens over it, Pin to Dock last.
+    compositor.click(x + 60, y - 27);
     let mobile_dock = || {
         let mut command = searching.session.command("gsettings");
         command.args(["get", "org.meridian.mobile", "dock-apps"]);
@@ -751,7 +753,7 @@ fn sheet(searching: &Searching) -> Option<(i32, i32, i32, i32)> {
 }
 
 #[test]
-fn on_a_mobile_display_search_is_a_sheet_over_the_whole_display() {
+fn on_a_mobile_display_search_finds_above_its_field_at_the_bottom() {
     let searching = mobile();
     let compositor = searching.session.compositor();
     let output = compositor.outputs().remove(0);
@@ -765,12 +767,35 @@ fn on_a_mobile_display_search_is_a_sheet_over_the_whole_display() {
         let shot = compositor.screenshot();
         let backdrop = shot.pixel(low.0, low.1);
         assert_ne!(backdrop, home, "home showing low on the display");
-        let symbol =
-            |top: i32| (top..top + 54).any(|y| (20..40).any(|x| shot.pixel(x, y) != backdrop));
-        assert!(symbol(40), "no field under the bar");
-        assert!(!symbol(200), "a field lower down");
+        let shows = |shot: &Image, rows: std::ops::Range<i32>, across: std::ops::Range<i32>| {
+            rows.into_iter()
+                .any(|y| across.clone().any(|x| shot.pixel(x, y) != backdrop))
+        };
+        let bottom = output.height - 100..output.height;
+        assert!(
+            shows(&shot, bottom.clone(), 20..40),
+            "no field at the bottom"
+        );
+        assert!(!shows(&shot, 40..94, 20..40), "a field under the bar");
+        assert!(
+            !shows(&shot, 200..output.height - 160, 0..output.width),
+            "something found before anything is typed"
+        );
         compositor.type_text("beta");
         compositor.settle();
+        let shot = compositor.screenshot();
+        assert!(
+            shows(
+                &shot,
+                output.height - 200..output.height - 100,
+                0..output.width
+            ),
+            "nothing found above the field"
+        );
+        assert!(
+            !shows(&shot, 40..output.height / 2, 0..output.width),
+            "what is found not kept down by the field"
+        );
         compositor.key(ends, KeyAction::Tap);
         wait_until(&format!("the sheet gone by {ends}"), || {
             sheet(&searching).is_none()
@@ -778,6 +803,60 @@ fn on_a_mobile_display_search_is_a_sheet_over_the_whole_display() {
     }
     assert_eq!(searching.launches(BETA), 1);
     assert_eq!(searching.launches(ALPHA), 0);
+}
+
+fn home_field(searching: &Searching) -> Option<(i32, i32)> {
+    let compositor = searching.session.compositor();
+    let output = compositor.outputs().remove(0);
+    let shot = compositor.screenshot();
+    let across = |y: i32| {
+        let wallpaper = shot.pixel(1, y);
+        (output.width / 4..output.width * 3 / 4)
+            .step_by(4)
+            .all(|x| {
+                shot.pixel(x, y)
+                    .iter()
+                    .zip(wallpaper)
+                    .any(|(&channel, wallpaper)| channel.abs_diff(wallpaper) > 6)
+            })
+    };
+    let bottom = (output.height / 2..output.height)
+        .rev()
+        .find(|&y| across(y))?;
+    let top = (output.height / 2..bottom).rev().find(|&y| !across(y))?;
+    Some((output.width / 2, i32::midpoint(top, bottom)))
+}
+
+#[test]
+fn a_tap_on_home_s_search_field_brings_search() {
+    let searching = mobile();
+    let compositor = searching.session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let mut field = None;
+    wait_until("the field on home", || {
+        field = home_field(&searching);
+        field.is_some()
+    });
+    let set = |on: &str| {
+        let mut command = searching.session.command("gsettings");
+        command.args(["set", "org.meridian.mobile", "home-search", on]);
+        assert!(command.status().expect("gsettings runs").success());
+    };
+    set("false");
+    wait_until("the field gone", || home_field(&searching).is_none());
+    set("true");
+    wait_until("the field back", || home_field(&searching).is_some());
+    compositor.settle();
+    let (x, y) = home_field(&searching).expect("the field on home");
+    compositor.tap_touch(x, y);
+    let output = compositor.outputs().remove(0);
+    wait_until("the sheet", || {
+        sheet(&searching) == Some((0, 0, output.width, output.height))
+    });
+    compositor.type_text("alpha");
+    compositor.settle();
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("alpha started", || searching.launches(ALPHA) == 1);
 }
 
 #[test]

@@ -42,6 +42,11 @@
       <summary>The cells of each page of a Mobile display's home</summary>
       <description>Columns by rows, held upright. Icons are as large as the cells let them be.</description>
     </key>
+    <key name="home-search" type="b">
+      <default>true</default>
+      <summary>A search field on a Mobile display's home</summary>
+      <description>Over the page dots; tapped, it brings Search in over home.</description>
+    </key>
     <key name="dock-apps" type="as">
       <default>[]</default>
       <summary>The apps in the dock of a Mobile display</summary>

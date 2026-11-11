@@ -137,7 +137,16 @@ impl Page for Mobile {
                 bar,
             )
             .key("bar"),
-            group(style, gettext("Home"), "", [home]).key("home"),
+            group(
+                style,
+                gettext("Home"),
+                "",
+                [
+                    switch(style, mobile, "home-search", gettext("Search Field"), ""),
+                    home,
+                ],
+            )
+            .key("home"),
             group(style, gettext("Dock"), "", dock).key("dock"),
         ])
     }

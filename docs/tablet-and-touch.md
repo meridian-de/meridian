@@ -132,7 +132,8 @@ a little room before the next name, and cut short only past that. A tap
 on an icon starts its
 app, a long press opens its menu, and a sideways swipe turns the page.
 The dots under the pages show which one is shown, its dot drawn long, as
-the panel's workspace dots are.
+the panel's workspace dots are. Over the dots is a search field, which the
+Mobile page's Search Field switch takes away; a tap on it brings Search.
 A Mobile display has no app grid: Show Apps (Meta+A) goes home there.
 Home is where a finger flicked up from the bottom edge goes, every window
 on the display shrinking into its app's icon. While the finger moves, the
@@ -152,9 +153,11 @@ the fingers have gone. Let go past halfway, or flicked, it opens; let go
 sooner, it goes back. Three fingers down on the grid take it away again.
 
 A finger up anywhere on home brings Search up from the bottom edge in the
-same way, as a sheet over the whole screen with the field at its top and
-the keys up; its shortcut and the panel open it there by sliding it up, and
-a finger down over it, Escape or opening what it found take it back down.
+same way, as a sheet of glass over home, blurring it, with the field at its
+bottom just over the keys and what it finds listed above the field; home's
+search field, its shortcut and the panel open it there by sliding it up,
+and a finger down over it, Escape or opening what it found take it back
+down.
 
 A finger down from the top edge, or anywhere on home, brings the Control
 Center in the same way,

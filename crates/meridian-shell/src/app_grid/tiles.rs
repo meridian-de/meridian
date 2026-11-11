@@ -282,7 +282,7 @@ impl Grid {
                 let (columns, rows) = self.size;
                 let room = self.room();
                 let across = width - room.left - room.right;
-                let area = height - self.pages_top() - DOTS - room.below;
+                let area = height - self.pages_top() - self.field_room() - DOTS - room.below;
                 (
                     room.left + ((across - float(columns) * self.tiles.width()) / 2.0).floor(),
                     ((area - float(rows) * self.tiles.height()) / 2.0).floor(),

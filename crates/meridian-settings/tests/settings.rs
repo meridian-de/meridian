@@ -6840,8 +6840,9 @@ mod mobile {
     const BATTERY: i32 = 224;
     const HEIGHT: (i32, i32) = (1114, 280);
     const SIDE_ROOM: (i32, i32) = (1114, 334);
-    const HOME_GRID: (i32, i32) = (1150, 453);
-    const DOCK_STYLE: (i32, i32) = (1150, 571);
+    const SEARCH_FIELD: i32 = 453;
+    const HOME_GRID: (i32, i32) = (1150, 507);
+    const DOCK_STYLE: (i32, i32) = (1150, 625);
 
     fn on_a_phone() -> Settings {
         Settings::start(Session::builder().size(1600, 900).setting(
@@ -6909,6 +6910,13 @@ mod mobile {
             "32",
             "the panel's height"
         );
+    }
+
+    #[test]
+    fn home_s_search_field_is_switched_off() {
+        let settings = on_a_phone().at(Page::Mobile);
+        settings.click(SWITCH_X, SEARCH_FIELD);
+        settings.wait_value(SCHEMA, "home-search", "false");
     }
 
     #[test]

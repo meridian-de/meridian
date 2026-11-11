@@ -298,6 +298,7 @@ enum Message {
     DroppedOnFound(String, String),
     EdgeTurn,
     HomeSettings,
+    HomeSearch,
     HomeMade(wayland_client::protocol::wl_surface::WlSurface),
     Windows,
     OpenHeld(String),
@@ -796,6 +797,7 @@ impl Component for Grid {
             Message::Pinned => self.pinned_changed(),
             Message::Outputs(outputs) => self.outputs_changed(outputs),
             Message::HomeSettings => self.fit(),
+            Message::HomeSearch => self.open_search(),
             Message::HomeMade(surface) => self.home_made(surface),
             Message::Windows => {}
             Message::Typed(text) => self.typed(text),
@@ -977,7 +979,10 @@ impl Grid {
         } else {
             (self.search(style), style.card.foreground)
         };
-        let content = column([top, shown, dots])
+        let mut parts = vec![top, shown];
+        parts.extend(self.search_field(style));
+        parts.push(dots);
+        let content = column(parts)
             .foreground(foreground)
             .scale(scale)
             .opacity(opacity)

@@ -1,8 +1,9 @@
-//! Search over the whole of a Mobile display: a sheet with the field at
-//! its top, under the bar's room, and what it finds below, the keys up
-//! under it. A finger up on home brings it in, Meridian posing it while the
-//! finger has it; opened or closed otherwise, Meridian slides it up from
-//! the bottom edge and back down. A finger down on it takes it shut.
+//! Search over the whole of a Mobile display: a sheet of glass over home
+//! with the field at its bottom, over the keys, and what it finds above
+//! the field. A finger up on home brings it in, Meridian posing it while
+//! the finger has it; opened or closed otherwise, by home's own field
+//! too, Meridian slides it up from the bottom edge and back down. A finger
+//! down on it takes it shut.
 
 use meridian_toolkit::{
     Align, Output, Sides, Swipe, View, column, empty, overlay,
@@ -11,6 +12,8 @@ use meridian_toolkit::{
 
 use super::{ACTION, Card, Message, Way};
 use crate::{app_grid::Pull, session};
+
+const BELOW: f32 = 16.0;
 
 impl Card {
     pub(super) fn sheet_on(&self) -> Option<&Output> {
@@ -86,9 +89,10 @@ impl Card {
         let content = column(self.parts(style, width, None))
             .margin(Sides {
                 top: bar,
+                bottom: BELOW,
                 ..Sides::default()
             })
-            .align(Align::Fill, Align::Fill);
+            .align(Align::Fill, Align::End);
         overlay([
             empty().expand(true, true).part(style, Tier::Backdrop),
             content,
