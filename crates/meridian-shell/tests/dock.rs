@@ -171,6 +171,24 @@ impl Dock {
         })
     }
 
+    fn middle_of_dock(&self) -> Option<(i32, i32)> {
+        let image = self.screenshot();
+        let x = self.width / 2;
+        let wallpaper = image.pixel(2, self.height - 30);
+        let differs = |y: i32| {
+            image
+                .pixel(x, y)
+                .iter()
+                .zip(wallpaper)
+                .any(|(&channel, wallpaper)| channel.abs_diff(wallpaper) > 40)
+        };
+        let bottom = (self.height - 150..self.height)
+            .rev()
+            .find(|&y| differs(y))?;
+        let top = (self.height - 150..bottom).rev().find(|&y| !differs(y))?;
+        Some((x, i32::midpoint(top, bottom)))
+    }
+
     fn usable(&self) -> Rect {
         self.session.compositor().outputs()[0].usable
     }
@@ -659,6 +677,49 @@ fn show_apps_on_a_mobile_display_goes_home() {
         .into_iter()
         .any(|layer| layer.namespace == "app-grid" && layer.keyboard == "exclusive");
     assert!(!grid_held, "the grid opened");
+}
+
+#[test]
+fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
+    let dock = Dock::start_mobile(
+        Dock::builder()
+            .size(400, 869)
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/mobile",
+                "dock-apps",
+                &format!("['{ALPHA}.desktop']"),
+            )
+            .setting(
+                "org/meridian/dock",
+                "app-grid-order",
+                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+            ),
+    );
+    let mut docked = None;
+    wait_until("the dock's app", || {
+        docked = dock.middle_of_dock();
+        docked.is_some()
+    });
+    wait_until("an icon on home", || dock.first_home_icon().is_some());
+    dock.settle();
+    let docked = dock.middle_of_dock().expect("the dock's app");
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged(docked, (dock.width / 2, dock.height / 3));
+    dock.settle();
+    compositor.release();
+    wait_until("Alpha out of the dock", || {
+        dock.setting("org.meridian.mobile", "dock-apps") == "@as []"
+    });
+    dock.settle();
+    let (x, y) = dock.first_home_icon().expect("an icon on home");
+    compositor.hold_dragged((x + 4, y + 12), (dock.width / 2 + 16, docked.1));
+    compositor.move_pointer(dock.width / 2 + 18, docked.1);
+    dock.settle();
+    compositor.release();
+    wait_until("an app in the dock", || {
+        dock.setting("org.meridian.mobile", "dock-apps") != "@as []"
+    });
 }
 
 #[test]
