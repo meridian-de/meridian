@@ -703,10 +703,12 @@ impl State {
             }
         }
         // The app shown on a Mobile display gone, home shows: no other app
-        // comes up in its place.
+        // comes up in its place. In the app switcher the card beside it
+        // takes its place instead.
         if let Some(mobile) = mobile
             && let Some(row) = self.shell.workspaces.row(&mobile)
             && shown_before.is_some_and(|before| before != row.active())
+            && !self.overview_active()
         {
             self.put_aside_at_once(&mobile);
         }

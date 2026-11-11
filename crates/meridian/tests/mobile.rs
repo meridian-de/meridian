@@ -560,6 +560,35 @@ fn a_mobile_display_s_app_switcher_goes_home_as_its_last_card_is_thrown_away() {
 }
 
 #[test]
+fn the_app_switcher_shows_the_other_cards_once_one_is_thrown_away() {
+    let session = mobile();
+    let (_first, _) = session.open_window(Solid::new("first", 0xFF0000));
+    let (_second, _) = session.open_window(Solid::new("second", 0x0000FF));
+    let (_third, _) = session.open_window(Solid::new("third", 0x00FF00));
+    wait_until(|| workspaces(&session) == (3, 3), "three workspaces");
+    session.request(Request::Home);
+    session.settle();
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let (width, height) = session.size;
+    let middle = || session.screenshot().pixel(width / 2, height / 2);
+    assert!(greenish(middle()), "the last app's card not in the middle");
+    slow_hold(&session, (width / 2, height / 2), (0, 4 - height / 2));
+    let_go(&session);
+    wait_until(|| session.windows().len() == 2, "the third window closed");
+    wait_until(
+        || {
+            session.settle();
+            let [red, _, blue] = middle();
+            red > 200 || blue > 200
+        },
+        "another card in the middle",
+    );
+    assert!(overview_open(&session), "the overview closed");
+}
+
+#[test]
 fn a_card_close_all_threw_up_whose_window_stays_comes_back() {
     let session = mobile();
     let (_client, window) = session.open_window(Solid::new("kept", 0x00FF00).staying_open());
