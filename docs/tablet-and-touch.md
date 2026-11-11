@@ -90,7 +90,9 @@ in over the card. The colour is the one along the top of the app's window
 the last time it showed, or the colour of windows in the style the first
 time. An app that ends without opening a window, or opens none within ten
 seconds, has its card go back into the icon. Any other window is there at
-once.
+once. As an app grows over home, home recedes a little and blurs, or with
+Glass off darkens, as far as the app covers it, and comes forward again as
+an app goes back into its icon.
 
 The panel on a Mobile display has no background of its own, whatever its
 style: the room above each app's window, under the panel, is drawn in the

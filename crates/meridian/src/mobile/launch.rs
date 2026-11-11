@@ -59,12 +59,21 @@ impl Card {
     /// Where it is at `now`, how round, and how much of it shows.
     pub fn shown(&self, now: Instant) -> (Rectangle<f64, Logical>, f64, f32) {
         let frame = self.frame.value(now);
-        let reach = (self.to.size.w - self.from.size.w).max(1.0);
-        let grown = ((frame.size.w - self.from.size.w) / reach).clamp(0.0, 1.0);
-        let radius = (1.0 - grown) * self.from.size.w.min(self.from.size.h) * ICON_ROUNDING;
+        let radius =
+            (1.0 - self.grown(frame)) * self.from.size.w.min(self.from.size.h) * ICON_ROUNDING;
         #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
         let alpha = self.alpha.value(now).clamp(0.0, 1.0) as f32;
         (frame, radius, alpha)
+    }
+
+    fn grown(&self, frame: Rectangle<f64, Logical>) -> f64 {
+        let reach = (self.to.size.w - self.from.size.w).max(1.0);
+        ((frame.size.w - self.from.size.w) / reach).clamp(0.0, 1.0)
+    }
+
+    /// How far it covers home at `now`, from 0 to 1.
+    pub fn covering(&self, now: Instant) -> f64 {
+        self.grown(self.frame.value(now))
     }
 
     /// Where its icon is: as large as the one it came from, in its middle.

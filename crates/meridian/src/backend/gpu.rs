@@ -903,6 +903,19 @@ impl Gpu {
                 room: panel.room,
             }))
             .collect();
+        let size = output.current_transform().transform_size(
+            output
+                .current_mode()
+                .map(|mode| mode.size)
+                .unwrap_or_default(),
+        );
+        render::receded::recede(
+            &mut self.renderer,
+            target,
+            size,
+            &mut painted,
+            &mut panes.home,
+        );
         let before = painted.elements.len();
         glass::frost(
             &mut self.renderer,
@@ -917,12 +930,6 @@ impl Gpu {
         );
         painted.wallpaper += painted.elements.len() - before;
         let scale = Scale::from(output.current_scale());
-        let size = output.current_transform().transform_size(
-            output
-                .current_mode()
-                .map(|mode| mode.size)
-                .unwrap_or_default(),
-        );
         if matches!(shell.pick, Some((Pick::Color, _)))
             && output_area(output).to_f64().contains(shell.pointer)
             && let Some(loupe) = loupe::element(

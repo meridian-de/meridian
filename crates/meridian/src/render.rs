@@ -7,6 +7,7 @@ pub mod icon;
 pub mod lamp;
 pub mod loupe;
 pub mod raster;
+pub mod receded;
 pub mod rounded;
 pub mod shadow;
 pub mod shelves;
@@ -133,6 +134,8 @@ pub struct Painted {
     pub elements: Vec<OutputElement>,
     pub cursor: Range<usize>,
     pub wallpaper: usize,
+    /// Home on a Mobile display, while an app covers part of it.
+    pub home: Option<receded::Receding>,
 }
 
 impl Painted {
@@ -237,6 +240,7 @@ pub fn output_elements(
             wallpaper: painter.elements.len(),
             elements: painter.finished(),
             cursor,
+            home: None,
         };
     }
     if let Some(icon) = &shell.drag_icon {
@@ -425,15 +429,35 @@ pub fn output_elements(
         painter.overview_backdrop(output, overview, shell, bounds, &ringed);
     }
     // In the overview they are in the cards, which shrink with them.
+    let home = painter.elements.len();
+    let mut covered = None;
     if overview.is_none_or(|overview| overview.cards(output, now).is_empty()) {
         painter.layers(output, &BELOW, shell);
+        // Home recedes as an app grows over it or shrinks back into it.
+        #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
+        let share = shell.home_covered(output, now) as f32;
+        covered = (share > 0.0 && share < 1.0).then_some(share);
     }
     let wallpaper = painter.elements.len();
+    let glass = shell.desktop.glass;
+    if let Some(covered) = covered.filter(|_| glass) {
+        painter.frosted_wallpaper(output, shell, bounds, covered);
+    }
+    let receding = covered.map(|covered| receded::Receding {
+        first: painter
+            .elements
+            .get(home)
+            .filter(|_| home < wallpaper)
+            .map(|first| first.id),
+        covered,
+        glass,
+    });
     painter.wallpaper(output, shell, bounds);
     Painted {
         elements: painter.finished(),
         cursor,
         wallpaper,
+        home: receding,
     }
 }
 
@@ -461,6 +485,7 @@ pub fn cursor_elements(
         cursor: 0..elements.len(),
         wallpaper: elements.len(),
         elements,
+        home: None,
     }
 }
 
@@ -1853,6 +1878,33 @@ impl<'a> Painter<'a> {
             }
         }
         self.posed_surface_tree(surface.wl_surface(), physical(origin), alpha, posing);
+    }
+
+    fn frosted_wallpaper(
+        &mut self,
+        output: &Output,
+        shell: &Shell,
+        bounds: Rectangle<i32, Logical>,
+        covered: f32,
+    ) {
+        let backing = wallpaper::backing(
+            self.renderer,
+            &self.assets.wallpaper,
+            true,
+            output,
+            &shell.wallpaper.look,
+            shell.wallpaper.picture.as_ref(),
+            bounds,
+            0,
+        );
+        match backing {
+            Ok(backing) => {
+                if let Some((id, texture)) = backing.and_then(|backing| backing.frosted) {
+                    self.texture(id, output_area(output).to_f64(), &texture, covered);
+                }
+            }
+            Err(error) => tracing::warn!("cannot blur the wallpaper: {error}"),
+        }
     }
 
     fn card_layers(&mut self, output: &Output, shell: &Shell, card: &CardShown, cover: f32) {

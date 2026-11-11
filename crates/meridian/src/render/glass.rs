@@ -4,7 +4,7 @@
 //! the same blur.
 
 mod backdrop;
-mod chain;
+pub(super) mod chain;
 mod gauge;
 mod pane;
 
@@ -43,7 +43,7 @@ use crate::{
 /// what it has.
 const SLACK: i32 = 32;
 const SPARE_FOR: Duration = Duration::from_secs(30);
-const WALLPAPER_FROST: u32 = 5;
+pub(super) const WALLPAPER_FROST: u32 = 5;
 const CLEAREST: f64 = 1.5;
 
 /// What an output keeps of the glass on it from frame to frame, by the
@@ -56,6 +56,8 @@ pub struct Panes {
     gauges: HashMap<Id, Gauge>,
     tints: HashMap<Id, Gauge>,
     tops: HashMap<WindowId, (Gauge, u64)>,
+    /// Home on a Mobile display while an app covers part of it.
+    pub home: Option<super::receded::Picture>,
 }
 
 impl Panes {
@@ -786,30 +788,44 @@ pub fn frosted(renderer: &mut Renderer, picture: &Texture) -> Result<Texture, Vu
     let size = Size::from((width.cast_signed(), height.cast_signed()));
     let mut chain = Chain::new(renderer, size, WALLPAPER_FROST, 1.0, false)?;
     chain.blur(renderer, picture, &[Rectangle::from_size(size)])?;
-    let blurred = chain.blurred().clone();
-    let (width, height) = blurred.size();
-    let half = Size::<f64, Physical>::from((f64::from(width), f64::from(height)));
+    let (width, height) = chain.blurred().size();
     let encoded = renderer::texture(
         renderer,
         "frosted wallpaper",
         (width.cast_signed(), height.cast_signed()),
     )?;
+    encode(renderer, chain.blurred(), &encoded)?;
+    Ok(encoded)
+}
+
+/// Draws `blurred`, in light, into `encoded`, as large, encoded again to be
+/// drawn as a picture.
+///
+/// # Errors
+/// When the GPU refuses the pass.
+pub(super) fn encode(
+    renderer: &mut Renderer,
+    blurred: &Texture,
+    encoded: &Texture,
+) -> Result<(), VulkanError> {
+    let (width, height) = blurred.size();
+    let size = Size::<f64, Physical>::from((f64::from(width), f64::from(height)));
     scene::pass(
         renderer,
         &glass::SHADER,
         &pane_params(
-            half,
+            size,
             (0.0, 0.0),
-            (half.w, half.h),
+            (size.w, size.h),
             [0.0; 4],
             Contrast::None,
             0.0,
             1.0,
         ),
-        Some(&blurred),
-        &encoded,
+        Some(blurred),
+        encoded,
     )?;
-    Ok(encoded)
+    Ok(())
 }
 
 fn grown(rect: Rectangle<i32, Physical>, by: i32) -> Rectangle<i32, Physical> {

@@ -1747,6 +1747,38 @@ fn settled_after(
 }
 
 #[test]
+fn on_a_mobile_display_home_darkens_behind_an_app_going_back_into_its_icon() {
+    const LAUNCHED: u32 = 0x30a050;
+    let with = WithShell::configured(|config| {
+        slowed(config);
+        config.desktop.glass = false;
+    });
+    let session = &with.probe.session;
+    let far = (session.size.0 - 20, session.size.1 / 2);
+    let token = launch_token(&with, (40.0, 400.0, 40.0, 40.0), "launched");
+    let app = session.open(Solid::new("launched", LAUNCHED).started_with(&token));
+    session.wait_window("launched");
+    wait_until(
+        || close_to(session.screenshot().pixel(far.0, far.1), rgb(LAUNCHED)),
+        "the window grown to fill the display",
+    );
+    app.kill();
+    let mut seen = Vec::new();
+    let bare = settled_after(session, far, |image| seen.push(image.pixel(far.0, far.1)));
+    let darker = |pixel: &[u8; 3]| {
+        pixel
+            .iter()
+            .zip(bare)
+            .all(|(&shown, bare)| shown + 12 < bare)
+    };
+    assert!(
+        seen.iter()
+            .any(|shown| darker(shown) && !close_to(*shown, rgb(LAUNCHED))),
+        "home never darkened: {seen:?} beside {bare:?}"
+    );
+}
+
+#[test]
 fn on_a_mobile_display_a_launch_fills_the_display_with_a_card_until_its_app_ends() {
     let with = WithShell::configured(|config| {
         mobile(config);

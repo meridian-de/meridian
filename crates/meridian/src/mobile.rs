@@ -19,6 +19,7 @@
 //! their server has one scale for all of them.
 
 pub mod launch;
+mod receding;
 mod told;
 
 use tracing::debug;

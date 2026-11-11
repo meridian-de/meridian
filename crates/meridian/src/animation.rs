@@ -269,6 +269,18 @@ impl Motion {
         true
     }
 
+    /// How much of the way the window is to showing whole at its place,
+    /// from 0 where it comes out of or goes into, at `now`: whole all the
+    /// while it only moves or changes shape.
+    pub fn shown(&self, now: Instant) -> f64 {
+        let along = self.along.value(now).clamp(0.0, 1.0);
+        match self.kind {
+            Kind::Restore | Kind::Unbend | Kind::Appear => along,
+            Kind::Close | Kind::Minimize | Kind::Bend | Kind::Return => 1.0 - along,
+            Kind::Reshape | Kind::Spread => 1.0,
+        }
+    }
+
     /// How much of the window as it was still shows over it, reshaped.
     pub fn reshaping(&self, now: Instant) -> Option<f64> {
         (self.kind == Kind::Reshape).then(|| 1.0 - self.along.value(now).clamp(0.0, 1.0))
