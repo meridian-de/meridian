@@ -155,6 +155,22 @@ impl Dock {
         self.session.compositor().settle();
     }
 
+    fn first_home_icon(&self) -> Option<(i32, i32)> {
+        let image = self.screenshot();
+        let wallpaper = image.pixel(2, self.height / 2);
+        (60..self.height / 2).find_map(|y| {
+            (0..self.width / 4)
+                .find(|&x| {
+                    image
+                        .pixel(x, y)
+                        .iter()
+                        .zip(wallpaper)
+                        .any(|(&channel, wallpaper)| channel.abs_diff(wallpaper) > 40)
+                })
+                .map(|x| (x, y))
+        })
+    }
+
     fn usable(&self) -> Rect {
         self.session.compositor().outputs()[0].usable
     }
@@ -442,6 +458,59 @@ fn a_phone_s_dock_holds_the_pinned_apps_alone() {
         None,
         "the unpinned app on the dock"
     );
+}
+
+#[test]
+fn a_mobile_display_s_home_starts_the_apps_not_in_its_dock() {
+    let dock = Dock::start_mobile(
+        Dock::builder()
+            .size(400, 869)
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/dock",
+                "app-grid-order",
+                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+            ),
+    );
+    let home = || {
+        dock.session
+            .compositor()
+            .layers()
+            .into_iter()
+            .find(|layer| layer.namespace == "home")
+    };
+    wait_until("home", || home().is_some_and(|home| home.width == 400));
+    assert_eq!(home().map(|home| home.layer), Some("bottom".to_owned()));
+    dock.settle();
+    // The first icon under the bar: of the second app in order, the first
+    // being in the dock.
+    let drawn = dock.first_home_icon().expect("an icon on home");
+    dock.click((drawn.0 + 4, drawn.1 + 12));
+    dock.wait_launched(BETA);
+    assert_eq!(dock.launches(ALPHA), 0, "the app in the dock started");
+    dock.gsettings("org.meridian.behaviour", "layout", "desktop");
+    wait_until("home gone", || home().is_none());
+}
+
+#[test]
+fn home_s_icons_grow_with_fewer_columns() {
+    let dock = Dock::start_mobile(Dock::builder().size(400, 869).setting(
+        "org/meridian/behaviour",
+        "device-type",
+        "'phone'",
+    ));
+    let mut first = None;
+    wait_until("an icon on home", || {
+        first = dock.first_home_icon();
+        first.is_some()
+    });
+    dock.settle();
+    let (x, y) = dock.first_home_icon().expect("an icon on home");
+    dock.gsettings("org.meridian.mobile", "home-grid", "3x4");
+    wait_until("the icon larger, further down and right", || {
+        dock.first_home_icon()
+            .is_some_and(|(across, down)| across > x && down > y)
+    });
 }
 
 /// A Mobile display's dock holds apps of its own, apart from those pinned

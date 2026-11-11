@@ -36,7 +36,7 @@ use self::{
 };
 use crate::{
     Shell,
-    app_grid::{AppGrid, Pull},
+    app_grid::{AppGrid, Home, Pull},
     apps,
     bar::dots,
     edge::{Edge, Look},
@@ -96,8 +96,9 @@ impl Dock {
             );
         }
         let app_grid = AppGrid::new(shell, settings.as_ref());
+        let home = Home::new(shell, settings.as_ref());
         let app = App::new(&shell.display, |sender| {
-            Row::new(sender, shell, settings.clone(), Rc::clone(&app_grid))
+            Row::new(sender, shell, settings.clone(), Rc::clone(&app_grid), home)
         });
         let sender = app.sender();
         app_grid.connect_shown(move |shown| sender.send(Message::OverAppGrid(shown)));
@@ -314,6 +315,7 @@ struct Row {
     settings: Option<gio::Settings>,
     mobile: Option<gio::Settings>,
     app_grid: Rc<AppGrid>,
+    home: Rc<Home>,
     enabled: Option<Rc<Enabled>>,
     row: Vec<Item>,
     folders: HashMap<String, Folder>,
@@ -371,6 +373,7 @@ impl Row {
         shell: &Rc<Shell>,
         settings: Option<gio::Settings>,
         app_grid: Rc<AppGrid>,
+        home: Rc<Home>,
     ) -> Self {
         sender.send(Message::Refresh);
         sender.send(Message::Settings);
@@ -380,6 +383,7 @@ impl Row {
             settings,
             mobile: crate::mobile::settings(),
             app_grid,
+            home,
             enabled: None,
             row: Vec::new(),
             folders: HashMap::new(),
@@ -562,6 +566,9 @@ impl Row {
         let was_mobile = self.on_mobile();
         self.outputs = outputs;
         if self.on_mobile() != was_mobile {
+            // Home is told where the dock reaches once it is on the Mobile
+            // display.
+            self.told_grid = None;
             self.refresh();
             self.apply_visibility();
         }
@@ -982,6 +989,10 @@ impl Row {
         if self.told_grid.replace((edge, depth)) != Some((edge, depth)) {
             #[expect(clippy::cast_precision_loss, reason = "a distance on a display")]
             self.app_grid.keep_clear_of_dock(edge, depth as f32);
+            if self.on_mobile() {
+                #[expect(clippy::cast_precision_loss, reason = "a distance on a display")]
+                self.home.keep_clear_of_dock(edge, depth as f32);
+            }
         }
         let reach = if along_bottom { depth } else { 0 };
         if self.surface.is_some() && self.told_reach.replace(reach) != Some(reach) {

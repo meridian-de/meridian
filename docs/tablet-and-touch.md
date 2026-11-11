@@ -100,9 +100,15 @@ or flicked it slides down and out as its window closes. Let go sooner it
 springs back, and so does a card whose app keeps its window open, to ask
 about unsaved work for instance.
 
-Home is the desktop with every window on the display put aside, where a
-finger flicked up from the bottom edge goes; held still a moment before it
-lifts, it opens the overview.
+Home is under the windows: every app's icon on pages over the wallpaper,
+with the folders and in the order the app grid keeps, the dock along the
+bottom. An app in the dock is not on the pages. The Mobile page's Home Grid
+sets how many columns and rows of icons a page has, held upright, and the
+icons are as large as that leaves room for. A tap on an icon starts its
+app, a long press opens its menu, and a sideways swipe turns the page.
+Home is where a finger flicked up from the bottom edge goes, every window
+on the display put aside; held still a moment before it lifts, it opens
+the overview.
 
 Three fingers up in the overview, on any display, bring the app grid in
 under the fingers: the cards rise a little and fade while the grid slides up

@@ -7,7 +7,7 @@ use meridian_toolkit::{Sender, View, preferences_page, style::Style, switch_row}
 
 use crate::{
     edge_style::{self, EdgeStyle, Keys},
-    rows::{Choice, group, installed_settings, scale, switch},
+    rows::{Choice, choices, group, installed_settings, scale, switch},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -46,6 +46,8 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         mobile,
     })
 }
+
+const HOME_GRIDS: [&str; 8] = ["3x4", "4x3", "4x6", "5x4", "5x5", "5x6", "6x5", "6x6"];
 
 fn dock_styles(_: &gio::Settings) -> Vec<Choice> {
     vec![
@@ -110,6 +112,19 @@ impl Page for Mobile {
                 (0.0, MOST_SIDE_ROOM),
             ),
         ];
+        let home = choices(
+            ui,
+            style,
+            mobile,
+            "home-grid",
+            gettext("Home Grid"),
+            gettext("Columns by rows, upright"),
+            HOME_GRIDS
+                .into_iter()
+                .map(|grid| Choice::new(grid, grid.replace('x', "\u{d7}")))
+                .collect(),
+            None,
+        );
         let dock = self.dock_style.rows(ui, style);
         preferences_page([
             group(
@@ -122,6 +137,7 @@ impl Page for Mobile {
                 bar,
             )
             .key("bar"),
+            group(style, gettext("Home"), "", [home]).key("home"),
             group(style, gettext("Dock"), "", dock).key("dock"),
         ])
     }

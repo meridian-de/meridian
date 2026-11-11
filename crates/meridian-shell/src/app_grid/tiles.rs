@@ -13,12 +13,12 @@ use meridian_toolkit::{
     Spring, View,
     canvas::{DropShadow, Point},
     entry, grid, icon, label, overlay, row,
-    style::{Style, Tier},
+    style::{Shadow, Style, Tier},
 };
 
 use super::{
-    DOTS, FOLDER_DOTS_ABOVE, FOLDER_PADDING, FOLDER_TITLE, FOLDER_TITLE_BELOW, Grid, ICON_SIZE,
-    Message, PAGES_TOP, Tile, Tiles, cell, drags::Board, float, folders::Folder,
+    DOTS, FOLDER_DOTS_ABOVE, FOLDER_PADDING, FOLDER_TITLE, FOLDER_TITLE_BELOW, Grid, Message,
+    PAGES_TOP, TILE_HEIGHT, Tile, Tiles, cell, drags::Board, float, folders::Folder,
 };
 use crate::apps;
 
@@ -112,7 +112,9 @@ impl Grid {
             .is_some_and(|lifted| lifted.key == key && lifted.board == board && !lifted.let_go);
         let menu_key = key.clone();
         let tiles = self.tiles;
-        let mut button = overlay([face(style, tile, tiles).align(Align::Center, Align::Center)])
+        let mut button =
+            overlay([face(style, tile, tiles, self.name_shadow(style))
+                .align(Align::Center, Align::Center)])
             .least(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
             .radius(TILE_RADIUS)
             .icon_control(style, chosen || onto)
@@ -237,6 +239,22 @@ impl Grid {
         self.renamed_by_finger && self.keyboard.0 && !opens_by_itself
     }
 
+    fn name_shadow(&self, style: &Style) -> Option<Shadow> {
+        if self.home.is_some() {
+            Some(super::home::NAME_SHADOW)
+        } else {
+            style.backdrop.text_shadow
+        }
+    }
+
+    pub(super) fn pages_top(&self) -> f32 {
+        if self.home.is_some() {
+            self.bar_height()
+        } else {
+            PAGES_TOP
+        }
+    }
+
     pub(super) fn size_of(&self, board: Board) -> (usize, usize) {
         match board {
             Board::Pages => self.size,
@@ -251,7 +269,7 @@ impl Grid {
                 let (columns, rows) = self.size;
                 let room = self.room();
                 let across = width - room.left - room.right;
-                let area = height - PAGES_TOP - DOTS - room.below;
+                let area = height - self.pages_top() - DOTS - room.below;
                 (
                     room.left + ((across - float(columns) * self.tiles.width()) / 2.0).floor(),
                     ((area - float(rows) * self.tiles.height()) / 2.0).floor(),
@@ -264,7 +282,7 @@ impl Grid {
     pub(super) fn corner_of(&self, board: Board) -> (f32, f32) {
         let (x, y) = self.corner_in_page(board);
         match board {
-            Board::Pages => (x, PAGES_TOP + y),
+            Board::Pages => (x, self.pages_top() + y),
             Board::Folder => {
                 let (left, top, _, _) = self.folder_card_bounds();
                 (
@@ -309,13 +327,13 @@ impl Grid {
     }
 }
 
-fn face(style: &Style, tile: &Tile, tiles: Tiles) -> View<Message> {
+fn face(style: &Style, tile: &Tile, tiles: Tiles, shadow: Option<Shadow>) -> View<Message> {
     let mut name = label(tile.name())
         .font(HEADING_FONT)
         .ellipsize()
         .at_most(tiles.width() - BUTTON_INSET - 2.0 * BUTTON_PADDING)
         .align(Align::Center, Align::Start);
-    if let Some(shadow) = style.backdrop.text_shadow {
+    if let Some(shadow) = shadow {
         name = name.drop_shadow(DropShadow {
             offset: Point {
                 x: shadow.x,
@@ -364,7 +382,10 @@ fn marked<M: 'static>(app: &gio_unix::DesktopAppInfo, icon: View<M>) -> View<M> 
 }
 
 fn folder_icon<M: 'static>(style: &Style, folder: &Folder, tiles: Tiles) -> View<M> {
-    let (preview, spacing) = (PREVIEW_SIZE * tiles.scale, PREVIEW_SPACING * tiles.scale);
+    let (preview, spacing) = (
+        PREVIEW_SIZE * tiles.scale(),
+        PREVIEW_SPACING * tiles.scale(),
+    );
     let inset = (tiles.icon() - 3.0 * preview - 2.0 * spacing) / 2.0;
     let previews = grid(
         folder
@@ -383,12 +404,12 @@ fn folder_icon<M: 'static>(style: &Style, folder: &Folder, tiles: Tiles) -> View
     });
     overlay([previews])
         .least(tiles.icon(), tiles.icon())
-        .radius(FOLDER_ICON_RADIUS * tiles.scale)
+        .radius(FOLDER_ICON_RADIUS * tiles.scale())
         .part(style, Tier::Bar)
 }
 
 impl Tiles {
     pub(super) fn icon_middle(self) -> f32 {
-        ICON_MIDDLE + (self.icon() - ICON_SIZE) / 2.0
+        ICON_MIDDLE + (self.height() - TILE_HEIGHT) / 2.0
     }
 }

@@ -27,6 +27,21 @@
       <default>false</default>
       <summary>Write the battery's percentage on a Mobile display's bar</summary>
     </key>
+    <key name="home-grid" type="s">
+      <choices>
+        <choice value="3x4"/>
+        <choice value="4x3"/>
+        <choice value="4x6"/>
+        <choice value="5x4"/>
+        <choice value="5x5"/>
+        <choice value="5x6"/>
+        <choice value="6x5"/>
+        <choice value="6x6"/>
+      </choices>
+      <default>'4x6'</default>
+      <summary>The cells of each page of a Mobile display's home</summary>
+      <description>Columns by rows, held upright. Icons are as large as the cells let them be.</description>
+    </key>
     <key name="dock-apps" type="as">
       <default>[]</default>
       <summary>The apps in the dock of a Mobile display</summary>

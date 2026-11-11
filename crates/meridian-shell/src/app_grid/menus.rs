@@ -98,11 +98,7 @@ impl Grid {
             return;
         };
         match choice {
-            AppChoice::Pin(pinned) => {
-                if let Some(settings) = &self.settings {
-                    apps::pin_to_dock(settings, key, *pinned);
-                }
-            }
+            AppChoice::Pin(pinned) => self.pin(key, *pinned),
             AppChoice::NewWindow => {
                 apps::launch(&app, true);
                 self.started(&app);
@@ -123,7 +119,25 @@ impl Grid {
         }
     }
 
+    /// The apps pinned to the dock: home's the Mobile display's own few.
     pub(super) fn pinned(&self) -> Vec<String> {
-        self.settings.as_ref().map_or_else(Vec::new, apps::pinned)
+        let pinned = || self.settings.as_ref().map_or_else(Vec::new, apps::pinned);
+        match self.home.as_ref().and_then(|home| home.mobile.as_ref()) {
+            Some(mobile) => crate::mobile::dock_apps(mobile, pinned),
+            None => pinned(),
+        }
+    }
+
+    fn pin(&self, key: &str, pinned: bool) {
+        if let Some(mobile) = self.home.as_ref().and_then(|home| home.mobile.as_ref()) {
+            let mut ids = self.pinned();
+            ids.retain(|kept| kept != key);
+            if pinned {
+                ids.push(key.to_owned());
+            }
+            crate::mobile::set_dock_apps(mobile, &ids);
+        } else if let Some(settings) = &self.settings {
+            apps::pin_to_dock(settings, key, pinned);
+        }
     }
 }

@@ -6840,7 +6840,8 @@ mod mobile {
     const BATTERY: i32 = 224;
     const HEIGHT: (i32, i32) = (1114, 280);
     const SIDE_ROOM: (i32, i32) = (1114, 334);
-    const DOCK_STYLE: (i32, i32) = (1150, 452);
+    const HOME_GRID: (i32, i32) = (1150, 453);
+    const DOCK_STYLE: (i32, i32) = (1150, 571);
 
     fn in_layout(layout: &str) -> Settings {
         Settings::start(Session::builder().size(1600, 900).setting(
@@ -6908,6 +6909,14 @@ mod mobile {
             "32",
             "the panel's height"
         );
+    }
+
+    #[test]
+    fn home_s_grid_is_chosen() {
+        let settings = in_layout("'mobile'").at(Page::Mobile);
+        settings.click_to_open(HOME_GRID.0, HOME_GRID.1);
+        settings.keys(&["End", "Return"]);
+        settings.wait_value(SCHEMA, "home-grid", "'6x6'");
     }
 
     #[test]
