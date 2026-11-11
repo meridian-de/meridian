@@ -1469,12 +1469,16 @@ impl State {
         if let Some(workspace) = workspace {
             self.overview_workspace(workspace);
             self.close_overview(self.focused());
-        } else {
-            let chosen =
-                self.shell.overview.as_ref().and_then(|overview| {
-                    overview.place_at(&self.shell.windows, point, Instant::now())
-                });
-            self.close_overview(chosen);
+            return;
+        }
+        let chosen = self
+            .shell
+            .overview
+            .as_ref()
+            .and_then(|overview| overview.place_at(&self.shell.windows, point, Instant::now()));
+        self.close_overview(chosen);
+        if chosen.is_none() {
+            self.go_home();
         }
     }
 

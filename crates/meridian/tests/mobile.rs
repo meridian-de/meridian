@@ -597,6 +597,22 @@ fn home_shows_blurred_behind_a_mobile_display_s_app_switcher_with_glass() {
     );
 }
 
+#[test]
+fn a_tap_beside_the_cards_of_a_mobile_display_s_app_switcher_goes_home() {
+    let (session, _home, _window) = home_under_a_window(false);
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let (width, height) = session.size;
+    session.click(60, height / 2);
+    wait_until(|| !overview_open(&session), "the overview closed");
+    wait_until(
+        || close_to(session.screenshot().pixel(width / 2, height / 2), HOME),
+        "home shown",
+    );
+    assert!(session.windows().iter().all(|window| !window.focused));
+}
+
 const BAR: i32 = 43;
 
 fn under_a_bar(speed: Option<f64>) -> (Session, support::layer_shell::Placed, Running) {
