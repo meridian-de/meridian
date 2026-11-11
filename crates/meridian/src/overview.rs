@@ -622,6 +622,14 @@ impl Overview {
         self.selected.filter(|_| self.active)
     }
 
+    /// Whether `output`'s row is a Mobile display's app switcher, home
+    /// behind it.
+    pub fn switcher(&self, output: &Output) -> bool {
+        self.views
+            .iter()
+            .any(|view| view.output == *output && view.one_each)
+    }
+
     /// Whether a window selected is shown lifted, with its title: not on
     /// a Mobile display, where its card is labeled.
     pub fn lifts(&self, id: WindowId) -> bool {

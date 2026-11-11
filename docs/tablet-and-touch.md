@@ -104,8 +104,9 @@ time and icons are drawn light or dark to show on what is under them.
 Every window opens on a workspace of its own, a dialog with its parent, so
 the row of workspaces is the row of windows and one sideways swipe along the
 bottom edge goes from one to the next. The overview shows them as one row of
-large cards, each with its app's icon and name under it; a sideways drag
-moves the row and a tap opens a card. A card is never carried elsewhere: a
+large cards, each with its app's icon and name under it, home behind them
+receded as it is behind an app; a sideways drag moves the row and a tap
+opens a card. A card is never carried elsewhere: a
 drag up pulls it, giving less the further it goes, and let go high enough
 or flicked it slides up and out as its app is ended. Let go sooner it
 springs back; a drag down does nothing. The app is ended outright, not

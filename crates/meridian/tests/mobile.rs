@@ -543,6 +543,60 @@ fn a_card_thrown_up_goes_on_up_as_its_window_closes() {
     );
 }
 
+const HOME: [u8; 3] = [0x3B, 0x4C, 0x66];
+
+fn home_under_a_window(glass: bool) -> (Session, Running, Running) {
+    use support::solid::Layered;
+    use wayland_protocols_wlr::layer_shell::v1::client::{
+        zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
+    };
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        config.desktop.glass = glass;
+    });
+    let home = session.open(Solid::new("home", 0x3B4C66).layered(Layered {
+        layer: Layer::Bottom,
+        anchor: Anchor::all(),
+        ..Layered::default()
+    }));
+    let (width, height) = session.size;
+    wait_until(
+        || close_to(session.screenshot().pixel(width / 2, height / 2), HOME),
+        "home drawn",
+    );
+    let (window, _) = session.open_window(Solid::new("red", 0xFF0000));
+    (session, home, window)
+}
+
+#[test]
+fn home_shows_darkened_behind_a_mobile_display_s_app_switcher() {
+    let (session, _home, _window) = home_under_a_window(false);
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let (_, height) = session.size;
+    let beside = session.screenshot().pixel(60, height / 2);
+    let darkened = HOME.map(|channel| (f32::from(channel) * 0.55).round() as u8);
+    assert!(
+        close_to(beside, darkened),
+        "{beside:02x?} beside the card, not home darkened, {darkened:02x?}"
+    );
+}
+
+#[test]
+fn home_shows_blurred_behind_a_mobile_display_s_app_switcher_with_glass() {
+    let (session, _home, _window) = home_under_a_window(true);
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let (_, height) = session.size;
+    let beside = session.screenshot().pixel(60, height / 2);
+    assert!(
+        close_to(beside, HOME),
+        "{beside:02x?} beside the card, not home, {HOME:02x?}"
+    );
+}
+
 const BAR: i32 = 43;
 
 fn under_a_bar(speed: Option<f64>) -> (Session, support::layer_shell::Placed, Running) {
@@ -589,27 +643,31 @@ fn the_room_under_a_mobile_display_s_bar_takes_the_colour_of_the_window_below() 
 
 #[test]
 fn a_mobile_window_s_card_holds_its_colour_above_it_as_the_overview_opens() {
+    const DARK: [u8; 3] = [0x1D, 0x1D, 0x20];
     let (session, _bar, _window) = under_a_bar(Some(0.25));
     wait_until(
-        || close_to(session.screenshot().pixel(40, BAR / 2), [0x1D, 0x1D, 0x20]),
+        || close_to(session.screenshot().pixel(40, BAR / 2), DARK),
         "the window's colour under the bar",
     );
+    let window = session.windows()[0].id;
     session.request(Request::Overview(Some(Switch::On)));
+    let place = overview_place(&session, window).expect("a place for the card");
     let (width, height) = session.size;
     let x = width / 2 + 20;
     let mut flight = 0;
     let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while std::time::Instant::now() < until {
         let shot = session.screenshot();
-        // Down the card's middle, from under the bar to the window: the
-        // card shows nothing light, as the room was drawn dark.
-        let first_dark = (BAR..height).find(|&y| close_to(shot.pixel(x, y), [0x1D, 0x1D, 0x20]));
-        if let Some(dark) = first_dark {
-            let lit = (BAR..dark).filter(|&y| shot.pixel(x, y).iter().all(|&c| c > 0x60));
-            assert_eq!(
-                lit.count(),
-                0,
-                "a light band over the card at frame {flight}"
+        // The card grows out of the display: as far along as its left edge
+        // is, its top is.
+        let left = (0..width / 2).find(|&x| close_to(shot.pixel(x, height / 2), DARK));
+        if let Some(left) = left.filter(|&left| left > 0) {
+            let along = f64::from(left) / f64::from(place.x);
+            let top = (along * f64::from(place.y)).round() as i32;
+            let first_dark = (top.max(BAR)..height).find(|&y| close_to(shot.pixel(x, y), DARK));
+            assert!(
+                first_dark.is_some_and(|dark| dark <= top.max(BAR) + 2),
+                "{first_dark:?}, not the card's top {top}, dark at frame {flight}"
             );
         }
         flight += 1;

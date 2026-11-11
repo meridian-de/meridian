@@ -428,15 +428,20 @@ pub fn output_elements(
         ];
         painter.overview_backdrop(output, overview, shell, bounds, &ringed);
     }
-    // In the overview they are in the cards, which shrink with them.
+    // In the overview they are in the cards, which shrink with them; behind
+    // a Mobile display's app switcher, home recedes as it opens.
     let home = painter.elements.len();
     let mut covered = None;
-    if overview.is_none_or(|overview| overview.cards(output, now).is_empty()) {
+    let switcher = overview
+        .filter(|overview| overview.switcher(output))
+        .map(|overview| overview.progress(now));
+    if switcher.is_some() || overview.is_none_or(|overview| overview.cards(output, now).is_empty())
+    {
         painter.layers(output, &BELOW, shell);
         // Home recedes as an app grows over it or shrinks back into it.
         #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
-        let share = shell.home_covered(output, now) as f32;
-        covered = (share > 0.0 && share < 1.0).then_some(share);
+        let share = shell.home_covered(output, now).max(switcher.unwrap_or(0.0)) as f32;
+        covered = (share > 0.0 && (share < 1.0 || switcher.is_some())).then_some(share);
     }
     let wallpaper = painter.elements.len();
     let glass = shell.desktop.glass;
@@ -1504,6 +1509,9 @@ impl<'a> Painter<'a> {
             ringed,
             overview.content(self.now) as f32,
         );
+        if overview.switcher(output) {
+            return;
+        }
         let glass = shell.desktop.glass;
         let cards = overview.cards(output, self.now);
         let backing = wallpaper::backing(
