@@ -5,7 +5,7 @@
 use std::{fs, path::PathBuf};
 
 use meridian_testing::{
-    Client, Image, KeyAction, Rect, Session, SessionBuilder, Window, WindowId, wait_until,
+    Client, Fake, Image, KeyAction, Rect, Session, SessionBuilder, Window, WindowId, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -774,4 +774,21 @@ fn on_a_mobile_display_search_is_a_sheet_over_the_whole_display() {
     }
     assert_eq!(searching.launches(BETA), 1);
     assert_eq!(searching.launches(ALPHA), 0);
+}
+
+#[test]
+fn a_finger_up_on_mobile_home_brings_search_and_one_down_takes_it_away() {
+    let searching = mobile();
+    let compositor = searching.session.compositor();
+    let output = compositor.outputs().remove(0);
+    let (middle, height) = (output.width / 2, output.height);
+    compositor.fake(Fake::Touchscreen(true));
+    compositor.settle();
+    compositor.touch_drag(&[((middle, height * 4 / 5), (middle, height / 8))], false);
+    let whole = Some((0, 0, output.width, height));
+    wait_until("the sheet", || sheet(&searching) == whole);
+    compositor.settle();
+    assert_eq!(sheet(&searching), whole, "not kept open");
+    compositor.touch_drag(&[((middle, height / 6), (middle, height * 19 / 20))], false);
+    wait_until("the sheet gone", || sheet(&searching).is_none());
 }

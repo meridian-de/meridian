@@ -5247,6 +5247,26 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
     }
 }
 
+#[test]
+fn a_finger_down_on_mobile_home_brings_the_control_center() {
+    let center = Center::start_with(&[("org/meridian/behaviour", "layout", "'mobile'")]);
+    let compositor = center.session.compositor();
+    compositor.fake(meridian_testing::Fake::Touchscreen(true));
+    compositor.settle();
+    let output = compositor.outputs().remove(0);
+    let (middle, height) = (output.width / 2, output.height);
+    let shown = || {
+        compositor
+            .layers()
+            .iter()
+            .any(|layer| layer.namespace == "control-center")
+    };
+    compositor.touch_drag(&[((middle, height / 4), (middle, height * 7 / 8))], false);
+    wait_until("the Control Center", shown);
+    compositor.settle();
+    assert!(shown(), "not kept open");
+}
+
 const HEADER_ROOM: i32 = 64;
 
 #[test]

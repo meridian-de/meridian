@@ -8,7 +8,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
 use meridian_toolkit::{
-    Anchor, App, KeyboardInteractivity, Layer, LayerOptions, Surface, layer,
+    Anchor, App, KeyboardInteractivity, Layer, LayerOptions, Pulled, Surface, Swipe, layer,
     style::{Shadow, Style},
 };
 
@@ -228,8 +228,12 @@ impl Grid {
             namespace: "home".to_owned(),
             ..LayerOptions::default()
         };
-        let mut surfaces =
-            vec![layer("home", options, self.pages_root(style)).on_made(Message::HomeMade)];
+        // A finger up opens Search, and down the Control Center.
+        let root = self
+            .pages_root(style)
+            .opens_by(Swipe::Up, Pulled::Search)
+            .opens_by(Swipe::Down, Pulled::ControlCenter);
+        let mut surfaces = vec![layer("home", options, root).on_made(Message::HomeMade)];
         surfaces.extend(self.folder_surface(style));
         surfaces
     }

@@ -138,7 +138,13 @@ from the bottom edge, fading in over the first of its way, both as far as
 the fingers have gone. Let go past halfway, or flicked, it opens; let go
 sooner, it goes back. Three fingers down on the grid take it away again.
 
-A finger down from the top edge brings the Control Center in the same way,
+A finger up anywhere on home brings Search up from the bottom edge in the
+same way, as a sheet over the whole screen with the field at its top and
+the keys up; its shortcut and the panel open it there by sliding it up, and
+a finger down over it, Escape or opening what it found take it back down.
+
+A finger down from the top edge, or anywhere on home, brings the Control
+Center in the same way,
 sliding down from under the panel and back up under it as it goes, its
 tiles staying where they are as its edge uncovers them. It
 takes the whole screen rather than a card: the row of buttons, a page of
