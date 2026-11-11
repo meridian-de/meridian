@@ -444,6 +444,25 @@ fn a_phone_s_dock_holds_the_pinned_apps_alone() {
     );
 }
 
+/// A Mobile display's dock holds apps of its own, apart from those pinned
+/// to the dock elsewhere.
+#[test]
+fn a_mobile_display_s_dock_holds_its_own_apps() {
+    let dock = Dock::start_mobile(
+        Dock::builder()
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/mobile",
+                "dock-apps",
+                &format!("['{BETA}.desktop']"),
+            ),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let (_beta, beta) = dock.open(BETA);
+    dock.icon_of(beta.id);
+    assert_eq!(dock.info(alpha.id).icon, None, "the app pinned elsewhere");
+}
+
 #[test]
 fn a_phone_on_its_side_has_its_dock_along_the_bottom() {
     let dock = Dock::start_mobile(Dock::builder().setting(

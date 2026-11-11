@@ -27,6 +27,11 @@
       <default>false</default>
       <summary>Write the battery's percentage on a Mobile display's bar</summary>
     </key>
+    <key name="dock-apps" type="as">
+      <default>[]</default>
+      <summary>The apps in the dock of a Mobile display</summary>
+      <description>Desktop file ids, in order, at most five. Until any are set, the dock holds the first five of the apps pinned to the dock elsewhere.</description>
+    </key>
     <key name="dock-style" type="s">
       <choices>
         <choice value="transparent"/>

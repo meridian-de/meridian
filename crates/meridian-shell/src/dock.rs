@@ -439,8 +439,6 @@ impl Row {
             .map_or(fallback, |settings| settings.boolean(key))
     }
 
-    /// The applets placed, lane by lane: on a Mobile display the pinned
-    /// apps alone.
     fn placements(&self) -> Vec<Placement> {
         if self.on_mobile() {
             return vec![Placement::new(Lane::Center, "apps")];
@@ -469,12 +467,19 @@ impl Row {
         self.applets().iter().any(|placed| placed == kind)
     }
 
+    /// The apps pinned to it: on a Mobile display its own few.
     fn pinned(&self) -> Vec<String> {
-        self.settings.as_ref().map_or_else(Vec::new, apps::pinned)
+        let pinned = || self.settings.as_ref().map_or_else(Vec::new, apps::pinned);
+        match self.mobile_settings() {
+            Some(mobile) => crate::mobile::dock_apps(mobile, pinned),
+            None => pinned(),
+        }
     }
 
     fn set_pinned(&self, ids: &[String]) {
-        if let Some(settings) = &self.settings {
+        if let Some(mobile) = self.mobile_settings() {
+            crate::mobile::set_dock_apps(mobile, ids);
+        } else if let Some(settings) = &self.settings {
             apps::set_pinned(settings, ids);
         }
     }
