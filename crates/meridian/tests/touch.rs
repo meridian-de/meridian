@@ -1479,6 +1479,50 @@ fn on_a_mobile_display_a_finger_up_from_the_bottom_over_the_switcher_goes_home()
 }
 
 #[test]
+fn on_a_mobile_display_a_finger_resting_on_its_way_up_from_home_opens_the_switcher() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    probe.session.request(Request::Home);
+    wait_until(|| !probe.shows_window(), "home");
+    rise(probe, 300.0);
+    std::thread::sleep(Duration::from_millis(500));
+    probe.up(1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(overview_active(&probe.session), "no switcher");
+}
+
+#[test]
+fn on_a_mobile_display_with_no_app_a_finger_up_from_the_bottom_opens_nothing() {
+    let session = Session::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    session.settle();
+    let touch = |action| session.request(Request::Touch(action));
+    touch(TouchAction::Down {
+        finger: 1,
+        x: 480.0,
+        y: BOTTOM,
+    });
+    for step in 1..=8 {
+        touch(TouchAction::Move {
+            finger: 1,
+            x: 480.0,
+            y: BOTTOM - 40.0 * f64::from(step),
+        });
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    touch(TouchAction::Up { finger: 1 });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!overview_active(&session), "an empty switcher open");
+}
+
+#[test]
 fn on_a_mobile_display_a_finger_up_from_the_bottom_edge_alone_brings_no_dock_out() {
     let with = WithShell::configured(mobile);
     let probe = &with.probe;
