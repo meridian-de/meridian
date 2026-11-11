@@ -615,15 +615,12 @@ fn a_card_in_a_mobile_display_s_app_switcher_has_no_close_button() {
 
 const HOME: [u8; 3] = [0x3B, 0x4C, 0x66];
 
-fn home_under_a_window(glass: bool) -> (Session, Running, Running) {
+fn home_of(configure: impl FnOnce(&mut meridian::Config)) -> (Session, Running) {
     use support::solid::Layered;
     use wayland_protocols_wlr::layer_shell::v1::client::{
         zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
     };
-    let session = Session::configured(|config| {
-        config.desktop.behaviour.mobile_layout = true;
-        config.desktop.glass = glass;
-    });
+    let session = Session::configured(configure);
     let home = session.open(Solid::new("home", 0x3B4C66).layered(Layered {
         layer: Layer::Bottom,
         anchor: Anchor::all(),
@@ -634,19 +631,32 @@ fn home_under_a_window(glass: bool) -> (Session, Running, Running) {
         || close_to(session.screenshot().pixel(width / 2, height / 2), HOME),
         "home drawn",
     );
+    (session, home)
+}
+
+fn home_under_a_window(glass: bool) -> (Session, Running, Running) {
+    let (session, home) = home_of(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        config.desktop.glass = glass;
+    });
     let (window, _) = session.open_window(Solid::new("red", 0xFF0000));
     (session, home, window)
 }
 
-const BEHIND_THE_SWITCHER: f32 = 0.4;
-
-fn home_behind_the_switcher(glass: bool) {
+fn beside_the_switcher(glass: bool) -> [u8; 3] {
     let (session, _home, _window) = home_under_a_window(glass);
     session.request(Request::Overview(Some(Switch::On)));
     wait_until(|| overview_open(&session), "the overview open");
     session.settle();
     let (_, height) = session.size;
-    let beside = session.screenshot().pixel(60, height / 2);
+    session.screenshot().pixel(60, height / 2)
+}
+
+const BEHIND_THE_SWITCHER: f32 = 0.4;
+
+#[test]
+fn home_shows_darkened_behind_a_mobile_display_s_app_switcher() {
+    let beside = beside_the_switcher(false);
     let darkened = HOME.map(|channel| (f32::from(channel) * BEHIND_THE_SWITCHER).round() as u8);
     assert!(
         close_to(beside, darkened),
@@ -655,13 +665,22 @@ fn home_behind_the_switcher(glass: bool) {
 }
 
 #[test]
-fn home_shows_darkened_behind_a_mobile_display_s_app_switcher() {
-    home_behind_the_switcher(false);
-}
-
-#[test]
-fn home_shows_blurred_and_darkened_behind_a_mobile_display_s_app_switcher_with_glass() {
-    home_behind_the_switcher(true);
+fn home_shows_through_the_shell_s_glass_behind_a_mobile_display_s_app_switcher() {
+    let beside = beside_the_switcher(true);
+    let (desktop, _home) = home_of(|config| config.desktop.glass = true);
+    let (_window, window) = desktop.open_window(Solid::new("red", 0xFF0000).size(100, 100));
+    desktop.focus(window.id);
+    desktop.chord(&["Super_L", "Shift_L", "grave"]);
+    desktop.settle();
+    desktop.chord(&["Super_L", "grave"]);
+    desktop.settle();
+    let (_, height) = desktop.size;
+    let through = desktop.screenshot().pixel(60, height / 2);
+    assert_ne!(through, HOME, "the scratchpad's glass is not over home");
+    assert!(
+        close_to(beside, through),
+        "{beside:02x?} beside the card, not home through the glass, {through:02x?}"
+    );
 }
 
 #[test]

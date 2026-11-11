@@ -369,7 +369,7 @@ pub fn output_elements(
         if !scratch(window)
             && let Some(pane) = scratchpad.take()
         {
-            painter.scratchpad_glass(output, pane, glass);
+            painter.glass_across(output, pane, glass);
             painter.elements.append(&mut under_glass);
         }
         leaving_over(&mut painter, Some(window.id));
@@ -411,7 +411,7 @@ pub fn output_elements(
         closings_under(&mut painter, Some(window.id));
     }
     if let Some(pane) = scratchpad {
-        painter.scratchpad_glass(output, pane, glass);
+        painter.glass_across(output, pane, glass);
         painter.elements.append(&mut under_glass);
     }
     if let Some(overview) = overview {
@@ -435,25 +435,22 @@ pub fn output_elements(
     let switcher = overview
         .filter(|overview| overview.switcher(output))
         .map(|overview| overview.progress(now));
+    let glass = shell.desktop.glass;
     if switcher.is_some() || overview.is_none_or(|overview| overview.cards(output, now).is_empty())
     {
-        painter.layers(output, &BELOW, shell);
-        // Home recedes as an app grows over it or shrinks back into it.
+        // Home recedes as an app grows over it or shrinks back into it; with
+        // glass on it stays, the glass across the display coming over it.
         #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
         let share = shell.home_covered(output, now).max(switcher.unwrap_or(0.0)) as f32;
         covered = (share > 0.0 && (share < 1.0 || switcher.is_some())).then_some(share);
+        if let Some(covered) = covered.filter(|_| glass) {
+            painter.glass_across(output, (&shell.home_glass, covered), true);
+        }
+        painter.layers(output, &BELOW, shell);
     }
     let wallpaper = painter.elements.len();
-    let glass = shell.desktop.glass;
-    if let Some(covered) = covered.filter(|_| glass) {
-        painter.frosted_wallpaper(output, shell, bounds, covered);
-    }
-    let receding = covered.map(|covered| {
-        let under_app = if glass {
-            0.0
-        } else {
-            receded::DARKEN * covered
-        };
+    let receding = covered.filter(|_| !glass).map(|covered| {
+        let under_app = receded::DARKEN * covered;
         #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
         let under_cards = receded::BEHIND_SWITCHER * switcher.unwrap_or(0.0) as f32;
         receded::Receding {
@@ -463,7 +460,6 @@ pub fn output_elements(
                 .filter(|_| home < wallpaper)
                 .map(|first| first.id),
             covered,
-            glass,
             dark: under_app.max(under_cards),
         }
     });
@@ -1038,7 +1034,7 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn scratchpad_glass(&mut self, output: &Output, (pane, alpha): (&Id, f32), glass: bool) {
+    fn glass_across(&mut self, output: &Output, (pane, alpha): (&Id, f32), glass: bool) {
         let area = Rectangle::from_size(output_area(output).size.to_f64());
         let tint = if glass {
             CardGlass::for_look(self.look).backdrop
@@ -1914,33 +1910,6 @@ impl<'a> Painter<'a> {
             }
         }
         self.posed_surface_tree(surface.wl_surface(), physical(origin), alpha, posing);
-    }
-
-    fn frosted_wallpaper(
-        &mut self,
-        output: &Output,
-        shell: &Shell,
-        bounds: Rectangle<i32, Logical>,
-        covered: f32,
-    ) {
-        let backing = wallpaper::backing(
-            self.renderer,
-            &self.assets.wallpaper,
-            true,
-            output,
-            &shell.wallpaper.look,
-            shell.wallpaper.picture.as_ref(),
-            bounds,
-            0,
-        );
-        match backing {
-            Ok(backing) => {
-                if let Some((id, texture)) = backing.and_then(|backing| backing.frosted) {
-                    self.texture(id, output_area(output).to_f64(), &texture, covered);
-                }
-            }
-            Err(error) => tracing::warn!("cannot blur the wallpaper: {error}"),
-        }
     }
 
     fn card_layers(&mut self, output: &Output, shell: &Shell, card: &CardShown, cover: f32) {

@@ -154,8 +154,9 @@ struct Glazed {
 }
 
 /// A panel Meridian draws on glass itself, as Alt+Tab's, the snap layouts',
-/// the performance numbers' and the preview of where a window held at an
-/// edge goes are: its tint's element, its glass and its size.
+/// the performance numbers', the preview of where a window held at an edge
+/// goes and the glass over home on a Mobile display are: its tint's
+/// element, its glass and its size.
 pub struct Panel<'a> {
     pub id: &'a Id,
     pub glass: Glass,
@@ -206,6 +207,13 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
                 room: None,
             }
         });
+    let size = crate::shell::output_area(output).size;
+    let home = Panel {
+        id: &shell.home_glass,
+        glass: card.across(size),
+        size: size.to_f64(),
+        room: None,
+    };
     let now = Instant::now();
     let snapping = shell
         .snapping
@@ -237,6 +245,7 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
     switchers
         .chain(layouts)
         .chain(scratchpad)
+        .chain([home])
         .chain(snapping)
         .chain(performance)
         .collect()
@@ -803,7 +812,7 @@ pub fn frosted(renderer: &mut Renderer, picture: &Texture) -> Result<Texture, Vu
 ///
 /// # Errors
 /// When the GPU refuses the pass.
-pub(super) fn encode(
+fn encode(
     renderer: &mut Renderer,
     blurred: &Texture,
     encoded: &Texture,

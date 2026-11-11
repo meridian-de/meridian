@@ -284,6 +284,9 @@ pub struct Shell {
     /// Apps started from an icon on the Mobile display, each a card until
     /// its window shows.
     pub launches: crate::mobile::launch::Launches,
+    /// The glass across a Mobile display that comes over home as an app or
+    /// the app switcher covers it, with glass on.
+    pub home_glass: crate::scene::Id,
     /// The app grid while fingers take it open or shut, and as it settles.
     pub layer_pull: Option<crate::layer_pull::LayerPull>,
     /// How far the dock's plate at rest reaches up from the bottom of its

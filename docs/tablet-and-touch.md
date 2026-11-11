@@ -88,9 +88,10 @@ in over the card. The colour is the one along the top of the app's window
 the last time it showed, or the colour of windows in the style the first
 time. An app that ends without opening a window, or opens none within ten
 seconds, has its card go back into the icon. Any other window is there at
-once. As an app grows over home, home recedes a little and blurs, or with
-Glass off darkens, as far as the app covers it, and comes forward again as
-an app goes back into its icon.
+once. As an app grows over home, the glass that also lies under the app
+grid and Search comes over home as far as the app covers it, and goes
+again as an app goes back into its icon; with Glass off home recedes a
+little and darkens instead.
 
 The panel on a Mobile display has no background of its own, whatever its
 style: the room above each app's window, under the panel, is drawn in the
@@ -103,8 +104,9 @@ Every window opens on a workspace of its own, a dialog with its parent, so
 the row of workspaces is the row of windows and one sideways swipe along the
 bottom edge goes from one to the next. The overview shows them as one row of
 large cards, each with its app's icon and name under it, home behind them
-receded as it is behind an app and darkened further, so that its own names
-do not read beside the cards'; a sideways drag moves the row, a tap
+under the same glass, or with Glass off receded and darkened further than
+behind an app, so that its own names do not read beside the cards'; a
+sideways drag moves the row, a tap
 opens a card, and a tap beside the cards goes home. A card is never
 carried elsewhere and has no close button: a drag up pulls it, giving less
 the further it goes, and let go high enough or flicked it slides up and
