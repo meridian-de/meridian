@@ -540,6 +540,22 @@ fn the_dock_s_default_and_solid_styles_are_a_bar_along_the_whole_edge() {
 }
 
 #[test]
+fn on_a_mobile_display_the_dock_stays_hidden_as_another_app_opens() {
+    let dock = Dock::start_mobile(
+        Dock::builder().setting("org/meridian/behaviour", "layout", "'mobile'"),
+    );
+    let (_alpha, alpha) = dock.open(ALPHA);
+    let hidden = || dock.icon_of(alpha.id).y >= dock.height;
+    wait_until("the dock to hide under the window", hidden);
+    let (_beta, _) = dock.open(BETA);
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    while std::time::Instant::now() < until {
+        assert!(hidden(), "the dock out at {:?}", dock.icon_of(alpha.id));
+        pause(10);
+    }
+}
+
+#[test]
 fn a_mobile_display_s_dock_is_in_its_own_style() {
     const RED: u32 = 0xc0_1c_28;
     let dock = Dock::start_mobile(

@@ -140,11 +140,13 @@ impl Row {
         };
         // The window in use, and the tiled ones, which share the room
         // between them: a window floating beside the one in use, under the
-        // dock, is not what the user is looking at.
+        // dock, is not what the user is looking at. One whose place is not
+        // told yet, as a window just opened, is taken to be in the way, or
+        // the dock would come out between one app and the next.
         self.shell.wayland.windows().iter().any(|window| {
             (window.activated || window.tiled)
                 && !window.minimized
-                && window.frame.is_some_and(|frame| frame.intersects(&resting))
+                && window.frame.is_none_or(|frame| frame.intersects(&resting))
         })
     }
 
