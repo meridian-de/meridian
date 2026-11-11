@@ -133,18 +133,24 @@ impl State {
             .map(|window| window.id);
         let kept_out = self.shell.kept_out().contains(&id);
         let modal = window.modal();
+        let icon = self
+            .mobile_icon(id)
+            .filter(|_| !modal && overview.is_none());
         let Some(snapshot) = self.backend.gpu_mut().snapshot(&mut self.shell, id) else {
             return;
         };
-        // A modal dialog goes as it came.
-        let to = if modal {
-            from.shrunk()
+        // A modal dialog goes as it came; an app on a Mobile display goes
+        // back into its icon.
+        let (kind, to) = if modal {
+            (Kind::Close, from.shrunk())
+        } else if let Some(icon) = icon {
+            (Kind::Minimize, from.iconified(icon))
         } else {
             let mut to = Pose { alpha: 0.0, ..from };
             to.frame.loc.y += down;
-            to
+            (Kind::Close, to)
         };
-        if let Some(motion) = self.shell.motion(Kind::Close, from, Some(to)) {
+        if let Some(motion) = self.shell.motion(kind, from, Some(to)) {
             self.shell.closing.push(Closing {
                 snapshot,
                 motion: rate.map_or(motion, |rate| motion.carrying(rate, now)),
@@ -494,6 +500,18 @@ impl State {
             self.focus(Some(id));
         }
         self.tidy_workspaces();
+    }
+
+    fn mobile_icon(&self, id: WindowId) -> Option<Rectangle<i32, Logical>> {
+        let mobile = self.mobile_output()?;
+        let window = self.shell.window(id)?;
+        if self.shell.workspaces.output_of(window.workspace) != Some(mobile.name().as_str()) {
+            return None;
+        }
+        let area = output_area(&mobile);
+        self.icon_box(window)
+            .or(window.launched_from)
+            .filter(|icon| area.contains(icon.loc))
     }
 
     fn grow_from_icon(&mut self, id: WindowId) {

@@ -269,7 +269,7 @@ fn a_dialog_on_a_mobile_display_stays_on_its_parent_s_workspace() {
 }
 
 #[test]
-fn the_window_shown_on_a_mobile_display_closing_shows_the_one_before_it() {
+fn the_window_shown_on_a_mobile_display_closing_leaves_home_showing() {
     let session = mobile();
     let (_first_client, first) = session.open_window(Solid::new("first", 0xFF0000));
     let (second_client, _second) = session.open_window(Solid::new("second", 0x00FF00));
@@ -279,7 +279,11 @@ fn the_window_shown_on_a_mobile_display_closing_shows_the_one_before_it() {
         || workspaces(&session) == (1, 1),
         "the first window's workspace alone, shown",
     );
-    assert!(session.window(first.id).focused);
+    session.settle();
+    assert!(!session.window(first.id).focused);
+    let shot = session.screenshot();
+    let middle = shot.pixel(session.size.0 / 2, session.size.1 / 2);
+    assert_ne!(middle, [0xFF, 0, 0], "the first window came up");
 }
 
 #[test]

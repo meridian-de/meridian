@@ -302,6 +302,8 @@ enum Message {
     DroppedOnFound(String, String),
     EdgeTurn,
     HomeSettings,
+    HomeMade(wayland_client::protocol::wl_surface::WlSurface),
+    Windows,
     OpenHeld(String),
 }
 
@@ -799,6 +801,8 @@ impl Component for Grid {
             Message::Pinned => self.pinned_changed(),
             Message::Outputs(outputs) => self.outputs_changed(outputs),
             Message::HomeSettings => self.fit(),
+            Message::HomeMade(surface) => self.home_made(surface),
+            Message::Windows => {}
             Message::Typed(text) => self.typed(text),
             Message::Key(keysym) => self.key(keysym),
             Message::Turned(page) => {
@@ -881,6 +885,7 @@ impl Component for Grid {
                 self.carry_into_folder(&key);
             }
         }
+        self.tell_icon_places();
     }
 
     fn view(&self, style: &Style) -> Vec<Surface<Message>> {

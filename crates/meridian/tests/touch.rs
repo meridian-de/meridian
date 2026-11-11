@@ -1700,6 +1700,53 @@ fn launch_token(with: &WithShell, icon: (f64, f64, f64, f64), app_id: &str) -> S
 }
 
 #[test]
+fn on_a_mobile_display_an_app_that_quits_shrinks_back_into_its_icon() {
+    const LAUNCHED: u32 = 0x30a050;
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    let far = (session.size.0 - 20, 20);
+    let before = session.screenshot().pixel(far.0, far.1);
+    let token = launch_token(&with, (40.0, 400.0, 40.0, 40.0), "launched");
+    let app = session.open(Solid::new("launched", LAUNCHED).started_with(&token));
+    session.wait_window("launched");
+    wait_until(
+        || close_to(session.screenshot().pixel(far.0, far.1), rgb(LAUNCHED)),
+        "the window grown to fill the display",
+    );
+    app.kill();
+    let mut shrinking = false;
+    let home = settled_after(session, far, |image| {
+        let (corner, icon) = (image.pixel(far.0, far.1), image.pixel(60, 420));
+        shrinking |= !close_to(corner, rgb(LAUNCHED)) && close_to(icon, rgb(LAUNCHED));
+    });
+    assert!(shrinking, "the window faded where it was");
+    assert!(!close_to(home, before), "the app before it came up");
+}
+
+fn settled_after(
+    session: &Session,
+    at: (i32, i32),
+    mut seen: impl FnMut(&meridian::control::Image),
+) -> [u8; 3] {
+    let mut last = Vec::new();
+    wait_until(
+        || {
+            let image = session.screenshot();
+            seen(&image);
+            last.push(image.pixel(at.0, at.1));
+            let count = last.len();
+            count > 3
+                && last[count - 3..]
+                    .iter()
+                    .all(|pixel| *pixel == last[count - 1])
+                && !close_to(last[count - 1], rgb(0x30a050))
+        },
+        "the display settled",
+    );
+    last[last.len() - 1]
+}
+
+#[test]
 fn on_a_mobile_display_a_launch_fills_the_display_with_a_card_until_its_app_ends() {
     let with = WithShell::configured(|config| {
         mobile(config);

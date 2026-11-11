@@ -702,13 +702,13 @@ impl State {
                 }
             }
         }
-        // The window shown on a Mobile display gone, its neighbor shown in
-        // its place takes the keyboard.
+        // The app shown on a Mobile display gone, home shows: no other app
+        // comes up in its place.
         if let Some(mobile) = mobile
             && let Some(row) = self.shell.workspaces.row(&mobile)
             && shown_before.is_some_and(|before| before != row.active())
         {
-            self.focus(self.front_on(&mobile));
+            self.put_aside_at_once(&mobile);
         }
         self.overview_sync();
         self.tell_streams_shown();

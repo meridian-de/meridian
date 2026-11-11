@@ -493,6 +493,39 @@ fn a_mobile_display_s_home_starts_the_apps_not_in_its_dock() {
 }
 
 #[test]
+fn home_tells_where_a_window_s_app_has_its_icon() {
+    let dock = Dock::start_mobile(
+        Dock::builder()
+            .size(400, 869)
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/dock",
+                "app-grid-order",
+                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+            ),
+    );
+    let mut drawn = None;
+    wait_until("an icon on home", || {
+        drawn = dock.first_home_icon();
+        drawn.is_some()
+    });
+    dock.settle();
+    let (x, y) = dock.first_home_icon().expect("an icon on home");
+    let (_beta_window, beta) = dock.open(BETA);
+    let (_alpha_window, alpha) = dock.open(ALPHA);
+    let (_stray_window, stray) = dock.open("stray");
+    wait_until("the icon's place on home", || {
+        dock.info(beta.id).icon.is_some_and(|icon| {
+            (icon.x..icon.x + icon.width).contains(&(x + 4))
+                && (icon.y..icon.y + icon.height).contains(&(y + 4))
+        })
+    });
+    let docked = dock.resting_icon(alpha.id);
+    assert!(docked.y > dock.height / 2, "{docked:?}");
+    assert_eq!(dock.info(stray.id).icon, None);
+}
+
+#[test]
 fn a_launch_from_home_that_opens_no_window_goes_back_into_its_icon() {
     let builder = Dock::builder()
         .size(400, 869)

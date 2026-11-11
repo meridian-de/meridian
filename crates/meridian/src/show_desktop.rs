@@ -60,6 +60,25 @@ impl State {
         self.focus_desktop_layer();
     }
 
+    pub(crate) fn put_aside_at_once(&mut self, output: &str) {
+        let workspaces = &self.shell.workspaces;
+        let mut any = false;
+        for window in &mut self.shell.windows {
+            if window.shown()
+                && workspaces.shows(window)
+                && workspaces.output_of(window.workspace) == Some(output)
+            {
+                window.aside = true;
+                window.set_out(None);
+                any = true;
+            }
+        }
+        if any {
+            self.focus(None);
+            self.focus_desktop_layer();
+        }
+    }
+
     pub(crate) fn end_show_desktop(&mut self) -> bool {
         let ids: Vec<WindowId> = self
             .shell

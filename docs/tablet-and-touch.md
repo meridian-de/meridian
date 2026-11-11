@@ -74,7 +74,10 @@ is always laid out as a desktop, so a docked phone has free windows there.
 
 Each app's window on a Mobile display fills the room the panel leaves and
 stays that way: it is not restored, moved or tiled, and has no window
-buttons and no titlebar. It closes from the overview, or with Alt+F4.
+buttons and no titlebar. It closes from the overview, or with Alt+F4. As it
+closes, or as its app quits, it shrinks back into its app's icon on the
+page of home shown or in the dock, or else into the icon it was started
+from. Home shows then: no other app comes up in its place.
 Dialogs, pictures in pictures and windows of a single size float as they do
 elsewhere. An app that will not go as narrow as the screen is shown smaller
 until it fits, by half at most, drawn as sharp as at its own size; X11 apps

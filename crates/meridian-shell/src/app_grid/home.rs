@@ -2,9 +2,9 @@
 //! under the windows, in cells as many as the Mobile layout's Home Grid
 //! says, clear of the bar and the dock. The pages, their folders and their
 //! order are Show Apps'; an app in the Mobile display's dock is there
-//! instead.
+//! instead. An app's window goes back into its icon there as it closes.
 
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
 use meridian_toolkit::{
@@ -12,11 +12,17 @@ use meridian_toolkit::{
     style::{Shadow, Style},
 };
 
+use wayland_client::protocol::wl_surface::WlSurface;
+
 use super::{
-    DOTS, Grid, ICON_SIZE, Message, ROOM_ABOVE, ROOM_BELOW, Room, TILE_HEIGHT, Tiles, beside_pages,
-    float, folders, follow, follow_keyboard,
+    DOTS, Grid, ICON_SIZE, Message, ROOM_ABOVE, ROOM_BELOW, Room, TILE_HEIGHT, Tile, Tiles,
+    beside_pages, cell, drags::Board, float, folders, follow, follow_keyboard,
 };
-use crate::{Shell, edge::Edge};
+use crate::{
+    Shell,
+    edge::Edge,
+    wayland::{Change, ListenerId, Rect},
+};
 
 pub(super) const ON_WALLPAPER: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 pub(super) const NAME_SHADOW: Shadow = Shadow {
@@ -36,16 +42,21 @@ const DEFAULT_BAR_HEIGHT: i32 = 40;
 
 pub(super) struct Kept {
     pub(super) mobile: Option<gio::Settings>,
+    surface: Option<WlSurface>,
+    sent: HashMap<u32, Rect>,
 }
 
 pub struct Home {
     app: App<Grid>,
     keyboard: glib::JoinHandle<()>,
+    shell: Rc<Shell>,
+    windows: ListenerId,
 }
 
 impl Drop for Home {
     fn drop(&mut self) {
         self.keyboard.abort();
+        self.shell.wayland.disconnect(self.windows);
     }
 }
 
@@ -59,6 +70,8 @@ impl Home {
             let mut grid = Grid::new(sender, shell, settings, folders.as_ref(), Rc::default());
             grid.home = Some(Kept {
                 mobile: mobile.clone(),
+                surface: None,
+                sent: HashMap::new(),
             });
             grid.find_home();
             grid.lay_out();
@@ -74,7 +87,18 @@ impl Home {
                 _ => {}
             });
         }
-        Rc::new(Self { app, keyboard })
+        let told = app.sender();
+        let windows = shell.wayland.connect_changed(move |change| {
+            if change == Change::Windows {
+                told.send(Message::Windows);
+            }
+        });
+        Rc::new(Self {
+            app,
+            keyboard,
+            shell: Rc::clone(shell),
+            windows,
+        })
     }
 
     /// Keeps its pages clear of the dock along `edge`, whose plate reaches
@@ -129,6 +153,80 @@ impl Grid {
         }
     }
 
+    pub(super) fn home_made(&mut self, surface: WlSurface) {
+        if let Some(kept) = &mut self.home {
+            kept.surface = Some(surface);
+            kept.sent.clear();
+        }
+    }
+
+    pub(super) fn tell_icon_places(&mut self) {
+        let Some(surface) = self.home.as_ref().and_then(|kept| kept.surface.clone()) else {
+            return;
+        };
+        let wanted: Vec<(u32, Rect)> = if self.open {
+            self.shell
+                .wayland
+                .windows()
+                .into_iter()
+                .filter_map(|window| Some((window.id, self.icon_place(&window.app_id)?)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let wayland = &self.shell.wayland;
+        let Some(kept) = &mut self.home else {
+            return;
+        };
+        for &(id, rect) in &wanted {
+            if kept.sent.get(&id) != Some(&rect) {
+                wayland.set_rectangle(id, &surface, rect);
+                kept.sent.insert(id, rect);
+            }
+        }
+        kept.sent.retain(|&id, _| {
+            let kept = wanted.iter().any(|(shown, _)| *shown == id);
+            if !kept {
+                wayland.set_rectangle(id, &surface, Rect::default());
+            }
+            kept
+        });
+    }
+
+    fn icon_place(&self, app_id: &str) -> Option<Rect> {
+        let app = self.shell.apps.for_app_id(app_id)?;
+        let id = gio::prelude::AppInfoExt::id(&app)?;
+        let is_it = |listed: &gio_unix::DesktopAppInfo| {
+            gio::prelude::AppInfoExt::id(listed).is_some_and(|listed| listed == id)
+        };
+        let slot = self
+            .pages
+            .get(self.page)?
+            .iter()
+            .position(|tile| match tile {
+                Tile::App(listed) => is_it(listed),
+                Tile::Folder(folder) => folder.apps.iter().any(is_it),
+            })?;
+        let tiles = self.tiles;
+        let (left, top) = self.corner_of(Board::Pages);
+        let (x, y) = cell(slot, self.size.0, tiles);
+        let (middle_x, middle_y) = (
+            left + x + tiles.width() / 2.0,
+            top + y + tiles.icon_middle(),
+        );
+        let side = tiles.icon();
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a place on a display, well within i32"
+        )]
+        Some(Rect {
+            x: (middle_x - side / 2.0).round() as i32,
+            y: (middle_y - side / 2.0).round() as i32,
+            width: side.round() as i32,
+            height: side.round() as i32,
+        })
+    }
+
     pub(super) fn home_view(&self, style: &Style) -> Vec<Surface<Message>> {
         if !self.open {
             return Vec::new();
@@ -142,7 +240,8 @@ impl Grid {
             namespace: "home".to_owned(),
             ..LayerOptions::default()
         };
-        let mut surfaces = vec![layer("home", options, self.pages_root(style))];
+        let mut surfaces =
+            vec![layer("home", options, self.pages_root(style)).on_made(Message::HomeMade)];
         surfaces.extend(self.folder_surface(style));
         surfaces
     }
