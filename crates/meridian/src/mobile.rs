@@ -19,6 +19,7 @@
 //! their server has one scale for all of them.
 
 mod ending;
+pub(crate) mod homing;
 pub mod launch;
 mod receding;
 mod told;

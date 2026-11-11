@@ -432,9 +432,10 @@ pub fn output_elements(
     // a Mobile display's app switcher, home recedes as it opens.
     let home = painter.elements.len();
     let mut covered = None;
+    // Not yet while a finger taking the switcher open moves on.
     let switcher = overview
         .filter(|overview| overview.switcher(output))
-        .map(|overview| overview.progress(now));
+        .map(|overview| overview.progress(now) * overview.others(now));
     let glass = shell.desktop.glass;
     if switcher.is_some() || overview.is_none_or(|overview| overview.cards(output, now).is_empty())
     {

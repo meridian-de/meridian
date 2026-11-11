@@ -158,6 +158,7 @@ pub(crate) struct Swipe {
     /// Made on the display itself rather than a touchpad, so that the app
     /// grid and the Control Center keep under the fingers.
     on_screen: bool,
+    pub(crate) homing: Option<crate::mobile::homing::Homing>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +282,9 @@ impl State {
             Along::Opening | Along::Closing => {
                 if along == Along::Opening && !self.overview_active() {
                     self.open_overview_held();
+                    if on_screen {
+                        self.start_homing(now);
+                    }
                 }
                 let progress = if along == Along::Opening {
                     -total.y / OVERVIEW_TRAVEL
@@ -289,10 +293,13 @@ impl State {
                 };
                 // Followed past the ends too, so that fingers still moving
                 // there are seen to be.
-                if let Some(swipe) = self.swipe.as_mut() {
-                    swipe.progress.seen(progress, now);
-                }
+                let Some(swipe) = self.swipe.as_mut() else {
+                    return;
+                };
+                swipe.progress.seen(progress, now);
+                let up = swipe.progress.speed(now) * OVERVIEW_TRAVEL / 1000.0;
                 self.overview_hold(progress.clamp(0.0, 1.0));
+                self.homing_moved(total, OVERVIEW_TRAVEL, up);
             }
             Along::Grid | Along::Center if on_screen => self.layer_pull_follow(total.y, now),
             Along::Grid => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, now),
@@ -323,6 +330,14 @@ impl State {
 
     pub(crate) fn swipe_home(&mut self) -> bool {
         let now = Instant::now();
+        // On a Mobile display, where its let go says.
+        if self
+            .swipe
+            .as_ref()
+            .is_some_and(|swipe| swipe.homing.is_some())
+        {
+            return false;
+        }
         let moving = self.swipe.as_ref().is_some_and(|swipe| {
             let speed = swipe.progress.speed(now) * OVERVIEW_TRAVEL;
             swipe.along == Some(Along::Opening) && speed * LATELY.as_secs_f64() > crate::touch::NEAR
@@ -362,7 +377,25 @@ impl State {
                     .overview
                     .as_ref()
                     .map_or(0.0, |overview| overview.progress(now));
-                self.overview_let_go(at + speed * COAST.as_secs_f64() > 0.5, speed);
+                match swipe.homing {
+                    Some(homing) => {
+                        let up = speed * OVERVIEW_TRAVEL / 1000.0;
+                        if homing.rests {
+                            self.overview_let_go(true, speed);
+                        } else if !cancelled
+                            && (up >= crate::mobile::homing::FLUNG
+                                || (at >= 0.5 && up > -crate::mobile::homing::FLUNG))
+                        {
+                            self.overview_let_go(false, 0.0);
+                            self.go_home();
+                        } else {
+                            self.overview_let_go(false, speed);
+                        }
+                    }
+                    None => {
+                        self.overview_let_go(at + speed * COAST.as_secs_f64() > 0.5, speed);
+                    }
+                }
             }
             _ => {}
         }

@@ -133,8 +133,13 @@ on an icon starts its
 app, a long press opens its menu, and a sideways swipe turns the page.
 A Mobile display has no app grid: Show Apps (Meta+A) goes home there.
 Home is where a finger flicked up from the bottom edge goes, every window
-on the display shrinking into its app's icon; held still a moment before
-it lifts, it opens the overview. A tap on the icon of an app already
+on the display shrinking into its app's icon. While the finger moves, the
+app under it shrinks and follows it alone over home, sideways too; once
+the finger rests, slowing to almost nothing or still for 0.3 seconds, the
+other apps' cards, their names and the glass behind them come in, and let
+go then the overview stays open. Moving on fast takes them away again. Let
+go without resting, moving up or past halfway the finger goes home, else
+the app comes back. A tap on the icon of an app already
 running brings its window back out of the card the tap shows, as the app
 grew when it started.
 

@@ -1416,13 +1416,46 @@ fn on_a_mobile_display_a_finger_up_from_the_bottom_brings_no_dock_out() {
     });
     let probe = &with.probe;
     rise(probe, 450.0);
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(400));
     probe.up(1);
     wait_until(|| overview_active(&probe.session), "the overview open");
     assert!(
         !with.told().iter().any(|told| told == "reveal-dock"),
         "the dock brought out"
     );
+}
+
+#[test]
+fn on_a_mobile_display_the_switcher_comes_in_once_a_finger_up_from_the_bottom_rests() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    let session = &probe.session;
+    let (_green, _) = session.open_window(Solid::new("green", 0x00FF00));
+    session.settle();
+    let beside = || close_to(session.screenshot().pixel(40, 320), rgb(COLOR));
+    rise(probe, 450.0);
+    assert!(!beside(), "the card beside came in while the finger moved");
+    wait_until(beside, "the card beside come in as the finger rests");
+    probe.up(1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(overview_active(session), "the switcher closed");
+}
+
+#[test]
+fn on_a_mobile_display_a_finger_flung_up_from_the_bottom_goes_home() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    rise(probe, 450.0);
+    probe.up(1);
+    wait_until(|| !probe.shows_window(), "the app gone home");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!overview_active(&probe.session), "the switcher open");
 }
 
 #[test]

@@ -33,10 +33,10 @@ impl Overview {
         (1.0 - self.search.found.value(now)) * (1.0 - grid)
     }
 
-    /// How far what it draws over the wallpaper is shown: open, and not
-    /// given way to the results.
+    /// How far what it draws over the wallpaper is shown: open, not given
+    /// way to the results, and on a Mobile display past a finger moving on.
     pub fn content(&self, now: Instant) -> f64 {
-        self.progress(now) * self.cover(now)
+        self.progress(now) * self.cover(now) * self.others(now)
     }
 
     pub(super) fn filled(&self) -> bool {

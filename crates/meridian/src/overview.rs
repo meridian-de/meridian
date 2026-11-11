@@ -132,6 +132,8 @@ pub struct Overview {
     pub close_all: Option<Title>,
     cleared: Option<Cleared>,
     pub(crate) grid: Option<crate::layer_pull::Pull>,
+    others: Animated,
+    carried: (Animated, Animated),
 }
 
 /// The icon and name of the app whose window a card of a Mobile display
@@ -303,7 +305,11 @@ impl Overview {
             .flight_pose(id, now, here)
             .or_else(|| Some(self.place_pose(place?, now, here, carried)))?;
         let (frame, left) = match place {
-            Some(place) => self.lowered(place.workspace, pose.frame, now),
+            Some(place) => {
+                let (mut frame, left) = self.lowered(place.workspace, pose.frame, now);
+                let shown = self.carry(&self.views[place.view], place.workspace, &mut frame, now);
+                (frame, left * shown)
+            }
             None => (pose.frame, 1.0),
         };
         let pose = Pose {
@@ -380,15 +386,41 @@ impl Overview {
             .clamp(0.0, 1.0)
     }
 
+    /// How far the rest of a Mobile display's app switcher shows at `now`,
+    /// besides the card under the finger: from 0 to 1.
+    pub fn others(&self, now: Instant) -> f64 {
+        self.others.value(now).clamp(0.0, 1.0)
+    }
+
+    fn carry(
+        &self,
+        view: &View,
+        workspace: WorkspaceId,
+        frame: &mut Rectangle<f64, Logical>,
+        now: Instant,
+    ) -> f32 {
+        if workspace == view.active {
+            frame.loc.x += self.carried.0.value(now);
+            frame.loc.y += self.carried.1.value(now);
+            1.0
+        } else {
+            self.others(now) as f32
+        }
+    }
+
     /// The cards of `output`'s row as they are drawn at `now`: the one in the
     /// middle grows out of the output as the overview opens, or only fades
     /// in, and the ones at its sides slide in.
     pub fn cards(&self, output: &Output, now: Instant) -> Vec<CardShown> {
         let mut cards = self.resting_cards(output, now);
+        let view = self.views.iter().find(|view| view.output == *output);
         for card in &mut cards {
-            let (frame, left) = self.lowered(card.workspace, card.frame, now);
+            let (mut frame, left) = self.lowered(card.workspace, card.frame, now);
+            let shown = view.map_or(1.0, |view| {
+                self.carry(view, card.workspace, &mut frame, now)
+            });
             card.frame = frame;
-            card.alpha *= left;
+            card.alpha *= left * shown;
         }
         cards
     }
@@ -739,6 +771,9 @@ impl Overview {
             || self.places.iter().any(|place| !place.motion.done(now))
             || self.flights.iter().any(|flight| !flight.motion.done(now))
             || !self.rim.done(now)
+            || !self.others.done(now)
+            || !self.carried.0.done(now)
+            || !self.carried.1.done(now)
             || self.closing.is_some()
             || self
                 .thrown
@@ -985,6 +1020,8 @@ impl State {
             close_all: None,
             cleared: None,
             grid: None,
+            others: Animated::at(1.0),
+            carried: (Animated::at(0.0), Animated::at(0.0)),
         });
         self.lay_out_overview();
         self.select(self.focused());
@@ -1104,10 +1141,38 @@ impl State {
             .held
             .take()
             .unwrap_or_else(|| overview.shown.value(now));
-        overview.shown = Animated::let_go(at, velocity, 1.0, Spring::SMOOTH.at_speed(speed), now);
-        if !open {
+        let spring = Spring::SMOOTH.at_speed(speed);
+        overview.shown = Animated::let_go(at, velocity, 1.0, spring, now);
+        let (across, down) = overview.carried;
+        overview.carried = (
+            across.toward(0.0, spring, now),
+            down.toward(0.0, spring, now),
+        );
+        if open {
+            overview.others = overview.others.toward(1.0, spring, now);
+        } else {
             self.close_overview(None);
         }
+    }
+
+    pub(crate) fn overview_carry(&mut self, by: Point<f64, Logical>) {
+        if let Some(overview) = self.shell.overview.as_mut() {
+            overview.carried = (Animated::at(by.x), Animated::at(by.y));
+        }
+    }
+
+    pub(crate) fn overview_others(&mut self, shown: bool, now: Option<Instant>) {
+        let speed = self.overview_speed();
+        let Some(overview) = self.shell.overview.as_mut() else {
+            return;
+        };
+        let to = if shown { 1.0 } else { 0.0 };
+        overview.others = match now {
+            Some(now) => overview
+                .others
+                .toward(to, Spring::SMOOTH.at_speed(speed), now),
+            None => Animated::at(to),
+        };
     }
 
     pub(crate) fn overview_scroll(&mut self, frame: &AxisFrame) {
