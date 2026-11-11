@@ -35,6 +35,7 @@ use crate::{
     outputs::Output,
     renderer::{self, programs::glass},
     scene::{self, Id},
+    window::WindowId,
 };
 
 /// What is behind is drawn this much further out than the blur reaches, so
@@ -54,6 +55,7 @@ pub struct Panes {
     /// What is behind each canvas measured, by the canvas' floor.
     gauges: HashMap<Id, Gauge>,
     tints: HashMap<Id, Gauge>,
+    tops: HashMap<WindowId, (Gauge, u64)>,
 }
 
 impl Panes {
@@ -62,6 +64,7 @@ impl Panes {
         self.gauges
             .values()
             .chain(self.tints.values())
+            .chain(self.tops.values().map(|(gauge, _)| gauge))
             .filter_map(Gauge::due)
             .min()
     }
@@ -498,6 +501,67 @@ pub fn tint(
         }
     }
     panes.tints.retain(|key, _| seen.contains(key));
+    told
+}
+
+/// One window's top to read: its rows, its commits so far and, drawn
+/// alone, what it is.
+pub struct Top {
+    pub id: WindowId,
+    pub rows: Rectangle<i32, Physical>,
+    pub commits: u64,
+    pub elements: Vec<OutputElement>,
+}
+
+impl Panes {
+    /// Whether window `id`'s top is to be drawn and read now: never read,
+    /// committed to since it was drawn, or with a reading of it due.
+    pub fn top_wanted(&self, id: WindowId, commits: u64, now: Instant) -> bool {
+        self.tops.get(&id).is_none_or(|(gauge, drawn)| {
+            *drawn != commits || gauge.due().is_some_and(|due| due <= now)
+        })
+    }
+
+    /// Forgets the tops of windows other than `held`.
+    pub fn keep_tops(&mut self, held: &[WindowId]) {
+        self.tops.retain(|id, _| held.contains(id));
+    }
+}
+
+/// Measures the color along the top of each window `tops` gives, over
+/// `clear`: the windows whose color changed, and to what.
+pub fn window_tops(
+    renderer: &mut Renderer,
+    clear: [f32; 4],
+    tops: Vec<Top>,
+    panes: &mut Panes,
+) -> Vec<(WindowId, [u8; 3])> {
+    let now = Instant::now();
+    let mut told = Vec::new();
+    for top in tops {
+        if panes
+            .tops
+            .get(&top.id)
+            .is_none_or(|(gauge, _)| gauge.area() != top.rows)
+        {
+            match Gauge::new(renderer, top.rows, Measure::Tint) {
+                Ok(gauge) => {
+                    panes.tops.insert(top.id, (gauge, top.commits));
+                }
+                Err(error) => {
+                    tracing::warn!("cannot read the colour of a window: {error}");
+                    continue;
+                }
+            }
+        }
+        let Some((gauge, drawn)) = panes.tops.get_mut(&top.id) else {
+            continue;
+        };
+        *drawn = top.commits;
+        if let Some(color) = gauge.measure(renderer, &top.elements, clear, now) {
+            told.push((top.id, color));
+        }
+    }
     told
 }
 

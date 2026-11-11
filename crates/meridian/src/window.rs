@@ -114,6 +114,9 @@ pub struct Window {
     /// Held filling a Mobile display, where it has no titlebar: it closes
     /// from the overview.
     pub held_filling: bool,
+    /// The color along its top as last read while it rested held filling a
+    /// Mobile display, which the room above it under the bar is drawn in.
+    pub top_color: Option<[f32; 4]>,
     /// Placed on its first map, and left where the user put it afterwards.
     pub placed: bool,
     /// What of an output it lies over.
@@ -196,6 +199,8 @@ pub struct ElementIds {
     pub blackout_picture: Id,
     /// Its border focused, then not.
     pub border: [Id; 2],
+    /// The room above it under a Mobile display's bar, in its color.
+    pub room: Id,
 }
 
 impl Default for ElementIds {
@@ -208,6 +213,7 @@ impl Default for ElementIds {
             blackout: Id::new(),
             blackout_picture: Id::new(),
             border: [Id::new(), Id::new()],
+            room: Id::new(),
         }
     }
 }
@@ -259,6 +265,7 @@ impl Window {
             shadow: None,
             titlebar_off: false,
             held_filling: false,
+            top_color: None,
             placed: false,
             fit: Fit::Floating,
             fullscreen_on: None,

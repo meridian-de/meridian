@@ -126,8 +126,8 @@ pub fn whole(texture: &Texture) -> Sampled<Texture> {
     }
 }
 
-/// What an output shows, topmost first: which of it is the cursor, and
-/// where the wallpaper starts.
+/// What an output shows, topmost first: which of it is the cursor, where
+/// the wallpaper starts, and where each window drawn starts.
 #[derive(Debug, Default)]
 pub struct Painted {
     pub elements: Vec<OutputElement>,
@@ -370,8 +370,14 @@ pub fn output_elements(
                     let shown = workspaces.is_active(window.workspace);
                     painter.spread_stream(stream, window, pose, overview, shown);
                 }
+                painter.card = overview
+                    .cards(output, now)
+                    .into_iter()
+                    .find(|card| card.workspace == window.workspace)
+                    .map(|card| (card.frame, card.radius));
                 painter.spread_window(window, pose, dimmed, overview, selected);
                 painter.rounded = None;
+                painter.card = None;
             }
         } else if let Some(offset) = offset.filter(|_| window.drawn()) {
             let opacity = workspaces.window_opacity(window, now);
@@ -500,6 +506,7 @@ struct Painter<'a> {
     blackout: Option<&'a [WindowId]>,
     rounded: Option<f64>,
     drives: meridian_canvas::Drives,
+    card: Option<(Rectangle<f64, Logical>, f64)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -544,6 +551,7 @@ struct Framing {
     real_content: Rectangle<i32, Logical>,
     surface_offset: Point<i32, Logical>,
     corners: i32,
+    under_room: bool,
 }
 
 impl Framing {
@@ -571,6 +579,7 @@ impl Framing {
             real_content: Rectangle::new(window.content_origin(), geometry.size),
             surface_offset: Point::default() - geometry.loc,
             corners: window.corner_radius(),
+            under_room: false,
         }
     }
 
@@ -600,6 +609,7 @@ impl<'a> Painter<'a> {
             blackout: None,
             rounded: None,
             drives: meridian_canvas::Drives::default(),
+            card: None,
         }
     }
 
@@ -880,16 +890,63 @@ impl<'a> Painter<'a> {
         if let (Some(before), Some(share)) = (&window.reshaped, reshaping) {
             self.picture(before.element(self.place, pose, share as f32));
         }
-        let framing = Framing::new(window, pose);
+        let mut framing = Framing::new(window, pose);
+        let room = self.room_above(window, pose, &framing);
+        framing.under_room = room.is_some();
         if dimmed > 0.0 {
             self.dim(window, &framing, dimmed);
         }
         self.surfaces(window, &framing);
+        if let Some((area, color, radii)) = room {
+            let area = Rectangle::new(area.loc - self.place.origin.to_f64(), area.size);
+            self.shape(RoundedRect::new(
+                window.ids.room,
+                area,
+                color,
+                radii,
+                pose.alpha,
+            ));
+        }
         // One drawn as a card casts none, as cards do.
         if window.gets_shadow() && pose.round > 0.0 && self.rounded.is_none() {
             self.border(window, &framing);
             self.shadow(window, &framing);
         }
+    }
+
+    /// The room above a window held filling a Mobile display, under the
+    /// bar, as it shows with the window in `pose`, the color along the
+    /// window's top it is drawn in, and how round: from the display's top
+    /// down to the window, stretched with it; in the overview all of its
+    /// card, so that nothing behind the card shows round the window.
+    fn room_above(
+        &self,
+        window: &Window,
+        pose: Pose,
+        framing: &Framing,
+    ) -> Option<(Rectangle<f64, Logical>, [f32; 4], Radii)> {
+        let color = window.top_color.filter(|_| window.held_filling)?;
+        let frame = window.frame();
+        let room = f64::from(frame.loc.y - self.place.origin.y);
+        if room <= 0.0 {
+            return None;
+        }
+        if let Some((card, radius)) = self.card {
+            return Some((card, color, Radii::all(radius)));
+        }
+        let stretch = pose.frame.size.h / f64::from(frame.size.h.max(1));
+        let height = room * stretch;
+        let radius = framing.radius();
+        let area = Rectangle::new(
+            (pose.frame.loc.x, pose.frame.loc.y - height).into(),
+            (pose.frame.size.w, height).into(),
+        );
+        let radii = Radii {
+            top_left: radius,
+            top_right: radius,
+            ..Radii::default()
+        };
+        Some((area, color, radii))
     }
 
     fn border(&mut self, window: &Window, framing: &Framing) {
@@ -1912,7 +1969,7 @@ impl<'a> Painter<'a> {
             Radii::all(radius)
         } else if own_shape {
             Radii::default()
-        } else if window.decorated && framing.titlebar > 0.0 {
+        } else if window.decorated && framing.titlebar > 0.0 || framing.under_room {
             Radii::bottom(framing.radius())
         } else {
             Radii::all(framing.radius())

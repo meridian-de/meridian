@@ -1741,3 +1741,77 @@ fn on_a_mobile_display_an_app_started_from_an_icon_opens_out_of_it() {
         "the window grown to fill the display",
     );
 }
+
+#[test]
+fn on_a_mobile_display_an_app_grows_from_its_icon_with_its_colour_above_it() {
+    const LAUNCHED: u32 = 0x30a050;
+    const ROOM: i32 = 40;
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    let _bar = session.open(Solid::new("bar", BAR).size(10, 40).layered(Layered {
+        anchor: Anchor::Top,
+        zone: ROOM,
+        ..Layered::default()
+    }));
+    let shot = session.screenshot();
+    let mut launcher = Painted::over_all(
+        session.connect(),
+        "launcher",
+        zwlr_layer_shell_v1::Layer::Top,
+    );
+    let root = NodeId(std::num::NonZeroU32::new(1).expect("not zero"));
+    launcher.edit(&[
+        Edit::Size {
+            width: shot.width,
+            height: shot.height,
+        },
+        Edit::Node {
+            id: root,
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Root(Some(root)),
+    ]);
+    session.settle();
+    with.probe.down(1, (60.0, 60.0));
+    wait_until(
+        || launcher.told().touched.is_some(),
+        "the finger down on the icon",
+    );
+    with.probe.up(1);
+    let token = launcher.launch_from((40.0, 400.0, 40.0, 40.0));
+    launcher.destroy_surface();
+    session.settle();
+    let _app = session.open(Solid::new("launched", LAUNCHED).started_with(&token));
+    session.wait_window("launched");
+    let (wide, high) = (
+        i32::try_from(shot.width).expect("a width"),
+        i32::try_from(shot.height).expect("a height"),
+    );
+    let mut grown = 0;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < until {
+        let image = session.screenshot();
+        let filled: Vec<(i32, i32)> = (0..high)
+            .step_by(2)
+            .flat_map(|y| (0..wide).step_by(2).map(move |x| (x, y)))
+            .filter(|&(x, y)| close_to(image.pixel(x, y), rgb(LAUNCHED)))
+            .collect();
+        let extent = |of: fn(&(i32, i32)) -> i32| {
+            let along = filled.iter().map(of);
+            along.clone().max().unwrap_or(0) - along.min().unwrap_or(0)
+        };
+        let (across, down) = (extent(|at| at.0), extent(|at| at.1));
+        if across >= wide - 4 {
+            break;
+        }
+        if across > wide * 3 / 10 {
+            grown += 1;
+            let shaped = across * high / wide;
+            assert!(
+                (down - shaped).abs() <= 6,
+                "{across}x{down} filled, not the display's shape ({shaped} down)"
+            );
+        }
+    }
+    assert!(grown > 2, "too few frames of the window growing: {grown}");
+}

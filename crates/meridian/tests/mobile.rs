@@ -6,7 +6,9 @@ mod support;
 
 use meridian::control::{Place, PointerAction, Request, Response, Switch};
 
-use support::{BTN_LEFT, Decorations, Heard, Session, Solid, close_to, frame, wait_until};
+use support::{
+    BTN_LEFT, Decorations, Heard, Session, Solid, close_to, frame, solid::Running, wait_until,
+};
 
 fn mobile() -> Session {
     Session::configured(|config| config.desktop.behaviour.mobile_layout = true)
@@ -532,4 +534,78 @@ fn a_card_thrown_down_goes_on_down_as_its_window_closes() {
             .is_some_and(|(first, last)| last - first > 20),
         "the card not going on down: {tops:?}"
     );
+}
+
+const BAR: i32 = 43;
+
+fn under_a_bar(speed: Option<f64>) -> (Session, support::layer_shell::Placed, Running) {
+    use support::layer_shell::{Asked, Placed};
+    use wayland_protocols_wlr::layer_shell::v1::client::{
+        zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
+    };
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        if let Some(speed) = speed {
+            config.desktop.animations.enabled = true;
+            config.desktop.animations.speed = speed;
+        }
+    });
+    let mut bar = Placed::new(
+        session.connect(),
+        "panel",
+        Layer::Top,
+        Asked {
+            size: (10, BAR as u32),
+            anchor: Anchor::Top,
+            zone: BAR,
+            ..Asked::default()
+        },
+    );
+    bar.draw((10, BAR));
+    let (client, window) =
+        session.open_window(Solid::new("dark", 0x1D1D20).decorations(Decorations::Client));
+    wait_until(
+        || session.window(window.id).y == BAR,
+        "the window under the bar",
+    );
+    (session, bar, client)
+}
+
+#[test]
+fn the_room_under_a_mobile_display_s_bar_takes_the_colour_of_the_window_below() {
+    let (session, _bar, _window) = under_a_bar(None);
+    wait_until(
+        || close_to(session.screenshot().pixel(40, BAR / 2), [0x1D, 0x1D, 0x20]),
+        "the window's colour under the bar",
+    );
+}
+
+#[test]
+fn a_mobile_window_s_card_holds_its_colour_above_it_as_the_overview_opens() {
+    let (session, _bar, _window) = under_a_bar(Some(0.25));
+    wait_until(
+        || close_to(session.screenshot().pixel(40, BAR / 2), [0x1D, 0x1D, 0x20]),
+        "the window's colour under the bar",
+    );
+    session.request(Request::Overview(Some(Switch::On)));
+    let (width, height) = session.size;
+    let x = width / 2 + 20;
+    let mut flight = 0;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        let shot = session.screenshot();
+        // Down the card's middle, from under the bar to the window: the
+        // card shows nothing light, as the room was drawn dark.
+        let first_dark = (BAR..height).find(|&y| close_to(shot.pixel(x, y), [0x1D, 0x1D, 0x20]));
+        if let Some(dark) = first_dark {
+            let lit = (BAR..dark).filter(|&y| shot.pixel(x, y).iter().all(|&c| c > 0x60));
+            assert_eq!(
+                lit.count(),
+                0,
+                "a light band over the card at frame {flight}"
+            );
+        }
+        flight += 1;
+    }
+    assert!(flight > 2, "the overview opened at once");
 }

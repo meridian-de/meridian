@@ -825,6 +825,29 @@ impl Gpu {
         ) {
             crate::canvas::tell_tint(&surface, tint);
         }
+        // A window's own top is drawn again only when it committed, or to
+        // take up a reading: not each frame it moves or something else
+        // changes.
+        let now = Instant::now();
+        let held: Vec<WindowId> = shell.held_on(output).map(|window| window.id).collect();
+        panes.keep_tops(&held);
+        let tops = shell
+            .held_on(output)
+            .filter(|window| panes.top_wanted(window.id, window.commits, now))
+            .map(|window| glass::Top {
+                id: window.id,
+                rows: crate::tint::own_top_rows(window),
+                commits: window.commits,
+                elements: self.window_elements(window),
+            })
+            .collect();
+        for (id, color) in glass::window_tops(&mut self.renderer, clear, tops, panes) {
+            if let Some(window) = shell.windows.iter_mut().find(|window| window.id == id) {
+                window.top_color = Some(
+                    [color[0], color[1], color[2], 255].map(|channel| f32::from(channel) / 255.0),
+                );
+            }
+        }
         shell.gauge_due = [shell.gauge_due, panes.gauge_due()]
             .into_iter()
             .flatten()
