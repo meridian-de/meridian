@@ -26,6 +26,10 @@ const BUTTON_INSET: f32 = 12.0;
 const TILE_RADIUS: f32 = 24.0;
 const BUTTON_PADDING: f32 = 6.0;
 const NAME_SPACING: f32 = 8.0;
+/// On home a name has the width of its cell but for this much, before
+/// the next one's, and is set smaller and not bold, as on phones.
+const HOME_NAME_ROOM: f32 = 4.0;
+const HOME_NAME_FONT: &str = "Adwaita Sans 9";
 const ICON_MIDDLE: f32 = 63.0;
 const ONTO: f32 = 1.08;
 const MENU_GAP: f32 = 9.0;
@@ -112,20 +116,20 @@ impl Grid {
             .is_some_and(|lifted| lifted.key == key && lifted.board == board && !lifted.let_go);
         let menu_key = key.clone();
         let tiles = self.tiles;
-        let mut button =
-            overlay([face(style, tile, tiles, self.name_shadow(style))
-                .align(Align::Center, Align::Center)])
-            .least(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
-            .radius(TILE_RADIUS)
-            .icon_control(style, chosen || onto)
-            .scale(if onto { ONTO } else { 1.0 })
-            .animate(Spring::QUICK)
-            // The arrows choose among the tiles, and the search keeps
-            // the focus.
-            .focusable(false)
-            .on_press(Message::Pressed(key.clone()))
-            .on_secondary_press(move |_, _| Message::TileMenu(menu_key.clone(), board, true))
-            .on_finger_held(Message::TileMenu(key.clone(), board, false));
+        let mut button = overlay([
+            face(style, tile, tiles, self.name_look(style)).align(Align::Center, Align::Center)
+        ])
+        .least(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
+        .radius(TILE_RADIUS)
+        .icon_control(style, chosen || onto)
+        .scale(if onto { ONTO } else { 1.0 })
+        .animate(Spring::QUICK)
+        // The arrows choose among the tiles, and the search keeps
+        // the focus.
+        .focusable(false)
+        .on_press(Message::Pressed(key.clone()))
+        .on_secondary_press(move |_, _| Message::TileMenu(menu_key.clone(), board, true))
+        .on_finger_held(Message::TileMenu(key.clone(), board, false));
         if !key.is_empty() {
             let (icon_style, icon_tile, lifted) = (*style, tile.clone(), key.clone());
             button = button
@@ -239,11 +243,20 @@ impl Grid {
         self.renamed_by_finger && self.keyboard.0 && !opens_by_itself
     }
 
-    fn name_shadow(&self, style: &Style) -> Option<Shadow> {
+    fn name_look(&self, style: &Style) -> NameLook {
+        let tiles = self.tiles;
         if self.home.is_some() {
-            Some(super::home::NAME_SHADOW)
+            NameLook {
+                widest: tiles.width() - HOME_NAME_ROOM,
+                font: HOME_NAME_FONT,
+                shadow: Some(super::home::NAME_SHADOW),
+            }
         } else {
-            style.backdrop.text_shadow
+            NameLook {
+                widest: tiles.width() - BUTTON_INSET - 2.0 * BUTTON_PADDING,
+                font: HEADING_FONT,
+                shadow: style.backdrop.text_shadow,
+            }
         }
     }
 
@@ -327,13 +340,20 @@ impl Grid {
     }
 }
 
-fn face(style: &Style, tile: &Tile, tiles: Tiles, shadow: Option<Shadow>) -> View<Message> {
+#[derive(Clone, Copy)]
+struct NameLook {
+    widest: f32,
+    font: &'static str,
+    shadow: Option<Shadow>,
+}
+
+fn face(style: &Style, tile: &Tile, tiles: Tiles, look: NameLook) -> View<Message> {
     let mut name = label(tile.name())
-        .font(HEADING_FONT)
+        .font(look.font)
         .ellipsize()
-        .at_most(tiles.width() - BUTTON_INSET - 2.0 * BUTTON_PADDING)
+        .at_most(look.widest)
         .align(Align::Center, Align::Start);
-    if let Some(shadow) = shadow {
+    if let Some(shadow) = look.shadow {
         name = name.drop_shadow(DropShadow {
             offset: Point {
                 x: shadow.x,

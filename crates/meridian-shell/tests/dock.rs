@@ -21,6 +21,7 @@ use meridian_testing::{
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const ALPHA: &str = "org.example.Alpha";
 const BETA: &str = "org.example.Beta";
+const GAMMA: &str = "org.example.Gamma";
 const CARD: u32 = 0x36_36_3a;
 
 fn centre(rect: Rect) -> (i32, i32) {
@@ -118,7 +119,11 @@ impl Dock {
     }
 
     fn start_mobile(builder: SessionBuilder) -> Self {
-        let dock = Self::started(builder, &[ALPHA, BETA], |session| session.command(SHELL));
+        Self::start_mobile_with(builder, &[ALPHA, BETA])
+    }
+
+    fn start_mobile_with(builder: SessionBuilder, apps: &[&str]) -> Self {
+        let dock = Self::started(builder, apps, |session| session.command(SHELL));
         wait_until("the dock", || {
             dock.session
                 .compositor()
@@ -583,6 +588,72 @@ fn a_launch_from_home_that_opens_no_window_goes_back_into_its_icon() {
         tapped.elapsed() < Duration::from_secs(5),
         "{:?}",
         tapped.elapsed()
+    );
+}
+
+#[test]
+fn a_name_on_home_takes_the_width_of_its_cell() {
+    let dock = Dock::start_mobile_with(
+        Dock::builder()
+            .size(400, 869)
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/dock",
+                "app-grid-order",
+                &format!("['{BETA}.desktop', '{GAMMA}.desktop']"),
+            ),
+        &[ALPHA, BETA, GAMMA],
+    );
+    let mut first = None;
+    wait_until("an icon on home", || {
+        first = dock.first_home_icon();
+        first.is_some()
+    });
+    dock.settle();
+    let (_, top) = dock.first_home_icon().expect("an icon on home");
+    let image = dock.screenshot();
+    let wallpaper = image.pixel(2, dock.height / 2);
+    let differs = |x: i32, y: i32, by: u8| {
+        image
+            .pixel(x, y)
+            .iter()
+            .zip(wallpaper)
+            .any(|(&channel, wallpaper)| channel.abs_diff(wallpaper) > by)
+    };
+    let drawn = |x: i32, y: i32| differs(x, y, 40);
+    // Across the icons' middles: the first icon, then the second's start.
+    let middle = top + 10;
+    let left = (0..dock.width)
+        .find(|&x| drawn(x, middle))
+        .expect("the first icon's start");
+    let end = (left..dock.width)
+        .find(|&x| !drawn(x, middle))
+        .expect("the first icon's end");
+    let next = (end..dock.width)
+        .find(|&x| drawn(x, middle))
+        .expect("a second icon beside the first");
+    let (size, pitch) = (end - left, next - left);
+    let cell = (left + size / 2 - pitch / 2).max(0)..left + size / 2 + pitch / 2;
+    // Thin white letters on the light wallpaper differ from it less.
+    let lit = |x: i32, y: i32| differs(x, y, 16);
+    let row_lit = |y: i32| cell.clone().any(|x| lit(x, y));
+    let below = |from: i32, wanted: bool| {
+        (from..dock.height)
+            .find(|&y| row_lit(y) == wanted)
+            .expect("the icon, then its name, under it")
+    };
+    let name_top = below(below(top, false), true);
+    let name_bottom = below(name_top, false);
+    // The name, its own name too long for any cell, under the icon.
+    let named: Vec<i32> = (name_top..name_bottom)
+        .flat_map(|y| cell.clone().map(move |x| (x, y)))
+        .filter(|&(x, y)| lit(x, y))
+        .map(|(x, _)| x)
+        .collect();
+    let width = named.iter().max().expect("a name") - named.iter().min().expect("a name") + 1;
+    assert!(
+        width > pitch - 12,
+        "a name {width} wide in cells {pitch} apart"
     );
 }
 
