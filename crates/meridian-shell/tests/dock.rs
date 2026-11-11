@@ -437,16 +437,20 @@ fn a_phone_s_dock_holds_the_pinned_apps_alone() {
         (middle - dock.width / 2).abs() <= 2,
         "the pinned app beside others: {icon:?}"
     );
-    assert_eq!(dock.info(stray.id).icon, None, "the unpinned app on the dock");
+    assert_eq!(
+        dock.info(stray.id).icon,
+        None,
+        "the unpinned app on the dock"
+    );
 }
 
 #[test]
 fn on_a_mobile_display_the_dock_stays_under_the_app_grid() {
-    let dock = Dock::start_mobile(
-        Dock::builder()
-            .size(400, 869)
-            .setting("org/meridian/behaviour", "layout", "'mobile'"),
-    );
+    let dock = Dock::start_mobile(Dock::builder().size(400, 869).setting(
+        "org/meridian/behaviour",
+        "layout",
+        "'mobile'",
+    ));
     let compositor = dock.session.compositor();
     let layer_of = |namespace: &str| {
         compositor
@@ -465,9 +469,11 @@ fn on_a_mobile_display_the_dock_stays_under_the_app_grid() {
 
 #[test]
 fn a_phone_on_its_side_has_its_dock_along_the_bottom() {
-    let dock = Dock::start_mobile(
-        Dock::builder().setting("org/meridian/behaviour", "device-type", "'phone'"),
-    );
+    let dock = Dock::start_mobile(Dock::builder().setting(
+        "org/meridian/behaviour",
+        "device-type",
+        "'phone'",
+    ));
     let compositor = dock.session.compositor();
     let mut along = None;
     wait_until("the dock", || {
@@ -541,9 +547,8 @@ fn the_dock_s_default_and_solid_styles_are_a_bar_along_the_whole_edge() {
 
 #[test]
 fn on_a_mobile_display_the_dock_stays_hidden_as_another_app_opens() {
-    let dock = Dock::start_mobile(
-        Dock::builder().setting("org/meridian/behaviour", "layout", "'mobile'"),
-    );
+    let dock =
+        Dock::start_mobile(Dock::builder().setting("org/meridian/behaviour", "layout", "'mobile'"));
     let (_alpha, alpha) = dock.open(ALPHA);
     let hidden = || dock.icon_of(alpha.id).y >= dock.height;
     wait_until("the dock to hide under the window", hidden);

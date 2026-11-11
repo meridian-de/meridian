@@ -110,20 +110,8 @@ impl Keys {
             .or_else(|| self.outputs.first())
     }
 
-    /// Whether `display` is in the Mobile layout: windows do not tile
-    /// there, so docked keys reach its edges, and they leave a strip under
-    /// their last row.
-    pub(super) fn on_mobile(&self, display: &Output) -> bool {
-        let names: Vec<&str> = self
-            .outputs
-            .iter()
-            .map(|output| output.name.as_str())
-            .collect();
-        self.kept.mobile_layout() && meridian_displays::turning(&names) == Some(&display.name)
-    }
-
     fn docked_gap(&self, display: &Output) -> i32 {
-        if self.on_mobile(display) {
+        if display.mobile {
             0
         } else {
             self.kept.docked_gap()
@@ -131,7 +119,7 @@ impl Keys {
     }
 
     fn strip(&self, display: &Output) -> f32 {
-        if self.mode != Mode::Floating && self.on_mobile(display) {
+        if self.mode != Mode::Floating && display.mobile {
             STRIP
         } else {
             0.0
@@ -141,7 +129,7 @@ impl Keys {
     pub(super) fn take_up_kept(&mut self) {
         let Some((orientation, mobile)) = self.output().map(|output| {
             let orientation = Orientation::of(output.width, output.height);
-            (orientation, self.on_mobile(output))
+            (orientation, output.mobile)
         }) else {
             return;
         };

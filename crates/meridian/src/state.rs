@@ -226,6 +226,8 @@ pub struct State {
     pub captures: Captures,
     pub toplevels: Toplevels,
     pub dock: Dock,
+    /// Who is told which display is in the Mobile layout.
+    pub mobile_told: crate::mobile::Told,
     pub workspace_list: WorkspaceList,
     /// The button whose press only closed the menus, and whose release goes
     /// nowhere either.
@@ -733,6 +735,7 @@ impl State {
             selections: crate::selection::Selections::default(),
             toplevels: Toplevels::new(&dh),
             dock: Dock::new(&dh),
+            mobile_told: crate::mobile::Told::new(&dh),
             workspace_list: WorkspaceList::new(&dh),
             activation: crate::activation::Tokens::default(),
             exports: crate::foreign::Exports::default(),
@@ -1065,6 +1068,7 @@ impl State {
         if previous.behaviour.mobile_layout != self.shell.desktop.behaviour.mobile_layout {
             self.fade_relayout();
             self.fit_all_to_layout();
+            self.tell_mobile_output();
         }
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();

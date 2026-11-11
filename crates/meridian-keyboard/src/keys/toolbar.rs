@@ -159,7 +159,7 @@ impl Keys {
     }
 
     fn modes_menu(&self, style: &Style) -> View<Message> {
-        let mobile = self.output().is_some_and(|display| self.on_mobile(display));
+        let mobile = self.output().is_some_and(|display| display.mobile);
         let offered = Mode::ALL
             .into_iter()
             .filter(|mode| !(mobile && matches!(mode, Mode::Split | Mode::Centred)));

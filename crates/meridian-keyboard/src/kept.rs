@@ -147,11 +147,6 @@ impl Kept {
         })
     }
 
-    /// Whether the built-in display is in the Mobile layout.
-    pub fn mobile_layout(&self) -> bool {
-        meridian_device::mobile_layout(self.behaviour.as_ref())
-    }
-
     pub fn set_mode(&self, orientation: Orientation, mode: Mode) {
         self.write(&orientation.key("mode"), &mode.nick().to_variant());
     }

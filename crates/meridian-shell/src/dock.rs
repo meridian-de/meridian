@@ -204,14 +204,12 @@ fn follow(
     let behaviour = room::behaviour().map(|behaviour| {
         let told = sender.clone();
         let handler = behaviour.connect_changed(None, move |_, key| {
-            // Its look and hiding are another's on a display going Mobile.
-            told.send(
-                if [meridian_device::DEVICE_TYPE, meridian_device::LAYOUT].contains(&key) {
-                    Message::Settings
-                } else {
-                    Message::Refresh
-                },
-            );
+            // A device type of its own has defaults of its own.
+            told.send(if key == meridian_device::DEVICE_TYPE {
+                Message::Settings
+            } else {
+                Message::Refresh
+            });
         });
         meridian_device::Device::of(Some(&behaviour));
         (behaviour, handler)
@@ -553,6 +551,15 @@ impl Row {
                 }
             })
             .collect()
+    }
+
+    fn outputs_changed(&mut self, outputs: Vec<Output>) {
+        let was_mobile = self.on_mobile();
+        self.outputs = outputs;
+        if self.on_mobile() != was_mobile {
+            self.refresh();
+            self.apply_visibility();
+        }
     }
 
     fn on_mobile(&self) -> bool {
@@ -1069,7 +1076,7 @@ impl Component for Row {
             Message::FolderRead(key, read) => self.folder_read(&key, read),
             Message::FolderChanged(key) => self.folder_changed(&key),
             Message::Reread(key) => self.read_folder_now(&key),
-            Message::Outputs(outputs) => self.outputs = outputs,
+            Message::Outputs(outputs) => self.outputs_changed(outputs),
             Message::OnOutput(output) => {
                 self.app_grid.go_on(output.clone());
                 self.output = Some(output);

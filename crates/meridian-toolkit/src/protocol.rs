@@ -6,6 +6,8 @@
     reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
 )]
 
+pub mod layout;
+
 use wayland_client::{self, protocol::*};
 
 pub mod __interfaces {

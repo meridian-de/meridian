@@ -542,7 +542,6 @@ pub struct Settings {
     held: Option<gio::ApplicationHoldGuard>,
     pages: Vec<Option<Box<dyn Page>>>,
     shown: usize,
-    behaviour: Option<gio::Settings>,
     page_shown: bool,
     ui: Ui,
     asked: Option<Rc<Asked>>,
@@ -579,7 +578,6 @@ impl Settings {
             sender,
             held: Some(held),
             shown: 0,
-            behaviour: None,
             page_shown: false,
             ui: Ui {
                 display: Some(display),
@@ -594,8 +592,6 @@ impl Settings {
             state: WindowState::default(),
             width: 0.0,
         };
-        settings.behaviour =
-            crate::rows::installed_settings(&settings.sender, meridian_device::BEHAVIOUR_SCHEMA);
         settings.show(0);
         follow_modems(&settings.sender);
         let sender = settings.sender.clone();
@@ -606,7 +602,7 @@ impl Settings {
     fn lists(&self, entry: &Entry, place: usize) -> bool {
         let wanted = match entry.name {
             mobile_network::NAME => !self.ui.modems.is_empty(),
-            mobile::NAME => meridian_device::mobile_layout(self.behaviour.as_ref()),
+            mobile::NAME => self.ui.outputs.iter().any(|output| output.mobile),
             _ => true,
         };
         wanted || place == self.shown

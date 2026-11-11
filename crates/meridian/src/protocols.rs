@@ -135,3 +135,15 @@ pub mod presentation_time {
 
     wayland_scanner::generate_server_code!("../../protocols/presentation-time.xml");
 }
+
+pub mod layout {
+    use wayland_server;
+
+    pub mod __interfaces {
+        use wayland_server::backend as wayland_backend;
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-layout-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_server_code!("../../protocols/meridian-layout-v1.xml");
+}

@@ -121,6 +121,40 @@ fn switched_to_mobile_the_windows_open_fill_the_display() {
 }
 
 #[test]
+fn the_shell_is_told_which_display_is_mobile_as_the_layout_switches() {
+    let session = Session::start();
+    let mut listener = support::layout::Listener::new(session.connect());
+    assert_eq!(listener.told(), [""]);
+    let own = session.outputs()[0].name.clone();
+    session.change_settings(|desktop| desktop.behaviour.mobile_layout = true);
+    wait_until(
+        || listener.told().last() == Some(&own),
+        "the display told Mobile",
+    );
+    session.change_settings(|desktop| desktop.behaviour.mobile_layout = false);
+    wait_until(
+        || listener.told().last().is_some_and(String::is_empty),
+        "no display told Mobile",
+    );
+}
+
+#[test]
+fn the_shell_is_told_of_the_built_in_display_going_mobile_as_it_is_plugged_in() {
+    let session = mobile();
+    let mut listener = support::layout::Listener::new(session.connect());
+    let own = session.outputs()[0].name.clone();
+    assert_eq!(listener.told(), [own]);
+    session.request(Request::Plug {
+        name: Some("DSI-1".to_owned()),
+        mode: None,
+    });
+    wait_until(
+        || listener.told().last().map(String::as_str) == Some("DSI-1"),
+        "the built-in display told Mobile",
+    );
+}
+
+#[test]
 fn a_window_on_a_display_plugged_in_beside_a_mobile_one_is_laid_out_as_on_a_desktop() {
     let session = mobile();
     let meridian::control::Response::Output(own) = session.request(Request::Plug {

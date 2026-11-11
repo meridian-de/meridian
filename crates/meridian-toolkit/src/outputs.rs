@@ -15,7 +15,10 @@ use wayland_protocols::xdg::xdg_output::zv1::client::{
     zxdg_output_v1::{self, ZxdgOutputV1},
 };
 
-use crate::display::Heard;
+use crate::{
+    display::Heard,
+    protocol::layout::meridian_layout_v1::{self, MeridianLayoutV1},
+};
 
 pub(crate) const VERSIONS: std::ops::RangeInclusive<u32> = 4..=4;
 
@@ -31,6 +34,8 @@ pub struct Output {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// Laid out as a phone's, as Meridian tells.
+    pub mobile: bool,
 }
 
 /// What an output was told last, and what of it is in effect since the
@@ -74,6 +79,8 @@ impl Drop for Bound {
 pub(crate) struct Outputs {
     pub(crate) manager: Option<ZxdgOutputManagerV1>,
     pub(crate) bound: Vec<Bound>,
+    pub(crate) layout: Option<MeridianLayoutV1>,
+    mobile: String,
 }
 
 impl Outputs {
@@ -114,6 +121,10 @@ impl Outputs {
         self.bound
             .iter()
             .filter_map(|bound| bound.told().current.clone())
+            .map(|output| Output {
+                mobile: output.name == self.mobile,
+                ..output
+            })
             .collect()
     }
 
@@ -163,6 +174,7 @@ impl Dispatch<WlOutput, Mutex<Told>> for Heard {
                     y,
                     width,
                     height,
+                    mobile: false,
                 });
                 if told.current != now {
                     told.current = now;
@@ -193,6 +205,23 @@ impl Dispatch<ZxdgOutputV1, WlOutput> for Heard {
                 told.size = Some((width, height));
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<MeridianLayoutV1, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &MeridianLayoutV1,
+        event: meridian_layout_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let meridian_layout_v1::Event::Mobile { output } = event;
+        if heard.outputs.mobile != output {
+            heard.outputs.mobile = output;
+            heard.outputs_changed = true;
         }
     }
 }

@@ -18,6 +18,8 @@
 //! of them is held on the Mobile display. X11 apps are left as they are:
 //! their server has one scale for all of them.
 
+mod told;
+
 use tracing::debug;
 use wayland_server::{Client, Resource};
 
@@ -32,6 +34,8 @@ use crate::{
 };
 
 const MOST_SCALED: f64 = 2.0;
+
+pub use self::told::Told;
 
 fn fills_on_mobile(window: &Window) -> bool {
     window.parent().is_none() && !window.modal() && !window.picture_in_picture && !window.one_size()

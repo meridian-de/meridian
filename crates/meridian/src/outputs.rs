@@ -452,6 +452,7 @@ impl State {
             wl_output::advertise(&self.display, output);
         }
         self.reconsider_accelerometer();
+        self.tell_mobile_output();
     }
 
     fn disable(&mut self, output: &Output) {
@@ -462,6 +463,7 @@ impl State {
         }
         self.shell.unlit.retain(|other| other != output);
         self.reconsider_accelerometer();
+        self.tell_mobile_output();
         self.power_gone(output);
         self.gamma_gone(output);
         self.unplace_layers(output);

@@ -69,6 +69,7 @@ use crate::protocols::{
         meridian_input_capture_session_v1::{self, MeridianInputCaptureSessionV1},
         meridian_input_capture_v1::{Capability as CaptureCapability, MeridianInputCaptureV1},
     },
+    layout::meridian_layout_v1::{self, MeridianLayoutV1},
     shortcuts::{
         meridian_shortcut_v1::{self, MeridianShortcutV1},
         meridian_shortcuts_v1::MeridianShortcutsV1,
@@ -113,6 +114,7 @@ pub struct State {
     outputs: Vec<Output>,
     toplevels: Vec<Toplevel>,
     pointing: bool,
+    mobile: String,
     offers: HashMap<ExtDataControlOfferV1, Vec<String>>,
 }
 
@@ -171,10 +173,13 @@ impl Wayland {
             outputs: Vec::new(),
             toplevels: Vec::new(),
             pointing: false,
+            mobile: String::new(),
             offers: HashMap::new(),
         };
         // Its windows come in on their own once it is bound.
         let _: Option<ExtForeignToplevelListV1> = list.bind(&handle, 1..=1, ()).ok();
+        // So is the display in the Mobile layout.
+        let _: Option<MeridianLayoutV1> = list.bind(&handle, 1..=1, ()).ok();
         for global in list.contents().clone_list() {
             if global.interface == WlOutput::interface().name {
                 state.add_output(list.registry(), global.name, global.version, &handle);
@@ -225,7 +230,13 @@ impl Wayland {
         self.state.borrow().outputs.clone()
     }
 
-    /// Calls `changed` each time displays come or go, or are named.
+    /// The name of the display in the Mobile layout, if one is.
+    pub fn mobile_output(&self) -> Option<String> {
+        Some(self.state.borrow().mobile.clone()).filter(|name| !name.is_empty())
+    }
+
+    /// Calls `changed` each time displays come or go, are named, or one
+    /// goes into the Mobile layout or out of it.
     pub fn on_outputs_changed(&self, changed: impl Fn() + 'static) {
         self.outputs_changed.borrow_mut().push(Box::new(changed));
     }
@@ -344,7 +355,7 @@ impl Wayland {
 
     fn dispatch(&self) -> Result<(), Error> {
         self.connection.flush().map_err(|_| Error::Lost)?;
-        let before = self.output_names();
+        let before = (self.output_names(), self.mobile_output());
         {
             let mut queue = self.queue.borrow_mut();
             if let Some(guard) = queue.prepare_read() {
@@ -358,7 +369,7 @@ impl Wayland {
                 .dispatch_pending(&mut self.state.borrow_mut())
                 .map_err(|_| Error::Lost)?;
         }
-        if self.output_names() != before {
+        if (self.output_names(), self.mobile_output()) != before {
             for changed in self.outputs_changed.borrow().iter() {
                 changed();
             }
@@ -477,6 +488,20 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
             }
             _ => {}
         }
+    }
+}
+
+impl Dispatch<MeridianLayoutV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &MeridianLayoutV1,
+        event: meridian_layout_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let meridian_layout_v1::Event::Mobile { output } = event;
+        state.mobile = output;
     }
 }
 

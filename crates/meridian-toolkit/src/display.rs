@@ -202,6 +202,7 @@ impl Display {
         };
         let mut heard = Heard::default();
         heard.outputs.manager = globals.bind(&handle, 3..=3, ()).ok();
+        heard.outputs.layout = globals.bind(&handle, 1..=1, ()).ok();
         heard.text_inputs = globals.bind(&handle, 1..=1, ()).ok();
         heard.clipboard.manager = globals.bind(&handle, 3..=3, ()).ok();
         heard.session_lock = globals.bind(&handle, 1..=1, ()).ok();

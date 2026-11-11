@@ -63,7 +63,6 @@ pub struct Settings {
 
 struct Schemas {
     listed: Vec<(&'static str, gio::Settings)>,
-    behaviour: Option<gio::Settings>,
     wayland: Option<Rc<Wayland>>,
     no_buttons: Cell<bool>,
 }
@@ -102,20 +101,10 @@ impl Settings {
                 .chain([MERIDIAN_SCHEMA])
                 .filter_map(|name| installed(name).map(|settings| (name, settings)))
                 .collect(),
-            behaviour: meridian_device::behaviour_settings(),
             wayland: wayland.cloned(),
             no_buttons: Cell::new(false),
         });
         schemas.no_buttons.set(schemas.mobile_alone());
-        if let Some(behaviour) = &schemas.behaviour {
-            let (connection, weak) = (connection.clone(), Rc::downgrade(&schemas));
-            behaviour.connect_changed(None, move |_, key| {
-                let followed = [meridian_device::LAYOUT, meridian_device::DEVICE_TYPE];
-                if let Some(schemas) = weak.upgrade().filter(|_| followed.contains(&key)) {
-                    schemas.follow_layout(&connection);
-                }
-            });
-        }
         if let Some(wayland) = wayland {
             let (connection, weak) = (connection.clone(), Rc::downgrade(&schemas));
             wayland.on_outputs_changed(move || {
@@ -191,18 +180,15 @@ fn appearance_keys(schema: &str, key: &str) -> &'static [&'static str] {
 
 impl Schemas {
     fn mobile_alone(&self) -> bool {
-        if !meridian_device::mobile_layout(self.behaviour.as_ref()) {
+        let Some(wayland) = &self.wayland else {
             return false;
-        }
-        let outputs = self
-            .wayland
-            .as_ref()
-            .map(|wayland| wayland.outputs())
-            .unwrap_or_default();
-        outputs.len() <= 1
-            || outputs
-                .iter()
-                .all(|output| meridian_displays::is_built_in(&output.name))
+        };
+        let outputs = wayland.outputs();
+        wayland.mobile_output().is_some()
+            && (outputs.len() <= 1
+                || outputs
+                    .iter()
+                    .all(|output| meridian_displays::is_built_in(&output.name)))
     }
 
     fn follow_layout(&self, connection: &DBusConnection) {
