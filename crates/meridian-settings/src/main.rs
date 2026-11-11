@@ -173,6 +173,14 @@ fn present(
             return None;
         }
     };
+    // Its window gone with the compositor, it ends, to be started again on
+    // the next one rather than answer there with no window to show.
+    let quit = application.downgrade();
+    display.on_lost(move || {
+        if let Some(application) = quit.upgrade() {
+            application.quit();
+        }
+    });
     let held = application.hold();
     let app = App::new(&display, |sender| {
         Settings::new(sender, held, display.clone())

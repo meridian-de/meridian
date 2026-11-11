@@ -300,6 +300,13 @@ fn opened_again_the_window_on_another_workspace_wants_attention() {
     });
 }
 
+#[test]
+fn the_app_ends_once_the_compositor_is_gone() {
+    let mut settings = Settings::standard();
+    settings.session.compositor().quit();
+    settings.app.wait();
+}
+
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PORTAL_SETTINGS: &str = "org.freedesktop.portal.Settings";
