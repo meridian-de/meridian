@@ -131,6 +131,8 @@ line under it, in a small plain font, as wide as the icon's place but for
 a little room before the next name, and cut short only past that. A tap
 on an icon starts its
 app, a long press opens its menu, and a sideways swipe turns the page.
+The dots under the pages show which one is shown, its dot drawn long, as
+the panel's workspace dots are.
 A Mobile display has no app grid: Show Apps (Meta+A) goes home there.
 Home is where a finger flicked up from the bottom edge goes, every window
 on the display shrinking into its app's icon. While the finger moves, the

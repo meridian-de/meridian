@@ -36,6 +36,7 @@ use self::{
 use crate::{
     Shell,
     apps::{self, AppChoice},
+    bar,
     edge::Edge,
     search::{Searchable, remember_started},
 };
@@ -71,11 +72,6 @@ pub(crate) const DOTS: f32 = 20.0;
 const DOTS_BELOW: f32 = 110.0;
 const DOCK_GAP: f32 = 24.0;
 const DOTS_BELOW_FREE: f32 = 24.0;
-const DOT: f32 = 6.0;
-const DOT_SHOWN: f32 = 8.0;
-const DOT_SPACING: f32 = 7.0;
-const DOT_OPACITY: f32 = 0.3;
-const DOT_SHOWN_OPACITY: f32 = 0.9;
 const FOLDER_COLUMNS: usize = 3;
 const FOLDER_ROWS: usize = 3;
 const FOLDER_RADIUS: f32 = 28.0;
@@ -964,11 +960,7 @@ impl Grid {
         // where they are.
         let count = self.page_count(Board::Pages);
         let dots = dots(count, self.page)
-            .opacity(if found || count < 2 {
-                0.0
-            } else {
-                1.0
-            })
+            .opacity(if found || count < 2 { 0.0 } else { 1.0 })
             .margin(Sides {
                 bottom: self.room().below,
                 ..Sides::default()
@@ -1151,23 +1143,11 @@ fn carried(takes: bool, board: Board, carry: &meridian_toolkit::Carry) -> Option
 }
 
 pub(crate) fn dots<M: 'static>(count: usize, shown: usize) -> View<M> {
+    let length = bar::dots::long_length(count);
     row((0..count).map(|page| {
-        let (scale, opacity) = if page == shown {
-            (DOT_SHOWN / DOT, DOT_SHOWN_OPACITY)
-        } else {
-            (1.0, DOT_OPACITY)
-        };
-        empty()
-            .least(DOT, DOT)
-            .radius(DOT / 2.0)
-            .fill(Paint::Current(1.0))
-            .scale(scale)
-            .opacity(opacity)
-            .animate(Spring::SMOOTH)
-            .align(Align::Center, Align::Center)
-            .key(page)
+        let fill = Paint::Current(if page == shown { 1.0 } else { bar::dots::FAINT });
+        bar::dots::dot(page == shown, length, fill).key(page)
     }))
-    .spacing(DOT_SPACING)
     .least(0.0, DOTS)
     .align(Align::Center, Align::Start)
 }

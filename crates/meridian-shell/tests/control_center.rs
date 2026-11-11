@@ -5818,22 +5818,31 @@ fn the_top_row_has_a_background_only_where_that_is_kept() {
 
 #[test]
 fn dots_show_the_page_only_while_there_are_pages() {
-    // Under the two rows, the dots' row, and the two dots around its middle.
+    // Under the two rows, the dots' row and its middle.
     const ROW: i32 = 223;
-    const FIRST_DOT: (i32, i32) = (751, ROW);
-    const SECOND_DOT: (i32, i32) = (764, ROW);
+    const MIDDLE: i32 = 757;
     let center = Center::start_with(TWO_PAGES);
     center.open_menu();
     let compositor = center.session.compositor();
     compositor.settle();
-    let brightness = |at: (i32, i32)| center.screenshot().pixel(at.0, at.1)[0];
-    let (first, second) = (brightness(FIRST_DOT), brightness(SECOND_DOT));
-    assert!(first > second, "the first not marked: {first} {second}");
+    // How much of the shown page's long dot is left of the middle, and
+    // how much right of it.
+    let long = || {
+        let shot = center.screenshot();
+        let lit = |xs: std::ops::Range<i32>| xs.filter(|&x| shot.pixel(x, ROW)[0] > 200).count();
+        (lit(MIDDLE - 40..MIDDLE), lit(MIDDLE..MIDDLE + 40))
+    };
+    let (left, right) = long();
+    assert!(
+        left > right && left + right > 20,
+        "the first not long: {left} {right}"
+    );
     compositor.move_pointer(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);
     compositor.scroll(0.0, 15.0);
-    wait_until("the second marked", || {
+    wait_until("the second long", || {
         compositor.settle();
-        brightness(SECOND_DOT) > brightness(FIRST_DOT)
+        let (left, right) = long();
+        right > left && left + right > 20
     });
     set_control_center(
         &center,
@@ -5842,15 +5851,8 @@ fn dots_show_the_page_only_while_there_are_pages() {
          ('performance-overlay', 'medium')]",
     );
     wait_until("the dots gone", || {
-        close_to(
-            center.screenshot().pixel(FIRST_DOT.0, FIRST_DOT.1),
-            MENU_COLOR,
-            3,
-        ) && close_to(
-            center.screenshot().pixel(SECOND_DOT.0, SECOND_DOT.1),
-            MENU_COLOR,
-            3,
-        )
+        let shot = center.screenshot();
+        (MIDDLE - 40..MIDDLE + 40).all(|x| close_to(shot.pixel(x, ROW), MENU_COLOR, 3))
     });
 }
 

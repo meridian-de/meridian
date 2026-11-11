@@ -13,9 +13,9 @@ use crate::wayland::{Wayland, Workspace};
 const SIZE: f32 = 6.0;
 const GAP: f32 = 2.0;
 const LONG_HEIGHT: f32 = 8.0;
-const FAINT: f32 = 0.5;
+pub(crate) const FAINT: f32 = 0.5;
 
-fn long_length(dots: usize) -> f32 {
+pub(crate) fn long_length(dots: usize) -> f32 {
     match dots {
         ..=3 => 29.0,
         4..=6 => 26.0,
@@ -31,11 +31,6 @@ pub(super) fn view<M: Clone + 'static>(
 ) -> View<M> {
     let length = long_length(workspaces.len());
     row(workspaces.iter().map(|workspace| {
-        let (width, height) = if workspace.active {
-            (length, LONG_HEIGHT)
-        } else {
-            (SIZE, SIZE)
-        };
         let fill = if workspace.urgent {
             Paint::Color(style.accent.color)
         } else if workspace.active {
@@ -43,19 +38,7 @@ pub(super) fn view<M: Clone + 'static>(
         } else {
             Paint::Current(FAINT)
         };
-        let dot = empty()
-            .least(width, height)
-            .radius(height / 2.0)
-            .fill(fill)
-            .animate(Spring::SWIFT)
-            .align(Align::Center, Align::Center)
-            .margin(Sides {
-                top: 0.0,
-                right: GAP,
-                bottom: 0.0,
-                left: GAP,
-            });
-        overlay([dot])
+        overlay([dot(workspace.active, length, fill)])
             .least(0.0, tall)
             .animate(Spring::SWIFT)
             .spring_loaded({
@@ -65,6 +48,26 @@ pub(super) fn view<M: Clone + 'static>(
             .key(&workspace.name)
     }))
     .align(Align::Center, Align::Center)
+}
+
+pub(crate) fn dot<M>(shown: bool, length: f32, fill: Paint) -> View<M> {
+    let (width, height) = if shown {
+        (length, LONG_HEIGHT)
+    } else {
+        (SIZE, SIZE)
+    };
+    empty()
+        .least(width, height)
+        .radius(height / 2.0)
+        .fill(fill)
+        .animate(Spring::SWIFT)
+        .align(Align::Center, Align::Center)
+        .margin(Sides {
+            top: 0.0,
+            right: GAP,
+            bottom: 0.0,
+            left: GAP,
+        })
 }
 
 /// Goes to the workspace called `name` on the display named `connector`.
