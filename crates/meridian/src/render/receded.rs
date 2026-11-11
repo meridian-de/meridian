@@ -20,17 +20,22 @@ use crate::{
 };
 
 const RECEDE: f64 = 0.06;
-const DARKEN: f32 = 0.45;
+/// How dark home is, covered whole, without glass.
+pub const DARKEN: f32 = 0.45;
+/// How dark home is behind a Mobile display's app switcher open, blurred
+/// or not: its labels are not to be read beside the cards' own.
+pub const BEHIND_SWITCHER: f32 = 0.6;
 const CLEAR: [f32; 4] = [0.0; 4];
 
 /// Home among what an output shows, receding: from its topmost element,
-/// when it has any, to the wallpaper, covered this far, and blurred when
-/// `glass`.
+/// when it has any, to the wallpaper, covered this far, blurred when
+/// `glass`, and shaded this `dark`.
 #[derive(Debug, Clone, Copy)]
 pub struct Receding {
     pub first: Option<Id>,
     pub covered: f32,
     pub glass: bool,
+    pub dark: f32,
 }
 
 /// Home as last drawn, and its blur.
@@ -111,7 +116,8 @@ impl Picture {
         Ok(())
     }
 
-    fn elements(&self, target: &Target, covered: f32) -> Vec<OutputElement> {
+    fn elements(&self, target: &Target, receding: Receding) -> Vec<OutputElement> {
+        let covered = receding.covered;
         let scale = 1.0 - RECEDE * f64::from(covered);
         let (width, height) = (
             f64::from(self.size.w) * scale,
@@ -126,20 +132,34 @@ impl Picture {
                 .into(),
             (width.round() as i32, height.round() as i32).into(),
         );
-        let [sharp_id, over_id, shade_id] = self.ids;
-        let sharp = picture(sharp_id, &self.sharp, &self.sharp_history, shown, 1.0);
-        let over = if let Some((_, blurred)) = &self.blur {
-            picture(over_id, blurred, &self.blur_history, shown, covered)
-        } else {
+        let [sharp_id, blurred_id, shade_id] = self.ids;
+        let mut elements = Vec::with_capacity(3);
+        if receding.dark > 0.0 {
             let mut shade = Element::new(
                 shade_id,
                 Rectangle::from_size(self.size),
                 Draw::Solid(target.color([0.0, 0.0, 0.0, 1.0])),
             );
-            shade.alpha = DARKEN * covered;
-            shade
-        };
-        vec![over, sharp]
+            shade.alpha = receding.dark;
+            elements.push(shade);
+        }
+        if let Some((_, blurred)) = &self.blur {
+            elements.push(picture(
+                blurred_id,
+                blurred,
+                &self.blur_history,
+                shown,
+                covered,
+            ));
+        }
+        elements.push(picture(
+            sharp_id,
+            &self.sharp,
+            &self.sharp_history,
+            shown,
+            1.0,
+        ));
+        elements
     }
 }
 
@@ -210,7 +230,7 @@ pub fn recede(
     if let Err(error) = picture.update(renderer, home) {
         tracing::warn!("cannot draw home receding: {error}");
     }
-    let shown = picture.elements(target, receding.covered);
+    let shown = picture.elements(target, receding);
     painted.wallpaper = painted.wallpaper - taken + shown.len();
     painted.elements.splice(first..first, shown);
 }

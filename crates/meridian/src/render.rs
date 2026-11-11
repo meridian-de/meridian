@@ -448,14 +448,24 @@ pub fn output_elements(
     if let Some(covered) = covered.filter(|_| glass) {
         painter.frosted_wallpaper(output, shell, bounds, covered);
     }
-    let receding = covered.map(|covered| receded::Receding {
-        first: painter
-            .elements
-            .get(home)
-            .filter(|_| home < wallpaper)
-            .map(|first| first.id),
-        covered,
-        glass,
+    let receding = covered.map(|covered| {
+        let under_app = if glass {
+            0.0
+        } else {
+            receded::DARKEN * covered
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
+        let under_cards = receded::BEHIND_SWITCHER * switcher.unwrap_or(0.0) as f32;
+        receded::Receding {
+            first: painter
+                .elements
+                .get(home)
+                .filter(|_| home < wallpaper)
+                .map(|first| first.id),
+            covered,
+            glass,
+            dark: under_app.max(under_cards),
+        }
     });
     painter.wallpaper(output, shell, bounds);
     Painted {

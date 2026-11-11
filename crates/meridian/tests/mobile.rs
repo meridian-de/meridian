@@ -638,15 +638,16 @@ fn home_under_a_window(glass: bool) -> (Session, Running, Running) {
     (session, home, window)
 }
 
-#[test]
-fn home_shows_darkened_behind_a_mobile_display_s_app_switcher() {
-    let (session, _home, _window) = home_under_a_window(false);
+const BEHIND_THE_SWITCHER: f32 = 0.4;
+
+fn home_behind_the_switcher(glass: bool) {
+    let (session, _home, _window) = home_under_a_window(glass);
     session.request(Request::Overview(Some(Switch::On)));
     wait_until(|| overview_open(&session), "the overview open");
     session.settle();
     let (_, height) = session.size;
     let beside = session.screenshot().pixel(60, height / 2);
-    let darkened = HOME.map(|channel| (f32::from(channel) * 0.55).round() as u8);
+    let darkened = HOME.map(|channel| (f32::from(channel) * BEHIND_THE_SWITCHER).round() as u8);
     assert!(
         close_to(beside, darkened),
         "{beside:02x?} beside the card, not home darkened, {darkened:02x?}"
@@ -654,17 +655,13 @@ fn home_shows_darkened_behind_a_mobile_display_s_app_switcher() {
 }
 
 #[test]
-fn home_shows_blurred_behind_a_mobile_display_s_app_switcher_with_glass() {
-    let (session, _home, _window) = home_under_a_window(true);
-    session.request(Request::Overview(Some(Switch::On)));
-    wait_until(|| overview_open(&session), "the overview open");
-    session.settle();
-    let (_, height) = session.size;
-    let beside = session.screenshot().pixel(60, height / 2);
-    assert!(
-        close_to(beside, HOME),
-        "{beside:02x?} beside the card, not home, {HOME:02x?}"
-    );
+fn home_shows_darkened_behind_a_mobile_display_s_app_switcher() {
+    home_behind_the_switcher(false);
+}
+
+#[test]
+fn home_shows_blurred_and_darkened_behind_a_mobile_display_s_app_switcher_with_glass() {
+    home_behind_the_switcher(true);
 }
 
 #[test]
