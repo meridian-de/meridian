@@ -52,9 +52,14 @@ impl State {
             let to = from
                 .and_then(|from| self.mobile_home(id, from))
                 .or_else(|| self.aside_pose(id));
+            // Flung home, it sets out as fast as the finger carried it.
             let motion = from
                 .zip(to)
-                .and_then(|(from, to)| self.shell.motion(Kind::Minimize, from, Some(to)));
+                .and_then(|(from, to)| self.shell.motion(Kind::Minimize, from, Some(to)))
+                .map(|motion| match &closing {
+                    Some(overview) => motion.carrying(overview.carried_rate(now), now),
+                    None => motion,
+                });
             if let Some(window) = self.shell.window_mut(id) {
                 window.aside = true;
                 window.set_out(motion.as_ref());

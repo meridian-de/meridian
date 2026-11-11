@@ -1480,6 +1480,41 @@ fn on_a_mobile_display_an_app_flung_home_shrinks_on_from_under_the_finger() {
     );
 }
 
+fn window_bottom(session: &Session) -> Option<i32> {
+    let [_, red, green, blue] = COLOR.to_be_bytes();
+    let shot = session.screenshot();
+    let (width, height) = session.size;
+    (0..height).rev().step_by(2).find(|&y| {
+        (0..width)
+            .step_by(4)
+            .any(|x| close_to(shot.pixel(x, y), [red, green, blue]))
+    })
+}
+
+#[test]
+fn on_a_mobile_display_an_app_flung_home_goes_on_with_the_finger() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.2;
+    });
+    let probe = &with.probe;
+    rise(probe, 450.0);
+    probe.up(1);
+    let bottoms: Vec<i32> = (0..12)
+        .map_while(|_| window_bottom(&probe.session))
+        .collect();
+    let first = bottoms
+        .first()
+        .copied()
+        .expect("the app shown as it was let go");
+    assert!(
+        bottoms.iter().any(|&bottom| bottom < first),
+        "stopped where it was let go: {bottoms:?}"
+    );
+}
+
 #[test]
 fn on_a_mobile_display_home_comes_forward_as_an_app_flung_home_shrinks() {
     let with = WithShell::configured(|config| {

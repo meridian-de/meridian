@@ -22,7 +22,7 @@ use std::{
 use crate::{
     animation::{Animated, Kind, Motion, Pose, Spring},
     geometry::{Logical, Point, Rectangle, Size},
-    gestures::{Hold, rubber, snap},
+    gestures::{Hold, Tracker, rubber, snap},
     layers::usable_area,
     outputs::Output,
     render::stream::{CHIP_ROOM, close_button as stream_close_button},
@@ -134,6 +134,7 @@ pub struct Overview {
     pub(crate) grid: Option<crate::layer_pull::Pull>,
     others: Animated,
     carried: (Animated, Animated),
+    under_finger: [Tracker; 4],
 }
 
 /// The icon and name of the app whose window a card of a Mobile display
@@ -406,6 +407,35 @@ impl Overview {
         } else {
             self.others(now) as f32
         }
+    }
+
+    fn follow_carried(&mut self, now: Instant) {
+        let carried = self
+            .views
+            .iter()
+            .filter(|view| view.one_each)
+            .find_map(|view| {
+                self.cards(&view.output, now)
+                    .into_iter()
+                    .find(|card| card.workspace == view.active)
+            });
+        let Some(card) = carried else {
+            return;
+        };
+        let frame = card.frame;
+        let sides = [frame.loc.x, frame.loc.y, frame.size.w, frame.size.h];
+        for (tracker, side) in self.under_finger.iter_mut().zip(sides) {
+            tracker.seen(side, now);
+        }
+    }
+
+    /// How fast the card under a finger taking a Mobile display's app
+    /// switcher open went as the finger last carried it, in a second:
+    /// across, down, wider and taller.
+    pub fn carried_rate(&self, now: Instant) -> [f64; 4] {
+        self.under_finger
+            .each_ref()
+            .map(|tracker| tracker.speed(now))
     }
 
     /// The cards of `output`'s row as they are drawn at `now`: the one in the
@@ -1022,6 +1052,7 @@ impl State {
             grid: None,
             others: Animated::at(1.0),
             carried: (Animated::at(0.0), Animated::at(0.0)),
+            under_finger: Default::default(),
         });
         self.lay_out_overview();
         self.select(self.focused());
@@ -1158,6 +1189,7 @@ impl State {
     pub(crate) fn overview_carry(&mut self, by: Point<f64, Logical>) {
         if let Some(overview) = self.shell.overview.as_mut() {
             overview.carried = (Animated::at(by.x), Animated::at(by.y));
+            overview.follow_carried(Instant::now());
         }
     }
 
