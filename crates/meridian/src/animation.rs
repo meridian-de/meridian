@@ -21,6 +21,10 @@ pub struct Pose {
     /// How far the corners are rounded, from square at 0 to as far as the
     /// window's are at 1.
     pub round: f64,
+    /// How much of the room above a window filling a Mobile display shows
+    /// over it: all of it as the window shows the whole display, none in
+    /// its card, which only the window fills.
+    pub room: f64,
 }
 
 impl Pose {
@@ -30,6 +34,7 @@ impl Pose {
             frame: frame.to_f64(),
             alpha: 1.0,
             round: if rounded { 1.0 } else { 0.0 },
+            room: 1.0,
         }
     }
 
@@ -111,6 +116,7 @@ impl Pose {
             frame,
             alpha: mix(f64::from(self.alpha), f64::from(to.alpha), faded) as f32,
             round: mix(self.round, to.round, along),
+            room: mix(self.room, to.room, along),
         }
     }
 }

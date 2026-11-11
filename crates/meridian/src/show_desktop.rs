@@ -49,11 +49,9 @@ impl State {
                     .and_then(|overview| overview.pose(id, now, pose))
                     .unwrap_or(pose)
             });
-            // On a Mobile display an app goes home into its icon there.
-            let to = match self.mobile_icon(id) {
-                Some(icon) => from.map(|from| from.iconified(icon)),
-                None => self.aside_pose(id),
-            };
+            let to = from
+                .and_then(|from| self.mobile_home(id, from))
+                .or_else(|| self.aside_pose(id));
             let motion = from
                 .zip(to)
                 .and_then(|(from, to)| self.shell.motion(Kind::Minimize, from, Some(to)));
@@ -99,15 +97,12 @@ impl State {
         let now = Instant::now();
         for id in ids {
             // On a Mobile display an app comes back out of the card a tap on
-            // its icon shows, or else out of its icon.
+            // its icon shows, or else from where it went home.
             let from = match self.shell.window(id) {
                 Some(window) if window.motion.is_some() => Some(window.pose(now)),
                 Some(window) => self
                     .launch_pose(id, now)
-                    .or_else(|| {
-                        self.mobile_icon(id)
-                            .map(|icon| window.rest_pose().iconified(icon))
-                    })
+                    .or_else(|| self.mobile_home(id, window.rest_pose()))
                     .or_else(|| self.aside_pose(id)),
                 None => None,
             };

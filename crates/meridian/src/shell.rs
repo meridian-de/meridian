@@ -514,6 +514,16 @@ impl State {
             .filter(|icon| area.contains(icon.loc))
     }
 
+    pub(crate) fn mobile_home(&self, id: WindowId, from: Pose) -> Option<Pose> {
+        if let Some(icon) = self.mobile_icon(id) {
+            return Some(from.iconified(icon));
+        }
+        let mobile = self.mobile_output()?;
+        let window = self.shell.window(id)?;
+        (self.shell.workspaces.output_of(window.workspace) == Some(mobile.name().as_str()))
+            .then(|| from.docked(output_area(&mobile)))
+    }
+
     fn grow_from_icon(&mut self, id: WindowId) {
         if self.grow_from_launch(id) {
             return;

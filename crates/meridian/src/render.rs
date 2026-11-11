@@ -984,7 +984,10 @@ impl<'a> Painter<'a> {
             return Some((card, color, Radii::all(radius)));
         }
         let stretch = pose.frame.size.h / f64::from(frame.size.h.max(1));
-        let height = room * stretch;
+        let height = room * stretch * pose.room;
+        if height <= 0.0 {
+            return None;
+        }
         let radius = framing.radius();
         let area = Rectangle::new(
             (pose.frame.loc.x, pose.frame.loc.y - height).into(),

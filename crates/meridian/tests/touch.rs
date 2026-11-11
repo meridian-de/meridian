@@ -1444,6 +1444,42 @@ fn on_a_mobile_display_the_switcher_comes_in_once_a_finger_up_from_the_bottom_re
     assert!(overview_active(session), "the switcher closed");
 }
 
+fn window_area(session: &Session) -> usize {
+    let [_, red, green, blue] = COLOR.to_be_bytes();
+    let shot = session.screenshot();
+    let (width, height) = session.size;
+    (0..height)
+        .step_by(4)
+        .flat_map(|y| (0..width).step_by(4).map(move |x| (x, y)))
+        .filter(|&(x, y)| close_to(shot.pixel(x, y), [red, green, blue]))
+        .count()
+}
+
+#[test]
+fn on_a_mobile_display_an_app_flung_home_shrinks_on_from_under_the_finger() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.2;
+    });
+    let probe = &with.probe;
+    rise(probe, 300.0);
+    std::thread::sleep(Duration::from_millis(100));
+    let held = window_area(&probe.session);
+    assert!(held > 0, "the app not shown under the finger");
+    probe.up(1);
+    let mut areas = Vec::new();
+    for _ in 0..30 {
+        areas.push(window_area(&probe.session));
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(
+        areas.iter().all(|&area| area <= held + held / 20),
+        "grew from {held} under the finger: {areas:?}"
+    );
+}
+
 #[test]
 fn on_a_mobile_display_a_finger_flung_up_from_the_bottom_goes_home() {
     let with = WithShell::configured(|config| {
