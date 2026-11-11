@@ -576,6 +576,39 @@ fn a_mobile_display_s_dock_holds_its_own_apps() {
 }
 
 #[test]
+fn a_mobile_display_s_dock_stays_on_home_under_the_apps() {
+    let dock = Dock::start_mobile(
+        Dock::builder()
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/mobile",
+                "dock-apps",
+                &format!("['{BETA}.desktop']"),
+            ),
+    );
+    let (_beta, beta) = dock.open(BETA);
+    let (_alpha, _) = dock.open(ALPHA);
+    let until = std::time::Instant::now() + Duration::from_millis(1500);
+    while std::time::Instant::now() < until {
+        let icon = dock.icon_of(beta.id);
+        assert!(
+            icon.y + icon.height <= dock.height,
+            "the dock hid: {icon:?}"
+        );
+        pause(10);
+    }
+    let layer = dock
+        .session
+        .compositor()
+        .layers()
+        .into_iter()
+        .find(|layer| layer.namespace == "dock")
+        .map(|layer| layer.layer);
+    assert_eq!(layer.as_deref(), Some("bottom"));
+    assert_eq!(dock.usable_bottom(), dock.height);
+}
+
+#[test]
 fn a_phone_on_its_side_has_its_dock_along_the_bottom() {
     let dock = Dock::start_mobile(Dock::builder().setting(
         "org/meridian/behaviour",
@@ -651,21 +684,6 @@ fn the_dock_s_default_and_solid_styles_are_a_bar_along_the_whole_edge() {
         let corners = corners(&dock.screenshot());
         corners[0] == corners[1] && corners != clear && corners[0] != RED
     });
-}
-
-#[test]
-fn on_a_mobile_display_the_dock_stays_hidden_as_another_app_opens() {
-    let dock =
-        Dock::start_mobile(Dock::builder().setting("org/meridian/behaviour", "layout", "'mobile'"));
-    let (_alpha, alpha) = dock.open(ALPHA);
-    let hidden = || dock.icon_of(alpha.id).y >= dock.height;
-    wait_until("the dock to hide under the window", hidden);
-    let (_beta, _) = dock.open(BETA);
-    let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
-    while std::time::Instant::now() < until {
-        assert!(hidden(), "the dock out at {:?}", dock.icon_of(alpha.id));
-        pause(10);
-    }
 }
 
 #[test]

@@ -86,7 +86,7 @@ impl Row {
         )]
         let size = height.ceil() as u32;
         #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
-        let exclusive_zone = if self.visibility == Visibility::Always {
+        let exclusive_zone = if self.visibility == Visibility::Always && !self.on_mobile() {
             (height - laid.headroom) as i32 - room::given_to_tiles(ROW_ABOVE as i32)
         } else {
             0
@@ -99,9 +99,12 @@ impl Row {
             Edge::Top | Edge::Bottom => (Anchor::Bottom | Anchor::Left | Anchor::Right, (0, size)),
         };
         let options = LayerOptions {
-            // Over the app grid, on the layer the grid is on, and over it.
+            // Over the app grid, on the layer the grid is on, and over it;
+            // on a Mobile display part of home, under the apps.
             layer: if self.over_app_grid {
                 Layer::Overlay
+            } else if self.on_mobile() {
+                Layer::Bottom
             } else {
                 Layer::Top
             },

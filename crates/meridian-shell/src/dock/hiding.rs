@@ -21,10 +21,10 @@ pub(super) enum Visibility {
 
 impl Row {
     pub(super) fn apply_visibility(&mut self) {
-        // On a Mobile display it always keeps out of the way of the app
-        // filling it, until a swipe up from the bottom edge brings it out.
+        // On a Mobile display it is part of home, under the apps, and so
+        // always out.
         let wanted = if self.on_mobile() {
-            Visibility::Dodge
+            Visibility::Always
         } else {
             self.visibility_set()
         };

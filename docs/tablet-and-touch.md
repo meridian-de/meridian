@@ -72,9 +72,9 @@ the two, and so does `meridian layout`. The screen is held as it was while
 the windows take their new sizes, then fades into them. A monitor plugged in
 is always laid out as a desktop, so a docked phone has free windows there.
 
-Each app's window on a Mobile display fills the room the panel and the dock
-leave and stays that way: it is not restored, moved or tiled, and has no
-window buttons and no titlebar. It closes from the overview, or with Alt+F4.
+Each app's window on a Mobile display fills the room the panel leaves and
+stays that way: it is not restored, moved or tiled, and has no window
+buttons and no titlebar. It closes from the overview, or with Alt+F4.
 Dialogs, pictures in pictures and windows of a single size float as they do
 elsewhere. An app that will not go as narrow as the screen is shown smaller
 until it fits, by half at most, drawn as sharp as at its own size; X11 apps
@@ -151,8 +151,8 @@ keeps the time and the icons that far from the sides, clear of the screen's
 rounded corners. The dock there holds apps of its own, at most five,
 whatever the Dock page places on it; until any are put in it, they are the
 first five apps pinned to the dock. Apps running without being in it are
-found in the overview. It shows only where no app is in the way, and the bottom edge
-does not bring it out: there one finger swipes as three do. Its Style is Transparent, its icons alone, or
+found in the overview. It is part of home, under the apps, and the bottom
+edge does not bring it out: there one finger swipes as three do. Its Style is Transparent, its icons alone, or
 Solid, a bar along the whole edge in the colour chosen under it.
 
 On a phone the dock starts along the bottom with only the pinned apps. The
