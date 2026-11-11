@@ -1598,6 +1598,26 @@ fn an_app_color_bar_runs_on_into_the_window_under_it() {
 }
 
 #[test]
+fn a_mobile_display_s_bar_has_no_plate_whatever_the_style() {
+    let panel = Panel::start_with(&[
+        ("org/meridian/behaviour", "layout", "'mobile'"),
+        (PANEL, "style", "'solid'"),
+        (PANEL, "solid-color", "'#ff0000'"),
+    ]);
+    let compositor = panel.session.compositor();
+    let (width, top) = (compositor.outputs()[0].width, panel.usable_top());
+    let wallpaper = panel.screenshot().pixel(width / 3, top + 40);
+    let bar = || panel.screenshot().pixel(width / 3, 1);
+    wait_until("the wallpaper through the bar", || bar() == wallpaper);
+    let _window = Window::open(compositor, "under");
+    compositor.wait_window("under");
+    compositor.settle();
+    let color = panel.screenshot().pixel(width / 3, top + 40);
+    assert_ne!(color, wallpaper);
+    wait_until("the window's colour under the bar", || bar() == color);
+}
+
+#[test]
 fn a_banner_leaves_an_app_color_bar_the_window_s_colour() {
     let panel = Panel::start_with(&[
         ("org/meridian/behaviour", "layout", "'mobile'"),

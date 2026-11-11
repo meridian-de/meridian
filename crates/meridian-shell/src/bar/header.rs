@@ -25,7 +25,7 @@ const SHOWN: Pose = Pose {
     scale: 1.0,
     opacity: 1.0,
 };
-pub(super) const FADED: Pose = Pose {
+const FADED: Pose = Pose {
     opacity: 0.0,
     ..SHOWN
 };
@@ -107,7 +107,7 @@ impl Bars {
     fn bar_bottom(&self) -> f32 {
         #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
         {
-            self.zone() as f32
+            self.mobile_zone() as f32
         }
     }
 

@@ -463,14 +463,17 @@ impl Bars {
             placed.insert(output.name.clone(), shown);
         }
         self.placed = placed;
+        let height = self.height();
         #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
-        let height = look::thickness(self.look(), self.height()) as i32;
-        self.shell.screenshots.bars_show(
-            self.outputs
-                .iter()
-                .map(|output| (output.name.clone(), height))
-                .collect(),
-        );
+        let bars = self
+            .outputs
+            .iter()
+            .map(|output| {
+                let thickness = look::thickness(self.look_on(&output.name), height);
+                (output.name.clone(), thickness as i32)
+            })
+            .collect();
+        self.shell.screenshots.bars_show(bars);
         let instances: Vec<String> = self
             .placed
             .values()

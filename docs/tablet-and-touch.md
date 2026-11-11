@@ -83,6 +83,13 @@ grid or search, opens growing out of that icon, when its window says it is
 the one that start asked for, as apps handed an activation token do; any
 other window is there at once.
 
+The panel on a Mobile display has no background of its own, whatever its
+style: the room above each app's window, under the panel, is drawn in the
+colour along the top of the window, as part of it. That colour slides with
+the window from one app to the next, grows and shrinks with it as it opens
+and closes, and goes into the window's card in the overview. The panel's
+time and icons are drawn light or dark to show on what is under them.
+
 Every window opens on a workspace of its own, a dialog with its parent, so
 the row of workspaces is the row of windows and one sideways swipe along the
 bottom edge goes from one to the next. The overview shows them as one row of
@@ -126,8 +133,7 @@ background. The panel itself
 takes no taps there, so only the pull opens it. While it is open, notifications go straight into its list.
 
 As it comes, the panel becomes its header, following the finger: its
-background fades into the Control Center's, and its clock grows into a
-larger time at the top left with the date under it, while the rest of the
+clock grows into a larger time at the top left with the date under it, while the rest of the
 panel's applets fade away. Header Side Room on the Control Center page of
 Settings keeps the time and the date that far from the sides, clear of the
 screen's rounded corners.

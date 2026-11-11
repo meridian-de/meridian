@@ -246,8 +246,7 @@ impl Bars {
                     })
                     .align(Align::Start, Align::Center);
                 shown.push(if islands {
-                    self.island(style, row, self.apart(&output.name))
-                        .collapses()
+                    self.island(style, row).collapses()
                 } else {
                     row
                 });

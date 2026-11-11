@@ -140,16 +140,6 @@ pub fn across<M>(style: &Style, edge: Edge, part: View<M>) -> View<M> {
         .box_shadow(line_inside(edge, alpha(window.foreground, SCHEME_LINE)))
 }
 
-/// What is drawn on a part in the session's colors or glass, across the
-/// display, floating or hung from the edge.
-pub fn foreground(style: &Style) -> Color {
-    if style.glass {
-        style.glass(Tier::Bar).foreground
-    } else {
-        style.dialog.foreground
-    }
-}
-
 /// `part` across the display in `color`, its text whichever of white and
 /// black shows more on it.
 pub fn solid<M>(part: View<M>, color: Color) -> View<M> {

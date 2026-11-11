@@ -6,15 +6,12 @@
 use meridian_applets::{Lane, Placement};
 use meridian_toolkit::{
     Align, Anchor, KeyboardInteractivity, Layer, LayerOptions, Output, Sides, Spring, Surface,
-    View,
-    canvas::{Color, Driver},
-    centred_row, empty, layer, overlay,
-    style::Style,
+    View, centred_row, empty, layer, overlay, style::Style,
 };
 
-use super::{Bars, Message, header};
+use super::{Bars, Message};
 use crate::{
-    edge::{self, ATTACHED_RADIUS, Edge, Look, Shade},
+    edge::{self, ATTACHED_RADIUS, Edge, Look},
     room,
 };
 
@@ -27,6 +24,7 @@ const SCHEME_SIDES: f32 = 4.0;
 const ISLAND_SIDES: f32 = 3.0;
 const ATTACHED_SIDES: f32 = 6.0;
 const TINT_REACH: u32 = 16;
+const MOBILE: Look = Look::Transparent;
 
 pub(super) fn thickness(look: Look, height: f32) -> f32 {
     if look.floats() {
@@ -42,6 +40,14 @@ impl Bars {
             &self.string("style", "scheme"),
             &self.string("solid-color", "#000000"),
         )
+    }
+
+    pub(super) fn look_on(&self, output: &str) -> Look {
+        if self.mobile_bar(output) {
+            MOBILE
+        } else {
+            self.look()
+        }
     }
 
     pub(super) fn height(&self) -> f32 {
@@ -73,32 +79,18 @@ impl Bars {
         gap + ((width - 2.0 * gap).max(0.0) * (100.0 - percent) / 200.0).floor()
     }
 
-    pub(super) fn apart(&self, output: &str) -> Option<f32> {
-        self.mobile_bar(output).then(|| self.passed(output, false))
-    }
-
-    pub(super) fn island(
-        &self,
-        style: &Style,
-        run: View<Message>,
-        apart: Option<f32>,
-    ) -> View<Message> {
+    pub(super) fn island(&self, style: &Style, run: View<Message>) -> View<Message> {
         let height = self.height();
         let run = run.margin(sides(ISLAND_SIDES));
-        if let Some(until) = apart {
-            let plate = edge::plain_or_glass(style, empty().radius(height / 2.0)).driven_until(
-                Driver::ControlCenter,
-                until,
-                header::FADED,
-            );
-            return overlay([plate, run.foreground(edge::foreground(style))]).least(0.0, height);
-        }
         let island = overlay([run]).least(0.0, height).radius(height / 2.0);
         edge::plain_or_glass(style, island)
     }
 
-    pub(super) fn zone(&self) -> i32 {
-        let look = self.look();
+    pub(super) fn mobile_zone(&self) -> i32 {
+        self.zone(MOBILE)
+    }
+
+    fn zone(&self, look: Look) -> i32 {
         let height = thickness(look, self.height());
         let clear = if look.floats() {
             #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
@@ -112,8 +104,8 @@ impl Bars {
     }
 
     pub(super) fn strip(&self, style: &Style, output: &Output) -> Surface<Message> {
-        let look = self.look();
-        let exclusive_zone = self.zone();
+        let look = self.look_on(&output.name);
+        let exclusive_zone = self.zone(look);
         let options = LayerOptions {
             layer: Layer::Top,
             anchor: Anchor::Top | Anchor::Left | Anchor::Right,
@@ -229,13 +221,10 @@ impl Bars {
                 .align(Align::Center, Align::Fill)
         };
         let height = self.height();
-        // On a Mobile display the plate fades out on its own as the bar
-        // becomes the Control Center's header, what is on it staying.
-        let apart = self.apart(&output.name);
         match look {
             Look::Transparent | Look::AppColor | Look::Scheme | Look::Solid(_) => {
                 let lanes = overlay([laid().margin(sides(SCHEME_SIDES))]).least(0.0, height);
-                self.across(style, look, output, lanes, apart)
+                self.across(style, look, output, lanes)
             }
             Look::Floating => aimed(overlay([laid()]), width, height)
                 .margin(Sides {
@@ -248,14 +237,8 @@ impl Bars {
                 .solid(),
             Look::FloatingBar => {
                 let lanes = overlay([laid().margin(sides(ISLAND_SIDES))]);
-                let bar = if let Some(until) = apart {
-                    let plate = edge::plain_or_glass(style, empty().radius(height / 2.0));
-                    let plated = plated(plate, lanes, edge::foreground(style), until);
-                    aimed(plated, width, height).solid()
-                } else {
-                    let bar = aimed(lanes, width, height).radius(height / 2.0);
-                    edge::plain_or_glass(style, bar).solid()
-                };
+                let bar = aimed(lanes, width, height).radius(height / 2.0);
+                let bar = edge::plain_or_glass(style, bar).solid();
                 overlay([bar]).margin(Sides {
                     top: FLOATING_PADDING,
                     right: edge,
@@ -265,17 +248,8 @@ impl Bars {
             }
             Look::Attached => {
                 let flare = side.min(ATTACHED_RADIUS);
-                let bar = if let Some(until) = apart {
-                    let plate = edge::attached(style, Edge::Top, flare, height, empty());
-                    let lanes = laid()
-                        .margin(sides(ATTACHED_SIDES + flare))
-                        .least(0.0, height)
-                        .align(Align::Fill, Align::Start);
-                    plated(plate, lanes, edge::foreground(style), until)
-                } else {
-                    let lanes = laid().margin(sides(ATTACHED_SIDES));
-                    edge::attached(style, Edge::Top, flare, height, lanes)
-                };
+                let lanes = laid().margin(sides(ATTACHED_SIDES));
+                let bar = edge::attached(style, Edge::Top, flare, height, lanes);
                 aimed(bar, width + 2.0 * flare, 0.0).margin(Sides {
                     right: (edge - flare).max(0.0),
                     left: (edge - flare).max(0.0),
@@ -290,55 +264,21 @@ impl Bars {
         look: Look,
         output: &Output,
         lanes: View<Message>,
-        apart: Option<f32>,
     ) -> View<Message> {
         let tint = self
             .tints
             .get(&output.name)
             .filter(|_| look == Look::AppColor);
         match (look, tint) {
-            (_, Some(&color)) => match apart {
-                Some(until) => overlay([
-                    empty().fill(color).recolors(Spring::SWIFT).driven_until(
-                        Driver::ControlCenter,
-                        until,
-                        header::FADED,
-                    ),
-                    edge::plateless(lanes, Shade::of(color)),
-                ]),
-                None => edge::tinted(lanes, color),
-            },
-            (Look::Scheme, _) => match apart {
-                Some(until) => {
-                    let plate = edge::across(style, Edge::Top, empty());
-                    plated(plate, lanes, edge::foreground(style), until).solid()
-                }
-                None => edge::across(style, Edge::Top, lanes).solid(),
-            },
-            (Look::Solid(color), _) => match apart {
-                Some(until) => {
-                    plated(empty().fill(color), lanes, edge::text_on(color), until).solid()
-                }
-                None => edge::solid(lanes, color).solid(),
-            },
+            (_, Some(&color)) => edge::tinted(lanes, color),
+            (Look::Scheme, _) => edge::across(style, Edge::Top, lanes).solid(),
+            (Look::Solid(color), _) => edge::solid(lanes, color).solid(),
             _ => {
                 let shade = self.shades.get(&output.name).copied().unwrap_or_default();
                 edge::plateless(lanes, shade)
             }
         }
     }
-}
-
-fn plated(
-    plate: View<Message>,
-    part: View<Message>,
-    foreground: Color,
-    until: f32,
-) -> View<Message> {
-    overlay([
-        plate.driven_until(Driver::ControlCenter, until, header::FADED),
-        part.foreground(foreground),
-    ])
 }
 
 fn sides(across: f32) -> Sides {
