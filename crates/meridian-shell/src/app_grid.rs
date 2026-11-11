@@ -578,10 +578,11 @@ impl Grid {
         self.apps = apps;
     }
 
-    /// The folders and the apps in none of them, in the order kept: with
-    /// none, the folders first, by name, then the apps. An app pinned to the
-    /// dock is there instead, and a folder left with nothing to show goes.
-    fn tiles(&self) -> Vec<Tile> {
+    /// The folders and the apps in none of them on pages of `room`, in the
+    /// order kept: with none, the folders first, by name, then the apps. An
+    /// app pinned to the dock is there instead, and a folder left with
+    /// nothing to show goes.
+    fn paged_tiles(&self, room: usize) -> Vec<Vec<Tile>> {
         let pinned = self.pinned();
         let in_dock = |app: &gio_unix::DesktopAppInfo| {
             gio::prelude::AppInfoExt::id(app)
@@ -610,23 +611,21 @@ impl Grid {
             .map(|folder| Tile::Folder(Rc::new(folder)))
             .chain(loose)
             .collect();
-        order::arranged(by_name, &self.kept_order(), Tile::key)
+        order::paged(by_name, &self.kept_order(), Tile::key, room)
     }
 
     fn make_pages(&mut self) {
         self.chosen = None;
         let (columns, rows) = self.size;
-        let tiles = self.tiles();
-        self.shown_folders = tiles
+        self.pages = self.paged_tiles(columns * rows);
+        self.shown_folders = self
+            .pages
             .iter()
+            .flatten()
             .filter_map(|tile| match tile {
                 Tile::Folder(folder) => Some(Rc::clone(folder)),
                 Tile::App(_) => None,
             })
-            .collect();
-        self.pages = tiles
-            .chunks((columns * rows).max(1))
-            .map(<[Tile]>::to_vec)
             .collect();
     }
 
@@ -963,8 +962,9 @@ impl Grid {
         .expand(true, true);
         // Kept in place while they do not show, so that the pages stay
         // where they are.
-        let dots = dots(self.pages.len(), self.page)
-            .opacity(if found || self.pages.len() < 2 {
+        let count = self.page_count(Board::Pages);
+        let dots = dots(count, self.page)
+            .opacity(if found || count < 2 {
                 0.0
             } else {
                 1.0
@@ -1049,9 +1049,11 @@ impl Grid {
 
     fn pages_view(&self, style: &Style) -> View<Message> {
         let places = self.places(Board::Pages);
+        let count = self.page_count(Board::Pages);
         pages(
             Axis::Across,
-            self.pages.iter().enumerate().map(|(page, tiles)| {
+            (0..count).map(|page| {
+                let tiles = self.pages.get(page).map_or(&[][..], Vec::as_slice);
                 self.page_view(style, Board::Pages, page, tiles, places.as_ref())
             }),
         )

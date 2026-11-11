@@ -49,9 +49,12 @@ four rows.
 - The arrow keys move a highlight, turning the page at its edge; Enter starts
   the app highlighted. Typing searches the grid.
 - Drag a tile to order the grid your way, across pages, or onto another tile
-  to make a folder. The grid stays in name order until something is first
-  dragged; after that new apps go at the end. "Sort by Name", from a
-  right-click on the grid's background, puts name order back.
+  to make a folder. A tile let go on a page stays on it: the page it left
+  keeps the room, and a full page hands its last tile on to the next. Held
+  at the side of the last page, a tile goes on to a new one. The grid stays
+  in name order until something is first dragged; after that new apps go
+  at the end. "Sort by Name", from a right-click on the grid's background,
+  puts name order back.
 - Right-click a tile for Open, New Window, the app's actions, Pin to Dock or
   Unpin, and Remove from Folder.
 - The dock shows over the grid; an app dragged onto it is pinned. An app is

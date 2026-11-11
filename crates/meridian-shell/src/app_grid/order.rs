@@ -1,28 +1,94 @@
 //! The order of the tiles of Show Apps: the folders and then the apps, each
 //! by name, until one is dragged, and from then the order they were dragged
-//! into, which `org.meridian.dock` keeps by their keys. What that does not
-//! list comes after the rest.
+//! into, page by page, which `org.meridian.dock` keeps by their keys, an
+//! empty one between two pages. What that does not list comes after the
+//! rest. Each page holds its tiles from its first place on; one given more
+//! than it has room for hands its last on to the start of the next.
 
 use std::collections::HashMap;
 
 /// Where `org.meridian.dock` keeps the order.
 pub const KEY: &str = "app-grid-order";
+const PAGE_BREAK: &str = "";
 
-/// `tiles` as `kept` orders them by their keys, those it does not list
-/// after the rest, as they came.
-pub fn arranged<T>(mut tiles: Vec<T>, kept: &[String], key: impl Fn(&T) -> String) -> Vec<T> {
-    let places: HashMap<&str, usize> = kept
-        .iter()
-        .enumerate()
-        .map(|(place, key)| (key.as_str(), place))
+/// `tiles` on pages of `room` places as `kept` orders them by their keys:
+/// a page for each run of it between breaks, those it does not list after
+/// the rest, as they came.
+pub fn paged<T>(
+    tiles: Vec<T>,
+    kept: &[String],
+    key: impl Fn(&T) -> String,
+    room: usize,
+) -> Vec<Vec<T>> {
+    let mut places: HashMap<&str, (usize, usize)> = HashMap::new();
+    let mut page = 0;
+    for (place, key) in kept.iter().enumerate() {
+        if key == PAGE_BREAK {
+            page += 1;
+        } else {
+            places.insert(key.as_str(), (page, place));
+        }
+    }
+    let mut pages: Vec<Vec<(usize, T)>> = (0..=page).map(|_| Vec::new()).collect();
+    let mut rest = Vec::new();
+    for tile in tiles {
+        match places.get(key(&tile).as_str()) {
+            Some(&(page, place)) => pages[page].push((place, tile)),
+            None => rest.push(tile),
+        }
+    }
+    let mut pages: Vec<Vec<T>> = pages
+        .into_iter()
+        .map(|mut page| {
+            page.sort_by_key(|(place, _)| *place);
+            page.into_iter().map(|(_, tile)| tile).collect()
+        })
+        .filter(|page: &Vec<T>| !page.is_empty())
         .collect();
-    tiles.sort_by_key(|tile| {
-        places
-            .get(key(tile).as_str())
-            .copied()
-            .unwrap_or(usize::MAX)
-    });
-    tiles
+    match pages.last_mut() {
+        Some(last) => last.extend(rest),
+        None => pages.push(rest),
+    }
+    flowed(pages, room)
+}
+
+/// `pages` holding `room` tiles at most: those past it go on to the start
+/// of the next page, past the last onto pages of their own. Empty pages
+/// go.
+pub fn flowed<T>(pages: Vec<Vec<T>>, room: usize) -> Vec<Vec<T>> {
+    let room = room.max(1);
+    let mut flowed = Vec::new();
+    let mut over: Vec<T> = Vec::new();
+    for page in pages {
+        let mut page: Vec<T> = over.drain(..).chain(page).collect();
+        if page.len() > room {
+            over = page.split_off(room);
+        }
+        if !page.is_empty() {
+            flowed.push(page);
+        }
+    }
+    while !over.is_empty() {
+        let past = if over.len() > room {
+            over.split_off(room)
+        } else {
+            Vec::new()
+        };
+        flowed.push(std::mem::replace(&mut over, past));
+    }
+    flowed
+}
+
+/// The keys of `pages` as the order is kept: a break between each two.
+pub fn kept(pages: &[Vec<String>]) -> Vec<String> {
+    let mut order = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        if index > 0 {
+            order.push(PAGE_BREAK.to_owned());
+        }
+        order.extend(page.iter().cloned());
+    }
+    order
 }
 
 /// `order` with `folder` in the place of `onto`, the tile `dropped` went
@@ -91,12 +157,53 @@ mod tests {
     }
 
     #[test]
-    fn tiles_come_as_they_are_kept_and_the_rest_after_them_as_they_were() {
-        let by_name = keys(&["folder:a", "alpha", "beta", "gamma"]);
-        assert_eq!(arranged(by_name.clone(), &[], Clone::clone), by_name);
+    fn each_page_keeps_its_own_tiles_and_the_rest_come_after_on_the_last() {
+        let tiles = keys(&["alpha", "beta", "gamma", "delta", "new"]);
+        let kept = keys(&["beta", "", "alpha", "gamma", "", "delta"]);
         assert_eq!(
-            arranged(by_name, &keys(&["gamma", "gone", "folder:a"]), Clone::clone),
-            keys(&["gamma", "folder:a", "alpha", "beta"])
+            paged(tiles, &kept, Clone::clone, 4),
+            vec![
+                keys(&["beta"]),
+                keys(&["alpha", "gamma"]),
+                keys(&["delta", "new"])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_too_full_hands_its_last_tiles_on_to_the_next() {
+        let pages = vec![
+            keys(&["a", "b", "c"]),
+            keys(&["d"]),
+            Vec::new(),
+            keys(&["e"]),
+        ];
+        assert_eq!(
+            flowed(pages, 2),
+            vec![keys(&["a", "b"]), keys(&["c", "d"]), keys(&["e"])]
+        );
+        assert_eq!(
+            flowed(vec![keys(&["a", "b", "c", "d", "e"])], 2),
+            vec![keys(&["a", "b"]), keys(&["c", "d"]), keys(&["e"])]
+        );
+    }
+
+    #[test]
+    fn an_order_kept_without_breaks_fills_the_pages_in_turn() {
+        let tiles = keys(&["a", "b", "c"]);
+        assert_eq!(
+            paged(tiles, &keys(&["c", "b"]), Clone::clone, 2),
+            vec![keys(&["c", "b"]), keys(&["a"])]
+        );
+    }
+
+    #[test]
+    fn pages_are_kept_with_a_break_between_each_two() {
+        let pages = vec![keys(&["a"]), keys(&["b", "c"])];
+        assert_eq!(kept(&pages), keys(&["a", "", "b", "c"]));
+        assert_eq!(
+            paged(keys(&["c", "b", "a"]), &kept(&pages), Clone::clone, 4),
+            pages
         );
     }
 

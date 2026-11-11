@@ -4599,9 +4599,36 @@ fn an_icon_held_at_the_side_turns_the_page_and_stays_on_the_next() {
     compositor.move_pointer(x - 54, y);
     dock.settle();
     compositor.release();
-    wait_until("the order kept", || {
-        grid_order(&dock).contains("'00page32.desktop', '00page00.desktop', '00page33.desktop'")
-    });
+    let order = kept_after_drop(&dock);
+    assert!(
+        order.contains("'00page31.desktop', '', '00page00.desktop', '00page32.desktop'"),
+        "{order}"
+    );
+}
+
+fn kept_after_drop(dock: &Dock) -> String {
+    wait_until("the order kept", || grid_order(dock) != "@as []");
+    grid_order(dock)
+}
+
+#[test]
+fn an_icon_held_at_the_side_of_the_last_page_goes_on_a_new_one() {
+    let dock = two_pages();
+    open_grid(&dock);
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged(tile(0, 0), (dock.width / 2, 400));
+    dock.settle();
+    // Long enough to turn past every page there is, up to the new one.
+    compositor.move_pointer(dock.width - 100, 400);
+    pause(6000);
+    let (x, y) = tile(3, 2);
+    compositor.move_pointer(x, y);
+    dock.settle();
+    compositor.move_pointer(x + 1, y);
+    dock.settle();
+    compositor.release();
+    let order = kept_after_drop(&dock);
+    assert!(order.ends_with("', '', '00page00.desktop']"), "{order}");
 }
 
 #[test]
