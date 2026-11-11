@@ -470,12 +470,12 @@ impl Bars {
             placed.insert(output.name.clone(), shown);
         }
         self.placed = placed;
-        let height = self.height();
         #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
         let bars = self
             .outputs
             .iter()
             .map(|output| {
+                let height = self.height(&output.name);
                 let thickness = look::thickness(self.look_on(&output.name), height);
                 (output.name.clone(), thickness as i32)
             })

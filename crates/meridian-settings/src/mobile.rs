@@ -15,6 +15,7 @@ pub const NAME: &str = "mobile";
 const SCHEMA: &str = "org.meridian.mobile";
 const CLOCK_FORMAT: &str = "clock-format";
 const MOST_SIDE_ROOM: f64 = 96.0;
+const HEIGHTS: (f64, f64) = (32.0, 64.0);
 
 #[derive(Clone)]
 pub enum Message {
@@ -99,6 +100,7 @@ impl Page for Mobile {
                 gettext("Battery Percentage"),
                 "",
             ),
+            scale(ui, style, mobile, "bar-height", gettext("Height"), HEIGHTS),
             scale(
                 ui,
                 style,

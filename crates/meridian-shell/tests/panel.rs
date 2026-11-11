@@ -2424,7 +2424,7 @@ fn the_bar_is_as_tall_as_set_and_its_buttons_with_it() {
 }
 
 #[test]
-fn a_phone_s_bar_is_taller_until_its_height_is_set() {
+fn a_phone_s_bar_is_as_tall_as_the_mobile_layout_sets() {
     let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
     wait_until("the phone's bar 40 high", || panel.usable_top() == 40);
     let set = |schema: &str, key: &str, value: &str| {
@@ -2432,13 +2432,11 @@ fn a_phone_s_bar_is_taller_until_its_height_is_set() {
         command.args(["set", schema, key, value]);
         assert!(command.status().expect("gsettings runs").success());
     };
+    set("org.meridian.panel", "height", "56");
+    set("org.meridian.mobile", "bar-height", "48");
+    wait_until("the bar 48 high", || panel.usable_top() == 48);
     set("org.meridian.behaviour", "device-type", "desktop");
-    wait_until("the desktop's bar 32 high", || panel.usable_top() == 32);
-    set("org.meridian.panel", "height", "36");
-    wait_until("the bar 36 high", || panel.usable_top() == 36);
-    set("org.meridian.behaviour", "device-type", "phone");
-    panel.session.compositor().settle();
-    assert_eq!(panel.usable_top(), 36);
+    wait_until("the desktop's bar 56 high", || panel.usable_top() == 56);
 }
 
 #[test]

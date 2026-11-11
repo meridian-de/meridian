@@ -246,7 +246,7 @@ impl Bars {
                     })
                     .align(Align::Start, Align::Center);
                 shown.push(if islands {
-                    self.island(style, row).collapses()
+                    self.island(style, &output.name, row).collapses()
                 } else {
                     row
                 });
@@ -306,7 +306,7 @@ impl Bars {
             icon("view-more-horizontal-symbolic", ICON).align(Align::Center, Align::Center),
             ICON_SIDES,
             open,
-            self.button_height(),
+            self.button_height(&output.name),
         )
         .on_press(Message::More(output.name.clone(), lane))
         .opens_menu()
@@ -362,7 +362,7 @@ impl Bars {
             |content: View<Message>, sides: f32| self.button(style, on_glass, spot, content, sides);
         // On, on a pill in the accent, and told on to screen readers.
         let toggle = |content: View<Message>, on: bool| {
-            let pill = bar_pill(content, PROGRAM_SIDES, self.button_height());
+            let pill = bar_pill(content, PROGRAM_SIDES, self.button_height(&spot.output));
             let pill = if on {
                 pill.chosen(style, on_glass)
             } else {
@@ -386,9 +386,12 @@ impl Bars {
                 let workspaces = self.shell.wayland.workspaces_on(Some(&spot.output));
                 let output = spot.output.clone();
                 let resting = spot.output.clone();
-                let dots = dots::view(style, &workspaces, self.button_height(), |name| {
-                    Message::Rested(resting.clone(), name.to_owned())
-                });
+                let dots = dots::view(
+                    style,
+                    &workspaces,
+                    self.button_height(&spot.output),
+                    |name| Message::Rested(resting.clone(), name.to_owned()),
+                );
                 button(dots, SIDES)
                     .accessible_name(gettext("Workspaces"))
                     .on_wheel(move |dx, dy| {
@@ -466,13 +469,13 @@ impl Bars {
             content,
             sides,
             self.open.as_ref() == Some(spot) && self.whole_on().is_none(),
-            self.button_height(),
+            self.button_height(&spot.output),
         );
         pressable(spot, button)
     }
 
-    pub(super) fn button_height(&self) -> f32 {
-        self.height() - BUTTON_MARGIN.top - BUTTON_MARGIN.bottom
+    pub(super) fn button_height(&self, output: &str) -> f32 {
+        self.height(output) - BUTTON_MARGIN.top - BUTTON_MARGIN.bottom
     }
 
     fn opening(

@@ -12,11 +12,13 @@ use meridian_toolkit::{
 use super::{Bars, Message};
 use crate::{
     edge::{self, ATTACHED_RADIUS, Edge, Look},
+    kept_settings::KeptSettings,
     room,
 };
 
 /// How tall a bar is, or a floating one's islands, at least and at most,
-/// as `height` in `org.meridian.panel` sets it.
+/// as `height` in `org.meridian.panel` sets it, and `bar-height` in
+/// `org.meridian.mobile` a Mobile display's.
 const HEIGHTS: (i32, i32) = (32, 64);
 const FLOATING_PADDING: f32 = 4.0;
 const SHADOW_ROOM: f32 = 10.0;
@@ -50,18 +52,16 @@ impl Bars {
         }
     }
 
-    pub(super) fn height(&self) -> f32 {
-        let height = self
-            .settings
-            .as_ref()
-            .filter(|settings| settings.has_key("height"))
-            .map_or(HEIGHTS.0, |settings| {
-                settings.int("height").clamp(HEIGHTS.0, HEIGHTS.1)
-            });
-        #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
-        {
-            height as f32
+    pub(super) fn height(&self, output: &str) -> f32 {
+        if self.mobile_bar(output) {
+            self.mobile_height()
+        } else {
+            height_set(self.settings.as_ref(), "height")
         }
+    }
+
+    fn mobile_height(&self) -> f32 {
+        height_set(self.mobile.as_ref(), "bar-height")
     }
 
     fn side(&self, look: Look, output: &Output) -> f32 {
@@ -79,33 +79,20 @@ impl Bars {
         gap + ((width - 2.0 * gap).max(0.0) * (100.0 - percent) / 200.0).floor()
     }
 
-    pub(super) fn island(&self, style: &Style, run: View<Message>) -> View<Message> {
-        let height = self.height();
+    pub(super) fn island(&self, style: &Style, output: &str, run: View<Message>) -> View<Message> {
+        let height = self.height(output);
         let run = run.margin(sides(ISLAND_SIDES));
         let island = overlay([run]).least(0.0, height).radius(height / 2.0);
         edge::plain_or_glass(style, island)
     }
 
     pub(super) fn mobile_zone(&self) -> i32 {
-        self.zone(MOBILE)
-    }
-
-    fn zone(&self, look: Look) -> i32 {
-        let height = thickness(look, self.height());
-        let clear = if look.floats() {
-            #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
-            room::given_to_tiles(FLOATING_PADDING as i32)
-        } else {
-            0
-        };
-        #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
-        let height = height as i32;
-        height - clear
+        zone(MOBILE, self.mobile_height())
     }
 
     pub(super) fn strip(&self, style: &Style, output: &Output) -> Surface<Message> {
         let look = self.look_on(&output.name);
-        let exclusive_zone = self.zone(look);
+        let exclusive_zone = zone(look, self.height(&output.name));
         let options = LayerOptions {
             layer: Layer::Top,
             anchor: Anchor::Top | Anchor::Left | Anchor::Right,
@@ -147,7 +134,7 @@ impl Bars {
                 clippy::cast_sign_loss,
                 reason = "the height of a bar"
             )]
-            strip.measured_over(thickness(look, self.height()) as u32)
+            strip.measured_over(thickness(look, self.height(&output.name)) as u32)
         } else {
             strip
         };
@@ -220,7 +207,7 @@ impl Bars {
                 .most_across(across)
                 .align(Align::Center, Align::Fill)
         };
-        let height = self.height();
+        let height = self.height(&output.name);
         match look {
             Look::Transparent | Look::AppColor | Look::Scheme | Look::Solid(_) => {
                 // A Mobile display's bar keeps the header's room from the
@@ -285,6 +272,30 @@ impl Bars {
                 edge::plateless(lanes, shade)
             }
         }
+    }
+}
+
+fn zone(look: Look, height: f32) -> i32 {
+    let clear = if look.floats() {
+        #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
+        room::given_to_tiles(FLOATING_PADDING as i32)
+    } else {
+        0
+    };
+    #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
+    let height = thickness(look, height) as i32;
+    height - clear
+}
+
+fn height_set(settings: Option<&KeptSettings>, key: &str) -> f32 {
+    let height = settings
+        .filter(|settings| settings.has_key(key))
+        .map_or(HEIGHTS.0, |settings| {
+            settings.int(key).clamp(HEIGHTS.0, HEIGHTS.1)
+        });
+    #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
+    {
+        height as f32
     }
 }
 

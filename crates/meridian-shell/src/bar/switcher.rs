@@ -113,7 +113,7 @@ impl Bars {
             .zip(&residents)
             .find(|(workspace, _)| workspace.active)
             .map_or(0.0, |(_, residents)| capsule_width(residents.len()));
-        let tall = self.button_height();
+        let tall = self.button_height(&spot.output);
         let segments = workspaces
             .iter()
             .zip(&residents)

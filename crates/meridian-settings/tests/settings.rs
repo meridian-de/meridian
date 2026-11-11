@@ -6838,8 +6838,9 @@ mod mobile {
     const SWITCH_X: i32 = 1190;
     const CLOCK: i32 = 170;
     const BATTERY: i32 = 224;
-    const SIDE_ROOM: (i32, i32) = (1114, 280);
-    const DOCK_STYLE: (i32, i32) = (1150, 398);
+    const HEIGHT: (i32, i32) = (1114, 280);
+    const SIDE_ROOM: (i32, i32) = (1114, 334);
+    const DOCK_STYLE: (i32, i32) = (1150, 452);
 
     fn in_layout(layout: &str) -> Settings {
         Settings::start(Session::builder().size(1600, 900).setting(
@@ -6890,6 +6891,23 @@ mod mobile {
                 .parse::<i32>()
                 .is_ok_and(|room| (40..=56).contains(&room))
         });
+    }
+
+    #[test]
+    fn the_bar_s_height_is_its_own() {
+        let settings = in_layout("'mobile'").at(Page::Mobile);
+        settings.click(HEIGHT.0, HEIGHT.1);
+        wait_until("the height about halfway", || {
+            settings
+                .get(SCHEMA, "bar-height")
+                .parse::<i32>()
+                .is_ok_and(|height| (44..=52).contains(&height))
+        });
+        assert_eq!(
+            settings.get("org.meridian.panel", "height"),
+            "32",
+            "the panel's height"
+        );
     }
 
     #[test]

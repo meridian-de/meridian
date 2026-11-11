@@ -133,7 +133,7 @@ at its right, and nothing in the middle, where a camera's hole usually is.
 The panel and the dock there have their own settings, on the Mobile page of
 Settings, which is listed while the built-in display is in the Mobile
 layout; the Panel and Dock pages change nothing on a Mobile display. For the
-panel, 24-Hour Clock follows the system's time format until it is set there,
+panel, Height sets how tall it is, 24-Hour Clock follows the system's time format until it is set there,
 Battery Percentage writes the percentage beside the battery, and Side Room
 keeps the time and the icons that far from the sides, clear of the screen's
 rounded corners. The dock there holds the pinned apps alone, whatever the

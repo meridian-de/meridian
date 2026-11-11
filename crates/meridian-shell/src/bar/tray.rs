@@ -643,7 +643,7 @@ impl Bars {
                 icon("pan-down-symbolic", ICON).align(Align::Center, Align::Center),
                 SIDES,
                 showing,
-                self.button_height(),
+                self.button_height(&spot.output),
             )
             .on_press(Message::Tray(Event::Chevron(spot.clone())))
             .opens_menu()
@@ -695,7 +695,7 @@ impl Bars {
         let tall = if behind {
             BEHIND_BUTTON
         } else {
-            self.button_height()
+            self.button_height(&spot.output)
         };
         let mut button = bar_button(style, on_glass, face, SIDES, menu.is_some(), tall)
             .on_press(pressed(1))

@@ -11,6 +11,12 @@
       <summary>How the time is written on a Mobile display's bar</summary>
       <description>"system" follows the session's clock format; "24h" and "12h" write it that way whatever the session's is.</description>
     </key>
+    <key name="bar-height" type="i">
+      <range min="32" max="64"/>
+      <default>40</default>
+      <summary>How tall a Mobile display's bar is</summary>
+      <description>In pixels. Its time and icons stay their size.</description>
+    </key>
     <key name="side-room" type="i">
       <range min="0" max="96"/>
       <default>16</default>
