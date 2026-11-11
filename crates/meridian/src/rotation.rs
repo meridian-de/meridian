@@ -382,7 +382,7 @@ impl State {
         self.mobile_output().as_ref() == Some(output)
             && (self.rotation.upright
                 || self.locked()
-                || self.shell.home_covered(output, Instant::now()) <= 0.0)
+                || self.shell.home_covered(output, Instant::now()).0 <= 0.0)
     }
 
     pub(crate) fn turn_for_home(&mut self) {

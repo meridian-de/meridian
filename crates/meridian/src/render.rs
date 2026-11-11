@@ -441,9 +441,10 @@ pub fn output_elements(
     {
         // Home recedes as an app grows over it or shrinks back into it; with
         // glass on it stays, the glass across the display coming over it.
+        let (share, hidden) = shell.home_covered(output, now);
         #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
-        let share = shell.home_covered(output, now).max(switcher.unwrap_or(0.0)) as f32;
-        covered = (share > 0.0 && (share < 1.0 || switcher.is_some())).then_some(share);
+        let share = share.max(switcher.unwrap_or(0.0)) as f32;
+        covered = (share > 0.0 && (!hidden || switcher.is_some())).then_some(share);
         if let Some(covered) = covered.filter(|_| glass) {
             painter.glass_across(output, (&shell.home_glass, covered), true);
         }

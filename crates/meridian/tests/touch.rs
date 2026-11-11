@@ -1481,6 +1481,33 @@ fn on_a_mobile_display_an_app_flung_home_shrinks_on_from_under_the_finger() {
 }
 
 #[test]
+fn on_a_mobile_display_home_comes_forward_as_an_app_flung_home_shrinks() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.2;
+        config.desktop.glass = false;
+    });
+    let probe = &with.probe;
+    let session = &probe.session;
+    let beside = (10, session.size.1 / 2);
+    rise(probe, 300.0);
+    std::thread::sleep(Duration::from_millis(100));
+    probe.up(1);
+    let let_go = session.screenshot().pixel(beside.0, beside.1);
+    session.settle();
+    let bare = session.screenshot().pixel(beside.0, beside.1);
+    assert!(
+        let_go
+            .iter()
+            .zip(bare)
+            .all(|(&shown, bare)| shown + 12 < bare),
+        "home came forward at once: {let_go:?} beside {bare:?}"
+    );
+}
+
+#[test]
 fn on_a_mobile_display_a_finger_flung_up_from_the_bottom_goes_home() {
     let with = WithShell::configured(|config| {
         mobile(config);
