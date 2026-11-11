@@ -497,6 +497,7 @@ pub enum Message {
     Choose(Rc<dyn Fn()>),
     Outputs(Rc<[Output]>),
     Modems(Rc<[Modem]>),
+    Buttons(ButtonLayout),
     Applets(applets::Owner, applets::Message),
     Sources(applet_sources::Message),
     Panel(edge_style::Message),
@@ -586,6 +587,8 @@ impl Settings {
         };
         settings.show(0);
         follow_modems(&settings.sender);
+        let sender = settings.sender.clone();
+        ButtonLayout::follow(move |buttons| sender.send(Message::Buttons(buttons)));
         settings
     }
 
@@ -851,6 +854,7 @@ impl Component for Settings {
             }
             Message::Choose(choose) => choose(),
             Message::Outputs(outputs) => self.ui.outputs = outputs,
+            Message::Buttons(buttons) => self.buttons = buttons,
             Message::Modems(modems) => {
                 self.ui.modems = Rc::clone(&modems);
                 let message = Message::Modems(modems);

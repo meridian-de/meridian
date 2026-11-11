@@ -298,6 +298,57 @@ fn opened_again_the_window_on_another_workspace_wants_attention() {
     });
 }
 
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+const PORTAL_SETTINGS: &str = "org.freedesktop.portal.Settings";
+const PORTAL_SETTINGS_XML: &str = r#"<node><interface name="org.freedesktop.portal.Settings">
+  <method name="ReadOne">
+    <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/>
+  </method>
+  <signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal>
+</interface></node>"#;
+
+#[test]
+fn the_window_s_buttons_are_those_the_settings_portal_tells_of() {
+    use glib::prelude::*;
+
+    // Where the close button sits at the end of the page's header bar.
+    const CLOSE: (std::ops::Range<i32>, std::ops::Range<i32>) = (924..948, 11..35);
+    const WM: &str = "org.gnome.desktop.wm.preferences";
+    let mut portal = None;
+    let settings = Settings::prepared(Session::builder().size(1600, 900), |session| {
+        portal = Some(
+            Service::builder(PORTAL)
+                .object(PORTAL_PATH, PORTAL_SETTINGS_XML, |call| {
+                    let asked = call.parameters.get::<(String, String)>().unwrap();
+                    assert_eq!(asked, (WM.to_owned(), "button-layout".to_owned()));
+                    Ok(Some(glib::Variant::tuple_from_iter([
+                        glib::Variant::from_variant(&":".to_variant()),
+                    ])))
+                })
+                .start(session.session_bus().address()),
+        );
+    });
+    let portal = portal.unwrap();
+    let close_shows = || {
+        let shot = settings.session.compositor().screenshot();
+        CLOSE
+            .0
+            .flat_map(|x| CLOSE.1.map(move |y| (x, y)))
+            .any(|(x, y)| brightness(shot.pixel(x, y)) < 600)
+    };
+    wait_until("the close button gone as the portal leaves it out", || {
+        !close_shows()
+    });
+    portal.emit(
+        PORTAL_PATH,
+        PORTAL_SETTINGS,
+        "SettingChanged",
+        Some(&(WM, "button-layout", "appmenu:close".to_variant()).to_variant()),
+    );
+    wait_until("the close button", close_shows);
+}
+
 #[test]
 fn text_is_set_as_large_as_the_session_scales_it() {
     let settings = Settings::standard();

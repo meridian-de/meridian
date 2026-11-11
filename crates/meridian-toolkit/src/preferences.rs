@@ -13,6 +13,12 @@ use crate::view::{
     overlay, row, scroll,
 };
 
+const WM_PREFERENCES: &str = "org.gnome.desktop.wm.preferences";
+const BUTTON_LAYOUT: &str = "button-layout";
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+const PORTAL_SETTINGS: &str = "org.freedesktop.portal.Settings";
+
 /// How tall a header bar is, and how far its buttons are from its ends.
 pub const HEADER_BAR: f32 = 47.0;
 const HEADER_SIDES: f32 = 12.0;
@@ -87,9 +93,62 @@ impl ButtonLayout {
     /// The session's layout, or the usual one where it keeps none.
     #[must_use]
     pub fn of_session() -> Self {
-        crate::style::installed("org.gnome.desktop.wm.preferences")
-            .map(|settings| Self::parse(&settings.string("button-layout")))
+        crate::style::installed(WM_PREFERENCES)
+            .map(|settings| Self::parse(&settings.string(BUTTON_LAYOUT)))
             .unwrap_or_default()
+    }
+
+    /// Tells `told` the layout as the settings portal has it, and again
+    /// each time it changes. The portal leaves the buttons out where
+    /// windows close by other means, as on a Mobile display alone, which
+    /// the session's own setting does not say. Without a portal nothing is
+    /// told, and [`Self::of_session`] stands.
+    pub fn follow(told: impl Fn(Self) + 'static) {
+        glib::spawn_future_local(async move {
+            let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
+                return;
+            };
+            let told = std::rc::Rc::new(told);
+            let heard = std::rc::Rc::clone(&told);
+            let changes = connection.subscribe_to_signal(
+                Some(PORTAL),
+                Some(PORTAL_SETTINGS),
+                Some("SettingChanged"),
+                Some(PORTAL_PATH),
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |signal| {
+                    if let Some((namespace, key, value)) =
+                        signal.parameters.get::<(String, String, glib::Variant)>()
+                        && namespace == WM_PREFERENCES
+                        && key == BUTTON_LAYOUT
+                        && let Some(layout) = value.str()
+                    {
+                        heard(Self::parse(layout));
+                    }
+                },
+            );
+            // Followed for as long as the app runs.
+            std::mem::forget(changes);
+            let read = connection
+                .call_future(
+                    Some(PORTAL),
+                    PORTAL_PATH,
+                    PORTAL_SETTINGS,
+                    "ReadOne",
+                    Some(&(WM_PREFERENCES, BUTTON_LAYOUT).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    -1,
+                )
+                .await;
+            if let Ok(read) = read
+                && let Some(layout) = read.try_child_value(0).and_then(|value| value.as_variant())
+                && let Some(layout) = layout.str()
+            {
+                told(Self::parse(layout));
+            }
+        });
     }
 }
 
