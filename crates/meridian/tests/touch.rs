@@ -16,7 +16,7 @@ use meridian_canvas::{
 };
 use support::{
     Heard, Session, Solid,
-    canvas::Painted,
+    canvas::{Painted, Pulled},
     close_to,
     heard::{Pointing, Touching},
     solid::{Layered, Running},
@@ -673,6 +673,10 @@ impl WithShell {
         self.pull_told("control-center-pull")
     }
 
+    fn search_told(&self) -> Vec<String> {
+        self.pull_told("search-pull")
+    }
+
     fn pull_told(&self, pull: &str) -> Vec<String> {
         self.shell
             .calls_to("Activate")
@@ -1187,6 +1191,73 @@ fn a_finger_handed_over_by_the_control_center_takes_it_shut() {
     );
     assert!(with.center_told()[0].starts_with("open "));
     assert!(center.told().cancelled, "the shell still has the finger");
+}
+
+fn home_touched(with: &WithShell, layer: zwlr_layer_shell_v1::Layer, at: (f64, f64)) -> Painted {
+    let probe = &with.probe;
+    probe.session.request(Request::Home);
+    let shot = probe.session.screenshot();
+    let mut home = Painted::over_all(probe.session.connect(), "home", layer);
+    let root = NodeId(std::num::NonZeroU32::new(1).expect("not zero"));
+    home.edit(&[
+        Edit::Size {
+            width: shot.width,
+            height: shot.height,
+        },
+        Edit::Node {
+            id: root,
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Root(Some(root)),
+    ]);
+    probe.session.settle();
+    probe.down(1, at);
+    wait_until(|| home.told().touched.is_some(), "the finger down on home");
+    home
+}
+
+#[test]
+fn a_finger_handed_over_by_home_takes_search_open() {
+    let with = WithShell::configured(mobile);
+    let mut home = home_touched(&with, zwlr_layer_shell_v1::Layer::Bottom, (480.0, 400.0));
+    home.pull_open(Pulled::Search);
+    with.probe
+        .slide(&HashMap::from([(1, (480.0, 400.0))]), (0.0, -350.0));
+    with.probe.up(1);
+    wait_until(
+        || with.search_told().last().is_some_and(|told| told == "kept"),
+        "Search taken open",
+    );
+    assert!(with.search_told()[0].starts_with("open "));
+    assert!(home.told().cancelled, "the shell still has the finger");
+}
+
+#[test]
+fn a_finger_handed_over_by_home_takes_the_control_center_open() {
+    let with = WithShell::configured(mobile);
+    let mut home = home_touched(&with, zwlr_layer_shell_v1::Layer::Bottom, (480.0, 200.0));
+    home.pull_open(Pulled::ControlCenter);
+    with.probe
+        .slide(&HashMap::from([(1, (480.0, 200.0))]), (0.0, 350.0));
+    with.probe.up(1);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "kept"),
+        "the Control Center taken open",
+    );
+    assert!(home.told().cancelled, "the shell still has the finger");
+}
+
+#[test]
+fn a_finger_on_a_surface_other_than_home_takes_no_layer_open() {
+    let with = WithShell::configured(mobile);
+    let mut other = home_touched(&with, zwlr_layer_shell_v1::Layer::Top, (480.0, 400.0));
+    other.pull_open(Pulled::Search);
+    with.probe
+        .slide(&HashMap::from([(1, (480.0, 400.0))]), (0.0, -350.0));
+    with.probe.up(1);
+    with.probe.session.settle();
+    assert!(with.search_told().is_empty(), "{:?}", with.search_told());
+    assert!(!other.told().cancelled, "the finger taken from the surface");
 }
 
 #[test]

@@ -13,7 +13,7 @@ use meridian_canvas::{
 };
 use meridian_vulkan::{Texture, VulkanError};
 use wayland_server::{
-    Client, DataInit, DisplayHandle, New, Resource,
+    Client, DataInit, DisplayHandle, New, Resource, WEnum,
     backend::ClientId,
     protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_surface::WlSurface},
 };
@@ -28,6 +28,7 @@ use crate::{
     extension::{attach, attached},
     fonts::{Asked, Face},
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+    layer_pull::Pulled,
     outputs::Output,
     protocols::canvas::{
         meridian_canvas_copy_v1::{self, MeridianCanvasCopyV1},
@@ -48,7 +49,7 @@ mod icons;
 
 pub use icons::{Unready, icon_pixels};
 
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
@@ -1037,6 +1038,14 @@ impl Requests<MeridianCanvasV1> for Object {
             }
             meridian_canvas_v1::Request::PullShut { serial, .. } => {
                 state.pull_shut_asked(&self.0, Serial::from(serial));
+            }
+            meridian_canvas_v1::Request::PullOpen { serial, pulled, .. } => {
+                let pulled = match pulled {
+                    WEnum::Value(meridian_canvas_v1::Pulled::Search) => Pulled::Search,
+                    WEnum::Value(meridian_canvas_v1::Pulled::ControlCenter) => Pulled::Center,
+                    _ => return,
+                };
+                state.pull_open_asked(&self.0, Serial::from(serial), pulled);
             }
             meridian_canvas_v1::Request::Gauge {
                 x,

@@ -73,11 +73,18 @@ pub enum Axis {
     Down,
 }
 
-/// Which way a finger goes to take a layer shut.
+/// Which way a finger goes to take a layer shut or open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Swipe {
     Down,
     Up,
+}
+
+/// A layer of the shell the compositor takes open with a finger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pulled {
+    Search,
+    ControlCenter,
 }
 
 impl Axis {
@@ -760,6 +767,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) cursor: Option<Cursor>,
     pub(crate) moves_window: bool,
     pub(crate) shut_by: Option<Swipe>,
+    pub(crate) opens: Vec<(Swipe, Pulled)>,
     pub(crate) window: Option<WindowControl>,
     pub(crate) access: Option<Box<Access<M>>>,
 }
@@ -810,6 +818,7 @@ impl<M> Default for Handlers<M> {
             cursor: None,
             moves_window: false,
             shut_by: None,
+            opens: Vec::new(),
             window: None,
             access: None,
         }
@@ -826,6 +835,7 @@ impl<M> Handlers<M> {
             || self.carries.is_some()
             || self.moves_window
             || self.shut_by.is_some()
+            || !self.opens.is_empty()
             || self.window.is_some()
     }
 }
@@ -1512,6 +1522,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn shut_by(mut self, swipe: Swipe) -> Self {
         self.handlers.shut_by = Some(swipe);
+        self
+    }
+
+    /// Has a finger dragged over it the way `swipe` goes hand itself to the
+    /// compositor, which takes the shell's layer `pulled` open with it as
+    /// an edge pull does: on what drags no other way.
+    #[must_use]
+    pub fn opens_by(mut self, swipe: Swipe, pulled: Pulled) -> Self {
+        self.handlers.opens.push((swipe, pulled));
         self
     }
 

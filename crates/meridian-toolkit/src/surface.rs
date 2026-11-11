@@ -58,7 +58,7 @@ use crate::{
         meridian_canvas_v1::{self, MeridianCanvasV1},
     },
     seat::Input,
-    view::{Align, Cursor, Side},
+    view::{Align, Cursor, Pulled, Side},
 };
 
 /// The most bytes of edits one request carries, inside Wayland's 4 KiB a
@@ -221,6 +221,16 @@ impl Painted {
         }
     }
 
+    fn pull_open(&self, seat: &WlSeat, serial: u32, pulled: Pulled) {
+        if let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 7) {
+            let pulled = match pulled {
+                Pulled::Search => meridian_canvas_v1::Pulled::Search,
+                Pulled::ControlCenter => meridian_canvas_v1::Pulled::ControlCenter,
+            };
+            canvas.pull_open(seat, serial, pulled);
+        }
+    }
+
     fn launch_from(&self, serial: u32, [x, y, width, height]: [f32; 4]) {
         if let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 6) {
             canvas.launch_from(
@@ -370,6 +380,10 @@ showing!(LayerSurface, layer);
 impl LayerSurface {
     pub(crate) fn pull_shut(&self, seat: &WlSeat, serial: u32) {
         self.painted.pull_shut(seat, serial);
+    }
+
+    pub(crate) fn pull_open(&self, seat: &WlSeat, serial: u32, pulled: Pulled) {
+        self.painted.pull_open(seat, serial, pulled);
     }
 
     /// Whether something in front covers it whole, as a fullscreen window

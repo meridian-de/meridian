@@ -17,7 +17,7 @@ use crate::{
     tree::{Glide, Node, Place, Rest, Scrolled, Shown},
     view::{
         Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Dropped, Finger, Lifting,
-        MakesIcon, Phase, Swipe, Touch, WindowControl,
+        MakesIcon, Phase, Pulled, Swipe, Touch, WindowControl,
     },
 };
 
@@ -42,6 +42,7 @@ pub(crate) enum WindowAsk {
     Control(WindowControl),
     Menu(f32, f32),
     PullShut,
+    PullOpen(Pulled),
     LaunchFrom([f32; 4]),
 }
 
@@ -212,6 +213,7 @@ impl Fingers {
                         Some(Away::Lift(lift)) => lifts.push(lift),
                         Some(Away::Window) => self.asks.push(WindowAsk::Move),
                         Some(Away::Layer) => self.asks.push(WindowAsk::PullShut),
+                        Some(Away::Opens(pulled)) => self.asks.push(WindowAsk::PullOpen(pulled)),
                         None => {}
                     }
                 }
@@ -800,6 +802,7 @@ enum Away<M> {
     Lift(Lift<M>),
     Window,
     Layer,
+    Opens(Pulled),
 }
 
 fn reading_fingers<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
@@ -1155,6 +1158,7 @@ fn moved<M>(
         press.target = outer;
     }
     let shuts = far && shuts(root, press);
+    let opens = far.then(|| opens(root, press)).flatten();
     let (node, frame) = find(root, press.target, Frame::SURFACE)?;
     let Held::Gesture {
         dragging,
@@ -1179,6 +1183,10 @@ fn moved<M>(
         if shuts && !draggable {
             press.held = Held::Lifted(Rc::new(Cell::new(false)));
             return Some(Away::Layer);
+        }
+        if let Some(pulled) = opens.filter(|_| !draggable) {
+            press.held = Held::Lifted(Rc::new(Cell::new(false)));
+            return Some(Away::Opens(pulled));
         }
         if draggable && node.handlers.drag.is_none() && node.handlers.moves_window {
             // The compositor has the press from here on.
@@ -1271,6 +1279,32 @@ fn shuts<M>(root: &Node<M>, press: &Press) -> bool {
             _ => false,
         });
     !scrolls_on
+}
+
+fn opens<M>(root: &Node<M>, press: &Press) -> Option<Pulled> {
+    let beginning = matches!(
+        press.held,
+        Held::Gesture {
+            dragging: false,
+            ..
+        }
+    );
+    if !beginning || press.by == Finger::Pointer {
+        return None;
+    }
+    let id = deepest(root, Frame::SURFACE, press.from, &|node| {
+        !node.handlers.opens.is_empty()
+    })?;
+    let (node, _) = find(root, id, Frame::SURFACE)?;
+    let (dx, dy) = (press.at.0 - press.from.0, press.at.1 - press.from.1);
+    node.handlers
+        .opens
+        .iter()
+        .find(|&&(swipe, _)| {
+            let along = if swipe == Swipe::Down { dy } else { -dy };
+            along > dx.abs()
+        })
+        .map(|&(_, pulled)| pulled)
 }
 
 fn dragged_by(scrolled: &Scrolled, finger: Finger) -> bool {
@@ -1495,8 +1529,9 @@ mod tests {
         tree::Node,
         tree::Shown,
         view::{
-            Align, Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Finger, Phase, Swipe,
-            Touch, View, column, empty, label, lazy_grid, overlay, pages, row, scroll, themed_icon,
+            Align, Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Finger, Phase,
+            Pulled, Swipe, Touch, View, column, empty, label, lazy_grid, overlay, pages, row,
+            scroll, themed_icon,
         },
     };
 
@@ -1647,6 +1682,36 @@ mod tests {
             [WindowAsk::PullShut]
         );
         assert!(offset(&top).0.abs() < f32::EPSILON, "the list moved");
+    }
+
+    #[test]
+    fn a_finger_going_the_way_a_view_opens_a_layer_by_is_handed_over_for_it() {
+        let home = || {
+            empty()
+                .opens_by(Swipe::Up, Pulled::Search)
+                .opens_by(Swipe::Down, Pulled::ControlCenter)
+        };
+        let drag = |(x, from): (f32, f32), (to_x, to): (f32, f32)| {
+            let mut surface = Surface::new(home());
+            surface.take(&down(x, from));
+            surface.take(&moved(f32::midpoint(x, to_x), f32::midpoint(from, to)));
+            surface.take(&moved(to_x, to));
+            surface.take(&UP);
+            std::mem::take(&mut surface.fingers.asks)
+        };
+        assert_eq!(
+            drag((100.0, 90.0), (100.0, 10.0)),
+            [WindowAsk::PullOpen(Pulled::Search)]
+        );
+        assert_eq!(
+            drag((100.0, 10.0), (100.0, 90.0)),
+            [WindowAsk::PullOpen(Pulled::ControlCenter)]
+        );
+        assert_eq!(
+            drag((20.0, 50.0), (180.0, 40.0)),
+            [],
+            "handed over going across"
+        );
     }
 
     #[test]

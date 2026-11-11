@@ -58,6 +58,8 @@ use protocol::{
     meridian_canvas_v1::{self, MeridianCanvasV1},
 };
 
+pub use protocol::meridian_canvas_v1::Pulled;
+
 /// The most bytes of edits one request carries, inside Wayland's 4 KiB a
 /// message.
 const CHUNK: usize = 3000;
@@ -161,6 +163,15 @@ impl Painted {
         self.roundtrip();
     }
 
+    /// Has the compositor take the shell's layer `pulled` open with the
+    /// finger last down on it.
+    pub fn pull_open(&mut self, pulled: Pulled) {
+        let serial = self.told.touched.expect("a finger down");
+        let seat = self.seat.as_ref().expect("a seat");
+        self.canvas.pull_open(seat, serial, pulled);
+        self.roundtrip();
+    }
+
     /// Has what is behind `rect` of it measured from the next commit on.
     pub fn gauge(&mut self, rect: (f64, f64, f64, f64)) {
         self.canvas.gauge(rect.0, rect.1, rect.2, rect.3);
@@ -216,7 +227,7 @@ impl Painted {
         let handle = queue.handle();
         let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
         let manager: MeridianCanvasManagerV1 = globals
-            .bind(&handle, 1..=6, ())
+            .bind(&handle, 1..=7, ())
             .expect("meridian_canvas_manager_v1");
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
         let output: WlOutput = globals.bind(&handle, 1..=4, ()).expect("an output");

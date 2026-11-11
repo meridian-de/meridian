@@ -1522,10 +1522,15 @@ impl<M> Shown<M> {
         });
         if let Shell::Layer { surface, .. } = &self.surface {
             for ask in asks {
-                if let (WindowAsk::PullShut, Some((seat, serial))) = (ask, display.pressed()) {
-                    surface.pull_shut(&seat, serial);
-                    display.flush();
+                let Some((seat, serial)) = display.pressed() else {
+                    continue;
+                };
+                match ask {
+                    WindowAsk::PullShut => surface.pull_shut(&seat, serial),
+                    WindowAsk::PullOpen(pulled) => surface.pull_open(&seat, serial, pulled),
+                    _ => continue,
                 }
+                display.flush();
             }
             return;
         }
@@ -1537,7 +1542,7 @@ impl<M> Shown<M> {
         }
         for ask in asks {
             match ask {
-                WindowAsk::PullShut | WindowAsk::LaunchFrom(_) => {}
+                WindowAsk::PullShut | WindowAsk::PullOpen(_) | WindowAsk::LaunchFrom(_) => {}
                 WindowAsk::Move => {
                     if let Some((seat, serial)) = display.pressed() {
                         surface.start_move(&seat, serial);

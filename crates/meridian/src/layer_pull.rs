@@ -1,9 +1,9 @@
 //! A layer of the shell taken open or shut by the fingers: the app grid, up
-//! from the overview, or the Control Center over a Mobile display, down
-//! from its top edge. It slides out of its place with them, only as far as
-//! its place shows, the grid down past the bottom edge and the Control
-//! Center up under the bar; let go, it finishes the way it went or goes
-//! back. On a Mobile display the shell has it slid in and out the same way
+//! from the overview, the Control Center over a Mobile display, down from
+//! its top edge or from home, or Search there, up from home. It slides out
+//! of its place with them, only as far as its place shows, the grid and
+//! Search down past the bottom edge and the Control Center up under the
+//! bar; let go, it finishes the way it went or goes back. On a Mobile display the shell has it slid in and out the same way
 //! when it is opened or closed otherwise. Meridian poses the layer for as
 //! long, and the shell shows it at once, unfaded. As the grid comes, what
 //! the overview shows rises a little and fades out under it.
@@ -26,6 +26,7 @@ use crate::{
 };
 
 const RISE: f64 = 48.0;
+const HOME: &str = "home";
 /// How far the fingers take a layer all the way open or shut, in logical
 /// pixels.
 pub const TRAVEL: f64 = 300.0;
@@ -40,6 +41,7 @@ pub enum Pulled {
         under: bool,
     },
     Center,
+    Search,
 }
 
 impl Pulled {
@@ -48,12 +50,13 @@ impl Pulled {
         match self {
             Self::Grid { .. } => "app-grid",
             Self::Center => "control-center",
+            Self::Search => "search",
         }
     }
 
     fn layer(self) -> Layer {
         match self {
-            Self::Grid { .. } => Layer::Overlay,
+            Self::Grid { .. } | Self::Search => Layer::Overlay,
             Self::Center => Layer::Top,
         }
     }
@@ -62,12 +65,13 @@ impl Pulled {
         match self {
             Self::Grid { .. } => "app-grid-pull",
             Self::Center => "control-center-pull",
+            Self::Search => "search-pull",
         }
     }
 
     fn away(self) -> f64 {
         match self {
-            Self::Grid { .. } => 1.0,
+            Self::Grid { .. } | Self::Search => 1.0,
             Self::Center => -1.0,
         }
     }
@@ -306,12 +310,16 @@ impl State {
             return;
         };
         let found = self.shell.outputs.iter().find_map(|output| {
-            [Pulled::Grid { under: false }, Pulled::Center]
-                .into_iter()
-                .find(|&pulled| {
-                    pulled_layer(output, pulled).is_some_and(|layer| layer.wl_surface() == surface)
-                })
-                .map(|pulled| (output.clone(), pulled))
+            [
+                Pulled::Grid { under: false },
+                Pulled::Center,
+                Pulled::Search,
+            ]
+            .into_iter()
+            .find(|&pulled| {
+                pulled_layer(output, pulled).is_some_and(|layer| layer.wl_surface() == surface)
+            })
+            .map(|pulled| (output.clone(), pulled))
         });
         let Some((output, pulled)) = found else {
             return;
@@ -320,8 +328,41 @@ impl State {
         self.touches.remove(&slot);
         match pulled {
             Pulled::Grid { .. } => self.grid_pull_begin(output),
-            Pulled::Center => self.center_pull_begin(output),
+            Pulled::Center | Pulled::Search => {
+                let open = self.open_on(pulled).as_ref() == Some(&output);
+                self.layer_pull_begin(output, pulled, open);
+            }
         }
+        self.touch_gesture = Some(TouchGesture::Pulling {
+            finger: slot,
+            start,
+        });
+    }
+
+    pub(crate) fn pull_open_asked(&mut self, surface: &WlSurface, serial: Serial, pulled: Pulled) {
+        let Some(press) = self.seat.touch.held_press(serial) else {
+            return;
+        };
+        let slot = press.slot;
+        if !press.focus.0.id().same_client_as(&surface.id())
+            || self.shell.layer_pull.is_some()
+            || self.open_on(pulled).is_some()
+        {
+            return;
+        }
+        let Some(&start) = self.finger_places.get(&slot) else {
+            return;
+        };
+        let Some(output) = self.mobile_output().filter(|output| {
+            stacked(&map_of(output), Layer::Bottom)
+                .iter()
+                .any(|layer| layer.namespace() == HOME && layer.wl_surface() == surface)
+        }) else {
+            return;
+        };
+        self.take_finger_from_client(slot);
+        self.touches.remove(&slot);
+        self.layer_pull_begin(output, pulled, false);
         self.touch_gesture = Some(TouchGesture::Pulling {
             finger: slot,
             start,
