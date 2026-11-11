@@ -282,6 +282,9 @@ pub struct Shell {
     pub scratchpad: Scratchpad,
     /// The windows spread out to pick one from, and while they go back.
     pub overview: Option<Overview>,
+    /// Apps started from an icon on the Mobile display, each a card until
+    /// its window shows.
+    pub launches: crate::mobile::launch::Launches,
     /// The app grid while fingers take it open or shut, and as it settles.
     pub layer_pull: Option<crate::layer_pull::LayerPull>,
     /// How far the dock's plate at rest reaches up from the bottom of its
@@ -410,6 +413,7 @@ impl Shell {
     /// Whether anything is still on its way.
     pub fn animating(&self) -> bool {
         !self.closing.is_empty()
+            || self.launches.animating(Instant::now())
             || !self.leaving.is_empty()
             || self.workspaces.sliding()
             || self
@@ -503,6 +507,7 @@ impl Shell {
     pub fn finish_animations(&mut self, now: Instant) {
         self.closing.retain(|closing| !closing.motion.done(now));
         self.leaving.retain(|leaving| !leaving.motion.done(now));
+        self.finish_launches(now);
         self.overview.take_if(|overview| overview.over(now));
         if self
             .theme_fade

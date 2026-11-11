@@ -78,10 +78,16 @@ window buttons and no titlebar. It closes from the overview, or with Alt+F4.
 Dialogs, pictures in pictures and windows of a single size float as they do
 elsewhere. An app that will not go as narrow as the screen is shown smaller
 until it fits, by half at most, drawn as sharp as at its own size; X11 apps
-are left as they are. An app started from its icon, in the dock, the app
-grid or search, opens growing out of that icon, when its window says it is
-the one that start asked for, as apps handed an activation token do; any
-other window is there at once.
+are left as they are.
+
+An app started from its icon, on home, in the dock or in search, shows on
+the tap: a card in one colour grows out of the icon to fill the screen,
+the app's icon in its middle, and once the app has drawn its window fades
+in over the card. The colour is the one along the top of the app's window
+the last time it showed, or the colour of windows in the style the first
+time. An app that ends without opening a window, or opens none within ten
+seconds, has its card go back into the icon. Any other window is there at
+once.
 
 The panel on a Mobile display has no background of its own, whatever its
 style: the room above each app's window, under the panel, is drawn in the

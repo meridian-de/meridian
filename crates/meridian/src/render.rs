@@ -295,6 +295,15 @@ pub fn output_elements(
         .reduce(Rectangle::merge)
         .unwrap_or_default();
     let (gone, windows, workspaces) = (&shell.closing, &mut shell.windows, &shell.workspaces);
+    let launches = &shell.launches;
+    // A launch's card covers the windows until a window takes it over.
+    for card in launches
+        .cards
+        .iter()
+        .filter(|card| card.taken.is_none() && card.output == output.name())
+    {
+        painter.launch_card(card);
+    }
     let snapping = shell.snapping.as_ref();
     let overview = shell.overview.as_ref();
     let selected = overview.and_then(|overview| {
@@ -391,6 +400,9 @@ pub fn output_elements(
         }
         if let Some(snapping) = snapping.filter(|snapping| snapping.window == window.id) {
             painter.snap_preview(snapping, glass);
+        }
+        if let Some(card) = launches.of_window(window.id) {
+            painter.launch_card(card);
         }
         closings_under(&mut painter, Some(window.id));
     }
@@ -1525,6 +1537,42 @@ impl<'a> Painter<'a> {
                 element.opaque = vec![element.geometry];
             }
         }
+    }
+
+    fn launch_card(&mut self, card: &crate::mobile::launch::Card) {
+        let (frame, radius, alpha) = card.shown(self.now);
+        if alpha <= 0.0 {
+            return;
+        }
+        let origin = self.place.origin.to_f64();
+        let area = card.icon_area(frame);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "an icon's pixels"
+        )]
+        let pixels = (area.size.w * self.place.scale.x).ceil() as u32;
+        if let Some(icon) = self.assets.theme_icons.icon(&card.icon, (pixels, pixels)) {
+            if icon.symbolic {
+                let [red, green, blue, _] = card.color;
+                let ink = if 0.299 * red + 0.587 * green + 0.114 * blue > 0.5 {
+                    overview::DARK_INK
+                } else {
+                    overview::WHITE_INK
+                };
+                let local = Rectangle::new(area.loc - origin, area.size);
+                self.icon(card.icon_id, icon.texture, local, ink, alpha);
+            } else {
+                self.texture(card.icon_id, area, &icon.texture, alpha);
+            }
+        }
+        self.shape(RoundedRect::new(
+            card.fill_id,
+            Rectangle::new(frame.loc - origin, frame.size),
+            card.color,
+            Radii::all(radius),
+            alpha,
+        ));
     }
 
     fn card_labels(&mut self, output: &Output, overview: &Overview) {

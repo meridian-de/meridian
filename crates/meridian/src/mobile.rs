@@ -18,6 +18,7 @@
 //! of them is held on the Mobile display. X11 apps are left as they are:
 //! their server has one scale for all of them.
 
+pub mod launch;
 mod told;
 
 use tracing::debug;

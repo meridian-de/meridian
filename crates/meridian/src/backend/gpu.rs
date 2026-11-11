@@ -843,9 +843,10 @@ impl Gpu {
             .collect();
         for (id, color) in glass::window_tops(&mut self.renderer, clear, tops, panes) {
             if let Some(window) = shell.windows.iter_mut().find(|window| window.id == id) {
-                window.top_color = Some(
-                    [color[0], color[1], color[2], 255].map(|channel| f32::from(channel) / 255.0),
-                );
+                let color =
+                    [color[0], color[1], color[2], 255].map(|channel| f32::from(channel) / 255.0);
+                window.top_color = Some(color);
+                shell.launches.keep_color(&window.app_id(), color);
             }
         }
         shell.gauge_due = [shell.gauge_due, panes.gauge_due()]

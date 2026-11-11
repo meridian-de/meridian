@@ -264,19 +264,77 @@ pub fn launch_context(what: &str) -> Option<gio::AppLaunchContext> {
     for name in meridian_watchdog::VARIABLES {
         context.unsetenv(name);
     }
-    context.connect_launched(|_, app, platform_data| {
-        let pid = glib::VariantDict::new(Some(platform_data))
+    context.connect_launched(|context, app, platform_data| {
+        let data = glib::VariantDict::new(Some(platform_data));
+        let pid = data
             .lookup::<i32>("pid")
             .ok()
             .flatten()
             .and_then(|pid| u32::try_from(pid).ok());
+        let token = ["activation-token", "startup-notification-id"]
+            .into_iter()
+            .find_map(|key| data.lookup::<String>(key).ok().flatten())
+            .or_else(|| given_token(context));
         if let Some(pid) = pid {
             let id = app.id().unwrap_or_default();
             let id = id.trim_end_matches(".desktop").to_owned();
             glib::spawn_future_local(put_in_scope(id, pid));
+            if let Some(token) = token {
+                tell_when_ended(pid, token);
+            }
         }
     });
     Some(context)
+}
+
+fn app_context(app: &gio_unix::DesktopAppInfo) -> Option<gio::AppLaunchContext> {
+    let id = app.id().unwrap_or_default();
+    let context = launch_context(&id)?;
+    if !app.boolean("StartupNotify") {
+        let app_id = id.trim_end_matches(".desktop");
+        let token = DISPLAY.with(|display| display.get()?.activation_token(Some(app_id)));
+        if let Some(token) = token {
+            context.setenv(TOKEN, &token);
+            context.setenv("DESKTOP_STARTUP_ID", &token);
+        }
+    }
+    Some(context)
+}
+
+const TOKEN: &str = "XDG_ACTIVATION_TOKEN";
+
+fn given_token(context: &gio::AppLaunchContext) -> Option<String> {
+    context.environment().iter().find_map(|variable| {
+        variable
+            .to_str()?
+            .strip_prefix(TOKEN)?
+            .strip_prefix('=')
+            .map(str::to_owned)
+    })
+}
+
+/// Tells Meridian once the process an app was started as with `token`
+/// ends, so that the launch, if it opened no window, shows no longer.
+fn tell_when_ended(pid: u32, token: String) {
+    let Some(pid) = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    else {
+        return;
+    };
+    let pidfd = match rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
+        Ok(pidfd) => pidfd,
+        Err(error) => {
+            tracing::debug!("the end of {pid:?} cannot be waited for: {error}");
+            return;
+        }
+    };
+    let raw = std::os::fd::AsRawFd::as_raw_fd(&pidfd);
+    glib_unix::unix_fd_add_local(raw, glib::IOCondition::IN, move |_, _| {
+        let _ended = &pidfd;
+        crate::session::tell_meridian(&format!("launch-ended {token}"));
+        glib::ControlFlow::Break
+    });
 }
 
 /// Moves the process an app started as into a scope named as systemd's
@@ -543,7 +601,7 @@ pub fn pin_to_dock(settings: &gio::Settings, id: &str, pinned: bool) {
 /// Starts `app` on `files`.
 pub fn open_with(app: &gio_unix::DesktopAppInfo, files: &[gio::File]) {
     let id = app.id().unwrap_or_default();
-    let Some(context) = launch_context(&id) else {
+    let Some(context) = app_context(app) else {
         return;
     };
     if let Err(error) = app.launch(files, Some(&context)) {
@@ -563,7 +621,7 @@ pub fn open_uri(uri: &str) {
 
 /// Runs the action of `app`'s desktop entry named `action`.
 pub fn run_action(app: &gio_unix::DesktopAppInfo, action: &str) {
-    if let Some(context) = launch_context(&app.id().unwrap_or_default()) {
+    if let Some(context) = app_context(app) {
         app.launch_action(action, Some(&context));
     }
 }
@@ -576,7 +634,7 @@ pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool) {
         return;
     }
     let id = app.id().unwrap_or_default();
-    let Some(context) = launch_context(&id) else {
+    let Some(context) = app_context(app) else {
         return;
     };
     if let Err(error) = app.launch(&[], Some(&context)) {

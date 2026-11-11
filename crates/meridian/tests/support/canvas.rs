@@ -180,11 +180,16 @@ impl Painted {
     /// `icon`, and asks for an activation token with that press: the
     /// token.
     pub fn launch_from(&mut self, icon: (f64, f64, f64, f64)) -> String {
+        self.launch_app_from(icon, None)
+    }
+
+    /// The same, the token for starting the app `app_id` when one is given.
+    pub fn launch_app_from(&mut self, icon: (f64, f64, f64, f64), app_id: Option<&str>) -> String {
         let serial = self.told.touched.expect("a finger down");
         self.canvas
             .launch_from(serial, icon.0, icon.1, icon.2, icon.3);
         self.roundtrip();
-        super::handoff::token_alone(&self.surface, Some(serial))
+        super::handoff::app_token(&self.surface, Some(serial), app_id)
     }
 
     /// A window of `app_id`, its canvas as round at its corners as

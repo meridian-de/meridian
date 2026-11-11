@@ -165,6 +165,8 @@ pub enum Request {
     /// rest, in logical pixels, headroom for magnified icons left out; 0
     /// when the dock is gone. The overview leaves room for it.
     DockReach(i32),
+    /// The app started with this activation token ended without a window.
+    LaunchEnded(String),
     /// Brings the on-screen keyboard up or sends it down, if asked, and
     /// answers whether it is up.
     OnScreenKeyboard(Option<Switch>),

@@ -138,6 +138,10 @@ impl State {
             }
             Request::Layers => Response::Layers(self.layers_info()),
             Request::DockReach(reach) => self.dock_reach_request(reach),
+            Request::LaunchEnded(token) => {
+                self.end_launch(&token);
+                Response::Done
+            }
             Request::KeyboardLayouts(switch) => self.keyboard_layouts_request(switch),
             Request::MoveToWorkspace { window, workspace } => {
                 self.move_to_workspace_request(window, workspace)

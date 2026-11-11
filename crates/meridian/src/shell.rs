@@ -497,6 +497,9 @@ impl State {
     }
 
     fn grow_from_icon(&mut self, id: WindowId) {
+        if self.grow_from_launch(id) {
+            return;
+        }
         let mobile = self.mobile_output();
         let Some(window) = self.shell.window(id) else {
             return;

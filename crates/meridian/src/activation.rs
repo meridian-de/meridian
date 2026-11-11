@@ -32,7 +32,7 @@ use crate::{
 };
 
 const VERSION: u32 = 1;
-const TOKEN_LIFETIME: Duration = Duration::from_secs(10);
+pub(crate) const TOKEN_LIFETIME: Duration = Duration::from_secs(10);
 const KEPT: usize = 64;
 
 pub fn create_global(display: &DisplayHandle) {
@@ -109,9 +109,11 @@ impl State {
             .iter_mut()
             .find(|window| window.wl_surface() == surface);
         // Activated before it first maps, it opens out of the icon it was
-        // started from.
+        // started from, or over the card its launch showed.
         if let Some(window) = window.filter(|window| !window.placed) {
             window.launched_from = token.from;
+            let id = window.id;
+            self.launch_taken(&token.name, id, true);
         }
         // A window not mapped yet takes the focus when it maps anyway.
         let Some(id) = self
@@ -122,6 +124,7 @@ impl State {
         else {
             return;
         };
+        self.launch_taken(&token.name, id, false);
         if token.for_input && token.made.elapsed() < TOKEN_LIFETIME {
             self.focus(Some(id));
         } else {
@@ -171,6 +174,7 @@ impl Requests<XdgActivationV1> for Activation {
 #[derive(Debug, Default)]
 struct Asking {
     serial: Mutex<Option<Serial>>,
+    app_id: Mutex<Option<String>>,
     given: AtomicBool,
 }
 
@@ -198,6 +202,9 @@ impl Requests<XdgActivationTokenV1> for Asking {
             xdg_activation_token_v1::Request::SetSerial { serial, .. } => {
                 *self.serial.lock().expect("the token's serial") = Some(Serial::from(serial));
             }
+            xdg_activation_token_v1::Request::SetAppId { app_id } => {
+                *self.app_id.lock().expect("the token's app") = Some(app_id);
+            }
             xdg_activation_token_v1::Request::Commit => {
                 self.given.store(true, Ordering::Relaxed);
                 let serial = *self.serial.lock().expect("the token's serial");
@@ -221,10 +228,13 @@ impl Requests<XdgActivationTokenV1> for Asking {
                     for_input,
                     from,
                 });
+                let app_id = self.app_id.lock().expect("the token's app").take();
+                if let (Some(from), Some(app_id)) = (from, app_id) {
+                    state.start_launch(&name, &app_id, from);
+                }
                 resource.done(name);
             }
-            // The app the token is for and the surface asking for it say
-            // nothing the serial does not.
+            // The surface asking for it says nothing the serial does not.
             _ => {}
         }
     }

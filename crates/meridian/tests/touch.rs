@@ -1665,6 +1665,116 @@ fn on_a_mobile_display_an_app_started_from_an_icon_opens_out_of_it() {
     );
 }
 
+fn launch_token(with: &WithShell, icon: (f64, f64, f64, f64), app_id: &str) -> String {
+    let session = &with.probe.session;
+    let shot = session.screenshot();
+    let mut launcher = Painted::over_all(
+        session.connect(),
+        "launcher",
+        zwlr_layer_shell_v1::Layer::Top,
+    );
+    let root = NodeId(std::num::NonZeroU32::new(1).expect("not zero"));
+    launcher.edit(&[
+        Edit::Size {
+            width: shot.width,
+            height: shot.height,
+        },
+        Edit::Node {
+            id: root,
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Root(Some(root)),
+    ]);
+    session.settle();
+    with.probe
+        .down(1, (icon.0 + icon.2 / 2.0, icon.1 + icon.3 / 2.0));
+    wait_until(
+        || launcher.told().touched.is_some(),
+        "the finger down on the icon",
+    );
+    with.probe.up(1);
+    let token = launcher.launch_app_from(icon, Some(app_id));
+    launcher.destroy_surface();
+    session.settle();
+    token
+}
+
+#[test]
+fn on_a_mobile_display_a_launch_fills_the_display_with_a_card_until_its_app_ends() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        config.desktop.animations.enabled = true;
+    });
+    let session = &with.probe.session;
+    let far = (session.size.0 - 20, session.size.1 - 20);
+    let before = session.screenshot().pixel(far.0, far.1);
+    let token = launch_token(&with, (40.0, 400.0, 40.0, 40.0), "org.example.Launched");
+    // Ended, it goes well before its token would run out.
+    let asked = std::time::Instant::now();
+    wait_until(
+        || !close_to(session.screenshot().pixel(far.0, far.1), before),
+        "the card grown to the display's corner",
+    );
+    let card = session.screenshot().pixel(far.0, far.1);
+    let corner = session.screenshot().pixel(20, 20);
+    assert!(close_to(corner, card), "{corner:?} beside {card:?}");
+    session.request(Request::LaunchEnded(token));
+    wait_until(
+        || close_to(session.screenshot().pixel(far.0, far.1), before),
+        "the card gone back into its icon",
+    );
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        asked.elapsed()
+    );
+}
+
+#[test]
+fn on_a_mobile_display_a_launched_window_fades_in_over_its_card() {
+    launched_window_fades_in_over_its_card(true);
+}
+
+#[test]
+fn on_a_mobile_display_a_window_of_a_launched_app_fades_in_over_its_card_without_the_token() {
+    launched_window_fades_in_over_its_card(false);
+}
+
+fn launched_window_fades_in_over_its_card(with_token: bool) {
+    const LAUNCHED: u32 = 0x30a050;
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    let far = (session.size.0 - 20, session.size.1 - 20);
+    let before = session.screenshot().pixel(far.0, far.1);
+    let token = launch_token(&with, (40.0, 400.0, 40.0, 40.0), "launched");
+    wait_until(
+        || !close_to(session.screenshot().pixel(far.0, far.1), before),
+        "the card grown to the display's corner",
+    );
+    let app = Solid::new("launched", LAUNCHED);
+    let _app = session.open(if with_token {
+        app.started_with(&token)
+    } else {
+        app
+    });
+    session.wait_window("launched");
+    // Fading in whole, it shows as much at the far corner as at the bottom
+    // middle, nearer its icon, at every frame.
+    let middle = (session.size.0 / 2, session.size.1 - 20);
+    let mut between = false;
+    wait_until(
+        || {
+            let image = session.screenshot();
+            let (shown, nearer) = (image.pixel(far.0, far.1), image.pixel(middle.0, middle.1));
+            assert!(close_to(shown, nearer), "{shown:?} far, {nearer:?} nearer");
+            between |= !close_to(shown, rgb(LAUNCHED)) && !close_to(shown, before);
+            close_to(shown, rgb(LAUNCHED))
+        },
+        "the window in over the card",
+    );
+    assert!(between, "the window was in at once");
+}
+
 #[test]
 fn on_a_mobile_display_an_app_grows_from_its_icon_with_its_colour_above_it() {
     const LAUNCHED: u32 = 0x30a050;

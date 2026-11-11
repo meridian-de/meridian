@@ -493,6 +493,49 @@ fn a_mobile_display_s_home_starts_the_apps_not_in_its_dock() {
 }
 
 #[test]
+fn a_launch_from_home_that_opens_no_window_goes_back_into_its_icon() {
+    let builder = Dock::builder()
+        .size(400, 869)
+        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .setting("org/gnome/desktop/interface", "enable-animations", "true")
+        .setting(
+            "org/meridian/dock",
+            "app-grid-order",
+            &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+        );
+    let dock = Dock::started(builder, &[ALPHA], |session| session.command(SHELL));
+    install(
+        &dock.session,
+        BETA,
+        &format!("sleep 1; {}", mark(&dock.session, BETA)),
+        "",
+    );
+    let mut icon = None;
+    wait_until("an icon on home", || {
+        icon = dock.first_home_icon();
+        icon.is_some()
+    });
+    dock.settle();
+    let (x, y) = dock.first_home_icon().expect("an icon on home");
+    let far = (dock.width - 10, dock.height / 2);
+    let before = dock.screenshot().pixel(far.0, far.1);
+    dock.click((x + 4, y + 12));
+    let tapped = std::time::Instant::now();
+    wait_until("the card over the display", || {
+        dock.screenshot().pixel(far.0, far.1) != before
+    });
+    dock.wait_launched(BETA);
+    wait_until("the card gone", || {
+        dock.screenshot().pixel(far.0, far.1) == before
+    });
+    assert!(
+        tapped.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        tapped.elapsed()
+    );
+}
+
+#[test]
 fn home_s_icons_grow_with_fewer_columns() {
     let dock = Dock::start_mobile(Dock::builder().size(400, 869).setting(
         "org/meridian/behaviour",

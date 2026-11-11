@@ -1,0 +1,270 @@
+//! An app started from an icon on a Mobile display shows on the tap: a card
+//! of one color grows out of the icon to fill the display, the app's icon
+//! still in its middle, and the window fades in over it once the app has
+//! drawn. The card belongs to the launch's activation token: the window
+//! activated with it takes it over, and the app ending without a window,
+//! or the token running out first, takes it back into the icon. Its color
+//! is the one along the app's top when it last showed, or the style's
+//! window color.
+
+use std::{collections::HashMap, time::Instant};
+
+use calloop::{
+    RegistrationToken,
+    timer::{TimeoutAction, Timer},
+};
+use meridian_style::{Choices, Scheme, Style};
+
+use crate::{
+    activation::TOKEN_LIFETIME,
+    animation::{Animated, AnimatedRect, Kind, Pose, Spring},
+    geometry::{Logical, Rectangle},
+    scene::Id,
+    shell::output_area,
+    state::State,
+    window::WindowId,
+};
+
+const ICON_ROUNDING: f64 = 0.22;
+
+/// The cards of the launches going on, and the color each app had.
+#[derive(Debug, Default)]
+pub struct Launches {
+    pub cards: Vec<Card>,
+    colors: HashMap<String, [f32; 4]>,
+}
+
+#[derive(Debug)]
+pub struct Card {
+    token: String,
+    app_id: String,
+    /// The display it fills, by name.
+    pub output: String,
+    from: Rectangle<f64, Logical>,
+    to: Rectangle<f64, Logical>,
+    frame: AnimatedRect,
+    alpha: Animated,
+    pub color: [f32; 4],
+    /// The app's icon, in the icon theme.
+    pub icon: String,
+    /// The window it is under, fading in over it.
+    pub taken: Option<WindowId>,
+    ending: bool,
+    expiry: Option<RegistrationToken>,
+    pub fill_id: Id,
+    pub icon_id: Id,
+}
+
+impl Card {
+    /// Where it is at `now`, how round, and how much of it shows.
+    pub fn shown(&self, now: Instant) -> (Rectangle<f64, Logical>, f64, f32) {
+        let frame = self.frame.value(now);
+        let reach = (self.to.size.w - self.from.size.w).max(1.0);
+        let grown = ((frame.size.w - self.from.size.w) / reach).clamp(0.0, 1.0);
+        let radius = (1.0 - grown) * self.from.size.w.min(self.from.size.h) * ICON_ROUNDING;
+        #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
+        let alpha = self.alpha.value(now).clamp(0.0, 1.0) as f32;
+        (frame, radius, alpha)
+    }
+
+    /// Where its icon is: as large as the one it came from, in its middle.
+    pub fn icon_area(&self, frame: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
+        let size = self.from.size;
+        Rectangle::new(
+            (
+                frame.loc.x + (frame.size.w - size.w) / 2.0,
+                frame.loc.y + (frame.size.h - size.h) / 2.0,
+            )
+                .into(),
+            size,
+        )
+    }
+
+    fn animating(&self, now: Instant) -> bool {
+        !self.frame.done(now) || !self.alpha.done(now)
+    }
+}
+
+impl Launches {
+    pub fn animating(&self, now: Instant) -> bool {
+        self.cards.iter().any(|card| card.animating(now))
+    }
+
+    /// Keeps `color` as the one along the top of `app_id`'s window.
+    pub fn keep_color(&mut self, app_id: &str, color: [f32; 4]) {
+        if !app_id.is_empty() {
+            self.colors.insert(app_id.to_owned(), color);
+        }
+    }
+
+    pub fn of_window(&self, id: WindowId) -> Option<&Card> {
+        self.cards.iter().find(|card| card.taken == Some(id))
+    }
+}
+
+impl State {
+    pub(crate) fn start_launch(
+        &mut self,
+        token: &str,
+        app_id: &str,
+        from: Rectangle<i32, Logical>,
+    ) {
+        if !self.shell.desktop.animations.enabled {
+            return;
+        }
+        let Some(output) = self.mobile_output() else {
+            return;
+        };
+        let to = output_area(&output).to_f64();
+        let from = from.to_f64();
+        if !to.contains(from.loc) {
+            return;
+        }
+        let entry = self.desktop_entry(app_id);
+        let icon = entry
+            .as_ref()
+            .and_then(|entry| entry.string("Desktop Entry", "Icon").ok())
+            .map(String::from)
+            .filter(|icon| !icon.is_empty())
+            .unwrap_or_else(|| "application-x-executable".to_owned());
+        let color = self
+            .shell
+            .launches
+            .colors
+            .get(app_id)
+            .copied()
+            .unwrap_or_else(|| window_color(self.shell.desktop.look.dark));
+        let now = Instant::now();
+        let spring = self.shell.desktop.animations.spring(Spring::SMOOTH);
+        let name = token.to_owned();
+        let expiry = self
+            .loop_handle
+            .insert_source(
+                Timer::from_duration(TOKEN_LIFETIME),
+                move |_, (), state: &mut State| {
+                    state.end_launch(&name);
+                    TimeoutAction::Drop
+                },
+            )
+            .inspect_err(|error| tracing::warn!("a launch's card does not run out: {error}"))
+            .ok();
+        self.shell.launches.cards.push(Card {
+            token: token.to_owned(),
+            app_id: app_id.to_owned(),
+            output: output.name(),
+            from,
+            to,
+            frame: AnimatedRect::at(from).toward(to, spring, now),
+            alpha: Animated::at(1.0),
+            color,
+            icon,
+            taken: None,
+            ending: false,
+            expiry,
+            fill_id: Id::new(),
+            icon_id: Id::new(),
+        });
+        self.queue_frame();
+    }
+
+    pub(crate) fn launch_taken(&mut self, token: &str, id: WindowId, opening: bool) {
+        let spring = self.shell.desktop.animations.spring(Spring::SWIFT);
+        let Some(card) = self
+            .shell
+            .launches
+            .cards
+            .iter_mut()
+            .find(|card| card.token == token && card.taken.is_none())
+        else {
+            return;
+        };
+        if let Some(expiry) = card.expiry.take() {
+            self.loop_handle.remove(expiry);
+        }
+        if opening {
+            card.taken = Some(id);
+        } else {
+            card.alpha = card.alpha.toward(0.0, spring, Instant::now());
+            card.ending = true;
+        }
+        self.queue_frame();
+    }
+
+    pub(crate) fn end_launch(&mut self, token: &str) {
+        let spring = self.shell.desktop.animations.spring(Spring::SMOOTH);
+        let Some(card) = self
+            .shell
+            .launches
+            .cards
+            .iter_mut()
+            .find(|card| card.token == token && card.taken.is_none() && !card.ending)
+        else {
+            return;
+        };
+        if let Some(expiry) = card.expiry.take() {
+            self.loop_handle.remove(expiry);
+        }
+        let now = Instant::now();
+        card.ending = true;
+        card.frame = card.frame.toward(card.from, spring, now);
+        card.alpha = card.alpha.toward(0.0, spring, now);
+        self.queue_frame();
+    }
+
+    pub(crate) fn grow_from_launch(&mut self, id: WindowId) -> bool {
+        let now = Instant::now();
+        if self.shell.launches.of_window(id).is_none()
+            && let Some(app_id) = self.shell.window(id).map(crate::window::Window::app_id)
+            && let Some(token) = self
+                .shell
+                .launches
+                .cards
+                .iter()
+                .find(|card| card.taken.is_none() && !card.ending && card.app_id == app_id)
+                .map(|card| card.token.clone())
+        {
+            self.launch_taken(&token, id, true);
+        }
+        let Some(card) = self.shell.launches.of_window(id) else {
+            return false;
+        };
+        let (frame, ..) = card.shown(now);
+        let Some(window) = self.shell.window(id) else {
+            return false;
+        };
+        let here = window.target_pose();
+        let from = Pose {
+            frame,
+            alpha: 0.0,
+            ..here
+        };
+        let growing = self.shell.motion(Kind::Restore, from, None);
+        if let Some(window) = self.shell.window_mut(id) {
+            window.set_out(growing.as_ref());
+        }
+        true
+    }
+}
+
+impl crate::state::Shell {
+    pub(crate) fn finish_launches(&mut self, now: Instant) {
+        let windows = &self.windows;
+        self.launches.cards.retain(|card| match card.taken {
+            _ if card.ending => card.animating(now),
+            Some(id) => windows
+                .iter()
+                .find(|window| window.id == id)
+                .is_some_and(|window| window.motion.is_some() || !window.mapped),
+            None => true,
+        });
+    }
+}
+
+fn window_color(dark: bool) -> [f32; 4] {
+    Style::new(Choices {
+        scheme: if dark { Scheme::Dark } else { Scheme::Light },
+        ..Choices::default()
+    })
+    .dialog
+    .background
+}
