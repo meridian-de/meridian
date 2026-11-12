@@ -299,6 +299,67 @@ mod tests {
         }
     }
 
+    fn light(renderer: &mut Renderer, chain: &Chain) -> (usize, usize, Vec<[f32; 4]>) {
+        let (width, height) = chain.blurred().size();
+        let region = Region {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let texels = renderer
+            .read_halves(chain.blurred(), region)
+            .and_then(|readback| readback.halves())
+            .expect("the blur reads back");
+        (width as usize, height as usize, texels)
+    }
+
+    #[test]
+    fn a_blur_far_enough_ends_at_half_size_and_looks_as_one_at_whole_size() {
+        let mut renderer = renderer();
+        let whole = Rect::from_size(SIZE.into());
+        let encoded = |light: f32| light.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0;
+        for halvings in super::super::backdrop::HALVED_FROM..=6 {
+            let stripes = picture(&mut renderer, None);
+            let mut kept = Vec::new();
+            for whole_size in [true, false] {
+                let mut chain = Chain::new(&mut renderer, SIZE.into(), halvings, 1.0, whole_size)
+                    .expect("a chain");
+                chain
+                    .blur(&mut renderer, &stripes, &[whole])
+                    .expect("a blur");
+                kept.push(light(&mut renderer, &chain));
+            }
+            let ((width, height, full), (half_width, half_height, half)) = (&kept[0], &kept[1]);
+            assert_eq!((*width, *height), (397, 261));
+            // Sampled up as the GPU samples it: linearly, between the
+            // middles of the texels.
+            let at = |x: usize, size: usize, half: usize| {
+                let place = ((x as f32 + 0.5) / size as f32 * half as f32 - 0.5)
+                    .clamp(0.0, half as f32 - 1.0);
+                let low = place.floor() as usize;
+                (low, (low + 1).min(half - 1), place - low as f32)
+            };
+            for y in 0..*height {
+                let (top, bottom, down) = at(y, *height, *half_height);
+                for x in 0..*width {
+                    let (left, right, across) = at(x, *width, *half_width);
+                    for channel in 0..3 {
+                        let texel = |x: usize, y: usize| half[y * half_width + x][channel];
+                        let row =
+                            |y: usize| texel(left, y) * (1.0 - across) + texel(right, y) * across;
+                        let up = row(top) * (1.0 - down) + row(bottom) * down;
+                        let apart = (encoded(up) - encoded(full[y * width + x][channel])).abs();
+                        assert!(
+                            apart < 0.5,
+                            "{halvings} halvings: {apart} of 255 apart at {x}, {y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_rectangle_halved_keeps_every_texel_it_touches() {
         let halved = halved_out(Rect::new((3, 4).into(), (2, 1).into()));

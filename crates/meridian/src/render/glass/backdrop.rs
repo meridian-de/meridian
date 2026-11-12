@@ -13,6 +13,8 @@ use crate::{
     scene::{self, History, Tracker},
 };
 
+pub(super) const HALVED_FROM: u32 = 4;
+
 #[derive(Debug)]
 pub struct Backdrop {
     /// Where on the output it is, in its pixels.
@@ -41,7 +43,13 @@ impl Backdrop {
             damage: Tracker::default(),
             behind: renderer::picture(renderer, "glass backdrop", (area.size.w, area.size.h))?,
             drawn: false,
-            chain: Chain::new(renderer, area.size, halvings, spread, true)?,
+            chain: Chain::new(
+                renderer,
+                area.size,
+                halvings,
+                spread,
+                halvings < HALVED_FROM,
+            )?,
             history: Rc::new(History::default()),
         })
     }
@@ -103,7 +111,8 @@ impl Backdrop {
         Ok(true)
     }
 
-    /// The blur, in light, as large as the area.
+    /// The blur, in light, as large as the area, or half as large from
+    /// [`HALVED_FROM`] halvings.
     pub fn blurred(&self) -> &Texture {
         self.chain.blurred()
     }

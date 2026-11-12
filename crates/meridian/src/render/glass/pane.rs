@@ -59,7 +59,7 @@ pub struct Pane {
     pub id: Id,
     /// Its inside's, drawn on its own clear of the corners.
     pub inside_id: Id,
-    /// In light, as large as `area`.
+    /// In light, over `area`: as large, or smaller and sampled up.
     pub blur: Texture,
     /// The blur's changes.
     pub history: Rc<History>,
@@ -89,14 +89,21 @@ impl Pane {
             self.clarity,
             self.white,
         );
+        let (width, height) = self.blur.size();
+        let across = f64::from(width) / f64::from(self.area.size.w.max(1));
+        let down = f64::from(height) / f64::from(self.area.size.h.max(1));
         let input = |drawn: Rectangle<i32, Physical>| {
             let src = Rectangle::new(
                 (
-                    f64::from(drawn.loc.x - self.area.loc.x),
-                    f64::from(drawn.loc.y - self.area.loc.y),
+                    f64::from(drawn.loc.x - self.area.loc.x) * across,
+                    f64::from(drawn.loc.y - self.area.loc.y) * down,
                 )
                     .into(),
-                (f64::from(drawn.size.w), f64::from(drawn.size.h)).into(),
+                (
+                    f64::from(drawn.size.w) * across,
+                    f64::from(drawn.size.h) * down,
+                )
+                    .into(),
             );
             Input::Texture(Sampled {
                 image: self.blur.clone(),
