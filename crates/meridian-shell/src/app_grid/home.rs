@@ -1,9 +1,10 @@
 //! Home on a Mobile display: every app's icon on pages over the wallpaper,
 //! under the windows, in cells as many as the Mobile layout's Home Grid
-//! says, clear of the bar and the dock. The pages, their folders and their
-//! order are Show Apps'; an app in the Mobile display's dock is there
-//! instead. An app's window goes back into its icon there as it closes.
-//! A search field over the dots, unless switched off, brings Search in.
+//! says, clear of the bar and the dock. Each icon stays in the cell it was
+//! put in, with empty cells between them (`cells`); the folders are Show
+//! Apps', and an app in the Mobile display's dock is there instead. An
+//! app's window goes back into its icon there as it closes. A search field
+//! over the dots, unless switched off, brings Search in.
 
 use std::{collections::HashMap, rc::Rc};
 
@@ -19,7 +20,10 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::{
     DOTS, Grid, ICON_SIZE, Message, ROOM_ABOVE, ROOM_BELOW, Room, TILE_HEIGHT, Tile, Tiles,
-    beside_pages, cell, drags::Board, float, folders, follow, follow_keyboard,
+    beside_pages, cell,
+    cells::{self, Cell},
+    drags::Board,
+    float, folders, follow, follow_keyboard,
 };
 use crate::{
     Shell,
@@ -91,7 +95,7 @@ impl Home {
         if let Some(mobile) = &mobile {
             let told = app.sender();
             mobile.connect_changed(None, move |_, key| match key {
-                "dock-apps" => told.send(Message::Pinned),
+                "dock-apps" | cells::KEY => told.send(Message::Pinned),
                 GRID | SEARCH | crate::mobile::BAR_HEIGHT => told.send(Message::HomeSettings),
                 _ => {}
             });
@@ -198,8 +202,42 @@ impl Grid {
         });
     }
 
-    fn mobile(&self) -> Option<&gio::Settings> {
+    pub(super) fn mobile(&self) -> Option<&gio::Settings> {
         self.home.as_ref()?.mobile.as_ref()
+    }
+
+    pub(super) fn kept_cells(&self) -> HashMap<String, Cell> {
+        cells::kept(self.mobile())
+    }
+
+    pub(super) fn keep_cells(&self, placed: &HashMap<String, (usize, usize)>) {
+        let columns = self.size.0.max(1);
+        let kept = placed
+            .iter()
+            .map(|(key, &(page, slot))| {
+                let cell = Cell {
+                    page,
+                    column: slot % columns,
+                    row: slot / columns,
+                };
+                (key.clone(), cell)
+            })
+            .collect();
+        cells::keep(self.mobile(), &kept);
+    }
+
+    pub(super) fn spread(&self) -> HashMap<String, (usize, usize)> {
+        self.pages
+            .iter()
+            .enumerate()
+            .flat_map(|(page, tiles)| {
+                tiles.iter().enumerate().map(move |(index, tile)| {
+                    let key = tile.key();
+                    let slot = self.slot_of(&key, index);
+                    (key, (page, slot))
+                })
+            })
+            .collect()
     }
 
     fn home_grid(&self) -> (usize, usize) {
@@ -259,14 +297,16 @@ impl Grid {
         let is_it = |listed: &gio_unix::DesktopAppInfo| {
             gio::prelude::AppInfoExt::id(listed).is_some_and(|listed| listed == id)
         };
-        let slot = self
+        let (index, tile) = self
             .pages
             .get(self.page)?
             .iter()
-            .position(|tile| match tile {
+            .enumerate()
+            .find(|(_, tile)| match tile {
                 Tile::App(listed) => is_it(listed),
                 Tile::Folder(folder) => folder.apps.iter().any(is_it),
             })?;
+        let slot = self.slot_of(&tile.key(), index);
         let tiles = self.tiles;
         let (left, top) = self.corner_of(Board::Pages);
         let (x, y) = cell(slot, self.size.0, tiles);

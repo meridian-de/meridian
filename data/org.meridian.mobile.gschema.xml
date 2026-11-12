@@ -47,6 +47,11 @@
       <summary>A search field on a Mobile display's home</summary>
       <description>Over the page dots; tapped, it brings Search in over home.</description>
     </key>
+    <key name="home-places" type="a(suuu)">
+      <default>[]</default>
+      <summary>Where the icons of a Mobile display's home are</summary>
+      <description>Each icon's key (an app's desktop file id, or "folder:" and a folder's id) with its page, column and row, counted from 0. Until any are set, the icons fill the cells in the app grid's order. An icon not listed goes to the first free cell of the last page.</description>
+    </key>
     <key name="dock-apps" type="as">
       <default>[]</default>
       <summary>The apps in the dock of a Mobile display</summary>

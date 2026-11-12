@@ -123,7 +123,15 @@ impl Dock {
     }
 
     fn start_mobile_with(builder: SessionBuilder, apps: &[&str]) -> Self {
-        let dock = Self::started(builder, apps, |session| session.command(SHELL));
+        Self::start_mobile_running(builder, apps, |session| session.command(SHELL))
+    }
+
+    fn start_mobile_running(
+        builder: SessionBuilder,
+        apps: &[&str],
+        shell: impl FnOnce(&Session) -> Command,
+    ) -> Self {
+        let dock = Self::started(builder, apps, shell);
         wait_until("the dock", || {
             dock.session
                 .compositor()
@@ -174,6 +182,35 @@ impl Dock {
                 })
                 .map(|x| (x, y))
         })
+    }
+
+    fn icon_right_of(&self, x: i32, y: i32) -> Option<i32> {
+        let image = self.screenshot();
+        let wallpaper = image.pixel(2, self.height / 2);
+        let differs = |x: i32| {
+            image
+                .pixel(x, y)
+                .iter()
+                .zip(wallpaper)
+                .any(|(&channel, wallpaper)| channel.abs_diff(wallpaper) > 40)
+        };
+        let gap = (x..self.width).find(|&x| !differs(x))?;
+        (gap..self.width).find(|&x| differs(x))
+    }
+
+    fn home_cell(&self, app: &str) -> Option<(u32, u32, u32)> {
+        let kept = self.setting("org.meridian.mobile", "home-places");
+        let after = kept.split_once(&format!("'{app}.desktop', "))?.1;
+        let numbers: Vec<u32> = after
+            .split(')')
+            .next()?
+            .split(',')
+            .map(|number| number.trim().trim_start_matches("uint32 ").parse().ok())
+            .collect::<Option<_>>()?;
+        match numbers[..] {
+            [page, column, row] => Some((page, column, row)),
+            _ => None,
+        }
     }
 
     fn middle_of_dock(&self) -> Option<(i32, i32)> {
@@ -791,6 +828,79 @@ fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
     wait_until("an app in the dock", || {
         dock.setting("org.meridian.mobile", "dock-apps") != "@as []"
     });
+}
+
+fn home_of_two() -> Dock {
+    let builder = Dock::builder()
+        .size(400, 869)
+        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .setting("org/meridian/mobile", "dock-apps", "['none.desktop']")
+        .setting(
+            "org/meridian/dock",
+            "app-grid-order",
+            &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+        );
+    let dock = Dock::start_mobile_running(builder, &[ALPHA, BETA], |session| {
+        let shared = session.directory().join("shared");
+        fs::create_dir_all(&shared).expect("a directory of shared data");
+        std::os::unix::fs::symlink("/usr/share/icons", shared.join("icons"))
+            .expect("the icon themes linked");
+        let mut shell = session.command(SHELL);
+        shell.env("XDG_DATA_DIRS", shared);
+        shell
+    });
+    wait_until("an icon on home", || dock.first_home_icon().is_some());
+    dock.settle();
+    dock
+}
+
+#[test]
+fn an_icon_dragged_on_home_stays_where_it_is_let_go_its_cell_left_empty() {
+    let dock = home_of_two();
+    let (x, y) = dock.first_home_icon().expect("Alpha on home");
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged((x + 4, y + 12), (x + 4, dock.height / 2));
+    compositor.move_pointer(x + 6, dock.height / 2);
+    dock.settle();
+    compositor.release();
+    wait_until("home's cells kept", || dock.home_cell(ALPHA).is_some());
+    assert_eq!(dock.home_cell(BETA), Some((0, 1, 0)), "Beta moved");
+    let alpha = dock.home_cell(ALPHA).expect("Alpha kept");
+    assert_eq!(
+        (alpha.0, alpha.1),
+        (0, 0),
+        "Alpha on another page or column"
+    );
+    assert!(alpha.2 > 1, "Alpha not taken down: {alpha:?}");
+    dock.settle();
+    assert_ne!(
+        dock.first_home_icon(),
+        Some((x, y)),
+        "an icon still in the first cell"
+    );
+}
+
+#[test]
+fn an_icon_let_go_on_another_s_cell_moves_that_one_to_the_nearest_free_cell() {
+    let dock = home_of_two();
+    let (x, y) = dock.first_home_icon().expect("Alpha on home");
+    let beta = dock.icon_right_of(x, y + 20).expect("Beta beside Alpha");
+    let compositor = dock.session.compositor();
+    compositor.hold_dragged((beta + 4, y + 12), (x + 2, y + 12));
+    compositor.move_pointer(x + 1, y + 12);
+    dock.settle();
+    compositor.release();
+    wait_until("home's cells kept", || dock.home_cell(BETA).is_some());
+    assert_eq!(
+        dock.home_cell(BETA),
+        Some((0, 0, 0)),
+        "Beta not in Alpha's cell"
+    );
+    assert_eq!(
+        dock.home_cell(ALPHA),
+        Some((0, 1, 0)),
+        "Alpha not in the nearest free cell"
+    );
 }
 
 #[test]

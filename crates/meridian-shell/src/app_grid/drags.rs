@@ -6,13 +6,17 @@
 //! its apps. Carried off an open folder's card, an app leaves the folder for
 //! the pages. Held at a side, a tile turns the page, past the last page to a
 //! new one; let go on a page, it stays on it.
+//!
+//! On home a tile goes into the cell it is let go on, the others staying
+//! where they are: one in that cell moves to the nearest free one on the
+//! page, and with none free the tile goes back where it was.
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gio::prelude::*;
 
 use super::{
-    FOLDER, Grid, Message, Tile, float, folder_key,
+    FOLDER, Grid, Message, Tile, cells, float, folder_key,
     folders::Folder,
     order::{self, Aim},
 };
@@ -44,6 +48,13 @@ pub(super) struct Carried {
     hole: (usize, usize),
     pub(super) onto: Option<String>,
     at: (f32, f32),
+    spread: Option<Spread>,
+}
+
+struct Spread {
+    cells: HashMap<String, (usize, usize)>,
+    from: (usize, usize),
+    aside: Option<(String, usize)>,
 }
 
 pub(super) struct Landing {
@@ -84,6 +95,8 @@ impl Grid {
             Board::Folder => self.folder.clone(),
             Board::Pages => None,
         };
+        let spread = self.spread_without(key).filter(|_| board == Board::Pages);
+        let hole = spread.as_ref().map_or(hole, |spread| spread.from);
         self.carried = Some(Carried {
             key: key.to_owned(),
             from,
@@ -92,6 +105,7 @@ impl Grid {
             hole,
             onto: None,
             at: (0.0, 0.0),
+            spread,
         });
     }
 
@@ -101,6 +115,37 @@ impl Grid {
         self.carried = None;
         self.lifted = None;
         self.onto_found = None;
+    }
+
+    fn spread_without(&self, key: &str) -> Option<Spread> {
+        self.home.as_ref()?;
+        let mut cells = self.spread();
+        let own = cells.remove(key);
+        let folder = self.folder.as_ref().map(|folder| folder_key(&folder.id));
+        let from = own
+            .or_else(|| {
+                let (page, slot) = *cells.get(folder.as_ref()?)?;
+                self.free_after(&cells, (page, slot))
+            })
+            .unwrap_or_else(|| self.free_after(&cells, (0, 0)).unwrap_or((0, 0)));
+        Some(Spread {
+            cells,
+            from,
+            aside: None,
+        })
+    }
+
+    fn free_after(
+        &self,
+        cells: &HashMap<String, (usize, usize)>,
+        (page, slot): (usize, usize),
+    ) -> Option<(usize, usize)> {
+        let room = self.room_on(Board::Pages);
+        let taken = |at: (usize, usize)| cells.values().any(|&cell| cell == at);
+        let start = page * room + slot;
+        (start..=start + cells.len())
+            .map(|place| (place / room, place % room))
+            .find(|&at| !taken(at))
     }
 
     fn tiles_on(&self, board: Board) -> Vec<&[Tile]> {
@@ -165,6 +210,14 @@ impl Grid {
             .as_ref()
             .filter(|carried| carried.board == board)?;
         let room = self.room_on(board);
+        if let Some(cells) = carried.cells_let_go() {
+            return Some(
+                cells
+                    .into_iter()
+                    .map(|(key, (page, slot))| (key, page * room + slot))
+                    .collect(),
+            );
+        }
         let mut places = HashMap::new();
         for (page, keys) in carried.let_go_at(room).into_iter().enumerate() {
             for (place, key) in keys.into_iter().enumerate() {
@@ -202,6 +255,14 @@ impl Grid {
     }
 
     fn aim_on(&mut self, board: Board, x: f32, y: f32) {
+        if board == Board::Pages
+            && self
+                .carried
+                .as_ref()
+                .is_some_and(|carried| carried.spread.is_some())
+        {
+            return self.aim_at_cell(x, y);
+        }
         let shown = self.shown_page(board);
         let (slot, across) = self.slot_at(board, x, y);
         let room = self.room_on(board);
@@ -227,6 +288,50 @@ impl Grid {
             Aim::Before(place) => carried.hole = (shown, on_page(place)),
             Aim::Onto(other) => carried.onto = Some(page[other].clone()),
         }
+        let onto = carried.onto.clone();
+        self.turn_at_edge(Some(x));
+        self.open_when_held(onto.filter(|onto| onto.starts_with(FOLDER)));
+    }
+
+    fn aim_at_cell(&mut self, x: f32, y: f32) {
+        let shown = self.page;
+        let (slot, across) = self.slot_at(Board::Pages, x, y);
+        let size = self.size;
+        let joins = self.folders.is_some();
+        let Some(carried) = self.carried.as_mut() else {
+            return;
+        };
+        let joins = joins && !carried.key.starts_with(FOLDER);
+        let Some(spread) = carried.spread.as_mut() else {
+            return;
+        };
+        carried.at = (x, y);
+        carried.onto = None;
+        spread.aside = None;
+        let there = spread
+            .cells
+            .iter()
+            .find(|(_, cell)| **cell == (shown, slot))
+            .map(|(key, _)| key.clone());
+        carried.hole = match there {
+            None => (shown, slot),
+            Some(other) if joins && (0.25..0.75).contains(&across) => {
+                carried.onto = Some(other);
+                spread.from
+            }
+            Some(other) => {
+                let taken = |free: usize| {
+                    free == slot || spread.cells.values().any(|&cell| cell == (shown, free))
+                };
+                match cells::nearest_free(slot, taken, size) {
+                    Some(free) => {
+                        spread.aside = Some((other, free));
+                        (shown, slot)
+                    }
+                    None => spread.from,
+                }
+            }
+        };
         let onto = carried.onto.clone();
         self.turn_at_edge(Some(x));
         self.open_when_held(onto.filter(|onto| onto.starts_with(FOLDER)));
@@ -278,6 +383,14 @@ impl Grid {
         carried.others = others;
         carried.board = Board::Pages;
         carried.onto = None;
+        let key = carried.key.clone();
+        let spread = self.spread_without(&key);
+        if let Some(carried) = self.carried.as_mut() {
+            if let Some(spread) = &spread {
+                carried.hole = spread.from;
+            }
+            carried.spread = spread;
+        }
         self.turn_at_edge(None);
         if self.folder_shown {
             self.close_folder();
@@ -325,6 +438,7 @@ impl Grid {
             carried.others = others;
             carried.board = Board::Folder;
             carried.onto = None;
+            carried.spread = None;
         }
     }
 
@@ -420,11 +534,17 @@ impl Grid {
         }
         if !folder.holds(&key) {
             folder.add(&key);
-            let mut pages = self.keys_on(Board::Pages);
-            for page in &mut pages {
-                page.retain(|other| *other != key && Some(other) != emptied.as_ref());
+            if self.home.is_some() {
+                let mut cells = self.spread();
+                cells.retain(|other, _| *other != key && Some(other) != emptied.as_ref());
+                self.keep_cells(&cells);
+            } else {
+                let mut pages = self.keys_on(Board::Pages);
+                for page in &mut pages {
+                    page.retain(|other| *other != key && Some(other) != emptied.as_ref());
+                }
+                self.keep_pages(pages);
             }
-            self.keep_pages(pages);
         }
         folder.set_order(&apps);
         true
@@ -436,6 +556,9 @@ impl Grid {
         if carried.onto.is_some() && carried.onto == from_key {
             // Back onto the folder it is in.
             return true;
+        }
+        if carried.spread.is_some() {
+            return self.let_go_in_cell(carried);
         }
         let mut pages = match &carried.onto {
             Some(onto) => {
@@ -465,6 +588,35 @@ impl Grid {
             }
         }
         self.keep_pages(pages);
+        true
+    }
+
+    fn let_go_in_cell(&mut self, carried: &Carried) -> bool {
+        let Some(mut cells) = carried.cells_let_go() else {
+            return false;
+        };
+        if let Some(onto) = &carried.onto {
+            let tile = self
+                .pages
+                .iter()
+                .flatten()
+                .find(|tile| tile.key() == *onto)
+                .cloned();
+            let Some(folder) = tile.and_then(|tile| self.put_into_folder(&tile, &carried.key))
+            else {
+                return false;
+            };
+            cells.remove(&carried.key);
+            if let Some(cell) = cells.remove(onto) {
+                cells.insert(folder, cell);
+            }
+        }
+        if let (Some(folders), Some(from)) = (&self.folders, &carried.from)
+            && from.take_out(folders, &carried.key)
+        {
+            cells.remove(&folder_key(&from.id));
+        }
+        self.keep_cells(&cells);
         true
     }
 
@@ -553,6 +705,24 @@ impl Grid {
     }
 
     pub(super) fn keep_taken_out(&self, id: &str, app: &str, gone: bool) {
+        if self.home.is_some() {
+            let mut cells = self.spread();
+            let folder = folder_key(id);
+            let Some(&at) = cells.get(&folder) else {
+                return;
+            };
+            let to = if gone {
+                cells.remove(&folder);
+                Some(at)
+            } else {
+                self.free_after(&cells, at)
+            };
+            if let Some(to) = to {
+                cells.insert(app.to_owned(), to);
+                self.keep_cells(&cells);
+            }
+            return;
+        }
         let mut order = self.kept_order();
         if !order.is_empty() {
             order::taken_out(&mut order, &folder_key(id), app, gone);
@@ -562,7 +732,14 @@ impl Grid {
 
     pub(super) fn sort_by_name(&mut self) {
         self.menu = None;
-        if let Some(settings) = self.orders() {
+        if self.home.is_some() {
+            if let Some(mobile) = self
+                .mobile()
+                .filter(|mobile| motion::has_key(mobile, cells::KEY))
+            {
+                mobile.reset(cells::KEY);
+            }
+        } else if let Some(settings) = self.orders() {
             settings.reset(order::KEY);
         }
         self.refresh();
@@ -570,6 +747,18 @@ impl Grid {
 }
 
 impl Carried {
+    fn cells_let_go(&self) -> Option<HashMap<String, (usize, usize)>> {
+        let spread = self.spread.as_ref()?;
+        let mut cells = spread.cells.clone();
+        if let Some((other, free)) = &spread.aside
+            && let Some(cell) = cells.get_mut(other)
+        {
+            cell.1 = *free;
+        }
+        cells.insert(self.key.clone(), self.hole);
+        Some(cells)
+    }
+
     fn let_go_at(&self, room: usize) -> Vec<Vec<String>> {
         if self.board == Board::Folder {
             // A folder's apps are one list, the pages only cut from it.

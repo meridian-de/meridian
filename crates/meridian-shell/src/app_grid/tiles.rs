@@ -65,8 +65,12 @@ impl Grid {
         let (columns, rows) = self.size_of(board);
         let room = (columns * rows).max(1);
         let corner = self.corner_in_page(board);
-        overlay(tiles.iter().enumerate().map(|(slot, tile)| {
+        overlay(tiles.iter().enumerate().map(|(index, tile)| {
             let key = tile.key();
+            let slot = match board {
+                Board::Pages => self.slot_of(&key, index),
+                Board::Folder => index,
+            };
             let place = places.map_or(Some(page * room + slot), |places| places.get(&key).copied());
             let (shown, at) = match place {
                 Some(place) if place / room == page => (true, place % room),
@@ -266,6 +270,10 @@ impl Grid {
         } else {
             PAGES_TOP
         }
+    }
+
+    pub(super) fn slot_of(&self, key: &str, index: usize) -> usize {
+        self.cells.get(key).copied().unwrap_or(index)
     }
 
     pub(super) fn size_of(&self, board: Board) -> (usize, usize) {

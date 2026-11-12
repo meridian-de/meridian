@@ -9,6 +9,7 @@
 //! folder and then the whole. An open folder is a card on a surface of its
 //! own over the pages, whose glass blurs them.
 
+mod cells;
 mod drags;
 mod folders;
 mod home;
@@ -17,7 +18,7 @@ mod menus;
 mod order;
 mod tiles;
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
@@ -323,6 +324,7 @@ struct Grid {
     tiles: Tiles,
     dock: Option<(Edge, f32)>,
     pages: Vec<Vec<Tile>>,
+    cells: HashMap<String, usize>,
     shown_folders: Vec<Rc<Folder>>,
     page: usize,
     text: String,
@@ -372,6 +374,7 @@ impl Grid {
             tiles: Tiles::FULL,
             dock: None,
             pages: Vec::new(),
+            cells: HashMap::new(),
             shown_folders: Vec::new(),
             page: 0,
             text: String::new(),
@@ -614,7 +617,25 @@ impl Grid {
     fn make_pages(&mut self) {
         self.chosen = None;
         let (columns, rows) = self.size;
-        self.pages = self.paged_tiles(columns * rows);
+        if self.home.is_some() {
+            let placed = cells::placed(
+                self.paged_tiles(columns * rows).concat(),
+                &self.kept_cells(),
+                Tile::key,
+                self.size,
+            );
+            self.cells = placed
+                .iter()
+                .flatten()
+                .map(|(slot, tile)| (tile.key(), *slot))
+                .collect();
+            self.pages = placed
+                .into_iter()
+                .map(|page| page.into_iter().map(|(_, tile)| tile).collect())
+                .collect();
+        } else {
+            self.pages = self.paged_tiles(columns * rows);
+        }
         self.shown_folders = self
             .pages
             .iter()
