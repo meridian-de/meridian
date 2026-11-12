@@ -6,14 +6,14 @@ use std::{
 
 use meridian_testing::{
     ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session, TouchAction,
-    wait_until,
+    sandbox::Sandbox, wait_until,
 };
 use meridian_toolkit::{
     Align, Anchor, App, Axis, BoxShadow, Carried, Component, CopyError, Display, Drag, DragPhase,
     Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels, Placed, Secret,
     Sender, SessionLock, Side, Spring, Surface, Timer, WindowControl, WindowOptions, WindowState,
     canvas::Point,
-    column, copy, empty, entry, grid, image, image_part, label, layer, layer as layer_of,
+    column, copy, empty, entry, grid, icon, image, image_part, label, layer, layer as layer_of,
     lazy_grid, lock_surface, overlay, pages, picture, row, scroll, secret_entry, slider, stack,
     style::{self, Scheme, Style},
     switch_row, window,
@@ -4437,6 +4437,110 @@ fn a_layer_measured_over_its_top_is_told_of_the_window_below_that() {
             run_until("told the window's colour", || {
                 app.with(|tinted| matches!(tinted.told.last(), Some(Some(_))))
             });
+        })
+        .unwrap();
+}
+
+struct Sample {
+    app_id: &'static str,
+}
+
+impl Component for Sample {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        let options = WindowOptions {
+            title: "Sample".to_owned(),
+            app_id: self.app_id.to_owned(),
+            size: (240, 160),
+            ..WindowOptions::default()
+        };
+        let content = column([
+            label("Drawn the same"),
+            row([
+                icon("window-close-symbolic", 16.0),
+                empty().fill(BLUE).radius(8.0).least(80.0, 60.0),
+            ])
+            .spacing(12.0),
+        ])
+        .spacing(12.0)
+        .margin(meridian_toolkit::Sides::all(24.0))
+        .fill(WHITE);
+        vec![window("main", options, content)]
+    }
+}
+
+#[test]
+fn a_sandboxed_app_draws_its_window_itself_as_meridian_draws_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let directory = tempfile::tempdir().unwrap();
+    let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let plain = Display::from_socket(compositor.connect()).unwrap();
+            let boxed = Display::from_socket(sandbox.connect()).unwrap();
+            let _plain = App::new(&plain, |_| Sample {
+                app_id: "org.example.Plain",
+            });
+            let _boxed = App::new(&boxed, |_| Sample {
+                app_id: "org.example.Boxed",
+            });
+            let find = |app_id: &str| {
+                compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == app_id)
+                    .map(|window| window.id)
+            };
+            let mut ids = None;
+            run_until("both windows", || {
+                ids = find("org.example.Plain").zip(find("org.example.Boxed"));
+                ids.is_some()
+            });
+            let (plain_id, boxed_id) = ids.unwrap();
+            compositor.move_window(plain_id, 40, 60);
+            compositor.move_window(boxed_id, 340, 60);
+            // Inside both windows' rounded corners.
+            let (inset, width, height) = (16, 240 - 32, 160 - 32);
+            let differing = |shot: &meridian_testing::Image| {
+                let plain_at = compositor.window(plain_id);
+                let boxed_at = compositor.window(boxed_id);
+                (inset..inset + height)
+                    .flat_map(|y| (inset..inset + width).map(move |x| (x, y)))
+                    .map(|(x, y)| {
+                        let a = shot.pixel(plain_at.x + x, plain_at.y + y);
+                        let b = shot.pixel(boxed_at.x + x, boxed_at.y + y);
+                        ((x, y), a, b)
+                    })
+                    .filter(|(_, a, b)| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 2))
+                    .collect::<Vec<_>>()
+            };
+            run_until("both drawn", || {
+                let shot = compositor.screenshot();
+                let drawn = |id| {
+                    let at = compositor.window(id);
+                    shot.pixel(at.x + 90, at.y + 90) == [0, 0, 0xFF]
+                };
+                drawn(plain_id) && drawn(boxed_id)
+            });
+            // What is drawn later, as icons, may still come.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let context = glib::MainContext::ref_thread_default();
+            let mut left = differing(&compositor.screenshot());
+            while !left.is_empty() && Instant::now() < deadline {
+                while context.iteration(false) {}
+                left = differing(&compositor.screenshot());
+            }
+            assert!(
+                left.is_empty(),
+                "{} pixels differ, as (x, y), drawn by Meridian, drawn by the app: {:?}",
+                left.len(),
+                &left[..left.len().min(12)]
+            );
         })
         .unwrap();
 }
