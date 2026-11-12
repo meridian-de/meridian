@@ -2342,7 +2342,7 @@ impl State {
         (frame, one_each): (Rectangle<f64, Logical>, bool),
     ) -> (Vec<Spread>, Vec<Spread>) {
         if one_each {
-            return self.fill_card(windows, frame.to_i32_round());
+            return self.fill_card(windows, frame);
         }
         if self.shell.streams.of_workspace(workspace).is_none() {
             return self.spread_over(windows, inside(frame));
@@ -2355,21 +2355,33 @@ impl State {
     fn fill_card(
         &self,
         windows: Vec<(WindowId, Rectangle<i32, Logical>)>,
-        card: Rectangle<i32, Logical>,
+        frame: Rectangle<f64, Logical>,
     ) -> (Vec<Spread>, Vec<Spread>) {
+        let card = frame.to_i32_round();
+        let display = self.mobile_output().map(|output| output_area(&output));
         let (dialogs, windows): (Vec<_>, Vec<_>) = windows
             .into_iter()
             .partition(|&(id, _)| self.attached_to(id).is_some());
-        let placed: Vec<Spread> = windows.into_iter().map(|(id, _)| (id, card, 0)).collect();
+        let placed: Vec<Spread> = windows
+            .into_iter()
+            .map(|(id, real)| {
+                let centred = self
+                    .shell
+                    .window(id)
+                    .is_some_and(|window| window.held_centred);
+                match display.filter(|_| centred) {
+                    Some(display) => (id, as_in_card(real, display, frame), 0),
+                    None => (id, card, 0),
+                }
+            })
+            .collect();
         let over_parents = dialogs
             .into_iter()
             .filter_map(|(id, dialog)| {
                 let parent = self.attached_to(id)?;
                 let real = self.shell.window(parent)?.frame();
-                placed
-                    .iter()
-                    .any(|(placed, ..)| *placed == parent)
-                    .then(|| (id, over_placed_parent(dialog, real, card), 0))
+                let (_, at, _) = placed.iter().find(|(placed, ..)| *placed == parent)?;
+                Some((id, over_placed_parent(dialog, real, *at), 0))
             })
             .collect();
         (placed, over_parents)
@@ -2744,6 +2756,16 @@ pub fn close_button(frame: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
 }
 
 type Spread = (WindowId, Rectangle<i32, Logical>, usize);
+
+fn as_in_card(
+    real: Rectangle<i32, Logical>,
+    display: Rectangle<i32, Logical>,
+    card: Rectangle<f64, Logical>,
+) -> Rectangle<i32, Logical> {
+    let scale = card.size.w / f64::from(display.size.w.max(1));
+    let offset = (real.loc - display.loc).to_f64().upscale(scale);
+    Rectangle::new(card.loc + offset, real.size.to_f64().upscale(scale)).to_i32_round()
+}
 
 fn over_placed_parent(
     dialog: Rectangle<i32, Logical>,

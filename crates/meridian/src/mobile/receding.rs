@@ -27,13 +27,26 @@ impl Shell {
             let shown = window.motion.map_or(1.0, |motion| motion.shown(now));
             (shown, shown >= 1.0)
         });
+        // One held in its middle covers it with glass, never whole.
+        let centred = self
+            .windows
+            .iter()
+            .filter(|window| {
+                window.held_centred
+                    && self.shows(window)
+                    && self.workspaces.output_of(window.workspace) == Some(name.as_str())
+            })
+            .map(|window| (window.motion.map_or(1.0, |motion| motion.shown(now)), false));
         // Put aside as they set out, those going home still cover it on
         // their way, from wherever they set out: from a card, not whole.
         let going = self
             .windows
             .iter()
             .filter(|window| {
-                window.aside && window.held_filling && window.filling() == Some(output)
+                window.aside
+                    && (window.held_filling && window.filling() == Some(output)
+                        || window.held_centred
+                            && self.workspaces.output_of(window.workspace) == Some(name.as_str()))
             })
             .filter_map(|window| window.motion)
             .map(|motion| (motion.shown(now), false));
@@ -47,6 +60,7 @@ impl Shell {
             .map(|closing| (closing.motion.shown(now), false));
         cards
             .chain(windows)
+            .chain(centred)
             .chain(going)
             .chain(closing)
             .fold((0.0, false), |(share, hidden), (covering, whole)| {

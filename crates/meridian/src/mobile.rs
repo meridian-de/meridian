@@ -3,9 +3,11 @@
 //! Each app's own window fills the room the panel and the dock leave and is
 //! held maximized, with no room around it: it is not restored, moved or
 //! tiled there, it has no titlebar of Meridian's, and its app is told it
-//! cannot be maximized or minimized, so that it leaves those buttons out. Dialogs, pictures in pictures and windows of a
-//! single size float as they would elsewhere, and a display plugged in lays
-//! windows out as a desktop does.
+//! cannot be maximized or minimized, so that it leaves those buttons out.
+//! One of a single size, which cannot fill it, is held in the middle of
+//! that room as large as it is, home under the shell's glass around it.
+//! Dialogs and pictures in pictures float as they would elsewhere, and a
+//! display plugged in lays windows out as a desktop does.
 //!
 //! Each app's window there has a workspace of its own, so that the row of
 //! workspaces is the row of windows; its dialogs go with it.
@@ -45,6 +47,10 @@ pub(crate) const PACE: f64 = 4.0 / 3.0;
 
 fn fills_on_mobile(window: &Window) -> bool {
     window.parent().is_none() && !window.modal() && !window.picture_in_picture && !window.one_size()
+}
+
+fn centred_on_mobile(window: &Window) -> bool {
+    window.parent().is_none() && !window.modal() && !window.picture_in_picture && window.one_size()
 }
 
 fn owns_workspace(window: &Window) -> bool {
@@ -125,6 +131,29 @@ impl State {
         fills_on_mobile(window) && self.on_mobile(window)
     }
 
+    pub(crate) fn mobile_centres(&self, window: &Window) -> bool {
+        centred_on_mobile(window) && self.on_mobile(window)
+    }
+
+    pub(crate) fn hold_in_middle(&mut self, id: WindowId) {
+        let Some(room) = self.mobile_output().map(|output| usable_area(&output)) else {
+            return;
+        };
+        let Some(window) = self
+            .shell
+            .window_mut(id)
+            .filter(|window| window.held_centred)
+        else {
+            return;
+        };
+        let size = window.frame().size;
+        window.location = (
+            room.loc.x + (room.size.w - size.w) / 2,
+            room.loc.y + ((room.size.h - size.h) / 2).max(0),
+        )
+            .into();
+    }
+
     pub(crate) fn mobile_fit(&self, id: WindowId, fit: Fit) -> Fit {
         let (Some(mobile), Some(window)) = (self.mobile_output(), self.shell.window(id)) else {
             return fit;
@@ -147,8 +176,9 @@ impl State {
             return;
         };
         let held = self.mobile_holds(window);
+        let centred = self.mobile_centres(window);
         let fills = window.fills();
-        let retitled = window.held_filling != held;
+        let retitled = window.held_filling != held || window.held_centred != centred;
         let client = window.toplevel().and_then(|toplevel| {
             toplevel.with_asked(|state| state.held_maximized = held);
             if toplevel.configured() {
@@ -161,12 +191,14 @@ impl State {
         }
         if let Some(window) = self.shell.window_mut(id) {
             window.held_filling = held;
+            window.held_centred = centred;
         }
         if held && !fills {
             self.set_maximized(id, true);
         } else if retitled {
             self.refit(id);
         }
+        self.hold_in_middle(id);
     }
 
     pub(crate) fn fit_app_to_mobile(&mut self, id: WindowId) {

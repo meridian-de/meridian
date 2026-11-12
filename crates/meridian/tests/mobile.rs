@@ -6,7 +6,7 @@ mod support;
 
 use std::path::Path;
 
-use meridian::control::{Place, PointerAction, Request, Response, Switch};
+use meridian::control::{Place, PointerAction, Request, Response, Switch, TouchAction};
 
 use support::{
     BTN_LEFT, Decorations, Heard, Session, Solid, close_to, frame, solid::Running, wait_until,
@@ -101,13 +101,70 @@ fn a_dialog_on_a_mobile_display_floats() {
 #[test]
 fn a_window_of_one_size_on_a_mobile_display_floats() {
     let session = mobile();
-    let (_client, window) = session.open_window(
-        Solid::new("fixed", 0xFF0000)
-            .size(300, 200)
-            .min_size(300, 200)
-            .max_size(300, 200),
-    );
+    let (_client, window) = session.open_window(one_size());
     assert!(!session.window(window.id).maximized);
+}
+
+fn one_size() -> Solid {
+    Solid::new("fixed", 0xFF0000)
+        .size(300, 200)
+        .min_size(300, 200)
+        .max_size(300, 200)
+}
+
+#[test]
+fn a_window_of_one_size_is_held_in_the_middle_of_a_mobile_display() {
+    let session = mobile();
+    session.request(Request::Fake(meridian::control::Fake::Touchscreen(true)));
+    let (_client, window) = session.open_window(one_size().moving_on_touch());
+    let (width, height) = session.size;
+    let middle = ((width - 300) / 2, (height - 200) / 2, 300, 200);
+    wait_until(
+        || frame(&session.window(window.id)) == middle,
+        "the window in the middle",
+    );
+    let touch = |action| session.request(Request::Touch(action));
+    let (x, y) = (f64::from(width / 2), f64::from(height / 2));
+    touch(TouchAction::Down { finger: 0, x, y });
+    for step in 1..=8 {
+        let by = f64::from(step) * 20.0;
+        touch(TouchAction::Move {
+            finger: 0,
+            x: x - by,
+            y: y - by,
+        });
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(frame(&session.window(window.id)), middle, "moved");
+    touch(TouchAction::Up { finger: 0 });
+    session.settle();
+    assert_eq!(frame(&session.window(window.id)), middle);
+}
+
+#[test]
+fn a_window_of_one_size_keeps_its_shape_in_its_card() {
+    let session = mobile();
+    let (_client, window) = session.open_window(one_size());
+    let (width, height) = session.size;
+    wait_until(
+        || frame(&session.window(window.id)) == ((width - 300) / 2, (height - 200) / 2, 300, 200),
+        "the window in the middle",
+    );
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let place = overview_place(&session, window.id).expect("a place for the window");
+    let card = (f64::from(width) * 0.6).round();
+    let scale = card / f64::from(width);
+    assert!(
+        (f64::from(place.width) - 300.0 * scale).abs() <= 1.0
+            && (f64::from(place.height) - 200.0 * scale).abs() <= 1.0,
+        "{place:?}"
+    );
+    assert!(
+        (f64::from(place.x) + f64::from(place.width) / 2.0 - f64::from(width) / 2.0).abs() <= 1.0,
+        "not in the middle across: {place:?}"
+    );
 }
 
 #[test]
@@ -719,6 +776,26 @@ fn home_under_a_window(glass: bool, log: Option<&Path>) -> (Session, Running, Ru
     });
     let (window, _) = session.open_window(Solid::new("red", 0xFF0000));
     (session, home, window)
+}
+
+#[test]
+fn home_recedes_around_a_window_of_one_size() {
+    let (session, _home) = home_of(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        config.desktop.glass = false;
+    });
+    let (_client, window) = session.open_window(one_size());
+    let (width, height) = session.size;
+    wait_until(
+        || frame(&session.window(window.id)) == ((width - 300) / 2, (height - 200) / 2, 300, 200),
+        "the window in the middle",
+    );
+    session.settle();
+    let beside = session.screenshot().pixel(40, height / 2);
+    assert!(
+        !close_to(beside, HOME) && beside.iter().zip(HOME).all(|(&got, home)| got <= home),
+        "{beside:02x?} beside the window, not home receded"
+    );
 }
 
 fn beside_the_switcher(glass: bool) -> [u8; 3] {

@@ -476,6 +476,16 @@ impl State {
         for id in filling {
             self.refit(id);
         }
+        let centred: Vec<_> = self
+            .shell
+            .windows
+            .iter()
+            .filter(|window| window.held_centred)
+            .map(|window| window.id)
+            .collect();
+        for id in centred {
+            self.hold_in_middle(id);
+        }
         self.update_keyboard_focus();
     }
 
@@ -523,6 +533,15 @@ impl State {
         point: Point<f64, Logical>,
     ) -> Option<(LayerSurface, SurfaceHit)> {
         let output = self.output_at(point)?;
+        let behind_held = self.mobile_output().as_ref() == Some(&output)
+            && self
+                .shell
+                .windows
+                .iter()
+                .any(|window| window.held_centred && self.shell.shows(window));
+        if behind_held {
+            return None;
+        }
         layer_under(&self.shell, &output, &BELOW, point, |_| true)
     }
 

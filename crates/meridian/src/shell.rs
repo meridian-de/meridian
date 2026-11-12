@@ -243,6 +243,7 @@ impl State {
         }
         self.keep_resize_anchor(id);
         self.keep_opened(id);
+        self.hold_in_middle(id);
         self.fit_app_to_mobile(id);
         self.overview_sync();
         let has_buffer = scene::is_mapped(root);
@@ -271,12 +272,12 @@ impl State {
     pub(crate) fn open(&mut self, id: WindowId) {
         self.apply_titlebar_rule(id);
         // Before any size is worked out, which a titlebar would take from.
-        let held = self
-            .shell
-            .window(id)
-            .is_some_and(|window| self.mobile_holds(window));
+        let (held, centred) = self.shell.window(id).map_or((false, false), |window| {
+            (self.mobile_holds(window), self.mobile_centres(window))
+        });
         if let Some(window) = self.shell.window_mut(id) {
             window.held_filling = held;
+            window.held_centred = centred;
         }
         let in_place_of = self.terminal_to_swallow(id);
         if let Some(window) = self.shell.window_mut(id) {

@@ -114,6 +114,10 @@ pub struct Window {
     /// Held filling a Mobile display, where it has no titlebar: it closes
     /// from the overview.
     pub held_filling: bool,
+    /// Held in the middle of a Mobile display, being of a single size it
+    /// cannot fill it at: it has no titlebar there either, and stays where
+    /// it is held.
+    pub held_centred: bool,
     /// The color along its top as last read while it rested held filling a
     /// Mobile display, which the room above it under the bar is drawn in.
     pub top_color: Option<[f32; 4]>,
@@ -265,6 +269,7 @@ impl Window {
             shadow: None,
             titlebar_off: false,
             held_filling: false,
+            held_centred: false,
             top_color: None,
             placed: false,
             fit: Fit::Floating,
@@ -782,7 +787,7 @@ impl Window {
 
     /// The titlebar's height out of fullscreen.
     pub fn framed_titlebar_height(&self) -> i32 {
-        if self.decorated && !self.titlebar_off && !self.held_filling {
+        if self.decorated && !self.titlebar_off && !self.held_filling && !self.held_centred {
             titlebar::HEIGHT
         } else {
             0
