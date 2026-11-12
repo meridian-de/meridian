@@ -175,12 +175,16 @@ pub enum Request {
     OnScreenKeyboard(Option<Switch>),
     /// A device as if it were there, for tests.
     Fake(Fake),
+    /// What a test's vibration motor was made to feel since asked last.
+    Felt,
 }
 
 /// What a test has the compositor take as there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fake {
     Touchscreen(bool),
+    /// A vibration motor, which keeps what it is made to feel.
+    Motor(bool),
     /// The session's terminal switched away, nothing drawn shown, or back.
     Away(bool),
 }
@@ -517,6 +521,8 @@ pub enum Response {
     OnScreenKeyboard {
         shown: bool,
     },
+    /// What a test's vibration motor was made to feel, in order.
+    Felt(Vec<String>),
     Error(String),
 }
 

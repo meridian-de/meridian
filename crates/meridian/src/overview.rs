@@ -1311,12 +1311,16 @@ impl State {
             return;
         };
         let to = if shown { 1.0 } else { 0.0 };
+        let coming = shown && now.is_some() && overview.others.target() < 1.0;
         overview.others = match now {
             Some(now) => overview
                 .others
                 .toward(to, Spring::SMOOTH.at_speed(speed), now),
             None => Animated::at(to),
         };
+        if coming {
+            self.feel(crate::haptics::Feel::Edge);
+        }
     }
 
     pub(crate) fn overview_scroll(&mut self, frame: &AxisFrame) {

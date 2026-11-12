@@ -84,6 +84,18 @@ pub mod hdr {
     wayland_scanner::generate_server_code!("../../protocols/meridian-hdr-v1.xml");
 }
 
+pub mod haptics {
+    use wayland_server;
+
+    pub mod __interfaces {
+        use wayland_server::backend as wayland_backend;
+        wayland_scanner::generate_interfaces!("../../protocols/meridian-haptics-v1.xml");
+    }
+    use self::__interfaces::*;
+
+    wayland_scanner::generate_server_code!("../../protocols/meridian-haptics-v1.xml");
+}
+
 pub mod shortcuts {
     use wayland_server;
 

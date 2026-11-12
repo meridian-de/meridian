@@ -6,6 +6,7 @@ mod committer;
 mod console;
 mod input;
 mod lease;
+mod motor;
 mod overlay;
 mod pacing;
 mod picture;
@@ -105,6 +106,8 @@ pub struct Tty {
     sampled: Option<Feedback>,
     session: Session,
     libinput: Libinput,
+    /// The vibration motor, while the session has the seat.
+    pub motor: Option<motor::Motor>,
     device: kms::Device,
     card: libc::dev_t,
     handle: LoopHandle<'static, State>,
@@ -196,6 +199,11 @@ impl Tty {
         if !session.is_active() {
             libinput.suspend();
         }
+        // As strong as the settings say once they are read.
+        let motor = session
+            .is_active()
+            .then(|| open_motor(&session, 1.0))
+            .flatten();
 
         let flips = device
             .card()
@@ -223,6 +231,7 @@ impl Tty {
             gpu,
             session,
             libinput,
+            motor,
             device,
             card,
             handle: handle.clone(),
@@ -1698,6 +1707,7 @@ impl State {
     }
 
     fn tty_session(&mut self, change: Change) {
+        let strength = self.shell.desktop.vibration.strength;
         let Some(tty) = self.tty() else {
             return;
         };
@@ -1705,6 +1715,13 @@ impl State {
             Change::Paused => {
                 info!("the session is paused");
                 tty.libinput.suspend();
+                if let Some(motor) = tty.motor.take() {
+                    tty.session.close_device(motor.into_fd());
+                }
+                self.tell_motor();
+                let Some(tty) = self.tty() else {
+                    return;
+                };
                 tty.let_go(false);
                 tty.leases.offer(&[]);
                 self.read_input_now();
@@ -1720,6 +1737,8 @@ impl State {
                 if tty.libinput.resume().is_err() {
                     warn!("the input devices did not come back");
                 }
+                tty.motor = open_motor(&tty.session, strength);
+                self.tell_motor();
                 self.read_input_now();
                 let gone = self
                     .tty()
@@ -2209,4 +2228,15 @@ where
         .insert_source(source, callback)
         .map_err(|error| anyhow!("watching the seat: {}", error.error))?;
     Ok(())
+}
+
+fn open_motor(session: &Session, strength: f64) -> Option<motor::Motor> {
+    let (path, wave, gain) = motor::found(Path::new("/sys/class/input"))?;
+    let fd = session
+        .open_device(&path)
+        .inspect_err(|error| warn!("the motor at {} is not opened: {error}", path.display()))
+        .ok()?;
+    motor::Motor::open(fd, path, wave, gain, strength)
+        .map_err(|fd| session.close_device(fd))
+        .ok()
 }

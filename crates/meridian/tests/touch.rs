@@ -762,6 +762,20 @@ fn on_a_mobile_display_a_finger_down_from_the_top_takes_the_control_center_open(
 }
 
 #[test]
+fn the_motor_ticks_as_a_pull_passes_where_it_opens() {
+    for (down, ticks) in [(100.0, 0), (400.0, 1)] {
+        let with = WithShell::configured(mobile);
+        let probe = &with.probe;
+        probe.session.request(Request::Fake(Fake::Motor(true)));
+        probe.down(1, (480.0, 2.0));
+        probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, down));
+        probe.up(1);
+        probe.session.settle();
+        assert_eq!(felt(&probe.session).len(), ticks, "taken {down} down");
+    }
+}
+
+#[test]
 fn on_a_mobile_display_the_control_center_gone_back_before_it_shows_stays_out_of_sight() {
     const CENTER: u32 = 0x30a050;
     let with = WithShell::configured(mobile);
@@ -1594,6 +1608,35 @@ fn on_a_mobile_display_the_switcher_comes_in_once_a_finger_up_from_the_bottom_re
     probe.up(1);
     std::thread::sleep(Duration::from_millis(300));
     assert!(overview_active(session), "the switcher closed");
+}
+
+fn felt(session: &Session) -> Vec<String> {
+    match session.request(Request::Felt) {
+        Response::Felt(felt) => felt,
+        other => panic!("felt: {other:?}"),
+    }
+}
+
+#[test]
+fn the_motor_ticks_as_the_switcher_comes_in_under_a_resting_finger() {
+    for edges in [true, false] {
+        let with = WithShell::configured(|config| {
+            mobile(config);
+            standing_in(config);
+            config.desktop.vibration.edges = edges;
+        });
+        let probe = &with.probe;
+        let session = &probe.session;
+        session.request(Request::Fake(Fake::Motor(true)));
+        let (_green, _) = session.open_window(Solid::new("green", 0x00FF00));
+        session.settle();
+        let beside = || close_to(session.screenshot().pixel(40, 320), rgb(COLOR));
+        rise(probe, 450.0);
+        wait_until(beside, "the card beside come in as the finger rests");
+        probe.up(1);
+        let expected: &[&str] = if edges { &["edge"] } else { &[] };
+        assert_eq!(felt(session), expected, "with ticks for gestures {edges}");
+    }
 }
 
 fn window_area(session: &Session) -> usize {

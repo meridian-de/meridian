@@ -44,6 +44,14 @@ const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
 const WORKSPACES: &str = "org.meridian.workspaces";
 const DOCK: &str = "org.meridian.dock";
 const BEHAVIOUR: &str = "org.meridian.behaviour";
+const SOUND: &str = "org.meridian.sound";
+const VIBRATION_KEYS: [&str; 5] = [
+    "vibrate-long-press",
+    "vibrate-edges",
+    "vibrate-keys",
+    "vibrate-controls",
+    "vibration-strength",
+];
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
 thread_local! {
@@ -191,6 +199,7 @@ struct Store {
     workspace_count: Option<gio::Settings>,
     dock: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
+    sound: Option<gio::Settings>,
 }
 
 const BEHAVIOUR_KEYS: [&str; 24] = [
@@ -343,6 +352,7 @@ impl Store {
             workspace_count: open(WM, &["num-workspaces"]),
             dock: open(DOCK, &["live-previews"]),
             behaviour: open(BEHAVIOUR, &BEHAVIOUR_KEYS),
+            sound: open(SOUND, &VIBRATION_KEYS),
         }
     }
 
@@ -369,6 +379,7 @@ impl Store {
             &self.workspace_count,
             &self.dock,
             &self.behaviour,
+            &self.sound,
         ]
         .into_iter()
         .flatten()
@@ -475,6 +486,15 @@ impl Store {
             .dock
             .as_ref()
             .is_some_and(|dock| dock.boolean("live-previews"));
+        if let Some(sound) = &self.sound {
+            desktop.vibration = super::Vibration {
+                long_press: sound.boolean("vibrate-long-press"),
+                edges: sound.boolean("vibrate-edges"),
+                keys: sound.boolean("vibrate-keys"),
+                controls: sound.boolean("vibrate-controls"),
+                strength: sound.double("vibration-strength"),
+            };
+        }
         if let Some(behaviour) = &self.behaviour {
             desktop.behaviour.resize_with_right_button =
                 behaviour.boolean("resize-with-right-button");

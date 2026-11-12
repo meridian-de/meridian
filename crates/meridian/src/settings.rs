@@ -60,6 +60,31 @@ pub struct Desktop {
     pub window_rules: Vec<WindowRule>,
     pub night_light: NightLight,
     pub auto_brightness: AutoBrightness,
+    pub vibration: Vibration,
+}
+
+/// Which touches the vibration motor is felt for, on a device that has one,
+/// and how strongly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Vibration {
+    pub long_press: bool,
+    pub edges: bool,
+    pub keys: bool,
+    pub controls: bool,
+    /// Of the most the motor does.
+    pub strength: f64,
+}
+
+impl Default for Vibration {
+    fn default() -> Self {
+        Self {
+            long_press: true,
+            edges: true,
+            keys: true,
+            controls: true,
+            strength: 1.0,
+        }
+    }
 }
 
 /// The built-in display's brightness following the light sensor.

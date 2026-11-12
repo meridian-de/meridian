@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="meridian_haptics_v1">
+  <copyright>
+    Copyright (c) 2026 sachesi
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <interface name="meridian_haptics_v1" version="1">
+    <description summary="the vibration motor, for the session's own clients">
+      Lets the shell, the on-screen keyboard and the settings have the
+      device's vibration motor felt as a person uses them, as the
+      compositor has it for its own gestures. Each feel is played only
+      while its kind is turned on in the settings.
+    </description>
+
+    <enum name="feel">
+      <entry name="press" value="0" summary="a long press took hold"/>
+      <entry name="edge" value="1" summary="a gesture passed the point where it acts"/>
+      <entry name="key" value="2" summary="an on-screen key went down"/>
+      <entry name="control" value="3" summary="a switch or tile turned, or a slider reached an end"/>
+      <entry name="notification" value="4" summary="a notification came with a sound"/>
+      <entry name="urgent" value="5" summary="an urgent notification came, a call or an alarm"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the object"/>
+    </request>
+
+    <request name="feel">
+      <description summary="have the motor felt">
+        Plays the feel on the motor, unless the device has none or its kind
+        is turned off.
+      </description>
+      <arg name="feel" type="uint" enum="feel"/>
+    </request>
+
+    <request name="stop">
+      <description summary="stop an urgent feel">
+        Stops an urgent feel playing and the pulses of it still to come, as
+        the call it was for is answered or the alarm dismissed.
+      </description>
+    </request>
+
+    <event name="motor">
+      <description summary="whether the device has a motor">
+        Sent as the object is bound and whenever the device gains or loses
+        its motor, as when the session goes away and comes back.
+      </description>
+      <arg name="present" type="uint" summary="1 with a motor, 0 without"/>
+    </event>
+  </interface>
+</protocol>

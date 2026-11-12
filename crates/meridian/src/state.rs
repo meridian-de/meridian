@@ -219,6 +219,7 @@ pub struct State {
     pub idle: Idle,
     pub eis: Eis,
     pub global_shortcuts: GlobalShortcuts,
+    pub haptics: crate::haptics::Haptics,
     pub input_capture: InputCapture,
     pub hdr: Hdr,
     pub color_followers: crate::color::management::Followers,
@@ -756,6 +757,7 @@ impl State {
             idle: Idle::new(&dh),
             eis: Eis::new(&dh),
             global_shortcuts: GlobalShortcuts::new(&dh),
+            haptics: crate::haptics::Haptics::new(&dh),
             input_capture: InputCapture::new(&dh),
             hdr: Hdr::default(),
             color_followers: crate::color::management::Followers::default(),
@@ -1035,6 +1037,10 @@ impl State {
         }
         if previous.auto_brightness != self.shell.desktop.auto_brightness {
             self.reconsider_light();
+        }
+        let strength = self.shell.desktop.vibration.strength;
+        if previous.vibration.strength.to_bits() != strength.to_bits() {
+            self.backend.set_motor_strength(strength);
         }
         if previous.window_rules != self.shell.desktop.window_rules {
             self.follow_window_rules(&previous.window_rules);

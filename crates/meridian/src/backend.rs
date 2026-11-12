@@ -66,6 +66,39 @@ impl Backend {
         }
     }
 
+    /// Whether the device's vibration motor is there to be felt.
+    pub fn has_motor(&self) -> bool {
+        matches!(self, Self::Tty(tty) if tty.motor.is_some())
+    }
+
+    /// Plays `feel` on the device's vibration motor, where it has one.
+    pub fn feel(&self, feel: crate::haptics::Feel) {
+        if let Self::Tty(tty) = self
+            && let Some(motor) = &tty.motor
+        {
+            motor.play(feel);
+        }
+    }
+
+    /// Stops `feel` playing on the device's vibration motor.
+    pub fn stop_feeling(&self, feel: crate::haptics::Feel) {
+        if let Self::Tty(tty) = self
+            && let Some(motor) = &tty.motor
+        {
+            motor.stop(feel);
+        }
+    }
+
+    /// Has the device's vibration motor as strong as `strength` of the
+    /// most.
+    pub fn set_motor_strength(&mut self, strength: f64) {
+        if let Self::Tty(tty) = self
+            && let Some(motor) = &mut tty.motor
+        {
+            motor.set_strength(strength);
+        }
+    }
+
     /// The device a client's timelines for explicit sync are imported on.
     pub fn syncobj_device(&self) -> Option<OwnedFd> {
         match self {

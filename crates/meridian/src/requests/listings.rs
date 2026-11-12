@@ -125,6 +125,16 @@ impl State {
                 self.remove_touchscreen();
                 Response::Done
             }
+            Request::Fake(Fake::Motor(there)) => {
+                self.fake_motor(there);
+                Response::Done
+            }
+            Request::Felt => Response::Felt(
+                self.felt()
+                    .into_iter()
+                    .map(|feel| feel.name().to_owned())
+                    .collect(),
+            ),
             Request::Fake(Fake::Away(away)) => {
                 if let crate::backend::Backend::Headless(headless) = &mut self.backend {
                     headless.set_away(away);

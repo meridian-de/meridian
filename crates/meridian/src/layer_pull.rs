@@ -31,6 +31,7 @@ const HOME: &str = "home";
 /// pixels.
 pub const TRAVEL: f64 = 300.0;
 const OPAQUE_AT: f64 = 0.25;
+const OPENS: f64 = 0.5;
 
 /// Which layer the fingers have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -430,10 +431,14 @@ impl State {
         else {
             return;
         };
+        let before = pull.pull.held.unwrap_or(pull.from);
         let shown = (pull.from + by).clamp(0.0, 1.0);
         pull.pull.held = Some(shown);
         pull.tracker.seen(shown, now);
         self.grid_pull_follows();
+        if before < OPENS && shown >= OPENS {
+            self.feel(crate::haptics::Feel::Edge);
+        }
     }
 
     pub(crate) fn layer_pull_follow(&mut self, down: f64, now: Instant) {
@@ -473,9 +478,9 @@ impl State {
             pull.tracker.speed(now)
         };
         let open = if cancelled {
-            pull.from > 0.5
+            pull.from > OPENS
         } else {
-            at + velocity * crate::gestures::COAST.as_secs_f64() > 0.5
+            at + velocity * crate::gestures::COAST.as_secs_f64() > OPENS
         };
         let to = if open { 1.0 } else { 0.0 };
         pull.pull.held = None;

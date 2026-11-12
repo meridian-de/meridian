@@ -135,6 +135,8 @@ pub fn parse(
         ("test", ["unplug", name]) => single(Request::Unplug((*name).to_owned())),
         ("test", ["unplug", ..]) => Err("test unplug needs an output name".into()),
         ("test", ["touchscreen", word]) => single(Request::Fake(Fake::Touchscreen(plugged(word)?))),
+        ("test", ["motor", word]) => single(Request::Fake(Fake::Motor(plugged(word)?))),
+        ("test", ["felt"]) => single(Request::Felt),
         ("on-screen-keyboard", []) => single(Request::OnScreenKeyboard(None)),
         ("on-screen-keyboard", [word]) => single(Request::OnScreenKeyboard(Some(switch(word)?))),
         ("on-screen-keyboard", _) => Err("on-screen-keyboard takes on, off or toggle".into()),
@@ -762,6 +764,7 @@ pub fn encode(response: &Response) -> Value {
             json!({ "ok": true, "pointer": { "x": x, "y": y, "output": output } })
         }
         Response::OnScreenKeyboard { shown } => json!({ "ok": true, "shown": shown }),
+        Response::Felt(felt) => json!({ "ok": true, "felt": felt }),
         Response::Error(message) => json!({ "ok": false, "error": message }),
     }
 }

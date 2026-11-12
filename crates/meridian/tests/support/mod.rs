@@ -26,6 +26,7 @@ pub mod fractional;
 pub mod frames;
 pub mod gamma;
 pub mod handoff;
+pub mod haptics;
 pub mod hdr;
 pub mod heard;
 pub mod idle;

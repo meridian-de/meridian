@@ -37,6 +37,7 @@ mod glass;
 mod global_shortcuts;
 mod grabs;
 mod handlers;
+mod haptics;
 mod hdr;
 mod held_pointer;
 mod idle;
