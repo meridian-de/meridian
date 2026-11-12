@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MPL-2.0"
 description = "Meridian's look as typed values, for the compositor and its components"
 repository.workspace = true
-publish = false
 
 [features]
 # The choices the session's settings hold.

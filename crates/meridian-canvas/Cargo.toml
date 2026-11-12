@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MPL-2.0"
 description = "The nodes of a meridian-canvas-v1 surface, their edits and the tree they make"
 repository.workspace = true
-publish = false
 
 [dependencies]
 foldhash.workspace = true

@@ -1,5 +1,7 @@
-//! Meridian's own toolkit: parts of the desktop drawn as canvases on their
-//! surfaces, which Meridian renders, animates and composites.
+//! Meridian's own toolkit: an app written as views over its state, its
+//! surfaces drawn as canvases. Meridian renders, animates and composites
+//! them for the desktop's own parts; any other app, and one sandboxed on
+//! Meridian, draws them itself with the same renderer, on any compositor.
 
 pub mod accelerator;
 mod access;

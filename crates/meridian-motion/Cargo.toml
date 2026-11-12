@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MPL-2.0"
 description = "The springs everything in Meridian moves on"
 repository.workspace = true
-publish = false
 
 [lints]
 workspace = true

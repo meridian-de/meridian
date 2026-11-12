@@ -4,9 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license = "MPL-2.0"
-description = "Meridian's parts drawn as canvases the compositor renders"
+description = "Apps written as views over their state, drawn by Meridian or by themselves on any Wayland compositor"
 repository.workspace = true
-publish = false
 
 [dependencies]
 accesskit.workspace = true

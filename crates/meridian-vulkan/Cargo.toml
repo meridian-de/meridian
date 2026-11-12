@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MPL-2.0"
 description = "The GPU through Vulkan, as the compositor and the recorder draw and copy on it"
 repository.workspace = true
-publish = false
 # It compiles the shaders, with tools of the repository's own.
 exclude = ["tests/compiled.rs"]
 

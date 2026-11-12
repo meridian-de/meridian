@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MPL-2.0"
 description = "The accent colour, as the compositor, the shell, the portal and Settings resolve it"
 repository.workspace = true
-publish = false
 
 [features]
 # The accent as the session's settings hold it.

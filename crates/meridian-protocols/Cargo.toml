@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MIT"
 description = "Meridian's Wayland protocols, as client code and as server code"
 repository.workspace = true
-publish = false
 
 [features]
 client = [

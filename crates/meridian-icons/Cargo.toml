@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MPL-2.0"
 description = "Icons found in the session's icon theme, and the widgets' own drawn for Meridian"
 repository.workspace = true
-publish = false
 
 [dev-dependencies]
 tempfile.workspace = true

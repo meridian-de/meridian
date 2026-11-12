@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MPL-2.0"
 description = "Text shaped and laid out into glyph runs, with the session's fonts"
 repository.workspace = true
-publish = false
 
 [dependencies]
 parley.workspace = true
