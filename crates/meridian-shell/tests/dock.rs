@@ -548,7 +548,7 @@ fn a_phone_s_dock_gives_its_room_to_windows_whatever_set() {
     dock.gsettings("org.meridian.behaviour", "device-type", "phone");
     let given_back = || {
         let area = dock.usable();
-        dock.usable_bottom() == dock.height && area.x + area.width == dock.width
+        dock.usable_bottom() == dock.height - HANDLE_STRIP && area.x + area.width == dock.width
     };
     wait_until("the room given back", given_back);
     dock.gsettings("org.meridian.dock", "visibility", "always");
