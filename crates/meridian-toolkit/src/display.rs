@@ -19,7 +19,7 @@ use rustix::event::{PollFd, PollFlags, Timespec};
 use wayland_client::{
     Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
     backend::{ObjectId, WaylandError},
-    globals::{GlobalListContents, registry_queue_init},
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_callback::{self, WlCallback},
         wl_compositor::WlCompositor,
@@ -57,7 +57,7 @@ use crate::{
     carry::Taking,
     clipboard::Clipboard,
     draw,
-    drawing::Drawing,
+    drawing::{self, Drawing},
     lock,
     outputs::{Output, Outputs},
     picture::Pictures,
@@ -264,6 +264,7 @@ impl Display {
             Canvases::Compositor(manager)
         } else {
             Canvases::Own(Rc::new(own_drawing(
+                &globals,
                 &mut queue,
                 &mut heard,
                 dmabuf.as_ref(),
@@ -674,6 +675,7 @@ impl Display {
 }
 
 fn own_drawing(
+    globals: &GlobalList,
     queue: &mut EventQueue<Heard>,
     heard: &mut Heard,
     dmabuf: Option<&ZwpLinuxDmabufV1>,
@@ -687,7 +689,12 @@ fn own_drawing(
     if let Some(feedback) = feedback {
         feedback.destroy();
     }
-    Ok(Drawing::open(heard.main_device, shm.cloned(), handle)?)
+    let bound = drawing::Bound {
+        shm: shm.cloned(),
+        fractional: globals.bind(&handle, 1..=1, ()).ok(),
+        viewporter: globals.bind(&handle, 1..=1, ()).ok(),
+    };
+    Ok(Drawing::open(heard.main_device, bound, handle)?)
 }
 
 impl Heard {

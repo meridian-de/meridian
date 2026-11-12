@@ -163,6 +163,7 @@ pub(crate) struct Told {
     uncommitted: bool,
     pub(crate) entered: Vec<WlOutput>,
     pub(crate) preferred_scale: Option<i32>,
+    pub(crate) fractional_scale: Option<u32>,
     pub(crate) cursor: Option<Cursor>,
     window: Option<WindowState>,
     no_maximize: bool,

@@ -46,6 +46,13 @@ use wayland_client::{
         wl_surface::WlSurface,
     },
 };
+use wayland_protocols::wp::{
+    fractional_scale::v1::client::{
+        wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+    },
+    viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+};
 
 use crate::{
     display::Heard,
@@ -83,8 +90,14 @@ pub(crate) enum DrawError {
     Memory(#[from] io::Error),
     #[error("the compositor has no wl_shm")]
     NoShm,
-    #[error("{0}x{1} at {2} is too large")]
-    TooLarge(u32, u32, i32),
+    #[error("{0}x{1} at {2}/120 is too large")]
+    TooLarge(u32, u32, u32),
+}
+
+pub(crate) struct Bound {
+    pub(crate) shm: Option<WlShm>,
+    pub(crate) fractional: Option<WpFractionalScaleManagerV1>,
+    pub(crate) viewporter: Option<WpViewporter>,
 }
 
 pub(crate) struct Drawing {
@@ -94,7 +107,7 @@ pub(crate) struct Drawing {
     icons: Icons,
     raster: RefCell<Rasterizer>,
     look: RefCell<Look>,
-    shm: Option<WlShm>,
+    bound: Bound,
     handle: QueueHandle<Heard>,
     canvases: RefCell<Vec<Weak<OwnCanvas>>>,
 }
@@ -107,7 +120,7 @@ impl Drawing {
     /// When there is no Vulkan device the renderer can draw with.
     pub(crate) fn open(
         node: Option<u64>,
-        shm: Option<WlShm>,
+        bound: Bound,
         handle: QueueHandle<Heard>,
     ) -> Result<Self, VulkanError> {
         Ok(Self {
@@ -117,7 +130,7 @@ impl Drawing {
             icons: Icons::default(),
             raster: RefCell::default(),
             look: RefCell::default(),
-            shm,
+            bound,
             handle,
             canvases: RefCell::default(),
         })
@@ -214,9 +227,26 @@ impl Drawing {
         told: Told,
         shown: bool,
     ) -> Rc<OwnCanvas> {
+        // Drawn at a fractional scale, a buffer is shown at its logical
+        // size through a viewport.
+        let scaled = shown
+            .then_some(
+                self.bound
+                    .fractional
+                    .as_ref()
+                    .zip(self.bound.viewporter.as_ref()),
+            )
+            .flatten()
+            .map(|(fractional, viewporter)| {
+                (
+                    fractional.get_fractional_scale(surface, &self.handle, Arc::clone(&told)),
+                    viewporter.get_viewport(surface, &self.handle, ()),
+                )
+            });
         let canvas = Rc::new(OwnCanvas {
             drawing: Rc::clone(self),
             surface: surface.clone(),
+            scaled,
             told,
             shown,
             model: RefCell::default(),
@@ -277,12 +307,13 @@ impl Drop for ShmBuffer {
 pub(crate) struct OwnCanvas {
     drawing: Rc<Drawing>,
     surface: WlSurface,
+    scaled: Option<(WpFractionalScaleV1, WpViewport)>,
     told: Told,
     shown: bool,
     model: RefCell<Model>,
     tracker: RefCell<Tracker<Texture>>,
     target: RefCell<Option<Texture>>,
-    scale: Cell<i32>,
+    scale: Cell<u32>,
     history: RefCell<History>,
     buffers: RefCell<Vec<ShmBuffer>>,
     framed: Arc<AtomicBool>,
@@ -347,17 +378,21 @@ impl OwnCanvas {
         self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn wanted_scale(&self) -> i32 {
+    fn wanted_scale(&self) -> u32 {
         let told = self.told();
-        told.preferred_scale
-            .unwrap_or_else(|| {
-                told.entered
-                    .iter()
-                    .filter_map(output_scale)
-                    .max()
-                    .unwrap_or(1)
-            })
-            .max(1)
+        if self.scaled.is_some()
+            && let Some(scale) = told.fractional_scale
+        {
+            return scale.max(1);
+        }
+        let whole = told.preferred_scale.unwrap_or_else(|| {
+            told.entered
+                .iter()
+                .filter_map(output_scale)
+                .max()
+                .unwrap_or(1)
+        });
+        whole.max(1).unsigned_abs().saturating_mul(120)
     }
 
     fn draw_shown(&self, now: Instant) -> Result<(), DrawError> {
@@ -368,11 +403,9 @@ impl OwnCanvas {
             return Ok(());
         }
         let too_large = || DrawError::TooLarge(width, height, scale);
+        // Rounded half away from zero, as a fractional scale has it.
         let pixel = |side: u32| {
-            i32::try_from(side)
-                .ok()
-                .and_then(|side| side.checked_mul(scale))
-                .ok_or_else(too_large)
+            i32::try_from((u64::from(side) * u64::from(scale) + 60) / 120).map_err(|_| too_large())
         };
         let size = Size::<i32, Physical>::from((pixel(width)?, pixel(height)?));
         let drawing = &*self.drawing;
@@ -401,7 +434,7 @@ impl OwnCanvas {
         drawing.prepare(renderer);
         let spot = Spot {
             origin: Point::default(),
-            scale: Scale::from(f64::from(scale)),
+            scale: Scale::from(f64::from(scale) / 120.0),
             alpha: 1.0,
         };
         let painting = Painting {
@@ -429,7 +462,18 @@ impl OwnCanvas {
         scene::draw(&mut frame, &drawn, size, Transform::Normal, CLEAR)?;
         frame.finish()?;
         drop(tracker);
-        self.show(renderer, target, &damage, scale)
+        self.show(renderer, target, &damage)?;
+        match &self.scaled {
+            Some((_, viewport)) => viewport.set_destination(
+                i32::try_from(width).map_err(|_| too_large())?,
+                i32::try_from(height).map_err(|_| too_large())?,
+            ),
+            None if self.surface.version() >= 3 => {
+                self.surface.set_buffer_scale((scale / 120).cast_signed());
+            }
+            None => {}
+        }
+        Ok(())
     }
 
     fn show(
@@ -437,7 +481,6 @@ impl OwnCanvas {
         renderer: &mut Renderer,
         target: &Texture,
         damage: &[Rectangle<i32, Physical>],
-        scale: i32,
     ) -> Result<(), DrawError> {
         let (width, height) = target.size();
         let size = Size::<i32, Physical>::from((width.cast_signed(), height.cast_signed()));
@@ -486,9 +529,6 @@ impl OwnCanvas {
         buffer.count = count;
         buffer.busy.store(true, Ordering::Relaxed);
         self.surface.attach(Some(&buffer.buffer), 0, 0);
-        if self.surface.version() >= 3 {
-            self.surface.set_buffer_scale(scale);
-        }
         for rect in damage {
             self.surface
                 .damage_buffer(rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);
@@ -522,7 +562,7 @@ impl OwnCanvas {
             buffers.remove(free);
         }
         let drawing = &*self.drawing;
-        let shm = drawing.shm.as_ref().ok_or(DrawError::NoShm)?;
+        let shm = drawing.bound.shm.as_ref().ok_or(DrawError::NoShm)?;
         let (width, height) = size;
         let stride = width.checked_mul(4);
         let length = stride.and_then(|stride| stride.checked_mul(height));
@@ -530,7 +570,7 @@ impl OwnCanvas {
             return Err(DrawError::TooLarge(
                 width.cast_unsigned(),
                 height.cast_unsigned(),
-                1,
+                120,
             ));
         };
         let file = File::from(
@@ -564,7 +604,7 @@ impl OwnCanvas {
         scale: u32,
         (width, height): (u32, u32),
     ) -> Result<Pixels, DrawError> {
-        let too_large = || DrawError::TooLarge(width, height, scale.cast_signed());
+        let too_large = || DrawError::TooLarge(width, height, scale);
         let pixel = |side: u32| {
             u32::try_from((u64::from(side) * u64::from(scale)).div_ceil(120).max(1))
                 .ok()
@@ -624,10 +664,40 @@ impl OwnCanvas {
     }
 }
 
+impl Drop for OwnCanvas {
+    fn drop(&mut self) {
+        if let Some((fractional, viewport)) = &self.scaled {
+            fractional.destroy();
+            viewport.destroy();
+        }
+    }
+}
+
 fn output_scale(output: &WlOutput) -> Option<i32> {
     let told = output.data::<Mutex<outputs::Told>>()?;
     Some(told.lock().unwrap_or_else(PoisonError::into_inner).scale)
 }
+
+impl Dispatch<WpFractionalScaleV1, Told> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        told: &Told,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            told.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .fractional_scale = Some(scale);
+        }
+    }
+}
+
+wayland_client::delegate_noop!(Heard: ignore WpFractionalScaleManagerV1);
+wayland_client::delegate_noop!(Heard: ignore WpViewporter);
+wayland_client::delegate_noop!(Heard: ignore WpViewport);
 
 impl Dispatch<WlBuffer, Arc<AtomicBool>> for Heard {
     fn event(
