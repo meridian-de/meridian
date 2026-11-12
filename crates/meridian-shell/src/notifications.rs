@@ -79,6 +79,7 @@ enum Reason {
 struct Notification {
     id: u32,
     app: String,
+    entry: String,
     settings: String,
     summary: String,
     body: String,
@@ -137,7 +138,6 @@ pub struct Notice {
     /// Where its image is written, as PNG.
     pub image: Option<PathBuf>,
     pub actions: Vec<(String, String)>,
-    pub default: bool,
     pub code: Option<String>,
     pub time: i64,
     pub stays: Stay,
@@ -186,7 +186,6 @@ impl Notice {
                 .filter(|(key, _)| key != "default" && key != INLINE_REPLY)
                 .cloned()
                 .collect(),
-            default: notification.offers("default"),
             code: code_of(&notification.summary, &notification.body),
             time: notification.time,
             stays: if notification.critical {
@@ -507,18 +506,34 @@ impl Notifications {
     }
 
     /// Does what the notification `id` offers as `action`, its app handed
-    /// `token` first to bring a window forward with.
-    pub fn activate(self: &Rc<Self>, id: u32, action: &str, token: Option<String>) {
-        if let Some(token) = token
-            && self.find(id).is_some()
-        {
+    /// `token` first to bring a window forward with. Pressed with nothing
+    /// offered for a press, "default", it goes as after an action, and
+    /// the desktop entry of the app it names is given, to bring that up.
+    pub fn activate(
+        self: &Rc<Self>,
+        id: u32,
+        action: &str,
+        token: Option<String>,
+    ) -> Option<String> {
+        let notification = self.find(id)?;
+        if action == "default" && !notification.offers(action) {
+            self.acted_on(&notification);
+            return if notification.entry.is_empty() {
+                alerts::entry_named(&notification.app)
+            } else {
+                Some(notification.entry)
+            };
+        }
+        if let Some(token) = token {
             self.emit(
                 INTERFACE,
                 "ActivationToken",
                 Some(&(id, token).to_variant()),
             );
         }
-        self.invoke(id, action);
+        self.emit(INTERFACE, "ActionInvoked", Some(&(id, action).to_variant()));
+        self.acted_on(&notification);
+        None
     }
 
     fn emit(&self, interface: &str, signal: &str, parameters: Option<&glib::Variant>) {
@@ -595,6 +610,7 @@ impl Notifications {
         let mut notification = Notification {
             id: 0,
             settings: alerts::settings_name(&entry, &app),
+            entry: entry.trim_end_matches(".desktop").to_owned(),
             app,
             summary,
             body,
@@ -752,6 +768,7 @@ impl Notifications {
                     let mut notification = Notification {
                         id,
                         app,
+                        entry: String::new(),
                         settings,
                         summary,
                         body,
@@ -843,16 +860,12 @@ impl Notifications {
         }
     }
 
-    fn invoke(self: &Rc<Self>, id: u32, action: &str) {
-        let Some(notification) = self.find(id) else {
-            return;
-        };
-        self.emit(INTERFACE, "ActionInvoked", Some(&(id, action).to_variant()));
+    fn acted_on(self: &Rc<Self>, notification: &Notification) {
         if notification.resident {
-            self.calm(id);
-            self.tell(Banner::Went(id));
+            self.calm(notification.id);
+            self.tell(Banner::Went(notification.id));
         } else {
-            self.close(id, Reason::Dismissed);
+            self.close(notification.id, Reason::Dismissed);
         }
     }
 
@@ -1424,6 +1437,7 @@ mod tests {
         Notification {
             id,
             app: app.to_owned(),
+            entry: String::new(),
             settings: String::new(),
             summary: String::new(),
             body: String::new(),

@@ -660,6 +660,30 @@ pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool) {
     }
 }
 
+/// Brings back the window of `app` used last, dialogs aside, or starts it
+/// while it has none.
+pub fn bring_up(shell: &crate::Shell, app: &gio_unix::DesktopAppInfo) {
+    let id = app.id();
+    let window = shell
+        .wayland
+        .windows()
+        .into_iter()
+        .filter(|window| window.parent.is_none())
+        .filter(|window| {
+            id.is_some()
+                && shell
+                    .apps
+                    .for_app_id(&window.app_id)
+                    .and_then(|found| found.id())
+                    == id
+        })
+        .max_by_key(|window| (window.last_active, window.id));
+    match window {
+        Some(window) => shell.wayland.activate(window.id),
+        None => launch(app, false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::flatpak_of;

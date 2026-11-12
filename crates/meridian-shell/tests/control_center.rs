@@ -3981,6 +3981,39 @@ fn a_click_on_the_banner_does_what_it_offers() {
 }
 
 #[test]
+fn a_click_on_a_banner_offering_nothing_brings_up_its_app() {
+    let center = Center::start();
+    let started = center.session.directory().join("notes.started");
+    let applications = center.session.directory().join("data/applications");
+    fs::create_dir_all(&applications).expect("the applications folder");
+    fs::write(
+        applications.join("org.example.Notes.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Notes\nExec=sh -c \"echo >> {}\"\n",
+            started.display()
+        ),
+    )
+    .expect("the notes' app");
+    // A button of its own, but nothing for a click on it.
+    let notifier = Notifier::send_offering(
+        &center.session,
+        "Notes",
+        "Something happened",
+        &["reply", "Reply"],
+        false,
+    );
+    wait_until("a banner", || center.banner_shown());
+    center.click(BANNER_CLICK);
+    wait_until("the app started", || started.exists());
+    notifier.wait_heard(DISMISSED);
+    let heard = notifier.heard.lock().expect("what it heard").clone();
+    assert!(
+        !heard.iter().any(|line| line.starts_with("Invoked")),
+        "an action invoked: {heard:?}"
+    );
+}
+
+#[test]
 fn a_banner_fades_out_as_it_goes() {
     let center = Center::start_with(&[
         ("org/gnome/desktop/interface", "enable-animations", "true"),

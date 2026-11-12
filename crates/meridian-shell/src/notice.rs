@@ -121,6 +121,19 @@ pub fn menu_head<M: 'static>(
     Some(column(rows).spacing(LINE_SPACING * 2.0))
 }
 
+/// Does what a press on the notification `id` asks: what it offers as
+/// `action`, "default" for a press on it. One that offers nothing for a
+/// press brings up the app it names, starting it if needed.
+pub fn activate(shell: &Shell, id: u32, action: &str) {
+    let token = shell.display.activation_token(None);
+    let Some(entry) = shell.notifications.activate(id, action, token) else {
+        return;
+    };
+    if let Some(app) = gio_unix::DesktopAppInfo::new(&format!("{entry}.desktop")) {
+        apps::bring_up(shell, &app);
+    }
+}
+
 /// Does what was done with the notification at the head of an icon's
 /// menu, keeping how far it is `dragged` aside; whether the menu closes,
 /// the notification opened.
@@ -128,7 +141,7 @@ pub fn menu_head_heard(shell: &Shell, heard: Heard, dragged: &mut Option<f32>) -
     let notifications = &shell.notifications;
     match heard {
         Heard::Activate(id, action) => {
-            notifications.activate(id, &action, shell.display.activation_token(None));
+            activate(shell, id, &action);
             true
         }
         Heard::OpenLink(_, link) => {
@@ -252,9 +265,7 @@ pub fn view<M: 'static>(
     } else {
         card.on_drag(dragged)
     };
-    if notice.default {
-        card = card.on_press(heard(Heard::Activate(id, "default".to_owned())));
-    }
+    card = card.on_press(heard(Heard::Activate(id, "default".to_owned())));
     moved(card, shown, width)
 }
 
