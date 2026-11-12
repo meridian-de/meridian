@@ -463,7 +463,11 @@ mod tests {
     }
 
     fn shaded(angle: f64) -> impl Fn(i32, i32) -> [u8; 3] {
-        use crate::{backend::gpu::Gpu, geometry::Size, renderer, scene};
+        use crate::{
+            geometry::Size,
+            renderer::{self, testing::Gpu},
+            scene,
+        };
         const SIZE: (i32, i32) = (100, 50);
         let mut gpu = Gpu::any().expect("a GPU");
         let area = Rectangle::from_size((100.0, 50.0).into());

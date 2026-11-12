@@ -18,7 +18,7 @@ use foldhash::HashMap;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
-pub use self::pane::Placed;
+pub use self::pane::{Contrast, Placed, Shape};
 use self::{
     backdrop::Backdrop,
     chain::Chain,
@@ -30,7 +30,7 @@ use crate::{
     canvas::with_canvas,
     compositor::with_states,
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size},
-    glass::{CardGlass, Contrast, Glass, MOST_FROST, glass_of},
+    glass::{CardGlass, Glass, MOST_FROST, glass_of},
     layers::map_of,
     outputs::Output,
     renderer::{self, programs::glass},

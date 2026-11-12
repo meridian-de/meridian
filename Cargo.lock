@@ -2545,6 +2545,7 @@ dependencies = [
  "clap_complete_nushell",
  "cursor-icon",
  "drm-ffi",
+ "drm-fourcc",
  "foldhash",
  "gbm",
  "gio",

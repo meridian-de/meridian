@@ -14,6 +14,9 @@ use crate::{
     scene,
     state::State,
 };
+
+pub use crate::render::glass::{Contrast, Shape};
+
 /// How many times what is behind is halved at most: the blur reaches about
 /// twice as many pixels as it ends up smaller.
 pub const MOST_FROST: u32 = 6;
@@ -102,28 +105,6 @@ impl CardGlass {
 
 fn premultiplied([red, green, blue, alpha]: meridian_style::Color) -> [f32; 4] {
     [red * alpha, green * alpha, blue * alpha, alpha]
-}
-
-/// What shows through glass is kept within reach of what goes over it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Contrast {
-    #[default]
-    None,
-    /// Light content goes over it: what shows through is kept dark enough.
-    Dark,
-    /// Dark content goes over it: what shows through is kept light enough.
-    Light,
-}
-
-/// A rounded rectangle of glass, in the surface's coordinates.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Shape {
-    pub rect: Rectangle<i32, Logical>,
-    /// Top left, top right, bottom right, bottom left. A negative one
-    /// flares out past the side along the edge above or below it.
-    pub radii: [i32; 4],
-    /// Below 1, what is behind shows through the blur too.
-    pub opacity: f32,
 }
 
 /// The glass of a surface.

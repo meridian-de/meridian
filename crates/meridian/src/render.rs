@@ -2,6 +2,7 @@
 
 pub mod canvas;
 pub mod color_glyphs;
+pub mod face;
 pub mod glass;
 pub mod icon;
 pub mod lamp;
@@ -902,7 +903,9 @@ impl<'a> Painter<'a> {
             now: self.now,
             target: self.target,
             area: self.place.area,
-            assets: self.assets,
+            glyphs: &self.assets.glyphs,
+            icons: &self.assets.theme_icons,
+            raster: &self.assets.raster,
             shape,
             stretch,
             drives: self.drives,

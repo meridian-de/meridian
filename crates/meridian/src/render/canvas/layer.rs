@@ -10,9 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use drm_fourcc::DrmFourcc;
 use foldhash::HashMap;
 use meridian_canvas::NodeId;
-use meridian_kms::drm::buffer::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use crate::{
@@ -836,7 +836,7 @@ fn halvings_of((across, down): (f64, f64)) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::gpu::Gpu;
+    use crate::renderer::testing::Gpu;
 
     const SIZE: (i32, i32) = (320, 240);
 

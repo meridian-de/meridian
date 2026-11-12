@@ -19,6 +19,7 @@ pub use meridian_displays::{eight_bit, hdr_peak};
 
 use std::time::Duration;
 
+pub use crate::render::text::Hinting;
 use crate::{animation::Spring, render::canvas::model::Pace};
 
 /// Everything Meridian follows of the session's settings.
@@ -329,29 +330,6 @@ pub struct BorderGradient {
     pub start: [f32; 4],
     pub end: [f32; 4],
     pub angle: f64,
-}
-
-/// How far glyph outlines are fitted to the pixel grid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Hinting {
-    /// Drawn as the font shapes them.
-    None,
-    /// Fitted up and down only, keeping their shapes and widths.
-    #[default]
-    Slight,
-    /// Fitted both ways, as the font's own instructions say where it has
-    /// them.
-    Full,
-}
-
-impl Hinting {
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "none" => Self::None,
-            "medium" | "full" => Self::Full,
-            _ => Self::Slight,
-        }
-    }
 }
 
 pub use meridian_style::LOGIN_BACKDROP as BACKDROP;

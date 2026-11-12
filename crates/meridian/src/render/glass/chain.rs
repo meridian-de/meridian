@@ -2,7 +2,7 @@
 //! each pass spreading every texel over its neighbors, so that each halving
 //! about doubles how far the blur reaches.
 
-use meridian_kms::drm::buffer::DrmFourcc;
+use drm_fourcc::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use crate::{
@@ -206,7 +206,7 @@ mod tests {
     const SIZE: (i32, i32) = (397, 261);
 
     fn renderer() -> Renderer {
-        let node = crate::backend::gpu::test_node().map(|path| {
+        let node = crate::renderer::testing::test_node().map(|path| {
             let file = File::open(path).expect("the node opens");
             rustix::fs::fstat(&file).expect("the node stats").st_rdev
         });

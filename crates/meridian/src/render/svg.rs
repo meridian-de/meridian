@@ -482,7 +482,7 @@ mod tests {
 
     fn drawn(tree: &usvg::Tree) -> Vec<u8> {
         let painted = painted(tree, (SIDE, SIDE)).expect("painted");
-        let mut gpu = crate::backend::gpu::Gpu::any().expect("a GPU");
+        let mut gpu = crate::renderer::testing::Gpu::any().expect("a GPU");
         let side = SIDE.cast_signed();
         let target = renderer::texture(&mut gpu.renderer, "test", (side, side)).expect("a texture");
         let job = Job {

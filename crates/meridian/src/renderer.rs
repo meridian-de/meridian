@@ -3,7 +3,8 @@
 
 use std::os::fd::AsFd;
 
-use meridian_kms::{Format, drm::buffer::DrmFourcc};
+use drm_fourcc::DrmFourcc;
+use meridian_kms::Format;
 use meridian_vulkan::{self as vulkan, Region, Renderer, Texture, VulkanError, vk};
 
 use crate::{
@@ -182,4 +183,61 @@ pub fn read(
         height,
         pixels: readback.rgba()?,
     })
+}
+
+/// What tests draw with.
+#[cfg(test)]
+pub mod testing {
+    use std::path::PathBuf;
+
+    use meridian_vulkan::{Renderer, VulkanError};
+
+    /// The GPU tests draw on.
+    pub struct Gpu {
+        pub renderer: Renderer,
+    }
+
+    impl Gpu {
+        /// The GPU whose render node comes first by name, in software
+        /// without one, with the shaders known to it and checked by the
+        /// validation layers when `MERIDIAN_VULKAN_VALIDATION` is set.
+        pub fn any() -> Result<Self, VulkanError> {
+            let validate = std::env::var_os("MERIDIAN_VULKAN_VALIDATION").is_some();
+            let node = first_render_node().map(|(_, device)| device);
+            Ok(Self {
+                renderer: super::open(node, validate)?,
+            })
+        }
+    }
+
+    /// The render node tests run on. Where `MERIDIAN_TESTS_WITHOUT_GPU` is
+    /// set and there is none, none: they draw in software, and what only a
+    /// GPU does goes untested. Elsewhere a missing one fails the test.
+    pub fn test_node() -> Option<PathBuf> {
+        let node = first_render_node().map(|(path, _)| path);
+        assert!(
+            node.is_some() || std::env::var_os("MERIDIAN_TESTS_WITHOUT_GPU").is_some(),
+            "no render node; MERIDIAN_TESTS_WITHOUT_GPU=1 runs the tests in software"
+        );
+        node
+    }
+
+    fn first_render_node() -> Option<(PathBuf, u64)> {
+        let mut paths: Vec<_> = std::fs::read_dir("/dev/dri")
+            .ok()?
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("renderD"))
+            })
+            .collect();
+        paths.sort();
+        paths.into_iter().find_map(|path| {
+            let stat = rustix::fs::stat(&path).ok()?;
+            (rustix::fs::FileType::from_raw_mode(stat.st_mode)
+                == rustix::fs::FileType::CharacterDevice)
+                .then_some((path, stat.st_rdev))
+        })
+    }
 }

@@ -14,27 +14,16 @@ use std::{
 use meridian_canvas::{Decoder, Edit, Icon, NodeData, NodeId, Tree};
 use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 
-use super::{Content, Edits, Step, kept};
+use super::{Content, Edits, Step, icon_pixels, kept};
 use crate::{
     compositor::{Blocker, BlockerState, SurfaceData, add_blocker, with_states},
-    geometry::{Physical, Size},
+    geometry::Size,
     render::canvas::model::Drawn,
     scales::fractional,
     state::State,
 };
 
 type Wanted = (Vec<String>, (u32, u32));
-
-/// The pixels an icon `size` large is drawn in.
-pub fn icon_pixels(size: Size<f64, Physical>) -> (u32, u32) {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "an icon is at most some hundreds of pixels across"
-    )]
-    let whole = |length: f64| length.round().max(1.0) as u32;
-    (whole(size.w), whole(size.h))
-}
 
 /// A commit held back until the icons it shows are drawn.
 #[derive(Debug)]

@@ -21,6 +21,7 @@ gbm.workspace = true
 glycin.workspace = true
 gio.workspace = true
 drm-ffi.workspace = true
+drm-fourcc.workspace = true
 gio-unix.workspace = true
 glib-unix.workspace = true
 glam = "0.33"

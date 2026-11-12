@@ -6,12 +6,33 @@ use std::rc::Rc;
 use meridian_vulkan::Texture;
 
 use crate::{
-    geometry::{Physical, Rectangle, Transform},
-    glass::Contrast,
+    geometry::{Logical, Physical, Rectangle, Transform},
     render::OutputElement,
     renderer::programs::{glass, glass_inside},
     scene::{Content, Draw, Element, History, Id, Input, Sampled},
 };
+
+/// What shows through glass is kept within reach of what goes over it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Contrast {
+    #[default]
+    None,
+    /// Light content goes over it: what shows through is kept dark enough.
+    Dark,
+    /// Dark content goes over it: what shows through is kept light enough.
+    Light,
+}
+
+/// A rounded rectangle of glass, in the surface's coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shape {
+    pub rect: Rectangle<i32, Logical>,
+    /// Top left, top right, bottom right, bottom left. A negative one
+    /// flares out past the side along the edge above or below it.
+    pub radii: [i32; 4],
+    /// Below 1, what is behind shows through the blur too.
+    pub opacity: f32,
+}
 
 /// A shape of glass as it is drawn on the output.
 #[derive(Debug, Clone, Copy, PartialEq)]

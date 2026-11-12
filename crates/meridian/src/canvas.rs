@@ -43,8 +43,9 @@ use crate::{
 
 mod icons;
 
-pub use self::icons::{Unready, icon_pixels};
+pub use self::icons::Unready;
 pub use crate::render::canvas::model::{Content, Image, Resources};
+pub use crate::render::icon::icon_pixels;
 use crate::render::{
     OutputElement,
     canvas::{
@@ -862,7 +863,9 @@ impl State {
             now,
             target: &crate::render::target::Target::SDR,
             area: Some(Rectangle::from_size(size)),
-            assets: &gpu.assets,
+            glyphs: &gpu.assets.glyphs,
+            icons: &gpu.assets.theme_icons,
+            raster: &gpu.assets.raster,
             shape: None,
             stretch: Scale::from(1.0),
             drives: meridian_canvas::Drives::default(),

@@ -18,6 +18,7 @@ bitflags = "2.13"
 chrono = { version = "0.4", default-features = false }
 drm = "0.14"
 drm-ffi = "0.9"
+drm-fourcc = "2.2"
 emojis = "0.9"
 foldhash = "0.2"
 futures-util = { version = "0.3", default-features = false }

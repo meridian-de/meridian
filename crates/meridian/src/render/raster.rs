@@ -3,7 +3,7 @@
 //! summed line by line on the GPU, then made coverage by its fill rule.
 //! Glyphs, icons and paths all go through it.
 
-use meridian_kms::drm::buffer::DrmFourcc;
+use drm_fourcc::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use super::rounded::unit_space;
@@ -430,7 +430,7 @@ fn summing(lines: &[[f32; 4]], origin: [f32; 2], size: [f32; 2]) -> Draw<Texture
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::gpu::Gpu;
+    use crate::renderer::testing::Gpu;
 
     fn rasterized(outline: Outline, size: (i32, i32), rule: Rule) -> Vec<u8> {
         let mut gpu = Gpu::any().expect("a GPU");

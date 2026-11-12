@@ -7,8 +7,8 @@
 
 use foldhash::{HashMap, HashSet};
 
+use drm_fourcc::DrmFourcc;
 use meridian_canvas::{NodeId, Paint, PathElement};
-use meridian_kms::drm::buffer::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use crate::{
@@ -219,7 +219,7 @@ mod tests {
     use meridian_canvas::{FillRule, Path, Point};
 
     use super::*;
-    use crate::backend::gpu::Gpu;
+    use crate::renderer::testing::Gpu;
 
     fn square() -> Path {
         let at = |x, y| Point { x, y };

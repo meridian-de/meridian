@@ -26,16 +26,16 @@ pub use self::{
     shapes::Shapes,
 };
 use super::{
-    Assets, OutputElement,
-    glass::Placed,
-    raster::{Outline, Rule, extent},
+    OutputElement,
+    glass::{Contrast, Placed},
+    icon::Icons,
+    raster::{Outline, Rasterizer, Rule, extent},
     rounded::{Radii, RoundedRect, shaped, unit_space},
     target::Target,
-    text::{Run, drawn as glyphs_drawn, piece},
+    text::{Glyphs, Run, drawn as glyphs_drawn, piece},
 };
 use crate::{
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
-    glass::Contrast,
     renderer::programs::{blocks, box_shadow, masked, palette, symbolic},
     scene::{Draw, Element, Id, Input, Sampled},
 };
@@ -52,7 +52,10 @@ pub struct Painting<'a> {
     pub now: Instant,
     pub target: &'a Target,
     pub area: Option<Rectangle<i32, Physical>>,
-    pub assets: &'a Assets,
+    pub glyphs: &'a Glyphs,
+    pub icons: &'a Icons,
+    /// What glyphs and shapes are rasterized with.
+    pub raster: &'a RefCell<Rasterizer>,
     /// The rounded shape of the window it is drawn in, which it is cut to.
     pub shape: Option<(Rectangle<f64, Physical>, Radii)>,
     /// How much larger than at its own scale it is drawn, as a window is in
@@ -187,7 +190,7 @@ pub struct GlassPane {
     pub id: Id,
     pub placed: Placed,
     /// The same in the surface's coordinates, for a picture of it.
-    pub shape: crate::glass::Shape,
+    pub shape: super::glass::Shape,
     pub contrast: Contrast,
     pub frost: u32,
 }
@@ -585,11 +588,11 @@ impl Building<'_, '_> {
         let painting = self.painting;
         // Drawn as large as it is, wherever it lies across pixels, so as not
         // to be drawn again a pixel larger as it moves.
-        let pixels = crate::canvas::icon_pixels(self.spot.exact(rect).size);
+        let pixels = super::icon::icon_pixels(self.spot.exact(rect).size);
         let found = icon
             .names
             .iter()
-            .find_map(|name| painting.assets.theme_icons.icon(name, pixels))?;
+            .find_map(|name| painting.icons.icon(name, pixels))?;
         let (width, height) = found.texture.size();
         let sampled = Sampled {
             image: found.texture,
@@ -647,7 +650,7 @@ impl Building<'_, '_> {
         };
         let coverage = self.shapes.coverage(
             self.renderer,
-            &mut painting.assets.raster.borrow_mut(),
+            &mut painting.raster.borrow_mut(),
             ((id, 0), shape),
             from_base(self.bounds, base),
             || outlined(path, placed),
@@ -698,7 +701,7 @@ impl Building<'_, '_> {
             ));
             (glyph.id, pen)
         });
-        let glyphs = &painting.assets.glyphs;
+        let glyphs = painting.glyphs;
         let (placed, large) = match glyphs.place(self.renderer, run, pens, self.bounds) {
             Ok(placed) => placed,
             Err(error) => {
@@ -713,7 +716,7 @@ impl Building<'_, '_> {
             let base = glyph.place.loc;
             let coverage = self.shapes.coverage(
                 self.renderer,
-                &mut painting.assets.raster.borrow_mut(),
+                &mut painting.raster.borrow_mut(),
                 ((id, at), Shape::Glyph(glyph.key)),
                 from_base(self.bounds, base),
                 || {
@@ -734,10 +737,10 @@ impl Building<'_, '_> {
     }
 
     fn rasterize(&mut self) {
-        let assets = self.painting.assets;
-        if let Err(error) = assets
+        let painting = self.painting;
+        if let Err(error) = painting
             .glyphs
-            .flush(self.renderer, &mut assets.raster.borrow_mut())
+            .flush(self.renderer, &mut painting.raster.borrow_mut())
         {
             tracing::warn!("cannot rasterize a canvas text's glyphs: {error}");
         }
@@ -1099,7 +1102,7 @@ fn pane(id: Id, glass: &Glass, placing: Placing, spot: Spot) -> Option<GlassPane
     let radii = corners.scaled(spot.scale.x);
     Some(GlassPane {
         id,
-        shape: crate::glass::Shape {
+        shape: super::glass::Shape {
             rect: logical.to_i32_round(),
             radii: [
                 corners.top_left,
@@ -1408,9 +1411,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        backend::gpu::Gpu,
         geometry::{Size, Transform},
-        renderer, scene,
+        renderer::{self, testing::Gpu},
+        scene,
     };
 
     const SIZE: (i32, i32) = (200, 160);
@@ -1443,11 +1446,14 @@ mod tests {
             offset: (0.0, 0.0),
             scale: (1.0, 1.0),
         };
+        let (glyphs, icons, raster) = (Glyphs::default(), Icons::default(), RefCell::default());
         let painting = Painting {
             now: Instant::now(),
             target: &Target::SDR,
             area: None,
-            assets: &Assets::default(),
+            glyphs: &glyphs,
+            icons: &icons,
+            raster: &raster,
             shape: None,
             stretch: Scale::from(1.0),
             drives: Drives::default(),

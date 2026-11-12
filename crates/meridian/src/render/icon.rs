@@ -17,8 +17,7 @@ use std::{
 
 use foldhash::{HashMap, HashMapExt};
 
-use calloop::ping::Ping;
-use meridian_kms::drm::buffer::DrmFourcc;
+use drm_fourcc::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture};
 use resvg::{
     tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform},
@@ -33,7 +32,7 @@ use super::{
     raster::Rasterizer,
     svg,
 };
-use crate::geometry::Point;
+use crate::geometry::{Physical, Point, Size};
 
 const NICE: i32 = 10;
 
@@ -97,6 +96,9 @@ struct Asked {
     closed: bool,
 }
 
+/// What wakes whoever takes icons up, from the thread that drew them.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Debug)]
 pub struct Icons(RefCell<Kept>);
 
@@ -110,7 +112,7 @@ struct Kept {
     drawn: mpsc::Receiver<Drawn>,
     sender: mpsc::Sender<Drawn>,
     drawing: bool,
-    wake: Option<Ping>,
+    wake: Option<Wake>,
 }
 
 #[derive(Debug)]
@@ -160,9 +162,10 @@ impl Drop for Icons {
 }
 
 impl Icons {
-    /// Has `ping` pinged once icons asked for are drawn.
-    pub fn wake_with(&self, ping: Ping) {
-        self.0.borrow_mut().wake = Some(ping);
+    /// Has `wake` called, on an icon thread, once icons asked for are
+    /// drawn.
+    pub fn wake_with(&self, wake: Wake) {
+        self.0.borrow_mut().wake = Some(wake);
     }
 
     /// Starts an output's frame, icons from `theme`: what was not drawn
@@ -378,7 +381,7 @@ impl Kept {
     }
 }
 
-fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Ping>) {
+fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Wake>) {
     // Below what is on screen, which a burst of icons on every core would
     // otherwise hold up, though never left without a share, as a canvas
     // may wait to show until they are drawn.
@@ -427,7 +430,7 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Ping
             return;
         }
         if let Some(wake) = wake {
-            wake.ping();
+            wake();
         }
     }
 }
@@ -491,6 +494,17 @@ fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Pic
     Ok(Picture::Pixels(pixmap))
 }
 
+/// The pixels an icon `size` large is drawn in.
+pub fn icon_pixels(size: Size<f64, Physical>) -> (u32, u32) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "an icon is at most some hundreds of pixels across"
+    )]
+    let whole = |length: f64| length.round().max(1.0) as u32;
+    (whole(size.w), whole(size.h))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,7 +531,7 @@ mod tests {
             Picture::Pixels(pixmap) => return pixmap.data().to_vec(),
             Picture::Painted(painted) => painted,
         };
-        let mut gpu = crate::backend::gpu::Gpu::any().expect("a GPU");
+        let mut gpu = crate::renderer::testing::Gpu::any().expect("a GPU");
         let size = painted.bounds.size;
         let target = crate::renderer::texture(&mut gpu.renderer, "test", (size.w, size.h))
             .expect("a texture");
@@ -578,7 +592,7 @@ mod tests {
 
     #[test]
     fn icons_not_drawn_lately_go_once_there_are_too_many() {
-        let mut gpu = crate::backend::gpu::Gpu::any().expect("a GPU");
+        let mut gpu = crate::renderer::testing::Gpu::any().expect("a GPU");
         let icons = Icons::default();
         icons.prepare("Adwaita");
         // Five a little under a quarter of the budget each: one too many.
@@ -631,7 +645,7 @@ mod tests {
 
     #[test]
     fn icons_the_last_frame_drew_stay_however_many_there_are() {
-        let mut gpu = crate::backend::gpu::Gpu::any().expect("a GPU");
+        let mut gpu = crate::renderer::testing::Gpu::any().expect("a GPU");
         let icons = Icons::default();
         icons.prepare("Adwaita");
         for name in ["one", "two", "three", "four", "five"] {

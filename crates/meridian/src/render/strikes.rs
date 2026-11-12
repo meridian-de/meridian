@@ -1,7 +1,7 @@
 //! Color glyphs kept as pictures, as some emoji fonts keep them: a strike
 //! of CBDT or sbix nearest the size drawn at, scaled to it on the GPU.
 
-use meridian_kms::drm::buffer::DrmFourcc;
+use drm_fourcc::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use skrifa::{
     GlyphId, MetadataProvider,
@@ -11,8 +11,8 @@ use skrifa::{
 
 use super::color_glyphs::{Drawing, LARGEST, PADDING, drawn_into};
 use crate::{
-    fonts::Face,
     geometry::{Physical, Point, Rectangle, Transform},
+    render::face::Face,
     renderer::{
         self,
         programs::{halved, premultiply},
@@ -218,7 +218,7 @@ pub(super) mod tests {
     use meridian_text::{Blob, FontData};
 
     use super::*;
-    use crate::backend::gpu::Gpu;
+    use crate::renderer::testing::Gpu;
 
     /// Fonts showing U+1F7E5 as a strike of 64 pixels at ppem 64, its left
     /// half red and its right half blue, from 52 pixels above the baseline

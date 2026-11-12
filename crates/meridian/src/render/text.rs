@@ -8,7 +8,7 @@ use std::{cell::RefCell, sync::Arc};
 
 use foldhash::HashMap;
 
-use meridian_kms::drm::buffer::DrmFourcc;
+use drm_fourcc::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 use skrifa::{
     GlyphId, MetadataProvider,
@@ -26,11 +26,10 @@ use super::{
     strikes::{self, Strike},
 };
 use crate::{
-    fonts::Face,
     geometry::{Physical, Point, Rectangle, Size, Transform},
+    render::face::Face,
     renderer::programs::glyphs,
     scene::{Draw, Element, Id, Input, Sampled},
-    settings::Hinting,
 };
 
 /// The most glyphs an element draws, as `glyphs.frag` is built for.
@@ -711,10 +710,36 @@ fn glyph_run(id: Id, glyphs: &[&Placed], color: [f32; 4]) -> OutputElement {
     )
 }
 
+/// How far glyph outlines are fitted to the pixel grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hinting {
+    /// Drawn as the font shapes them.
+    None,
+    /// Fitted up and down only, keeping their shapes and widths.
+    #[default]
+    Slight,
+    /// Fitted both ways, as the font's own instructions say where it has
+    /// them.
+    Full,
+}
+
+impl Hinting {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "none" => Self::None,
+            "medium" | "full" => Self::Full,
+            _ => Self::Slight,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{backend::gpu::Gpu, renderer, scene};
+    use crate::{
+        renderer::{self, testing::Gpu},
+        scene,
+    };
 
     #[test]
     fn pages_past_the_most_kept_go_once_frames_no_longer_draw_from_them() {

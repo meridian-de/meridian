@@ -10,7 +10,7 @@ use skrifa::{
     raw::{TableProvider, types::BoundingBox},
 };
 
-use meridian_kms::drm::buffer::DrmFourcc;
+use drm_fourcc::DrmFourcc;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use super::{
@@ -18,8 +18,8 @@ use super::{
     shelves::Shelves,
 };
 use crate::{
-    fonts::Face,
     geometry::{Physical, Point, Rectangle, Size, Transform as Turned},
+    render::face::Face,
     renderer::{
         self,
         programs::{colr_fill, colr_merge},
@@ -1239,8 +1239,8 @@ mod tests {
         assert!(composites > 0);
     }
 
-    fn gpu() -> crate::backend::gpu::Gpu {
-        crate::backend::gpu::Gpu::any().expect("a GPU")
+    fn gpu() -> crate::renderer::testing::Gpu {
+        crate::renderer::testing::Gpu::any().expect("a GPU")
     }
 
     fn rectangle(x0: f32, y0: f32, x1: f32, y1: f32) -> Clip {

@@ -396,7 +396,7 @@ mod tests {
     }
 
     fn gpu() -> Gpu {
-        let node = crate::backend::gpu::test_node().map(|path| {
+        let node = crate::renderer::testing::test_node().map(|path| {
             let file = File::open(path).expect("the node opens");
             rustix::fs::fstat(&file).expect("the node stats").st_rdev
         });

@@ -8,74 +8,20 @@ use std::{
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Weak,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Weak},
     thread,
 };
 
 use calloop::{LoopHandle, channel};
-use meridian_text::{Blob, FontData};
-use skrifa::{
-    FontRef, MetadataProvider,
-    instance::{Location, NormalizedCoord},
-    raw::ReadError,
-};
+use meridian_text::Blob;
+use skrifa::{FontRef, MetadataProvider, raw::ReadError};
 
+pub use crate::render::face::Face;
 use crate::state::State;
 
 /// The largest font file read: well past any font shipped, short of a file
 /// that only takes memory.
 const MOST_BYTES: u64 = 256 << 20;
-
-const ONE: i16 = 1 << 14;
-
-static FACES: AtomicU64 = AtomicU64::new(1);
-
-/// A face of a font file at a point in its variation space.
-pub struct Face {
-    /// Unique among the faces Meridian has open, for what is kept of each.
-    pub id: u64,
-    data: Blob<u8>,
-    index: u32,
-    location: Location,
-}
-
-impl std::fmt::Debug for Face {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("Face")
-            .field("id", &self.id)
-            .field("index", &self.index)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Face {
-    /// The face to read glyphs from.
-    pub fn font(&self) -> FontRef<'_> {
-        FontRef::from_index(self.data.data(), self.index)
-            .unwrap_or_else(|_| unreachable!("checked as it was opened"))
-    }
-
-    pub fn location(&self) -> &Location {
-        &self.location
-    }
-
-    /// The face of `font` at `coords`, normalized as 2.14 fixed; none when
-    /// its data has no such face.
-    pub fn of(font: &FontData, coords: &[i16]) -> Option<Self> {
-        FontRef::from_index(font.data.data(), font.index).ok()?;
-        let location = location(coords);
-        Some(Self {
-            id: FACES.fetch_add(1, Ordering::Relaxed),
-            data: font.data.clone(),
-            index: font.index,
-            location,
-        })
-    }
-}
 
 /// What a face is asked for by: its file, its index in it, and its
 /// normalized coordinate on each axis from the first, as 2.14 fixed.
@@ -252,25 +198,11 @@ impl Fonts {
                 axes,
             });
         }
-        let location = location(&asked.coords);
-        let face = Arc::new(Face {
-            id: FACES.fetch_add(1, Ordering::Relaxed),
-            data: Blob::new(data),
-            index: asked.index,
-            location,
-        });
+        let face = Arc::new(Face::checked(Blob::new(data), asked.index, &asked.coords));
         self.faces.insert(canonical, Arc::downgrade(&face));
         self.faces.insert(asked, Arc::downgrade(&face));
         Ok(face)
     }
-}
-
-fn location(coords: &[i16]) -> Location {
-    let mut location = Location::new(coords.len());
-    for (to, &from) in location.coords_mut().iter_mut().zip(coords) {
-        *to = NormalizedCoord::from_bits(from.clamp(-ONE, ONE));
-    }
-    location
 }
 
 fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<Vec<u8>>), OpenError> {
