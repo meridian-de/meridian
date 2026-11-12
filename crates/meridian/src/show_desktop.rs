@@ -55,7 +55,7 @@ impl State {
             // Flung home, it sets out as fast as the finger carried it.
             let motion = from
                 .zip(to)
-                .and_then(|(from, to)| self.shell.motion(Kind::Minimize, from, Some(to)))
+                .and_then(|(from, to)| self.paced_motion(id, Kind::Minimize, from, Some(to)))
                 .map(|motion| match &closing {
                     Some(overview) => motion.carrying(overview.carried_rate(now), now),
                     None => motion,
@@ -111,7 +111,7 @@ impl State {
                     .or_else(|| self.aside_pose(id)),
                 None => None,
             };
-            let motion = from.and_then(|from| self.shell.motion(Kind::Restore, from, None));
+            let motion = from.and_then(|from| self.paced_motion(id, Kind::Restore, from, None));
             if let Some(window) = self.shell.window_mut(id) {
                 window.aside = false;
                 window.set_out(motion.as_ref());

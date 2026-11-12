@@ -905,3 +905,25 @@ fn a_mobile_window_s_card_holds_its_colour_above_it_as_the_overview_opens() {
     }
     assert!(flight > 2, "the overview opened at once");
 }
+
+#[test]
+fn a_mobile_display_s_app_switcher_comes_at_a_phone_s_pace() {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.1;
+    });
+    let (_app, _) = session.open_window(Solid::new("app", 0xFF0000));
+    session.settle();
+    let (width, height) = session.size;
+    let start = std::time::Instant::now();
+    session.request(Request::Overview(Some(Switch::On)));
+    std::thread::sleep(std::time::Duration::from_millis(1200).saturating_sub(start.elapsed()));
+    let shot = session.screenshot();
+    let shown = (0..width)
+        .filter(|&x| close_to(shot.pixel(x, height / 2), [255, 0, 0]))
+        .count() as f64;
+    // From the whole width to 60% of it.
+    let along = (1.0 - shown / f64::from(width)) / 0.4;
+    assert!(along > 0.64, "{along:.2} of the way after 1.2 s");
+}

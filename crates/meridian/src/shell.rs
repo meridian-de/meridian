@@ -539,7 +539,7 @@ impl State {
             return;
         };
         let here = window.target_pose();
-        let growing = self.shell.motion(Kind::Restore, here.iconified(icon), None);
+        let growing = self.paced_motion(id, Kind::Restore, here.iconified(icon), None);
         if let Some(window) = self.shell.window_mut(id) {
             window.set_out(growing.as_ref());
         }

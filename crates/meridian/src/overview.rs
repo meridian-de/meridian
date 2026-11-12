@@ -2242,7 +2242,12 @@ impl State {
     }
 
     pub(crate) fn overview_speed(&self) -> f64 {
-        self.shell.desktop.animations.pace()
+        let pace = self.shell.desktop.animations.pace();
+        if self.mobile_output().is_some() {
+            pace * crate::mobile::PACE
+        } else {
+            pace
+        }
     }
 
     fn card_of(&self, output: &Output, strip: bool) -> Rectangle<f64, Logical> {

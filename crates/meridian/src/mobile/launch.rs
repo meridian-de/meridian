@@ -144,7 +144,7 @@ impl State {
             .copied()
             .unwrap_or_else(|| window_color(self.shell.desktop.look.dark));
         let now = Instant::now();
-        let spring = self.shell.desktop.animations.spring(Spring::SMOOTH);
+        let spring = Spring::SMOOTH.at_speed(self.pace_on(&output));
         let name = token.to_owned();
         let expiry = self
             .loop_handle
@@ -177,7 +177,7 @@ impl State {
     }
 
     pub(crate) fn launch_taken(&mut self, token: &str, id: WindowId, opening: bool) {
-        let spring = self.shell.desktop.animations.spring(Spring::SWIFT);
+        let spring = self.launch_spring(Spring::SWIFT);
         let Some(card) = self
             .shell
             .launches
@@ -200,7 +200,7 @@ impl State {
     }
 
     pub(crate) fn end_launch(&mut self, token: &str) {
-        let spring = self.shell.desktop.animations.spring(Spring::SMOOTH);
+        let spring = self.launch_spring(Spring::SMOOTH);
         let Some(card) = self
             .shell
             .launches
@@ -237,11 +237,19 @@ impl State {
         let Some(from) = self.launch_pose(id, now) else {
             return false;
         };
-        let growing = self.shell.motion(Kind::Restore, from, None);
+        let growing = self.paced_motion(id, Kind::Restore, from, None);
         if let Some(window) = self.shell.window_mut(id) {
             window.set_out(growing.as_ref());
         }
         true
+    }
+
+    fn launch_spring(&self, spring: Spring) -> Spring {
+        let pace = self.mobile_output().map_or_else(
+            || self.shell.desktop.animations.pace(),
+            |output| self.pace_on(&output),
+        );
+        spring.at_speed(pace)
     }
 
     pub(crate) fn launch_pose(&self, id: WindowId, now: Instant) -> Option<Pose> {

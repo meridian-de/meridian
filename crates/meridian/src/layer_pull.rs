@@ -286,13 +286,13 @@ impl State {
         let Some(output) = output else {
             return Response::error(format!("{} has nowhere to slide", pulled.namespace()));
         };
+        let spring = Spring::SMOOTH.at_speed(self.pace_on(&output));
         self.layer_pull_begin(output, pulled, !open);
         if let Some(pull) = self.shell.layer_pull.as_mut() {
             pull.pull.held = None;
             if open {
                 pull.phase = Phase::Coming;
             } else {
-                let spring = Spring::SMOOTH.at_speed(self.shell.desktop.animations.pace());
                 pull.pull.shown = pull.pull.shown.toward(0.0, spring, Instant::now());
                 pull.phase = Phase::Settling(false);
             }
@@ -419,7 +419,14 @@ impl State {
     }
 
     pub(crate) fn layer_pull_let_go(&mut self, cancelled: bool, now: Instant) {
-        let speed = self.overview_speed();
+        let Some(speed) = self
+            .shell
+            .layer_pull
+            .as_ref()
+            .map(|pull| self.pace_on(&pull.output))
+        else {
+            return;
+        };
         let Some(pull) = self
             .shell
             .layer_pull
@@ -472,7 +479,7 @@ impl State {
                 }
             }
             Phase::Coming if shows(&pull.output, pulled) => {
-                let spring = Spring::SMOOTH.at_speed(self.shell.desktop.animations.pace());
+                let spring = Spring::SMOOTH.at_speed(self.pace_on(&pull.output));
                 if let Some(pull) = self.shell.layer_pull.as_mut() {
                     pull.pull.shown = pull.pull.shown.toward(1.0, spring, now);
                     pull.phase = Phase::Settling(true);

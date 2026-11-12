@@ -41,6 +41,8 @@ const MOST_SCALED: f64 = 2.0;
 
 pub use self::told::Told;
 
+pub(crate) const PACE: f64 = 4.0 / 3.0;
+
 fn fills_on_mobile(window: &Window) -> bool {
     window.parent().is_none() && !window.modal() && !window.picture_in_picture && !window.one_size()
 }
@@ -50,6 +52,42 @@ fn owns_workspace(window: &Window) -> bool {
 }
 
 impl State {
+    pub(crate) fn pace_on(&self, output: &Output) -> f64 {
+        let pace = self.shell.desktop.animations.pace();
+        if self.mobile_output().as_ref() == Some(output) {
+            pace * PACE
+        } else {
+            pace
+        }
+    }
+
+    pub(crate) fn paced_motion(
+        &self,
+        id: WindowId,
+        kind: crate::animation::Kind,
+        from: crate::animation::Pose,
+        to: Option<crate::animation::Pose>,
+    ) -> Option<crate::animation::Motion> {
+        let animations = &self.shell.desktop.animations;
+        let mobile = self.mobile_output();
+        let on_mobile = self
+            .shell
+            .window(id)
+            .and_then(Window::filling)
+            .is_some_and(|output| mobile.as_ref() == Some(output));
+        let pace = if on_mobile { PACE } else { 1.0 };
+        animations.enabled.then(|| {
+            crate::animation::Motion::new(
+                kind,
+                from,
+                to,
+                std::time::Instant::now(),
+                animations.speed * pace,
+            )
+            .calmed(animations.reduced)
+        })
+    }
+
     pub(crate) fn mobile_output(&self) -> Option<Output> {
         self.shell
             .desktop
