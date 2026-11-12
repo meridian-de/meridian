@@ -157,7 +157,6 @@ pub(super) enum Event {
     Custom(custom::Heard),
     Notices(notices::Heard),
     TorchSet,
-    TrayFolds,
     NotSlid(Option<String>),
 }
 
@@ -681,7 +680,6 @@ impl Bars {
             Event::Custom(heard) => self.custom_heard(heard),
             Event::Notices(heard) => self.notices_heard(heard),
             Event::TorchSet => self.refresh_torch(),
-            Event::TrayFolds => self.center.tray_folds(),
             Event::NotSlid(Some(output)) => {
                 if let Some(spot) = self.center_spot(Some(&output)) {
                     self.open(spot);
@@ -1021,7 +1019,6 @@ impl Bars {
         } else {
             top.push(screenshot);
         }
-        top.extend(self.tray_chevron(style, backed));
         top.push(empty().expand(true, false));
         top.extend(after);
         top.extend(self.edit_button(style));

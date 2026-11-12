@@ -2684,35 +2684,121 @@ fn with_two_layouts() -> Panel {
     panel
 }
 
-#[test]
-fn over_a_mobile_display_the_tray_is_in_the_control_center() {
-    let panel = Panel::start_with(&[
-        ("org/meridian/behaviour", "device-type", "'phone'"),
-        ("org/meridian/control-center", "tray-unfolded", "true"),
-    ]);
-    let app = tray_app(&panel, &["Open"]);
-    let compositor = panel.session.compositor();
-    let whole = || {
-        compositor
+impl Panel {
+    fn center_whole(&self) -> bool {
+        self.session
+            .compositor()
             .layers()
             .iter()
             .any(|layer| layer.namespace == "control-center")
-    };
+    }
+
+    fn bottom_icon(&self) -> Option<(i32, i32)> {
+        let height = i32::try_from(self.screenshot().height).expect("a height");
+        self.red_icon(height - 120..height)
+    }
+
+    fn last_page_line(&self) -> i32 {
+        let line = || {
+            let image = self.screenshot();
+            let height = i32::try_from(image.height).expect("a height");
+            (self.usable_top() + 60..height)
+                .rev()
+                .skip_while(|&y| !(40..300).any(|x| Self::lit(&image, x, y)))
+                .take_while(|&y| (40..300).any(|x| Self::lit(&image, x, y)))
+                .last()
+                .map(|top| top + 4)
+        };
+        wait_until("a line on the page", || line().is_some());
+        self.session.compositor().settle();
+        line().expect("a line")
+    }
+}
+
+#[test]
+fn over_a_mobile_display_the_tray_is_at_the_bottom_of_the_control_center() {
+    let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let app = tray_app(&panel, &["Open"]);
+    let compositor = panel.session.compositor();
     panel.activate("control-center");
-    wait_until("the Control Center", whole);
-    let below_bar = || panel.usable_top()..panel.usable_top() + 200;
+    wait_until("the Control Center", || panel.center_whole());
     let mut icon = None;
-    wait_until("the icon in the Control Center", || {
-        icon = panel.red_icon(below_bar());
+    wait_until("the icon at the bottom of the Control Center", || {
+        icon = panel.bottom_icon();
         icon.is_some()
     });
-    let (x, y) = icon.expect("the icon");
+    compositor.settle();
+    let (x, y) = panel.bottom_icon().expect("the icon");
+    // Its left edge, in from the display's side by the Side Room.
+    assert!((16..60).contains(&(x - 8)), "the icon at {x}");
     compositor.click(x, y);
     wait_until("its menu read", || !app.calls_to("GetLayout").is_empty());
-    wait_until("its menu as a page", || {
-        panel.red_icon(below_bar()).is_none()
+    wait_until("its menu as a page", || panel.bottom_icon().is_none());
+    assert!(panel.center_whole(), "the Control Center closed");
+}
+
+#[test]
+fn the_control_center_s_tray_keeps_the_side_room_from_the_corners() {
+    let panel = Panel::start_with(&[
+        ("org/meridian/behaviour", "device-type", "'phone'"),
+        ("org/meridian/mobile", "side-room", "60"),
+    ]);
+    let _app = tray_app(&panel, &["Open"]);
+    panel.activate("control-center");
+    wait_until("the Control Center", || panel.center_whole());
+    wait_until("the icon at the bottom", || panel.bottom_icon().is_some());
+    panel.session.compositor().settle();
+    let (x, _) = panel.bottom_icon().expect("the icon");
+    assert!(x - 8 >= 60, "the icon at {x}");
+}
+
+#[test]
+fn over_a_mobile_display_a_tray_icon_goes_behind_the_chevron_and_back() {
+    let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let app = tray_app(&panel, &["Open"]);
+    let compositor = panel.session.compositor();
+    panel.activate("control-center");
+    wait_until("the Control Center", || panel.center_whole());
+    wait_until("the icon at the bottom", || panel.bottom_icon().is_some());
+    compositor.settle();
+    let (x, y) = panel.bottom_icon().expect("the icon");
+    compositor.click(x, y);
+    let hide = panel.last_page_line();
+    compositor.click(120, hide);
+    wait_until("the icon hidden", || panel.hidden_tray_items() != "@as []");
+    compositor.settle();
+    assert!(panel.center_whole(), "the Control Center closed");
+    assert!(panel.bottom_icon().is_none(), "the icon still shows");
+
+    // The chevron is where the icon was, the icon coming beside it, and
+    // going behind it again as it is pressed again.
+    compositor.click(x, y);
+    wait_until("the icon beside the chevron", || {
+        panel.bottom_icon().is_some()
     });
-    assert!(whole(), "the Control Center closed");
+    compositor.settle();
+    compositor.click(x, y);
+    wait_until("the icon behind the chevron", || {
+        panel.bottom_icon().is_none()
+    });
+    compositor.settle();
+    assert!(panel.center_whole(), "the Control Center closed");
+    compositor.click(x, y);
+    wait_until("the icon beside the chevron again", || {
+        panel.bottom_icon().is_some()
+    });
+    compositor.settle();
+    let (x, y) = panel.bottom_icon().expect("the icon");
+    compositor.click(x, y);
+    wait_until("its menu read again", || {
+        app.calls_to("GetLayout").len() >= 2
+    });
+    let show = panel.last_page_line();
+    compositor.click(120, show);
+    wait_until("the icon back", || panel.hidden_tray_items() == "@as []");
+    wait_until("the icon at the bottom again", || {
+        panel.bottom_icon().is_some()
+    });
 }
 
 #[test]

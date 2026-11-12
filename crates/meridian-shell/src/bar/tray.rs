@@ -3,9 +3,10 @@
 //! menu, com.canonical.dbusmenu, shows as the bar's other menus do, and
 //! puts the icon behind the chevron or brings it back; icons their app says
 //! are passive stay behind it too. Over a whole Mobile display the icons
-//! are in the Control Center, and a menu is one of its pages. An icon is kept behind the chevron by
-//! its app, found from the process that owns it, as some apps give their
-//! icon another id each time they run.
+//! are at the bottom of the Control Center, those behind the chevron coming
+//! beside it, and a menu is one of its pages. An icon is kept behind the
+//! chevron by its app, found from the process that owns it, as some apps
+//! give their icon another id each time they run.
 
 use std::{
     cell::RefCell,
@@ -201,9 +202,14 @@ impl Tray {
         self.items.iter().find(|item| item.key() == key)
     }
 
-    pub(super) fn faces(&self, size: f32) -> Vec<(String, View<Message>, String)> {
+    pub(super) fn behind_shown(&self) -> bool {
+        self.behind_shown
+    }
+
+    pub(super) fn faces(&self, size: f32, behind: bool) -> Vec<(String, View<Message>, String)> {
         self.items
             .iter()
+            .filter(|item| self.behind(item) == behind)
             .filter_map(|item| {
                 let face = item.face.as_ref()?.view(size);
                 Some((item.key(), face, item.described.tooltip.clone()))
@@ -266,6 +272,18 @@ impl Tray {
         }
     }
 
+    fn chevron_item(&self, item: &Item) -> Option<Value> {
+        if self.settings.is_none() || item.described.passive || item.kept_as().is_empty() {
+            return None;
+        }
+        let label = if self.behind(item) {
+            gettext("Show")
+        } else {
+            gettext("Hide")
+        };
+        Some(json!({"id": CHEVRON_ITEM, "label": label}))
+    }
+
     fn keep_behind(&self, item: &Item, behind: bool) {
         let Some(settings) = &self.settings else {
             return;
@@ -311,6 +329,12 @@ impl Bars {
                 if let Some(item) = self.tray.item(&key) {
                     self.tray.call(item, "Scroll", &(delta, "vertical"));
                 }
+            }
+            // Over a whole display, the icons behind it show beside it.
+            Event::Chevron(spot)
+                if self.whole_on().is_some() && self.open.as_ref() == Some(&spot) =>
+            {
+                self.tray.behind_shown = !self.tray.behind_shown;
             }
             Event::Chevron(spot) => {
                 if self.open.as_ref() == Some(&spot) && self.tray.behind_shown {
@@ -464,14 +488,21 @@ impl Bars {
         self.tray.items.remove(at);
         self.tray.registered.borrow_mut().retain(|kept| kept != key);
         self.tray.emit("StatusNotifierItemUnregistered", key);
+        let whole = self.whole_on().is_some();
         if self.tray.menu.as_ref().is_some_and(|menu| menu.key == key) {
             self.tray.menu = None;
-            if !self.tray.behind_shown {
+            if whole {
+                self.close_tray_page();
+            } else if !self.tray.behind_shown {
                 self.menu_closed();
             }
         }
         if self.tray.behind_shown && !self.tray.items.iter().any(|item| self.tray.behind(item)) {
-            self.menu_closed();
+            if whole {
+                self.tray.behind_shown = false;
+            } else {
+                self.menu_closed();
+            }
         }
     }
 
@@ -543,14 +574,17 @@ impl Bars {
         let Some(item) = self.tray.item(&key) else {
             return;
         };
-        // Over a whole display, the menu is a page of the Control Center,
-        // where every icon is and none is behind a chevron.
-        if self.whole_on().is_some() && self.open.as_ref() == Some(&spot) {
-            if items.is_empty() {
-                self.activate(spot, item);
-                self.menu_closed();
-                return;
-            }
+        // Over a whole display, the menu is a page of the Control Center; an
+        // icon with none does what a tap on it does.
+        let whole = self.whole_on().is_some() && self.open.as_ref() == Some(&spot);
+        if whole && items.is_empty() {
+            self.activate(spot, item);
+            self.menu_closed();
+            return;
+        }
+        let behind = self.tray.behind(item);
+        items.extend(self.tray.chevron_item(item));
+        if whole {
             self.tray.menu = Some(OpenMenu {
                 key,
                 items,
@@ -558,15 +592,6 @@ impl Bars {
             });
             self.open_tray_page();
             return;
-        }
-        let behind = self.tray.behind(item);
-        if self.tray.settings.is_some() && !item.described.passive && !item.kept_as().is_empty() {
-            let label = if behind {
-                gettext("Show")
-            } else {
-                gettext("Hide")
-            };
-            items.push(json!({"id": CHEVRON_ITEM, "label": label}));
         }
         if items.is_empty() {
             return;
@@ -591,6 +616,12 @@ impl Bars {
         };
         if id == CHEVRON_ITEM {
             self.tray.keep_behind(item, !self.tray.behind(item));
+            // Over a whole display, back to the card, where it went.
+            if self.whole_on().is_some() {
+                self.tray.menu = None;
+                self.close_tray_page();
+                return;
+            }
         } else if let (Ok(id), Some(path), Some(connection)) = (
             id.parse::<i32>(),
             item.described.menu.as_deref(),
