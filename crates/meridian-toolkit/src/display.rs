@@ -326,6 +326,18 @@ impl Display {
         &self.0
     }
 
+    pub(crate) fn draws_itself(&self) -> bool {
+        matches!(self.0.globals.canvases, Canvases::Own(_))
+    }
+
+    pub(crate) fn follow_rendering(&self, rendering: &meridian_style::Rendering) {
+        if let Canvases::Own(drawing) = &self.0.globals.canvases
+            && drawing.set_look(drawing::Look::of(rendering))
+        {
+            self.redraw_own(drawing);
+        }
+    }
+
     /// Calls `changed` each time events come that change what a surface
     /// was told, its size among them.
     pub fn on_change(&self, changed: impl Fn() + 'static) {

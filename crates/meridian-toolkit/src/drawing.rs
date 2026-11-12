@@ -75,6 +75,29 @@ pub(crate) struct Look {
     pub(crate) pace: Pace,
 }
 
+impl Look {
+    pub(crate) fn of(rendering: &meridian_style::Rendering) -> Self {
+        let icon_theme = if rendering.icon_theme.is_empty() {
+            Self::default().icon_theme
+        } else {
+            rendering.icon_theme.clone()
+        };
+        Self {
+            hinting: Hinting::parse(&rendering.hinting),
+            icon_theme,
+            pace: Pace {
+                // Animations off are there at once.
+                speed: if rendering.animations {
+                    1.0
+                } else {
+                    f64::INFINITY
+                },
+                reduced: rendering.reduced_motion,
+            },
+        }
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Self {
@@ -157,6 +180,15 @@ impl OwnDrawing {
                 wake();
             }
         });
+    }
+
+    pub(crate) fn set_look(&self, look: Look) -> bool {
+        if *self.look.borrow() == look {
+            return false;
+        }
+        self.look.replace(look);
+        self.all_due();
+        true
     }
 
     pub(crate) fn all_due(&self) {

@@ -857,7 +857,13 @@ impl<C: Component + 'static> App<C> {
                 inbox: Rc::clone(&inbox),
                 wake,
             };
-            let session = Session::open();
+            // An app drawing itself may be sandboxed, or under another
+            // desktop: the portal tells it the session's look.
+            let session = if display.draws_itself() {
+                Session::portal().unwrap_or_else(Session::open)
+            } else {
+                Session::open()
+            };
             let component = build(sender.clone());
             let (asked, heard) = async_channel::unbounded();
             let weak = weak.clone();
@@ -952,6 +958,7 @@ impl<C: Component + 'static> Running<C> {
         if self.style.replace(style) != style {
             state.described = false;
         }
+        self.display.follow_rendering(&self.session.rendering());
         let (interface, scale) = self.session.text();
         if state.typesetter.follow_session(&interface, scale) {
             for shown in &mut state.shown {
