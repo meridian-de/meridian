@@ -452,6 +452,7 @@ impl State {
         }
         self.reconsider_accelerometer();
         self.tell_mobile_output();
+        self.keep_handle_rooms();
     }
 
     fn disable(&mut self, output: &Output) {
@@ -463,6 +464,7 @@ impl State {
         self.shell.unlit.retain(|other| other != output);
         self.reconsider_accelerometer();
         self.tell_mobile_output();
+        self.keep_handle_rooms();
         self.power_gone(output);
         self.gamma_gone(output);
         self.unplace_layers(output);

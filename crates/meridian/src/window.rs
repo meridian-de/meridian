@@ -121,6 +121,9 @@ pub struct Window {
     /// The color along its top as last read while it rested held filling a
     /// Mobile display, which the room above it under the bar is drawn in.
     pub top_color: Option<[f32; 4]>,
+    /// The same along its bottom, which the gesture handle's strip under it
+    /// is drawn in.
+    pub bottom_color: Option<[f32; 4]>,
     /// Placed on its first map, and left where the user put it afterwards.
     pub placed: bool,
     /// What of an output it lies over.
@@ -205,6 +208,8 @@ pub struct ElementIds {
     pub border: [Id; 2],
     /// The room above it under a Mobile display's bar, in its color.
     pub room: Id,
+    /// The gesture handle's strip under it, in the color of its bottom.
+    pub room_below: Id,
 }
 
 impl Default for ElementIds {
@@ -218,6 +223,7 @@ impl Default for ElementIds {
             blackout_picture: Id::new(),
             border: [Id::new(), Id::new()],
             room: Id::new(),
+            room_below: Id::new(),
         }
     }
 }
@@ -271,6 +277,7 @@ impl Window {
             held_filling: false,
             held_centred: false,
             top_color: None,
+            bottom_color: None,
             placed: false,
             fit: Fit::Floating,
             fullscreen_on: None,

@@ -172,6 +172,9 @@ pub struct Behaviour {
     /// The built-in display, or the only one, is in the Mobile layout: it
     /// holds every app's window filling it.
     pub mobile_layout: bool,
+    /// A handle marks the bottom edge of the Mobile display, apps ending
+    /// a strip above it.
+    pub gesture_handle: bool,
     /// The session runs on a phone or a tablet, whose power button turns
     /// the screen off and on instead of suspending.
     pub handheld: bool,
@@ -210,6 +213,7 @@ impl Default for Behaviour {
             on_screen_keyboard_opens: true,
             on_screen_keyboard_pinned: false,
             mobile_layout: false,
+            gesture_handle: true,
             handheld: false,
             double_tap_to_wake: false,
             bottom_edge_gestures: false,

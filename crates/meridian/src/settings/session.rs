@@ -45,6 +45,7 @@ const WORKSPACES: &str = "org.meridian.workspaces";
 const DOCK: &str = "org.meridian.dock";
 const BEHAVIOUR: &str = "org.meridian.behaviour";
 const SOUND: &str = "org.meridian.sound";
+const MOBILE: &str = "org.meridian.mobile";
 const VIBRATION_KEYS: [&str; 5] = [
     "vibrate-long-press",
     "vibrate-edges",
@@ -200,6 +201,7 @@ struct Store {
     dock: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
     sound: Option<gio::Settings>,
+    mobile: Option<gio::Settings>,
 }
 
 const BEHAVIOUR_KEYS: [&str; 24] = [
@@ -353,6 +355,7 @@ impl Store {
             dock: open(DOCK, &["live-previews"]),
             behaviour: open(BEHAVIOUR, &BEHAVIOUR_KEYS),
             sound: open(SOUND, &VIBRATION_KEYS),
+            mobile: open(MOBILE, &["gesture-handle"]),
         }
     }
 
@@ -380,6 +383,7 @@ impl Store {
             &self.dock,
             &self.behaviour,
             &self.sound,
+            &self.mobile,
         ]
         .into_iter()
         .flatten()
@@ -542,6 +546,9 @@ impl Store {
                 super::PowerButton::parse(&behaviour.string("power-button"));
             desktop.window_rules =
                 super::rules::read_window_rules(&behaviour.value("window-rules"));
+        }
+        if let Some(mobile) = &self.mobile {
+            desktop.behaviour.gesture_handle = mobile.boolean("gesture-handle");
         }
         if let Some(workspaces) = &self.workspaces
             && !workspaces.boolean("dynamic")

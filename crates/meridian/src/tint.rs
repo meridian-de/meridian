@@ -67,6 +67,17 @@ pub fn own_top_rows(window: &Window) -> Rectangle<i32, Physical> {
     )
 }
 
+/// The same rows along its bottom.
+pub fn own_bottom_rows(window: &Window) -> Rectangle<i32, Physical> {
+    let mut rows = own_top_rows(window);
+    let height = window.geometry().size.h;
+    #[expect(clippy::cast_possible_truncation, reason = "pixels of a window")]
+    {
+        rows.loc.y = (height - (INSET + ROWS) as i32).max(0);
+    }
+    rows
+}
+
 fn top_rows(window: &Window) -> Rectangle<f64, Logical> {
     let frame = window.frame().to_f64();
     let side = if window.square() {

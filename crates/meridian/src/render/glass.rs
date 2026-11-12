@@ -53,7 +53,8 @@ pub struct Panes {
     /// What is behind each canvas measured, by the canvas' floor.
     gauges: HashMap<Id, Gauge>,
     tints: HashMap<Id, Gauge>,
-    tops: HashMap<WindowId, (Gauge, u64)>,
+    edges: HashMap<(WindowId, Along), (Gauge, u64)>,
+    handle: Option<Gauge>,
     /// Home on a Mobile display while an app covers part of it, and kept
     /// as long as a backdrop of glass gone once home shows whole.
     pub home: Option<super::receded::Picture>,
@@ -65,7 +66,8 @@ impl Panes {
         self.gauges
             .values()
             .chain(self.tints.values())
-            .chain(self.tops.values().map(|(gauge, _)| gauge))
+            .chain(self.edges.values().map(|(gauge, _)| gauge))
+            .chain(&self.handle)
             .filter_map(Gauge::due)
             .min()
     }
@@ -524,62 +526,109 @@ pub fn tint(
     told
 }
 
-/// One window's top to read: its rows, its commits so far and, drawn
-/// alone, what it is.
-pub struct Top {
+/// Measures how light what is under the gesture handle is, `area` of the
+/// output, among the `elements` drawn under it over `clear`: when a
+/// reading is taken up and it moved. None of it is kept where `area` is
+/// none, the handle not shown.
+pub fn under_handle(
+    renderer: &mut Renderer,
+    clear: [f32; 4],
+    panes: &mut Panes,
+    area: Option<Rectangle<i32, Physical>>,
+    elements: &[OutputElement],
+) -> Option<u8> {
+    let Some(area) = area else {
+        panes.handle = None;
+        return None;
+    };
+    if panes
+        .handle
+        .as_ref()
+        .is_none_or(|gauge| gauge.area() != area)
+    {
+        match Gauge::new(renderer, area, Measure::Light) {
+            Ok(gauge) => panes.handle = Some(gauge),
+            Err(error) => {
+                tracing::warn!("cannot measure what is under the gesture handle: {error}");
+                return None;
+            }
+        }
+    }
+    let gauge = panes.handle.as_mut()?;
+    gauge
+        .measure(renderer, elements, clear, Instant::now())
+        .map(|[light, ..]| light)
+}
+
+/// Which edge of a window a color is read along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Along {
+    Top,
+    Bottom,
+}
+
+/// One window's edges to read: the rows along each, its commits so far
+/// and, drawn alone, what it is.
+pub struct Edges {
     pub id: WindowId,
-    pub rows: Rectangle<i32, Physical>,
+    pub rows: Vec<(Along, Rectangle<i32, Physical>)>,
     pub commits: u64,
     pub elements: Vec<OutputElement>,
 }
 
 impl Panes {
-    /// Whether window `id`'s top is to be drawn and read now: never read,
-    /// committed to since it was drawn, or with a reading of it due.
-    pub fn top_wanted(&self, id: WindowId, commits: u64, now: Instant) -> bool {
-        self.tops.get(&id).is_none_or(|(gauge, drawn)| {
-            *drawn != commits || gauge.due().is_some_and(|due| due <= now)
+    /// Whether window `id`'s edges `along` are to be drawn and read now:
+    /// one never read, committed to since it was drawn, or with a reading
+    /// of it due.
+    pub fn edges_wanted(&self, id: WindowId, along: &[Along], commits: u64, now: Instant) -> bool {
+        along.iter().any(|&along| {
+            self.edges.get(&(id, along)).is_none_or(|(gauge, drawn)| {
+                *drawn != commits || gauge.due().is_some_and(|due| due <= now)
+            })
         })
     }
 
-    /// Forgets the tops of windows other than `held`.
-    pub fn keep_tops(&mut self, held: &[WindowId]) {
-        self.tops.retain(|id, _| held.contains(id));
+    /// Forgets the edges of windows other than those `held`.
+    pub fn keep_edges(&mut self, held: &[(WindowId, Along)]) {
+        self.edges.retain(|edge, _| held.contains(edge));
     }
 }
 
-/// Measures the color along the top of each window `tops` gives, over
-/// `clear`: the windows whose color changed, and to what.
-pub fn window_tops(
+/// Measures the color along each edge of each window `edges` gives, over
+/// `clear`: the edges whose color changed, and to what.
+pub fn window_edges(
     renderer: &mut Renderer,
     clear: [f32; 4],
-    tops: Vec<Top>,
+    edges: Vec<Edges>,
     panes: &mut Panes,
-) -> Vec<(WindowId, [u8; 3])> {
+) -> Vec<(WindowId, Along, [u8; 3])> {
     let now = Instant::now();
     let mut told = Vec::new();
-    for top in tops {
-        if panes
-            .tops
-            .get(&top.id)
-            .is_none_or(|(gauge, _)| gauge.area() != top.rows)
-        {
-            match Gauge::new(renderer, top.rows, Measure::Tint) {
-                Ok(gauge) => {
-                    panes.tops.insert(top.id, (gauge, top.commits));
-                }
-                Err(error) => {
-                    tracing::warn!("cannot read the colour of a window: {error}");
-                    continue;
+    for window in edges {
+        for (along, rows) in window.rows {
+            let key = (window.id, along);
+            if panes
+                .edges
+                .get(&key)
+                .is_none_or(|(gauge, _)| gauge.area() != rows)
+            {
+                match Gauge::new(renderer, rows, Measure::Tint) {
+                    Ok(gauge) => {
+                        panes.edges.insert(key, (gauge, window.commits));
+                    }
+                    Err(error) => {
+                        tracing::warn!("cannot read the colour of a window: {error}");
+                        continue;
+                    }
                 }
             }
-        }
-        let Some((gauge, drawn)) = panes.tops.get_mut(&top.id) else {
-            continue;
-        };
-        *drawn = top.commits;
-        if let Some(color) = gauge.measure(renderer, &top.elements, clear, now) {
-            told.push((top.id, color));
+            let Some((gauge, drawn)) = panes.edges.get_mut(&key) else {
+                continue;
+            };
+            *drawn = window.commits;
+            if let Some(color) = gauge.measure(renderer, &window.elements, clear, now) {
+                told.push((window.id, along, color));
+            }
         }
     }
     told

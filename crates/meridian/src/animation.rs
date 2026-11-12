@@ -36,8 +36,9 @@ pub struct Pose {
     /// window's are at 1.
     pub round: f64,
     /// How much of the room above a window filling a Mobile display shows
-    /// over it: all of it as the window shows the whole display, none in
-    /// its card, which only the window fills.
+    /// over it, and of the gesture handle's strip under it: all of it as
+    /// the window shows the whole display, none in its card, which only
+    /// the window fills.
     pub room: f64,
 }
 

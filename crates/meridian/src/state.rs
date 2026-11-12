@@ -285,6 +285,8 @@ pub struct Shell {
     /// Apps started from an icon on the Mobile display, each a card until
     /// its window shows.
     pub launches: crate::mobile::launch::Launches,
+    /// The gesture handle over the Mobile display's bottom edge.
+    pub handle: crate::mobile::handle::Handle,
     /// The Mobile display's row held in its order after an app was gone to
     /// along the bottom edge, until an app is used or a while has passed.
     pub order_held: Option<calloop::RegistrationToken>,
@@ -1061,8 +1063,11 @@ impl State {
         }
         if previous.behaviour.mobile_layout != self.shell.desktop.behaviour.mobile_layout {
             self.fade_relayout();
+            self.set_handle_rooms();
             self.fit_all_to_layout();
             self.tell_mobile_output();
+        } else if previous.behaviour.gesture_handle != self.shell.desktop.behaviour.gesture_handle {
+            self.keep_handle_rooms();
         }
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();

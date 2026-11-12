@@ -1072,11 +1072,13 @@ fn on_a_mobile_display_search_slides_up_and_back_down_as_the_shell_asks() {
         ..Layered::default()
     }));
     let height = i32::try_from(session.screenshot().height).expect("a height");
+    // Beside the gesture handle, which shows over Search.
+    let low = (200, height - 10);
     let mut shot = session.screenshot();
     wait_until(
         || {
             shot = session.screenshot();
-            close_to(shot.pixel(480, height - 10), rgb(SEARCH))
+            close_to(shot.pixel(low.0, low.1), rgb(SEARCH))
         },
         "Search came up from the bottom",
     );
@@ -1097,7 +1099,7 @@ fn on_a_mobile_display_search_slides_up_and_back_down_as_the_shell_asks() {
         "Search gone down from the top",
     );
     assert!(
-        close_to(shot.pixel(480, height - 10), rgb(SEARCH)),
+        close_to(shot.pixel(low.0, low.1), rgb(SEARCH)),
         "gone at once, bottom and all"
     );
     wait_until(
@@ -1881,6 +1883,68 @@ fn on_a_mobile_display_a_finger_flung_up_from_the_bottom_goes_home() {
     wait_until(|| !probe.shows_window(), "the app gone home");
     std::thread::sleep(Duration::from_millis(300));
     assert!(!overview_active(&probe.session), "the switcher open");
+}
+
+#[test]
+fn on_a_mobile_display_a_finger_from_the_bottom_brings_the_handle_back_over_a_fullscreen_app() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    let id = probe.session.windows()[0].id;
+    probe.session.fullscreen(id, Switch::On);
+    probe.session.settle();
+    let handle = || probe.session.screenshot().pixel(480, 630);
+    assert!(close_to(handle(), rgb(COLOR)), "a handle over the app");
+    let mark = probe.client.heard().mark();
+    rise(probe, 450.0);
+    probe.up(1);
+    wait_until(
+        || !close_to(handle(), rgb(COLOR)),
+        "the handle brought back",
+    );
+    assert!(
+        matches!(
+            probe.touches_since(mark).first(),
+            Some(Touching::Down { .. })
+        ),
+        "the app not touched"
+    );
+    assert!(probe.shows_window(), "the app gone");
+    rise(probe, 450.0);
+    probe.up(1);
+    wait_until(|| !probe.shows_window(), "the app gone home");
+}
+
+#[test]
+fn the_handle_brought_back_over_a_fullscreen_app_goes_again_a_while_after() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    let id = probe.session.windows()[0].id;
+    probe.session.fullscreen(id, Switch::On);
+    probe.session.settle();
+    let handle = || probe.session.screenshot().pixel(480, 630);
+    probe.down(1, (480.0, BOTTOM));
+    probe.up(1);
+    wait_until(
+        || !close_to(handle(), rgb(COLOR)),
+        "the handle brought back",
+    );
+    wait_until(|| close_to(handle(), rgb(COLOR)), "the handle gone again");
+    let mark = probe.client.heard().mark();
+    rise(probe, 450.0);
+    probe.up(1);
+    assert!(
+        matches!(
+            probe.touches_since(mark).first(),
+            Some(Touching::Down { .. })
+        ),
+        "the app not touched"
+    );
 }
 
 #[test]

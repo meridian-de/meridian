@@ -27,7 +27,7 @@ use crate::{
     picking::{Pick, pixel_under},
     render::{
         self, Assets, OutputElement, Painted,
-        glass::{self, Panes, Pictured},
+        glass::{self, Along, Panes, Pictured},
         loupe,
         snapshot::{self, Snapshot},
         target::Target,
@@ -827,29 +827,70 @@ impl Gpu {
         ) {
             crate::canvas::tell_tint(&surface, tint);
         }
-        // A window's own top is drawn again only when it committed, or to
-        // take up a reading: not each frame it moves or something else
-        // changes.
+        // A window's own edges are drawn again only when it committed, or
+        // to take up a reading: not each frame it moves or something else
+        // changes. Its bottom is read for the gesture handle's strip.
         let now = Instant::now();
-        let held: Vec<WindowId> = shell.held_on(output).map(|window| window.id).collect();
-        panes.keep_tops(&held);
-        let tops = shell
+        let along: &[Along] = if crate::mobile::handle::room(output) > 0 {
+            &[Along::Top, Along::Bottom]
+        } else {
+            &[Along::Top]
+        };
+        let held: Vec<(WindowId, Along)> = shell
             .held_on(output)
-            .filter(|window| panes.top_wanted(window.id, window.commits, now))
-            .map(|window| glass::Top {
+            .flat_map(|window| along.iter().map(|&along| (window.id, along)))
+            .collect();
+        panes.keep_edges(&held);
+        let edges = shell
+            .held_on(output)
+            .filter(|window| panes.edges_wanted(window.id, along, window.commits, now))
+            .map(|window| glass::Edges {
                 id: window.id,
-                rows: crate::tint::own_top_rows(window),
+                rows: along
+                    .iter()
+                    .map(|&along| {
+                        let rows = match along {
+                            Along::Top => crate::tint::own_top_rows(window),
+                            Along::Bottom => crate::tint::own_bottom_rows(window),
+                        };
+                        (along, rows)
+                    })
+                    .collect(),
                 commits: window.commits,
                 elements: self.window_elements(window),
             })
             .collect();
-        for (id, color) in glass::window_tops(&mut self.renderer, clear, tops, panes) {
+        for (id, along, color) in glass::window_edges(&mut self.renderer, clear, edges, panes) {
             if let Some(window) = shell.windows.iter_mut().find(|window| window.id == id) {
                 let color =
                     [color[0], color[1], color[2], 255].map(|channel| f32::from(channel) / 255.0);
-                window.top_color = Some(color);
-                shell.launches.keep_color(&window.app_id(), color);
+                match along {
+                    Along::Top => {
+                        window.top_color = Some(color);
+                        shell.launches.keep_color(&window.app_id(), color);
+                    }
+                    Along::Bottom => window.bottom_color = Some(color),
+                }
             }
+        }
+        let handle = elements
+            .iter()
+            .position(|element| element.id == shell.handle.id);
+        let area = handle.and_then(|_| {
+            let area = crate::mobile::handle::Handle::read_area(output);
+            Rectangle::new(area.loc - output.current_location().to_f64(), area.size)
+                .to_physical_precise_round(output.current_scale())
+                .intersection(Rectangle::from_size(
+                    output
+                        .current_transform()
+                        .transform_size(output.current_mode()?.size),
+                ))
+        });
+        let under = handle.map_or(&[][..], |index| &elements[index + 1..]);
+        if let Some(light) = glass::under_handle(&mut self.renderer, clear, panes, area, under)
+            && shell.handle.read(light)
+        {
+            shell.gauge_due = Some(now);
         }
         shell.gauge_due = [shell.gauge_due, panes.gauge_due()]
             .into_iter()

@@ -210,6 +210,9 @@ impl State {
         if whole || self.finger_places.len() > 1 {
             return false;
         }
+        if self.handle_brought_back_at(at) {
+            return false;
+        }
         let edge = if let Some(edge) = self.dock_edge_swipes_at(at) {
             edge
         } else if self.bottom_stands_in_at(at) {
@@ -275,7 +278,25 @@ impl State {
         })
     }
 
+    fn handle_brought_back_at(&mut self, at: Point<f64, Logical>) -> bool {
+        if !self.shell.desktop.behaviour.bottom_edge_gestures || self.locked() {
+            return false;
+        }
+        let Some(output) = self
+            .output_at(at)
+            .filter(|output| on_edge(output_area(output).to_f64(), Edge::Bottom, at))
+        else {
+            return false;
+        };
+        self.bring_handle_back(&output)
+    }
+
     fn covers(&self, output: &Output) -> bool {
+        if self.shell.handle.brought_back(Instant::now())
+            && self.mobile_output().as_ref() == Some(output)
+        {
+            return false;
+        }
         self.front_on(&output.name())
             .and_then(|id| self.shell.window(id))
             .is_some_and(|window| window.covers(output))

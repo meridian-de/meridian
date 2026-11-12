@@ -24,6 +24,7 @@ const ALPHA: &str = "org.example.Alpha";
 const BETA: &str = "org.example.Beta";
 const GAMMA: &str = "org.example.Gamma";
 const CARD: u32 = 0x36_36_3a;
+const HANDLE_STRIP: i32 = 20;
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 
@@ -227,7 +228,7 @@ impl Dock {
                 .zip(wallpaper)
                 .any(|(&channel, wallpaper)| channel.abs_diff(wallpaper) > 40)
         };
-        let bottom = (self.height - 150..self.height)
+        let bottom = (self.height - 150..self.height - HANDLE_STRIP)
             .rev()
             .find(|&y| differs(y))?;
         let top = (self.height - 150..bottom).rev().find(|&y| !differs(y))?;
@@ -988,7 +989,7 @@ fn a_mobile_display_s_dock_stays_on_home_under_the_apps() {
         .find(|layer| layer.namespace == "dock")
         .map(|layer| layer.layer);
     assert_eq!(layer.as_deref(), Some("bottom"));
-    assert_eq!(dock.usable_bottom(), dock.height);
+    assert_eq!(dock.usable_bottom(), dock.height - HANDLE_STRIP);
 }
 
 #[test]
