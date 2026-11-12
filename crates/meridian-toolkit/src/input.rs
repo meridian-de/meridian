@@ -1411,6 +1411,8 @@ fn ended<M: Clone>(
         }
         Held::Gesture { dragging: true, .. } => dragged(node, press, DragPhase::Ended, told),
         Held::Gesture { done: false, .. } if !cancelled && frame.covers(node, press.at) => {
+            let near = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) <= NEAR;
+            told.extend(node.handlers.tap.as_ref().filter(|_| near).cloned());
             let by_finger = node
                 .handlers
                 .finger_press
@@ -2375,6 +2377,19 @@ mod tests {
         surface.take(&moved(30.0, 10.0));
         assert_eq!(surface.wait(LONG_PRESS), []);
         assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
+    }
+
+    #[test]
+    fn a_view_tells_its_tap_only_let_go_near_where_it_was_pressed() {
+        let tapped = || Surface::new(empty().on_tap(Told::Pressed(1)));
+        let mut surface = tapped();
+        surface.take(&down(10.0, 10.0));
+        surface.take(&moved(14.0, 12.0));
+        assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
+        let mut surface = tapped();
+        surface.take(&down(10.0, 10.0));
+        surface.take(&moved(10.0, 80.0));
+        assert_eq!(surface.take(&UP), [], "a drag let go over it");
     }
 
     #[test]

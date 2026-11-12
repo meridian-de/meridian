@@ -726,6 +726,7 @@ pub(crate) type Rested<M> = Rc<dyn Fn(&Carried) -> Option<M>>;
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
     pub(crate) finger_press: Option<M>,
+    pub(crate) tap: Option<M>,
     pub(crate) double_tap: Option<M>,
     pub(crate) link: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) holds_presses: bool,
@@ -777,6 +778,7 @@ impl<M> Default for Handlers<M> {
         Self {
             press: None,
             finger_press: None,
+            tap: None,
             double_tap: None,
             link: None,
             holds_presses: false,
@@ -828,6 +830,7 @@ impl<M> Default for Handlers<M> {
 impl<M> Handlers<M> {
     pub(crate) fn gestures(&self) -> bool {
         self.press.is_some()
+            || self.tap.is_some()
             || self.double_tap.is_some()
             || self.holds_presses
             || self.long_press.is_some()
@@ -1492,6 +1495,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_finger_press(mut self, message: M) -> Self {
         self.handlers.finger_press = Some(message);
+        self
+    }
+
+    /// Has the component told `message` when it is pressed and let go of
+    /// where it came down, not dragged across it: what a press anywhere on
+    /// a large backdrop does, which a drag over it should not.
+    #[must_use]
+    pub fn on_tap(mut self, message: M) -> Self {
+        self.handlers.tap = Some(message);
         self
     }
 
