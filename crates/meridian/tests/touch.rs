@@ -2066,6 +2066,12 @@ fn on_a_mobile_display_an_app_started_from_an_icon_opens_out_of_it() {
 }
 
 fn launch_token(with: &WithShell, icon: (f64, f64, f64, f64), app_id: &str) -> String {
+    let token = launch_token_now(with, icon, app_id);
+    with.probe.session.settle();
+    token
+}
+
+fn launch_token_now(with: &WithShell, icon: (f64, f64, f64, f64), app_id: &str) -> String {
     let session = &with.probe.session;
     let shot = session.screenshot();
     let mut launcher = Painted::over_all(
@@ -2095,7 +2101,6 @@ fn launch_token(with: &WithShell, icon: (f64, f64, f64, f64), app_id: &str) -> S
     with.probe.up(1);
     let token = launcher.launch_app_from(icon, Some(app_id));
     launcher.destroy_surface();
-    session.settle();
     token
 }
 
@@ -2329,6 +2334,52 @@ fn launched_window_fades_in_over_its_card(with_token: bool) {
         "the window in over the card",
     );
     assert!(between, "the window was in at once");
+}
+
+/// A window opening while its launch's card still grows takes the card's
+/// motion over: it goes on growing as the card did, never slowing to start
+/// again, so the card never shows out from under it.
+#[test]
+fn on_a_mobile_display_a_window_opening_mid_launch_grows_on_as_its_card_did() {
+    const LAUNCHED: u32 = 0x30a050;
+    let with = WithShell::configured(slowed);
+    let session = &with.probe.session;
+    // Through the icon, so inside the card all along, and clear of the
+    // probe's window.
+    let row = 580;
+    let token = launch_token_now(&with, (40.0, 560.0, 40.0, 40.0), "launched");
+    std::thread::sleep(Duration::from_millis(300));
+    let _app = session.open(Solid::new("launched", LAUNCHED).started_with(&token));
+    session.wait_window("launched");
+    let across = session.size.0;
+    let green = |pixel: [u8; 3]| {
+        i32::from(pixel[1]) - i32::midpoint(i32::from(pixel[0]), i32::from(pixel[2]))
+    };
+    let mut seen = Vec::new();
+    for _ in 0..30 {
+        let image = session.screenshot();
+        // Home, beyond the card while it has yet to reach the edge.
+        let home = image.pixel(across - 1, row);
+        let (mut window, mut card) = (0, 0);
+        for x in 0..across {
+            let pixel = image.pixel(x, row);
+            if green(pixel) > 24 {
+                window += 1;
+            } else if !close_to(pixel, home) {
+                card += 1;
+            }
+        }
+        seen.push((window, card));
+        if window > across / 2 {
+            break;
+        }
+    }
+    let shown: Vec<_> = seen.iter().filter(|&&(window, _)| window > 20).collect();
+    assert!(!shown.is_empty(), "the window never showed: {seen:?}");
+    assert!(
+        shown.iter().all(|&&(_, card)| card <= 8),
+        "the card showed out from under the window: {seen:?}"
+    );
 }
 
 #[test]

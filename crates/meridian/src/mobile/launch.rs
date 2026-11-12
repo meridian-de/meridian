@@ -71,6 +71,12 @@ impl Card {
         ((frame.size.w - self.from.size.w) / reach).clamp(0.0, 1.0)
     }
 
+    /// How fast its frame goes at `now`, in a second: across, down, wider
+    /// and taller.
+    pub fn rate(&self, now: Instant) -> [f64; 4] {
+        self.frame.rate(now)
+    }
+
     /// How far it covers home at `now`, from 0 to 1.
     pub fn covering(&self, now: Instant) -> f64 {
         self.grown(self.frame.value(now))
@@ -237,7 +243,15 @@ impl State {
         let Some(from) = self.launch_pose(id, now) else {
             return false;
         };
-        let growing = self.paced_motion(id, Kind::Restore, from, None);
+        // It takes over the card's motion, growing on as fast as the card
+        // did.
+        let rate = self.shell.launches.of_window(id).map(|card| card.rate(now));
+        let growing = self
+            .paced_motion(id, Kind::Restore, from, None)
+            .map(|motion| match rate {
+                Some(rate) => motion.carrying(rate, now),
+                None => motion,
+            });
         if let Some(window) = self.shell.window_mut(id) {
             window.set_out(growing.as_ref());
         }

@@ -402,6 +402,12 @@ impl AnimatedRect {
         self.0.iter().all(|part| part.done(now))
     }
 
+    /// How fast it goes at `now`, in a second: across, down, wider and
+    /// taller.
+    pub fn rate(&self, now: Instant) -> [f64; 4] {
+        self.0.map(|part| part.velocity(now))
+    }
+
     fn parts(rect: Rectangle<f64, Logical>) -> [f64; 4] {
         [rect.loc.x, rect.loc.y, rect.size.w, rect.size.h]
     }
