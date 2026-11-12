@@ -429,8 +429,10 @@ impl State {
         let Some(pull) = self.shell.layer_pull.as_ref() else {
             return;
         };
+        // Made but not drawn yet, the layer has no height to go by.
         let height = pulled_layer(&pull.output, pull.pulled)
             .and_then(|layer| layer_geometry(&layer))
+            .filter(|place| place.size.h > 0)
             .map_or_else(|| output_area(&pull.output).size.h, |place| place.size.h);
         let by = -pull.pulled.away() * down / f64::from(height.max(1));
         self.layer_pull_hold(by, now);

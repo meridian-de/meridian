@@ -1125,6 +1125,64 @@ fn a_canvas_drawn_by_the_control_center_follows_it_in_and_out() {
 }
 
 #[test]
+fn a_control_center_held_a_little_way_in_shows_only_that_far() {
+    let with = WithShell::configured(slowed);
+    let probe = &with.probe;
+    let session = &probe.session;
+    probe.down(1, (480.0, 2.0));
+    probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 60.0));
+    wait_until(
+        || !with.center_told().is_empty(),
+        "the shell told to open it",
+    );
+    let shot = session.screenshot();
+    let height = i32::try_from(shot.height).expect("a height");
+    let bare = shot.pixel(480, height / 2);
+    let mut center = Painted::over_all(
+        session.connect(),
+        "control-center",
+        zwlr_layer_shell_v1::Layer::Top,
+    );
+    session.settle();
+    probe.to(1, (480.0, 70.0));
+    session.settle();
+    let id = NodeId(std::num::NonZeroU32::new(1).expect("not zero"));
+    #[expect(clippy::cast_precision_loss, reason = "the size of a display")]
+    let (across, down) = (shot.width as f32, shot.height as f32);
+    center.edit(&[
+        Edit::Size {
+            width: shot.width,
+            height: shot.height,
+        },
+        Edit::Node {
+            id,
+            node: NodeData::Rectangle(Rectangle {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: across,
+                    height: down,
+                },
+                radii: Radii::default(),
+                color: [0.2, 0.6, 0.3, 1.0],
+                bottom: None,
+                border: None,
+            }),
+        },
+        Edit::Root(Some(id)),
+    ]);
+    session.settle();
+    let shot = session.screenshot();
+    assert!(
+        !close_to(shot.pixel(480, 20), bare),
+        "nothing shows at its edge"
+    );
+    let middle = shot.pixel(480, height / 2);
+    assert!(close_to(middle, bare), "shown further down: {middle:?}");
+    probe.up(1);
+}
+
+#[test]
 fn a_group_scaled_by_the_control_center_is_sharp_at_either_end() {
     let with = WithShell::configured(slowed);
     let session = &with.probe.session;
