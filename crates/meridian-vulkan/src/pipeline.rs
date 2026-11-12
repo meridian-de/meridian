@@ -23,10 +23,10 @@ use tracing::{debug, warn};
 
 use crate::{Called, Device, Matrix, Shader, VulkanError, image::Ycbcr};
 
-const QUAD_SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/quad.vert.spv"));
-const TEXTURE_SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/texture.frag.spv"));
-const SOLID_SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/solid.frag.spv"));
-const SPLIT_SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/split.frag.spv"));
+const QUAD_SPIRV: &[u8] = include_bytes!("../shaders/quad.vert.spv");
+const TEXTURE_SPIRV: &[u8] = include_bytes!("../shaders/texture.frag.spv");
+const SOLID_SPIRV: &[u8] = include_bytes!("../shaders/solid.frag.spv");
+const SPLIT_SPIRV: &[u8] = include_bytes!("../shaders/split.frag.spv");
 
 const MAIN: &CStr = c"main";
 
@@ -623,4 +623,4 @@ impl Drop for Pipelines {
 
 // The descriptor bindings the shaders are built with: TEXTURE, PARAMS and
 // SECOND.
-include!(concat!(env!("OUT_DIR"), "/shaders/bindings.rs"));
+include!("../shaders/bindings.rs");

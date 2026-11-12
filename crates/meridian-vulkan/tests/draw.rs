@@ -606,7 +606,7 @@ impl Params for Swapped {
 
 const PARAMS: Shader = Shader {
     name: "params",
-    spirv: include_bytes!(concat!(env!("OUT_DIR"), "/shaders/params.frag.spv")),
+    spirv: include_bytes!("shaders/params.frag.spv"),
     sampled: true,
     params: 96,
 };
