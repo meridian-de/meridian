@@ -2642,6 +2642,27 @@ Directories=stereo
     }
 
     #[test]
+    fn on_a_phone_the_volume_slider_goes_to_the_left_edge() {
+        // The window fills a phone's display, its rows to the right.
+        const VOLUME_SLIDER: (i32, i32) = (900, 1119);
+        let mut started = None;
+        let settings = Settings::prepared(
+            Session::builder().size(1600, 1700).setting(
+                "org/meridian/behaviour",
+                "device-type",
+                "'phone'",
+            ),
+            |session| started = Some(daemon(session)),
+        )
+        .tall(1700);
+        settings.open(Page::Sound);
+        settings.session.compositor().settle();
+        settings.click_to_open(VOLUME_SLIDER.0, VOLUME_SLIDER.1);
+        settings.keys(&["End", "Return"]);
+        settings.wait_value("org.meridian.sound", "volume-slider-side", "'left'");
+    }
+
+    #[test]
     fn without_a_motor_there_is_nothing_of_vibration() {
         let (settings, _daemon) = opened(false);
         settings.click(VOLUME_STEP_UP.0, VOLUME_STEP_UP.1);

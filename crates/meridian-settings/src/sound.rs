@@ -974,23 +974,32 @@ impl Page for Sound {
         groups.extend(self.alerts_group(ui, style));
         groups.extend(self.vibration_group(ui, style));
         if let Some(sound) = &self.sound {
-            groups.push(
-                group(
+            let mut rows = vec![spin(
+                ui,
+                style,
+                sound,
+                "volume-step",
+                gettext("Volume Step"),
+                gettext("Percent for each press of a volume key"),
+                Steps::new(1.0, 25.0, 1.0),
+            )];
+            // Only a phone shows the keys' slider at an edge.
+            if ui.outputs().iter().any(|output| output.mobile) {
+                rows.push(choices(
+                    ui,
                     style,
-                    gettext("Volume Keys"),
-                    "",
-                    [spin(
-                        ui,
-                        style,
-                        sound,
-                        "volume-step",
-                        gettext("Volume Step"),
-                        gettext("Percent for each press of a volume key"),
-                        Steps::new(1.0, 25.0, 1.0),
-                    )],
-                )
-                .key("keys"),
-            );
+                    sound,
+                    "volume-slider-side",
+                    gettext("Volume Slider"),
+                    gettext("The edge of the screen the volume keys show it at"),
+                    vec![
+                        Choice::new("right", gettext("Right Edge")),
+                        Choice::new("left", gettext("Left Edge")),
+                    ],
+                    None,
+                ));
+            }
+            groups.push(group(style, gettext("Volume Keys"), "", rows).key("keys"));
         }
         preferences_page(groups)
     }
