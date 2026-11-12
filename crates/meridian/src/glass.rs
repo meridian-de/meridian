@@ -33,6 +33,8 @@ pub struct CardGlass {
     /// Premultiplied: the tint of a part on it selected, its text's color
     /// at 0.1.
     pub selected: [f32; 4],
+    /// What is drawn on it: its text and icons.
+    pub ink: [f32; 4],
     pub contrast: Contrast,
     /// Without glass: the card, and its rim.
     pub plain: [f32; 4],
@@ -70,6 +72,7 @@ impl CardGlass {
             tint: premultiplied(card.fill),
             rim: premultiplied(card.rim),
             selected: premultiplied(meridian_style::alpha(card.foreground, 0.1)),
+            ink: card.foreground,
             contrast: if card.dark_content {
                 Contrast::Light
             } else {

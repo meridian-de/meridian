@@ -375,6 +375,9 @@ impl State {
         if let Some(hit) = self.shell.method_popup_under(at) {
             return Finger::Surface(hit, at);
         }
+        if self.press_rotate_button(at) {
+            return Finger::Nothing;
+        }
         if let Some((layer, hit)) = self.layer_above(at) {
             self.press_layer(&layer);
             return self.surface_finger(hit, at, by);

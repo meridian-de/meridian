@@ -4,7 +4,10 @@
 //! before it turns is held over it and fades into the turned one, and
 //! fingers on the touchscreen turn with it. A phone's display stays upright
 //! while home shows with nothing over it, while locked and on the login
-//! screen, and turns only for an app.
+//! screen, and turns only for an app. While the rotation lock holds it,
+//! the device turning offers a button that turns it once.
+
+mod button;
 
 use std::{cell::RefCell, thread, time::Instant};
 
@@ -12,6 +15,7 @@ use calloop::{LoopHandle, channel};
 use gio::prelude::*;
 use tracing::{debug, info, warn};
 
+pub use self::button::{ICON, ICON_NAME, RotateButton, SIZE};
 use crate::{
     geometry::{Logical, Point, Size, Transform},
     outputs::{Change, Output, Setting},
@@ -294,8 +298,14 @@ pub fn touched_on(
 impl State {
     fn orientation_told(&mut self, orientation: Option<Orientation>) {
         debug!("the device is {orientation:?}");
-        self.rotation.orientation = orientation;
+        let before = std::mem::replace(&mut self.rotation.orientation, orientation);
         self.reconsider_rotation();
+        if self.shell.desktop.behaviour.rotation_locked
+            && let (Some(before), Some(orientation)) = (before, orientation)
+            && before != orientation
+        {
+            self.offer_rotation(orientation);
+        }
     }
 
     pub(crate) fn built_in_output(&self) -> Option<Output> {
@@ -324,14 +334,17 @@ impl State {
     }
 
     /// Claims the accelerometer while it could turn a display lit in the
-    /// session in front, and lets go of it otherwise; tells whether the
-    /// rotation is held.
+    /// session in front, or offer the button that turns it once while the
+    /// rotation is held and an app is in front, and lets go of it
+    /// otherwise; tells whether the rotation is held.
     pub(crate) fn reconsider_accelerometer(&mut self) -> bool {
         let held = self.shell.desktop.behaviour.rotation_locked;
-        let lit = self
-            .turning_output()
-            .is_some_and(|output| self.lit(&output));
-        self.claim_accelerometer(!held && lit && self.in_front());
+        let turning = self.turning_output();
+        let lit = turning.as_ref().is_some_and(|output| self.lit(output));
+        let offered = turning
+            .as_ref()
+            .is_some_and(|output| self.app_in_front(output));
+        self.claim_accelerometer((!held || offered) && lit && self.in_front());
         held
     }
 
@@ -347,6 +360,9 @@ impl State {
 
     pub(crate) fn reconsider_rotation(&mut self) {
         let held = self.reconsider_accelerometer();
+        if !held {
+            self.shell.rotate_button.withdraw();
+        }
         let (false, Some(orientation)) = (held, self.rotation.orientation) else {
             return;
         };
@@ -358,7 +374,10 @@ impl State {
         } else {
             orientation
         };
-        let transform = orientation.transform();
+        self.turn_display(&output, orientation.transform());
+    }
+
+    fn turn_display(&mut self, output: &Output, transform: Transform) {
         if output.current_transform() == transform {
             return;
         }
@@ -386,7 +405,7 @@ impl State {
     }
 
     pub(crate) fn turn_for_home(&mut self) {
-        if self.mobile_output().is_some() {
+        if self.mobile_output().is_some() || self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();
         }
     }

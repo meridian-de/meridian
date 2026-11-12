@@ -307,6 +307,7 @@ impl State {
             self.pressed_by_finger(None);
             if self.close_menus_elsewhere(self.shell.pointer, time)
                 || self.press_lost_stream(self.shell.pointer)
+                || self.press_rotate_button(self.shell.pointer)
             {
                 self.closing_press = Some(button);
                 return;

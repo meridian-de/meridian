@@ -287,6 +287,8 @@ pub struct Shell {
     pub launches: crate::mobile::launch::Launches,
     /// The gesture handle over the Mobile display's bottom edge.
     pub handle: crate::mobile::handle::Handle,
+    /// The button turning the display held by the rotation lock once.
+    pub rotate_button: crate::rotation::RotateButton,
     /// The Mobile display's row held in its order after an app was gone to
     /// along the bottom edge, until an app is used or a while has passed.
     pub order_held: Option<calloop::RegistrationToken>,

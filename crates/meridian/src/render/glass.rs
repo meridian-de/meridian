@@ -253,12 +253,22 @@ pub fn panels<'a>(shell: &'a crate::state::Shell, output: &Output) -> Vec<Panel<
             room: None,
         }
     });
+    let rotate = shell.rotate_button.shown(output, now).map(|area| Panel {
+        id: &shell.rotate_button.ids.fill,
+        glass: card.under(
+            area.size.to_i32_round(),
+            (crate::rotation::SIZE / 2.0) as i32,
+        ),
+        size: area.size,
+        room: None,
+    });
     switchers
         .chain(layouts)
         .chain(scratchpad)
         .chain([home])
         .chain(snapping)
         .chain(performance)
+        .chain(rotate)
         .collect()
 }
 

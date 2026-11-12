@@ -39,7 +39,7 @@ use crate::{
     on_screen_keyboard,
     outputs::Output,
     overview::{self, CardShown, Overview, WorkspaceThumbnail},
-    performance,
+    performance, rotation,
     scene::{self, Draw, Element, Id, Pixels, Sampled},
     settings::{BACKDROP, Look, WindowBorder},
     shell::output_area,
@@ -309,6 +309,7 @@ pub fn output_elements(
     if shell.desktop_shows(output) {
         painter.desktop_menus(output, shell);
     }
+    painter.rotate_button(output, shell);
     painter.gesture_handle(output, shell);
     painter.layers(output, shell.layers_above(output), shell);
     // Under the scratchpad's glass, out of reach while it is called up.
@@ -1043,6 +1044,37 @@ impl<'a> Painter<'a> {
             ..Radii::default()
         };
         Some((area, color, radii))
+    }
+
+    fn rotate_button(&mut self, output: &Output, shell: &Shell) {
+        let Some(area) = shell.rotate_button.shown(output, self.now) else {
+            return;
+        };
+        let button = &shell.rotate_button;
+        let pixels = (rotation::ICON * self.place.scale.x).ceil() as u32;
+        if let Some(icon) = self
+            .assets
+            .theme_icons
+            .icon(rotation::ICON_NAME, (pixels, pixels))
+        {
+            let inset = (rotation::SIZE - rotation::ICON) / 2.0;
+            let at = area.loc - self.place.origin.to_f64() + Point::from((inset, inset));
+            let ink = CardGlass::for_look(self.look).ink;
+            self.icon(
+                button.icon,
+                icon.texture,
+                Rectangle::new(at, (rotation::ICON, rotation::ICON).into()),
+                ink,
+                1.0,
+            );
+        }
+        self.card(
+            &button.ids,
+            area,
+            rotation::SIZE / 2.0,
+            1.0,
+            shell.desktop.glass,
+        );
     }
 
     fn gesture_handle(&mut self, output: &Output, shell: &Shell) {

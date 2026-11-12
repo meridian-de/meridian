@@ -243,3 +243,64 @@ fn a_phone_on_its_side_shows_the_lock_screen_upright() {
     locker.unlock();
     wait_until("the app on its side again", || size(&session) == (960, 640));
 }
+
+const ROTATE_BUTTON: (i32, i32) = (960 - 16 - 24, 640 - 16 - 24);
+
+fn held_with_an_app() -> (Session, Service, Window) {
+    let session = Session::builder()
+        .system_bus()
+        .setting("org/meridian/behaviour", "rotation-locked", "true")
+        .start();
+    let sensors = sensors(&session);
+    let window = Window::open(session.compositor(), "app");
+    wait_until("the accelerometer claimed for the app", || {
+        !sensors.calls_to("ClaimAccelerometer").is_empty()
+    });
+    session.compositor().settle();
+    (session, sensors, window)
+}
+
+fn at_the_button(session: &Session) -> [u8; 3] {
+    session
+        .compositor()
+        .screenshot()
+        .pixel(ROTATE_BUTTON.0, ROTATE_BUTTON.1)
+}
+
+#[test]
+fn held_with_an_app_in_front_a_button_turns_the_display_once() {
+    let (session, sensors, _window) = held_with_an_app();
+    let before = at_the_button(&session);
+    turn(&sensors, "left-up");
+    wait_until("the button offered", || at_the_button(&session) != before);
+    assert_eq!(size(&session), (960, 640), "turned while held");
+    session.compositor().click(ROTATE_BUTTON.0, ROTATE_BUTTON.1);
+    wait_until("the display standing", || size(&session) == (640, 960));
+    let held = session
+        .command("gsettings")
+        .args(["get", "org.meridian.behaviour", "rotation-locked"])
+        .output()
+        .expect("gsettings runs");
+    assert_eq!(String::from_utf8_lossy(&held.stdout).trim(), "true");
+    turn(&sensors, "normal");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(size(&session), (640, 960), "turned back while held");
+}
+
+#[test]
+fn the_button_goes_as_the_device_is_turned_back() {
+    let (session, sensors, _window) = held_with_an_app();
+    let before = at_the_button(&session);
+    turn(&sensors, "left-up");
+    wait_until("the button offered", || at_the_button(&session) != before);
+    turn(&sensors, "normal");
+    // Well before the while it is offered for runs out.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while at_the_button(&session) != before {
+        assert!(
+            std::time::Instant::now() < until,
+            "the button still offered"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
