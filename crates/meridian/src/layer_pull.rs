@@ -520,6 +520,18 @@ impl State {
             }
             _ => {}
         }
+        if let Some(pull) = self.shell.layer_pull.as_ref() {
+            let shown = shows(&pull.output, pull.pulled);
+            self.backend.log_event(
+                "pull",
+                format_args!(
+                    "layer={} phase={:?} in={:.3} shows={shown}",
+                    pull.pulled.namespace(),
+                    pull.phase,
+                    pull.pull.value(now)
+                ),
+            );
+        }
         self.grid_pull_follows();
     }
 
