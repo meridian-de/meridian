@@ -14,6 +14,7 @@ mod clients;
 mod compositor;
 mod modem;
 mod player;
+pub mod sandbox;
 mod service;
 mod session;
 mod socket;

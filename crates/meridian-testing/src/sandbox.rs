@@ -1,5 +1,6 @@
 //! A sandbox's side of a security context: a socket that sandboxed clients
-//! connect through, vouched for by a client that is not sandboxed.
+//! connect through, vouched for by a client that is not sandboxed, as a
+//! sandbox engine sets one up.
 
 use std::{
     collections::BTreeSet,

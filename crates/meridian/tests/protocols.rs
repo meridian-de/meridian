@@ -21,12 +21,12 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
 };
 
+use meridian_testing::sandbox::{self, APP_ID, ENGINE, INSTANCE_ID, Sandbox, globals};
 use support::{
     BACKGROUND, BLUE, Heard, RED, Session, Solid, assert_color, close_to, content,
     dnd::{self, Dragged, ICON},
     handoff,
     heard::{Pointing, Shell},
-    sandbox::{self, APP_ID, ENGINE, INSTANCE_ID, Sandbox, globals},
     solid::{Layered, Running},
     toplevels::{Dock, Told},
     wait_until,

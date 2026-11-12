@@ -37,7 +37,6 @@ pub mod layout;
 pub mod locker;
 pub mod pacing;
 pub mod pixel;
-pub mod sandbox;
 pub mod screencopy;
 pub mod shm;
 pub mod shortcuts;
