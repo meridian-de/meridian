@@ -12,6 +12,20 @@ use crate::geometry::{Logical, Point, Rectangle};
 const DOCKED: f64 = 0.2;
 const DIALOG_ZOOM: f64 = 0.95;
 
+/// The springs a phone's app going into its icon moves across, moves up
+/// and down and shrinks on: each its own, shrinking a little ahead of
+/// moving there, so that it is seen going into the icon rather than
+/// sliding to it.
+const INTO_ICON: [Spring; 3] = [Spring::new(0.30), Spring::new(0.31), Spring::new(0.28)];
+/// How fast an app flung home goes on up as it sets out, in logical
+/// pixels a second: no slower than the first, so that every app flung
+/// home curves into its icon alike, and past the second gaining less and
+/// less.
+const THROWN_UP: (f64, f64) = (760.0, 1900.0);
+/// How fast it goes on across, the same way; zero stays zero.
+const THROWN_ACROSS: (f64, f64) = (115.0, 190.0);
+const FALL_OFF: f64 = 1.4;
+
 /// Where and how a window shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
@@ -168,6 +182,14 @@ pub struct Motion {
     shifting: Option<AnimatedRect>,
     calm: bool,
     spring: Spring,
+    arc: Option<Arc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Arc {
+    across: Animated,
+    down: Animated,
+    springs: [Spring; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -189,6 +211,49 @@ impl Motion {
             shifting: None,
             calm: false,
             spring,
+            arc: None,
+        }
+    }
+
+    /// A phone's app going from `from` into its icon at `to`, at `speed`
+    /// times the usual pace: across, up and down and in size each on a
+    /// spring of its own. `thrown`, how fast a finger flinging it home had
+    /// it going, across, down, wider and taller in a second, sends it on
+    /// up a moment, no slower and little faster than a set speed.
+    pub fn into_icon(
+        from: Pose,
+        to: Pose,
+        thrown: Option<[f64; 4]>,
+        start: Instant,
+        speed: f64,
+    ) -> Self {
+        let [across, down, shrinking] = INTO_ICON.map(|spring| spring.at_speed(speed));
+        let [x, y, w, h] = thrown.unwrap_or_default();
+        // Its middle's speed, up but never down when thrown.
+        let (across_rate, down_rate) = match thrown {
+            Some(_) => (
+                tempered(x + w / 2.0, THROWN_ACROSS),
+                -tempered((-(y + h / 2.0)).max(0.0), THROWN_UP).max(THROWN_UP.0),
+            ),
+            None => (0.0, 0.0),
+        };
+        let shrink = from.frame.size.h - to.frame.size.h;
+        let shrinking_rate = if shrink > 1.0 {
+            (-h / shrink).max(0.0)
+        } else {
+            0.0
+        };
+        let ((x0, y0), (x1, y1)) = (middle(from.frame), middle(to.frame));
+        Self {
+            // Shrinking past the icon's size would turn it inside out.
+            along: Animated::landing(0.0, shrinking_rate, 1.0, shrinking, start),
+            arc: Some(Arc {
+                across: Animated::let_go(x0, across_rate, x1, across, start),
+                down: Animated::let_go(y0, down_rate, y1, down, start),
+                springs: [across, down],
+            }),
+            spring: shrinking,
+            ..Self::new(Kind::Minimize, from, Some(to), start, speed)
         }
     }
 
@@ -204,6 +269,23 @@ impl Motion {
     /// window sent elsewhere on its way is not stopped first.
     #[must_use]
     pub fn carrying(mut self, rate: [f64; 4], now: Instant) -> Self {
+        if let Some(arc) = &mut self.arc {
+            // Into its icon, its middle goes on as fast as it went.
+            let [x, y, w, h] = rate;
+            let [across, down] = arc.springs;
+            let on = |part: Animated, more: f64, spring| {
+                Animated::let_go(
+                    part.value(now),
+                    part.velocity(now) + more,
+                    part.target(),
+                    spring,
+                    now,
+                )
+            };
+            arc.across = on(arc.across, x + w / 2.0, across);
+            arc.down = on(arc.down, y + h / 2.0, down);
+            return self;
+        }
         if !self.calm && rate.iter().any(|side| side.abs() >= 1.0) {
             self.carried = Some(Carried {
                 rate,
@@ -223,6 +305,9 @@ impl Motion {
 
     pub fn done(&self, now: Instant) -> bool {
         self.along.done(now)
+            && self
+                .arc
+                .is_none_or(|arc| arc.across.done(now) && arc.down.done(now))
             && self.carried.is_none_or(|carried| carried.drift.done(now))
             && self.shifting.is_none_or(|shifting| shifting.done(now))
     }
@@ -232,6 +317,14 @@ impl Motion {
     /// speed it has, and so keeps up with one told to be elsewhere again
     /// each frame.
     pub fn retarget(&mut self, to: Pose, spring: Spring, now: Instant) {
+        if let Some(arc) = &mut self.arc {
+            let (x, y) = middle(to.frame);
+            let [across, down] = arc.springs;
+            arc.across = arc.across.toward(x, across, now);
+            arc.down = arc.down.toward(y, down, now);
+            self.to = Some(to);
+            return;
+        }
         if let Some(was) = self.to {
             let end = self.shifting.unwrap_or_else(|| AnimatedRect::at(was.frame));
             self.shifting = Some(end.toward(to.frame, spring, now));
@@ -245,6 +338,10 @@ impl Motion {
         self.from.frame.loc += by;
         if let Some(to) = &mut self.to {
             to.frame.loc += by;
+        }
+        if let Some(arc) = &mut self.arc {
+            arc.across = arc.across.shifted(by.x);
+            arc.down = arc.down.shifted(by.y);
         }
     }
 
@@ -314,6 +411,18 @@ impl Motion {
         }
         let (from, to) = (self.from.frame, self.end(now, here).frame);
         let going = self.along.velocity(now);
+        if let Some(arc) = self.arc {
+            let (wider, taller) = (
+                (to.size.w - from.size.w) * going,
+                (to.size.h - from.size.h) * going,
+            );
+            return [
+                arc.across.velocity(now) - wider / 2.0,
+                arc.down.velocity(now) - taller / 2.0,
+                wider,
+                taller,
+            ];
+        }
         let mut rate = [
             (to.loc.x - from.loc.x) * going,
             (to.loc.y - from.loc.y) * going,
@@ -362,6 +471,12 @@ impl Motion {
             Kind::Restore | Kind::Unbend => smoothstep(0.0, 0.25, along),
         };
         let mut pose = self.from.toward(to, along, faded.clamp(0.0, 1.0));
+        if let Some(arc) = self.arc {
+            let (x, y) = (arc.across.value(now), arc.down.value(now));
+            let size = pose.frame.size;
+            pose.frame.loc = (x - size.w / 2.0, y - size.h / 2.0).into();
+            return pose;
+        }
         if let Some(carried) = self.carried {
             let drifted = carried.drift.value(now);
             let [across, down, wider, taller] = carried.rate.map(|side| side * drifted);
@@ -417,6 +532,29 @@ pub(crate) fn mix(from: f64, to: f64, along: f64) -> f64 {
     from + (to - from) * along
 }
 
+fn middle(frame: Rectangle<f64, Logical>) -> (f64, f64) {
+    (
+        frame.loc.x + frame.size.w / 2.0,
+        frame.loc.y + frame.size.h / 2.0,
+    )
+}
+
+fn tempered(speed: f64, (least, most): (f64, f64)) -> f64 {
+    let fast = speed.abs();
+    let kept = if fast < least {
+        least
+    } else if fast <= most {
+        fast
+    } else {
+        most + (fast - most).powf(1.0 / FALL_OFF)
+    };
+    if speed == 0.0 {
+        0.0
+    } else {
+        kept.copysign(speed)
+    }
+}
+
 pub(crate) fn smoothstep(from: f64, to: f64, value: f64) -> f64 {
     let t = ((value - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -469,6 +607,77 @@ mod tests {
         let early = motion.pose(after(start, 100), here);
         assert!((early.alpha - 1.0).abs() < 1e-6);
         assert!(early.frame.size.w < 300.0);
+    }
+
+    fn going_home() -> (Pose, Pose) {
+        let here = pose(0, 0, 400, 800);
+        let icon = here.iconified(Rectangle::new((40, 700).into(), (40, 80).into()));
+        (here, icon)
+    }
+
+    fn middle(pose: Pose) -> (f64, f64) {
+        let frame = pose.frame;
+        (
+            frame.loc.x + frame.size.w / 2.0,
+            frame.loc.y + frame.size.h / 2.0,
+        )
+    }
+
+    fn rise(up: f64) -> f64 {
+        let start = Instant::now();
+        let (here, icon) = going_home();
+        let motion = Motion::into_icon(here, icon, Some([0.0, -up, 0.0, 0.0]), start, 1.0);
+        let set_out = middle(here).1;
+        (0..60)
+            .map(|step| set_out - middle(motion.pose(after(start, step * 5), here)).1)
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn an_app_thrown_home_slowly_still_sets_out_up_before_it_turns_into_its_icon() {
+        assert!(rise(50.0) > 1.0, "{}", rise(50.0));
+        assert!((rise(50.0) - rise(0.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_app_thrown_home_fast_rises_little_more_than_at_a_set_speed() {
+        let (usual, wild) = (rise(2000.0), rise(20_000.0));
+        assert!(wild > usual && wild < usual * 3.0, "{usual} {wild}");
+    }
+
+    #[test]
+    fn an_app_flung_home_fast_shrinks_no_smaller_than_its_icon() {
+        let start = Instant::now();
+        let (here, icon) = going_home();
+        let thrown = [-3000.0, -6000.0, -8000.0, -16_000.0];
+        // Played slowly, as when animations are slowed down, the finger's
+        // speed is all the greater for the springs.
+        let motion = Motion::into_icon(here, icon, Some(thrown), start, 0.1);
+        for step in 0..400 {
+            let size = motion.pose(after(start, step * 20), here).frame.size;
+            assert!(
+                size.w >= icon.frame.size.w - 1e-6 && size.h >= icon.frame.size.h - 1e-6,
+                "{size:?} at {} ms",
+                step * 20
+            );
+        }
+    }
+
+    #[test]
+    fn an_app_going_into_its_icon_shrinks_ahead_of_moving_there() {
+        let start = Instant::now();
+        let (here, icon) = going_home();
+        let motion = Motion::into_icon(here, icon, None, start, 1.0);
+        let shown = motion.pose(after(start, 80), here);
+        let shrunk =
+            (here.frame.size.w - shown.frame.size.w) / (here.frame.size.w - icon.frame.size.w);
+        let (from, to, at) = (middle(here), middle(icon), middle(shown));
+        let across = (at.0 - from.0) / (to.0 - from.0);
+        let down = (at.1 - from.1) / (to.1 - from.1);
+        assert!(shrunk > across && across > down, "{shrunk} {across} {down}");
+        let end = after(start, 3000);
+        assert!(motion.done(end));
+        assert_eq!(motion.pose(end, here).frame, icon.frame);
     }
 
     #[test]

@@ -176,6 +176,15 @@ impl Animated {
         self.to
     }
 
+    /// As it is, moved by `by` along with where it goes.
+    #[must_use]
+    pub fn shifted(self, by: f64) -> Self {
+        Self {
+            to: self.to + by,
+            ..self
+        }
+    }
+
     pub fn value(&self, now: Instant) -> f64 {
         self.to + self.moving(now).0
     }

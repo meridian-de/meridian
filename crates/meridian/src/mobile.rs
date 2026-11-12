@@ -88,6 +88,25 @@ impl State {
         })
     }
 
+    pub(crate) fn going_home_motion(
+        &self,
+        from: crate::animation::Pose,
+        to: crate::animation::Pose,
+        thrown: Option<[f64; 4]>,
+    ) -> Option<crate::animation::Motion> {
+        let animations = &self.shell.desktop.animations;
+        animations.enabled.then(|| {
+            crate::animation::Motion::into_icon(
+                from,
+                to,
+                thrown,
+                std::time::Instant::now(),
+                animations.speed,
+            )
+            .calmed(animations.reduced)
+        })
+    }
+
     pub(crate) fn mobile_output(&self) -> Option<Output> {
         self.shell
             .desktop

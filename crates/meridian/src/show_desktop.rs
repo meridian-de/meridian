@@ -49,17 +49,19 @@ impl State {
                     .and_then(|overview| overview.pose(id, now, pose))
                     .unwrap_or(pose)
             });
-            let to = from
-                .and_then(|from| self.mobile_home(id, from))
-                .or_else(|| self.aside_pose(id));
-            // Flung home, it sets out as fast as the finger carried it.
-            let motion = from
-                .zip(to)
-                .and_then(|(from, to)| self.paced_motion(id, Kind::Minimize, from, Some(to)))
-                .map(|motion| match &closing {
-                    Some(overview) => motion.carrying(overview.carried_rate(now), now),
-                    None => motion,
-                });
+            let home = from.and_then(|from| self.mobile_home(id, from));
+            let motion = match (from, home) {
+                // Flung home, it sets out as fast as the finger carried it.
+                (Some(from), Some(home)) => self.going_home_motion(
+                    from,
+                    home,
+                    closing.as_ref().map(|overview| overview.carried_rate(now)),
+                ),
+                (Some(from), None) => self
+                    .aside_pose(id)
+                    .and_then(|to| self.paced_motion(id, Kind::Minimize, from, Some(to))),
+                (None, _) => None,
+            };
             if let Some(window) = self.shell.window_mut(id) {
                 window.aside = true;
                 window.set_out(motion.as_ref());

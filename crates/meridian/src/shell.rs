@@ -150,7 +150,12 @@ impl State {
             to.frame.loc.y += down;
             (Kind::Close, to)
         };
-        if let Some(motion) = self.shell.motion(kind, from, Some(to)) {
+        let motion = if icon.is_some() && kind == Kind::Minimize {
+            self.going_home_motion(from, to, None)
+        } else {
+            self.shell.motion(kind, from, Some(to))
+        };
+        if let Some(motion) = motion {
             self.shell.closing.push(Closing {
                 snapshot,
                 motion: rate.map_or(motion, |rate| motion.carrying(rate, now)),
