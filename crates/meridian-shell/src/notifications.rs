@@ -29,10 +29,12 @@ use crate::{
     schedule::{Keys, Schedule},
 };
 use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::Feel;
 
 const PATH: &str = "/org/freedesktop/Notifications";
 const DOTS: &str = "dots";
 const NO_DOTS: &str = "apps-without-dots";
+const NO_VIBRATION: &str = "apps-without-vibration";
 const INTERFACE: &str = "org.freedesktop.Notifications";
 const LOCK_SCREEN: &str = "org.meridian.Notifications";
 const INTROSPECTION: &str = r#"<node>
@@ -261,6 +263,8 @@ type BannerFollowers = RefCell<Vec<Box<dyn Fn(Banner)>>>;
 pub struct Notifications {
     settings: Option<gio::Settings>,
     dot_settings: Option<gio::Settings>,
+    display: meridian_toolkit::Display,
+    urgent: Cell<Option<u32>>,
     _quiet_hours: Option<Rc<Schedule>>,
     connection: RefCell<Option<gio::DBusConnection>>,
     owner: RefCell<Option<gio::OwnerId>>,
@@ -276,12 +280,14 @@ pub struct Notifications {
 }
 
 impl Notifications {
-    pub fn new() -> Rc<Self> {
+    pub fn new(display: &meridian_toolkit::Display) -> Rc<Self> {
         let settings = settings_if_installed("org.gnome.desktop.notifications");
         let notifications = Rc::new(Self {
             _quiet_hours: quiet_hours(settings.as_ref()),
             settings,
             dot_settings: settings_if_installed("org.meridian.notifications"),
+            display: display.clone(),
+            urgent: Cell::new(None),
             connection: RefCell::default(),
             owner: RefCell::default(),
             registrations: RefCell::default(),
@@ -637,11 +643,36 @@ impl Notifications {
         if !quiet && (allowed.banners || notification.critical) {
             self.tell(Banner::Came(notification.id));
         }
-        if !quiet && allowed.sound {
-            alerts::play(&hints);
+        if !quiet && allowed.sound && alerts::play(&hints) {
+            self.buzz(&notification);
         }
         self.changed();
         Some(notification.id)
+    }
+
+    fn buzz(&self, notification: &Notification) {
+        let off = self.dot_settings.as_ref().is_some_and(|settings| {
+            settings
+                .strv(NO_VIBRATION)
+                .iter()
+                .any(|app| app.as_str() == notification.settings)
+        });
+        if off {
+            return;
+        }
+        if notification.critical {
+            self.urgent.set(Some(notification.id));
+            self.display.feel(Feel::Urgent);
+        } else {
+            self.display.feel(Feel::Notification);
+        }
+    }
+
+    fn calm(&self, id: u32) {
+        if self.urgent.get() == Some(id) {
+            self.urgent.set(None);
+            self.display.stop_feeling();
+        }
     }
 
     fn keep(self: &Rc<Self>) {
@@ -776,6 +807,7 @@ impl Notifications {
         if !removed {
             return;
         }
+        self.calm(id);
         self.tell(Banner::Went(id));
         self.keep();
         self.changed();
@@ -797,6 +829,7 @@ impl Notifications {
             })
             .collect();
         for &id in &ids {
+            self.calm(id);
             self.tell(Banner::Went(id));
         }
         self.keep();
@@ -816,6 +849,7 @@ impl Notifications {
         };
         self.emit(INTERFACE, "ActionInvoked", Some(&(id, action).to_variant()));
         if notification.resident {
+            self.calm(id);
             self.tell(Banner::Went(id));
         } else {
             self.close(id, Reason::Dismissed);

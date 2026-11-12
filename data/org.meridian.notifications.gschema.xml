@@ -28,5 +28,10 @@
       <summary>Apps with no notification dots</summary>
       <description>The apps whose icons show no dot, by the names their notification settings go by.</description>
     </key>
+    <key name="apps-without-vibration" type="as">
+      <default>[]</default>
+      <summary>Apps whose notifications do not vibrate</summary>
+      <description>On a device with a vibration motor, the apps whose notifications making a sound do not buzz too, by the names their notification settings go by.</description>
+    </key>
   </schema>
 </schemalist>

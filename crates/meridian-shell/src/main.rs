@@ -160,7 +160,7 @@ fn main() -> glib::ExitCode {
         apps::start_from(&display);
         std::mem::forget(application.hold());
         gtk_loupe::keep_hidden();
-        let notifications = notifications::Notifications::new();
+        let notifications = notifications::Notifications::new(&display);
         let screenshots = Screenshots::new(&display, &wayland, application);
         let questions = Rc::new(Questions::new(&display));
         let shell = Rc::new(Shell {

@@ -17,8 +17,9 @@ use glib::{
     variant::{ObjectPath, ToVariant},
 };
 use meridian_testing::{
-    Call, Client, Compositor, ICCID, Image, KeyAction, MODEM_PATH, ModemManager, PIN, PLAYER_PATH,
-    PUK, Properties, Service, ServiceBuilder, Session, Song, Tailscaled, Window, wait_until,
+    Call, Client, Compositor, Fake, ICCID, Image, KeyAction, MODEM_PATH, ModemManager, PIN,
+    PLAYER_PATH, PUK, Properties, Service, ServiceBuilder, Session, Song, Tailscaled, Window,
+    wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -2156,6 +2157,19 @@ fn dark_style_is_switched_on() {
 }
 
 #[test]
+fn a_tile_turned_ticks_the_motor() {
+    let center = Center::start();
+    center.session.compositor().fake(Fake::Motor(true));
+    center.open_menu();
+    center.session.compositor().settle();
+    assert_eq!(center.session.compositor().felt(), Vec::<String>::new());
+    center.click(DARK_STYLE);
+    let mut felt = Vec::new();
+    wait_felt(&center, &mut felt, |felt| !felt.is_empty());
+    assert_eq!(felt, ["control"]);
+}
+
+#[test]
 fn night_light_is_switched_on() {
     let center = Center::start();
     center.open_menu();
@@ -3864,6 +3878,60 @@ fn a_banner_being_answered_stays_as_more_come() {
     compositor.type_text("Later");
     compositor.tap("Return");
     notifier.wait_heard("Replied Later");
+}
+
+fn wait_felt(center: &Center, felt: &mut Vec<String>, enough: impl Fn(&[String]) -> bool) {
+    wait_until("the motor felt", || {
+        felt.extend(center.session.compositor().felt());
+        enough(felt)
+    });
+}
+
+#[test]
+fn a_notification_that_sounds_buzzes_and_a_critical_one_urgently() {
+    let center = Center::start();
+    center.session.compositor().fake(Fake::Motor(true));
+    let mut felt = Vec::new();
+    let _notifier = Notifier::send(&center.session, false);
+    wait_felt(&center, &mut felt, |felt| !felt.is_empty());
+    assert_eq!(felt, ["notification"]);
+    felt.clear();
+    let _critical = Notifier::send_from(&center.session, "Clock", true);
+    wait_felt(&center, &mut felt, |felt| !felt.is_empty());
+    assert_eq!(felt[0], "urgent");
+}
+
+#[test]
+fn an_app_s_notifications_buzz_unless_set_not_to() {
+    let center = Center::start_with(&[(
+        "org/meridian/notifications",
+        "apps-without-vibration",
+        "['tester']",
+    )]);
+    center.session.compositor().fake(Fake::Motor(true));
+    let mut felt = Vec::new();
+    let _quiet = Notifier::send(&center.session, false);
+    wait_until("a banner", || center.banner_shown());
+    let _chat = Notifier::send_from(&center.session, "Chat", false);
+    wait_felt(&center, &mut felt, |felt| !felt.is_empty());
+    thread::sleep(Duration::from_millis(300));
+    felt.extend(center.session.compositor().felt());
+    assert_eq!(felt, ["notification"], "Chat's alone");
+}
+
+#[test]
+fn a_critical_notification_acted_on_buzzes_no_more() {
+    let center = Center::start();
+    center.session.compositor().fake(Fake::Motor(true));
+    let notifier = Notifier::send(&center.session, true);
+    let mut felt = Vec::new();
+    wait_felt(&center, &mut felt, |felt| !felt.is_empty());
+    wait_until("a banner", || center.banner_shown());
+    center.click(BANNER_CLICK);
+    notifier.wait_heard("Invoked default");
+    thread::sleep(Duration::from_millis(1600));
+    felt.extend(center.session.compositor().felt());
+    assert!(felt.len() < 3, "buzzed on: {felt:?}");
 }
 
 #[test]

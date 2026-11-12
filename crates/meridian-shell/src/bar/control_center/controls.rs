@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Axis, Sides, Spring, View, column, empty, grid, label, overlay, pages, row,
+    Align, Axis, Feel, Sides, Spring, View, column, empty, grid, label, overlay, pages, row,
     style::Style, symbol,
 };
 
@@ -703,7 +703,8 @@ fn plain_tile(
     if size == Size::Small {
         return small_tile(style, icon, on, false)
             .tooltip(title.to_owned())
-            .on_press(pressed);
+            .on_press(pressed)
+            .feels(Feel::Control);
     }
     plate(
         style,
@@ -718,6 +719,7 @@ fn plain_tile(
     .sinks()
     .tooltip(title.to_owned())
     .on_press(pressed)
+    .feels(Feel::Control)
 }
 
 fn small_tile(style: &Style, icon: &str, on: bool, waiting: bool) -> View<Message> {
@@ -776,12 +778,14 @@ pub(super) fn switch_tile(
     if size == Size::Small {
         return small_tile(style, shown.icon, shown.on, shown.waiting)
             .tooltip(shown.title.clone())
-            .on_press(switched);
+            .on_press(switched)
+            .feels(Feel::Control);
     }
     let round = round_icon(style, shown.icon, shown.on, shown.waiting)
         .sinks()
         .tooltip(shown.title.clone())
         .on_press(switched)
+        .feels(Feel::Control)
         .margin(Sides {
             top: TILE_ICON_INSET,
             right: 0.0,

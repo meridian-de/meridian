@@ -131,8 +131,8 @@ pub fn allowed(notifications: Option<&gio::Settings>, entry: &str, app: &str) ->
 }
 
 /// Plays the sound a notification asks for, or the one for a message, unless
-/// it asks for none.
-pub fn play(hints: &glib::VariantDict) {
+/// it asks for none; whether it asked for one.
+pub fn play(hints: &glib::VariantDict) -> bool {
     let text = |name: &str| hints.lookup::<String>(name).ok().flatten();
     if hints
         .lookup::<bool>("suppress-sound")
@@ -140,7 +140,7 @@ pub fn play(hints: &glib::VariantDict) {
         .flatten()
         .unwrap_or(false)
     {
-        return;
+        return false;
     }
     match text("sound-file") {
         Some(file) => sounds::play_file(
@@ -150,6 +150,7 @@ pub fn play(hints: &glib::VariantDict) {
         ),
         None => sounds::play(&text("sound-name").unwrap_or_else(|| MESSAGE_SOUND.to_owned())),
     }
+    true
 }
 
 /// Plays the bell an app rang, unless the bell is off.
