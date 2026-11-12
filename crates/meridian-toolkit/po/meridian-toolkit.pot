@@ -1,0 +1,44 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the meridian-toolkit package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: meridian-toolkit 0.1.0\n"
+"Report-Msgid-Bugs-To: https://github.com/sachesi/meridian/issues\n"
+"POT-Creation-Date: 2026-11-13 01:52+0200\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=CHARSET\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: crates/meridian-toolkit/src/dialog.rs:110
+#: crates/meridian-toolkit/src/dialog.rs:313
+#: crates/meridian-toolkit/src/preferences.rs:181
+msgid "Close"
+msgstr ""
+
+#: crates/meridian-toolkit/src/preferences.rs:174
+msgid "Minimize"
+msgstr ""
+
+#: crates/meridian-toolkit/src/preferences.rs:176
+msgid "Restore"
+msgstr ""
+
+#: crates/meridian-toolkit/src/preferences.rs:178
+msgid "Maximize"
+msgstr ""
+
+#: crates/meridian-toolkit/src/rows.rs:543
+msgid "Decrease"
+msgstr ""
+
+#: crates/meridian-toolkit/src/rows.rs:545
+msgid "Increase"
+msgstr ""

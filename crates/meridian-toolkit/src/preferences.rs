@@ -3,7 +3,7 @@
 //! measured as libadwaita measures its own.
 
 use gio::prelude::*;
-use meridian_i18n::gettext;
+use crate::i18n::gettext;
 use meridian_style::{DIM, Style};
 
 use crate::access::Role;

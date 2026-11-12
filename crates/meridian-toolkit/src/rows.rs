@@ -2,7 +2,7 @@
 //! a choice among a few.
 
 use meridian_canvas::Point;
-use meridian_i18n::gettext;
+use crate::i18n::gettext;
 use meridian_style::{DIM, DISABLED, Scheme, Style, Tier};
 
 use crate::{

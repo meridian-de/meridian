@@ -4,7 +4,7 @@
 //! all but the toast.
 
 use meridian_canvas::Point;
-use meridian_i18n::gettext;
+use crate::i18n::gettext;
 use meridian_style::{DISABLED, Scheme, Style};
 
 use crate::access::Role;

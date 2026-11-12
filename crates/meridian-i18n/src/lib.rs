@@ -1,11 +1,12 @@
-//! The translations of the session's programs, all from one catalog, and
-//! messages with named placeholders that a translation may reorder.
+//! The translations of the session's programs, from one catalog, binding
+//! for the toolkit's own catalog, and messages with named placeholders
+//! that a translation may reorder.
 //!
 //! The gettext functions are called by their bare names, as xgettext only
 //! finds calls written that way: `use meridian_i18n::gettext;` and then
 //! `gettext("Lock")`.
 
-pub use gettextrs::{gettext, ngettext, pgettext};
+pub use gettextrs::{dgettext, gettext, ngettext, pgettext};
 
 /// The catalog every program of the session translates from.
 pub const DOMAIN: &str = "meridian";
@@ -15,14 +16,22 @@ const LOCALEDIR: &str = match option_env!("LOCALEDIR") {
     None => "/usr/share/locale",
 };
 
-/// Binds the catalog. GTK sets the locale when it starts up, so nothing
-/// is translated before that.
+/// Binds the catalog and makes it the process's. GTK sets the locale when
+/// it starts up, so nothing is translated before that.
 pub fn init() {
-    if let Err(error) = gettextrs::bindtextdomain(DOMAIN, LOCALEDIR)
-        .and_then(|_| gettextrs::bind_textdomain_codeset(DOMAIN, "UTF-8"))
-        .and_then(|_| gettextrs::textdomain(DOMAIN))
+    bind(DOMAIN);
+    if let Err(error) = gettextrs::textdomain(DOMAIN) {
+        tracing::warn!("choosing the translations of {DOMAIN}: {error}");
+    }
+}
+
+/// Binds the catalog `domain`, to translate from with `dgettext`, leaving
+/// the process's own as it is.
+pub fn bind(domain: &str) {
+    if let Err(error) = gettextrs::bindtextdomain(domain, LOCALEDIR)
+        .and_then(|_| gettextrs::bind_textdomain_codeset(domain, "UTF-8"))
     {
-        tracing::warn!("binding the translations in {LOCALEDIR}: {error}");
+        tracing::warn!("binding the translations of {domain} in {LOCALEDIR}: {error}");
     }
 }
 

@@ -18,6 +18,7 @@ mod entry;
 mod export;
 mod focus;
 mod haptics;
+mod i18n;
 mod image;
 mod input;
 mod launch;

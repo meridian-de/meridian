@@ -40,6 +40,8 @@ helpers := "meridian-daemon meridian-dmem meridian-keyboard meridian-keyring mer
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
 # A desktop entry with the translations of po/ merged in, on standard output.
 translated := "msgfmt --desktop -d po -o - --template"
+# The toolkit's catalogue, packaged with it.
+toolkit_po := "crates/meridian-toolkit/po"
 version := `sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1`
 issues := "https://github.com/sachesi/meridian/issues"
 
@@ -73,6 +75,7 @@ check:
     {{paths}} data/org.meridian.Settings.desktop.in > {{check_dir}}/org.meridian.Settings.desktop
     desktop-file-validate {{check_dir}}/org.meridian.Settings.desktop
     for lang in $(cat po/LINGUAS); do msgfmt --check -o /dev/null po/$lang.po; done
+    for lang in $(cat {{toolkit_po}}/LINGUAS); do msgfmt --check -o /dev/null {{toolkit_po}}/$lang.po; done
 
 # Every crate's tests. They run a headless compositor on the GPU's render node.
 test:
@@ -87,20 +90,27 @@ unit-test:
 deny:
     cargo deny check
 
-# Regenerate po/meridian.pot from the sources, desktop entries and schemas.
+# Regenerate po/meridian.pot from the sources, desktop entries and schemas,
+# and the toolkit's own template from its sources.
 pot:
     xgettext --force-po --from-code=UTF-8 --package-name=meridian --package-version={{version}} \
         --msgid-bugs-address={{issues}} --add-comments=Translators --sort-by-file \
         --keyword=gettext_f --keyword=ngettext_f:1,2 --keyword=gettext_noop -o po/meridian.pot \
-        $(git ls-files 'crates/*/src/*.rs' 'crates/*/src/**/*.rs' | sort)
+        $(git ls-files 'crates/*/src/*.rs' 'crates/*/src/**/*.rs' | grep -v '^crates/meridian-toolkit/' | sort)
+    xgettext --force-po --from-code=UTF-8 --package-name=meridian-toolkit --package-version={{version}} \
+        --msgid-bugs-address={{issues}} --add-comments=Translators --sort-by-file \
+        -o {{toolkit_po}}/meridian-toolkit.pot \
+        $(git ls-files 'crates/meridian-toolkit/src/*.rs' | sort)
     xgettext --join-existing --from-code=UTF-8 --language=Desktop --sort-by-file -o po/meridian.pot \
         data/*.desktop.in data/item-menu/*.desktop.in
     xgettext --join-existing --from-code=UTF-8 --sort-by-file -o po/meridian.pot data/*.gschema.xml
 
-# Merge the template into every po/<lang>.po listed in po/LINGUAS.
+# Merge the templates into every po/<lang>.po listed in po/LINGUAS, and the
+# toolkit's into its own.
 po: pot
     for lang in $(cat po/LINGUAS); do msgmerge --update --backup=none --quiet po/$lang.po po/meridian.pot; done
     for lang in $(cat po/LINGUAS); do msgfmt --statistics -o /dev/null po/$lang.po; done
+    for lang in $(cat {{toolkit_po}}/LINGUAS); do msgmerge --update --backup=none --quiet {{toolkit_po}}/$lang.po {{toolkit_po}}/meridian-toolkit.pot; done
 
 # Install the release build. Does not build: run `just build` first.
 install:
@@ -172,6 +182,7 @@ install:
     {{paths}} data/org.meridian.Daemon.service.in > {{datadir}}/dbus-1/services/org.meridian.Daemon.service
     {{paths}} data/org.freedesktop.impl.portal.desktop.meridian.service.in > {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     for lang in $(cat po/LINGUAS); do install -d {{datadir}}/locale/$lang/LC_MESSAGES; msgfmt -o {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo po/$lang.po; done
+    for lang in $(cat {{toolkit_po}}/LINGUAS); do install -d {{datadir}}/locale/$lang/LC_MESSAGES; msgfmt -o {{datadir}}/locale/$lang/LC_MESSAGES/meridian-toolkit.mo {{toolkit_po}}/$lang.po; done
     # A staged install (DESTDIR) leaves the caches to the package manager's triggers.
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
@@ -207,6 +218,7 @@ uninstall:
     for socket in meridian-keyring meridian-keyring-ssh; do rm -f {{userunitdir}}/$socket.socket {{userunitdir}}/sockets.target.wants/$socket.socket; done
     rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     for lang in $(cat po/LINGUAS); do rm -f {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo; done
+    for lang in $(cat {{toolkit_po}}/LINGUAS); do rm -f {{datadir}}/locale/$lang/LC_MESSAGES/meridian-toolkit.mo; done
     glib-compile-schemas {{datadir}}/glib-2.0/schemas || true
     update-desktop-database -q {{datadir}}/applications || true
     gtk-update-icon-cache -qtf {{datadir}}/icons/hicolor || true
