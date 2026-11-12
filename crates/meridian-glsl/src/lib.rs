@@ -136,9 +136,6 @@ pub enum ShaderError {
     Refused { what: String, said: String },
     #[error("{path} preprocessed is not UTF-8")]
     NotText { path: PathBuf },
-    /// The SPIR-V is included from it by a string literal.
-    #[error("the out dir {path} is not UTF-8")]
-    OutNotText { path: PathBuf },
     /// A declaration [`translate`] does not carry over, with its line.
     #[error("{what}: {line}")]
     NotCarried { what: &'static str, line: String },

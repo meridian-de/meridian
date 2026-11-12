@@ -4,9 +4,9 @@
 use drm_fourcc::DrmFourcc;
 use meridian_vulkan::{self as vulkan, Renderer, Texture, VulkanError};
 
-/// The renderer's shaders, put together and compiled by build.rs.
+/// The renderer's shaders, kept compiled by tests/programs.rs.
 pub mod programs {
-    include!(concat!(env!("OUT_DIR"), "/shaders/programs.rs"));
+    include!("programs/programs.rs");
 }
 
 /// Opens the GPU with render node `node`, or the software device, and

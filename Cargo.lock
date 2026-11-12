@@ -3063,6 +3063,7 @@ dependencies = [
  "resvg",
  "rustix 1.1.5",
  "skrifa 0.48.0",
+ "tempfile",
  "thiserror",
  "tiny-skia-path",
  "tracing",

@@ -30,6 +30,13 @@ pub struct Program {
     defines: &'static [&'static str],
 }
 
+impl Program {
+    /// Its name, which its SPIR-V file and module are named after.
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+}
+
 /// A program `name` that draws a texture, from `file`.
 pub const fn texture(name: &'static str, file: &'static str) -> Program {
     Program {
@@ -119,7 +126,8 @@ fn read(path: &Path) -> Result<String, ShaderError> {
 }
 
 /// Each of `programs` compiled into `out`, and the Rust code of their
-/// modules and of `ALL`, which lists every one. Their files and pieces are
+/// modules and of `ALL`, which lists every one, to be put in `out` too: it
+/// includes the SPIR-V from beside it. Their files and pieces are
 /// read from the first of `dirs` that has each, with each of `values` put
 /// in place of its name.
 ///
@@ -135,9 +143,6 @@ pub fn build(
         println!("cargo::rerun-if-changed={}", dir.display());
     }
     let sources = Sources { dirs, values };
-    let out_name = out.to_str().ok_or_else(|| ShaderError::OutNotText {
-        path: out.to_owned(),
-    })?;
     let mut code = String::new();
     let mut taken: Vec<Vec<Uniform>> = Vec::new();
     for program in programs {
@@ -159,7 +164,6 @@ pub fn build(
             program,
             &translated.uniforms,
             translated.size,
-            out_name,
             same_as,
         ));
         if !same_as {
@@ -190,14 +194,14 @@ fn rust_type(ty: Ty) -> &'static str {
     }
 }
 
-fn module(program: &Program, uniforms: &[Uniform], size: u32, out: &str, same_as: bool) -> String {
+fn module(program: &Program, uniforms: &[Uniform], size: u32, same_as: bool) -> String {
     let name = program.name;
     let sampled = program.kind == Kind::Texture;
     let mut code = format!(
         "pub mod {name} {{\n\
          \x20   pub const SHADER: meridian_vulkan::Shader = meridian_vulkan::Shader {{\n\
          \x20       name: \"{name}\",\n\
-         \x20       spirv: include_bytes!(\"{out}/{name}.frag.spv\"),\n\
+         \x20       spirv: include_bytes!(\"{name}.frag.spv\"),\n\
          \x20       sampled: {sampled},\n\
          \x20       params: {size},\n\
          \x20   }};\n\n"
