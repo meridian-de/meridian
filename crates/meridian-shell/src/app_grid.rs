@@ -734,8 +734,29 @@ impl Grid {
     }
 
     fn start(&mut self, app: &gio_unix::DesktopAppInfo) {
-        apps::launch(app, false);
+        match self.home.as_ref().and(self.window_of(app)) {
+            Some(window) => self.shell.wayland.activate(window),
+            None => apps::launch(app, false),
+        }
         self.started(app);
+    }
+
+    fn window_of(&self, app: &gio_unix::DesktopAppInfo) -> Option<u32> {
+        let id = gio::prelude::AppInfoExt::id(app)?;
+        self.shell
+            .wayland
+            .windows()
+            .into_iter()
+            .filter(|window| window.parent.is_none())
+            .filter(|window| {
+                self.shell
+                    .apps
+                    .for_app_id(&window.app_id)
+                    .and_then(|found| gio::prelude::AppInfoExt::id(&found))
+                    .is_some_and(|found| found == id)
+            })
+            .max_by_key(|window| (window.last_active, window.id))
+            .map(|window| window.id)
     }
 
     fn started(&mut self, app: &gio_unix::DesktopAppInfo) {

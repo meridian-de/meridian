@@ -553,6 +553,32 @@ fn a_mobile_display_s_home_starts_the_apps_not_in_its_dock() {
 }
 
 #[test]
+fn a_tap_on_home_brings_back_the_window_of_an_app_running() {
+    let dock = Dock::start_mobile(
+        Dock::builder()
+            .size(400, 869)
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/dock",
+                "app-grid-order",
+                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+            ),
+    );
+    wait_until("an icon on home", || dock.first_home_icon().is_some());
+    dock.settle();
+    let (x, y) = dock.first_home_icon().expect("an icon on home");
+    let (_beta_window, beta) = dock.open(BETA);
+    wait_until("the app focused", || dock.focused(beta.id));
+    dock.session.compositor().chord(&["Super_L", "a"]);
+    wait_until("home", || !dock.focused(beta.id));
+    dock.settle();
+    dock.click((x + 4, y + 12));
+    wait_until("the app's window back", || dock.focused(beta.id));
+    pause(500);
+    assert_eq!(dock.launches(BETA), 0, "the app started again");
+}
+
+#[test]
 fn home_tells_where_a_window_s_app_has_its_icon() {
     let dock = Dock::start_mobile(
         Dock::builder()
