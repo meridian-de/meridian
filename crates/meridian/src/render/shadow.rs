@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use foldhash::HashMap;
 
 use meridian_kms::drm::buffer::DrmFourcc;
+use meridian_style::{ShadowLayer, WindowShadow};
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use super::OutputElement;
@@ -40,44 +41,25 @@ struct Look {
     tucked: f64,
 }
 
-// libadwaita's own window shadows, measured and fitted, so that frames drawn
-// here and by clients look alike side by side.
-const ACTIVE: Look = Look {
-    layers: [
+const fn window(shadow: WindowShadow) -> Look {
+    const fn layer(layer: ShadowLayer) -> Layer {
         Layer {
-            spread: 2.0,
-            deviation: 2.2,
-            alpha: 0.094,
-        },
-        Layer {
-            spread: 7.0,
-            deviation: 5.6,
-            alpha: 0.12,
-        },
-    ],
-    outline: 0.05,
-    radius: CORNER_RADIUS,
-    drop: 0.0,
-    tucked: 1.0,
-};
-const INACTIVE: Look = Look {
-    layers: [
-        Layer {
-            spread: 7.6,
-            deviation: 3.2,
-            alpha: 0.039,
-        },
-        Layer {
-            spread: -4.7,
-            deviation: 6.6,
-            alpha: 0.129,
-        },
-    ],
-    outline: 0.048,
-    radius: CORNER_RADIUS,
-    drop: 0.0,
-    tucked: 1.0,
-};
+            spread: layer.spread as f64,
+            deviation: layer.deviation as f64,
+            alpha: layer.alpha as f64,
+        }
+    }
+    Look {
+        layers: [layer(shadow.layers[0]), layer(shadow.layers[1])],
+        outline: shadow.outline as f64,
+        radius: CORNER_RADIUS,
+        drop: 0.0,
+        tucked: 1.0,
+    }
+}
+
+const ACTIVE: Look = window(WindowShadow::ACTIVE);
+const INACTIVE: Look = window(WindowShadow::INACTIVE);
 
 impl Look {
     /// A card's: 0 4px 16px black at 0.2.
