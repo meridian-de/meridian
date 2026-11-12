@@ -1,5 +1,6 @@
 //! The bar and the dock of a Mobile display, which meridian-shell reads
-//! there in place of the panel's and the dock's own settings.
+//! there in place of the panel's and the dock's own settings, and the
+//! handle over its bottom edge.
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
@@ -148,6 +149,19 @@ impl Page for Mobile {
             )
             .key("home"),
             group(style, gettext("Dock"), "", dock).key("dock"),
+            group(
+                style,
+                gettext("Bottom Edge"),
+                "",
+                [switch(
+                    style,
+                    mobile,
+                    "gesture-handle",
+                    gettext("Gesture Handle"),
+                    gettext("Marks where a swipe up goes home; apps end above it"),
+                )],
+            )
+            .key("bottom-edge"),
         ])
     }
 

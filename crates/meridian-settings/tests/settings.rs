@@ -6920,6 +6920,7 @@ mod mobile {
     const SEARCH_FIELD: i32 = 453;
     const HOME_GRID: (i32, i32) = (1150, 507);
     const DOCK_STYLE: (i32, i32) = (1150, 625);
+    const GESTURE_HANDLE: i32 = 743;
 
     fn on_a_phone() -> Settings {
         Settings::start(Session::builder().size(1600, 900).setting(
@@ -7010,6 +7011,13 @@ mod mobile {
         settings.click_to_open(DOCK_STYLE.0, DOCK_STYLE.1);
         settings.keys(&["End", "Return"]);
         settings.wait_value(SCHEMA, "dock-style", "'solid'");
+    }
+
+    #[test]
+    fn the_gesture_handle_is_switched_off() {
+        let settings = on_a_phone().at(Page::Mobile);
+        settings.click(SWITCH_X, GESTURE_HANDLE);
+        settings.wait_value(SCHEMA, "gesture-handle", "false");
     }
 }
 
