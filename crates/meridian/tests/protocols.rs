@@ -65,6 +65,7 @@ const PRIVILEGED: &[&str] = &[
     "meridian_stream_workspaces_v1",
     "meridian_canvas_manager_v1",
     "meridian_hdr_manager_v1",
+    "meridian_haptics_v1",
     "zxdg_importer_v2",
 ];
 
