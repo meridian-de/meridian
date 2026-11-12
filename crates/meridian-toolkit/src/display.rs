@@ -37,6 +37,10 @@ use wayland_protocols::{
     },
     wp::input_timestamps::zv1::client::zwp_input_timestamps_manager_v1::ZwpInputTimestampsManagerV1,
     wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
+    wp::linux_dmabuf::zv1::client::{
+        zwp_linux_dmabuf_feedback_v1::{self, ZwpLinuxDmabufFeedbackV1},
+        zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+    },
     wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     xdg::{
         activation::v1::client::xdg_activation_v1::XdgActivationV1,
@@ -52,7 +56,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLay
 use crate::{
     carry::Taking,
     clipboard::Clipboard,
-    draw, lock,
+    draw,
+    drawing::Drawing,
+    lock,
     outputs::{Output, Outputs},
     picture::Pictures,
     protocol::{
@@ -73,6 +79,10 @@ pub enum Error {
     Globals(#[from] wayland_client::globals::GlobalError),
     #[error("the compositor has no {0}")]
     Missing(&'static str),
+    #[error("the compositor did not answer: {0}")]
+    Unanswered(#[from] DispatchError),
+    #[error("cannot draw: {0}")]
+    Drawing(#[from] meridian_vulkan::VulkanError),
 }
 
 /// A connection to Meridian. Its events are read on the thread-default
@@ -101,16 +111,26 @@ pub(crate) struct Shared {
 
 pub(crate) struct Globals {
     pub(crate) compositor: WlCompositor,
-    pub(crate) layer_shell: ZwlrLayerShellV1,
+    pub(crate) layer_shell: Option<ZwlrLayerShellV1>,
     pub(crate) wm_base: XdgWmBase,
-    pub(crate) canvases: MeridianCanvasManagerV1,
+    pub(crate) canvases: Canvases,
+}
+
+#[derive(Clone)]
+pub(crate) enum Canvases {
+    Compositor(MeridianCanvasManagerV1),
+    Own(Rc<Drawing>),
 }
 
 pub(crate) struct Fonts {
-    manager: MeridianCanvasManagerV1,
+    canvases: Canvases,
     handle: QueueHandle<Heard>,
-    made: HashMap<(PathBuf, u32, Vec<i16>), (FontId, MeridianCanvasFontV1)>,
+    made: HashMap<FontAsked, MadeFont>,
 }
+
+type FontAsked = (PathBuf, u32, Vec<i16>);
+
+type MadeFont = (FontId, Option<MeridianCanvasFontV1>);
 
 impl draw::Fonts for Fonts {
     fn font(&mut self, path: &Path, index: u32, coords: &[i16]) -> Option<FontId> {
@@ -118,23 +138,35 @@ impl draw::Fonts for Fonts {
         if let Some((id, _)) = self.made.get(&asked) {
             return Some(*id);
         }
-        let Some(name) = path.to_str() else {
-            tracing::warn!("cannot name {} to the compositor", path.display());
-            return None;
-        };
         let id = FontId(u32::try_from(self.made.len()).ok()?);
-        let font = self.manager.create_font(
-            id.0,
-            name.to_owned(),
-            index,
-            coords
-                .iter()
-                .flat_map(|coord| coord.to_ne_bytes())
-                .collect(),
-            &self.handle,
-            path.to_owned(),
-        );
-        self.made.insert(asked, (id, font));
+        let object = match &self.canvases {
+            Canvases::Compositor(manager) => {
+                let Some(name) = path.to_str() else {
+                    tracing::warn!("cannot name {} to the compositor", path.display());
+                    return None;
+                };
+                Some(
+                    manager.create_font(
+                        id.0,
+                        name.to_owned(),
+                        index,
+                        coords
+                            .iter()
+                            .flat_map(|coord| coord.to_ne_bytes())
+                            .collect(),
+                        &self.handle,
+                        path.to_owned(),
+                    ),
+                )
+            }
+            Canvases::Own(drawing) => {
+                if !drawing.font(id, path, index, coords) {
+                    return None;
+                }
+                None
+            }
+        };
+        self.made.insert(asked, (id, object));
         Some(id)
     }
 }
@@ -170,6 +202,7 @@ pub(crate) struct Heard {
     pub(crate) haptics: Option<MeridianHapticsV1>,
     pub(crate) motor: bool,
     pub(crate) pictured: Vec<(ImageId, Option<(u32, u32)>)>,
+    main_device: Option<u64>,
 }
 
 impl Display {
@@ -190,22 +223,18 @@ impl Display {
     }
 
     fn on(connection: Connection) -> Result<Self, Error> {
-        let (globals, queue) = registry_queue_init::<Heard>(&connection)?;
+        let (globals, mut queue) = registry_queue_init::<Heard>(&connection)?;
         let handle = queue.handle();
-        let bound = Globals {
-            compositor: globals
-                .bind(&handle, 4..=6, ())
-                .map_err(|_| Error::Missing("wl_compositor"))?,
-            layer_shell: globals
-                .bind(&handle, 1..=4, ())
-                .map_err(|_| Error::Missing("zwlr_layer_shell_v1"))?,
-            wm_base: globals
-                .bind(&handle, 3..=7, ())
-                .map_err(|_| Error::Missing("xdg_wm_base"))?,
-            canvases: globals
-                .bind(&handle, 1..=7, ())
-                .map_err(|_| Error::Missing("meridian_canvas_manager_v1"))?,
-        };
+        let compositor = globals
+            .bind(&handle, 4..=6, ())
+            .map_err(|_| Error::Missing("wl_compositor"))?;
+        let layer_shell = globals.bind(&handle, 1..=4, ()).ok();
+        let wm_base = globals
+            .bind(&handle, 3..=7, ())
+            .map_err(|_| Error::Missing("xdg_wm_base"))?;
+        let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=7, ()).ok();
+        let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
+        let dmabuf: Option<ZwpLinuxDmabufV1> = globals.bind(&handle, 3..=5, ()).ok();
         let mut heard = Heard::default();
         heard.outputs.manager = globals.bind(&handle, 3..=3, ()).ok();
         heard.outputs.layout = globals.bind(&handle, 1..=1, ()).ok();
@@ -231,13 +260,27 @@ impl Display {
                 }
             }
         });
+        let canvases = if let Some(manager) = manager {
+            Canvases::Compositor(manager)
+        } else {
+            Canvases::Own(Rc::new(own_drawing(
+                &mut queue,
+                &mut heard,
+                dmabuf.as_ref(),
+                shm.as_ref(),
+            )?))
+        };
+        let bound = Globals {
+            compositor,
+            layer_shell,
+            wm_base,
+            canvases,
+        };
         let fonts = Fonts {
-            manager: bound.canvases.clone(),
+            canvases: bound.canvases.clone(),
             handle: handle.clone(),
             made: HashMap::new(),
         };
-        let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
-        let dmabuf = globals.bind(&handle, 3..=5, ()).ok();
         let display = Self(Rc::new_cyclic(|shared| Shared {
             pictures: RefCell::new(Pictures::new(
                 bound.canvases.clone(),
@@ -261,6 +304,17 @@ impl Display {
             lost_told: RefCell::default(),
             repeat: RefCell::default(),
         }));
+        if let Canvases::Own(drawing) = &display.0.globals.canvases {
+            let weak = Rc::downgrade(&display.0);
+            drawing.wake_on_icons(move || {
+                if let Some(shared) = weak.upgrade() {
+                    if let Canvases::Own(drawing) = &shared.globals.canvases {
+                        drawing.all_due();
+                    }
+                    Self(shared).tell();
+                }
+            });
+        }
         // The outputs' names and sizes, before anything is put on them.
         display.roundtrip();
         display.read_as_events_come();
@@ -555,8 +609,19 @@ impl Display {
         self.tell();
     }
 
+    fn redraw_own(&self, drawing: &OwnDrawing) {
+        let settled = drawing.redraw(std::time::Instant::now());
+        self.flush();
+        if settled {
+            self.0.heard.borrow_mut().changed = true;
+        }
+    }
+
     pub(crate) fn tell(&self) {
         self.read_dropped();
+        if let Canvases::Own(drawing) = &self.0.globals.canvases {
+            self.redraw_own(drawing);
+        }
         self.hand_out_pictured();
         let locks: Vec<Rc<lock::Held>> = {
             let mut locks = self.0.locks.borrow_mut();
@@ -606,6 +671,23 @@ impl Display {
             }
         }
     }
+}
+
+fn own_drawing(
+    queue: &mut EventQueue<Heard>,
+    heard: &mut Heard,
+    dmabuf: Option<&ZwpLinuxDmabufV1>,
+    shm: Option<&WlShm>,
+) -> Result<Drawing, Error> {
+    let handle = queue.handle();
+    let feedback = dmabuf
+        .filter(|dmabuf| dmabuf.version() >= 4)
+        .map(|dmabuf| dmabuf.get_default_feedback(&handle, ()));
+    queue.roundtrip(heard)?;
+    if let Some(feedback) = feedback {
+        feedback.destroy();
+    }
+    Ok(Drawing::open(heard.main_device, shm.cloned(), handle)?)
 }
 
 impl Heard {
@@ -713,6 +795,21 @@ impl Dispatch<WlRegistry, GlobalListContents> for Heard {
                 heard.outputs_changed |= heard.outputs.remove(name);
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &ZwpLinuxDmabufFeedbackV1,
+        event: zwp_linux_dmabuf_feedback_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_linux_dmabuf_feedback_v1::Event::MainDevice { device } = event {
+            heard.main_device = device.try_into().ok().map(u64::from_ne_bytes);
         }
     }
 }

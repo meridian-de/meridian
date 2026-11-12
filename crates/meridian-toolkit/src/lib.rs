@@ -11,6 +11,7 @@ mod controls;
 mod dialog;
 mod display;
 mod draw;
+mod drawing;
 mod entry;
 mod export;
 mod focus;

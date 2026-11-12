@@ -7,6 +7,7 @@ use std::{
     fs::File,
     io,
     os::{fd::AsFd, unix::fs::FileExt},
+    rc::Rc,
     sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
@@ -50,7 +51,8 @@ pub use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use crate::{
-    display::{Display, Heard},
+    display::{Canvases, Display, Heard},
+    drawing::OwnCanvas,
     image::Pixels,
     lock::SessionLock,
     protocol::{
@@ -152,14 +154,15 @@ pub(crate) struct Told {
     size: Option<(u32, u32)>,
     closed: bool,
     pub(crate) input: Vec<(Input, Instant)>,
-    settled: Vec<u32>,
+    pub(crate) settled: Vec<u32>,
     covered: bool,
     behind: Option<u32>,
     tinted: Option<Tint>,
     placed: Option<Bounds>,
     /// Its role's state was set since it last committed.
     uncommitted: bool,
-    entered: Vec<WlOutput>,
+    pub(crate) entered: Vec<WlOutput>,
+    pub(crate) preferred_scale: Option<i32>,
     pub(crate) cursor: Option<Cursor>,
     window: Option<WindowState>,
     no_maximize: bool,
@@ -169,13 +172,26 @@ pub(crate) struct Told {
     shortcuts_taken_back: bool,
 }
 
+impl Told {
+    /// Whether its view has what to commit: a configure to acknowledge, or
+    /// its role's state set since it last committed.
+    pub(crate) fn awaits_commit(&self) -> bool {
+        self.configure.is_some() || self.uncommitted
+    }
+}
+
 pub(crate) type Shared = Arc<Mutex<Told>>;
 
 struct Painted {
     display: Display,
     surface: WlSurface,
-    canvas: Option<MeridianCanvasV1>,
+    canvas: Option<Canvas>,
     told: Shared,
+}
+
+enum Canvas {
+    Compositor(MeridianCanvasV1),
+    Own(Rc<OwnCanvas>),
 }
 
 impl Painted {
@@ -201,28 +217,44 @@ impl Painted {
     }
 
     fn paint(&mut self) {
+        self.paint_shown(true);
+    }
+
+    fn paint_shown(&mut self, shown: bool) {
         let shared = self.display.shared();
-        self.canvas = Some(shared.globals.canvases.get_canvas(
-            &self.surface,
-            &shared.handle,
-            Arc::clone(&self.told),
-        ));
+        self.canvas = Some(match &shared.globals.canvases {
+            Canvases::Compositor(manager) => Canvas::Compositor(manager.get_canvas(
+                &self.surface,
+                &shared.handle,
+                Arc::clone(&self.told),
+            )),
+            Canvases::Own(drawing) => {
+                Canvas::Own(drawing.canvas(&self.surface, Arc::clone(&self.told), shown))
+            }
+        });
+    }
+
+    fn compositor(&self, version: u32) -> Option<&MeridianCanvasV1> {
+        match &self.canvas {
+            Some(Canvas::Compositor(canvas)) if canvas.version() >= version => Some(canvas),
+            _ => None,
+        }
     }
 
     fn round(&self, radius: u32) {
-        if let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 3) {
+        if let Some(canvas) = self.compositor(3) {
             canvas.round(radius);
         }
     }
 
     fn pull_shut(&self, seat: &WlSeat, serial: u32) {
-        if let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 5) {
+        if let Some(canvas) = self.compositor(5) {
             canvas.pull_shut(seat, serial);
         }
     }
 
     fn pull_open(&self, seat: &WlSeat, serial: u32, pulled: Pulled) {
-        if let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 7) {
+        if let Some(canvas) = self.compositor(7) {
             let pulled = match pulled {
                 Pulled::Search => meridian_canvas_v1::Pulled::Search,
                 Pulled::ControlCenter => meridian_canvas_v1::Pulled::ControlCenter,
@@ -232,7 +264,7 @@ impl Painted {
     }
 
     fn launch_from(&self, serial: u32, [x, y, width, height]: [f32; 4]) {
-        if let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 6) {
+        if let Some(canvas) = self.compositor(6) {
             canvas.launch_from(
                 serial,
                 f64::from(x),
@@ -247,7 +279,7 @@ impl Painted {
     /// or no longer with none; committed at once, there being nothing else
     /// to commit with it.
     fn gauge(&self, size: Option<(u32, u32)>) {
-        let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 6) else {
+        let Some(canvas) = self.compositor(6) else {
             return;
         };
         let (width, height) = size.unwrap_or_default();
@@ -257,7 +289,7 @@ impl Painted {
     }
 
     fn tint(&self, asked: Option<(u32, u32, u32)>) {
-        let Some(canvas) = self.canvas.as_ref().filter(|canvas| canvas.version() >= 6) else {
+        let Some(canvas) = self.compositor(6) else {
             return;
         };
         let (width, height, below) = asked.unwrap_or_default();
@@ -275,10 +307,21 @@ impl Painted {
         for edit in edits {
             edit.write_within_limits(&mut bytes);
         }
-        if let Some(canvas) = &self.canvas {
-            for chunk in bytes.chunks(CHUNK) {
-                canvas.edit(chunk.to_vec());
+        match &self.canvas {
+            Some(Canvas::Compositor(canvas)) => {
+                for chunk in bytes.chunks(CHUNK) {
+                    canvas.edit(chunk.to_vec());
+                }
             }
+            Some(Canvas::Own(canvas)) => {
+                let now = Instant::now();
+                canvas.apply(&bytes, now);
+                if !canvas.framed() && !self.told().awaits_commit() {
+                    return;
+                }
+                canvas.draw(now);
+            }
+            None => {}
         }
         let configure = {
             let mut told = self.told();
@@ -295,9 +338,10 @@ impl Painted {
 
 impl Drop for Painted {
     fn drop(&mut self) {
-        if let Some(canvas) = &self.canvas {
+        if let Some(Canvas::Compositor(canvas)) = &self.canvas {
             canvas.destroy();
         }
+        self.canvas = None;
         self.surface.destroy();
         self.display.flush();
     }
@@ -370,12 +414,22 @@ macro_rules! showing {
 
 /// A layer surface showing a canvas.
 pub struct LayerSurface {
-    layer: ZwlrLayerSurfaceV1,
+    layer: LayerRole,
     painted: Painted,
     reach: RefCell<Option<Vec<Bounds>>>,
 }
 
 showing!(LayerSurface, layer);
+
+struct LayerRole(Option<ZwlrLayerSurfaceV1>);
+
+impl LayerRole {
+    fn ack_configure(&self, serial: u32) {
+        if let Some(layer) = &self.0 {
+            layer.ack_configure(serial);
+        }
+    }
+}
 
 impl LayerSurface {
     pub(crate) fn pull_shut(&self, seat: &WlSeat, serial: u32) {
@@ -421,7 +475,19 @@ impl LayerSurface {
             .output
             .as_deref()
             .and_then(|name| display.output(name));
-        let layer = shared.globals.layer_shell.get_layer_surface(
+        let Some(layer_shell) = &shared.globals.layer_shell else {
+            tracing::warn!(
+                "the compositor has no layer shell for {:?}",
+                options.namespace
+            );
+            painted.told().closed = true;
+            return Self {
+                layer: LayerRole(None),
+                painted,
+                reach: RefCell::new(None),
+            };
+        };
+        let layer = layer_shell.get_layer_surface(
             &painted.surface,
             output.as_ref(),
             options.layer,
@@ -436,7 +502,7 @@ impl LayerSurface {
         layer.set_margin(top, right, bottom, left);
         layer.set_keyboard_interactivity(options.keyboard);
         let mut surface = Self {
-            layer,
+            layer: LayerRole(Some(layer)),
             painted,
             reach: RefCell::new(None),
         };
@@ -463,24 +529,27 @@ impl LayerSurface {
     }
 
     pub(crate) fn reconfigure(&self, was: &LayerOptions, now: &LayerOptions) {
+        let Some(layer) = &self.layer.0 else {
+            return;
+        };
         if was.layer != now.layer && self.moves_between_layers() {
-            self.layer.set_layer(now.layer);
+            layer.set_layer(now.layer);
         }
         if was.size != now.size {
-            self.layer.set_size(now.size.0, now.size.1);
+            layer.set_size(now.size.0, now.size.1);
         }
         if was.anchor != now.anchor {
-            self.layer.set_anchor(now.anchor);
+            layer.set_anchor(now.anchor);
         }
         if was.exclusive_zone != now.exclusive_zone {
-            self.layer.set_exclusive_zone(now.exclusive_zone);
+            layer.set_exclusive_zone(now.exclusive_zone);
         }
         if was.margins != now.margins {
             let [top, right, bottom, left] = now.margins;
-            self.layer.set_margin(top, right, bottom, left);
+            layer.set_margin(top, right, bottom, left);
         }
         if was.keyboard != now.keyboard {
-            self.layer.set_keyboard_interactivity(now.keyboard);
+            layer.set_keyboard_interactivity(now.keyboard);
         }
         if was.passive != now.passive {
             self.reach(now.passive.then(Vec::new));
@@ -489,7 +558,10 @@ impl LayerSurface {
     }
 
     pub(crate) fn moves_between_layers(&self) -> bool {
-        self.layer.version() >= 2
+        self.layer
+            .0
+            .as_ref()
+            .is_some_and(|layer| layer.version() >= 2)
     }
 
     pub(crate) fn let_go(&self) {
@@ -527,7 +599,9 @@ impl LayerSurface {
 
 impl Drop for LayerSurface {
     fn drop(&mut self) {
-        self.layer.destroy();
+        if let Some(layer) = &self.layer.0 {
+            layer.destroy();
+        }
     }
 }
 
@@ -807,22 +881,28 @@ pub enum CopyError {
     Refused(String),
     #[error("cannot read what was copied: {0}")]
     Unread(#[source] Arc<io::Error>),
+    /// Why the toolkit could not draw it itself.
+    #[error("cannot draw it: {0}")]
+    Undrawn(String),
 }
 
 type CopyTold = Arc<Mutex<Option<Result<(), CopyError>>>>;
 
-struct Copying {
-    object: MeridianCanvasCopyV1,
-    buffer: WlBuffer,
-    file: File,
-    pixels: (u32, u32, u32),
-    told: CopyTold,
+enum Copying {
+    Asked {
+        object: MeridianCanvasCopyV1,
+        buffer: WlBuffer,
+        file: File,
+        pixels: (u32, u32, u32),
+        told: CopyTold,
+    },
+    Drawn(Option<Result<Pixels, CopyError>>),
 }
 
 impl CopySurface {
     pub(crate) fn new(display: &Display, size: (u32, u32), scale: u32) -> Self {
         let mut painted = Painted::new(display);
-        painted.paint();
+        painted.paint_shown(false);
         Self {
             painted,
             size,
@@ -864,14 +944,17 @@ impl CopySurface {
         ) else {
             return Err(too_large());
         };
+        if let Some(Canvas::Own(canvas)) = &self.painted.canvas {
+            let drawn = canvas
+                .pixels(self.scale, self.size)
+                .map_err(|error| CopyError::Undrawn(error.to_string()));
+            self.copying = Some(Copying::Drawn(Some(drawn)));
+            self.painted.display.shared().heard.borrow_mut().changed = true;
+            return Ok(());
+        }
         let display = &self.painted.display;
         let shared = display.shared();
-        let canvas = self
-            .painted
-            .canvas
-            .as_ref()
-            .filter(|canvas| canvas.version() >= 2)
-            .ok_or(CopyError::NotCopied)?;
+        let canvas = self.painted.compositor(2).ok_or(CopyError::NotCopied)?;
         let pictures = shared.pictures.borrow();
         let shm = pictures.shm.as_ref().ok_or(CopyError::NoShm)?;
         let file = rustix::fs::memfd_create("copy", MemfdFlags::CLOEXEC)
@@ -896,7 +979,7 @@ impl CopySurface {
         let told = Arc::default();
         let object = canvas.copy(&buffer, 0, 0, self.scale, &shared.handle, Arc::clone(&told));
         display.flush();
-        self.copying = Some(Copying {
+        self.copying = Some(Copying::Asked {
             object,
             buffer,
             file,
@@ -907,18 +990,16 @@ impl CopySurface {
     }
 
     pub(crate) fn take_copied(&mut self) -> Option<Result<Pixels, CopyError>> {
-        let copying = self.copying.as_ref()?;
-        let told = copying
-            .told
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()?;
-        let (width, height, stride) = copying.pixels;
+        let (file, (width, height, stride), told) = match self.copying.as_mut()? {
+            Copying::Asked {
+                file, pixels, told, ..
+            } => (file, *pixels, told),
+            Copying::Drawn(drawn) => return drawn.take(),
+        };
+        let told = told.lock().unwrap_or_else(PoisonError::into_inner).take()?;
         Some(told.and_then(|()| {
             let mut bytes = vec![0; stride as usize * height as usize];
-            copying
-                .file
-                .read_exact_at(&mut bytes, 0)
+            file.read_exact_at(&mut bytes, 0)
                 .map_err(|error| CopyError::Unread(Arc::new(error)))?;
             Ok(Pixels {
                 width,
@@ -932,8 +1013,10 @@ impl CopySurface {
 
 impl Drop for Copying {
     fn drop(&mut self) {
-        self.object.destroy();
-        self.buffer.destroy();
+        if let Self::Asked { object, buffer, .. } = self {
+            object.destroy();
+            buffer.destroy();
+        }
     }
 }
 
@@ -1024,7 +1107,9 @@ impl PopupSurface {
         let popup = match parent {
             Parent::Layer(layer) => {
                 let popup = xdg.get_popup(None, &positioner, handle, Arc::clone(&painted.told));
-                layer.layer.get_popup(&popup);
+                if let Some(role) = &layer.layer.0 {
+                    role.get_popup(&popup);
+                }
                 popup
             }
             Parent::Window(window) => xdg.get_popup(
@@ -1390,6 +1475,9 @@ impl Dispatch<WlSurface, Shared> for Heard {
         match event {
             wl_surface::Event::Enter { output } => told.entered.push(output),
             wl_surface::Event::Leave { output } => told.entered.retain(|on| *on != output),
+            wl_surface::Event::PreferredBufferScale { factor } => {
+                told.preferred_scale = Some(factor);
+            }
             _ => return,
         }
         heard.changed = true;

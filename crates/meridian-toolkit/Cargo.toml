@@ -12,6 +12,7 @@ publish = false
 accesskit.workspace = true
 accesskit_unix.workspace = true
 async-channel.workspace = true
+drm-fourcc.workspace = true
 gio.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
@@ -21,8 +22,10 @@ meridian-canvas.workspace = true
 meridian-i18n.workspace = true
 meridian-motion.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
+meridian-renderer.workspace = true
 meridian-style = { workspace = true, features = ["gio"] }
 meridian-text.workspace = true
+meridian-vulkan.workspace = true
 png.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "pipe", "time"] }
 thiserror.workspace = true

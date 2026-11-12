@@ -4,11 +4,12 @@
 //! as the program holds it.
 
 use std::{
+    cell::RefCell,
     fmt,
     fs::File,
     io::{self, Write},
     os::fd::{AsFd, BorrowedFd},
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::Mutex,
 };
 
@@ -27,7 +28,8 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::{
 };
 
 use crate::{
-    display::{Display, Heard},
+    display::{Canvases, Display, Heard},
+    drawing::Drawing,
     picture::Picturing,
     protocol::meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
 };
@@ -40,8 +42,37 @@ pub struct Image(Rc<Held>);
 struct Held {
     id: ImageId,
     size: (u32, u32),
-    object: MeridianCanvasImageV1,
+    object: Handed,
     connection: Connection,
+}
+
+pub(crate) enum Handed {
+    Compositor(MeridianCanvasImageV1),
+    Own {
+        id: u32,
+        drawing: Weak<Drawing>,
+        released: RefCell<Option<Box<dyn FnOnce()>>>,
+    },
+}
+
+impl Handed {
+    pub(crate) fn destroy(&self) {
+        match self {
+            Self::Compositor(object) => object.destroy(),
+            Self::Own {
+                id,
+                drawing,
+                released,
+            } => {
+                if let Some(drawing) = drawing.upgrade() {
+                    drawing.let_go_of_image(*id);
+                }
+                if let Some(released) = released.take() {
+                    released();
+                }
+            }
+        }
+    }
 }
 
 impl Image {
@@ -228,6 +259,14 @@ impl Display {
         stride: u32,
         pixels: &[u8],
     ) -> Option<Image> {
+        if let Canvases::Own(drawing) = &self.0.globals.canvases {
+            return self.own_image(
+                drawing,
+                (width, height),
+                |drawing, id| drawing.image(id, (width, height), stride, pixels),
+                None,
+            );
+        }
         self.hand_over(width, height, |pictures| {
             let shm = pictures
                 .shm
@@ -271,6 +310,14 @@ impl Display {
         plane: Dmabuf<'_>,
         released: impl FnOnce() + Send + 'static,
     ) -> Option<Image> {
+        if let Canvases::Own(drawing) = &self.0.globals.canvases {
+            return self.own_image(
+                drawing,
+                (plane.width, plane.height),
+                |drawing, id| drawing.image_of_dmabuf(id, plane),
+                Some(Box::new(released)),
+            );
+        }
         let released: Released = Mutex::new(Some(Box::new(released)));
         self.hand_over(plane.width, plane.height, move |pictures| {
             let dmabuf = pictures
@@ -314,21 +361,19 @@ impl Display {
     ) {
         let asked = self.output(output).and_then(|output| {
             let mut pictures = self.0.pictures.borrow_mut();
-            if pictures.manager.version() < 2 {
-                tracing::warn!("the compositor pictures no outputs");
-                return None;
-            }
+            let manager = match &pictures.canvases {
+                Canvases::Compositor(manager) if manager.version() >= 2 => manager.clone(),
+                _ => {
+                    tracing::warn!("the compositor pictures no outputs");
+                    return None;
+                }
+            };
             let id = pictures
                 .next_handle()
                 .inspect_err(|error| tracing::warn!("cannot picture {output:?}: {error}"))
                 .ok()?;
-            let object = pictures.manager.capture_output(
-                id.0,
-                &output,
-                u32::from(cursors),
-                &pictures.handle,
-                id,
-            );
+            let object =
+                manager.capture_output(id.0, &output, u32::from(cursors), &pictures.handle, id);
             Some((id, object))
         });
         let Some((id, object)) = asked else {
@@ -357,7 +402,7 @@ impl Display {
                 Image(Rc::new(Held {
                     id,
                     size,
-                    object: object.clone(),
+                    object: Handed::Compositor(object.clone()),
                     connection: self.0.connection.clone(),
                 }))
             });
@@ -378,11 +423,16 @@ impl Display {
         let handed = {
             let mut pictures = self.0.pictures.borrow_mut();
             make(&pictures).and_then(|(buffer, kept)| {
+                let Canvases::Compositor(manager) = pictures.canvases.clone() else {
+                    return Err(io::Error::other("the compositor draws no canvases"));
+                };
                 let id = pictures.next_handle()?;
-                let object =
-                    pictures
-                        .manager
-                        .create_image(id.0, &buffer, &pictures.handle, (width, height));
+                let object = Handed::Compositor(manager.create_image(
+                    id.0,
+                    &buffer,
+                    &pictures.handle,
+                    (width, height),
+                ));
                 if kept == Kept::Copied {
                     buffer.destroy();
                 }
@@ -397,6 +447,35 @@ impl Display {
             id,
             size: (width, height),
             object,
+            connection: self.0.connection.clone(),
+        })))
+    }
+
+    fn own_image(
+        &self,
+        drawing: &Rc<Drawing>,
+        size: (u32, u32),
+        take: impl FnOnce(&Drawing, u32) -> Result<(), meridian_vulkan::VulkanError>,
+        released: Option<Box<dyn FnOnce()>>,
+    ) -> Option<Image> {
+        let id = self
+            .0
+            .pictures
+            .borrow_mut()
+            .next_handle()
+            .inspect_err(|error| tracing::warn!("cannot take an image: {error}"))
+            .ok()?;
+        take(drawing, id.0)
+            .inspect_err(|error| tracing::warn!("cannot take an image: {error}"))
+            .ok()?;
+        Some(Image(Rc::new(Held {
+            id,
+            size,
+            object: Handed::Own {
+                id: id.0,
+                drawing: Rc::downgrade(drawing),
+                released: RefCell::new(released),
+            },
             connection: self.0.connection.clone(),
         })))
     }

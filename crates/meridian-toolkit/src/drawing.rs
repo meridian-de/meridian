@@ -1,0 +1,645 @@
+//! Canvases the toolkit draws itself, where the compositor offers no canvas
+//! global: an app sandboxed on Meridian, or any app on another compositor.
+//! Each surface's tree is kept as the compositor keeps it and drawn by
+//! meridian-renderer into buffers of the surface's own, with one GPU
+//! device, glyph atlas and set of icons for the connection.
+
+use std::{
+    cell::{Cell, RefCell},
+    fs::File,
+    io,
+    os::{fd::AsFd, unix::fs::FileExt},
+    path::Path,
+    rc::{Rc, Weak},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+
+use drm_fourcc::DrmFourcc;
+use meridian_canvas::{Drives, FontId};
+use meridian_renderer::{
+    canvas::{
+        self, Painting, Spot,
+        model::{Image, Model, Pace, Resources},
+    },
+    face::Face,
+    geometry::{Buffer, Physical, Point, Rectangle, Scale, Size, Transform},
+    gpu,
+    icon::Icons,
+    raster::Rasterizer,
+    scene::{self, History, Tracker},
+    target::Target,
+    text::{Glyphs, Hinting},
+};
+use meridian_text::Blob;
+use meridian_vulkan::{Encoding, Plane, Region, Renderer, Texture, VulkanError};
+use rustix::fs::MemfdFlags;
+use wayland_client::{
+    Connection, Dispatch, Proxy, QueueHandle,
+    protocol::{
+        wl_buffer::{self, WlBuffer},
+        wl_output::WlOutput,
+        wl_shm::{self, WlShm},
+        wl_surface::WlSurface,
+    },
+};
+
+use crate::{
+    display::Heard,
+    image::{Dmabuf, Pixels},
+    outputs,
+    surface::Shared as Told,
+};
+
+const CLEAR: [f32; 4] = [0.0; 4];
+
+const MOST_BUFFERS: usize = 3;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Look {
+    pub(crate) hinting: Hinting,
+    pub(crate) icon_theme: String,
+    pub(crate) pace: Pace,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            hinting: Hinting::default(),
+            icon_theme: String::from("hicolor"),
+            pace: Pace::default(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DrawError {
+    #[error(transparent)]
+    Gpu(#[from] VulkanError),
+    #[error("no memory to draw into: {0}")]
+    Memory(#[from] io::Error),
+    #[error("the compositor has no wl_shm")]
+    NoShm,
+    #[error("{0}x{1} at {2} is too large")]
+    TooLarge(u32, u32, i32),
+}
+
+pub(crate) struct Drawing {
+    renderer: RefCell<Renderer>,
+    resources: RefCell<Resources>,
+    glyphs: Glyphs,
+    icons: Icons,
+    raster: RefCell<Rasterizer>,
+    look: RefCell<Look>,
+    shm: Option<WlShm>,
+    handle: QueueHandle<Heard>,
+    canvases: RefCell<Vec<Weak<OwnCanvas>>>,
+}
+
+impl Drawing {
+    /// Opens the GPU of DRM node `node`, the one the compositor draws
+    /// with, or the software device without it.
+    ///
+    /// # Errors
+    /// When there is no Vulkan device the renderer can draw with.
+    pub(crate) fn open(
+        node: Option<u64>,
+        shm: Option<WlShm>,
+        handle: QueueHandle<Heard>,
+    ) -> Result<Self, VulkanError> {
+        Ok(Self {
+            renderer: RefCell::new(gpu::open(node, false)?),
+            resources: RefCell::default(),
+            glyphs: Glyphs::default(),
+            icons: Icons::default(),
+            raster: RefCell::default(),
+            look: RefCell::default(),
+            shm,
+            handle,
+            canvases: RefCell::default(),
+        })
+    }
+
+    pub(crate) fn wake_on_icons(&self, wake: impl Fn() + 'static) {
+        let (sender, receiver) = async_channel::bounded(1);
+        self.icons.wake_with(Arc::new(move || {
+            // One wake on its way covers every icon drawn before it is taken.
+            let _ = sender.try_send(());
+        }));
+        glib::spawn_future_local(async move {
+            while receiver.recv().await.is_ok() {
+                wake();
+            }
+        });
+    }
+
+    pub(crate) fn all_due(&self) {
+        for canvas in self.canvases.borrow().iter().filter_map(Weak::upgrade) {
+            canvas.due.set(true);
+        }
+    }
+
+    pub(crate) fn font(&self, id: FontId, path: &Path, index: u32, coords: &[i16]) -> bool {
+        let face = std::fs::read(path)
+            .inspect_err(|error| tracing::warn!("cannot read {}: {error}", path.display()))
+            .ok()
+            .map(|data| Arc::new(Face::checked(Blob::new(Arc::new(data)), index, coords)));
+        let read = face.is_some();
+        self.resources.borrow_mut().fonts.insert(id.0, face);
+        read
+    }
+
+    pub(crate) fn image(
+        &self,
+        id: u32,
+        (width, height): (u32, u32),
+        stride: u32,
+        pixels: &[u8],
+    ) -> Result<(), VulkanError> {
+        let texture = self.renderer.borrow_mut().import_memory(
+            pixels,
+            DrmFourcc::Argb8888 as u32,
+            (width, height),
+            stride as usize,
+            false,
+        )?;
+        self.resources.borrow_mut().images.insert(
+            id,
+            Image {
+                texture,
+                held: None,
+            },
+        );
+        Ok(())
+    }
+
+    pub(crate) fn image_of_dmabuf(&self, id: u32, plane: Dmabuf<'_>) -> Result<(), VulkanError> {
+        let planes = [Plane {
+            fd: plane.fd,
+            offset: plane.offset,
+            stride: plane.stride,
+        }];
+        let texture = self.renderer.borrow_mut().import_dmabuf(
+            &meridian_vulkan::Dmabuf {
+                width: plane.width,
+                height: plane.height,
+                fourcc: plane.fourcc,
+                modifier: plane.modifier,
+                planes: &planes,
+                encoding: Encoding::default(),
+            },
+            false,
+            false,
+        )?;
+        self.resources.borrow_mut().images.insert(
+            id,
+            Image {
+                texture,
+                held: None,
+            },
+        );
+        Ok(())
+    }
+
+    pub(crate) fn let_go_of_image(&self, id: u32) {
+        self.resources.borrow_mut().images.remove(&id);
+    }
+
+    pub(crate) fn canvas(
+        self: &Rc<Self>,
+        surface: &WlSurface,
+        told: Told,
+        shown: bool,
+    ) -> Rc<OwnCanvas> {
+        let canvas = Rc::new(OwnCanvas {
+            drawing: Rc::clone(self),
+            surface: surface.clone(),
+            told,
+            shown,
+            model: RefCell::default(),
+            tracker: RefCell::default(),
+            target: RefCell::default(),
+            scale: Cell::new(0),
+            history: RefCell::default(),
+            buffers: RefCell::default(),
+            framed: Arc::new(AtomicBool::new(true)),
+            due: Cell::new(false),
+            attached: Cell::new(false),
+        });
+        let mut canvases = self.canvases.borrow_mut();
+        canvases.retain(|canvas| canvas.strong_count() > 0);
+        canvases.push(Rc::downgrade(&canvas));
+        canvas
+    }
+
+    /// Draws again each canvas that is due and was shown since it was last
+    /// drawn, or is animating: whether animations came to rest, which its
+    /// surface's view hears of.
+    pub(crate) fn redraw(&self, now: Instant) -> bool {
+        let canvases: Vec<_> = self
+            .canvases
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        let mut settled = false;
+        for canvas in canvases {
+            settled |= canvas.redraw(now);
+        }
+        settled
+    }
+
+    fn prepare(&self, renderer: &mut Renderer) {
+        let look = self.look.borrow();
+        self.glyphs.prepare(look.hinting);
+        self.icons.prepare(&look.icon_theme);
+        self.icons.take_up(renderer, &mut self.raster.borrow_mut());
+    }
+}
+
+struct ShmBuffer {
+    buffer: WlBuffer,
+    file: File,
+    size: (i32, i32),
+    busy: Arc<AtomicBool>,
+    count: u64,
+}
+
+impl Drop for ShmBuffer {
+    fn drop(&mut self) {
+        self.buffer.destroy();
+    }
+}
+
+pub(crate) struct OwnCanvas {
+    drawing: Rc<Drawing>,
+    surface: WlSurface,
+    told: Told,
+    shown: bool,
+    model: RefCell<Model>,
+    tracker: RefCell<Tracker<Texture>>,
+    target: RefCell<Option<Texture>>,
+    scale: Cell<i32>,
+    history: RefCell<History>,
+    buffers: RefCell<Vec<ShmBuffer>>,
+    framed: Arc<AtomicBool>,
+    /// It changed since it was last drawn.
+    due: Cell<bool>,
+    attached: Cell<bool>,
+}
+
+impl OwnCanvas {
+    pub(crate) fn apply(&self, bytes: &[u8], now: Instant) {
+        let pace = self.drawing.look.borrow().pace;
+        let (_, refused) = self.model.borrow_mut().apply(bytes, now, pace);
+        if let Some(refused) = refused {
+            tracing::error!("an edit of the toolkit's own was refused: {refused}");
+        }
+        self.due.set(true);
+    }
+
+    /// Whether the compositor showed what was last committed, so that a
+    /// new draw is not one it would have to drop.
+    pub(crate) fn framed(&self) -> bool {
+        self.framed.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn draw(&self, now: Instant) {
+        let settled = self.settle(now);
+        if !self.shown {
+            return;
+        }
+        self.due.set(false);
+        if let Err(error) = self.draw_shown(now) {
+            tracing::warn!("cannot draw a canvas: {error}");
+            self.tracker.borrow_mut().reset();
+        }
+        self.told().settled.extend(settled);
+    }
+
+    fn redraw(&self, now: Instant) -> bool {
+        if !self.shown || !self.framed() || self.told().awaits_commit() {
+            return false;
+        }
+        let rescaled = self.attached.get() && self.wanted_scale() != self.scale.get();
+        let animating = self.model.borrow().animating();
+        if !(self.due.get() || animating || rescaled) {
+            return false;
+        }
+        let before = self.told().settled.len();
+        self.draw(now);
+        self.surface.commit();
+        self.told().settled.len() > before
+    }
+
+    fn settle(&self, now: Instant) -> Vec<u32> {
+        let mut settled = Vec::new();
+        self.model
+            .borrow_mut()
+            .settle(now, |cookie| settled.push(cookie));
+        settled
+    }
+
+    fn told(&self) -> std::sync::MutexGuard<'_, crate::surface::Told> {
+        self.told.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wanted_scale(&self) -> i32 {
+        let told = self.told();
+        told.preferred_scale
+            .unwrap_or_else(|| {
+                told.entered
+                    .iter()
+                    .filter_map(output_scale)
+                    .max()
+                    .unwrap_or(1)
+            })
+            .max(1)
+    }
+
+    fn draw_shown(&self, now: Instant) -> Result<(), DrawError> {
+        let scale = self.wanted_scale();
+        let model = &mut *self.model.borrow_mut();
+        let (width, height) = model.tree.size();
+        if model.tree.root().is_none() || width == 0 || height == 0 {
+            return Ok(());
+        }
+        let too_large = || DrawError::TooLarge(width, height, scale);
+        let pixel = |side: u32| {
+            i32::try_from(side)
+                .ok()
+                .and_then(|side| side.checked_mul(scale))
+                .ok_or_else(too_large)
+        };
+        let size = Size::<i32, Physical>::from((pixel(width)?, pixel(height)?));
+        let drawing = &*self.drawing;
+        let renderer = &mut *drawing.renderer.borrow_mut();
+        let mut target = self.target.borrow_mut();
+        let fits = target.as_ref().is_some_and(|target| {
+            target.size() == (size.w.cast_unsigned(), size.h.cast_unsigned())
+        });
+        if !fits || self.scale.get() != scale {
+            *target = Some(gpu::texture_of(
+                renderer,
+                "canvas",
+                DrmFourcc::Argb8888,
+                (size.w, size.h),
+            )?);
+            self.tracker.borrow_mut().reset();
+            self.history.replace(History::default());
+            self.buffers
+                .borrow_mut()
+                .retain(|buffer| buffer.size == (size.w, size.h));
+            self.scale.set(scale);
+        }
+        let Some(target) = target.as_ref() else {
+            return Ok(());
+        };
+        drawing.prepare(renderer);
+        let spot = Spot {
+            origin: Point::default(),
+            scale: Scale::from(f64::from(scale)),
+            alpha: 1.0,
+        };
+        let painting = Painting {
+            now,
+            target: &Target::SDR,
+            area: None,
+            glyphs: &drawing.glyphs,
+            icons: &drawing.icons,
+            raster: &drawing.raster,
+            shape: None,
+            stretch: Scale::from(1.0),
+            drives: Drives::default(),
+        };
+        let elements = {
+            let resources = drawing.resources.borrow();
+            canvas::elements(model, &resources, renderer, spot, painting)
+        };
+        let mut tracker = self.tracker.borrow_mut();
+        let drawn = tracker.frame(elements, size, 1, CLEAR);
+        if drawn.is_empty() && self.attached.get() {
+            return Ok(());
+        }
+        let damage = drawn.damage.clone();
+        let mut frame = renderer.frame(target, (size.w.cast_unsigned(), size.h.cast_unsigned()))?;
+        scene::draw(&mut frame, &drawn, size, Transform::Normal, CLEAR)?;
+        frame.finish()?;
+        drop(tracker);
+        self.show(renderer, target, &damage, scale)
+    }
+
+    fn show(
+        &self,
+        renderer: &mut Renderer,
+        target: &Texture,
+        damage: &[Rectangle<i32, Physical>],
+        scale: i32,
+    ) -> Result<(), DrawError> {
+        let (width, height) = target.size();
+        let size = Size::<i32, Physical>::from((width.cast_signed(), height.cast_signed()));
+        let count = self.history.borrow().changed(
+            damage
+                .iter()
+                .map(|rect| {
+                    Rectangle::<i32, Buffer>::new(
+                        Point::from((rect.loc.x, rect.loc.y)),
+                        Size::from((rect.size.w, rect.size.h)),
+                    )
+                })
+                .collect(),
+        );
+        let mut buffers = self.buffers.borrow_mut();
+        let at = self.free_buffer(&mut buffers, (size.w, size.h))?;
+        let buffer = &mut buffers[at];
+        let whole = vec![Rectangle::<i32, Buffer>::from_size(Size::from((
+            size.w, size.h,
+        )))];
+        let behind = self
+            .history
+            .borrow()
+            .since(buffer.count)
+            .filter(|_| buffer.count > 0)
+            .unwrap_or(whole);
+        let (top, bottom) = behind.iter().fold((size.h, 0), |(top, bottom), rect| {
+            (top.min(rect.loc.y), bottom.max(rect.loc.y + rect.size.h))
+        });
+        let (top, bottom) = (top.clamp(0, size.h), bottom.clamp(0, size.h));
+        if bottom > top {
+            let readback = renderer.read(
+                target,
+                Region {
+                    x: 0,
+                    y: top.cast_unsigned(),
+                    width: size.w.cast_unsigned(),
+                    height: (bottom - top).cast_unsigned(),
+                },
+            )?;
+            let stride = u64::from(size.w.cast_unsigned()) * 4;
+            buffer
+                .file
+                .write_all_at(readback.stored()?, u64::from(top.cast_unsigned()) * stride)?;
+        }
+        buffer.count = count;
+        buffer.busy.store(true, Ordering::Relaxed);
+        self.surface.attach(Some(&buffer.buffer), 0, 0);
+        if self.surface.version() >= 3 {
+            self.surface.set_buffer_scale(scale);
+        }
+        for rect in damage {
+            self.surface
+                .damage_buffer(rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);
+        }
+        self.framed.store(false, Ordering::Relaxed);
+        self.surface
+            .frame(&self.drawing.handle, Arc::clone(&self.framed));
+        self.attached.set(true);
+        Ok(())
+    }
+
+    fn free_buffer(
+        &self,
+        buffers: &mut Vec<ShmBuffer>,
+        size: (i32, i32),
+    ) -> Result<usize, DrawError> {
+        if let Some(at) = buffers
+            .iter()
+            .position(|buffer| buffer.size == size && !buffer.busy.load(Ordering::Relaxed))
+        {
+            return Ok(at);
+        }
+        // Past the most, the oldest let go of goes first.
+        while buffers.len() >= MOST_BUFFERS {
+            let Some(free) = buffers
+                .iter()
+                .position(|buffer| !buffer.busy.load(Ordering::Relaxed))
+            else {
+                break;
+            };
+            buffers.remove(free);
+        }
+        let drawing = &*self.drawing;
+        let shm = drawing.shm.as_ref().ok_or(DrawError::NoShm)?;
+        let (width, height) = size;
+        let stride = width.checked_mul(4);
+        let length = stride.and_then(|stride| stride.checked_mul(height));
+        let (Some(stride), Some(length)) = (stride, length) else {
+            return Err(DrawError::TooLarge(
+                width.cast_unsigned(),
+                height.cast_unsigned(),
+                1,
+            ));
+        };
+        let file = File::from(
+            rustix::fs::memfd_create("canvas", MemfdFlags::CLOEXEC).map_err(io::Error::from)?,
+        );
+        file.set_len(u64::from(length.cast_unsigned()))?;
+        let pool = shm.create_pool(file.as_fd(), length, &drawing.handle, ());
+        let busy = Arc::new(AtomicBool::new(false));
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            stride,
+            wl_shm::Format::Argb8888,
+            &drawing.handle,
+            Arc::clone(&busy),
+        );
+        pool.destroy();
+        buffers.push(ShmBuffer {
+            buffer,
+            file,
+            size,
+            busy,
+            count: 0,
+        });
+        Ok(buffers.len() - 1)
+    }
+
+    pub(crate) fn pixels(
+        &self,
+        scale: u32,
+        (width, height): (u32, u32),
+    ) -> Result<Pixels, DrawError> {
+        let too_large = || DrawError::TooLarge(width, height, scale.cast_signed());
+        let pixel = |side: u32| {
+            u32::try_from((u64::from(side) * u64::from(scale)).div_ceil(120).max(1))
+                .ok()
+                .and_then(|side| i32::try_from(side).ok())
+                .ok_or_else(too_large)
+        };
+        let size = Size::<i32, Physical>::from((pixel(width)?, pixel(height)?));
+        let now = Instant::now();
+        let settled = self.settle(now);
+        self.told().settled.extend(settled);
+        let drawing = &*self.drawing;
+        let renderer = &mut *drawing.renderer.borrow_mut();
+        let target = gpu::texture_of(renderer, "copy", DrmFourcc::Argb8888, (size.w, size.h))?;
+        drawing.prepare(renderer);
+        let spot = Spot {
+            origin: Point::default(),
+            scale: Scale::from(f64::from(scale) / 120.0),
+            alpha: 1.0,
+        };
+        let painting = Painting {
+            now,
+            target: &Target::SDR,
+            area: Some(Rectangle::from_size(size)),
+            glyphs: &drawing.glyphs,
+            icons: &drawing.icons,
+            raster: &drawing.raster,
+            shape: None,
+            stretch: Scale::from(1.0),
+            drives: Drives::default(),
+        };
+        let elements = {
+            let resources = drawing.resources.borrow();
+            canvas::elements(
+                &mut self.model.borrow_mut(),
+                &resources,
+                renderer,
+                spot,
+                painting,
+            )
+        };
+        scene::draw_into(renderer, &target, elements, size, Transform::Normal, CLEAR)?;
+        let readback = renderer.read(
+            &target,
+            Region {
+                x: 0,
+                y: 0,
+                width: size.w.cast_unsigned(),
+                height: size.h.cast_unsigned(),
+            },
+        )?;
+        Ok(Pixels {
+            width: size.w.cast_unsigned(),
+            height: size.h.cast_unsigned(),
+            stride: size.w.cast_unsigned() * 4,
+            bytes: readback.stored()?.to_vec(),
+        })
+    }
+}
+
+fn output_scale(output: &WlOutput) -> Option<i32> {
+    let told = output.data::<Mutex<outputs::Told>>()?;
+    Some(told.lock().unwrap_or_else(PoisonError::into_inner).scale)
+}
+
+impl Dispatch<WlBuffer, Arc<AtomicBool>> for Heard {
+    fn event(
+        _: &mut Self,
+        _: &WlBuffer,
+        event: wl_buffer::Event,
+        busy: &Arc<AtomicBool>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            busy.store(false, Ordering::Relaxed);
+        }
+    }
+}

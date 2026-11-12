@@ -576,6 +576,7 @@ pub struct Readback {
     /// Copied from a texture whose fourth channel is padding.
     opaque: bool,
     halves: bool,
+    converted: bool,
 }
 
 impl fmt::Debug for Readback {
@@ -626,6 +627,23 @@ impl Readback {
             }
         }
         Ok(pixels)
+    }
+
+    /// The picture's bytes as its texture holds them, rows top first,
+    /// waiting for the GPU to copy it: blue first from a texture that
+    /// keeps blue first, as shared memory's ARGB8888 does.
+    ///
+    /// # Errors
+    /// When waiting for the GPU fails, or it was read as half floats or
+    /// converted from another format.
+    pub fn stored(&self) -> Result<&[u8], VulkanError> {
+        if self.halves || self.converted {
+            return Err(VulkanError::Misuse(
+                "bytes read back as stored from another format",
+            ));
+        }
+        self.ended.wait(None)?;
+        Ok(&self.mapped.bytes()[..self.bytes])
     }
 
     /// The picture as red, green, blue and alpha, rows top first, as the
@@ -1609,6 +1627,7 @@ impl Renderer {
             swapped: direct && format.vk == vk::Format::B8G8R8A8_UNORM,
             opaque: !format.alpha,
             halves,
+            converted: !direct,
         })
     }
 

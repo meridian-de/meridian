@@ -47,6 +47,7 @@ pub(crate) struct Told {
     description: String,
     position: (i32, i32),
     size: Option<(i32, i32)>,
+    pub(crate) scale: i32,
     pub(crate) current: Option<Output>,
 }
 
@@ -162,6 +163,7 @@ impl Dispatch<WlOutput, Mutex<Told>> for Heard {
         match event {
             wl_output::Event::Name { name } => told.name = Some(name),
             wl_output::Event::Description { description } => told.description = description,
+            wl_output::Event::Scale { factor } => told.scale = factor,
             wl_output::Event::Done => {
                 let (Some(name), Some((width, height))) = (told.name.clone(), told.size) else {
                     return;

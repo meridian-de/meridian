@@ -25,12 +25,10 @@ use wayland_client::{
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1;
 
 use crate::{
-    display::{Display, Heard, Shared},
+    display::{Canvases, Display, Heard, Shared},
     draw,
-    protocol::{
-        meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
-        meridian_canvas_manager_v1::MeridianCanvasManagerV1,
-    },
+    image::Handed,
+    protocol::meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
 };
 
 /// How a picture's pixels lie in memory, as `wl_shm`'s ARGB8888 has them
@@ -47,7 +45,7 @@ const FORMAT: (glycin::MemoryFormat, glycin::MemoryFormatSelection) = (
 );
 
 pub(crate) struct Pictures {
-    pub(crate) manager: MeridianCanvasManagerV1,
+    pub(crate) canvases: Canvases,
     pub(crate) shm: Option<WlShm>,
     pub(crate) dmabuf: Option<ZwpLinuxDmabufV1>,
     pub(crate) handle: QueueHandle<Heard>,
@@ -64,7 +62,7 @@ struct Kept {
     waiting: Vec<Ready>,
     generation: u64,
     drawn: usize,
-    earlier: Vec<(u64, MeridianCanvasImageV1, usize)>,
+    earlier: Vec<(u64, Handed, usize)>,
     again: Option<glib::JoinHandle<()>>,
     _watch: Option<gio::FileMonitor>,
 }
@@ -81,20 +79,20 @@ enum Picture {
     Read {
         id: ImageId,
         size: (u32, u32),
-        object: MeridianCanvasImageV1,
+        object: Handed,
     },
     Unreadable,
 }
 
 impl Pictures {
     pub(crate) fn new(
-        manager: MeridianCanvasManagerV1,
+        canvases: Canvases,
         (shm, dmabuf): (Option<WlShm>, Option<ZwpLinuxDmabufV1>),
         handle: QueueHandle<Heard>,
         shared: Weak<Shared>,
     ) -> Self {
         Self {
-            manager,
+            canvases,
             shm,
             dmabuf,
             handle,
@@ -314,6 +312,25 @@ impl Pictures {
 
     fn hand_over(&mut self, path: &Path, pixels: &Pixels) -> io::Result<Picture> {
         let (width, height, stride) = (pixels.width, pixels.height, pixels.stride);
+        let manager = match &self.canvases {
+            Canvases::Compositor(manager) => manager.clone(),
+            Canvases::Own(drawing) => {
+                let drawing = Rc::clone(drawing);
+                let id = self.next_handle()?;
+                drawing
+                    .image(id.0, (width, height), stride, &pixels.bytes)
+                    .map_err(|error| io::Error::other(error.to_string()))?;
+                return Ok(Picture::Read {
+                    id,
+                    size: (width, height),
+                    object: Handed::Own {
+                        id: id.0,
+                        drawing: Rc::downgrade(&drawing),
+                        released: std::cell::RefCell::new(None),
+                    },
+                });
+            }
+        };
         let too_large = || io::Error::other(format!("{width}x{height} is too large"));
         let length =
             i32::try_from(u64::from(stride) * u64::from(height)).map_err(|_| too_large())?;
@@ -344,15 +361,13 @@ impl Pictures {
             (),
         );
         let id = self.next_handle()?;
-        let object = self
-            .manager
-            .create_image(id.0, &buffer, &self.handle, path.to_owned());
+        let object = manager.create_image(id.0, &buffer, &self.handle, path.to_owned());
         buffer.destroy();
         pool.destroy();
         Ok(Picture::Read {
             id,
             size: (width, height),
-            object,
+            object: Handed::Compositor(object),
         })
     }
 }
