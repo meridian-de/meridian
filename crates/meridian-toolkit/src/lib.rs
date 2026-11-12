@@ -45,7 +45,9 @@ pub use display::{Display, Error};
 pub use export::Exported;
 pub use image::{Dmabuf, Image, Pixels};
 pub use lock::{Locking, SessionLock};
-pub use menu::{MenuItem, PADDING as MENU_PADDING, fitted, menu, menu_at, menu_card, submenu};
+pub use menu::{
+    MenuItem, PADDING as MENU_PADDING, fitted, headed_menu, menu, menu_at, menu_card, submenu,
+};
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;

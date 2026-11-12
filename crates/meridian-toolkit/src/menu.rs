@@ -115,6 +115,21 @@ pub fn menu<M: Clone + 'static>(
     )
 }
 
+/// A menu as [`menu`] is, `head` over its `sections` in a section of its
+/// own, as what an app has to show heads its icon's menu.
+pub fn headed_menu<M: Clone + 'static>(
+    style: &Style,
+    head: View<M>,
+    sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
+) -> View<M> {
+    menu_card(
+        style,
+        column(rows(style, Some(head), sections))
+            .arrows()
+            .role(Role::Menu),
+    )
+}
+
 /// A menu shown in the place of the one an item of which opened it, as
 /// [`menu`] is: `title` over its `sections`, on an item going back that
 /// tells `back` as it is pressed, or as Left is struck in the submenu.
