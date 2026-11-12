@@ -34,8 +34,9 @@ use crate::{
 };
 
 const BAND: f64 = 20.0;
-/// How far a finger on the edge goes before it is known what it does.
-const DECIDING: f64 = 24.0;
+/// How far a finger on the edge goes before it is known what it does:
+/// past how far a tap may stray.
+pub(crate) const DECIDING: f64 = 12.0;
 /// How far three fingers go together, or spread apart or pinch together,
 /// before it is known whether they swipe or pinch: whichever they did more.
 const FINGERS_DECIDING: f64 = 16.0;

@@ -70,6 +70,9 @@ pub const CLOSE_SIZE: f64 = 28.0;
 pub const CLOSE_COLOR: [f32; 4] = [0.08, 0.08, 0.08, 0.85];
 /// Pointer distance threshold that starts a window drag instead of a click.
 const LEAST_DRAG: f64 = 8.0;
+/// How much smaller than its place in a Mobile display's app switcher the
+/// card under a finger gets, at most, as the finger takes it on up.
+const SHRINKS_PAST: f64 = 0.25;
 /// How long a window is held over a card at the side before the row slides
 /// over to it.
 const CARRY_WAIT: Duration = meridian_motion::SPRING_LOADING;
@@ -134,6 +137,7 @@ pub struct Overview {
     pub(crate) grid: Option<crate::layer_pull::Pull>,
     others: Animated,
     carried: (Animated, Animated),
+    shrunk: Animated,
     under_finger: [Tracker; 4],
 }
 
@@ -401,6 +405,22 @@ impl Overview {
         now: Instant,
     ) -> f32 {
         if workspace == view.active {
+            let shrunk = self.shrunk.value(now);
+            if (shrunk - 1.0).abs() > f64::EPSILON
+                && let Some(card) = view
+                    .cards(self.progress(now), self.reduced, now)
+                    .into_iter()
+                    .find(|card| card.workspace == view.active)
+            {
+                let (x, bottom) = (
+                    card.frame.loc.x + card.frame.size.w / 2.0,
+                    card.frame.loc.y + card.frame.size.h,
+                );
+                frame.loc.x = x + (frame.loc.x - x) * shrunk;
+                frame.loc.y = bottom + (frame.loc.y - bottom) * shrunk;
+                frame.size.w *= shrunk;
+                frame.size.h *= shrunk;
+            }
             frame.loc.x += self.carried.0.value(now);
             frame.loc.y += self.carried.1.value(now);
             1.0
@@ -436,6 +456,44 @@ impl Overview {
         self.under_finger
             .each_ref()
             .map(|tracker| tracker.speed(now))
+    }
+
+    fn switcher_card(&self, output: &Output, progress: f64, now: Instant) -> Option<CardShown> {
+        let view = self
+            .views
+            .iter()
+            .find(|view| view.output == *output && view.one_each)?;
+        view.cards(progress, self.reduced, now)
+            .into_iter()
+            .find(|card| card.workspace == view.active)
+    }
+
+    /// How far the bottom of the card shown in `output`'s app switcher
+    /// goes up from the display, where it fills it, to its place, in
+    /// logical pixels; none when it does not move there.
+    pub fn switcher_travel(&self, output: &Output, now: Instant) -> Option<f64> {
+        let bottom = |progress| {
+            self.switcher_card(output, progress, now)
+                .map(|card| card.frame.loc.y + card.frame.size.h)
+        };
+        let travel = bottom(0.0)? - bottom(1.0)?;
+        (travel >= 1.0).then_some(travel)
+    }
+
+    fn shrunk_past(&self, output: &Output, past: f64, now: Instant) -> f64 {
+        let (Some(whole), Some(placed), Some(travel)) = (
+            self.switcher_card(output, 0.0, now),
+            self.switcher_card(output, 1.0, now),
+            self.switcher_travel(output, now),
+        ) else {
+            return 1.0;
+        };
+        let rate = (whole.frame.size.w / placed.frame.size.w.max(1.0) - 1.0) / travel;
+        if rate <= 0.0 || past <= 0.0 {
+            return 1.0;
+        }
+        let give = SHRINKS_PAST / rate;
+        1.0 - SHRINKS_PAST * (1.0 - 1.0 / (past / give + 1.0))
     }
 
     /// The cards of `output`'s row as they are drawn at `now`: the one in the
@@ -804,6 +862,7 @@ impl Overview {
             || !self.others.done(now)
             || !self.carried.0.done(now)
             || !self.carried.1.done(now)
+            || !self.shrunk.done(now)
             || self.closing.is_some()
             || self
                 .thrown
@@ -1052,6 +1111,7 @@ impl State {
             grid: None,
             others: Animated::at(1.0),
             carried: (Animated::at(0.0), Animated::at(0.0)),
+            shrunk: Animated::at(1.0),
             under_finger: Default::default(),
         });
         self.lay_out_overview();
@@ -1179,6 +1239,7 @@ impl State {
             across.toward(0.0, spring, now),
             down.toward(0.0, spring, now),
         );
+        overview.shrunk = overview.shrunk.toward(1.0, spring, now);
         if open {
             overview.others = overview.others.toward(1.0, spring, now);
         } else {
@@ -1186,11 +1247,23 @@ impl State {
         }
     }
 
-    pub(crate) fn overview_carry(&mut self, by: Point<f64, Logical>) {
+    pub(crate) fn overview_carry(&mut self, by: Point<f64, Logical>, past: f64) {
+        let now = Instant::now();
+        let output = self.current_output();
         if let Some(overview) = self.shell.overview.as_mut() {
+            let shrunk = output.map_or(1.0, |output| overview.shrunk_past(&output, past, now));
             overview.carried = (Animated::at(by.x), Animated::at(by.y));
-            overview.follow_carried(Instant::now());
+            overview.shrunk = Animated::at(shrunk);
+            overview.follow_carried(now);
         }
+    }
+
+    pub(crate) fn switcher_travel(&self) -> Option<f64> {
+        let output = self.current_output()?;
+        self.shell
+            .overview
+            .as_ref()?
+            .switcher_travel(&output, Instant::now())
     }
 
     pub(crate) fn overview_others(&mut self, shown: bool, now: Option<Instant>) {

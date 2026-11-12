@@ -1491,6 +1491,79 @@ fn window_bottom(session: &Session) -> Option<i32> {
     })
 }
 
+fn window_width(session: &Session) -> usize {
+    let [_, red, green, blue] = COLOR.to_be_bytes();
+    let shot = session.screenshot();
+    let (width, height) = session.size;
+    (0..height)
+        .step_by(4)
+        .map(|y| {
+            (0..width)
+                .filter(|&x| close_to(shot.pixel(x, y), [red, green, blue]))
+                .count()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn on_a_mobile_display_an_app_taken_up_from_the_bottom_stays_under_the_finger() {
+    let session = Session::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let (_app, _) = session.open_window(Solid::new("probe", COLOR));
+    session.settle();
+    let (_, height) = session.size;
+    assert_eq!(
+        window_bottom(&session),
+        Some(height - 1),
+        "the app fills the display"
+    );
+    let touch = |action| session.request(Request::Touch(action));
+    let to = |y| {
+        touch(TouchAction::Move {
+            finger: 1,
+            x: 480.0,
+            y,
+        });
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    touch(TouchAction::Down {
+        finger: 1,
+        x: 480.0,
+        y: BOTTOM,
+    });
+    // The first step decides that it is a swipe: from there on, the app
+    // goes as far as the finger does.
+    let decided = BOTTOM - 16.0;
+    to(decided);
+    let mut at = decided;
+    let mut checked = Vec::new();
+    for rise in [30.0, 40.0, 30.0, 100.0] {
+        for _ in 0..5 {
+            at -= rise / 5.0;
+            to(at);
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        let bottom = window_bottom(&session).expect("the app shown");
+        let expected = f64::from(height - 1) - (decided - at);
+        checked.push((decided - at, bottom, window_width(&session)));
+        assert!(
+            (f64::from(bottom) - expected).abs() <= 6.0,
+            "{} up: the bottom at {bottom}, not {expected}: {checked:?}",
+            decided - at
+        );
+    }
+    let widths: Vec<usize> = checked.iter().map(|&(.., width)| width).collect();
+    assert!(
+        widths.windows(2).all(|pair| pair[1] < pair[0]),
+        "stopped shrinking: {checked:?}"
+    );
+    touch(TouchAction::Up { finger: 1 });
+}
+
 #[test]
 fn on_a_mobile_display_an_app_flung_home_goes_on_with_the_finger() {
     let with = WithShell::configured(|config| {
@@ -1500,7 +1573,7 @@ fn on_a_mobile_display_an_app_flung_home_goes_on_with_the_finger() {
         config.desktop.animations.speed = 0.2;
     });
     let probe = &with.probe;
-    rise(probe, 450.0);
+    rise(probe, 300.0);
     probe.up(1);
     let bottoms: Vec<i32> = (0..12)
         .map_while(|_| window_bottom(&probe.session))

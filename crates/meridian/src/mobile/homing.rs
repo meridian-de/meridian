@@ -106,7 +106,10 @@ impl State {
         };
         let rested = homing.rests;
         let rests = homing.moved(speed, now);
-        self.overview_carry(Point::from((by.x, (by.y + travel).min(0.0))));
+        self.overview_carry(
+            Point::from((by.x, (by.y + travel).min(0.0))),
+            (-by.y - travel).max(0.0),
+        );
         if rests != rested {
             self.overview_others(rests, Some(now));
         }

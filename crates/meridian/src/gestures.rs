@@ -168,7 +168,9 @@ pub(crate) enum Gesture {
 #[derive(Debug, Default)]
 pub(crate) struct Swipe {
     total: Point<f64, Logical>,
+    decided: Point<f64, Logical>,
     along: Option<Along>,
+    travel: f64,
     progress: Tracker,
     hold: Option<Hold>,
     /// Made on the display itself rather than a touchpad, so that the app
@@ -256,8 +258,21 @@ impl State {
         let (total, on_screen) = (swipe.total, swipe.on_screen);
         let (along, by) = match swipe.along {
             Some(along) => (along, delta.x),
-            None if total.x.hypot(total.y) < DECIDING => return,
+            // A finger on the display has been told apart from a tap and
+            // given its way already.
+            None if !on_screen && total.x.hypot(total.y) < DECIDING => return,
+            None if total.x.hypot(total.y) <= 0.0 => return,
             None => {
+                // Taken from where it was told apart, along the way it went.
+                let slop = if on_screen {
+                    crate::touch_gestures::DECIDING
+                } else {
+                    DECIDING
+                };
+                let share = (slop / total.x.hypot(total.y)).min(1.0);
+                let decided = Point::from((total.x * share, total.y * share));
+                swipe.decided = decided;
+                swipe.travel = OVERVIEW_TRAVEL;
                 let along = if center.is_some() {
                     if -total.y > total.x.abs() {
                         Along::Center
@@ -298,39 +313,58 @@ impl State {
                     self.overview_let_go(false, 0.0);
                     self.go_home();
                 }
-                (along, total.x)
+                (along, total.x - decided.x)
             }
         };
+        let Some(decided) = self.swipe.as_ref().map(|swipe| swipe.decided) else {
+            return;
+        };
+        let total = total - decided;
         match along {
             Along::Workspaces if overview => self.overview_row_move(-by),
             Along::Workspaces => self.swipe_desktop_row(-by, now),
-            Along::Opening | Along::Closing => {
-                if along == Along::Opening && !self.overview_active() {
-                    self.open_overview_held();
-                    if on_screen {
-                        self.start_homing(now);
-                    }
-                }
-                let progress = if along == Along::Opening {
-                    -total.y / OVERVIEW_TRAVEL
-                } else {
-                    1.0 - total.y / OVERVIEW_TRAVEL
-                };
-                // Followed past the ends too, so that fingers still moving
-                // there are seen to be.
-                let Some(swipe) = self.swipe.as_mut() else {
-                    return;
-                };
-                swipe.progress.seen(progress, now);
-                let up = swipe.progress.speed(now) * OVERVIEW_TRAVEL / 1000.0;
-                self.overview_hold(progress.clamp(0.0, 1.0));
-                self.homing_moved(total, OVERVIEW_TRAVEL, up);
-            }
+            Along::Opening | Along::Closing => self.swipe_overview(along, total, on_screen, now),
             Along::Grid | Along::Center if on_screen => self.layer_pull_follow(total.y, now),
             Along::Grid => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, now),
             Along::Center => self.layer_pull_hold(total.y / layer_pull::TRAVEL, now),
             Along::Home | Along::Nothing => {}
         }
+    }
+
+    fn swipe_overview(
+        &mut self,
+        along: Along,
+        total: Point<f64, Logical>,
+        on_screen: bool,
+        now: Instant,
+    ) {
+        if along == Along::Opening && !self.overview_active() {
+            self.open_overview_held();
+            if on_screen {
+                self.start_homing(now);
+            }
+            // The app under the finger goes as far as the finger
+            // does, up to its card in the switcher.
+            let travel = self.switcher_travel();
+            if let (Some(swipe), Some(travel)) = (self.swipe.as_mut(), travel) {
+                swipe.travel = travel;
+            }
+        }
+        let Some(swipe) = self.swipe.as_mut() else {
+            return;
+        };
+        let travel = swipe.travel;
+        let progress = if along == Along::Opening {
+            -total.y / travel
+        } else {
+            1.0 - total.y / travel
+        };
+        // Followed past the ends too, so that fingers still moving
+        // there are seen to be.
+        swipe.progress.seen(progress, now);
+        let up = swipe.progress.speed(now) * travel / 1000.0;
+        self.overview_hold(progress.clamp(0.0, 1.0));
+        self.homing_moved(total, travel, up);
     }
 
     fn swipe_desktop_row(&mut self, by: f64, now: Instant) {
@@ -364,7 +398,7 @@ impl State {
             return false;
         }
         let moving = self.swipe.as_ref().is_some_and(|swipe| {
-            let speed = swipe.progress.speed(now) * OVERVIEW_TRAVEL;
+            let speed = swipe.progress.speed(now) * swipe.travel;
             swipe.along == Some(Along::Opening) && speed * LATELY.as_secs_f64() > crate::touch::NEAR
         });
         if !moving {
@@ -404,7 +438,7 @@ impl State {
                     .map_or(0.0, |overview| overview.progress(now));
                 match swipe.homing {
                     Some(homing) => {
-                        let up = speed * OVERVIEW_TRAVEL / 1000.0;
+                        let up = speed * swipe.travel / 1000.0;
                         if homing.rests {
                             self.overview_let_go(true, speed);
                         } else if !cancelled
