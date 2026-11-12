@@ -752,6 +752,7 @@ impl State {
         if previous != Some(id) {
             self.notify(WindowChange::Focus, id);
         }
+        self.let_order_go();
     }
 
     pub(crate) fn want_attention(&mut self, id: WindowId) {

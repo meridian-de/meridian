@@ -303,18 +303,118 @@ fn each_window_on_a_mobile_display_opens_on_a_workspace_of_its_own_and_none_is_l
 }
 
 #[test]
-fn a_window_opening_on_a_mobile_display_goes_right_after_the_one_shown() {
-    let session = mobile();
+fn a_mobile_display_s_row_goes_in_the_order_its_apps_were_used() {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        config.desktop.animations.enabled = true;
+    });
     let (_first_client, first) = session.open_window(Solid::new("first", 0xFF0000));
     let (_second_client, second) = session.open_window(Solid::new("second", 0x00FF00));
-    wait_until(|| workspaces(&session) == (2, 2), "two workspaces");
-    session.request(Request::Workspaces(Some(1)));
-    wait_until(|| workspaces(&session) == (2, 1), "the first shown");
     let (_third_client, third) = session.open_window(Solid::new("third", 0x0000FF));
-    wait_until(|| workspaces(&session) == (3, 2), "the third shown second");
+    wait_until(|| workspaces(&session) == (3, 3), "three workspaces");
+    session.request(Request::Workspaces(Some(2)));
+    wait_until(
+        || session.window(second.id).workspace == 3,
+        "the second at the end",
+    );
+    assert_eq!(workspaces(&session), (3, 3));
+    session.request(Request::Focus(first.id));
+    wait_until(
+        || session.window(first.id).workspace == 3,
+        "the first at the end",
+    );
+    assert_eq!(workspaces(&session), (3, 3));
+    assert_eq!(session.window(third.id).workspace, 1);
+    assert_eq!(session.window(second.id).workspace, 2);
+}
+
+fn standing_in() -> Session {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        config.desktop.behaviour.bottom_edge_gestures = true;
+    });
+    session.request(Request::Fake(meridian::control::Fake::Touchscreen(true)));
+    session
+}
+
+fn along_the_bottom(session: &Session, x: f64, by: f64) {
+    let bottom = f64::from(session.size.1) - 5.0;
+    let touch = |action| session.request(Request::Touch(action));
+    touch(TouchAction::Down {
+        finger: 1,
+        x,
+        y: bottom,
+    });
+    for step in 1..=8 {
+        touch(TouchAction::Move {
+            finger: 1,
+            x: x + by * f64::from(step) / 8.0,
+            y: bottom,
+        });
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    touch(TouchAction::Up { finger: 1 });
+}
+
+fn two_back(session: &Session) -> [(Running, meridian::control::WindowInfo); 3] {
+    let opened = [
+        session.open_window(Solid::new("first", 0xFF0000)),
+        session.open_window(Solid::new("second", 0x00FF00)),
+        session.open_window(Solid::new("third", 0x0000FF)),
+    ];
+    wait_until(|| workspaces(session) == (3, 3), "three workspaces");
+    along_the_bottom(session, 100.0, 500.0);
+    wait_until(|| workspaces(session) == (3, 2), "the second shown");
+    session.settle();
+    along_the_bottom(session, 100.0, 500.0);
+    wait_until(|| workspaces(session) == (3, 1), "the first shown");
+    session.settle();
+    opened
+}
+
+/// Gone to along the bottom edge, an app keeps its place in the row until
+/// it is touched, so that the finger goes on back through the apps used
+/// before rather than between the last two.
+#[test]
+fn an_app_gone_to_along_the_bottom_edge_keeps_its_place_until_touched() {
+    let session = standing_in();
+    let [
+        (_first_client, first),
+        (_second_client, second),
+        (_third_client, third),
+    ] = two_back(&session);
     assert_eq!(session.window(first.id).workspace, 1);
-    assert_eq!(session.window(third.id).workspace, 2);
-    assert_eq!(session.window(second.id).workspace, 3);
+    let (width, height) = session.size;
+    let touch = |action| session.request(Request::Touch(action));
+    touch(TouchAction::Down {
+        finger: 1,
+        x: f64::from(width / 2),
+        y: f64::from(height / 2),
+    });
+    touch(TouchAction::Up { finger: 1 });
+    session.settle();
+    assert_eq!(
+        session.window(first.id).workspace,
+        3,
+        "the first not at the end once touched"
+    );
+    assert_eq!(workspaces(&session), (3, 3));
+    assert_eq!(session.window(third.id).workspace, 1);
+    assert_eq!(session.window(second.id).workspace, 2);
+}
+
+#[test]
+fn an_app_gone_to_along_the_bottom_edge_goes_to_the_end_a_while_after() {
+    let session = standing_in();
+    let [(_first_client, first), _second, _third] = two_back(&session);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(session.window(first.id).workspace, 1, "the row not held");
+    wait_until(
+        || session.window(first.id).workspace == 3,
+        "the first at the end",
+    );
+    assert_eq!(workspaces(&session), (3, 3));
 }
 
 #[test]
@@ -656,7 +756,7 @@ fn close_all_shows(session: &Session) -> bool {
 }
 
 #[test]
-fn close_all_stays_out_of_sight_as_a_thrown_card_s_place_is_filled() {
+fn close_all_shows_only_past_the_oldest_card() {
     let session = Session::configured(|config| {
         config.desktop.behaviour.mobile_layout = true;
         config.desktop.animations.enabled = true;
@@ -678,15 +778,18 @@ fn close_all_stays_out_of_sight_as_a_thrown_card_s_place_is_filled() {
     while start.elapsed() < std::time::Duration::from_millis(1500) {
         assert!(!close_all_shows(&session), "Close All in sight");
     }
-    session.settle();
-    slow_hold(&session, (width * 4 / 5, height / 2), (-width * 3 / 5, 0));
-    let_go(&session);
+    for _ in 0..2 {
+        session.settle();
+        assert!(!close_all_shows(&session), "Close All in sight");
+        slow_hold(&session, (width / 5, height / 2), (width * 3 / 5, 0));
+        let_go(&session);
+    }
     wait_until(
         || {
             session.settle();
             close_all_shows(&session)
         },
-        "Close All past the last card",
+        "Close All past the oldest card",
     );
 }
 
@@ -700,11 +803,11 @@ fn a_card_close_all_threw_up_whose_window_stays_comes_back() {
     let place = overview_place(&session, window.id).expect("a place for the card");
     let (width, _) = session.size;
     let middle = place.y + place.height / 2;
-    session.drag((width - 40, middle), (40, middle));
+    session.drag((40, middle), (width - 40, middle));
     session.settle();
-    // Past the end, the card peeks in at the left, its right edge where
-    // its left one was less the gap between cards.
-    let side = place.x - 40;
+    // On Close All, the card peeks in at the right, its left edge where
+    // its right one was and the gap between cards.
+    let side = place.x + place.width + 40;
     assert!(
         greenish(session.screenshot().pixel(side, middle)),
         "the card not at the side"

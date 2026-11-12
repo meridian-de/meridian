@@ -488,6 +488,9 @@ impl State {
         self.tidy_workspaces();
         if moved {
             self.focus(self.front_on(&name));
+            if self.mobile_output().as_ref() == Some(&hold.output) {
+                self.hold_order();
+            }
         }
         self.repoint(InputTime::now());
     }

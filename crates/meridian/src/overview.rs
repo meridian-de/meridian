@@ -131,7 +131,7 @@ pub struct Overview {
     search: Search,
     /// The app's icon and name under each card of a Mobile display.
     pub labels: Vec<CardLabel>,
-    /// Close All, set, while a Mobile display's row has it past its last
+    /// Close All, set, while a Mobile display's row has it before its first
     /// card.
     pub close_all: Option<Title>,
     /// Said in the middle of a Mobile display's switcher while it holds no
@@ -588,7 +588,8 @@ impl Overview {
     }
 
     /// Where Close All is on `output` at `now`, and how far it shows: in
-    /// the middle of the room past the last card, while no card is thrown.
+    /// the middle of the room before the first card, while no card is
+    /// thrown.
     pub fn close_all_at(
         &self,
         output: &Output,
@@ -596,7 +597,7 @@ impl Overview {
     ) -> Option<(Rectangle<f64, Logical>, f32)> {
         let title = self.close_all.as_ref().filter(|_| self.cleared.is_none())?;
         let view = self.views.iter().find(|view| view.output == *output)?;
-        let room = view.past_the_end(self.progress(now), self.fades(view), now)?;
+        let room = view.close_all_room(self.progress(now), self.fades(view), now)?;
         let size = title.size.to_f64();
         let at = Point::from((
             room.loc.x + (room.size.w - size.w) / 2.0,
@@ -1357,7 +1358,7 @@ impl State {
             .as_ref()
             .is_none_or(|hold| hold.output != output)
         {
-            overview.hold = Some(Hold::new(output, view.offset_at(now), view.active_index()));
+            overview.hold = Some(Hold::new(output, view.offset_at(now), view.active_place()));
         }
         let Some(hold) = overview.hold.as_mut() else {
             return;
@@ -1393,7 +1394,7 @@ impl State {
             Spring::SMOOTH.at_speed(speed),
             now,
         );
-        if let Some(&workspace) = view.ids.get(target)
+        if let Some(workspace) = view.at_place(target)
             && workspace != view.active
         {
             self.overview_workspace(workspace);
@@ -2467,9 +2468,10 @@ impl State {
                         .map(|(id, frame, row)| (id, frame, group.clone(), row, workspace, view)),
                 );
             }
-            let mut view = View::new(output.clone(), row.ids().to_vec(), row.active(), frame);
+            let closes_all = one_each && labelled.len() > labelled_before;
+            let ids = row.ids().to_vec();
+            let mut view = View::new(output.clone(), ids, row.active(), frame, closes_all);
             view.one_each = one_each;
-            view.closes_all = one_each && labelled.len() > labelled_before;
             views.push(view);
         }
         let Some(mut overview) = self.shell.overview.take() else {

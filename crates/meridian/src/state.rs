@@ -284,6 +284,9 @@ pub struct Shell {
     /// Apps started from an icon on the Mobile display, each a card until
     /// its window shows.
     pub launches: crate::mobile::launch::Launches,
+    /// The Mobile display's row held in its order after an app was gone to
+    /// along the bottom edge, until an app is used or a while has passed.
+    pub order_held: Option<calloop::RegistrationToken>,
     /// The glass across a Mobile display that comes over home as an app or
     /// the app switcher covers it, with glass on.
     pub home_glass: crate::scene::Id,
@@ -1499,14 +1502,19 @@ impl State {
         if let Some(held) = self.backend.take_held() {
             self.frame_at(held);
         }
-        if self.shell.workspaces.finish_slides(now) {
+        let slid = self.shell.workspaces.finish_slides(now);
+        if slid {
             self.tidy_workspaces();
         }
         self.captures_changed();
         self.outputs_drawn(&changed);
         self.lock_drawn();
         self.tell_idle();
+        let switcher = self.shell.overview.is_some();
         self.shell.finish_animations(now);
+        if slid || (switcher && self.shell.overview.is_none()) {
+            self.order_by_use();
+        }
         self.settle_canvases(now);
         let showing = self.backend.showing();
         let live = showing && self.draw_live_pictures();

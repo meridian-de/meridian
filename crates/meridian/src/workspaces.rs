@@ -254,6 +254,18 @@ impl Row {
         (gone, into)
     }
 
+    /// Puts the session's own workspaces in order of `last_used`, from the
+    /// one used longest ago to the one used last, those never used first;
+    /// only while the row rests, where nothing but the one shown is drawn,
+    /// so nothing is seen to move.
+    pub fn order_by_use(&mut self, last_used: impl Fn(WorkspaceId) -> Option<usize>) {
+        if self.travel.is_some() || self.leaving.is_some() {
+            return;
+        }
+        let ordinary = self.ordinary();
+        self.order[..ordinary].sort_by_key(|&id| last_used(id).map(std::cmp::Reverse));
+    }
+
     fn add_after(&mut self, id: WorkspaceId, next: &mut u64) -> Option<WorkspaceId> {
         let at = self.index_of(id).filter(|&index| index < self.ordinary())? + 1;
         let added = WorkspaceId(*next);
@@ -1008,6 +1020,20 @@ mod tests {
         workspaces.grow_to("", 3);
         let ids = &workspaces.rows[0].order;
         (ids[0], ids[1], ids[2])
+    }
+
+    #[test]
+    fn a_row_goes_in_order_of_use_only_while_it_rests() {
+        let mut workspaces = Workspaces::default();
+        let (first, second, third) = three(&mut workspaces);
+        // The second used last, the first before it, the third never.
+        let used = move |id| [second, first].iter().position(|&used| used == id);
+        workspaces.rows[0].hold(0.5, false);
+        workspaces.rows[0].order_by_use(used);
+        assert_eq!(row(&workspaces).ids(), [first, second, third], "moved");
+        workspaces.rows[0].travel = None;
+        workspaces.rows[0].order_by_use(used);
+        assert_eq!(row(&workspaces).ids(), [third, first, second]);
     }
 
     #[test]

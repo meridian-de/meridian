@@ -544,7 +544,7 @@ fn on_a_phone_one_finger_along_the_bottom_goes_between_windows_until_set_not_to(
         Response::Workspaces { count, active } => (count, active),
         other => panic!("workspaces: {other:?}"),
     };
-    let (_first_client, _first) = session.open_window(Solid::new("first", 0xFF0000));
+    let (_first_client, first) = session.open_window(Solid::new("first", 0xFF0000));
     let (_second_client, _second) = session.open_window(Solid::new("second", 0x00FF00));
     wait_until(|| active() == (2, 2), "a workspace for each window");
     along_the_bottom(&session, 100.0, 500.0);
@@ -559,9 +559,8 @@ fn on_a_phone_one_finger_along_the_bottom_goes_between_windows_until_set_not_to(
     std::thread::sleep(std::time::Duration::from_millis(500));
     along_the_bottom(&session, 600.0, -500.0);
     session.settle();
-    assert_eq!(
-        active(),
-        (2, 1),
+    assert!(
+        session.window(first.id).focused,
         "the window shown changed with the gesture set off"
     );
 }

@@ -23,6 +23,7 @@
 mod ending;
 pub(crate) mod homing;
 pub mod launch;
+mod order;
 mod receding;
 mod told;
 

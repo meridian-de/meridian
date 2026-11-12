@@ -278,7 +278,7 @@ fn card_middle(session: &Session) -> (i32, i32) {
 }
 
 #[test]
-fn close_all_past_the_last_card_ends_every_app_and_goes_home() {
+fn close_all_before_the_oldest_card_ends_every_app_and_goes_home() {
     let tree = Tree::new();
     let session = tree.session(None);
     let mut first = App::named(&session, tree.directory.path(), "first");
@@ -292,8 +292,10 @@ fn close_all_past_the_last_card_ends_every_app_and_goes_home() {
     session.settle();
     let (width, _) = session.size;
     let middle = card_middle(&session);
-    session.drag((width - 40, middle.1), (40, middle.1));
-    session.settle();
+    for _ in 0..2 {
+        session.drag((40, middle.1), (width - 40, middle.1));
+        session.settle();
+    }
     session.click(middle.0, middle.1);
     assert_eq!(first.ended().signal(), Some(libc::SIGKILL));
     assert_eq!(second.ended().signal(), Some(libc::SIGKILL));
