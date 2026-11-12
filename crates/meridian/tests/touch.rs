@@ -775,6 +775,22 @@ fn the_motor_ticks_as_a_pull_passes_where_it_opens() {
     }
 }
 
+/// A finger taking the Control Center down from home brings the sheet's
+/// edge after it faster than it goes, catching up 100 px on and keeping
+/// under it from there: from 300 px down, 100 px more takes it past where
+/// letting go opens it, which from the top edge it does not.
+#[test]
+fn on_a_mobile_display_the_control_center_from_home_catches_up_with_the_finger() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    probe.session.request(Request::Fake(Fake::Motor(true)));
+    let mut home = home_touched(&with, zwlr_layer_shell_v1::Layer::Bottom, (480.0, 300.0));
+    home.pull_open(Pulled::ControlCenter);
+    probe.slide(&HashMap::from([(1, (480.0, 300.0))]), (0.0, 100.0));
+    assert_eq!(felt(&probe.session), ["edge"], "from home");
+    probe.up(1);
+}
+
 #[test]
 fn on_a_mobile_display_the_control_center_gone_back_before_it_shows_stays_out_of_sight() {
     const CENTER: u32 = 0x30a050;

@@ -32,6 +32,9 @@ const HOME: &str = "home";
 pub const TRAVEL: f64 = 300.0;
 const OPAQUE_AT: f64 = 0.25;
 const OPENS: f64 = 0.5;
+/// How far a finger taking a layer open from home goes before the layer's
+/// edge, coming after it faster, is under it, in logical pixels.
+const CATCH_UP: f64 = 100.0;
 
 /// Which layer the fingers have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +124,7 @@ pub struct LayerPull {
     tracker: Tracker,
     phase: Phase,
     from: f64,
+    gap: f64,
     seen: bool,
 }
 
@@ -194,6 +198,14 @@ impl Shell {
     pub fn center_slid(&self, output: &Output, now: Instant) -> f64 {
         self.layer_pose(output, Pulled::Center.namespace(), now)
             .map_or(0.0, |(_, slid)| slid.abs())
+    }
+}
+
+fn caught_up(gone: f64, gap: f64) -> f64 {
+    if gone >= CATCH_UP {
+        gone + gap
+    } else {
+        gone * (CATCH_UP + gap) / CATCH_UP
     }
 }
 
@@ -393,7 +405,16 @@ impl State {
         };
         self.take_finger_from_client(slot);
         self.touches.remove(&slot);
+        let area = output_area(&output);
+        let (top, bottom) = (f64::from(area.loc.y), f64::from(area.loc.y + area.size.h));
+        let gap = match pulled {
+            Pulled::Center => start.y - top,
+            Pulled::Grid { .. } | Pulled::Search => bottom - start.y,
+        };
         self.layer_pull_begin(output, pulled, false);
+        if let Some(pull) = self.shell.layer_pull.as_mut() {
+            pull.gap = gap.max(0.0);
+        }
         self.touch_gesture = Some(TouchGesture::Pulling {
             finger: slot,
             start,
@@ -418,6 +439,7 @@ impl State {
             tracker: Tracker::default(),
             phase: Phase::Held,
             from: at,
+            gap: 0.0,
             seen: false,
         });
     }
@@ -450,7 +472,8 @@ impl State {
             .and_then(|layer| layer_geometry(&layer))
             .filter(|place| place.size.h > 0)
             .map_or_else(|| output_area(&pull.output).size.h, |place| place.size.h);
-        let by = -pull.pulled.away() * down / f64::from(height.max(1));
+        let edge = caught_up(-pull.pulled.away() * down, pull.gap);
+        let by = edge / f64::from(height.max(1));
         self.layer_pull_hold(by, now);
     }
 
