@@ -5288,6 +5288,82 @@ fn on_a_mobile_display_the_power_button_opens_the_power_menu_which_acts_at_once(
     wait_until("the power menu gone", || !shown("power-menu"));
 }
 
+const EDGE_SLIDER: (i32, i32) = (20, 20);
+const EDGE_SLIDER_SIZE: (i32, i32) = (48, 200);
+const EDGE_MUTE: (i32, i32) = (44, 256);
+const EDGE_MORE: (i32, i32) = (44, 316);
+/// The second output on the Sound page over the whole of a phone's screen.
+const WHOLE_SECOND_OUTPUT: (i32, i32) = (480, 218);
+
+fn edge_volume(center: &Center) -> Option<meridian_testing::LayerInfo> {
+    center
+        .session
+        .compositor()
+        .layers()
+        .into_iter()
+        .find(|layer| layer.namespace == "edge-volume")
+}
+
+#[test]
+fn on_a_phone_a_volume_key_shows_a_slider_at_the_edge() {
+    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let compositor = center.session.compositor();
+    center.key("XF86AudioRaiseVolume");
+    center.wait_volume(0.55);
+    wait_until("the slider", || edge_volume(&center).is_some());
+    compositor.settle();
+    let layer = edge_volume(&center).expect("the slider");
+    let width = compositor.outputs()[0].width;
+    assert_eq!(layer.x + layer.width, width, "{layer:?}");
+    assert!(
+        !compositor
+            .layers()
+            .iter()
+            .any(|layer| layer.namespace == "osd"),
+        "the level shows too"
+    );
+    // A quarter of the way up from its round end.
+    let (along, height) = EDGE_SLIDER_SIZE;
+    let quarter = height - along / 2 - (height - along) / 4;
+    center.click((
+        layer.x + EDGE_SLIDER.0 + along / 2,
+        layer.y + EDGE_SLIDER.1 + quarter,
+    ));
+    center.wait_volume(0.25);
+    center.click((layer.x + EDGE_MUTE.0, layer.y + EDGE_MUTE.1));
+    let muted = wait_called(&center.daemon, "SetMuted");
+    assert_eq!(muted.parameters.get::<(bool,)>(), Some((true,)));
+    wait_until("the slider gone", || edge_volume(&center).is_none());
+}
+
+#[test]
+fn the_edge_slider_opens_the_sound_page_and_goes_to_the_left_edge() {
+    let center = Center::start_with(&[
+        ("org/meridian/behaviour", "device-type", "'phone'"),
+        ("org/meridian/sound", "volume-slider-side", "'left'"),
+    ]);
+    let compositor = center.session.compositor();
+    center.key("XF86AudioLowerVolume");
+    wait_until("the slider", || edge_volume(&center).is_some());
+    compositor.settle();
+    let layer = edge_volume(&center).expect("the slider");
+    assert_eq!(layer.x, 0, "{layer:?}");
+    center.click((layer.x + EDGE_MORE.0, layer.y + EDGE_MORE.1));
+    wait_until("the Control Center", || {
+        compositor
+            .layers()
+            .iter()
+            .any(|layer| layer.namespace == "control-center")
+    });
+    wait_until("the slider gone", || edge_volume(&center).is_none());
+    thread::sleep(Duration::from_millis(450));
+    compositor.settle();
+    center.click(WHOLE_SECOND_OUTPUT);
+    wait_until("the second output to be the default", || {
+        center.audio("DefaultOutput").get::<String>().as_deref() == Some("two")
+    });
+}
+
 #[test]
 fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
     let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);

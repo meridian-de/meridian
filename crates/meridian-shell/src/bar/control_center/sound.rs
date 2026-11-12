@@ -122,7 +122,7 @@ impl Bars {
             })
     }
 
-    fn top_volume(&self) -> f64 {
+    pub(super) fn top_volume(&self) -> f64 {
         if self
             .center
             .settings
@@ -136,7 +136,7 @@ impl Bars {
         }
     }
 
-    fn slid(&self, slider: &Slider, set: f64) -> f64 {
+    pub(super) fn slid(&self, slider: &Slider, set: f64) -> f64 {
         match &self.center.held {
             Some((held, value)) if held == slider => *value,
             _ => set,
@@ -425,6 +425,20 @@ impl Bars {
         }
     }
 
+    fn show_volume(&mut self, level: f64, silent: bool, top: f64) {
+        if self.center_open() {
+            return;
+        }
+        if let Some(phone) = crate::mobile::display(&self.outputs) {
+            let output = phone.name.clone();
+            self.show_edge_volume(output);
+        } else {
+            self.center
+                .osd
+                .show(volume_icon(level, silent), Some((level, top)));
+        }
+    }
+
     pub(in crate::bar) fn run_key(&mut self, action: &str) {
         match action {
             "volume-up" => self.step_volume(self.key_volume_step()),
@@ -450,7 +464,7 @@ impl Bars {
             })
     }
 
-    fn key_mute(&self) {
+    fn key_mute(&mut self) {
         let Some(audio) = self
             .center
             .services
@@ -463,9 +477,9 @@ impl Bars {
         let muted = !bus::flag(Some(audio), "Muted");
         bus::call(audio, "SetMuted", Some((muted,).to_variant()));
         let level = bus::level(Some(audio), "Volume");
-        self.show_level(
-            volume_icon(level, muted || level <= 0.0),
+        self.show_volume(
             if muted { 0.0 } else { level },
+            muted || level <= 0.0,
             self.top_volume().max(level),
         );
     }
@@ -516,7 +530,7 @@ impl Bars {
             "PlayIfQuiet",
             Some(("audio-volume-change",).to_variant()),
         );
-        self.show_level(volume_icon(level, level <= 0.0), level, top.max(level));
+        self.show_volume(level, level <= 0.0, top.max(level));
     }
 
     fn step_brightness(&self, step: f64) {

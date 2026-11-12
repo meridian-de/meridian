@@ -7,6 +7,15 @@
       <summary>How far a volume key turns the volume</summary>
       <description>In percent, for each press of a volume key, and again for each repeat while it is held.</description>
     </key>
+    <key name="volume-slider-side" type="s">
+      <choices>
+        <choice value="right"/>
+        <choice value="left"/>
+      </choices>
+      <default>'right'</default>
+      <summary>Which edge of a phone's screen the volume keys' slider is at</summary>
+      <description>On a phone the volume keys show an upright slider at this edge of the screen, with a mute button and a button opening the Control Center's Sound page under it.</description>
+    </key>
     <key name="louder" type="b">
       <default>false</default>
       <summary>Whether the volume goes past 100%</summary>

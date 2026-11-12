@@ -12,6 +12,7 @@ mod airplane;
 mod bluetooth;
 mod controls;
 mod custom;
+mod edge_volume;
 mod editing;
 mod hdr;
 mod media;
@@ -158,6 +159,7 @@ pub(super) enum Event {
     Notices(notices::Heard),
     TorchSet,
     NotSlid(Option<String>),
+    EdgeVolume(edge_volume::Asked),
 }
 
 struct Settings {
@@ -209,6 +211,7 @@ pub(super) struct Center {
     asking_for_light: bool,
     key_volume: KeyStep,
     osd: Rc<Osd>,
+    edge: edge_volume::EdgeVolume,
     editing: editing::Editing,
     tile_page: usize,
     network: network::Network,
@@ -272,6 +275,7 @@ impl Center {
             asking_for_light: false,
             key_volume: KeyStep::default(),
             osd: Osd::new(display),
+            edge: edge_volume::EdgeVolume::default(),
             editing: editing::Editing::default(),
             tile_page: 0,
             network: network::Network::new(sender),
@@ -617,13 +621,7 @@ impl Bars {
                 self.center.card_placed = Some(placed);
                 self.tell_card_place();
             }
-            // On a Mobile display the power menu is the phone's own.
-            Event::Open(Page::Power) if self.whole_on().is_some() => {
-                self.menu_closed();
-                self.application
-                    .activate_action(crate::power_menu::ACTION, None);
-            }
-            Event::Open(page) => self.turn_to(page),
+            Event::Open(page) => self.open_page(page),
             Event::Back => self.turn_to(Page::Card),
             Event::Faded => self.page_faded(),
             Event::Screenshot => {
@@ -692,6 +690,17 @@ impl Bars {
                 }
             }
             Event::NotSlid(None) => self.menu_gone(),
+            Event::EdgeVolume(asked) => self.edge_volume_asked(asked),
+        }
+    }
+
+    fn open_page(&mut self, page: Page) {
+        if page == Page::Power && self.whole_on().is_some() {
+            self.menu_closed();
+            self.application
+                .activate_action(crate::power_menu::ACTION, None);
+        } else {
+            self.turn_to(page);
         }
     }
 

@@ -950,6 +950,7 @@ impl Component for Bars {
             .map(|output| self.strip(style, output))
             .chain(chips)
             .chain(self.whole_center(style))
+            .chain(self.edge_volume(style))
             .collect()
     }
 }
