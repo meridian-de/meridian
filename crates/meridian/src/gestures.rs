@@ -35,6 +35,9 @@ const PINCHED: f64 = 0.8;
 const RUBBER: f64 = 0.3;
 pub(crate) const COAST: Duration = Duration::from_millis(150);
 const LATELY: Duration = Duration::from_millis(100);
+/// How much of what the fingers did last their speed is taken over: a
+/// 24th of a second, five reports of a touchscreen at 120 Hz.
+const LATEST: Duration = Duration::from_micros(41_667);
 
 #[derive(Debug, Default)]
 pub(crate) struct Tracker {
@@ -53,10 +56,23 @@ impl Tracker {
         }
     }
 
-    /// In what it is measured in a second.
+    /// In what it is measured in a second, as fast as it went across the
+    /// last [`LATEST`] of samples: a finger speeding up or slowing down just
+    /// before it lifts is taken as it went then, not at the mean of the
+    /// whole while kept.
     pub fn speed(&self, now: Instant) -> f64 {
-        let (Some(&(first, from)), Some(&(last, to))) = (self.samples.front(), self.samples.back())
-        else {
+        let Some(&(last, to)) = self.samples.back() else {
+            return 0.0;
+        };
+        // The earliest sample within that time of the last, or the one
+        // before the last where it has none.
+        let within = self
+            .samples
+            .iter()
+            .find(|&&(when, _)| last.duration_since(when) <= LATEST)
+            .filter(|&&(when, _)| when < last)
+            .or_else(|| self.samples.iter().rev().nth(1));
+        let Some(&(first, from)) = within else {
             return 0.0;
         };
         let span = last.duration_since(first).as_secs_f64();
@@ -480,6 +496,39 @@ mod tests {
         assert_eq!(snap(-0.4, 0.0, 0, 5), 0);
         assert_eq!(snap(4.9, 0.0, 4, 4), 4);
         assert_eq!(snap(0.9, 30.0, 0, 0), 0);
+    }
+
+    /// A tracker fed `speed(ms)` pixels a second every 8 ms for 100 ms.
+    fn tracked(speed: impl Fn(f64) -> f64) -> (Tracker, Instant) {
+        let start = Instant::now();
+        let mut tracker = Tracker::default();
+        let mut at = 0.0;
+        let mut now = start;
+        for step in 0..=12u32 {
+            let ms = f64::from(step) * 8.0;
+            if step > 0 {
+                at += speed(ms) * 0.008;
+            }
+            now = start + Duration::from_millis(u64::from(step) * 8);
+            tracker.seen(at, now);
+        }
+        (tracker, now)
+    }
+
+    #[test]
+    fn a_steady_finger_is_as_fast_as_it_goes() {
+        let (tracker, now) = tracked(|_| 1200.0);
+        assert!((tracker.speed(now) - 1200.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_finger_slowing_before_it_lifts_is_as_fast_as_it_goes_at_the_end() {
+        let (tracker, now) = tracked(|ms| if ms <= 70.0 { 2000.0 } else { 500.0 });
+        let speed = tracker.speed(now);
+        assert!(speed < 1000.0, "{speed}");
+        let (tracker, now) = tracked(|ms| if ms <= 70.0 { 500.0 } else { 2000.0 });
+        let speed = tracker.speed(now);
+        assert!(speed > 1500.0, "{speed}");
     }
 
     #[test]
