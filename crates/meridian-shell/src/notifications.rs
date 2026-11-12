@@ -519,7 +519,12 @@ impl Notifications {
                 .unwrap_or_default()
         };
         let flag = |name: &str| hints.lookup::<bool>(name).ok().flatten().unwrap_or(false);
-        let entry = text("desktop-entry", "desktop_entry");
+        let named = text("desktop-entry", "desktop_entry");
+        let entry = if named.is_empty() {
+            alerts::entry_named(&app).unwrap_or_default()
+        } else {
+            named
+        };
         let mut notification = Notification {
             id: 0,
             settings: alerts::settings_name(&entry, &app),

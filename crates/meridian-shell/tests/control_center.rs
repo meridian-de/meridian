@@ -851,6 +851,16 @@ fn player_app(session: &Session) -> std::path::PathBuf {
     cover
 }
 
+fn clock_app(session: &Session) {
+    let applications = session.directory().join("data/applications");
+    fs::create_dir_all(&applications).expect("the applications folder");
+    fs::write(
+        applications.join("org.example.Clock.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Clock\nExec=true\n",
+    )
+    .expect("the clock's app");
+}
+
 /// Tall enough for the card with every control there and notifications
 /// under it.
 const SIZE: (i32, i32) = (960, 760);
@@ -928,6 +938,7 @@ impl Center {
             own_icons(&session, icons);
         }
         let cover = player_app(&session);
+        clock_app(&session);
         let profiles = Service::builder("org.freedesktop.UPower.PowerProfiles")
             .properties(
                 PROFILES_PATH,
@@ -4491,7 +4502,24 @@ fn an_app_that_sent_one_is_listed_for_its_settings() {
         "application-id",
     ]);
     let output = command.output().expect("gsettings runs");
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "'Tester'");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "'tester.desktop'",
+        "not the entry of the app installed under its name"
+    );
+}
+
+/// An app that names itself in its notifications but not its desktop
+/// entry has the settings of the app installed under that name, so that
+/// its notifications naming the entry and those not are one app's.
+#[test]
+fn an_app_naming_no_entry_has_the_settings_of_the_one_installed_by_its_name() {
+    let center = Center::start();
+    let _notifier = Notifier::send_from(&center.session, "Clock", false);
+    wait_until("the app listed under its entry", || {
+        center.setting("org.gnome.desktop.notifications", "application-children")
+            == "['org-example-clock']"
+    });
 }
 
 #[test]

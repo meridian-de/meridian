@@ -51,6 +51,35 @@ pub fn settings_name(entry: &str, app: &str) -> String {
         .collect()
 }
 
+/// The desktop entry, without ".desktop", of the installed app a
+/// notification naming no entry comes from by the name it gives, `app`:
+/// an entry whose id, or the last dotted part of it, is that name, as a
+/// window's app id is matched, or else one shown under that name. Without
+/// it the app's notifications would have settings of their own apart from
+/// those of its notifications that name the entry.
+pub fn entry_named(app: &str) -> Option<String> {
+    if app.is_empty() {
+        return None;
+    }
+    let apps = gio::AppInfo::all();
+    let named = |info: &&gio::AppInfo| {
+        info.id().is_some_and(|id| {
+            let id = id.trim_end_matches(".desktop");
+            id.eq_ignore_ascii_case(app)
+                || id
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|last| last.eq_ignore_ascii_case(app))
+        })
+    };
+    let shown = |info: &&gio::AppInfo| info.should_show() && info.name().eq_ignore_ascii_case(app);
+    apps.iter()
+        .find(named)
+        .or_else(|| apps.iter().find(shown))
+        .and_then(AppInfoExt::id)
+        .map(|id| id.trim_end_matches(".desktop").to_owned())
+}
+
 fn app_settings(name: &str) -> Option<gio::Settings> {
     let schema = gio::SettingsSchemaSource::default()?.lookup(APP_SCHEMA, true)?;
     (!name.is_empty()).then(|| {
