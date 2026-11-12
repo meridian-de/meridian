@@ -123,6 +123,14 @@ impl State {
         true
     }
 
+    pub(crate) fn end_show_desktop_at_once(&mut self) {
+        for window in self.shell.windows.iter_mut().filter(|window| window.aside) {
+            window.aside = false;
+            window.set_out(None);
+        }
+        self.focus(self.front());
+    }
+
     pub(crate) fn end_show_desktop_elsewhere(&mut self) {
         let left = self
             .shell

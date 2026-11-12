@@ -1699,6 +1699,54 @@ fn on_a_mobile_display_a_finger_resting_on_its_way_up_from_home_opens_the_switch
     probe.up(1);
     std::thread::sleep(Duration::from_millis(300));
     assert!(overview_active(&probe.session), "no switcher");
+    probe.session.settle();
+    let [_, red, green, blue] = COLOR.to_be_bytes();
+    let middle = probe.session.screenshot().pixel(480, 320);
+    assert!(
+        close_to(middle, [red, green, blue]),
+        "the app not in its card"
+    );
+    probe.down(1, (480.0, 320.0));
+    probe.up(1);
+    wait_until(|| !overview_active(&probe.session), "the app chosen");
+    probe.session.settle();
+    assert!(probe.shows_window(), "the app not back");
+}
+
+#[test]
+fn on_a_mobile_display_a_finger_up_from_home_shows_no_app_until_it_rests() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    probe.session.request(Request::Home);
+    wait_until(|| !probe.shows_window(), "home");
+    probe.session.settle();
+    let home = probe.session.screenshot().pixel(20, 20);
+    rise(probe, 100.0);
+    assert!(!probe.shows_window(), "the app on the way up");
+    let shown = probe.session.screenshot().pixel(20, 20);
+    assert!(
+        shown.iter().zip(home).all(|(shown, home)| *shown <= home) && !close_to(shown, home),
+        "home not receding with the finger: {shown:?}, {home:?}"
+    );
+    probe.up(1);
+    std::thread::sleep(Duration::from_millis(300));
+    probe.session.settle();
+    assert!(!overview_active(&probe.session), "the switcher open");
+    assert!(!probe.shows_window(), "the app back");
+
+    // Rested, the switcher opens; closed with no card chosen, home stays.
+    rise(probe, 100.0);
+    std::thread::sleep(Duration::from_millis(500));
+    probe.up(1);
+    wait_until(|| overview_active(&probe.session), "the switcher open");
+    probe.session.settle();
+    probe.session.key("Escape", KeyAction::Tap);
+    wait_until(|| !overview_active(&probe.session), "the switcher closed");
+    probe.session.settle();
+    assert!(!probe.shows_window(), "the app back with no card chosen");
 }
 
 #[test]

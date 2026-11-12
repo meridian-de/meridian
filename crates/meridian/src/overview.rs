@@ -126,6 +126,7 @@ pub struct Overview {
     waiting: Option<(WorkspaceId, Instant)>,
     riding: Option<Riding>,
     reduced: bool,
+    from_home: bool,
     laid: bool,
     search: Search,
     /// The app's icon and name under each card of a Mobile display.
@@ -368,13 +369,14 @@ impl Overview {
     fn place_pose(&self, place: &Place, now: Instant, here: Pose, carried: bool) -> Pose {
         let progress = self.progress(now);
         let view = &self.views[place.view];
+        let fades = self.fades(view);
         let across = if carried {
             0.0
         } else {
-            view.shift(place.workspace, progress, self.reduced, now)
+            view.shift(place.workspace, progress, fades, now)
         };
         let placed = place.motion.pose(now, here);
-        let mut pose = if self.reduced {
+        let mut pose = if fades {
             Pose {
                 alpha: placed.alpha * progress as f32,
                 ..placed
@@ -400,6 +402,16 @@ impl Overview {
         self.others.value(now).clamp(0.0, 1.0)
     }
 
+    /// Whether it is `output`'s app switcher opened from home, the apps in
+    /// its cards not on home's screen.
+    pub fn opened_from_home(&self, output: &Output) -> bool {
+        self.from_home && self.switcher(output)
+    }
+
+    fn fades(&self, view: &View) -> bool {
+        self.reduced || (self.from_home && view.one_each)
+    }
+
     fn carry(
         &self,
         view: &View,
@@ -407,7 +419,8 @@ impl Overview {
         frame: &mut Rectangle<f64, Logical>,
         now: Instant,
     ) -> f32 {
-        if workspace == view.active {
+        // From home, no card is under the finger: it comes in with the rest.
+        if workspace == view.active && !(self.from_home && view.one_each) {
             let shrunk = self.shrunk.value(now);
             if (shrunk - 1.0).abs() > f64::EPSILON
                 && let Some(card) = view
@@ -466,7 +479,7 @@ impl Overview {
             .views
             .iter()
             .find(|view| view.output == *output && view.one_each)?;
-        view.cards(progress, self.reduced, now)
+        view.cards(progress, self.fades(view), now)
             .into_iter()
             .find(|card| card.workspace == view.active)
     }
@@ -520,14 +533,14 @@ impl Overview {
         self.views
             .iter()
             .find(|view| view.output == *output)
-            .map(|view| view.cards(self.progress(now), self.reduced, now))
+            .map(|view| view.cards(self.progress(now), self.fades(view), now))
             .unwrap_or_default()
     }
 
     fn resting_card(&self, workspace: WorkspaceId, now: Instant) -> Option<CardShown> {
         self.views
             .iter()
-            .flat_map(|view| view.cards(self.progress(now), self.reduced, now))
+            .flat_map(|view| view.cards(self.progress(now), self.fades(view), now))
             .find(|card| card.workspace == workspace)
     }
 
@@ -583,7 +596,7 @@ impl Overview {
     ) -> Option<(Rectangle<f64, Logical>, f32)> {
         let title = self.close_all.as_ref().filter(|_| self.cleared.is_none())?;
         let view = self.views.iter().find(|view| view.output == *output)?;
-        let room = view.past_the_end(self.progress(now), self.reduced, now)?;
+        let room = view.past_the_end(self.progress(now), self.fades(view), now)?;
         let size = title.size.to_f64();
         let at = Point::from((
             room.loc.x + (room.size.w - size.w) / 2.0,
@@ -716,7 +729,7 @@ impl Overview {
             if !area.contains(point) {
                 return None;
             }
-            view.cards(progress, self.reduced, now)
+            view.cards(progress, self.fades(view), now)
                 .into_iter()
                 .find(|card| card.workspace != view.active && card.frame.contains(point))
                 .map(|card| card.workspace)
@@ -727,7 +740,7 @@ impl Overview {
         let progress = self.progress(now);
         self.views.iter().any(|view| {
             let area = output_area(&view.output).to_f64();
-            view.cards(progress, self.reduced, now)
+            view.cards(progress, self.fades(view), now)
                 .iter()
                 .any(|card| card.workspace == workspace && card.frame.overlaps(area))
         })
@@ -1067,7 +1080,20 @@ impl State {
         {
             return;
         }
-        self.end_show_desktop();
+        // From home on a Mobile display, the apps put aside come into their
+        // cards without first coming back out of their icons.
+        let from_home = self.mobile_output().is_some_and(|mobile| {
+            self.shell.windows.iter().any(|window| {
+                window.aside
+                    && self.shell.workspaces.output_of(window.workspace)
+                        == Some(mobile.name().as_str())
+            })
+        });
+        if from_home {
+            self.end_show_desktop_at_once();
+        } else {
+            self.end_show_desktop();
+        }
         self.hide_scratchpad(true);
         let now = Instant::now();
         let before = self.shell.overview.take();
@@ -1106,6 +1132,7 @@ impl State {
             waiting: None,
             riding: None,
             reduced: self.shell.desktop.animations.reduced,
+            from_home,
             laid: false,
             search: Search::default(),
             labels: Vec::new(),
@@ -1127,7 +1154,8 @@ impl State {
     }
 
     /// Closes it, giving the keyboard to the window chosen, if any; the
-    /// windows go back to where they are.
+    /// windows go back to where they are, or home where it was opened from
+    /// there and none is chosen.
     pub fn close_overview(&mut self, chosen: Option<WindowId>) {
         let now = Instant::now();
         let speed = self.overview_speed();
@@ -1154,6 +1182,9 @@ impl State {
         overview.thrown = None;
         overview.cleared = None;
         overview.rim = Animated::at(0.0);
+        // A card chosen grows into its app, as from any switcher.
+        let home = overview.from_home && chosen.is_none();
+        overview.from_home &= home;
         let searching = overview.search.active;
         overview.search.withdraw(now, speed);
         overview.shown = overview
@@ -1168,6 +1199,9 @@ impl State {
             .activate_with("overview", Some(false.to_variant()));
         if searching {
             self.shell_actions.activate("overview-search-end");
+        }
+        if home {
+            self.go_home();
         }
     }
 
@@ -2454,7 +2488,7 @@ impl State {
                     pose.frame.loc.x -= overview.views[view].shift(
                         workspace,
                         overview.progress(now),
-                        overview.reduced,
+                        overview.fades(&overview.views[view]),
                         now,
                     );
                     pose

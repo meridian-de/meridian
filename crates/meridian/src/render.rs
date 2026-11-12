@@ -434,18 +434,25 @@ pub fn output_elements(
     // a Mobile display's app switcher, home recedes as it opens.
     let home = painter.elements.len();
     let mut covered = None;
-    // Not yet while a finger taking the switcher open moves on.
+    // Home recedes as far as the finger has the switcher open; it darkens
+    // under the cards only once they show, not while the finger moves on.
     let switcher = overview
         .filter(|overview| overview.switcher(output))
-        .map(|overview| overview.progress(now) * overview.others(now));
+        .map(|overview| (overview.progress(now), overview.others(now)));
     let glass = shell.desktop.glass;
     if switcher.is_some() || overview.is_none_or(|overview| overview.cards(output, now).is_empty())
     {
         // Home recedes as an app grows over it or shrinks back into it; with
         // glass on it stays, the glass across the display coming over it.
-        let (share, hidden) = shell.home_covered(output, now);
+        // From home, the apps in the switcher's cards are not over it.
+        let (share, hidden) = if overview.is_some_and(|overview| overview.opened_from_home(output))
+        {
+            (0.0, false)
+        } else {
+            shell.home_covered(output, now)
+        };
         #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
-        let share = share.max(switcher.unwrap_or(0.0)) as f32;
+        let share = share.max(switcher.map_or(0.0, |(open, _)| open)) as f32;
         covered = (share > 0.0 && (!hidden || switcher.is_some())).then_some(share);
         if let Some(covered) = covered.filter(|_| glass) {
             painter.glass_across(output, (&shell.home_glass, covered), true);
@@ -456,7 +463,8 @@ pub fn output_elements(
     let receding = covered.filter(|_| !glass).map(|covered| {
         let under_app = receded::DARKEN * covered;
         #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
-        let under_cards = receded::BEHIND_SWITCHER * switcher.unwrap_or(0.0) as f32;
+        let under_cards =
+            receded::BEHIND_SWITCHER * switcher.map_or(0.0, |(open, others)| open * others) as f32;
         receded::Receding {
             first: painter
                 .elements
