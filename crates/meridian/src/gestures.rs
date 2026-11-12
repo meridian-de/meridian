@@ -210,8 +210,10 @@ impl State {
                 if !self.locked()
                     && (!self.desktop_out_of_reach()
                         || self.grid_open().is_some()
-                        || self.center_open().is_some()) =>
+                        || self.center_open().is_some()
+                        || self.search_over_mobile()) =>
             {
+                self.slide_search_shut();
                 self.swipe = Some(Swipe::default());
             }
             Gesture::SwipeUpdate { delta } if self.swipe.is_some() => self.swipe_moved(delta),

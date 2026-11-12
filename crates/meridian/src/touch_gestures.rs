@@ -264,7 +264,7 @@ impl State {
         let over = self.over_desktop();
         if !self.shell.desktop.behaviour.bottom_edge_gestures
             || self.locked()
-            || (self.desktop_out_of_reach() && !over)
+            || (self.desktop_out_of_reach() && !over && !self.search_over_mobile())
         {
             return false;
         }

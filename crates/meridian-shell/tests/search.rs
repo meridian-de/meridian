@@ -2,10 +2,11 @@
 //! over the overview, driven with the keys a person types. The apps leave a
 //! line in a file of their own each time they start.
 
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, time::Duration};
 
 use meridian_testing::{
-    Client, Fake, Image, KeyAction, Rect, Session, SessionBuilder, Window, WindowId, wait_until,
+    Client, Fake, Image, KeyAction, Rect, Session, SessionBuilder, TouchAction, Window, WindowId,
+    wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -857,6 +858,45 @@ fn a_tap_on_home_s_search_field_brings_search() {
     compositor.settle();
     compositor.key("Return", KeyAction::Tap);
     wait_until("alpha started", || searching.launches(ALPHA) == 1);
+}
+
+fn mobile_sheet() -> (Searching, (i32, i32)) {
+    let searching = mobile();
+    let compositor = searching.session.compositor();
+    let output = compositor.outputs().remove(0);
+    compositor.fake(Fake::Touchscreen(true));
+    compositor.chord(&["Super_L", "x"]);
+    wait_until("the sheet", || {
+        sheet(&searching) == Some((0, 0, output.width, output.height))
+    });
+    compositor.settle();
+    (searching, (output.width, output.height))
+}
+
+#[test]
+fn a_finger_up_from_the_bottom_edge_leaves_search_on_a_mobile_display() {
+    let (searching, (width, height)) = mobile_sheet();
+    let compositor = searching.session.compositor();
+    let x = f64::from(width / 2);
+    let to = |y: i32| f64::from(y);
+    compositor.touch(TouchAction::Down {
+        finger: 0,
+        x,
+        y: to(height - 2),
+    });
+    // Moved as a finger is, a step a frame: the switcher held open under
+    // it never lets the compositor settle in between.
+    for step in 1..=10 {
+        let y = height - 2 - (height / 2) * step / 10;
+        compositor.touch(TouchAction::Move {
+            finger: 0,
+            x,
+            y: to(y),
+        });
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    compositor.touch(TouchAction::Up { finger: 0 });
+    wait_until("the sheet gone", || sheet(&searching).is_none());
 }
 
 #[test]

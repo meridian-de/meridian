@@ -235,6 +235,17 @@ impl State {
         self.open_on(Pulled::Center)
     }
 
+    pub(crate) fn search_over_mobile(&self) -> bool {
+        self.open_on(Pulled::Search)
+            .is_some_and(|output| self.mobile_output() == Some(output))
+    }
+
+    pub(crate) fn slide_search_shut(&mut self) {
+        if self.search_over_mobile() {
+            self.layer_slide(Slid::Search, false, None);
+        }
+    }
+
     pub(crate) fn nothing_open_on(&self, output: &Output) -> bool {
         let name = output.name();
         let Some(row) = self.shell.workspaces.row(&name) else {
