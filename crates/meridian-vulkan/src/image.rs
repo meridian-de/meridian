@@ -4,16 +4,16 @@
 #![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
 
 use std::{
-    os::fd::{AsRawFd, BorrowedFd, IntoRawFd, OwnedFd},
+    os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd},
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
-        atomic::{AtomicI32, Ordering},
+        atomic::{AtomicBool, AtomicI32, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
 };
 
-use ash::vk;
+use ash::{ext, vk};
 
 use crate::{
     Called, Device, Encoding, Format, VulkanError,
@@ -363,6 +363,16 @@ pub struct Imported {
     pub(crate) files: Vec<OwnedFd>,
     pub(crate) released: Option<Arc<Released>>,
     pub(crate) ycbcr: Option<Ycbcr>,
+    fresh: AtomicBool,
+}
+
+/// How an image made to be shared lies as a dmabuf: its file, its
+/// modifier, and the offset and stride of each of its planes in the file.
+#[derive(Debug)]
+pub struct Exported {
+    pub file: OwnedFd,
+    pub modifier: u64,
+    pub planes: Vec<(u32, u32)>,
 }
 
 /// The modifiers of `format` the GPU tiles images in, with how many memory
@@ -443,10 +453,22 @@ pub fn importable(
     modifier: u64,
     usage: vk::ImageUsageFlags,
     disjoint: bool,
-    (width, height): (u32, u32),
+    size: (u32, u32),
 ) -> bool {
+    shared_features(device, format, modifier, usage, disjoint, size)
+        .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
+}
+
+fn shared_features(
+    device: &Device,
+    format: vk::Format,
+    modifier: u64,
+    usage: vk::ImageUsageFlags,
+    disjoint: bool,
+    (width, height): (u32, u32),
+) -> vk::ExternalMemoryFeatureFlags {
     if !device.dmabufs {
-        return false;
+        return vk::ExternalMemoryFeatureFlags::empty();
     }
     let mut drm = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
         .drm_format_modifier(modifier)
@@ -475,13 +497,13 @@ pub fn importable(
             .get_physical_device_image_format_properties2(device.physical, &info, &mut properties)
     };
     let extent = properties.image_format_properties.max_extent;
-    supported.is_ok()
-        && external_properties
+    if supported.is_ok() && width <= extent.width && height <= extent.height {
+        external_properties
             .external_memory_properties
             .external_memory_features
-            .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
-        && width <= extent.width
-        && height <= extent.height
+    } else {
+        vk::ExternalMemoryFeatureFlags::empty()
+    }
 }
 
 fn one_file(planes: &[Plane<'_>]) -> bool {
@@ -623,6 +645,7 @@ impl Imported {
             files: Vec::new(),
             released: None,
             ycbcr,
+            fresh: AtomicBool::new(false),
         };
         // From here a failure drops `imported`, which lets go of what was
         // made so far.
@@ -663,6 +686,171 @@ impl Imported {
         Ok(imported)
     }
 
+    /// A new image of `fourcc`, `size` large, for `usage`, in whichever of
+    /// `modifiers` the driver lays it out best, with its memory shared as a
+    /// dmabuf: the image, and how the dmabuf lies.
+    ///
+    /// # Errors
+    /// When the GPU shares no such image in any of `modifiers`, or has no
+    /// memory for it.
+    pub(crate) fn exported(
+        device: &Arc<Device>,
+        fourcc: u32,
+        size: (u32, u32),
+        modifiers: &[u64],
+        usage: vk::ImageUsageFlags,
+    ) -> Result<(Self, Exported), VulkanError> {
+        let format = format_of(fourcc)
+            .filter(|format| !format.yuv)
+            .ok_or(VulkanError::Format(fourcc))?;
+        let known = self::modifiers(device, format.vk);
+        let chosen: Vec<u64> = modifiers
+            .iter()
+            .copied()
+            .filter(|&modifier| {
+                known.iter().any(|known| {
+                    known.drm_format_modifier == modifier
+                        && known
+                            .drm_format_modifier_tiling_features
+                            .contains(features_for(usage))
+                })
+            })
+            .filter(|&modifier| {
+                shared_features(device, format.vk, modifier, usage, false, size)
+                    .contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE)
+            })
+            .collect();
+        if chosen.is_empty() {
+            return Err(VulkanError::Unshareable(fourcc));
+        }
+        let mut list =
+            vk::ImageDrmFormatModifierListCreateInfoEXT::default().drm_format_modifiers(&chosen);
+        let mut external = vk::ExternalMemoryImageCreateInfo::default()
+            .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        let info = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(format.vk)
+            .extent(vk::Extent3D {
+                width: size.0,
+                height: size.1,
+                depth: 1,
+            })
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+            .usage(usage)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .push_next(&mut list)
+            .push_next(&mut external);
+        let raw = &device.device;
+        // SAFETY: the info and its chain are valid for the call.
+        let image = unsafe { raw.create_image(&info, None) }.called("making a shared image")?;
+        let mut made = Self {
+            device: Arc::clone(device),
+            image,
+            memory: Vec::new(),
+            views: Views::default(),
+            format,
+            size,
+            modifier: 0,
+            usage,
+            files: Vec::new(),
+            released: None,
+            ycbcr: None,
+            fresh: AtomicBool::new(true),
+        };
+        // From here a failure drops `made`, which lets go of what was made
+        // so far.
+        let mut properties = vk::ImageDrmFormatModifierPropertiesEXT::default();
+        let loader = ext::image_drm_format_modifier::Device::new(&device.instance, raw);
+        // SAFETY: the image was made with a modifier.
+        unsafe { loader.get_image_drm_format_modifier_properties(image, &mut properties) }
+            .called("making a shared image")?;
+        made.modifier = properties.drm_format_modifier;
+        let file = made.share_memory()?;
+        let count = known
+            .iter()
+            .find(|known| known.drm_format_modifier == made.modifier)
+            .map_or(1, |known| known.drm_format_modifier_plane_count as usize);
+        let planes = made
+            .memory_planes(count)
+            .ok_or(VulkanError::Unshareable(fourcc))?;
+        made.views = views(raw, image, format, usage, None, "making a shared image")?;
+        made.files.push(file.try_clone().map_err(|_| {
+            VulkanError::Call("making a shared image", vk::Result::ERROR_TOO_MANY_OBJECTS)
+        })?);
+        let exported = Exported {
+            file,
+            modifier: made.modifier,
+            planes,
+        };
+        Ok((made, exported))
+    }
+
+    fn share_memory(&mut self) -> Result<OwnedFd, VulkanError> {
+        let device = &self.device;
+        let raw = &device.device;
+        let image = self.image;
+        // SAFETY: the image was just made.
+        let requirements = unsafe { raw.get_image_memory_requirements(image) };
+        let index = device
+            .memory_type(
+                requirements.memory_type_bits,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            )
+            .ok_or(VulkanError::NoMemory("a shared image"))?;
+        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
+        let mut export = vk::ExportMemoryAllocateInfo::default()
+            .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        let allocate = vk::MemoryAllocateInfo::default()
+            .allocation_size(requirements.size)
+            .memory_type_index(index)
+            .push_next(&mut export)
+            .push_next(&mut dedicated);
+        // SAFETY: the chain is valid for the call.
+        let memory =
+            unsafe { raw.allocate_memory(&allocate, None) }.called("making a shared image")?;
+        self.memory.push(memory);
+        // SAFETY: the memory was allocated for this image alone.
+        unsafe { raw.bind_image_memory(image, memory, 0) }.called("making a shared image")?;
+        let get = vk::MemoryGetFdInfoKHR::default()
+            .memory(memory)
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        // SAFETY: the memory was allocated to be exported as a dmabuf.
+        let fd = unsafe { device.memory_fd.get_memory_fd(&get) }.called("making a shared image")?;
+        // SAFETY: the call hands over a new descriptor, owned from here.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    fn memory_planes(&self, count: usize) -> Option<Vec<(u32, u32)>> {
+        let aspects = [
+            vk::ImageAspectFlags::MEMORY_PLANE_0_EXT,
+            vk::ImageAspectFlags::MEMORY_PLANE_1_EXT,
+            vk::ImageAspectFlags::MEMORY_PLANE_2_EXT,
+            vk::ImageAspectFlags::MEMORY_PLANE_3_EXT,
+        ];
+        aspects
+            .into_iter()
+            .take(count)
+            .map(|aspect| {
+                let subresource = vk::ImageSubresource::default().aspect_mask(aspect);
+                // SAFETY: the image has a modifier with this many memory
+                // planes.
+                let layout = unsafe {
+                    self.device
+                        .device
+                        .get_image_subresource_layout(self.image, subresource)
+                };
+                Some((
+                    u32::try_from(layout.offset).ok()?,
+                    u32::try_from(layout.row_pitch).ok()?,
+                ))
+            })
+            .collect()
+    }
+
     /// Records taking the image over from the process that shares it, into
     /// `layout` for `access` at `stage`. What that process left is kept:
     /// shared memory is in the general layout outside of Vulkan. It comes
@@ -686,16 +874,23 @@ impl Imported {
         stage: vk::PipelineStageFlags2,
         access: vk::AccessFlags2,
     ) -> vk::ImageMemoryBarrier2<'static> {
-        vk::ImageMemoryBarrier2::default()
+        let barrier = vk::ImageMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
             .dst_stage_mask(stage)
             .dst_access_mask(access)
-            .old_layout(vk::ImageLayout::GENERAL)
             .new_layout(layout)
+            .image(self.image)
+            .subresource_range(color_range());
+        if self.fresh.swap(false, Ordering::Relaxed) {
+            return barrier
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+        }
+        barrier
+            .old_layout(vk::ImageLayout::GENERAL)
             .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
             .dst_queue_family_index(self.device.graphics.family)
-            .image(self.image)
-            .subresource_range(color_range())
     }
 
     /// Records giving the image back after the commands before, which left
@@ -898,6 +1093,7 @@ impl Drop for Imported {
                 files: std::mem::take(&mut self.files),
                 released: None,
                 ycbcr: self.ycbcr,
+                fresh: AtomicBool::new(false),
             });
             return;
         }

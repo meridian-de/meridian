@@ -21,7 +21,8 @@ pub use format::{Encoding, FOURCCS, Format, Matrix, format_of};
 pub use frame::{Affine, Frame};
 pub use held::Holding;
 pub use image::{
-    Dmabuf, Host, Image, Imported, Mapped, Plane, Views, color_range, importable, modifiers,
+    Dmabuf, Exported, Host, Image, Imported, Mapped, Plane, Views, color_range, importable,
+    modifiers,
 };
 pub use pipeline::Standard;
 pub use pixels::{Pixels, Row};
@@ -52,6 +53,8 @@ pub enum VulkanError {
     Format(u32),
     #[error("the GPU does not take a {0:#010x} buffer with modifier {1:#x}")]
     Unimportable(u32, u64),
+    #[error("the GPU shares no {0:#010x} image in the modifiers asked for")]
+    Unshareable(u32),
     #[error("a dmabuf with {0} planes")]
     Planes(usize),
     #[error("the shader {0} was never registered")]

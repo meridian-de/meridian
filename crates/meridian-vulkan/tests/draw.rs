@@ -748,6 +748,55 @@ fn a_dmabuf_drawn_into_reaches_its_owner() {
 }
 
 #[test]
+fn an_image_made_to_share_is_drawn_into_and_read_through_its_dmabuf() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (40, 24);
+    let offered: Vec<u64> = renderer
+        .dmabuf_formats(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+        .into_iter()
+        .filter(|format| format.fourcc == ARGB)
+        .map(|format| format.modifier)
+        .collect();
+    let (target, exported) = renderer
+        .export_dmabuf(ARGB, size, &offered)
+        .expect("an image to share");
+    assert!(offered.contains(&exported.modifier));
+    clear(&mut renderer, &target, [1.0, 0.5, 0.0, 1.0]);
+
+    // Taken in by another renderer, as the compositor would.
+    let mut reader = Renderer::new(&gpu.vulkan).expect("a second renderer");
+    let planes: Vec<Plane> = exported
+        .planes
+        .iter()
+        .map(|&(offset, stride)| Plane {
+            fd: exported.file.as_fd(),
+            offset,
+            stride,
+        })
+        .collect();
+    let dmabuf = Dmabuf {
+        width: size.0,
+        height: size.1,
+        fourcc: ARGB,
+        modifier: exported.modifier,
+        planes: &planes,
+        encoding: Encoding::default(),
+    };
+    let shown = reader
+        .import_dmabuf(&dmabuf, false, false)
+        .expect("the dmabuf is taken in");
+    let [r, g, b, a] = pixel(&read(&mut reader, &shown), size.0, (20, 12));
+    assert_eq!((r, b, a), (255, 0, 255));
+    assert!(g.abs_diff(128) <= 1, "{g}");
+
+    assert!(matches!(
+        renderer.export_dmabuf(ARGB, size, &[]),
+        Err(VulkanError::Unshareable(ARGB))
+    ));
+}
+
+#[test]
 fn a_frame_into_a_dmabuf_is_submitted_at_once_with_a_sync_file() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");

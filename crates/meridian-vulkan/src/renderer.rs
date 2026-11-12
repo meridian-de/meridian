@@ -14,9 +14,9 @@ use std::{
 use ash::{khr, vk};
 
 use crate::{
-    Access, Called, Commands, Device, Dmabuf, Encoding, FOURCCS, Format, Host, Image, Imported,
-    Mapped, Pass, Pixels, Row, Semaphore, Shader, Timeline, Views, VulkanError, color_range,
-    export_sync_file,
+    Access, Called, Commands, Device, Dmabuf, Encoding, Exported, FOURCCS, Format, Host, Image,
+    Imported, Mapped, Pass, Pixels, Row, Semaphore, Shader, Timeline, Views, VulkanError,
+    color_range, export_sync_file,
     format::planes_of,
     format_of,
     heap::Heap,
@@ -1025,6 +1025,36 @@ impl Renderer {
             storage: Storage::Shared { image },
             y_inverted,
         })))
+    }
+
+    /// A new texture `size` large to draw into, shared as a dmabuf of
+    /// `fourcc` in whichever of `modifiers` the driver lays it out best:
+    /// the texture, and how the dmabuf lies.
+    ///
+    /// # Errors
+    /// When the GPU shares no such image in any of `modifiers`, or has no
+    /// memory for it.
+    pub fn export_dmabuf(
+        &mut self,
+        fourcc: u32,
+        size: (u32, u32),
+        modifiers: &[u64],
+    ) -> Result<(Texture, Exported), VulkanError> {
+        let (mut image, exported) = Imported::exported(
+            &self.device,
+            fourcc,
+            size,
+            modifiers,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT,
+        )?;
+        image.released = Some(Arc::clone(&self.released));
+        let bytes = u64::from(size.0) * u64::from(size.1) * image.format.bytes_per_pixel() as u64;
+        let texture = Texture(Arc::new(TextureInner {
+            _counted: self.held.count("drawn into, shared", bytes),
+            storage: Storage::Shared { image },
+            y_inverted: false,
+        }));
+        Ok((texture, exported))
     }
 
     fn import_split(
