@@ -8,7 +8,7 @@
 )]
 
 use meridian_testing::{
-    Client, Service, ServiceBuilder, Session, SessionBuilder, Tailscaled, Window, WindowId,
+    Client, Fake, Service, ServiceBuilder, Session, SessionBuilder, Tailscaled, Window, WindowId,
     wait_until,
 };
 
@@ -2548,8 +2548,15 @@ mod sound {
     }
 
     fn open() -> (Settings, Service) {
+        opened(false)
+    }
+
+    fn opened(motor: bool) -> (Settings, Service) {
         let mut started = None;
         let settings = Settings::prepared(Session::builder().size(1600, 1700), |session| {
+            if motor {
+                session.compositor().fake(Fake::Motor(true));
+            }
             started = Some(daemon(session));
             // The player's entry, with a red icon; GIO leaves out an entry
             // whose program is not there.
@@ -2614,6 +2621,31 @@ Directories=stereo
             !daemon.calls_to(method).is_empty()
         });
         daemon.calls_to(method).pop().unwrap().parameters
+    }
+
+    const VIBRATE_KEYS: (i32, i32) = (840, 1230);
+    const STRENGTH: (i32, i32) = (690, 1064);
+    const VOLUME_STEP_UP: (i32, i32) = (847, 1064);
+
+    #[test]
+    fn on_a_device_with_a_motor_what_vibrates_and_how_strongly_is_set() {
+        let (settings, _daemon) = opened(true);
+        settings.click(VIBRATE_KEYS.0, VIBRATE_KEYS.1);
+        settings.wait_value("org.meridian.sound", "vibrate-keys", "false");
+        settings.click(STRENGTH.0, STRENGTH.1);
+        wait_until("weaker", || {
+            settings
+                .get("org.meridian.sound", "vibration-strength")
+                .parse::<f64>()
+                .is_ok_and(|strength| strength < 0.4)
+        });
+    }
+
+    #[test]
+    fn without_a_motor_there_is_nothing_of_vibration() {
+        let (settings, _daemon) = opened(false);
+        settings.click(VOLUME_STEP_UP.0, VOLUME_STEP_UP.1);
+        settings.wait_value("org.meridian.sound", "volume-step", "6");
     }
 
     #[test]
@@ -4484,7 +4516,11 @@ mod notifications {
     const SCHEDULE: &str = "org.meridian.notifications";
 
     fn with_an_app() -> Settings {
-        let settings = Settings::start(
+        with_an_app_and(false)
+    }
+
+    fn with_an_app_and(motor: bool) -> Settings {
+        let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 900)
                 .setting(
@@ -4497,6 +4533,11 @@ mod notifications {
                     "application-id",
                     "'Tester'",
                 ),
+            |session| {
+                if motor {
+                    session.compositor().fake(Fake::Motor(true));
+                }
+            },
         );
         settings.open(Page::Notifications);
         settings
@@ -4554,6 +4595,16 @@ mod notifications {
         settings.click(TESTER.0, TESTER.1);
         settings.click(DOT.0, DOT.1);
         settings.wait_value(SCHEDULE, "apps-without-dots", "['tester']");
+    }
+
+    #[test]
+    fn an_app_whose_notifications_do_not_vibrate() {
+        // Under it on a device with a motor, after Sound.
+        const VIBRATE: (i32, i32) = (840, 616);
+        let settings = with_an_app_and(true);
+        settings.click(TESTER.0, TESTER.1);
+        settings.click(VIBRATE.0, VIBRATE.1);
+        settings.wait_value(SCHEDULE, "apps-without-vibration", "['tester']");
     }
 }
 

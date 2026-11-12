@@ -400,6 +400,7 @@ pub struct Ui {
     modems: Rc<[Modem]>,
     height: f32,
     display: Option<Display>,
+    motor: bool,
 }
 
 impl Ui {
@@ -430,6 +431,11 @@ impl Ui {
     /// The displays there are.
     pub fn outputs(&self) -> &[Output] {
         &self.outputs
+    }
+
+    /// Whether the device has a vibration motor.
+    pub fn motor(&self) -> bool {
+        self.motor
     }
 
     /// The mobile modems `ModemManager` tells of.
@@ -502,6 +508,7 @@ pub enum Message {
     /// Opens a chooser of files or of a folder, which tells what it chose.
     Choose(Rc<dyn Fn()>),
     Outputs(Rc<[Output]>),
+    Motor(bool),
     Modems(Rc<[Modem]>),
     Buttons(ButtonLayout),
     Applets(applets::Owner, applets::Message),
@@ -866,6 +873,7 @@ impl Component for Settings {
             }
             Message::Choose(choose) => choose(),
             Message::Outputs(outputs) => self.ui.outputs = outputs,
+            Message::Motor(motor) => self.ui.motor = motor,
             Message::Buttons(buttons) => self.buttons = buttons,
             Message::Modems(modems) => {
                 self.ui.modems = Rc::clone(&modems);

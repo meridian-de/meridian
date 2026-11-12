@@ -25,8 +25,8 @@ use meridian_toolkit::{
 
 use crate::{
     rows::{
-        Choice, Pill, SUFFIX_SPACING, choices, follow, group, installed_settings, pill, spin,
-        switch, text_button, write,
+        Choice, Pill, SUFFIX_SPACING, choices, follow, group, installed_settings, pill, scale,
+        spin, switch, text_button, write,
     },
     window::{Message as Shown, Page, Ui},
 };
@@ -553,6 +553,49 @@ impl Sound {
         )
     }
 
+    fn vibration_group(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+        let sound = self.sound.as_ref().filter(|_| ui.motor())?;
+        let rows = [
+            scale(
+                ui,
+                style,
+                sound,
+                "vibration-strength",
+                gettext("Strength"),
+                (0.2, 1.0),
+            ),
+            switch(
+                style,
+                sound,
+                "vibrate-long-press",
+                gettext("Long Press"),
+                gettext("A tick as a held icon, tile or banner opens its menu"),
+            ),
+            switch(
+                style,
+                sound,
+                "vibrate-edges",
+                gettext("Gestures"),
+                gettext("A tick as a swipe from an edge passes where it acts"),
+            ),
+            switch(
+                style,
+                sound,
+                "vibrate-keys",
+                gettext("Keyboard"),
+                gettext("A short tick for every on-screen key"),
+            ),
+            switch(
+                style,
+                sound,
+                "vibrate-controls",
+                gettext("Switches and Sliders"),
+                gettext("A tick as a switch or tile turns, and as a slider reaches its end"),
+            ),
+        ];
+        Some(group(style, gettext("Vibration"), "", rows).key("vibration"))
+    }
+
     fn alerts_group(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
         let mut rows = Vec::new();
         let on = self
@@ -929,6 +972,7 @@ impl Page for Sound {
             .collect();
         groups.extend(self.apps_group(style));
         groups.extend(self.alerts_group(ui, style));
+        groups.extend(self.vibration_group(ui, style));
         if let Some(sound) = &self.sound {
             groups.push(
                 group(

@@ -24,6 +24,7 @@ const CHILDREN: &str = "application-children";
 const SCHEDULE: &str = "schedule";
 const DOTS: &str = "dots";
 const NO_DOTS: &str = "apps-without-dots";
+const NO_VIBRATION: &str = "apps-without-vibration";
 const APP_SWITCHES: [(&str, &str); 4] = [
     ("enable", gettext_noop("Notifications")),
     ("show-banners", gettext_noop("Banners")),
@@ -225,7 +226,16 @@ fn app_row(ui: &Ui, style: &Style, app: &App, own: Option<&gio::Settings>) -> Vi
         .iter()
         .map(|&(key, title)| switch(style, &app.settings, key, gettext(title), ""))
         .collect();
-    switches.extend(own.map(|own| dot_switch(style, own, &app.child)));
+    if let Some(own) = own.filter(|_| ui.motor()) {
+        let vibrate = unlisted_switch(style, own, NO_VIBRATION, gettext("Vibrate"), &app.child);
+        // Beside Sound, which it goes with.
+        switches.insert(3, vibrate);
+    }
+    switches.extend(
+        own.map(|own| {
+            unlisted_switch(style, own, NO_DOTS, gettext("Notification Dot"), &app.child)
+        }),
+    );
     expander_row(
         style,
         app.name.clone(),
@@ -239,22 +249,28 @@ fn app_row(ui: &Ui, style: &Style, app: &App, own: Option<&gio::Settings>) -> Vi
     .key(id)
 }
 
-fn dot_switch(style: &Style, own: &gio::Settings, child: &str) -> View<Message> {
-    let mut without: Vec<String> = own.strv(NO_DOTS).iter().map(ToString::to_string).collect();
-    let dotted = !without.iter().any(|app| app == child);
-    if dotted {
+fn unlisted_switch(
+    style: &Style,
+    own: &gio::Settings,
+    key: &'static str,
+    title: String,
+    child: &str,
+) -> View<Message> {
+    let mut without: Vec<String> = own.strv(key).iter().map(ToString::to_string).collect();
+    let on = !without.iter().any(|app| app == child);
+    if on {
         without.push(child.to_owned());
     } else {
         without.retain(|app| app != child);
     }
     switch_row(
         style,
-        gettext("Notification Dot"),
+        title,
         "",
-        dotted,
-        Message::Write(own.clone(), NO_DOTS, without.to_variant()),
+        on,
+        Message::Write(own.clone(), key, without.to_variant()),
     )
-    .key(NO_DOTS)
+    .key(key)
 }
 
 fn name_and_icon(settings: &gio::Settings, child: &str) -> (String, Option<gio::Icon>) {

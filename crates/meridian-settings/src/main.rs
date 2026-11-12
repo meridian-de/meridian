@@ -189,6 +189,9 @@ fn present(
     sender.send(Message::Outputs(display.outputs().into()));
     let told = sender.clone();
     display.on_outputs(move |outputs| told.send(Message::Outputs(outputs.into())));
+    sender.send(Message::Motor(display.motor()));
+    let told = sender.clone();
+    display.on_motor(move |motor| told.send(Message::Motor(motor)));
     shown.replace(Some(Shown { display, app }));
     let window = Rc::downgrade(shown);
     chooser::over(move || {
