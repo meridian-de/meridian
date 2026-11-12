@@ -476,6 +476,19 @@ impl Notifications {
         apps.contains(&alerts::settings_name(entry, ""))
     }
 
+    /// The newest notification listed of the app with desktop entry
+    /// `entry`, and how many more of it are.
+    pub fn newest_of(&self, entry: &str) -> Option<(Notice, usize)> {
+        let settings = alerts::settings_name(entry, "");
+        let notifications = self.notifications.borrow();
+        let mut of_app = notifications
+            .iter()
+            .rev()
+            .filter(|notification| !notification.transient && notification.settings == settings);
+        let newest = Notice::of(of_app.next()?);
+        Some((newest, of_app.count()))
+    }
+
     fn notifications_mut(&self) -> RefMut<'_, Vec<Notification>> {
         self.listed.take();
         self.dotted.take();

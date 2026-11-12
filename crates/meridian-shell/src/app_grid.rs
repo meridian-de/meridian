@@ -286,6 +286,7 @@ enum Message {
     MenuClosed,
     Opened(String),
     AppChose(String, AppChoice),
+    Notice(crate::notice::Heard),
     TakeOut(String),
     SortByName,
     Rename(bool),
@@ -341,6 +342,7 @@ struct Grid {
     folder_shown: bool,
     chosen: Option<String>,
     menu: Option<Menu>,
+    head_dragged: Option<f32>,
     lifted: Option<Lifted>,
     carried: Option<Carried>,
     onto_found: Option<String>,
@@ -391,6 +393,7 @@ impl Grid {
             folder_shown: false,
             chosen: None,
             menu: None,
+            head_dragged: None,
             lifted: None,
             carried: None,
             onto_found: None,
@@ -874,7 +877,8 @@ impl Component for Grid {
             }
             Message::TileMenu(key, board, grabs) => self.open_menu(key, board, grabs),
             Message::PagesMenu(x, y) => self.offer_sorting(x, y),
-            Message::MenuClosed => self.menu = None,
+            Message::MenuClosed => self.menu_closed(),
+            Message::Notice(heard) => self.notice_heard(heard),
             Message::Opened(key) => {
                 self.menu = None;
                 self.open_tile(&key);

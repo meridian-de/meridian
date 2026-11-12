@@ -294,6 +294,7 @@ enum Message {
     Wheel(f32, f32),
     MenuClosed,
     Chose(String, Choice),
+    Notice(crate::notice::Heard),
     ToggleApps,
     PullApps(Pull),
     Overview(bool),
@@ -346,6 +347,7 @@ struct Row {
     under: Option<String>,
     hovered: Option<String>,
     menu: Option<String>,
+    head_dragged: Option<f32>,
     grid_open: bool,
     visibility: Visibility,
     revealed: bool,
@@ -414,6 +416,7 @@ impl Row {
             under: None,
             hovered: None,
             menu: None,
+            head_dragged: None,
             grid_open: false,
             visibility: Visibility::Always,
             revealed: true,
@@ -1145,6 +1148,7 @@ impl Component for Row {
                 self.menu_closed();
             }
             Message::Chose(key, choice) => self.chose(&key, choice),
+            Message::Notice(heard) => self.notice_heard(heard),
             Message::ToggleApps => self.toggle_apps(),
             Message::PullApps(pull) => self.app_grid.pull(pull),
             Message::Overview(open) => self.overview(open),

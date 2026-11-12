@@ -1,16 +1,20 @@
 //! The menus of the dock's icons, opened by a secondary click: an app's
-//! windows, what its desktop entry offers, pinning and quitting; a
-//! picture's Restore and Close; a folder's, a drive's and the Trash's own.
+//! newest notification while its icon has a dot, its windows, what its
+//! desktop entry offers, pinning and quitting; a picture's Restore and
+//! Close; a folder's, a drive's and the Trash's own.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::{Keystroke, Keysym, MenuItem, View, menu, style::Style};
+use meridian_toolkit::{Keystroke, Keysym, MenuItem, View, headed_menu, menu, style::Style};
 
 use super::{
     Message, Row, devices,
     items::{Item, Kind},
     trash,
 };
-use crate::apps::{self, AppChoice};
+use crate::{
+    apps::{self, AppChoice},
+    notice,
+};
 
 /// How wide an item of a menu gets, a long window title say, before the
 /// rest is cut off.
@@ -55,6 +59,7 @@ impl Row {
     }
 
     pub(super) fn menu_closed(&mut self) {
+        self.head_dragged = None;
         if let Some(key) = self.menu.take() {
             self.card_shown(&key, false);
             self.program_closed(&key);
@@ -63,6 +68,12 @@ impl Row {
         let inside = self.pointer_inside;
         self.zoom_to(inside);
         self.hide_soon();
+    }
+
+    pub(super) fn notice_heard(&mut self, heard: notice::Heard) {
+        if notice::menu_head_heard(&self.shell, heard, &mut self.head_dragged) {
+            self.menu_closed();
+        }
     }
 
     pub(super) fn chose(&mut self, key: &str, choice: Choice) {
@@ -165,7 +176,22 @@ impl Row {
                 return None;
             }
         };
-        Some(menu(style, sections).on_key(escaped))
+        let head = (item.kind == Kind::App)
+            .then(|| {
+                notice::menu_head(
+                    style,
+                    &self.shell,
+                    &item.key,
+                    self.head_dragged,
+                    Message::Notice,
+                )
+            })
+            .flatten();
+        let menu = match head {
+            Some(head) => headed_menu(style, head, sections),
+            None => menu(style, sections),
+        };
+        Some(menu.on_key(escaped))
     }
 
     fn app_menu(&self, item: &Item) -> Vec<Vec<MenuItem<Message>>> {

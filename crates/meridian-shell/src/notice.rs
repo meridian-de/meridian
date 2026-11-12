@@ -3,18 +3,23 @@
 //! came, its summary and body, the buttons for what it offers and one to
 //! dismiss it. A press on it does what it offers by default; dragged aside
 //! far enough it is thrown away. A banner answers one in place where it
-//! can be.
+//! can be. The newest of an app's heads the menu of its icon while the
+//! icon has a dot.
 
 use std::rc::Rc;
 
 use gio::prelude::*;
-use meridian_i18n::{gettext, gettext_f};
+use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Align, Axis, Drag, Paint, Sides, View, column, entry, icon, label, overlay, picture, row,
+    Align, Axis, Drag, DragPhase, Paint, Sides, View, column, entry, icon, label, overlay, picture,
+    row,
     style::{Style, Tier},
 };
 
-use crate::notifications::{Notice, ago};
+use crate::{
+    Shell, apps,
+    notifications::{Notice, ago},
+};
 
 /// How round one is, and how far in its content is.
 pub const RADIUS: f32 = 24.0;
@@ -39,9 +44,10 @@ const SMALL_FONT: &str = "Adwaita Sans 9.17";
 const PILL_FONT: &str = "Adwaita Sans 10";
 const SMALL_OPACITY: f32 = 0.7;
 const THROWN: f32 = 1.0 / 3.0;
+const MENU_HEAD: f32 = 300.0;
 
 /// What is done with a notification drawn.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub enum Heard {
     Dismiss(u32),
     /// What it offers was pressed, by its key; "default" for a press on it.
@@ -70,6 +76,87 @@ pub struct Shown<'a> {
     pub banner: bool,
     pub answer: Option<&'a str>,
     pub sideways: bool,
+}
+
+/// The newest notification of the app of desktop entry `entry`, dragged
+/// `dragged` aside, and how many more it has, for the head of the menu of
+/// its icon while that has a dot; what is done with it told through
+/// `heard`.
+pub fn menu_head<M: 'static>(
+    style: &Style,
+    shell: &Shell,
+    entry: &str,
+    dragged: Option<f32>,
+    heard: impl Fn(Heard) -> M + 'static,
+) -> Option<View<M>> {
+    if !shell.notifications.has_dot(entry) {
+        return None;
+    }
+    let (newest, more) = shell.notifications.newest_of(entry)?;
+    let heard: Rc<dyn Fn(Heard) -> M> = Rc::new(heard);
+    let shown = Shown {
+        dragged,
+        sideways: true,
+        ..Shown::default()
+    };
+    let mut rows = vec![view(style, &newest, shown, MENU_HEAD, &heard)];
+    if more > 0 {
+        let count = u32::try_from(more).unwrap_or(u32::MAX);
+        rows.push(
+            label(ngettext_f(
+                "{count} more",
+                "{count} more",
+                count,
+                &[("count", &more.to_string())],
+            ))
+            .font(SMALL_FONT)
+            .opacity(SMALL_OPACITY)
+            .align(Align::Start, Align::Center)
+            .margin(Sides {
+                left: PADDING.left,
+                ..Sides::default()
+            }),
+        );
+    }
+    Some(column(rows).spacing(LINE_SPACING * 2.0))
+}
+
+/// Does what was done with the notification at the head of an icon's
+/// menu, keeping how far it is `dragged` aside; whether the menu closes,
+/// the notification opened.
+pub fn menu_head_heard(shell: &Shell, heard: Heard, dragged: &mut Option<f32>) -> bool {
+    let notifications = &shell.notifications;
+    match heard {
+        Heard::Activate(id, action) => {
+            notifications.activate(id, &action, shell.display.activation_token(None));
+            true
+        }
+        Heard::OpenLink(_, link) => {
+            apps::open_uri(&link);
+            true
+        }
+        Heard::Dismiss(id) => {
+            notifications.dismiss(id);
+            false
+        }
+        Heard::Copy(_, code) => {
+            shell.wayland.copy(&code);
+            false
+        }
+        Heard::Dragged(id, drag) => {
+            if matches!(drag.phase, DragPhase::Began | DragPhase::Moved) {
+                *dragged = Some(drag.dx);
+            } else {
+                *dragged = None;
+                if drag.phase == DragPhase::Ended && thrown(drag.dx, MENU_HEAD) {
+                    notifications.dismiss(id);
+                }
+            }
+            false
+        }
+        // Answered in place only on a banner.
+        Heard::Reply(_) | Heard::Answered(..) | Heard::Send(_) => false,
+    }
 }
 
 /// Whether one `width` wide let go `dx` aside is thrown away.

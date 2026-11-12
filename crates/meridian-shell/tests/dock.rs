@@ -343,7 +343,7 @@ impl Dock {
                         "",
                         "Hello",
                         "",
-                        Vec::<String>::new(),
+                        vec!["default", "Open"],
                         hints,
                         -1i32,
                     )
@@ -408,6 +408,11 @@ impl Dock {
             .iter()
             .max()
             .map_or(0, |right| right - on_card.iter().min().unwrap_or(right))
+    }
+
+    fn card_top(&self, x: i32) -> Option<i32> {
+        let image = self.screenshot();
+        (self.usable().y..self.usable_bottom() - 10).find(|&y| close_to(image.pixel(x, y), CARD, 8))
     }
 
     fn card_middle(&self) -> Option<i32> {
@@ -632,6 +637,38 @@ fn dots_are_left_off_for_all_apps_or_one_as_set() {
     wait_until("the dot gone for the app", || !lit());
 }
 
+fn with_a_notification_in_its_menu(head: impl FnOnce(&Dock, (i32, i32))) {
+    let dock = Dock::start();
+    let (_window, alpha) = dock.open(ALPHA);
+    let icon = dock.resting_icon(alpha.id);
+    let (x, y) = dot_of(icon);
+    let lit = || {
+        dock.settle();
+        accented(dock.screenshot().pixel(x, y))
+    };
+    dock.notify(ALPHA, 1);
+    wait_until("the dot", lit);
+    let (middle_x, middle_y) = centre(icon);
+    dock.session.compositor().right_click(middle_x, middle_y);
+    wait_until("the menu to open", || dock.card_width() > 0);
+    dock.settle();
+    let top = dock.card_top(middle_x).expect("the menu's card");
+    head(&dock, (middle_x, top + 40));
+    wait_until("the notification gone, and the dot", || !lit());
+}
+
+#[test]
+fn a_click_on_the_notification_heading_an_app_s_menu_opens_it() {
+    with_a_notification_in_its_menu(Dock::click);
+}
+
+#[test]
+fn the_notification_heading_an_app_s_menu_is_thrown_away_sideways() {
+    with_a_notification_in_its_menu(|dock, (x, y)| {
+        dock.session.compositor().drag((x - 60, y), (x + 140, y));
+    });
+}
+
 #[test]
 fn an_app_s_icon_on_home_has_its_dot() {
     let dock = Dock::start_mobile(
@@ -655,7 +692,8 @@ fn an_app_s_icon_on_home_has_its_dot() {
             .filter(|icon| icon.y < dock.height / 2);
         icon.is_some()
     });
-    let (x, y) = dot_of(icon.expect("a place on home"));
+    let icon = icon.expect("a place on home");
+    let (x, y) = dot_of(icon);
     dock.session.compositor().chord(&["Super_L", "a"]);
     wait_until("home", || !dock.focused(beta.id));
     let lit = || {
@@ -665,6 +703,19 @@ fn an_app_s_icon_on_home_has_its_dot() {
     assert!(!lit(), "a dot with no notification");
     dock.notify(BETA, 1);
     wait_until("the dot", lit);
+    // Its menu, under it, starts with the notification, which a click
+    // opens.
+    let (middle, bottom) = (icon.x + icon.width / 2, icon.y + icon.height);
+    dock.session.compositor().right_click(middle, bottom - 10);
+    let mut top = None;
+    wait_until("the menu", || {
+        dock.settle();
+        let image = dock.screenshot();
+        top = (bottom..dock.height).find(|&y| close_to(image.pixel(middle, y), CARD, 8));
+        top.is_some()
+    });
+    dock.click((middle, top.expect("the menu's card") + 40));
+    wait_until("the notification gone, and the dot", || !lit());
 }
 
 #[test]

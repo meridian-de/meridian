@@ -1,13 +1,17 @@
 //! The menus of Show Apps: a secondary click or a long press on a tile opens
-//! the tile's own, with what its app's desktop entry offers, pinning to the
-//! dock, and leaving the folder it is in; one on nothing, a menu to sort the
-//! tiles by name again.
+//! the tile's own, with its app's newest notification while it has a dot,
+//! what its app's desktop entry offers, pinning to the dock, and leaving
+//! the folder it is in; one on nothing, a menu to sort the tiles by name
+//! again.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::{Keysym, MenuItem, View, menu, menu_at, style::Style};
+use meridian_toolkit::{Keysym, MenuItem, View, headed_menu, menu, menu_at, style::Style};
 
 use super::{Grid, Message, Tile, drags::Board};
-use crate::apps::{self, AppChoice};
+use crate::{
+    apps::{self, AppChoice},
+    notice,
+};
 
 pub(super) enum Menu {
     Tile {
@@ -73,10 +77,30 @@ impl Grid {
                 })
             }
         };
-        let menu = menu(style, sections).on_key(|keystroke| {
+        let head = board
+            .filter(|_| matches!(self.tile_by_key(key), Some(Tile::App(_))))
+            .and_then(|_| {
+                notice::menu_head(style, &self.shell, key, self.head_dragged, Message::Notice)
+            });
+        let menu = match head {
+            Some(head) => headed_menu(style, head, sections),
+            None => menu(style, sections),
+        };
+        let menu = menu.on_key(|keystroke| {
             (keystroke.pressed && keystroke.keysym == Keysym::Escape).then_some(Message::MenuClosed)
         });
         Some((menu, *grabs))
+    }
+
+    pub(super) fn menu_closed(&mut self) {
+        self.menu = None;
+        self.head_dragged = None;
+    }
+
+    pub(super) fn notice_heard(&mut self, heard: notice::Heard) {
+        if notice::menu_head_heard(&self.shell, heard, &mut self.head_dragged) {
+            self.close();
+        }
     }
 
     pub(super) fn pages_menu(&self, style: &Style) -> Option<View<Message>> {
