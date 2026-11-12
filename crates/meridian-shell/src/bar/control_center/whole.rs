@@ -1,11 +1,11 @@
 //! The Control Center over the whole of a Mobile display, under the bar and
 //! over the dock: the card's top row, tiles and notifications on the
 //! backdrop the app grid has, reaching up under the bar and its header and
-//! down to the bottom edge, or with the display on its side the
-//! notifications on the left half and the tiles on the right, a page of
-//! them as many rows as fit. A finger down from the top edge brings it in,
-//! and Meridian poses it while the finger has it. The tray is there too,
-//! behind a chevron in the top row.
+//! down to the bottom edge, round there as the card is, or with the display
+//! on its side the notifications on the left half and the tiles on the
+//! right, a page of them as many rows as fit. A finger down from the top
+//! edge brings it in, and Meridian poses it while the finger has it. The
+//! tray is there too, behind a chevron in the top row.
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
@@ -18,7 +18,7 @@ use meridian_toolkit::{
 };
 
 use super::{
-    CARD_PADDING, Event, GLIDE, Page, SPACING, TOP_SPACING,
+    CARD_PADDING, CARD_RADIUS, Event, GLIDE, Page, SPACING, TOP_SPACING,
     parts::{TOP_SYMBOL, page, top_button, top_face},
 };
 use crate::{
@@ -231,10 +231,15 @@ impl Bars {
             },
         );
         let editing = self.center.editing.on;
+        let round = [0.0, 0.0, CARD_RADIUS, CARD_RADIUS];
         let root = overlay([
-            empty().expand(true, true).part(style, Tier::Backdrop),
+            empty()
+                .expand(true, true)
+                .radii(round)
+                .part(style, Tier::Backdrop),
             content,
         ])
+        .radii(round)
         .clip();
         let root = if editing {
             root

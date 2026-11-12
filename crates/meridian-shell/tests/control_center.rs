@@ -5210,6 +5210,31 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
 }
 
 #[test]
+fn on_a_mobile_display_the_control_center_is_round_at_its_bottom() {
+    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let compositor = center.session.compositor();
+    let output = compositor.outputs().remove(0);
+    let (width, height) = (output.width, output.height);
+    let corners = || {
+        let image = center.screenshot();
+        [(2, height - 3), (width - 3, height - 3)].map(|(x, y)| image.pixel(x, y))
+    };
+    let behind = corners();
+    activate(&center, "control-center", Vec::new());
+    wait_until("the Control Center", || {
+        compositor
+            .layers()
+            .iter()
+            .any(|layer| layer.namespace == "control-center")
+    });
+    compositor.settle();
+    let image = center.screenshot();
+    let sheet = image.pixel(width / 2, height - 3);
+    assert_ne!(sheet, behind[0], "the sheet not over the bottom edge");
+    assert_eq!(corners(), behind, "square at the bottom");
+}
+
+#[test]
 fn a_finger_down_on_mobile_home_brings_the_control_center() {
     let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
     let compositor = center.session.compositor();
