@@ -4,7 +4,11 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    os::{fd::AsRawFd, unix::net::UnixStream},
+    fs::File,
+    os::{
+        fd::AsRawFd,
+        unix::{fs::FileExt, net::UnixStream},
+    },
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::{
@@ -203,6 +207,8 @@ pub(crate) struct Heard {
     pub(crate) motor: bool,
     pub(crate) pictured: Vec<(ImageId, Option<(u32, u32)>)>,
     main_device: Option<u64>,
+    format_table: Vec<(u32, u64)>,
+    offered: Vec<(u32, u64)>,
 }
 
 impl Display {
@@ -702,6 +708,7 @@ fn own_drawing(
     let bound = drawing::Bound {
         compositor: compositor.clone(),
         shm: shm.cloned(),
+        dmabuf: dmabuf.cloned(),
         fractional: globals.bind(&handle, 1..=1, ()).ok(),
         viewporter: globals.bind(&handle, 1..=1, ()).ok(),
         effects: {
@@ -717,7 +724,18 @@ fn own_drawing(
     if let Some(feedback) = feedback {
         feedback.destroy();
     }
-    Ok(OwnDrawing::open(heard.main_device, bound, handle)?)
+    let offered: Vec<u64> = heard
+        .offered
+        .iter()
+        .filter(|(fourcc, _)| *fourcc == drm_fourcc::DrmFourcc::Argb8888 as u32)
+        .map(|&(_, modifier)| modifier)
+        .collect();
+    Ok(OwnDrawing::open(
+        heard.main_device,
+        bound,
+        &offered,
+        handle,
+    )?)
 }
 
 impl Heard {
@@ -838,8 +856,42 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let zwp_linux_dmabuf_feedback_v1::Event::MainDevice { device } = event {
-            heard.main_device = device.try_into().ok().map(u64::from_ne_bytes);
+        match event {
+            zwp_linux_dmabuf_feedback_v1::Event::MainDevice { device } => {
+                heard.main_device = device.try_into().ok().map(u64::from_ne_bytes);
+            }
+            zwp_linux_dmabuf_feedback_v1::Event::FormatTable { fd, size } => {
+                // Each entry: the format, four bytes of padding, the
+                // modifier.
+                let mut table = vec![0; size as usize];
+                heard.format_table = match File::from(fd).read_exact_at(&mut table, 0) {
+                    Ok(()) => table
+                        .chunks_exact(16)
+                        .map(|entry| {
+                            let (format, modifier) = entry.split_at(8);
+                            (
+                                u32::from_ne_bytes([format[0], format[1], format[2], format[3]]),
+                                u64::from_ne_bytes(modifier.try_into().unwrap_or_default()),
+                            )
+                        })
+                        .collect(),
+                    Err(error) => {
+                        tracing::warn!("cannot read the dmabuf format table: {error}");
+                        Vec::new()
+                    }
+                };
+            }
+            zwp_linux_dmabuf_feedback_v1::Event::TrancheFormats { indices } => {
+                for index in indices.chunks_exact(2) {
+                    let index = usize::from(u16::from_ne_bytes([index[0], index[1]]));
+                    if let Some(&format) = heard.format_table.get(index)
+                        && !heard.offered.contains(&format)
+                    {
+                        heard.offered.push(format);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }

@@ -39,7 +39,7 @@ use meridian_renderer::{
 };
 use meridian_style::WindowShadow;
 use meridian_text::Blob;
-use meridian_vulkan::{Encoding, Plane, Region, Renderer, Texture, VulkanError};
+use meridian_vulkan::{Encoding, Plane, Region, Renderer, Texture, VulkanError, vk};
 use rustix::fs::MemfdFlags;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
@@ -59,6 +59,9 @@ use wayland_protocols::wp::{
     fractional_scale::v1::client::{
         wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
         wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+    },
+    linux_dmabuf::zv1::client::{
+        zwp_linux_buffer_params_v1::Flags as DmabufFlags, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     },
     viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
 };
@@ -139,6 +142,7 @@ pub(crate) enum DrawError {
 pub(crate) struct Bound {
     pub(crate) compositor: WlCompositor,
     pub(crate) shm: Option<WlShm>,
+    pub(crate) dmabuf: Option<ZwpLinuxDmabufV1>,
     pub(crate) fractional: Option<WpFractionalScaleManagerV1>,
     pub(crate) viewporter: Option<WpViewporter>,
     pub(crate) effects: Option<(ExtBackgroundEffectManagerV1, Arc<AtomicBool>)>,
@@ -152,29 +156,49 @@ pub(crate) struct OwnDrawing {
     raster: RefCell<Rasterizer>,
     look: RefCell<Look>,
     bound: Bound,
+    shareable: RefCell<Vec<u64>>,
     handle: QueueHandle<Heard>,
     canvases: RefCell<Vec<Weak<OwnCanvas>>>,
 }
 
 impl OwnDrawing {
     /// Opens the GPU of DRM node `node`, the one the compositor draws
-    /// with, or the software device without it.
+    /// with, or the software device without it, drawing canvases into
+    /// dmabufs in those of the modifiers `offered` the GPU draws into.
     ///
     /// # Errors
     /// When there is no Vulkan device the renderer can draw with.
     pub(crate) fn open(
         node: Option<u64>,
         bound: Bound,
+        offered: &[u64],
         handle: QueueHandle<Heard>,
     ) -> Result<Self, VulkanError> {
+        let renderer = gpu::open(node, false)?;
+        let drawn: Vec<u64> = renderer
+            .dmabuf_formats(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+            .into_iter()
+            .filter(|format| format.fourcc == DrmFourcc::Argb8888 as u32)
+            .map(|format| format.modifier)
+            .collect();
+        let shareable = if bound.dmabuf.is_some() {
+            offered
+                .iter()
+                .copied()
+                .filter(|modifier| drawn.contains(modifier))
+                .collect()
+        } else {
+            Vec::new()
+        };
         Ok(Self {
-            renderer: RefCell::new(gpu::open(node, false)?),
+            renderer: RefCell::new(renderer),
             resources: RefCell::default(),
             glyphs: Glyphs::default(),
             icons: Icons::default(),
             raster: RefCell::default(),
             look: RefCell::default(),
             bound,
+            shareable: RefCell::new(shareable),
             handle,
             canvases: RefCell::default(),
         })
@@ -305,7 +329,7 @@ impl OwnDrawing {
             model: RefCell::default(),
             tracker: RefCell::default(),
             target: RefCell::default(),
-            scale: Cell::new(0),
+            drawn: Cell::new(None),
             history: RefCell::default(),
             buffers: RefCell::default(),
             framed: Arc::new(AtomicBool::new(true)),
@@ -348,15 +372,20 @@ impl OwnDrawing {
     }
 }
 
-struct ShmBuffer {
+struct CanvasBuffer {
     buffer: WlBuffer,
-    file: File,
+    memory: Memory,
     size: (i32, i32),
     busy: Arc<AtomicBool>,
     count: u64,
 }
 
-impl Drop for ShmBuffer {
+enum Memory {
+    Shm(File),
+    Shared(Texture),
+}
+
+impl Drop for CanvasBuffer {
     fn drop(&mut self) {
         self.buffer.destroy();
     }
@@ -371,9 +400,9 @@ pub(crate) struct OwnCanvas {
     model: RefCell<Model>,
     tracker: RefCell<Tracker<Texture>>,
     target: RefCell<Option<Texture>>,
-    scale: Cell<u32>,
+    drawn: Cell<Option<(Size<i32, Physical>, u32)>>,
     history: RefCell<History>,
-    buffers: RefCell<Vec<ShmBuffer>>,
+    buffers: RefCell<Vec<CanvasBuffer>>,
     framed: Arc<AtomicBool>,
     /// It changed since it was last drawn.
     due: Cell<bool>,
@@ -432,7 +461,8 @@ impl OwnCanvas {
         if !self.shown || !self.framed() || self.told().awaits_commit() {
             return false;
         }
-        let rescaled = self.attached.get() && self.wanted_scale() != self.scale.get();
+        let rescaled = self.attached.get()
+            && self.drawn.get().map(|(_, scale)| scale) != Some(self.wanted_scale());
         let animating = self.model.borrow().animating();
         if !(self.due.get() || animating || rescaled) {
             return false;
@@ -487,28 +517,88 @@ impl OwnCanvas {
         let size = Size::<i32, Physical>::from((pixel(width)?, pixel(height)?));
         let drawing = &*self.drawing;
         let renderer = &mut *drawing.renderer.borrow_mut();
-        let mut target = self.target.borrow_mut();
-        let fits = target.as_ref().is_some_and(|target| {
-            target.size() == (size.w.cast_unsigned(), size.h.cast_unsigned())
-        });
-        if !fits || self.scale.get() != scale {
-            *target = Some(gpu::texture_of(
-                renderer,
-                "canvas",
-                DrmFourcc::Argb8888,
-                (size.w, size.h),
-            )?);
+        let mut buffers = self.buffers.borrow_mut();
+        if self.drawn.get() != Some((size, scale)) {
+            self.target.replace(None);
             self.tracker.borrow_mut().reset();
             self.history.replace(History::default());
-            self.buffers
-                .borrow_mut()
-                .retain(|buffer| buffer.size == (size.w, size.h));
-            self.scale.set(scale);
+            buffers.retain(|buffer| buffer.size == (size.w, size.h));
+            // What they hold was drawn before the history began again.
+            for buffer in buffers.iter_mut() {
+                buffer.count = 0;
+            }
+            self.drawn.set(Some((size, scale)));
         }
-        let Some(target) = target.as_ref() else {
-            return Ok(());
-        };
         drawing.prepare(renderer);
+        let elements = self.elements(model, renderer, size, scale, now);
+        let at = self.free_buffer(&mut buffers, renderer, (size.w, size.h))?;
+        let buffer = &mut buffers[at];
+        let (into, age) = match &buffer.memory {
+            Memory::Shared(texture) => {
+                let behind = self.history.borrow().count() + 1 - buffer.count;
+                let age = if buffer.count == 0 { 0 } else { behind };
+                (texture.clone(), usize::try_from(age).unwrap_or(usize::MAX))
+            }
+            Memory::Shm(_) => (self.target(renderer, size)?, 1),
+        };
+        let mut tracker = self.tracker.borrow_mut();
+        let drawn = tracker.changed_frame(elements, size, age, CLEAR);
+        if drawn.is_empty() && self.attached.get() {
+            return Ok(());
+        }
+        let mut drawing_into = || -> Result<(), DrawError> {
+            let mut frame =
+                renderer.frame(&into, (size.w.cast_unsigned(), size.h.cast_unsigned()))?;
+            scene::draw(&mut frame, &drawn, size, Transform::Normal, CLEAR)?;
+            frame.finish()?;
+            Ok(())
+        };
+        let drew = drawing_into();
+        drop(drawn);
+        if let Err(error) = drew {
+            tracker.reset();
+            return Err(error);
+        }
+        let damage = tracker.last_damage().map(<[_]>::to_vec).unwrap_or_default();
+        drop(tracker);
+        let count = self.history.borrow().changed(
+            damage
+                .iter()
+                .map(|rect| {
+                    Rectangle::<i32, Buffer>::new(
+                        Point::from((rect.loc.x, rect.loc.y)),
+                        Size::from((rect.size.w, rect.size.h)),
+                    )
+                })
+                .collect(),
+        );
+        if let Memory::Shm(file) = &buffer.memory {
+            self.copy_behind(renderer, &into, file, buffer.count)?;
+        }
+        buffer.count = count;
+        self.attach(buffer, &damage);
+        match &self.scaled {
+            Some((_, viewport)) => viewport.set_destination(
+                i32::try_from(width).map_err(|_| too_large())?,
+                i32::try_from(height).map_err(|_| too_large())?,
+            ),
+            None if self.surface.version() >= 3 => {
+                self.surface.set_buffer_scale((scale / 120).cast_signed());
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
+    fn elements(
+        &self,
+        model: &mut Model,
+        renderer: &mut Renderer,
+        size: Size<i32, Physical>,
+        scale: u32,
+        now: Instant,
+    ) -> Vec<meridian_renderer::OutputElement> {
+        let drawing = &*self.drawing;
         let spot = Spot {
             origin: Point::default(),
             scale: Scale::from(f64::from(scale) / 120.0),
@@ -548,30 +638,23 @@ impl OwnCanvas {
                 shape: None,
                 ..painting
             };
-            elements.extend(self.shadow(frame, (width, height), renderer, spot, painting));
+            elements.extend(self.shadow(frame, model.tree.size(), renderer, spot, painting));
         }
-        let mut tracker = self.tracker.borrow_mut();
-        let drawn = tracker.frame(elements, size, 1, CLEAR);
-        if drawn.is_empty() && self.attached.get() {
-            return Ok(());
+        elements
+    }
+
+    fn target(
+        &self,
+        renderer: &mut Renderer,
+        size: Size<i32, Physical>,
+    ) -> Result<Texture, DrawError> {
+        let mut target = self.target.borrow_mut();
+        if let Some(target) = &*target {
+            return Ok(target.clone());
         }
-        let damage = drawn.damage.clone();
-        let mut frame = renderer.frame(target, (size.w.cast_unsigned(), size.h.cast_unsigned()))?;
-        scene::draw(&mut frame, &drawn, size, Transform::Normal, CLEAR)?;
-        frame.finish()?;
-        drop(tracker);
-        self.show(renderer, target, &damage)?;
-        match &self.scaled {
-            Some((_, viewport)) => viewport.set_destination(
-                i32::try_from(width).map_err(|_| too_large())?,
-                i32::try_from(height).map_err(|_| too_large())?,
-            ),
-            None if self.surface.version() >= 3 => {
-                self.surface.set_buffer_scale((scale / 120).cast_signed());
-            }
-            None => {}
-        }
-        Ok(())
+        let made = gpu::texture_of(renderer, "canvas", DrmFourcc::Argb8888, (size.w, size.h))?;
+        self.tracker.borrow_mut().reset();
+        Ok(target.insert(made).clone())
     }
 
     fn glass(
@@ -659,36 +742,23 @@ impl OwnCanvas {
         canvas::elements(&mut framing.model, &resources, renderer, spot, painting)
     }
 
-    fn show(
+    fn copy_behind(
         &self,
         renderer: &mut Renderer,
         target: &Texture,
-        damage: &[Rectangle<i32, Physical>],
+        file: &File,
+        count: u64,
     ) -> Result<(), DrawError> {
         let (width, height) = target.size();
         let size = Size::<i32, Physical>::from((width.cast_signed(), height.cast_signed()));
-        let count = self.history.borrow().changed(
-            damage
-                .iter()
-                .map(|rect| {
-                    Rectangle::<i32, Buffer>::new(
-                        Point::from((rect.loc.x, rect.loc.y)),
-                        Size::from((rect.size.w, rect.size.h)),
-                    )
-                })
-                .collect(),
-        );
-        let mut buffers = self.buffers.borrow_mut();
-        let at = self.free_buffer(&mut buffers, (size.w, size.h))?;
-        let buffer = &mut buffers[at];
         let whole = vec![Rectangle::<i32, Buffer>::from_size(Size::from((
             size.w, size.h,
         )))];
         let behind = self
             .history
             .borrow()
-            .since(buffer.count)
-            .filter(|_| buffer.count > 0)
+            .since(count)
+            .filter(|_| count > 0)
             .unwrap_or(whole);
         let (top, bottom) = behind.iter().fold((size.h, 0), |(top, bottom), rect| {
             (top.min(rect.loc.y), bottom.max(rect.loc.y + rect.size.h))
@@ -700,16 +770,17 @@ impl OwnCanvas {
                 Region {
                     x: 0,
                     y: top.cast_unsigned(),
-                    width: size.w.cast_unsigned(),
+                    width,
                     height: (bottom - top).cast_unsigned(),
                 },
             )?;
-            let stride = u64::from(size.w.cast_unsigned()) * 4;
-            buffer
-                .file
-                .write_all_at(readback.stored()?, u64::from(top.cast_unsigned()) * stride)?;
+            let stride = u64::from(width) * 4;
+            file.write_all_at(readback.stored()?, u64::from(top.cast_unsigned()) * stride)?;
         }
-        buffer.count = count;
+        Ok(())
+    }
+
+    fn attach(&self, buffer: &CanvasBuffer, damage: &[Rectangle<i32, Physical>]) {
         buffer.busy.store(true, Ordering::Relaxed);
         self.surface.attach(Some(&buffer.buffer), 0, 0);
         for rect in damage {
@@ -720,12 +791,12 @@ impl OwnCanvas {
         self.surface
             .frame(&self.drawing.handle, Arc::clone(&self.framed));
         self.attached.set(true);
-        Ok(())
     }
 
     fn free_buffer(
         &self,
-        buffers: &mut Vec<ShmBuffer>,
+        buffers: &mut Vec<CanvasBuffer>,
+        renderer: &mut Renderer,
         size: (i32, i32),
     ) -> Result<usize, DrawError> {
         if let Some(at) = buffers
@@ -744,6 +815,72 @@ impl OwnCanvas {
             };
             buffers.remove(free);
         }
+        let shared = self.shared_buffer(renderer, size).transpose();
+        let buffer = match shared {
+            Some(Ok(buffer)) => buffer,
+            Some(Err(error)) => {
+                tracing::warn!("canvases are drawn into shared memory: {error}");
+                self.drawing.shareable.borrow_mut().clear();
+                self.shm_buffer(size)?
+            }
+            None => self.shm_buffer(size)?,
+        };
+        buffers.push(buffer);
+        Ok(buffers.len() - 1)
+    }
+
+    fn shared_buffer(
+        &self,
+        renderer: &mut Renderer,
+        (width, height): (i32, i32),
+    ) -> Result<Option<CanvasBuffer>, VulkanError> {
+        let drawing = &*self.drawing;
+        let shareable = drawing.shareable.borrow();
+        let Some(dmabuf) = drawing
+            .bound
+            .dmabuf
+            .as_ref()
+            .filter(|_| !shareable.is_empty())
+        else {
+            return Ok(None);
+        };
+        let fourcc = DrmFourcc::Argb8888 as u32;
+        let (texture, exported) = renderer.export_dmabuf(
+            fourcc,
+            (width.cast_unsigned(), height.cast_unsigned()),
+            &shareable,
+        )?;
+        let params = dmabuf.create_params(&drawing.handle, ());
+        for (plane, &(offset, stride)) in (0..).zip(&exported.planes) {
+            params.add(
+                exported.file.as_fd(),
+                plane,
+                offset,
+                stride,
+                (exported.modifier >> 32) as u32,
+                (exported.modifier & 0xffff_ffff) as u32,
+            );
+        }
+        let busy = Arc::new(AtomicBool::new(false));
+        let buffer = params.create_immed(
+            width,
+            height,
+            fourcc,
+            DmabufFlags::empty(),
+            &drawing.handle,
+            Arc::clone(&busy),
+        );
+        params.destroy();
+        Ok(Some(CanvasBuffer {
+            buffer,
+            memory: Memory::Shared(texture),
+            size: (width, height),
+            busy,
+            count: 0,
+        }))
+    }
+
+    fn shm_buffer(&self, size: (i32, i32)) -> Result<CanvasBuffer, DrawError> {
         let drawing = &*self.drawing;
         let shm = drawing.bound.shm.as_ref().ok_or(DrawError::NoShm)?;
         let (width, height) = size;
@@ -772,14 +909,13 @@ impl OwnCanvas {
             Arc::clone(&busy),
         );
         pool.destroy();
-        buffers.push(ShmBuffer {
+        Ok(CanvasBuffer {
             buffer,
-            file,
+            memory: Memory::Shm(file),
             size,
             busy,
             count: 0,
-        });
-        Ok(buffers.len() - 1)
+        })
     }
 
     pub(crate) fn pixels(

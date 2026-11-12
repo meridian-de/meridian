@@ -5,8 +5,8 @@ use std::{
 };
 
 use meridian_testing::{
-    ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session, TouchAction,
-    sandbox::Sandbox, wait_until,
+    Compositor, ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session,
+    TouchAction, WindowId, sandbox::Sandbox, wait_until,
 };
 use meridian_toolkit::{
     Align, Anchor, App, Axis, BoxShadow, Carried, Component, CopyError, Display, Drag, DragPhase,
@@ -4472,6 +4472,36 @@ impl Component for Sample {
     }
 }
 
+fn assert_drawn_alike(compositor: &Compositor, plain: WindowId, boxed: WindowId) {
+    let (inset, width, height) = (16, 240 - 32, 160 - 32);
+    let differing = |shot: &meridian_testing::Image| {
+        let plain_at = compositor.window(plain);
+        let boxed_at = compositor.window(boxed);
+        (inset..inset + height)
+            .flat_map(|y| (inset..inset + width).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let a = shot.pixel(plain_at.x + x, plain_at.y + y);
+                let b = shot.pixel(boxed_at.x + x, boxed_at.y + y);
+                ((x, y), a, b)
+            })
+            .filter(|(_, a, b)| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 2))
+            .collect::<Vec<_>>()
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let context = glib::MainContext::ref_thread_default();
+    let mut left = differing(&compositor.screenshot());
+    while !left.is_empty() && Instant::now() < deadline {
+        while context.iteration(false) {}
+        left = differing(&compositor.screenshot());
+    }
+    assert!(
+        left.is_empty(),
+        "{} pixels differ, as (x, y), drawn by Meridian, drawn by the app: {:?}",
+        left.len(),
+        &left[..left.len().min(12)]
+    );
+}
+
 #[test]
 fn a_sandboxed_app_draws_its_window_itself_as_meridian_draws_it() {
     let session = Session::start();
@@ -4504,21 +4534,6 @@ fn a_sandboxed_app_draws_its_window_itself_as_meridian_draws_it() {
             let (plain_id, boxed_id) = ids.unwrap();
             compositor.move_window(plain_id, 40, 60);
             compositor.move_window(boxed_id, 340, 60);
-            // Inside both windows' rounded corners.
-            let (inset, width, height) = (16, 240 - 32, 160 - 32);
-            let differing = |shot: &meridian_testing::Image| {
-                let plain_at = compositor.window(plain_id);
-                let boxed_at = compositor.window(boxed_id);
-                (inset..inset + height)
-                    .flat_map(|y| (inset..inset + width).map(move |x| (x, y)))
-                    .map(|(x, y)| {
-                        let a = shot.pixel(plain_at.x + x, plain_at.y + y);
-                        let b = shot.pixel(boxed_at.x + x, boxed_at.y + y);
-                        ((x, y), a, b)
-                    })
-                    .filter(|(_, a, b)| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 2))
-                    .collect::<Vec<_>>()
-            };
             run_until("both drawn", || {
                 let shot = compositor.screenshot();
                 let drawn = |id| {
@@ -4527,20 +4542,90 @@ fn a_sandboxed_app_draws_its_window_itself_as_meridian_draws_it() {
                 };
                 drawn(plain_id) && drawn(boxed_id)
             });
-            // What is drawn later, as icons, may still come.
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let context = glib::MainContext::ref_thread_default();
-            let mut left = differing(&compositor.screenshot());
-            while !left.is_empty() && Instant::now() < deadline {
-                while context.iteration(false) {}
-                left = differing(&compositor.screenshot());
+            assert_drawn_alike(compositor, plain_id, boxed_id);
+        })
+        .unwrap();
+}
+
+struct Stepping {
+    app_id: &'static str,
+    step: u16,
+}
+
+impl Component for Stepping {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.step += 1;
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        let options = WindowOptions {
+            title: "Stepping".to_owned(),
+            app_id: self.app_id.to_owned(),
+            size: (240, 160),
+            ..WindowOptions::default()
+        };
+        let content = row([
+            empty().least(f32::from(self.step % 4) * 30.0, 10.0),
+            empty().fill(BLUE).least(40.0, 40.0),
+        ])
+        .margin(meridian_toolkit::Sides::all(24.0))
+        .fill(WHITE);
+        vec![window("main", options, content)]
+    }
+}
+
+#[test]
+fn a_sandboxed_app_drawing_again_shows_each_change_as_meridian_draws_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let directory = tempfile::tempdir().unwrap();
+    let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let plain = Display::from_socket(compositor.connect()).unwrap();
+            let boxed = Display::from_socket(sandbox.connect()).unwrap();
+            let plain_app = App::new(&plain, |_| Stepping {
+                app_id: "org.example.Plain",
+                step: 0,
+            });
+            let boxed_app = App::new(&boxed, |_| Stepping {
+                app_id: "org.example.Boxed",
+                step: 0,
+            });
+            let find = |app_id: &str| {
+                compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == app_id)
+                    .map(|window| window.id)
+            };
+            let mut ids = None;
+            run_until("both windows", || {
+                ids = find("org.example.Plain").zip(find("org.example.Boxed"));
+                ids.is_some()
+            });
+            let (plain_id, boxed_id) = ids.unwrap();
+            compositor.move_window(plain_id, 40, 60);
+            compositor.move_window(boxed_id, 340, 60);
+            // Past the buffers the app keeps, so each is drawn into again
+            // while a few draws behind.
+            for step in 0..7 {
+                let x = 24 + (step % 4) * 30 + 20;
+                run_until("both stepped", || {
+                    let shot = compositor.screenshot();
+                    let stepped = |id| {
+                        let at = compositor.window(id);
+                        shot.pixel(at.x + x, at.y + 44) == [0, 0, 0xFF]
+                    };
+                    stepped(plain_id) && stepped(boxed_id)
+                });
+                assert_drawn_alike(compositor, plain_id, boxed_id);
+                plain_app.sender().send(());
+                boxed_app.sender().send(());
             }
-            assert!(
-                left.is_empty(),
-                "{} pixels differ, as (x, y), drawn by Meridian, drawn by the app: {:?}",
-                left.len(),
-                &left[..left.len().min(12)]
-            );
         })
         .unwrap();
 }
