@@ -120,11 +120,18 @@ pub struct LayerPull {
     tracker: Tracker,
     phase: Phase,
     from: f64,
+    seen: bool,
 }
 
 impl LayerPull {
     pub fn animating(&self, now: Instant) -> bool {
         matches!(self.phase, Phase::Settling(_)) && !self.pull.shown.done(now)
+    }
+
+    /// Whether the fingers have it or it is on its way, rather than only
+    /// kept out of sight once gone back.
+    pub fn under_way(&self) -> bool {
+        self.phase != Phase::Leaving
     }
 }
 
@@ -305,7 +312,13 @@ impl State {
             return;
         };
         let slot = press.slot;
-        if !press.focus.0.id().same_client_as(&surface.id()) || self.shell.layer_pull.is_some() {
+        if !press.focus.0.id().same_client_as(&surface.id())
+            || self
+                .shell
+                .layer_pull
+                .as_ref()
+                .is_some_and(LayerPull::under_way)
+        {
             return;
         }
         let Some(&start) = self.finger_places.get(&slot) else {
@@ -347,7 +360,11 @@ impl State {
         };
         let slot = press.slot;
         if !press.focus.0.id().same_client_as(&surface.id())
-            || self.shell.layer_pull.is_some()
+            || self
+                .shell
+                .layer_pull
+                .as_ref()
+                .is_some_and(LayerPull::under_way)
             || self.open_on(pulled).is_some()
         {
             return;
@@ -389,6 +406,7 @@ impl State {
             tracker: Tracker::default(),
             phase: Phase::Held,
             from: at,
+            seen: false,
         });
     }
 
@@ -448,12 +466,22 @@ impl State {
         };
         let to = if open { 1.0 } else { 0.0 };
         pull.pull.held = None;
-        pull.pull.shown = Animated::let_go(at, velocity, to, Spring::SMOOTH.at_speed(speed), now);
-        pull.phase = Phase::Settling(open);
+        // Not shown yet, it would settle unseen and then show at once.
+        if open && !shows(&pull.output, pull.pulled) {
+            pull.pull.shown = Animated::at(at);
+            pull.phase = Phase::Coming;
+        } else {
+            pull.pull.shown =
+                Animated::let_go(at, velocity, to, Spring::SMOOTH.at_speed(speed), now);
+            pull.phase = Phase::Settling(open);
+        }
         self.grid_pull_follows();
     }
 
     pub(crate) fn settle_layer_pull(&mut self, now: Instant) {
+        if let Some(pull) = self.shell.layer_pull.as_mut() {
+            pull.seen |= shows(&pull.output, pull.pulled);
+        }
         let Some(pull) = &self.shell.layer_pull else {
             return;
         };
@@ -485,7 +513,9 @@ impl State {
                     pull.phase = Phase::Settling(true);
                 }
             }
-            Phase::Leaving if !shows(&pull.output, pulled) => self.shell.layer_pull = None,
+            Phase::Leaving if pull.seen && !shows(&pull.output, pulled) => {
+                self.shell.layer_pull = None;
+            }
             _ => {}
         }
         self.grid_pull_follows();

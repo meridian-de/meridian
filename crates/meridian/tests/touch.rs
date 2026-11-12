@@ -747,6 +747,7 @@ fn on_a_mobile_display_a_finger_down_from_the_top_takes_the_control_center_open(
     probe.down(1, (480.0, 2.0));
     probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 250.0));
     probe.up(1);
+    let _center = control_center(&probe.session);
     wait_until(
         || with.center_told().last().is_some_and(|told| told == "kept"),
         "the Control Center kept open",
@@ -758,6 +759,92 @@ fn on_a_mobile_display_a_finger_down_from_the_top_takes_the_control_center_open(
         !opened_control_center(&with),
         "the Control Center opened at once"
     );
+}
+
+#[test]
+fn on_a_mobile_display_the_control_center_gone_back_before_it_shows_stays_out_of_sight() {
+    const CENTER: u32 = 0x30a050;
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    let session = &probe.session;
+    let pull_short = || {
+        probe.down(1, (480.0, 2.0));
+        probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 60.0));
+        std::thread::sleep(Duration::from_millis(150));
+        probe.up(1);
+    };
+    pull_short();
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "shut"),
+        "the Control Center gone back",
+    );
+    session.settle();
+    let center = session.open(Solid::new("control-center", CENTER).layered(Layered {
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+        zone: -1,
+        ..Layered::default()
+    }));
+    center
+        .heard()
+        .wait_for("the Control Center drawn", |heard| *heard == Heard::Drawn);
+    session.settle();
+    let middle = i32::try_from(session.screenshot().height).expect("a height") / 2;
+    let shown = session.screenshot().pixel(480, middle);
+    assert!(!close_to(shown, rgb(CENTER)), "shown after it went back");
+    center.kill();
+    session.settle();
+
+    // Gone back again and never shown, it leaves the next finger free.
+    pull_short();
+    wait_until(
+        || with.center_told().len() == 4,
+        "the Control Center gone back again",
+    );
+    let mut home = home_touched(&with, zwlr_layer_shell_v1::Layer::Bottom, (480.0, 200.0));
+    home.pull_open(Pulled::ControlCenter);
+    probe.slide(&HashMap::from([(1, (480.0, 200.0))]), (0.0, 350.0));
+    probe.up(1);
+    wait_until(
+        || with.center_told().len() == 5,
+        "the Control Center taken from home",
+    );
+}
+
+#[test]
+fn on_a_mobile_display_the_control_center_let_go_before_it_shows_comes_in_once_it_does() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    probe.down(1, (480.0, 2.0));
+    probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 250.0));
+    probe.up(1);
+    wait_until(
+        || !with.center_told().is_empty(),
+        "the shell told to open it",
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    probe.session.settle();
+    let told = with.center_told();
+    assert_eq!(told.len(), 1, "settled before it showed: {told:?}");
+    let _center = control_center(&probe.session);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "kept"),
+        "the Control Center kept open once shown",
+    );
+}
+
+fn layer_shown(session: &Session, namespace: &str, layer: zwlr_layer_shell_v1::Layer) -> Running {
+    session.open(Solid::new(namespace, 0x30a050).layered(Layered {
+        layer,
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+        zone: -1,
+        ..Layered::default()
+    }))
+}
+
+fn control_center(session: &Session) -> Running {
+    layer_shown(session, "control-center", zwlr_layer_shell_v1::Layer::Top)
 }
 
 /// A Mobile display's bar takes no finger, so a pull from anywhere on it
@@ -777,6 +864,7 @@ fn on_a_mobile_display_a_finger_down_from_anywhere_on_the_bar_takes_the_control_
     probe.down(1, (480.0, 34.0));
     probe.slide(&HashMap::from([(1, (480.0, 34.0))]), (0.0, 250.0));
     probe.up(1);
+    let _center = control_center(&probe.session);
     wait_until(
         || with.center_told().last().is_some_and(|told| told == "kept"),
         "the Control Center kept open",
@@ -1285,6 +1373,11 @@ fn a_finger_handed_over_by_home_takes_search_open() {
     with.probe
         .slide(&HashMap::from([(1, (480.0, 400.0))]), (0.0, -350.0));
     with.probe.up(1);
+    let _search = layer_shown(
+        &with.probe.session,
+        "search",
+        zwlr_layer_shell_v1::Layer::Overlay,
+    );
     wait_until(
         || with.search_told().last().is_some_and(|told| told == "kept"),
         "Search taken open",
@@ -1301,6 +1394,7 @@ fn a_finger_handed_over_by_home_takes_the_control_center_open() {
     with.probe
         .slide(&HashMap::from([(1, (480.0, 200.0))]), (0.0, 350.0));
     with.probe.up(1);
+    let _center = control_center(&with.probe.session);
     wait_until(
         || with.center_told().last().is_some_and(|told| told == "kept"),
         "the Control Center taken open",
@@ -2085,6 +2179,7 @@ fn three_fingers_up_in_the_overview_take_the_app_grid_open() {
     session.request(Request::Overview(Some(Switch::On)));
     wait_until(|| overview_active(session), "the overview open");
     three_up(session, 220.0);
+    let _grid = layer_shown(session, "app-grid", zwlr_layer_shell_v1::Layer::Overlay);
     wait_until(
         || with.grid_told().last().is_some_and(|told| told == "kept"),
         "the grid kept open",
