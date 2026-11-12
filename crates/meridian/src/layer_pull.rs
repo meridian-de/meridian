@@ -19,6 +19,7 @@ use crate::{
     gestures::Tracker,
     layers::{Layer, layer_geometry, map_of, stacked},
     outputs::Output,
+    scene::Id,
     serial::Serial,
     shell::output_area,
     state::{Shell, State},
@@ -32,6 +33,7 @@ const HOME: &str = "home";
 pub const TRAVEL: f64 = 300.0;
 const OPAQUE_AT: f64 = 0.25;
 const OPENS: f64 = 0.5;
+const SCRIM: f64 = 0.3;
 /// How far a finger taking a layer open from home goes before the layer's
 /// edge, coming after it faster, is under it, in logical pixels.
 const CATCH_UP: f64 = 100.0;
@@ -126,6 +128,7 @@ pub struct LayerPull {
     from: f64,
     gap: f64,
     seen: bool,
+    scrim: Id,
 }
 
 impl LayerPull {
@@ -162,6 +165,19 @@ impl Shell {
                 pull.pulled.away() * (1.0 - shown),
             )
         })
+    }
+
+    /// What darkens what is under the layer `namespace` on `output` at
+    /// `now`, while the Control Center or Search is on its way: with it, to
+    /// [`SCRIM`] once it is all the way in.
+    pub fn pull_scrim(&self, output: &Output, namespace: &str, now: Instant) -> Option<(Id, f32)> {
+        let pull = self.layer_pull.as_ref().filter(|pull| {
+            pull.output == *output
+                && pull.pulled.namespace() == namespace
+                && matches!(pull.pulled, Pulled::Center | Pulled::Search)
+                && pull.phase != Phase::Leaving
+        })?;
+        Some((pull.scrim, (SCRIM * pull.pull.value(now)) as f32))
     }
 
     /// How far in the Control Center is once its sheet is opaque.
@@ -441,6 +457,7 @@ impl State {
             from: at,
             gap: 0.0,
             seen: false,
+            scrim: Id::new(),
         });
     }
 

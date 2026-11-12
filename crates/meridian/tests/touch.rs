@@ -792,6 +792,44 @@ fn on_a_mobile_display_the_control_center_from_home_catches_up_with_the_finger()
 }
 
 #[test]
+fn on_a_mobile_display_what_the_control_center_does_not_cover_yet_darkens_as_it_comes() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    let session = &probe.session;
+    let below = || {
+        let shot = session.screenshot();
+        let height = i32::try_from(shot.height).expect("a height");
+        shot.pixel(480, height - 20)
+    };
+    let before = below();
+    assert!(
+        close_to(before, rgb(COLOR)),
+        "the window under it: {before:?}"
+    );
+    probe.down(1, (480.0, 2.0));
+    probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 250.0));
+    let _center = control_center(session);
+    session.settle();
+    let darkened = below();
+    for (dark, light) in darkened.into_iter().zip(before) {
+        let dark = f64::from(dark);
+        let light = f64::from(light);
+        assert!(
+            dark < light * 0.95 && dark > light * 0.7,
+            "{darkened:?} against {before:?}"
+        );
+    }
+    probe.slide(&HashMap::from([(1, (480.0, 252.0))]), (0.0, -250.0));
+    probe.up(1);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "shut"),
+        "the Control Center gone back",
+    );
+    session.settle();
+    assert!(close_to(below(), rgb(COLOR)), "still dark");
+}
+
+#[test]
 fn on_a_mobile_display_the_control_center_gone_back_before_it_shows_stays_out_of_sight() {
     const CENTER: u32 = 0x30a050;
     let with = WithShell::configured(mobile);
@@ -1207,8 +1245,13 @@ fn a_control_center_held_a_little_way_in_shows_only_that_far() {
         !close_to(shot.pixel(480, 20), bare),
         "nothing shows at its edge"
     );
+    // What it does not cover darkens a little with it, and no more.
     let middle = shot.pixel(480, height / 2);
-    assert!(close_to(middle, bare), "shown further down: {middle:?}");
+    let under = middle
+        .into_iter()
+        .zip(bare)
+        .all(|(shown, bare)| shown <= bare && f64::from(shown) >= f64::from(bare) * 0.9);
+    assert!(under, "shown further down: {middle:?} against {bare:?}");
     probe.up(1);
 }
 

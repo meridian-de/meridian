@@ -1058,6 +1058,11 @@ impl<'a> Painter<'a> {
         self.shape(RoundedRect::new(*pane, area, tint, Radii::default(), alpha));
     }
 
+    fn darken(&mut self, output: &Output, id: Id, alpha: f32) {
+        let area = Rectangle::from_size(output_area(output).size.to_f64());
+        self.shape(RoundedRect::new(id, area, BLACK, Radii::default(), alpha));
+    }
+
     fn blacked_out(&mut self, window: &Window, pose: Pose) {
         let framing = Framing::new(window, pose);
         self.shape(RoundedRect::new(
@@ -1887,6 +1892,9 @@ impl<'a> Painter<'a> {
                             }
                         });
                         self.layer_surface(surface, layer, alpha * shown, raised, posing);
+                        if let Some((scrim, dark)) = shell.pull_scrim(output, namespace, self.now) {
+                            self.darken(output, scrim, dark);
+                        }
                     }
                     None => self.layer_surface(surface, layer, alpha, raised, posing),
                 }
