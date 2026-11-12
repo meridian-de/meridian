@@ -317,7 +317,8 @@ impl Row {
                 self.applet_shown(style, item, image),
             )
         } else {
-            item.content(style, image, factor, on.edge)
+            let notified = self.shell.notifications.has_dot(&item.key);
+            item.content(style, (image, factor), on.edge, notified)
         };
         let (shown_width, shown_height) = on.turned((width, height));
         let mut face = overlay([content]).least(shown_width, shown_height);

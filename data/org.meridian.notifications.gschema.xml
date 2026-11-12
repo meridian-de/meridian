@@ -18,5 +18,15 @@
       <summary>When scheduled Do Not Disturb ends</summary>
       <description>In minutes after midnight, local time; before do-not-disturb-from, it ends the next day.</description>
     </key>
+    <key name="dots" type="b">
+      <default>true</default>
+      <summary>Notification dots</summary>
+      <description>Shows a dot on the icon of an app with notifications listed, unless they are all of low urgency.</description>
+    </key>
+    <key name="apps-without-dots" type="as">
+      <default>[]</default>
+      <summary>Apps with no notification dots</summary>
+      <description>The apps whose icons show no dot, by the names their notification settings go by.</description>
+    </key>
   </schema>
 </schemalist>

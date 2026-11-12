@@ -15,7 +15,11 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use std::path::PathBuf;
 
-use meridian_toolkit::{Image, MenuItem, View, icon, image, picture};
+use meridian_toolkit::{
+    Align, Image, MenuItem, Paint, Spring, View, empty, icon, image, overlay, picture, style::Style,
+};
+
+const NOTIFIED_DOT: f32 = 0.22;
 
 type Listener = (u64, Rc<dyn Fn()>);
 
@@ -463,6 +467,20 @@ impl Face {
             Self::Picture(path) => picture(path.clone()).least(size, size),
         }
     }
+}
+
+/// `icon`, `size` across, with a dot in the accent color over its top
+/// right while `dotted`: its app has notifications listed.
+pub fn with_dot<M: 'static>(style: &Style, icon: View<M>, size: f32, dotted: bool) -> View<M> {
+    let across = size * NOTIFIED_DOT;
+    let dot = empty()
+        .least(across, across)
+        .radius(across / 2.0)
+        .fill(Paint::Color(style.accent.color))
+        .opacity(if dotted { 1.0 } else { 0.0 })
+        .animate(Spring::QUICK)
+        .align(Align::End, Align::Start);
+    overlay([icon, dot]).least(size, size)
 }
 
 /// The face of the app of `windows`, installed as `app` or not: its

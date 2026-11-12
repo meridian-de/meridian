@@ -4,6 +4,7 @@
 //! are the test's.
 
 use std::{
+    collections::HashMap,
     fs,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
@@ -23,6 +24,8 @@ const ALPHA: &str = "org.example.Alpha";
 const BETA: &str = "org.example.Beta";
 const GAMMA: &str = "org.example.Gamma";
 const CARD: u32 = 0x36_36_3a;
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 
 fn centre(rect: Rect) -> (i32, i32) {
     (rect.x + rect.width / 2, rect.y + rect.height / 2)
@@ -317,6 +320,62 @@ impl Dock {
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
+    fn notify(&self, entry: &str, urgency: u8) -> u32 {
+        let bus = self.session.session_bus();
+        let connection = bus.connect();
+        wait_until("the notification server", || {
+            bus.has_owner(&connection, NOTIFICATIONS)
+        });
+        let hints = HashMap::from([
+            ("desktop-entry", entry.to_variant()),
+            ("urgency", urgency.to_variant()),
+        ]);
+        let reply = connection
+            .call_sync(
+                Some(NOTIFICATIONS),
+                NOTIFICATIONS_PATH,
+                NOTIFICATIONS,
+                "Notify",
+                Some(
+                    &(
+                        "",
+                        0u32,
+                        "",
+                        "Hello",
+                        "",
+                        Vec::<String>::new(),
+                        hints,
+                        -1i32,
+                    )
+                        .to_variant(),
+                ),
+                Some(glib::VariantTy::new("(u)").expect("a type")),
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("the notification sent");
+        reply.get::<(u32,)>().expect("its id").0
+    }
+
+    fn withdraw(&self, id: u32) {
+        self.session
+            .session_bus()
+            .connect()
+            .call_sync(
+                Some(NOTIFICATIONS),
+                NOTIFICATIONS_PATH,
+                NOTIFICATIONS,
+                "CloseNotification",
+                Some(&(id,).to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .expect("the notification taken back");
+    }
+
     fn launches(&self, app: &str) -> usize {
         fs::read_to_string(launched(&self.session, app)).map_or(0, |text| text.lines().count())
     }
@@ -518,6 +577,94 @@ fn a_phone_s_dock_holds_the_pinned_apps_alone() {
         None,
         "the unpinned app on the dock"
     );
+}
+
+fn accented([red, green, blue]: [u8; 3]) -> bool {
+    u16::from(blue) > u16::from(red) + 60 && u16::from(blue) > u16::from(green) + 20
+}
+
+fn dot_of(icon: Rect) -> (i32, i32) {
+    (
+        icon.x + icon.width - icon.width / 9,
+        icon.y + icon.height / 9,
+    )
+}
+
+#[test]
+fn an_app_with_notifications_listed_has_a_dot_on_its_icon_in_the_dock() {
+    let dock = Dock::start();
+    let (_window, alpha) = dock.open(ALPHA);
+    let (x, y) = dot_of(dock.resting_icon(alpha.id));
+    let lit = || {
+        dock.settle();
+        accented(dock.screenshot().pixel(x, y))
+    };
+    assert!(!lit(), "a dot with no notification");
+    dock.notify(ALPHA, 0);
+    pause(300);
+    assert!(!lit(), "a dot for a notification of low urgency");
+    let id = dock.notify(ALPHA, 1);
+    wait_until("the dot", lit);
+    dock.withdraw(id);
+    wait_until("the dot gone", || !lit());
+}
+
+#[test]
+fn dots_are_left_off_for_all_apps_or_one_as_set() {
+    let dock = Dock::start();
+    let (_window, alpha) = dock.open(ALPHA);
+    let (x, y) = dot_of(dock.resting_icon(alpha.id));
+    let lit = || {
+        dock.settle();
+        accented(dock.screenshot().pixel(x, y))
+    };
+    dock.gsettings("org.meridian.notifications", "dots", "false");
+    dock.notify(ALPHA, 1);
+    pause(300);
+    assert!(!lit(), "a dot with dots off");
+    dock.gsettings("org.meridian.notifications", "dots", "true");
+    wait_until("the dot", lit);
+    dock.gsettings(
+        "org.meridian.notifications",
+        "apps-without-dots",
+        "['org-example-alpha']",
+    );
+    wait_until("the dot gone for the app", || !lit());
+}
+
+#[test]
+fn an_app_s_icon_on_home_has_its_dot() {
+    let dock = Dock::start_mobile(
+        Dock::builder()
+            .size(400, 869)
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/dock",
+                "app-grid-order",
+                &format!("['{ALPHA}.desktop', '{BETA}.desktop']"),
+            ),
+    );
+    wait_until("an icon on home", || dock.first_home_icon().is_some());
+    dock.settle();
+    let (_window, beta) = dock.open(BETA);
+    let mut icon = None;
+    wait_until("the icon's place on home", || {
+        icon = dock
+            .info(beta.id)
+            .icon
+            .filter(|icon| icon.y < dock.height / 2);
+        icon.is_some()
+    });
+    let (x, y) = dot_of(icon.expect("a place on home"));
+    dock.session.compositor().chord(&["Super_L", "a"]);
+    wait_until("home", || !dock.focused(beta.id));
+    let lit = || {
+        dock.settle();
+        accented(dock.screenshot().pixel(x, y))
+    };
+    assert!(!lit(), "a dot with no notification");
+    dock.notify(BETA, 1);
+    wait_until("the dot", lit);
 }
 
 #[test]

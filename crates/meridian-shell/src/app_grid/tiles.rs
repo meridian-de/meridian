@@ -99,6 +99,18 @@ impl Grid {
         }))
     }
 
+    fn dotted(&self, tile: &Tile) -> bool {
+        let notifications = &self.shell.notifications;
+        let notified = |app: &gio_unix::DesktopAppInfo| {
+            app.id()
+                .is_some_and(|id| notifications.has_dot(id.as_str()))
+        };
+        match tile {
+            Tile::App(app) => notified(app),
+            Tile::Folder(folder) => folder.apps.iter().any(notified),
+        }
+    }
+
     pub(super) fn tile_view(
         &self,
         style: &Style,
@@ -120,9 +132,9 @@ impl Grid {
             .is_some_and(|lifted| lifted.key == key && lifted.board == board && !lifted.let_go);
         let menu_key = key.clone();
         let tiles = self.tiles;
-        let mut button = overlay([
-            face(style, tile, tiles, self.name_look(style)).align(Align::Center, Align::Center)
-        ])
+        let dotted = board.is_some() && self.dotted(tile);
+        let mut button = overlay([face(style, tile, tiles, self.name_look(style), dotted)
+            .align(Align::Center, Align::Center)])
         .least(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
         .radius(TILE_RADIUS)
         .icon_control(style, chosen || onto)
@@ -355,7 +367,7 @@ struct NameLook {
     shadow: Option<Shadow>,
 }
 
-fn face(style: &Style, tile: &Tile, tiles: Tiles, look: NameLook) -> View<Message> {
+fn face(style: &Style, tile: &Tile, tiles: Tiles, look: NameLook, dotted: bool) -> View<Message> {
     let mut name = label(tile.name())
         .font(look.font)
         .ellipsize()
@@ -371,11 +383,8 @@ fn face(style: &Style, tile: &Tile, tiles: Tiles, look: NameLook) -> View<Messag
             color: shadow.color,
         });
     }
-    meridian_toolkit::column([
-        tile_icon(style, tile, tiles).align(Align::Center, Align::Start),
-        name,
-    ])
-    .spacing(NAME_SPACING)
+    let icon = apps::with_dot(style, tile_icon(style, tile, tiles), tiles.icon(), dotted);
+    meridian_toolkit::column([icon.align(Align::Center, Align::Start), name]).spacing(NAME_SPACING)
 }
 
 fn tile_icon<M: 'static>(style: &Style, tile: &Tile, tiles: Tiles) -> View<M> {

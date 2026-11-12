@@ -7,7 +7,9 @@
 //! ones out of the banners and quiet, and can be on a schedule. Each app's
 //! own settings can keep its notifications out, or out of the banners, or
 //! quiet. The lock screen is told how many wait from each app, of those it
-//! may show, over org.meridian.Notifications.
+//! may show, over org.meridian.Notifications. An app with notifications
+//! listed has a dot on its icon, unless they are all of low urgency or
+//! org.meridian.notifications turns its dots off.
 
 use std::{
     cell::{Cell, RefCell, RefMut},
@@ -29,6 +31,8 @@ use crate::{
 use meridian_i18n::{gettext, gettext_f};
 
 const PATH: &str = "/org/freedesktop/Notifications";
+const DOTS: &str = "dots";
+const NO_DOTS: &str = "apps-without-dots";
 const INTERFACE: &str = "org.freedesktop.Notifications";
 const LOCK_SCREEN: &str = "org.meridian.Notifications";
 const INTROSPECTION: &str = r#"<node>
@@ -81,6 +85,7 @@ struct Notification {
     picture: Option<PathBuf>,
     actions: Vec<(String, String)>,
     critical: bool,
+    low: bool,
     transient: bool,
     resident: bool,
     timeout: i32,
@@ -206,7 +211,17 @@ impl Notice {
     }
 }
 
-type Kept = (u32, String, String, String, String, String, Vec<u8>, i64);
+type Kept = (
+    u32,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Vec<u8>,
+    i64,
+    bool,
+);
 
 /// Writes the image of `notification` down where a list can show it from,
 /// in the runtime directory, as it never outlives the session.
@@ -245,6 +260,7 @@ type BannerFollowers = RefCell<Vec<Box<dyn Fn(Banner)>>>;
 
 pub struct Notifications {
     settings: Option<gio::Settings>,
+    dot_settings: Option<gio::Settings>,
     _quiet_hours: Option<Rc<Schedule>>,
     connection: RefCell<Option<gio::DBusConnection>>,
     owner: RefCell<Option<gio::OwnerId>>,
@@ -254,6 +270,7 @@ pub struct Notifications {
     stale: Cell<bool>,
     notifications: RefCell<Vec<Notification>>,
     listed: RefCell<Option<Listed>>,
+    dotted: RefCell<Option<HashSet<String>>>,
     followers: RefCell<Vec<Box<dyn Fn()>>>,
     banner_followers: BannerFollowers,
 }
@@ -264,6 +281,7 @@ impl Notifications {
         let notifications = Rc::new(Self {
             _quiet_hours: quiet_hours(settings.as_ref()),
             settings,
+            dot_settings: settings_if_installed("org.meridian.notifications"),
             connection: RefCell::default(),
             owner: RefCell::default(),
             registrations: RefCell::default(),
@@ -272,6 +290,7 @@ impl Notifications {
             stale: Cell::new(false),
             notifications: RefCell::default(),
             listed: RefCell::default(),
+            dotted: RefCell::default(),
             followers: RefCell::default(),
             banner_followers: RefCell::default(),
         });
@@ -280,6 +299,17 @@ impl Notifications {
             settings.connect_changed(Some("show-in-lock-screen"), move |_, _| {
                 if let Some(notifications) = weak.upgrade() {
                     notifications.emit(LOCK_SCREEN, "Changed", None);
+                }
+            });
+        }
+        if let Some(dot_settings) = &notifications.dot_settings {
+            let weak = Rc::downgrade(&notifications);
+            dot_settings.connect_changed(None, move |_, key| {
+                if let Some(notifications) = weak.upgrade()
+                    && [DOTS, NO_DOTS].contains(&key)
+                {
+                    notifications.dotted.take();
+                    notifications.changed();
                 }
             });
         }
@@ -429,8 +459,26 @@ impl Notifications {
         Rc::clone(listed)
     }
 
+    /// Whether the icon of the app with desktop entry `entry` has a dot.
+    pub fn has_dot(&self, entry: &str) -> bool {
+        let mut cached = self.dotted.borrow_mut();
+        let apps = cached.get_or_insert_with(|| {
+            let (on, off) = self
+                .dot_settings
+                .as_ref()
+                .map_or((true, Vec::new()), |settings| {
+                    let off = settings.strv(NO_DOTS);
+                    let off: Vec<String> = off.iter().map(ToString::to_string).collect();
+                    (settings.boolean(DOTS), off)
+                });
+            dotted(&self.notifications.borrow(), on, &off)
+        });
+        apps.contains(&alerts::settings_name(entry, ""))
+    }
+
     fn notifications_mut(&self) -> RefMut<'_, Vec<Notification>> {
         self.listed.take();
+        self.dotted.take();
         self.notifications.borrow_mut()
     }
 
@@ -538,6 +586,7 @@ impl Notifications {
                 .map(|pair| (pair[0].clone(), pair[1].clone()))
                 .collect(),
             critical: hints.lookup::<u8>("urgency").ok().flatten() == Some(2),
+            low: hints.lookup::<u8>("urgency").ok().flatten() == Some(0),
             reply_placeholder: hints
                 .lookup::<String>("x-kde-reply-placeholder-text")
                 .ok()
@@ -636,6 +685,7 @@ impl Notifications {
                         .map(|png| png.to_vec())
                         .unwrap_or_default(),
                     notification.time,
+                    notification.low,
                 )
             })
             .collect()
@@ -652,28 +702,31 @@ impl Notifications {
         };
         let restored: Vec<Notification> = kept
             .into_iter()
-            .map(|(id, app, settings, summary, body, icon, image, time)| {
-                let png = (!image.is_empty()).then(|| glib::Bytes::from_owned(image));
-                let mut notification = Notification {
-                    id,
-                    app,
-                    settings,
-                    summary,
-                    body,
-                    icon,
-                    png,
-                    actions: Vec::new(),
-                    critical: false,
-                    transient: false,
-                    resident: false,
-                    timeout: 0,
-                    reply_placeholder: String::new(),
-                    time,
-                    picture: None,
-                };
-                notification.picture = picture_of(&notification);
-                notification
-            })
+            .map(
+                |(id, app, settings, summary, body, icon, image, time, low)| {
+                    let png = (!image.is_empty()).then(|| glib::Bytes::from_owned(image));
+                    let mut notification = Notification {
+                        id,
+                        app,
+                        settings,
+                        summary,
+                        body,
+                        icon,
+                        png,
+                        actions: Vec::new(),
+                        critical: false,
+                        low,
+                        transient: false,
+                        resident: false,
+                        timeout: 0,
+                        reply_placeholder: String::new(),
+                        time,
+                        picture: None,
+                    };
+                    notification.picture = picture_of(&notification);
+                    notification
+                },
+            )
             .collect();
         self.last_id.set(
             restored
@@ -818,6 +871,15 @@ fn quiet_hours(notifications: Option<&gio::Settings>) -> Option<Rc<Schedule>> {
             let _ = notifications.set_boolean("show-banners", !quiet);
         },
     ))
+}
+
+fn dotted(notifications: &[Notification], on: bool, off: &[String]) -> HashSet<String> {
+    notifications
+        .iter()
+        .filter(|notification| on && !notification.low && !notification.transient)
+        .map(|notification| notification.settings.clone())
+        .filter(|settings| !off.contains(settings))
+        .collect()
 }
 
 fn by_app(notifications: &[Notification]) -> Vec<(String, Vec<Notification>)> {
@@ -1322,6 +1384,7 @@ mod tests {
             png: None,
             actions: Vec::new(),
             critical: false,
+            low: false,
             transient: false,
             resident: false,
             timeout: -1,
@@ -1398,6 +1461,33 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, [("Chat", vec![4, 3, 1]), ("Mail", vec![2])]);
+    }
+
+    #[test]
+    fn an_app_has_a_dot_while_one_of_its_listed_notifications_is_not_of_low_urgency() {
+        let of = |id, settings: &str, low| Notification {
+            settings: settings.to_owned(),
+            low,
+            ..from(id, settings)
+        };
+        let listed = [
+            of(1, "chat", false),
+            of(2, "mail", true),
+            of(3, "news", false),
+            of(4, "chat", true),
+            Notification {
+                transient: true,
+                ..of(5, "clock", false)
+            },
+        ];
+        let names = |dotted: HashSet<String>| {
+            let mut names: Vec<String> = dotted.into_iter().collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(dotted(&listed, true, &[])), ["chat", "news"]);
+        assert_eq!(names(dotted(&listed, true, &["news".to_owned()])), ["chat"]);
+        assert!(dotted(&listed, false, &[]).is_empty());
     }
 
     #[test]

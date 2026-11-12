@@ -240,6 +240,10 @@ fn follow(
     shell
         .open_card
         .follow(move || told.send(Message::CardMoved));
+    let told = sender.clone();
+    shell
+        .notifications
+        .follow(move || told.send(Message::Notified));
     Listeners {
         wayland,
         apps,
@@ -257,6 +261,7 @@ fn follow(
 enum Message {
     Windows,
     Moved,
+    Notified,
     CardMoved,
     Pictures,
     Refresh,
@@ -1153,7 +1158,7 @@ impl Component for Row {
             Message::WaitedFor(key) => self.land_leap(&key),
             Message::Lifted(key, x, y) => self.lift(&key, x, y),
             Message::Ended => self.put_down(),
-            Message::FileDragged(_) => {}
+            Message::FileDragged(_) | Message::Notified => {}
             Message::PutBack => self.put_back(),
             Message::CarriedOver(app, x, y) => self.carried_over(app, x, y),
             Message::CarriedOff => self.carried_off(),

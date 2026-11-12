@@ -205,6 +205,10 @@ fn follow(
     shell
         .display
         .on_outputs(move |outputs| told.send(Message::Outputs(outputs.to_vec())));
+    let told = sender.clone();
+    shell
+        .notifications
+        .follow(move || told.send(Message::Notified));
     if let Some(folders) = folders {
         let told = sender.clone();
         folders.connect_changed(None, move |_, _| told.send(Message::Stale));
@@ -268,6 +272,7 @@ enum Message {
     Gone,
     Stale,
     Pinned,
+    Notified,
     Outputs(Vec<Output>),
     Typed(String),
     Key(Keysym),
@@ -841,7 +846,7 @@ impl Component for Grid {
             Message::HomeSettings => self.fit(),
             Message::HomeSearch => self.open_search(),
             Message::HomeMade(surface) => self.home_made(surface),
-            Message::Windows => {}
+            Message::Windows | Message::Notified => {}
             Message::Typed(text) => self.typed(text),
             Message::Key(keysym) => self.key(keysym),
             Message::Turned(page) => {
