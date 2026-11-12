@@ -2755,6 +2755,7 @@ dependencies = [
 name = "meridian-glsl"
 version = "0.1.0"
 dependencies = [
+ "tempfile",
  "thiserror",
 ]
 

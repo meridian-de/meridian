@@ -7,6 +7,8 @@
 //! uniform block with a std140 layout spelled out member by member, which
 //! the compiler checks.
 
+pub mod programs;
+
 use std::{
     fmt::Write as _,
     fs,
@@ -108,6 +110,14 @@ pub struct Uniform {
 /// Why a shader was not built.
 #[derive(Debug, thiserror::Error)]
 pub enum ShaderError {
+    #[error("reading {path}: {source}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{file} is in none of {dirs:?}")]
+    Missing { file: String, dirs: Vec<PathBuf> },
     #[error("writing {path}: {source}")]
     Write {
         path: PathBuf,
@@ -126,9 +136,18 @@ pub enum ShaderError {
     Refused { what: String, said: String },
     #[error("{path} preprocessed is not UTF-8")]
     NotText { path: PathBuf },
+    /// The SPIR-V is included from it by a string literal.
+    #[error("the out dir {path} is not UTF-8")]
+    OutNotText { path: PathBuf },
     /// A declaration [`translate`] does not carry over, with its line.
     #[error("{what}: {line}")]
     NotCarried { what: &'static str, line: String },
+    #[error("carrying {program} over to Vulkan: {source}")]
+    Carrying {
+        program: String,
+        #[source]
+        source: Box<ShaderError>,
+    },
 }
 
 /// A GLES shader as Vulkan takes it.
