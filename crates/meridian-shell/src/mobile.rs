@@ -36,6 +36,18 @@ pub fn bar_height(mobile: Option<&gio::Settings>) -> f32 {
     }
 }
 
+const GESTURE_HANDLE: &str = "gesture-handle";
+const HANDLE_STRIP: f32 = 20.0;
+
+/// How tall the gesture handle's strip along the bottom of a Mobile
+/// display is, as `gesture-handle` says: none while it is off.
+pub fn handle_strip(mobile: Option<&gio::Settings>) -> f32 {
+    let on = mobile
+        .filter(|mobile| crate::motion::has_key(mobile, GESTURE_HANDLE))
+        .is_none_or(|mobile| mobile.boolean(GESTURE_HANDLE));
+    if on { HANDLE_STRIP } else { 0.0 }
+}
+
 /// The most apps a Mobile display's dock holds.
 pub const MOST_DOCK_APPS: usize = 5;
 const DOCK_APPS: &str = "dock-apps";

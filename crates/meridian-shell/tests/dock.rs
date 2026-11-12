@@ -993,6 +993,26 @@ fn a_mobile_display_s_dock_stays_on_home_under_the_apps() {
 }
 
 #[test]
+fn a_mobile_display_s_dock_keeps_above_the_gesture_handle() {
+    let dock = Dock::start_mobile(
+        Dock::builder()
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/mobile",
+                "dock-apps",
+                &format!("['{BETA}.desktop']"),
+            ),
+    );
+    let (_beta, beta) = dock.open(BETA);
+    dock.settle();
+    let above = dock.icon_of(beta.id);
+    dock.gsettings("org.meridian.mobile", "gesture-handle", "false");
+    wait_until("the icon down by the strip", || {
+        dock.icon_of(beta.id).y == above.y + HANDLE_STRIP
+    });
+}
+
+#[test]
 fn show_apps_on_a_mobile_display_goes_home() {
     let dock = Dock::start_mobile(Dock::builder().setting(
         "org/meridian/behaviour",

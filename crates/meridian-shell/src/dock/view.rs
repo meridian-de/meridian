@@ -187,7 +187,10 @@ impl Row {
         laid: &Laid,
         (top, on): (f32, OnSurface),
     ) -> Vec<View<Message>> {
-        let deep = laid.rest_height + 2.0 * PLATE_PADDING;
+        // A bar reaches the edge, under the room kept below what is on it.
+        let bar = matches!(look, Look::Scheme | Look::Solid(_));
+        let deep =
+            laid.rest_height + 2.0 * PLATE_PADDING + if bar { self.row_below() } else { 0.0 };
         let placed = |plate: View<Message>, left: f32, right: f32| {
             on.place(plate, (left, top), (right - left, deep))
         };

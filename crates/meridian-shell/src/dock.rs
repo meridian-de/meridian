@@ -731,9 +731,16 @@ impl Row {
     }
 
     /// How far the plate is from the bottom edge: clear of it while it
-    /// floats, at it otherwise.
+    /// floats, above the gesture handle's strip on a Mobile display, at it
+    /// otherwise.
     fn row_below(&self) -> f32 {
-        if self.look().floats() { ROW_BELOW } else { 0.0 }
+        if self.look().floats() {
+            ROW_BELOW
+        } else if self.on_mobile() {
+            crate::mobile::handle_strip(self.mobile.as_ref())
+        } else {
+            0.0
+        }
     }
 
     fn fit(&mut self) {
