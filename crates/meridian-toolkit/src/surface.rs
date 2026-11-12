@@ -3,7 +3,7 @@
 //! the surfaces of a session lock, one on each output.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs::File,
     io,
     os::{fd::AsFd, unix::fs::FileExt},
@@ -52,7 +52,7 @@ pub use wayland_protocols_wlr::layer_shell::v1::client::{
 
 use crate::{
     display::{Canvases, Display, Heard},
-    drawing::OwnCanvas,
+    drawing::{Frame, OwnCanvas},
     image::Pixels,
     lock::SessionLock,
     protocol::{
@@ -60,12 +60,18 @@ use crate::{
         meridian_canvas_v1::{self, MeridianCanvasV1},
     },
     seat::Input,
-    view::{Align, Cursor, Pulled, Side},
+    view::{Align, Cursor, Finger, Pulled, Side},
 };
 
 /// The most bytes of edits one request carries, inside Wayland's 4 KiB a
 /// message.
 const CHUNK: usize = 3000;
+
+/// The room round a window the toolkit frames itself, for its shadow and
+/// to be resized by, in logical pixels: as far as the shadow reaches.
+const FRAME_ROOM: u32 = 24;
+
+const CORNER_REACH: f32 = 24.0;
 
 /// Where a layer surface goes and how it takes the keyboard.
 #[derive(Debug, Clone, PartialEq)]
@@ -167,6 +173,7 @@ pub(crate) struct Told {
     pub(crate) cursor: Option<Cursor>,
     window: Option<WindowState>,
     no_maximize: bool,
+    tiled: bool,
     close_asked: bool,
     orphaned: bool,
     keeps_shortcuts: bool,
@@ -613,9 +620,95 @@ pub(crate) struct WindowSurface {
     imported: Option<ZxdgImportedV2>,
     inhibitor: RefCell<Option<ZwpKeyboardShortcutsInhibitorV1>>,
     painted: Painted,
+    corners: Cell<u32>,
+    content: Cell<(u32, u32)>,
+    geometry: Cell<Option<(i32, i32, i32, i32)>>,
+    cursor: Cell<Option<Cursor>>,
+    on_frame: Cell<Option<Cursor>>,
 }
 
-showing!(WindowSurface, xdg);
+impl Showing for WindowSurface {
+    fn size(&self) -> Option<(u32, u32)> {
+        self.painted.told().size
+    }
+
+    fn closed(&self) -> bool {
+        self.painted.told().closed
+    }
+
+    fn pending(&self) -> bool {
+        self.painted.told().awaits_commit()
+    }
+
+    fn take_settled(&self) -> Vec<u32> {
+        std::mem::take(&mut self.painted.told().settled)
+    }
+
+    fn take_input(&self) -> Vec<(Input, Instant)> {
+        let input = std::mem::take(&mut self.painted.told().input);
+        let before = self.on_frame.get();
+        let input = input
+            .into_iter()
+            .filter(|(input, _)| match *input {
+                Input::Down { x, y, .. } => {
+                    let Some(edge) = self.edge_at((x, y)) else {
+                        return true;
+                    };
+                    if let Some((seat, serial)) = self.painted.display.pressed() {
+                        self.toplevel.resize(&seat, serial, edge);
+                    }
+                    false
+                }
+                Input::Moved {
+                    by: Finger::Pointer,
+                    x,
+                    y,
+                } => {
+                    self.on_frame.set(self.edge_at((x, y)).map(edge_cursor));
+                    true
+                }
+                Input::Left => {
+                    self.on_frame.set(None);
+                    true
+                }
+                _ => true,
+            })
+            .collect();
+        if self.on_frame.get() != before {
+            self.want_cursor(self.cursor.get());
+            self.painted.display.show_cursors();
+        }
+        input
+    }
+
+    fn put_back(&self, mut input: Vec<(Input, Instant)>) {
+        let mut told = self.painted.told();
+        input.append(&mut told.input);
+        told.input = input;
+    }
+
+    fn edit(&self, edits: &[Edit]) {
+        if let Some(Canvas::Own(canvas)) = &self.painted.canvas {
+            canvas.set_frame(self.frame());
+            self.set_geometry(self.content.get());
+        }
+        self.painted
+            .edit(edits, |serial| self.xdg.ack_configure(serial));
+    }
+
+    fn wl_surface(&self) -> &WlSurface {
+        &self.painted.surface
+    }
+
+    fn want_cursor(&self, cursor: Option<Cursor>) {
+        self.cursor.set(cursor);
+        self.painted.told().cursor = self.on_frame.get().or(cursor);
+    }
+
+    fn launch_from(&self, serial: u32, icon: [f32; 4]) {
+        self.painted.launch_from(serial, icon);
+    }
+}
 
 impl WindowSurface {
     pub(crate) fn new(display: &Display, options: &WindowOptions, least: (u32, u32)) -> Self {
@@ -665,7 +758,68 @@ impl WindowSurface {
             imported,
             inhibitor: RefCell::default(),
             painted,
+            corners: Cell::new(options.corners),
+            content: Cell::default(),
+            geometry: Cell::default(),
+            cursor: Cell::default(),
+            on_frame: Cell::default(),
         }
+    }
+
+    pub(crate) fn frame_room(&self) -> u32 {
+        let own = matches!(self.painted.canvas, Some(Canvas::Own(_)));
+        let told = self.painted.told();
+        let state = told.window.unwrap_or_default();
+        if own && !told.tiled && !state.maximized && !state.fullscreen {
+            FRAME_ROOM
+        } else {
+            0
+        }
+    }
+
+    fn frame(&self) -> Option<Frame> {
+        let room = self.frame_room();
+        (room > 0).then(|| Frame {
+            room,
+            radius: match self.corners.get() {
+                0 => meridian_style::WINDOW_RADIUS,
+                corners => corners as f32,
+            },
+            active: self.state().active,
+        })
+    }
+
+    fn edge_at(&self, (x, y): (f32, f32)) -> Option<xdg_toplevel::ResizeEdge> {
+        use xdg_toplevel::ResizeEdge;
+        let room = self.frame_room() as f32;
+        if room == 0.0 {
+            return None;
+        }
+        let (width, height) = self.content.get();
+        let (width, height) = (width as f32, height as f32);
+        let (x, y) = (x - room, y - room);
+        let (left, right, top, bottom) = (x < 0.0, x >= width, y < 0.0, y >= height);
+        let near = |at: f32, length: f32| (at < CORNER_REACH, at >= length - CORNER_REACH);
+        let ((near_left, near_right), (near_top, near_bottom)) = (near(x, width), near(y, height));
+        Some(if (top && near_left) || (left && near_top) {
+            ResizeEdge::TopLeft
+        } else if (top && near_right) || (right && near_top) {
+            ResizeEdge::TopRight
+        } else if (bottom && near_left) || (left && near_bottom) {
+            ResizeEdge::BottomLeft
+        } else if (bottom && near_right) || (right && near_bottom) {
+            ResizeEdge::BottomRight
+        } else if top {
+            ResizeEdge::Top
+        } else if bottom {
+            ResizeEdge::Bottom
+        } else if left {
+            ResizeEdge::Left
+        } else if right {
+            ResizeEdge::Right
+        } else {
+            return None;
+        })
     }
 
     pub(crate) fn keep_shortcuts(&self, keep: bool) {
@@ -721,6 +875,7 @@ impl WindowSurface {
         }
         if was.corners != now.corners {
             self.painted.round(now.corners);
+            self.corners.set(now.corners);
         }
         let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
         self.toplevel.set_min_size(pixels(least.0), pixels(least.1));
@@ -728,9 +883,14 @@ impl WindowSurface {
     }
 
     pub(crate) fn set_geometry(&self, size: (u32, u32)) {
+        self.content.set(size);
         let pixels = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
-        self.xdg
-            .set_window_geometry(0, 0, pixels(size.0), pixels(size.1));
+        let room = pixels(self.frame_room());
+        let geometry = (room, room, pixels(size.0), pixels(size.1));
+        if self.geometry.replace(Some(geometry)) != Some(geometry) {
+            self.xdg
+                .set_window_geometry(geometry.0, geometry.1, geometry.2, geometry.3);
+        }
     }
 
     pub(crate) fn start_move(&self, seat: &WlSeat, serial: u32) {
@@ -1176,6 +1336,20 @@ impl Drop for PopupSurface {
     }
 }
 
+fn edge_cursor(edge: xdg_toplevel::ResizeEdge) -> Cursor {
+    use xdg_toplevel::ResizeEdge;
+    match edge {
+        ResizeEdge::Top => Cursor::NorthResize,
+        ResizeEdge::TopRight => Cursor::NorthEastResize,
+        ResizeEdge::Right => Cursor::EastResize,
+        ResizeEdge::BottomRight => Cursor::SouthEastResize,
+        ResizeEdge::Bottom => Cursor::SouthResize,
+        ResizeEdge::BottomLeft => Cursor::SouthWestResize,
+        ResizeEdge::Left => Cursor::WestResize,
+        _ => Cursor::NorthWestResize,
+    }
+}
+
 fn positioner(display: &Display, placement: Placement) -> XdgPositioner {
     let shared = display.shared();
     let positioner = shared.globals.wm_base.create_positioner(&shared.handle, ());
@@ -1322,6 +1496,7 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
                     no_maximize: told.no_maximize,
                     ..WindowState::default()
                 };
+                told.tiled = false;
                 for named in states
                     .chunks_exact(4)
                     .filter_map(|bytes| bytes.try_into().ok())
@@ -1332,6 +1507,10 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
                         xdg_toplevel::State::Activated => state.active = true,
                         xdg_toplevel::State::Maximized => state.maximized = true,
                         xdg_toplevel::State::Fullscreen => state.fullscreen = true,
+                        xdg_toplevel::State::TiledLeft
+                        | xdg_toplevel::State::TiledRight
+                        | xdg_toplevel::State::TiledTop
+                        | xdg_toplevel::State::TiledBottom => told.tiled = true,
                         _ => {}
                     }
                 }

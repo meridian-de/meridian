@@ -8,6 +8,7 @@ use std::{
     cell::{Cell, RefCell},
     fs::File,
     io,
+    num::NonZeroU32,
     os::{fd::AsFd, unix::fs::FileExt},
     path::Path,
     rc::{Rc, Weak},
@@ -19,7 +20,7 @@ use std::{
 };
 
 use drm_fourcc::DrmFourcc;
-use meridian_canvas::{Drives, FontId};
+use meridian_canvas::{Drives, Edit, FontId, Group, NodeData, NodeId, Point as At, Rect, Shadow};
 use meridian_renderer::{
     canvas::{
         self, Painting, Spot,
@@ -30,10 +31,12 @@ use meridian_renderer::{
     gpu,
     icon::Icons,
     raster::Rasterizer,
+    rounded::Radii,
     scene::{self, History, Tracker},
     target::Target,
     text::{Glyphs, Hinting},
 };
+use meridian_style::WindowShadow;
 use meridian_text::Blob;
 use meridian_vulkan::{Encoding, Plane, Region, Renderer, Texture, VulkanError};
 use rustix::fs::MemfdFlags;
@@ -82,6 +85,13 @@ impl Default for Look {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Frame {
+    pub(crate) room: u32,
+    pub(crate) radius: f32,
+    pub(crate) active: bool,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DrawError {
     #[error(transparent)]
@@ -100,7 +110,7 @@ pub(crate) struct Bound {
     pub(crate) viewporter: Option<WpViewporter>,
 }
 
-pub(crate) struct Drawing {
+pub(crate) struct OwnDrawing {
     renderer: RefCell<Renderer>,
     resources: RefCell<Resources>,
     glyphs: Glyphs,
@@ -112,7 +122,7 @@ pub(crate) struct Drawing {
     canvases: RefCell<Vec<Weak<OwnCanvas>>>,
 }
 
-impl Drawing {
+impl OwnDrawing {
     /// Opens the GPU of DRM node `node`, the one the compositor draws
     /// with, or the software device without it.
     ///
@@ -258,6 +268,8 @@ impl Drawing {
             framed: Arc::new(AtomicBool::new(true)),
             due: Cell::new(false),
             attached: Cell::new(false),
+            frame: Cell::new(None),
+            framing: RefCell::default(),
         });
         let mut canvases = self.canvases.borrow_mut();
         canvases.retain(|canvas| canvas.strong_count() > 0);
@@ -305,7 +317,7 @@ impl Drop for ShmBuffer {
 }
 
 pub(crate) struct OwnCanvas {
-    drawing: Rc<Drawing>,
+    drawing: Rc<OwnDrawing>,
     surface: WlSurface,
     scaled: Option<(WpFractionalScaleV1, WpViewport)>,
     told: Told,
@@ -320,6 +332,14 @@ pub(crate) struct OwnCanvas {
     /// It changed since it was last drawn.
     due: Cell<bool>,
     attached: Cell<bool>,
+    frame: Cell<Option<Frame>>,
+    framing: RefCell<Framing>,
+}
+
+#[derive(Default)]
+struct Framing {
+    model: Model,
+    made_for: Option<(Frame, (u32, u32))>,
 }
 
 impl OwnCanvas {
@@ -330,6 +350,12 @@ impl OwnCanvas {
             tracing::error!("an edit of the toolkit's own was refused: {refused}");
         }
         self.due.set(true);
+    }
+
+    pub(crate) fn set_frame(&self, frame: Option<Frame>) {
+        if self.frame.replace(frame) != frame {
+            self.due.set(true);
+        }
     }
 
     /// Whether the compositor showed what was last committed, so that a
@@ -437,6 +463,19 @@ impl OwnCanvas {
             scale: Scale::from(f64::from(scale) / 120.0),
             alpha: 1.0,
         };
+        let frame = self.frame.get();
+        // The window's edges sit on whole pixels, as its content does.
+        let shape = frame.map(|frame| {
+            let room = (f64::from(frame.room) * spot.scale.x).round();
+            let rect = Rectangle::new(
+                Point::from((room, room)),
+                Size::from((
+                    f64::from(size.w) - 2.0 * room,
+                    f64::from(size.h) - 2.0 * room,
+                )),
+            );
+            (rect, Radii::all(f64::from(frame.radius) * spot.scale.x))
+        });
         let painting = Painting {
             now,
             target: &Target::SDR,
@@ -444,14 +483,21 @@ impl OwnCanvas {
             glyphs: &drawing.glyphs,
             icons: &drawing.icons,
             raster: &drawing.raster,
-            shape: None,
+            shape,
             stretch: Scale::from(1.0),
             drives: Drives::default(),
         };
-        let elements = {
+        let mut elements = {
             let resources = drawing.resources.borrow();
             canvas::elements(model, &resources, renderer, spot, painting)
         };
+        if let Some(frame) = frame {
+            let painting = Painting {
+                shape: None,
+                ..painting
+            };
+            elements.extend(self.shadow(frame, (width, height), renderer, spot, painting));
+        }
         let mut tracker = self.tracker.borrow_mut();
         let drawn = tracker.frame(elements, size, 1, CLEAR);
         if drawn.is_empty() && self.attached.get() {
@@ -474,6 +520,27 @@ impl OwnCanvas {
             None => {}
         }
         Ok(())
+    }
+
+    fn shadow(
+        &self,
+        frame: Frame,
+        size: (u32, u32),
+        renderer: &mut Renderer,
+        spot: Spot,
+        painting: Painting<'_>,
+    ) -> Vec<meridian_renderer::OutputElement> {
+        let framing = &mut *self.framing.borrow_mut();
+        if framing.made_for != Some((frame, size)) {
+            let mut bytes = Vec::new();
+            for edit in framed(frame, size) {
+                edit.write_within_limits(&mut bytes);
+            }
+            framing.model.apply(&bytes, painting.now, Pace::default());
+            framing.made_for = Some((frame, size));
+        }
+        let resources = self.drawing.resources.borrow();
+        canvas::elements(&mut framing.model, &resources, renderer, spot, painting)
     }
 
     fn show(
@@ -662,6 +729,57 @@ impl OwnCanvas {
             bytes: readback.stored()?.to_vec(),
         })
     }
+}
+
+fn framed(frame: Frame, (width, height): (u32, u32)) -> Vec<Edit> {
+    let id = |id: u32| NodeId(NonZeroU32::new(id).expect("a frame's ids start at 1"));
+    let room = frame.room as f32;
+    let rect = Rect {
+        x: room,
+        y: room,
+        width: (width as f32 - 2.0 * room).max(0.0),
+        height: (height as f32 - 2.0 * room).max(0.0),
+    };
+    let cast = |spread: f32, blur: f32, alpha: f32| {
+        NodeData::Shadow(Shadow {
+            rect,
+            radii: [frame.radius; 4],
+            offset: At::default(),
+            blur,
+            spread,
+            color: [0.0, 0.0, 0.0, alpha],
+            inset: false,
+        })
+    };
+    let shadow = WindowShadow::of(frame.active);
+    // A blur radius is twice the deviation, as CSS's.
+    let [near, far] = shadow
+        .layers
+        .map(|layer| cast(layer.spread, 2.0 * layer.deviation, layer.alpha));
+    vec![
+        Edit::Size { width, height },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Node {
+            id: id(2),
+            node: far,
+        },
+        Edit::Node {
+            id: id(3),
+            node: near,
+        },
+        Edit::Node {
+            id: id(4),
+            node: cast(1.0, 0.0, shadow.outline),
+        },
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2), id(3), id(4)],
+        },
+        Edit::Root(Some(id(1))),
+    ]
 }
 
 impl Drop for OwnCanvas {

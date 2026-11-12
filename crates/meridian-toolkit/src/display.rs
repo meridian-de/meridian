@@ -57,7 +57,7 @@ use crate::{
     carry::Taking,
     clipboard::Clipboard,
     draw,
-    drawing::{self, Drawing},
+    drawing::{self, OwnDrawing},
     lock,
     outputs::{Output, Outputs},
     picture::Pictures,
@@ -119,7 +119,7 @@ pub(crate) struct Globals {
 #[derive(Clone)]
 pub(crate) enum Canvases {
     Compositor(MeridianCanvasManagerV1),
-    Own(Rc<Drawing>),
+    Own(Rc<OwnDrawing>),
 }
 
 pub(crate) struct Fonts {
@@ -680,7 +680,7 @@ fn own_drawing(
     heard: &mut Heard,
     dmabuf: Option<&ZwpLinuxDmabufV1>,
     shm: Option<&WlShm>,
-) -> Result<Drawing, Error> {
+) -> Result<OwnDrawing, Error> {
     let handle = queue.handle();
     let feedback = dmabuf
         .filter(|dmabuf| dmabuf.version() >= 4)
@@ -694,7 +694,7 @@ fn own_drawing(
         fractional: globals.bind(&handle, 1..=1, ()).ok(),
         viewporter: globals.bind(&handle, 1..=1, ()).ok(),
     };
-    Ok(Drawing::open(heard.main_device, bound, handle)?)
+    Ok(OwnDrawing::open(heard.main_device, bound, handle)?)
 }
 
 impl Heard {

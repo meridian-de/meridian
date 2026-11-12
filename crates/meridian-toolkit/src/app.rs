@@ -708,7 +708,7 @@ enum Shell<M> {
         options: WindowOptions,
         sent: WindowOptions,
         chosen: Option<(u32, u32)>,
-        surface: WindowSurface,
+        surface: Box<WindowSurface>,
     },
 }
 
@@ -750,7 +750,11 @@ impl<M> Shell<M> {
                 copied,
             },
             Role::Window(options) => Shell::Window {
-                surface: WindowSurface::new(display, &options, least(&options, root, typesetter)),
+                surface: Box::new(WindowSurface::new(
+                    display,
+                    &options,
+                    least(&options, root, typesetter),
+                )),
                 sent: options.clone(),
                 options,
                 chosen: None,
@@ -771,7 +775,7 @@ impl<M> Shell<M> {
             Self::Layer { surface, .. } => surface,
             Self::Lock { surface, .. } => surface,
             Self::Copy { surface, .. } => surface,
-            Self::Window { surface, .. } => surface,
+            Self::Window { surface, .. } => &**surface,
         }
     }
 
@@ -1694,10 +1698,9 @@ impl<M> Shown<M> {
                         configured.1
                     },
                 );
-                if self.drawn.size != Some(size) {
-                    surface.set_geometry(size);
-                }
-                size
+                surface.set_geometry(size);
+                let room = surface.frame_room();
+                (size.0 + 2 * room, size.1 + 2 * room)
             }
         })
     }
@@ -1724,15 +1727,21 @@ impl<M> Shown<M> {
             }
             _ => None,
         };
+        // A window framed by the toolkit itself shows its view inside the
+        // room for its shadow.
+        let room = match &self.surface {
+            Shell::Window { surface, .. } => surface.frame_room(),
+            _ => 0,
+        };
         let on = On {
             surface: self.surface.showing(),
             parent,
             size,
             content: Place {
-                x: 0.0,
-                y: 0.0,
-                width: size.0 as f32,
-                height: size.1 as f32,
+                x: room as f32,
+                y: room as f32,
+                width: size.0.saturating_sub(2 * room) as f32,
+                height: size.1.saturating_sub(2 * room) as f32,
             },
             solid,
             shows,

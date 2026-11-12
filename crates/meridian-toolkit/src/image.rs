@@ -29,7 +29,7 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::{
 
 use crate::{
     display::{Canvases, Display, Heard},
-    drawing::Drawing,
+    drawing::OwnDrawing,
     picture::Picturing,
     protocol::meridian_canvas_image_v1::{self, MeridianCanvasImageV1},
 };
@@ -50,7 +50,7 @@ pub(crate) enum Handed {
     Compositor(MeridianCanvasImageV1),
     Own {
         id: u32,
-        drawing: Weak<Drawing>,
+        drawing: Weak<OwnDrawing>,
         released: RefCell<Option<Box<dyn FnOnce()>>>,
     },
 }
@@ -453,9 +453,9 @@ impl Display {
 
     fn own_image(
         &self,
-        drawing: &Rc<Drawing>,
+        drawing: &Rc<OwnDrawing>,
         size: (u32, u32),
-        take: impl FnOnce(&Drawing, u32) -> Result<(), meridian_vulkan::VulkanError>,
+        take: impl FnOnce(&OwnDrawing, u32) -> Result<(), meridian_vulkan::VulkanError>,
         released: Option<Box<dyn FnOnce()>>,
     ) -> Option<Image> {
         let id = self
