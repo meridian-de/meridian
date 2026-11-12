@@ -413,11 +413,11 @@ pub fn gauge(
     for surface in canvases.iter().filter(|surface| surface.is_alive()) {
         let found = with_states(surface, |states| {
             with_canvas(states, |canvas| {
-                let placed = canvas.gauge.as_ref()?.placed?;
+                let placed = canvas.model.gauge.as_ref()?.placed?;
                 let floor = elements
                     .iter()
-                    .position(|element| element.id == canvas.floor)?;
-                Some((canvas.floor, floor, placed))
+                    .position(|element| element.id == canvas.model.floor)?;
+                Some((canvas.model.floor, floor, placed))
             })
             .flatten()
         });
@@ -477,11 +477,11 @@ pub fn tint(
     for surface in canvases.iter().filter(|surface| surface.is_alive()) {
         let found = with_states(surface, |states| {
             with_canvas(states, |canvas| {
-                let placed = canvas.tint.as_ref()?.placed?;
+                let placed = canvas.model.tint.as_ref()?.placed?;
                 let floor = elements
                     .iter()
-                    .position(|element| element.id == canvas.floor)?;
-                Some((canvas.floor, floor, placed))
+                    .position(|element| element.id == canvas.model.floor)?;
+                Some((canvas.model.floor, floor, placed))
             })
             .flatten()
         });
@@ -703,10 +703,11 @@ fn find_in_canvas(surface: &WlSurface, output: &Output, elements: &[OutputElemen
         .is_some_and(|layer| layer.namespace() == WALLED);
     with_states(surface, |states| {
         with_canvas(states, |canvas| {
-            let Some(floor) = at(canvas.floor) else {
+            let Some(floor) = at(canvas.model.floor) else {
                 return Vec::new();
             };
             canvas
+                .model
                 .glass
                 .iter()
                 .filter_map(|pane| {

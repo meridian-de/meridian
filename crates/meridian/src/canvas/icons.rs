@@ -14,10 +14,11 @@ use std::{
 use meridian_canvas::{Decoder, Edit, Icon, NodeData, NodeId, Tree};
 use wayland_server::{Client, Resource, protocol::wl_surface::WlSurface};
 
-use super::{Content, Drawn, Edits, Step, kept};
+use super::{Content, Edits, Step, kept};
 use crate::{
     compositor::{Blocker, BlockerState, SurfaceData, add_blocker, with_states},
     geometry::{Physical, Size},
+    render::canvas::model::Drawn,
     scales::fractional,
     state::State,
 };
@@ -65,7 +66,7 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
     let canvas = kept(states).borrow();
     if canvas
         .as_ref()
-        .is_some_and(|canvas| matches!(canvas.content(), Content::Shown(_)))
+        .is_some_and(|canvas| matches!(canvas.model.content(), Content::Shown(_)))
     {
         return None;
     }
@@ -114,7 +115,7 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
     }
     let tree = match canvas.as_ref() {
         _ if fresh => None,
-        Some(canvas) => Some(&canvas.tree),
+        Some(canvas) => Some(&canvas.model.tree),
         None => return None,
     };
     let root = root.unwrap_or_else(|| tree.and_then(Tree::root));

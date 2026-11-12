@@ -4,14 +4,10 @@
 //! the commit is; the renderer draws the tree as the commit left it, with
 //! the animations started on it where they have got to.
 
-use std::{borrow::Cow, cell::RefCell, path::PathBuf, sync::Arc, time::Duration, time::Instant};
+use std::{cell::RefCell, path::PathBuf, sync::Arc, time::Instant};
 
-use foldhash::{HashMap, HashMapExt, HashSet};
-use meridian_canvas::{
-    Animation, Channel, Curve, Decoder, Drives, Edit, Effect, FontId, ImageId, Motion, NodeData,
-    NodeId, Tree, limits,
-};
-use meridian_vulkan::{Texture, VulkanError};
+use meridian_canvas::limits;
+use meridian_vulkan::{Renderer, Texture, VulkanError};
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, WEnum,
     backend::ClientId,
@@ -26,7 +22,7 @@ use crate::{
     },
     dispatch::{Binds, Requests},
     extension::{attach, attached},
-    fonts::{Asked, Face},
+    fonts::Asked,
     geometry::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     layer_pull::Pulled,
     outputs::Output,
@@ -37,7 +33,7 @@ use crate::{
         meridian_canvas_manager_v1::{self, MeridianCanvasManagerV1},
         meridian_canvas_v1::{self, MeridianCanvasV1},
     },
-    scene::{self, Id},
+    scene,
     security::unsandboxed,
     serial::Serial,
     settings::Animations,
@@ -47,7 +43,15 @@ use crate::{
 
 mod icons;
 
-pub use icons::{Unready, icon_pixels};
+pub use self::icons::{Unready, icon_pixels};
+pub use crate::render::canvas::model::{Content, Image, Resources};
+use crate::render::{
+    OutputElement,
+    canvas::{
+        Painting, Spot,
+        model::{Marked, Model},
+    },
+};
 
 const VERSION: u32 = 7;
 
@@ -133,81 +137,23 @@ impl std::fmt::Debug for Shared {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct Resources {
-    fonts: HashMap<u32, Option<Arc<Face>>>,
-    images: HashMap<u32, Image>,
-    capturing: HashSet<u32>,
-}
-
-impl Resources {
-    fn image_handle_used(&self, handle: u32) -> bool {
-        self.images.contains_key(&handle) || self.capturing.contains(&handle)
-    }
-}
-
-impl Resources {
-    pub fn font(&self, id: FontId) -> Option<&Arc<Face>> {
-        self.fonts.get(&id.0)?.as_ref()
-    }
-
-    pub fn image(&self, id: ImageId) -> Option<&Image> {
-        self.images.get(&id.0)
-    }
-}
-
-/// A picture on the GPU, and what its buffer is kept for while it is read.
-#[derive(Debug, Clone)]
-pub struct Image {
-    pub texture: Texture,
-    pub held: Option<scene::Held>,
-}
-
-/// What a surface shows of its canvas once a commit is applied.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Content {
-    /// It has none: it shows its buffer, if any.
-    None,
-    /// It has one, which shows nothing.
-    Hidden,
-    /// It has one this large.
-    Shown(Size<i32, Logical>),
-}
-
-/// A rectangle of a canvas what is behind is measured under: in its
-/// surface's coordinates, and in its output's pixels as last drawn.
-#[derive(Debug, Clone, Copy)]
-pub struct Gauged {
-    pub rect: Rectangle<f64, Logical>,
-    pub placed: Option<Rectangle<f64, Physical>>,
-}
-
-/// A rectangle of a canvas the color of the window shown at is told: in
-/// its surface's coordinates, and in its output's pixels as last drawn.
-#[derive(Debug, Clone, Copy)]
-pub struct Tinted {
-    pub rect: Rectangle<f64, Logical>,
-    pub placed: Option<Rectangle<f64, Physical>>,
-    untinted: bool,
-}
-
 /// Tells the canvas of `surface` the color along the top of the window at
 /// its tint, or that none is there, once.
 pub fn tell_tint(surface: &WlSurface, tint: Option<[u8; 3]>) {
     with_states(surface, |states| {
         with_canvas(states, |canvas| {
-            let Some(tinted) = canvas.tint.as_mut() else {
+            if canvas.model.tint.is_none() {
                 return;
-            };
+            }
             match tint {
                 Some([red, green, blue]) => {
-                    tinted.untinted = false;
+                    canvas.untinted = false;
                     canvas
                         .object
                         .tinted(u32::from(red), u32::from(green), u32::from(blue));
                 }
-                None if !tinted.untinted => {
-                    tinted.untinted = true;
+                None if !canvas.untinted => {
+                    canvas.untinted = true;
                     canvas.object.untinted();
                 }
                 None => {}
@@ -227,203 +173,48 @@ pub fn tell_behind(surface: &WlSurface, light: u8) {
     });
 }
 
-/// A surface's canvas: its tree, and the animations running on it.
+/// A surface's canvas: what is kept to draw it, and what its client was
+/// told.
 #[derive(Debug)]
 pub struct Canvas {
     object: MeridianCanvasV1,
     pub resources: Arc<Shared>,
-    pub tree: Tree<Drawn>,
-    motions: HashMap<(NodeId, Channel), Motion>,
-    /// The pictures of groups drawn on their own.
-    pub layers: crate::render::canvas::Layers,
-    /// The coverage of its paths, and of glyphs too large for a page.
-    pub shapes: crate::render::canvas::Shapes,
-    /// Its panes of glass as last drawn, and the element under all it
-    /// draws, which what is behind it starts under and its panes go over.
-    pub glass: Vec<crate::render::canvas::GlassPane>,
-    /// What is behind part of it is measured, how light it is told.
-    pub gauge: Option<Gauged>,
-    /// The color of the window shown at part of it is told.
-    pub tint: Option<Tinted>,
-    pub floor: Id,
-    /// When each spinner was made, which its arc goes round from.
-    pub spinners: HashMap<NodeId, Instant>,
-    /// Whether a spinner was drawn last time, which goes on moving.
-    pub spinning: bool,
+    pub model: Model,
     /// How round the window it shows is, in logical pixels, when it said.
     pub round: Option<i32>,
-    /// What it draws in the window's corners, each corner a picture cut to
-    /// the window's rounded shape; or all it draws as the first, when the
-    /// shape does not lie on whole pixels.
-    pub shaped: [crate::render::canvas::Layer; 4],
-    /// All it draws but its glass in one picture, while it fades as one,
-    /// and when it last did.
-    pub faded: crate::render::canvas::Layer,
-    pub faded_used: Option<Instant>,
-    /// All it draws but its glass in one picture at its own scale, while it
-    /// is drawn stretched, and when it last was.
-    pub stretched: crate::render::canvas::Layer,
-    pub stretched_used: Option<Instant>,
-    /// When it was last drawn, while it keeps pictures from then.
-    pub drawn: Option<Instant>,
     covered: bool,
-}
-
-/// What Meridian keeps with each node to draw it from frame to frame.
-#[derive(Debug, Default)]
-pub struct Drawn {
-    /// Of its elements: the shape, and its border.
-    pub ids: [Id; 2],
-    /// Of a text's elements, one for each run of glyphs it is drawn in.
-    pub runs: RefCell<Vec<Id>>,
+    untinted: bool,
 }
 
 impl Canvas {
-    /// A node's values as shown at `now`, its animations where they are,
-    /// those driven as far along as `drives` has them.
-    pub fn shown<'a>(
-        &self,
-        id: NodeId,
-        data: &'a NodeData,
-        now: Instant,
-        drives: Drives,
-    ) -> Cow<'a, NodeData> {
-        let mut shown = Cow::Borrowed(data);
-        if self.motions.is_empty() {
-            return shown;
-        }
-        for channel in Channel::ALL {
-            if let Some(motion) = self.motions.get(&(id, channel)) {
-                let value = motion.driven(drives).unwrap_or_else(|| motion.value(now));
-                shown.to_mut().set_channel(channel, value);
-            }
-        }
-        shown
-    }
-
-    /// Where a node's `channel` on its way somewhere started from.
-    pub fn started_from(&self, id: NodeId, channel: Channel) -> Option<[f32; 4]> {
-        self.motions.get(&(id, channel)).map(Motion::started_from)
-    }
-
-    /// Where a node's driven `channel` is once its driver is all the way in.
-    pub fn driven_to(&self, id: NodeId, channel: Channel) -> Option<[f32; 4]> {
-        self.motions
-            .get(&(id, channel))
-            .filter(|motion| motion.is_driven())
-            .map(Motion::target)
-    }
-
-    /// Whether any node is on its way somewhere, or a spinner shows; one
-    /// that is driven moves only as its driver does, which asks for frames
-    /// itself.
-    pub fn animating(&self) -> bool {
-        self.motions.values().any(|motion| !motion.is_driven()) || self.spinning
-    }
-
     fn settle(&mut self, now: Instant) {
         let object = &self.object;
-        self.motions.retain(|_, motion| {
-            if !motion.done(now) {
-                return true;
+        self.model.settle(now, |cookie| {
+            if object.is_alive() {
+                object.settled(cookie);
             }
-            if motion.cookie() != 0 && object.is_alive() {
-                object.settled(motion.cookie());
-            }
-            false
         });
     }
 
     fn apply(&mut self, bytes: &[u8], now: Instant, animations: Animations) -> bool {
-        let mut effects = Vec::new();
-        let mut started = false;
-        for edit in Decoder::new(bytes) {
-            let applied = edit
-                .map_err(|malformed| malformed.to_string())
-                .and_then(|edit| {
-                    effects.clear();
-                    if let Edit::Node { id, node } = &edit {
-                        if matches!(node, NodeData::Spinner(_)) {
-                            self.spinners.entry(*id).or_insert(now);
-                        } else {
-                            self.spinners.remove(id);
-                        }
-                    }
-                    self.tree
-                        .apply(edit, &mut effects)
-                        .map_err(|invalid| invalid.to_string())
-                });
-            if let Err(error) = applied {
-                self.object
-                    .post_error(meridian_canvas_v1::Error::InvalidEdit, error);
-                return started;
-            }
-            for effect in effects.drain(..) {
-                started |= self.take(&effect, now, animations);
-            }
+        let (started, refused) = self.model.apply(bytes, now, animations.canvas_pace());
+        if let Some(refused) = refused {
+            self.object
+                .post_error(meridian_canvas_v1::Error::InvalidEdit, refused.to_string());
         }
         started
     }
 
-    fn take(&mut self, effect: &Effect, now: Instant, animations: Animations) -> bool {
-        match *effect {
-            Effect::Animate { animation, from } => {
-                let key = (animation.node, animation.channel);
-                if self
-                    .motions
-                    .get_mut(&key)
-                    .is_some_and(|running| running.amend(&animation, now))
-                {
-                    return true;
-                }
-                let driven = matches!(animation.curve, Curve::Driven { .. });
-                let (value, velocity) = match self.motions.get(&key) {
-                    Some(running) if !driven => (running.value(now), running.velocity(now)),
-                    _ => (from, [0.0; 4]),
-                };
-                let pace = pace(&animation, animations);
-                self.motions
-                    .insert(key, Motion::new(&animation, value, velocity, now, pace));
-                true
-            }
-            Effect::Set { node, channel } => {
-                self.motions.remove(&(node, channel));
-                false
-            }
-            Effect::Destroyed(node) => {
-                self.motions.retain(|(of, _), _| *of != node);
-                self.spinners.remove(&node);
-                false
-            }
-        }
-    }
-
-    fn content(&self) -> Content {
-        let (width, height) = self.tree.size();
-        let size = Size::from((
-            i32::try_from(width).unwrap_or(i32::MAX),
-            i32::try_from(height).unwrap_or(i32::MAX),
-        ));
-        if self.tree.root().is_some() && size.w > 0 && size.h > 0 {
-            Content::Shown(size)
-        } else {
-            Content::Hidden
-        }
-    }
-}
-
-fn pace(animation: &Animation, animations: Animations) -> f64 {
-    let moves = matches!(
-        animation.channel,
-        Channel::Translation | Channel::Scale | Channel::Bounds
-    ) || matches!(
-        animation.curve,
-        Curve::Leap { .. } | Curve::Sweep { .. } | Curve::Wave { .. }
-    );
-    if animations.reduced && moves {
-        f64::INFINITY
-    } else {
-        animations.pace()
+    /// Its elements, topmost first, as [`crate::render::canvas::elements`]
+    /// draws them.
+    pub fn elements(
+        &mut self,
+        renderer: &mut Renderer,
+        spot: Spot,
+        painting: Painting<'_>,
+    ) -> Vec<OutputElement> {
+        let resources = self.resources.get().borrow();
+        crate::render::canvas::elements(&mut self.model, &resources, renderer, spot, painting)
     }
 }
 
@@ -448,24 +239,10 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                 *canvas = Some(Canvas {
                     object,
                     resources,
-                    tree: Tree::default(),
-                    motions: HashMap::new(),
-                    layers: crate::render::canvas::Layers::default(),
-                    shapes: crate::render::canvas::Shapes::default(),
-                    glass: Vec::new(),
-                    gauge: None,
-                    tint: None,
-                    floor: Id::new(),
-                    spinners: HashMap::new(),
-                    spinning: false,
+                    model: Model::default(),
                     round: None,
-                    shaped: Default::default(),
-                    faded: crate::render::canvas::Layer::default(),
-                    faded_used: None,
-                    stretched: crate::render::canvas::Layer::default(),
-                    stretched_used: None,
-                    drawn: None,
                     covered: false,
+                    untinted: false,
                 });
             }
             Step::Bytes(bytes) => {
@@ -480,16 +257,13 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
             }
             Step::Gauge(rect) => {
                 if let Some(canvas) = canvas.as_mut() {
-                    canvas.gauge = rect.map(|rect| Gauged { rect, placed: None });
+                    canvas.model.gauge = rect.map(Marked::new);
                 }
             }
             Step::Tint(rect) => {
                 if let Some(canvas) = canvas.as_mut() {
-                    canvas.tint = rect.map(|rect| Tinted {
-                        rect,
-                        placed: None,
-                        untinted: false,
-                    });
+                    canvas.model.tint = rect.map(Marked::new);
+                    canvas.untinted = false;
                 }
             }
             Step::End => *canvas = None,
@@ -498,7 +272,9 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
     if started && let Some(canvas) = canvas.as_ref() {
         tell_started(&canvas.object, now);
     }
-    canvas.as_ref().map_or(Content::None, Canvas::content)
+    canvas
+        .as_ref()
+        .map_or(Content::None, |canvas| canvas.model.content())
 }
 
 fn tell_started(object: &MeridianCanvasV1, now: Instant) {
@@ -576,7 +352,7 @@ pub fn round(states: &SurfaceData) -> Option<i32> {
 
 /// The size a surface's canvas shows at, as its applied commits leave it.
 pub fn shown_size(states: &SurfaceData) -> Option<Size<i32, Logical>> {
-    with_canvas(states, |canvas| match canvas.content() {
+    with_canvas(states, |canvas| match canvas.model.content() {
         Content::Shown(size) => Some(size),
         Content::Hidden | Content::None => None,
     })
@@ -594,43 +370,6 @@ impl State {
     }
 }
 
-/// How long a picture a canvas was drawn through is kept once it is not,
-/// for what draws through it again soon, as a card opened again, to take
-/// it up from cache without redrawing the whole group.
-pub const PICTURES_KEPT_FOR: Duration = Duration::from_secs(10);
-
-impl Canvas {
-    fn pictures_until(&self) -> Option<Instant> {
-        [self.drawn, self.faded_used, self.stretched_used]
-            .into_iter()
-            .flatten()
-            .map(|used| used + PICTURES_KEPT_FOR)
-            .chain(self.layers.until(PICTURES_KEPT_FOR))
-            .min()
-    }
-
-    fn let_go_of_pictures(&mut self, now: Instant) {
-        let gone = |used: Option<Instant>| {
-            used.is_some_and(|used| now.saturating_duration_since(used) >= PICTURES_KEPT_FOR)
-        };
-        if gone(self.drawn) {
-            self.layers = crate::render::canvas::Layers::default();
-            self.shapes = crate::render::canvas::Shapes::default();
-            self.shaped = Default::default();
-            self.drawn = None;
-        }
-        if self.drawn.is_none() || gone(self.faded_used) {
-            self.faded = crate::render::canvas::Layer::default();
-            self.faded_used = None;
-        }
-        if self.drawn.is_none() || gone(self.stretched_used) {
-            self.stretched = crate::render::canvas::Layer::default();
-            self.stretched_used = None;
-        }
-        self.layers.let_go(now, PICTURES_KEPT_FOR);
-    }
-}
-
 impl crate::state::Shell {
     /// When the first canvas lets go of a picture not drawn through lately.
     pub fn canvas_pictures_until(&self) -> Option<Instant> {
@@ -639,7 +378,7 @@ impl crate::state::Shell {
             .filter(|surface| surface.is_alive())
             .filter_map(|surface| {
                 with_states(surface, |states| {
-                    with_canvas(states, |canvas| canvas.pictures_until())
+                    with_canvas(states, |canvas| canvas.model.pictures_until())
                 })
                 .flatten()
             })
@@ -650,7 +389,7 @@ impl crate::state::Shell {
     pub fn let_go_of_canvas_pictures(&self, now: Instant) {
         for surface in self.canvases.iter().filter(|surface| surface.is_alive()) {
             with_states(surface, |states| {
-                with_canvas(states, |canvas| canvas.let_go_of_pictures(now))
+                with_canvas(states, |canvas| canvas.model.let_go_of_pictures(now))
             });
         }
     }
@@ -660,7 +399,7 @@ impl crate::state::Shell {
         self.canvases.iter().any(|surface| {
             surface.is_alive()
                 && with_states(surface, |states| {
-                    with_canvas(states, |canvas| canvas.animating())
+                    with_canvas(states, |canvas| canvas.model.animating())
                 })
                 .unwrap_or(false)
         })
@@ -1133,9 +872,7 @@ impl State {
             .is_alive()
             .then(|| {
                 with_states(surface, |states| {
-                    with_canvas(states, |canvas| {
-                        crate::render::canvas::elements(canvas, renderer, spot, painting)
-                    })
+                    with_canvas(states, |canvas| canvas.elements(renderer, spot, painting))
                 })
             })
             .flatten();
@@ -1205,48 +942,5 @@ impl Requests<MeridianCanvasImageV1> for ImageObject {
         let mut resources = self.resources.get().borrow_mut();
         resources.images.remove(&self.handle);
         resources.capturing.remove(&self.handle);
-    }
-}
-
-/// Keeps an image's texture alive with what draws it.
-pub fn image_of(canvas: &Canvas, id: ImageId) -> Option<Image> {
-    canvas.resources.get().borrow().image(id).cloned()
-}
-
-#[cfg(test)]
-mod tests {
-    use meridian_canvas::{Animation, Channel, Curve, NodeId};
-
-    use super::pace;
-    use crate::settings::Animations;
-
-    #[test]
-    fn asked_for_less_motion_a_fade_plays_and_a_pulse_or_a_move_rests() {
-        let animation = |channel, curve| Animation {
-            node: NodeId(std::num::NonZeroU32::MIN),
-            channel,
-            target: [1.0, 0.0, 0.0, 0.0],
-            velocity: None,
-            curve,
-            cookie: 0,
-        };
-        let fade = animation(Channel::Opacity, Curve::Spring { response: 0.3 });
-        let pulse = animation(
-            Channel::Opacity,
-            Curve::Sweep {
-                span: [-0.7, 0.0, 0.0, 0.0],
-                travel: 0.7,
-                wait: 0.0,
-            },
-        );
-        let slide = animation(Channel::Translation, Curve::Spring { response: 0.3 });
-        let reduced = Animations {
-            reduced: true,
-            ..Animations::default()
-        };
-        assert!(pace(&fade, reduced).is_finite());
-        assert!(pace(&pulse, reduced).is_infinite());
-        assert!(pace(&slide, reduced).is_infinite());
-        assert!(pace(&pulse, Animations::default()).is_finite());
     }
 }

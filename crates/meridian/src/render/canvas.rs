@@ -2,6 +2,7 @@
 //! it, at the output's own scale, with its animations where they are.
 
 mod layer;
+pub mod model;
 mod shapes;
 mod spinner;
 
@@ -17,6 +18,7 @@ use tiny_skia_path::{LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, S
 
 use self::{
     layer::{Cast, Look},
+    model::{Model, PICTURES_KEPT_FOR, Resources},
     shapes::{Outlined, Shape},
 };
 pub use self::{
@@ -32,7 +34,6 @@ use super::{
     text::{Run, drawn as glyphs_drawn, piece},
 };
 use crate::{
-    canvas::{Canvas, image_of},
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
     glass::Contrast,
     renderer::programs::{blocks, box_shadow, masked, palette, symbolic},
@@ -242,7 +243,8 @@ impl Spot {
 /// A canvas' elements, topmost first, none outside its surface: groups
 /// that need a picture of their own drawn into one first.
 pub fn elements(
-    canvas: &mut Canvas,
+    canvas: &mut Model,
+    resources: &Resources,
     renderer: &mut Renderer,
     spot: Spot,
     painting: Painting<'_>,
@@ -260,9 +262,17 @@ pub fn elements(
     };
     let stretching = painting.stretch != Scale::from(1.0);
     let mut drawn = if stretching {
-        stretched(canvas, renderer, root, spot, painting)
+        stretched(canvas, resources, renderer, root, spot, painting)
     } else {
-        built(canvas, renderer, root, spot, painting, (bounds, surface))
+        built(
+            canvas,
+            resources,
+            renderer,
+            root,
+            spot,
+            painting,
+            (bounds, surface),
+        )
     };
     // One picture stretched, it is cut as a buffer is, not drawn again.
     if let Some(shape) = painting.shape.filter(|(_, radii)| !radii.is_square())
@@ -281,13 +291,14 @@ pub fn elements(
     drawn
 }
 
-fn whole(canvas: &Canvas) -> Rectangle<f64, Logical> {
+fn whole(canvas: &Model) -> Rectangle<f64, Logical> {
     let (width, height) = canvas.tree.size();
     Rectangle::from_size((f64::from(width), f64::from(height)).into())
 }
 
 fn built(
-    canvas: &mut Canvas,
+    canvas: &mut Model,
+    resources: &Resources,
     renderer: &mut Renderer,
     root: NodeId,
     spot: Spot,
@@ -298,6 +309,7 @@ fn built(
     let mut shapes = std::mem::take(&mut canvas.shapes);
     let mut building = Building {
         canvas,
+        resources,
         layers: &mut layers,
         shapes: &mut shapes,
         glass: Vec::new(),
@@ -318,7 +330,7 @@ fn built(
     building.rasterize();
     let glass = std::mem::take(&mut building.glass);
     let spinning = building.spinning;
-    layers.let_go(painting.now, crate::canvas::PICTURES_KEPT_FOR);
+    layers.let_go(painting.now, PICTURES_KEPT_FOR);
     canvas.layers = layers;
     shapes.keep_drawn();
     canvas.shapes = shapes;
@@ -345,7 +357,8 @@ fn built(
 }
 
 fn stretched(
-    canvas: &mut Canvas,
+    canvas: &mut Model,
+    resources: &Resources,
     renderer: &mut Renderer,
     root: NodeId,
     spot: Spot,
@@ -366,7 +379,15 @@ fn stretched(
         ..painting
     };
     let all = own.physical(whole(canvas));
-    let drawn = built(canvas, renderer, root, own, unstretched, (all, all));
+    let drawn = built(
+        canvas,
+        resources,
+        renderer,
+        root,
+        own,
+        unstretched,
+        (all, all),
+    );
     let (mut kept, mut inner): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|element| {
         element.id == canvas.floor || canvas.glass.iter().any(|pane| pane.id == element.id)
     });
@@ -428,7 +449,7 @@ fn stretched(
 /// changed, so a fade costs a picture a frame. The glass shows what is
 /// behind the canvas and fades on its own under the picture.
 fn faded(
-    canvas: &mut Canvas,
+    canvas: &mut Model,
     renderer: &mut Renderer,
     drawn: Vec<OutputElement>,
     alpha: f32,
@@ -462,7 +483,8 @@ fn faded(
 }
 
 struct Building<'a, 'b> {
-    canvas: &'a Canvas,
+    canvas: &'a Model,
+    resources: &'a Resources,
     layers: &'a mut Layers,
     shapes: &'a mut Shapes,
     glass: Vec<GlassPane>,
@@ -490,7 +512,7 @@ impl Building<'_, '_> {
             NodeData::Group(group) => self.group(id, group, placing, depth, drawn),
             NodeData::Rectangle(filled) => rectangle(drawn, ids, filled, placing, spot, painting),
             NodeData::Image(image) => {
-                drawn.extend(picture(self.canvas, ids[0], image, placing, spot));
+                drawn.extend(picture(self.resources, ids[0], image, placing, spot));
             }
             NodeData::Shadow(shadow) => {
                 drawn.extend(cast(ids[0], shadow, placing, spot, painting));
@@ -650,14 +672,7 @@ impl Building<'_, '_> {
         placing: Placing,
         drawn: &mut Vec<OutputElement>,
     ) {
-        let Some(face) = self
-            .canvas
-            .resources
-            .get()
-            .borrow()
-            .font(text.font)
-            .cloned()
-        else {
+        let Some(face) = self.resources.font(text.font).cloned() else {
             return;
         };
         if text.color[3] <= 0.0 {
@@ -830,7 +845,7 @@ impl Building<'_, '_> {
 }
 
 fn cut_to(
-    canvas: &mut Canvas,
+    canvas: &mut Model,
     renderer: &mut Renderer,
     drawn: Vec<OutputElement>,
     shape: (Rectangle<f64, Physical>, Radii),
@@ -1216,13 +1231,13 @@ fn rectangle(
 }
 
 fn picture(
-    canvas: &Canvas,
+    resources: &Resources,
     id: crate::scene::Id,
     image: &Image,
     placing: Placing,
     spot: Spot,
 ) -> Option<OutputElement> {
-    let picture = image_of(canvas, image.image)?;
+    let picture = resources.image(image.image).cloned()?;
     let area = placing.rect(image.rect);
     let geometry = spot.physical(area);
     if geometry.is_empty() {

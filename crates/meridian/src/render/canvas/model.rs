@@ -1,0 +1,405 @@
+//! A canvas as it is kept to be drawn: its tree, the animations running on
+//! it, and the pictures and coverage kept from drawing it before.
+
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use foldhash::{HashMap, HashMapExt, HashSet};
+use meridian_canvas::{
+    Animation, Channel, Curve, Decoder, Drives, Edit, Effect, FontId, ImageId, Invalid, Malformed,
+    Motion, NodeData, NodeId, Tree,
+};
+use meridian_vulkan::Texture;
+
+use super::{GlassPane, Layer, Layers, Shapes};
+use crate::{
+    fonts::Face,
+    geometry::{Logical, Physical, Rectangle, Size},
+    scene::{self, Id},
+};
+
+/// How long a picture a canvas was drawn through is kept once it is not,
+/// for what draws through it again soon, as a card opened again, to take
+/// it up from cache without redrawing the whole group.
+pub const PICTURES_KEPT_FOR: Duration = Duration::from_secs(10);
+
+/// How a canvas' animations play.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pace {
+    /// How many times faster than usual; infinite, there at once, when
+    /// animations are off.
+    pub speed: f64,
+    /// Asked for less motion: what moves or goes on and on gets there at
+    /// once.
+    pub reduced: bool,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            reduced: false,
+        }
+    }
+}
+
+/// An edit a canvas did not take.
+#[derive(Debug, thiserror::Error)]
+pub enum Refused {
+    #[error(transparent)]
+    Malformed(#[from] Malformed),
+    #[error(transparent)]
+    Invalid(#[from] Invalid),
+}
+
+/// What a surface shows of its canvas once a commit is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    /// It has none: it shows its buffer, if any.
+    None,
+    /// It has one, which shows nothing.
+    Hidden,
+    /// It has one this large.
+    Shown(Size<i32, Logical>),
+}
+
+/// The fonts and images canvases draw, by the handles their client gave
+/// them.
+#[derive(Debug, Default)]
+pub struct Resources {
+    /// Each until it is read, or for good when it cannot be, without a
+    /// face.
+    pub fonts: HashMap<u32, Option<Arc<Face>>>,
+    pub images: HashMap<u32, Image>,
+    /// The images of outputs asked for and not made yet.
+    pub capturing: HashSet<u32>,
+}
+
+impl Resources {
+    pub fn font(&self, id: FontId) -> Option<&Arc<Face>> {
+        self.fonts.get(&id.0)?.as_ref()
+    }
+
+    pub fn image(&self, id: ImageId) -> Option<&Image> {
+        self.images.get(&id.0)
+    }
+
+    /// Whether `handle` names an image, or one on its way.
+    pub fn image_handle_used(&self, handle: u32) -> bool {
+        self.images.contains_key(&handle) || self.capturing.contains(&handle)
+    }
+}
+
+/// A picture on the GPU, and what its buffer is kept for while it is read.
+#[derive(Debug, Clone)]
+pub struct Image {
+    pub texture: Texture,
+    pub held: Option<scene::Held>,
+}
+
+/// A rectangle of a canvas whose place is kept as last drawn: in its
+/// surface's coordinates, and in its output's pixels.
+#[derive(Debug, Clone, Copy)]
+pub struct Marked {
+    pub rect: Rectangle<f64, Logical>,
+    pub placed: Option<Rectangle<f64, Physical>>,
+}
+
+impl Marked {
+    pub fn new(rect: Rectangle<f64, Logical>) -> Self {
+        Self { rect, placed: None }
+    }
+}
+
+/// What is kept with each node to draw it from frame to frame.
+#[derive(Debug, Default)]
+pub struct Drawn {
+    /// Of its elements: the shape, and its border.
+    pub ids: [Id; 2],
+    /// Of a text's elements, one for each run of glyphs it is drawn in.
+    pub runs: RefCell<Vec<Id>>,
+}
+
+/// A canvas' tree, the animations running on it, and what is kept from
+/// drawing it.
+#[derive(Debug)]
+pub struct Model {
+    pub tree: Tree<Drawn>,
+    motions: HashMap<(NodeId, Channel), Motion>,
+    /// The pictures of groups drawn on their own.
+    pub layers: Layers,
+    /// The coverage of its paths, and of glyphs too large for a page.
+    pub shapes: Shapes,
+    /// Its panes of glass as last drawn, and the element under all it
+    /// draws, which what is behind it starts under and its panes go over.
+    pub glass: Vec<GlassPane>,
+    /// Where what is behind it is measured.
+    pub gauge: Option<Marked>,
+    /// Where the color of the window shown at it is told.
+    pub tint: Option<Marked>,
+    pub floor: Id,
+    /// When each spinner was made, which its arc goes round from.
+    pub spinners: HashMap<NodeId, Instant>,
+    /// Whether a spinner was drawn last time, which goes on moving.
+    pub spinning: bool,
+    /// What it draws in the window's corners, each corner a picture cut to
+    /// the window's rounded shape; or all it draws as the first, when the
+    /// shape does not lie on whole pixels.
+    pub shaped: [Layer; 4],
+    /// All it draws but its glass in one picture, while it fades as one,
+    /// and when it last did.
+    pub faded: Layer,
+    pub faded_used: Option<Instant>,
+    /// All it draws but its glass in one picture at its own scale, while it
+    /// is drawn stretched, and when it last was.
+    pub stretched: Layer,
+    pub stretched_used: Option<Instant>,
+    /// When it was last drawn, while it keeps pictures from then.
+    pub drawn: Option<Instant>,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            tree: Tree::default(),
+            motions: HashMap::new(),
+            layers: Layers::default(),
+            shapes: Shapes::default(),
+            glass: Vec::new(),
+            gauge: None,
+            tint: None,
+            floor: Id::new(),
+            spinners: HashMap::new(),
+            spinning: false,
+            shaped: Default::default(),
+            faded: Layer::default(),
+            faded_used: None,
+            stretched: Layer::default(),
+            stretched_used: None,
+            drawn: None,
+        }
+    }
+}
+
+impl Model {
+    /// A node's values as shown at `now`, its animations where they are,
+    /// those driven as far along as `drives` has them.
+    pub fn shown<'a>(
+        &self,
+        id: NodeId,
+        data: &'a NodeData,
+        now: Instant,
+        drives: Drives,
+    ) -> Cow<'a, NodeData> {
+        let mut shown = Cow::Borrowed(data);
+        if self.motions.is_empty() {
+            return shown;
+        }
+        for channel in Channel::ALL {
+            if let Some(motion) = self.motions.get(&(id, channel)) {
+                let value = motion.driven(drives).unwrap_or_else(|| motion.value(now));
+                shown.to_mut().set_channel(channel, value);
+            }
+        }
+        shown
+    }
+
+    /// Where a node's `channel` on its way somewhere started from.
+    pub fn started_from(&self, id: NodeId, channel: Channel) -> Option<[f32; 4]> {
+        self.motions.get(&(id, channel)).map(Motion::started_from)
+    }
+
+    /// Where a node's driven `channel` is once its driver is all the way in.
+    pub fn driven_to(&self, id: NodeId, channel: Channel) -> Option<[f32; 4]> {
+        self.motions
+            .get(&(id, channel))
+            .filter(|motion| motion.is_driven())
+            .map(Motion::target)
+    }
+
+    /// Whether any node is on its way somewhere, or a spinner shows; one
+    /// that is driven moves only as its driver does, which asks for frames
+    /// itself.
+    pub fn animating(&self) -> bool {
+        self.motions.values().any(|motion| !motion.is_driven()) || self.spinning
+    }
+
+    /// Ends the animations that have come to rest by `now`, calling
+    /// `settled` with the cookie of each the client asked to hear of.
+    pub fn settle(&mut self, now: Instant, mut settled: impl FnMut(u32)) {
+        self.motions.retain(|_, motion| {
+            if !motion.done(now) {
+                return true;
+            }
+            if motion.cookie() != 0 {
+                settled(motion.cookie());
+            }
+            false
+        });
+    }
+
+    /// Applies encoded edits at `now`, their animations playing at `pace`:
+    /// whether they started one, and the first that cannot be applied, the
+    /// rest left as they are.
+    pub fn apply(&mut self, bytes: &[u8], now: Instant, pace: Pace) -> (bool, Option<Refused>) {
+        let mut effects = Vec::new();
+        let mut started = false;
+        for edit in Decoder::new(bytes) {
+            let applied = edit.map_err(Refused::from).and_then(|edit| {
+                effects.clear();
+                if let Edit::Node { id, node } = &edit {
+                    if matches!(node, NodeData::Spinner(_)) {
+                        self.spinners.entry(*id).or_insert(now);
+                    } else {
+                        self.spinners.remove(id);
+                    }
+                }
+                self.tree.apply(edit, &mut effects).map_err(Refused::from)
+            });
+            if let Err(refused) = applied {
+                return (started, Some(refused));
+            }
+            for effect in effects.drain(..) {
+                started |= self.take(&effect, now, pace);
+            }
+        }
+        (started, None)
+    }
+
+    fn take(&mut self, effect: &Effect, now: Instant, pace: Pace) -> bool {
+        match *effect {
+            Effect::Animate { animation, from } => {
+                let key = (animation.node, animation.channel);
+                if self
+                    .motions
+                    .get_mut(&key)
+                    .is_some_and(|running| running.amend(&animation, now))
+                {
+                    return true;
+                }
+                let driven = matches!(animation.curve, Curve::Driven { .. });
+                let (value, velocity) = match self.motions.get(&key) {
+                    Some(running) if !driven => (running.value(now), running.velocity(now)),
+                    _ => (from, [0.0; 4]),
+                };
+                let speed = speed(&animation, pace);
+                self.motions
+                    .insert(key, Motion::new(&animation, value, velocity, now, speed));
+                true
+            }
+            Effect::Set { node, channel } => {
+                self.motions.remove(&(node, channel));
+                false
+            }
+            Effect::Destroyed(node) => {
+                self.motions.retain(|(of, _), _| *of != node);
+                self.spinners.remove(&node);
+                false
+            }
+        }
+    }
+
+    /// What the surface shows of it.
+    pub fn content(&self) -> Content {
+        let (width, height) = self.tree.size();
+        let size = Size::from((
+            i32::try_from(width).unwrap_or(i32::MAX),
+            i32::try_from(height).unwrap_or(i32::MAX),
+        ));
+        if self.tree.root().is_some() && size.w > 0 && size.h > 0 {
+            Content::Shown(size)
+        } else {
+            Content::Hidden
+        }
+    }
+
+    /// When the first of its pictures not drawn through lately is let go
+    /// of.
+    pub fn pictures_until(&self) -> Option<Instant> {
+        [self.drawn, self.faded_used, self.stretched_used]
+            .into_iter()
+            .flatten()
+            .map(|used| used + PICTURES_KEPT_FOR)
+            .chain(self.layers.until(PICTURES_KEPT_FOR))
+            .min()
+    }
+
+    /// Lets go of the pictures not drawn through for a while: all of them
+    /// once it is not drawn at all.
+    pub fn let_go_of_pictures(&mut self, now: Instant) {
+        let gone = |used: Option<Instant>| {
+            used.is_some_and(|used| now.saturating_duration_since(used) >= PICTURES_KEPT_FOR)
+        };
+        if gone(self.drawn) {
+            self.layers = Layers::default();
+            self.shapes = Shapes::default();
+            self.shaped = Default::default();
+            self.drawn = None;
+        }
+        if self.drawn.is_none() || gone(self.faded_used) {
+            self.faded = Layer::default();
+            self.faded_used = None;
+        }
+        if self.drawn.is_none() || gone(self.stretched_used) {
+            self.stretched = Layer::default();
+            self.stretched_used = None;
+        }
+        self.layers.let_go(now, PICTURES_KEPT_FOR);
+    }
+}
+
+fn speed(animation: &Animation, pace: Pace) -> f64 {
+    let moves = matches!(
+        animation.channel,
+        Channel::Translation | Channel::Scale | Channel::Bounds
+    ) || matches!(
+        animation.curve,
+        Curve::Leap { .. } | Curve::Sweep { .. } | Curve::Wave { .. }
+    );
+    if pace.reduced && moves {
+        f64::INFINITY
+    } else {
+        pace.speed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_canvas::{Animation, Channel, Curve, NodeId};
+
+    use super::{Pace, speed};
+
+    #[test]
+    fn asked_for_less_motion_a_fade_plays_and_a_pulse_or_a_move_rests() {
+        let animation = |channel, curve| Animation {
+            node: NodeId(std::num::NonZeroU32::MIN),
+            channel,
+            target: [1.0, 0.0, 0.0, 0.0],
+            velocity: None,
+            curve,
+            cookie: 0,
+        };
+        let fade = animation(Channel::Opacity, Curve::Spring { response: 0.3 });
+        let pulse = animation(
+            Channel::Opacity,
+            Curve::Sweep {
+                span: [-0.7, 0.0, 0.0, 0.0],
+                travel: 0.7,
+                wait: 0.0,
+            },
+        );
+        let slide = animation(Channel::Translation, Curve::Spring { response: 0.3 });
+        let reduced = Pace {
+            reduced: true,
+            ..Pace::default()
+        };
+        assert!(speed(&fade, reduced).is_finite());
+        assert!(speed(&pulse, reduced).is_infinite());
+        assert!(speed(&slide, reduced).is_infinite());
+        assert!(speed(&pulse, Pace::default()).is_finite());
+    }
+}

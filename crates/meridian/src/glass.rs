@@ -164,9 +164,9 @@ pub fn pictured_glass(surface: &WlSurface) -> Option<Glass> {
     glass_of(surface).or_else(|| {
         with_states(surface, |states| {
             crate::canvas::with_canvas(states, |canvas| {
-                let first = canvas.glass.first()?;
+                let first = canvas.model.glass.first()?;
                 Some(Glass {
-                    shapes: canvas.glass.iter().map(|pane| pane.shape).collect(),
+                    shapes: canvas.model.glass.iter().map(|pane| pane.shape).collect(),
                     contrast: first.contrast,
                     frost: first.frost,
                 })

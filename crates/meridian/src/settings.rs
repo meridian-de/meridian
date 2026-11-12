@@ -19,7 +19,7 @@ pub use meridian_displays::{eight_bit, hdr_peak};
 
 use std::time::Duration;
 
-use crate::animation::Spring;
+use crate::{animation::Spring, render::canvas::model::Pace};
 
 /// Everything Meridian follows of the session's settings.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -483,6 +483,14 @@ impl Animations {
             self.speed
         } else {
             f64::INFINITY
+        }
+    }
+
+    /// How the animations clients start on their canvases play.
+    pub fn canvas_pace(&self) -> Pace {
+        Pace {
+            speed: self.pace(),
+            reduced: self.reduced,
         }
     }
 
