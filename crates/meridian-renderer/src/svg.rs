@@ -1,11 +1,14 @@
 //! An SVG worked out in its pixels as the fills and layers color glyphs
 //! are painted with, for the GPU to draw as resvg would. What they cannot
 //! hold, masks, filters, blend modes, patterns and pictures, is left to
-//! resvg.
+//! resvg. The widgets' own icons are strokes worked out the same way.
 
+use meridian_icons::drawn::{self, Step};
 use resvg::usvg::{
     self,
-    tiny_skia_path::{Path, PathSegment, PathStroker, Transform},
+    tiny_skia_path::{
+        LineCap, LineJoin, Path, PathBuilder, PathSegment, PathStroker, Stroke, Transform,
+    },
 };
 use skrifa::color::{CompositeMode, Extend, Transform as Affine};
 
@@ -37,6 +40,59 @@ pub fn painted(tree: &usvg::Tree, (width, height): (u32, u32)) -> Painting<Paint
     Ok(Painted {
         bounds: Rectangle::from_size((width.cast_signed(), height.cast_signed()).into()),
         clips: painter.clips,
+        items,
+        foreground: false,
+    })
+}
+
+/// A widget's icon of `strokes`, drawn for Meridian, `width` by `height`
+/// pixels: each stroke filled in the foreground. None where none covers a
+/// pixel.
+pub fn stroked(strokes: &[&[Step]], (width, height): (u32, u32)) -> Option<Painted> {
+    let scale = Transform::from_scale(width as f32 / drawn::GRID, height as f32 / drawn::GRID);
+    let stroke = Stroke {
+        width: drawn::WIDTH,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+    let resolution = PathStroker::compute_resolution_scale(&scale);
+    let mut clips = Vec::new();
+    for steps in strokes {
+        let mut path = PathBuilder::new();
+        for step in *steps {
+            match *step {
+                Step::Move(x, y) => path.move_to(x, y),
+                Step::Line(x, y) => path.line_to(x, y),
+                Step::Quad(x1, y1, x, y) => path.quad_to(x1, y1, x, y),
+                Step::Cubic(x1, y1, x2, y2, x, y) => path.cubic_to(x1, y1, x2, y2, x, y),
+                Step::Close => path.close(),
+            }
+        }
+        let Some(edges) = path
+            .finish()
+            .and_then(|path| path.stroke(&stroke, resolution))
+        else {
+            continue;
+        };
+        let lines = outline(&edges, scale);
+        if let Some(extent) = extent(&lines) {
+            clips.push(Clip {
+                lines,
+                extent,
+                rule: Rule::NonZero,
+            });
+        }
+    }
+    let items = (0..clips.len())
+        .map(|clip| Item::Fill {
+            clips: vec![clip],
+            brush: solid([0.0, 0.0, 0.0, 1.0]),
+        })
+        .collect::<Vec<_>>();
+    (!items.is_empty()).then(|| Painted {
+        bounds: Rectangle::from_size((width.cast_signed(), height.cast_signed()).into()),
+        clips,
         items,
         foreground: false,
     })

@@ -1,7 +1,10 @@
 //! Icons from the session's icon theme, found as the freedesktop icon theme
 //! specification says: in the theme, then in those it inherits from, then in
 //! hicolor, then as a file of its own in a base directory, as apps keep
-//! icons in `/usr/share/pixmaps`.
+//! icons in `/usr/share/pixmaps`; and the widgets' own, drawn for Meridian
+//! ([`drawn`]), which are found before the theme's.
+
+pub mod drawn;
 
 use std::{
     collections::HashSet,

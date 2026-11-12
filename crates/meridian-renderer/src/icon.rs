@@ -6,6 +6,8 @@
 //! error parts pure red, green and blue: drawing is linear in color, so
 //! the GPU takes each part's share of a pixel back out and paints it in
 //! the colors asked for, which change without the icon being drawn again.
+//! The widgets' own icons are drawn for Meridian: found before the theme's,
+//! their strokes worked out at once and drawn on the GPU as the rest.
 
 use std::{
     cell::RefCell,
@@ -233,11 +235,7 @@ impl Icons {
             match kept.loaded.get(&(name.clone(), pixels)) {
                 Some(Loaded { icon: Some(_), .. }) => return true,
                 Some(Loaded { icon: None, .. }) => {}
-                None => {
-                    kept.ask(name, pixels);
-                    // With no thread to draw it, none comes.
-                    return !kept.drawing;
-                }
+                None => return !kept.ask(name, pixels),
             }
         }
         true
@@ -341,15 +339,29 @@ impl Kept {
             .clear();
     }
 
-    fn ask(&mut self, name: &str, pixels: (u32, u32)) {
+    fn ask(&mut self, name: &str, pixels: (u32, u32)) -> bool {
         match self.coming.entry(name.to_owned()) {
-            Entry::Occupied(coming) if *coming.get() == pixels => return,
+            Entry::Occupied(coming) if *coming.get() == pixels => return true,
             Entry::Occupied(mut coming) => {
                 coming.insert(pixels);
             }
             Entry::Vacant(coming) => {
                 coming.insert(pixels);
             }
+        }
+        if let Some(strokes) = meridian_icons::drawn::strokes(name) {
+            let drawn = Drawn {
+                theme: self.theme.clone(),
+                key: (name.to_owned(), pixels),
+                pixels: svg::stroked(strokes, pixels)
+                    .map(|painted| (Picture::Painted(painted), true)),
+            };
+            // The receiver is kept beside the sender.
+            let _ = self.sender.send(drawn);
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+            return true;
         }
         self.wanted
             .asked
@@ -359,7 +371,7 @@ impl Kept {
             .insert((self.theme.clone(), name.to_owned()), pixels);
         self.wanted.changed.notify_one();
         if self.drawing {
-            return;
+            return true;
         }
         let threads = thread::available_parallelism().map_or(1, std::num::NonZero::get);
         for _ in 0..threads {
@@ -378,6 +390,7 @@ impl Kept {
             // Asked for again, so that the next ask tries again.
             self.coming.clear();
         }
+        self.drawing
     }
 }
 
@@ -588,6 +601,37 @@ mod tests {
         assert_eq!(&pixels[..4], [255, 0, 0, 255]);
         let below = (24 * 32 + 16) * 4;
         assert_eq!(&pixels[below..below + 4], [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_widget_icon_is_drawn_for_meridian_without_any_theme() {
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
+        let icons = Icons::default();
+        icons.prepare("no-such-theme");
+        let name = "go-next-symbolic";
+        assert!(!icons.want("no-such-theme", &[name.to_owned()], (16, 16)));
+        assert_eq!(
+            icons.take_up(&mut gpu.renderer, &mut Rasterizer::default()),
+            (1, 1)
+        );
+        assert!(!icons.0.borrow().drawing, "no thread looked in a theme");
+        let icon = icons.icon(name, (16, 16)).expect("the icon");
+        assert!(icon.symbolic);
+        let pixels = crate::gpu::testing::read(
+            &mut gpu.renderer,
+            &icon.texture,
+            crate::geometry::Rectangle::from_size((16, 16).into()),
+        )
+        .expect("read back")
+        .pixels;
+        let pixel = |x: usize, y: usize| {
+            <[u8; 4]>::try_from(&pixels[(y * 16 + x) * 4..][..4]).expect("a pixel")
+        };
+        let [red, green, blue, alpha] = pixel(7, 5);
+        assert_eq!([red, green, blue], [0; 3], "in the foreground");
+        assert!(alpha > 160, "on the stroke: {alpha}");
+        assert_eq!(pixel(2, 8), [0; 4], "beside it");
+        assert_eq!(pixel(13, 8), [0; 4], "past its tip");
     }
 
     #[test]
