@@ -30,6 +30,7 @@ mod overlays;
 mod pairing;
 mod picker;
 mod power_button;
+mod power_menu;
 mod program;
 mod protocols;
 mod question;
@@ -122,6 +123,7 @@ struct Started {
     _low_battery: Rc<low_battery::LowBattery>,
     _pairing: Rc<pairing::Pairing>,
     _power_button: Rc<power_button::PowerButton>,
+    _power_menu: Rc<power_menu::PowerMenu>,
 }
 
 fn main() -> glib::ExitCode {
@@ -193,6 +195,7 @@ fn main() -> glib::ExitCode {
             _low_battery: low_battery::LowBattery::follow(),
             _pairing: pairing::Pairing::start(&shell),
             _power_button: power_button::PowerButton::start(application),
+            _power_menu: power_menu::PowerMenu::new(&shell, application),
         }));
         let bell = gio::SimpleAction::new("bell", None);
         bell.connect_activate(|_, _| control_center::alerts::ring_bell());

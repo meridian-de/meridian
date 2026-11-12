@@ -5265,6 +5265,30 @@ fn activate(center: &Center, name: &str, parameters: Vec<Variant>) {
 }
 
 #[test]
+fn on_a_mobile_display_the_power_button_opens_the_power_menu_which_acts_at_once() {
+    const POWER_BUTTON: (i32, i32) = (927, 69);
+    const SUSPEND: (i32, i32) = (424, 436);
+    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let compositor = center.session.compositor();
+    let shown = |namespace: &str| {
+        compositor
+            .layers()
+            .iter()
+            .any(|layer| layer.namespace == namespace)
+    };
+    activate(&center, "control-center", Vec::new());
+    wait_until("the Control Center", || shown("control-center"));
+    compositor.settle();
+    center.click(POWER_BUTTON);
+    wait_until("the power menu", || shown("power-menu"));
+    compositor.settle();
+    center.click(SUSPEND);
+    let suspend = wait_called(&center.logind, "Suspend");
+    assert_eq!(suspend.parameters.get::<(bool,)>(), Some((true,)));
+    wait_until("the power menu gone", || !shown("power-menu"));
+}
+
+#[test]
 fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
     let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
     let compositor = center.session.compositor();

@@ -617,6 +617,12 @@ impl Bars {
                 self.center.card_placed = Some(placed);
                 self.tell_card_place();
             }
+            // On a Mobile display the power menu is the phone's own.
+            Event::Open(Page::Power) if self.whole_on().is_some() => {
+                self.menu_closed();
+                self.application
+                    .activate_action(crate::power_menu::ACTION, None);
+            }
             Event::Open(page) => self.turn_to(page),
             Event::Back => self.turn_to(Page::Card),
             Event::Faded => self.page_faded(),
