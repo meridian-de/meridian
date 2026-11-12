@@ -8,9 +8,10 @@ use meridian_motion::Spring;
 use meridian_style::{Card, Scheme, Shadow, Style, Tier};
 
 use crate::access::Role;
+use crate::haptics::Feel;
 use crate::view::{
-    Align, BoxShadow, Glass, HEADING_FONT, Paint, Phase, Segment, Sides, Trace, View, column,
-    empty, icon, label, overlay, path, row, stack,
+    Align, BoxShadow, Glass, HEADING_FONT, Paint, Phase, Segment, Sides, Touch, Trace, View,
+    column, empty, icon, label, overlay, path, row, stack,
 };
 
 const RADIO: f32 = 20.0;
@@ -462,18 +463,26 @@ fn track_and_knob<M: 'static>(
         right: SLIDER_SIDES - KNOB_PAST,
         ..Sides::default()
     });
+    let slid = Rc::new(slid);
+    let set = Rc::clone(&slid);
+    let slider = overlay([track, rail])
+        .on_touch(move |touch| {
+            let held = matches!(touch.phase, Phase::Down | Phase::Moved);
+            Some(slid(share_at(&touch), held))
+        })
+        .feels_touch(|touch| {
+            let share = share_at(touch);
+            (share <= 0.0 || share >= 1.0).then_some(Feel::Control)
+        });
+    adjusted(slider, value, move |share| set(share, false))
+}
+
+fn share_at(touch: &Touch) -> f32 {
     // The knob's middle goes from one end of the track to the other but
     // for its own width, less how far it reaches past them.
     let ends = SLIDER_SIDES + KNOB / 2.0 - KNOB_PAST;
-    let slid = Rc::new(slid);
-    let set = Rc::clone(&slid);
-    let slider = overlay([track, rail]).on_touch(move |touch| {
-        let along = (touch.width - 2.0 * ends).max(f32::EPSILON);
-        let value = ((touch.x - ends) / along).clamp(0.0, 1.0);
-        let held = matches!(touch.phase, Phase::Down | Phase::Moved);
-        Some(slid(value, held))
-    });
-    adjusted(slider, value, move |share| set(share, false))
+    let along = (touch.width - 2.0 * ends).max(f32::EPSILON);
+    ((touch.x - ends) / along).clamp(0.0, 1.0)
 }
 
 fn adjusted<M: 'static>(slider: View<M>, value: f32, set: impl Fn(f32) -> M + 'static) -> View<M> {

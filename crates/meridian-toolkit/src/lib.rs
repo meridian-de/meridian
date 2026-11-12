@@ -14,6 +14,7 @@ mod draw;
 mod entry;
 mod export;
 mod focus;
+mod haptics;
 mod image;
 mod input;
 mod launch;
@@ -43,6 +44,7 @@ pub use dialog::{
 };
 pub use display::{Display, Error};
 pub use export::Exported;
+pub use haptics::Feel;
 pub use image::{Dmabuf, Image, Pixels};
 pub use lock::{Locking, SessionLock};
 pub use menu::{

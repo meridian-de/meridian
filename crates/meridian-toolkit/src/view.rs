@@ -17,6 +17,7 @@ pub use xkbcommon::xkb::Keysym;
 pub use crate::entry::Secret;
 use crate::{
     access::{Access, Role, Value},
+    haptics::Feel,
     image::Image,
 };
 
@@ -722,6 +723,7 @@ pub(crate) type Focused<M> = Rc<dyn Fn(bool) -> M>;
 pub(crate) type Pointed<M> = Rc<dyn Fn(Option<(f32, f32)>) -> M>;
 
 pub(crate) type Rested<M> = Rc<dyn Fn(&Carried) -> Option<M>>;
+pub(crate) type FeltTouch = Rc<dyn Fn(&Touch) -> Option<Feel>>;
 
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
@@ -745,6 +747,8 @@ pub(crate) struct Handlers<M> {
     pub(crate) carried: Option<Rc<dyn Fn(Carry) -> Option<M>>>,
     pub(crate) spring_loaded: Option<Rested<M>>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
+    pub(crate) feel: Option<Feel>,
+    pub(crate) touch_feel: Option<FeltTouch>,
     pub(crate) pointer: Option<Pointed<M>>,
     pub(crate) key: Option<KeyReader<M>>,
     pub(crate) input: Option<Edited<M>>,
@@ -797,6 +801,8 @@ impl<M> Default for Handlers<M> {
             carried: None,
             spring_loaded: None,
             touch: None,
+            feel: None,
+            touch_feel: None,
             pointer: None,
             key: None,
             input: None,
@@ -1752,6 +1758,23 @@ impl<M> View<M> {
     #[must_use]
     pub fn on_touch(mut self, touched: impl Fn(Touch) -> Option<M> + 'static) -> Self {
         self.handlers.touch = Some(Rc::new(touched));
+        self
+    }
+
+    /// Has the vibration motor felt as `feel` each time what
+    /// [`View::on_press`] or [`View::on_tap`] says is told, as a switch
+    /// flips.
+    #[must_use]
+    pub fn feels(mut self, feel: Feel) -> Self {
+        self.handlers.feel = Some(feel);
+        self
+    }
+
+    /// Has the vibration motor felt as `felt` makes of each finger
+    /// [`View::on_touch`] reads, as a slider reaching an end is.
+    #[must_use]
+    pub fn feels_touch(mut self, felt: impl Fn(&Touch) -> Option<Feel> + 'static) -> Self {
+        self.handlers.touch_feel = Some(Rc::new(felt));
         self
     }
 

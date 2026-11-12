@@ -12,6 +12,7 @@ use meridian_canvas::{Curve, NodeId};
 use meridian_motion::{SPRING_LOADING, Spring};
 
 use crate::{
+    haptics::Feel,
     seat::Input,
     surface::Bounds,
     tree::{Glide, Node, Place, Rest, Scrolled, Shown},
@@ -86,6 +87,7 @@ struct Press {
     at: (f32, f32),
     held: Held,
     since: Instant,
+    felt: Option<Feel>,
 }
 
 #[derive(Debug)]
@@ -107,6 +109,7 @@ pub(crate) struct Fingers {
     clicked: Option<(Instant, (f32, f32))>,
     tapped: Option<(NodeId, Instant, (f32, f32))>,
     pub(crate) asks: Vec<WindowAsk>,
+    pub(crate) felt: Vec<Feel>,
 }
 
 pub(crate) struct Lift<M> {
@@ -209,7 +212,7 @@ impl Fingers {
                 }
                 for press in self.presses.iter_mut().filter(|press| press.by == by) {
                     press.at = (x, y);
-                    match moved(root, press, at, now, told) {
+                    match moved(root, press, at, now, told, &mut self.felt) {
                         Some(Away::Lift(lift)) => lifts.push(lift),
                         Some(Away::Window) => self.asks.push(WindowAsk::Move),
                         Some(Away::Layer) => self.asks.push(WindowAsk::PullShut),
@@ -227,7 +230,7 @@ impl Fingers {
                     .partition(|press| press.by == Finger::Pointer);
                 self.presses = kept;
                 for press in lost {
-                    ended(root, &press, true, at, now, told);
+                    ended(root, &press, true, at, now, told, &mut self.felt);
                 }
                 self.pointer = None;
                 self.notched = (0.0, 0.0);
@@ -256,16 +259,18 @@ impl Fingers {
                     };
                     (target, held)
                 };
-                let press = Press {
+                let mut press = Press {
                     by,
                     target,
                     from: (x, y),
                     at: (x, y),
                     held,
                     since: at,
+                    felt: None,
                 };
                 if press.held == Held::Touch {
                     touched(root, &press, Phase::Down, told);
+                    felt_touch(root, &mut press, Phase::Down, &mut self.felt);
                 }
                 let long = match press.held {
                     Held::Gesture { long, .. } => long,
@@ -281,7 +286,7 @@ impl Fingers {
                     .partition(|press| press.by != Finger::Pointer);
                 self.presses = kept;
                 for press in cancelled {
-                    ended(root, &press, true, at, now, told);
+                    ended(root, &press, true, at, now, told, &mut self.felt);
                 }
             }
             Input::Scroll { dx, dy, notches } => {
@@ -319,7 +324,7 @@ impl Fingers {
         }
         self.ask_of_window(root, &press, now);
         self.double_tap(root, &press, at, told);
-        ended(root, &press, false, at, now, told);
+        ended(root, &press, false, at, now, told, &mut self.felt);
     }
 
     fn ask_of_window<M>(&mut self, root: &Node<M>, press: &Press, now: Instant) {
@@ -536,6 +541,7 @@ impl Fingers {
                 {
                     *done = true;
                     told.push(long_press.clone());
+                    self.felt.push(Feel::Press);
                 }
             }
         }
@@ -1086,22 +1092,39 @@ fn whole_page(page: f32) -> usize {
 }
 
 fn touched<M>(root: &Node<M>, press: &Press, phase: Phase, told: &mut Vec<M>) {
-    let Some((node, frame)) = find(root, press.target, Frame::SURFACE) else {
-        return;
-    };
-    let Some((x, y)) = frame.local(press.at) else {
-        return;
-    };
-    if let Some(touch) = &node.handlers.touch {
-        told.extend(touch(Touch {
-            finger: press.by,
-            phase,
-            x,
-            y,
-            width: node.place.width,
-            height: node.place.height,
-        }));
+    if let Some((node, touch)) = touch_of(root, press, phase)
+        && let Some(touched) = &node.handlers.touch
+    {
+        told.extend(touched(touch));
     }
+}
+
+fn felt_touch<M>(root: &Node<M>, press: &mut Press, phase: Phase, felt: &mut Vec<Feel>) {
+    let Some((node, touch)) = touch_of(root, press, phase) else {
+        return;
+    };
+    let Some(feels) = &node.handlers.touch_feel else {
+        return;
+    };
+    let feel = feels(&touch);
+    if feel.is_some() && feel != press.felt {
+        felt.extend(feel);
+    }
+    press.felt = feel;
+}
+
+fn touch_of<'a, M>(root: &'a Node<M>, press: &Press, phase: Phase) -> Option<(&'a Node<M>, Touch)> {
+    let (node, frame) = find(root, press.target, Frame::SURFACE)?;
+    let (x, y) = frame.local(press.at)?;
+    let touch = Touch {
+        finger: press.by,
+        phase,
+        x,
+        y,
+        width: node.place.width,
+        height: node.place.height,
+    };
+    Some((node, touch))
 }
 
 fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>) {
@@ -1123,9 +1146,11 @@ fn moved<M>(
     at: Instant,
     now: Instant,
     told: &mut Vec<M>,
+    felt: &mut Vec<Feel>,
 ) -> Option<Away<M>> {
     if press.held == Held::Touch {
         touched(root, press, Phase::Moved, told);
+        felt_touch(root, press, Phase::Moved, felt);
         return None;
     }
     if let Held::Scroll {
@@ -1387,6 +1412,7 @@ fn ended<M: Clone>(
     at: Instant,
     now: Instant,
     told: &mut Vec<M>,
+    felt: &mut Vec<Feel>,
 ) {
     if let Held::Scroll { scroll, recent, .. } = &press.held {
         let speed = if cancelled { 0.0 } else { speed(recent, at) };
@@ -1411,6 +1437,7 @@ fn ended<M: Clone>(
         }
         Held::Gesture { dragging: true, .. } => dragged(node, press, DragPhase::Ended, told),
         Held::Gesture { done: false, .. } if !cancelled && frame.covers(node, press.at) => {
+            let telling = told.len();
             let near = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) <= NEAR;
             told.extend(node.handlers.tap.as_ref().filter(|_| near).cloned());
             let by_finger = node
@@ -1421,6 +1448,9 @@ fn ended<M: Clone>(
             match (&node.handlers.link, link_under(node, frame, press.at)) {
                 (Some(pressed), Some(link)) => told.push(pressed(link)),
                 _ => told.extend(by_finger.or(node.handlers.press.as_ref()).cloned()),
+            }
+            if told.len() > telling {
+                felt.extend(node.handlers.feel);
             }
         }
         Held::Gesture { .. } | Held::Lifted(_) | Held::Scroll { .. } => {}

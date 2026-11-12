@@ -219,6 +219,14 @@ impl Compositor {
         self.request(Request::Fake(fake));
     }
 
+    /// What a faked vibration motor was made to feel since asked last.
+    pub fn felt(&self) -> Vec<String> {
+        match self.request(Request::Felt) {
+            Response::Felt(felt) => felt,
+            other => panic!("felt: {other:?}"),
+        }
+    }
+
     /// Whether the on-screen keyboard is up, brought up or sent down
     /// first as `switch` says.
     pub fn on_screen_keyboard(&self, switch: Option<Switch>) -> bool {

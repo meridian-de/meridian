@@ -9,6 +9,7 @@ use crate::{
     access::Role,
     controls::switch,
     entry::WIDTH as FIELD_WIDTH,
+    haptics::Feel,
     view::{
         Align, Axis, BoxShadow, DEFAULT_FONT, Paint, SMALL_FONT, Side, Sides, View, column, empty,
         entry, gio_icon, icon, label, overlay, row, scroll,
@@ -180,6 +181,7 @@ pub fn switch_row<M: Clone>(
         row([titles(title.clone(), subtitle.clone()), switch(style, on)]).spacing(ROW_SPACING),
         Some(flipped),
     )
+    .feels(Feel::Control)
     .accessible_name(title)
     .accessible_description(subtitle)
 }

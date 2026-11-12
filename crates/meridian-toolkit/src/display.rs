@@ -56,6 +56,7 @@ use crate::{
     outputs::{Output, Outputs},
     picture::Pictures,
     protocol::{
+        haptics::meridian_haptics_v1::MeridianHapticsV1,
         meridian_canvas_font_v1::{self, MeridianCanvasFontV1},
         meridian_canvas_manager_v1::MeridianCanvasManagerV1,
     },
@@ -92,6 +93,7 @@ pub(crate) struct Shared {
     outputs_changed: RefCell<Vec<OutputsChanged>>,
     caps_lock_changed: RefCell<Vec<CapsLockChanged>>,
     touchscreen_changed: RefCell<Vec<TouchscreenChanged>>,
+    pub(crate) motor_changed: RefCell<Vec<MotorChanged>>,
     lost: Cell<bool>,
     lost_told: RefCell<Vec<Box<dyn Fn()>>>,
     repeat: RefCell<Option<glib::Source>>,
@@ -140,6 +142,7 @@ impl draw::Fonts for Fonts {
 type OutputsChanged = Box<dyn Fn(&[Output])>;
 type CapsLockChanged = Box<dyn Fn(bool)>;
 type TouchscreenChanged = Box<dyn Fn(bool)>;
+type MotorChanged = Box<dyn Fn(bool)>;
 
 #[derive(Default)]
 pub(crate) struct Heard {
@@ -147,6 +150,7 @@ pub(crate) struct Heard {
     pub(crate) outputs_changed: bool,
     pub(crate) caps_lock_changed: bool,
     pub(crate) touchscreen_changed: bool,
+    pub(crate) motor_changed: bool,
     pub(crate) touchscreens: HashSet<ObjectId>,
     pub(crate) outputs: Outputs,
     pub(crate) pressed: Option<(WlSeat, u32)>,
@@ -163,6 +167,8 @@ pub(crate) struct Heard {
     pub(crate) dialogs: Option<XdgWmDialogV1>,
     pub(crate) exporter: Option<ZxdgExporterV2>,
     pub(crate) shortcuts_inhibit: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
+    pub(crate) haptics: Option<MeridianHapticsV1>,
+    pub(crate) motor: bool,
     pub(crate) pictured: Vec<(ImageId, Option<(u32, u32)>)>,
 }
 
@@ -213,6 +219,7 @@ impl Display {
         heard.exporter = globals.bind(&handle, 1..=1, ()).ok();
         heard.dialogs = globals.bind(&handle, 1..=1, ()).ok();
         heard.shortcuts_inhibit = globals.bind(&handle, 1..=1, ()).ok();
+        heard.haptics = globals.bind(&handle, 1..=1, ()).ok();
         globals.contents().with_list(|listed| {
             for global in listed {
                 if global.interface == WlSeat::interface().name {
@@ -249,6 +256,7 @@ impl Display {
             outputs_changed: RefCell::default(),
             caps_lock_changed: RefCell::default(),
             touchscreen_changed: RefCell::default(),
+            motor_changed: RefCell::default(),
             lost: Cell::new(false),
             lost_told: RefCell::default(),
             repeat: RefCell::default(),
@@ -558,16 +566,18 @@ impl Display {
         for held in locks {
             held.tell();
         }
-        let (changed, outputs, caps_lock, touchscreen) = {
+        let (changed, outputs, caps_lock, touchscreen, motor) = {
             let mut heard = self.0.heard.borrow_mut();
             let outputs = std::mem::take(&mut heard.outputs_changed);
             let caps_lock = std::mem::take(&mut heard.caps_lock_changed);
             let touchscreen = std::mem::take(&mut heard.touchscreen_changed);
+            let motor = std::mem::take(&mut heard.motor_changed);
             (
                 std::mem::take(&mut heard.changed),
                 outputs.then(|| heard.outputs.listed()),
                 caps_lock.then_some(heard.keys.caps_lock),
                 touchscreen.then(|| !heard.touchscreens.is_empty()),
+                motor.then_some(heard.motor),
             )
         };
         if let Some(on) = caps_lock {
@@ -577,6 +587,11 @@ impl Display {
         }
         if let Some(there) = touchscreen {
             for changed in self.0.touchscreen_changed.borrow().iter() {
+                changed(there);
+            }
+        }
+        if let Some(there) = motor {
+            for changed in self.0.motor_changed.borrow().iter() {
                 changed(there);
             }
         }

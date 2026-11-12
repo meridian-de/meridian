@@ -16,7 +16,7 @@ use meridian_toolkit::{
     column, copy, empty, entry, grid, image, image_part, label, layer, layer as layer_of,
     lazy_grid, lock_surface, overlay, pages, picture, row, scroll, secret_entry, slider, stack,
     style::{self, Scheme, Style},
-    window,
+    switch_row, window,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -600,6 +600,127 @@ fn views_are_held_long_dragged_and_told_later() {
                     .starts_with(&format!("{:?}", DragPhase::Began))
             );
             assert_eq!(dragged.last().unwrap(), "Ended 20 40", "{dragged:?}");
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_long_press_ticks_the_motor() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Motor(true));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            assert!(display.motor());
+            let app = App::new(&display, |sender| Gestures {
+                sender,
+                told: Vec::new(),
+            });
+            let told = || app.with(|gestures| gestures.told.clone());
+            run_until("shown", || {
+                compositor.screenshot().pixel(150, 50) == [0, 0, 0xFF]
+            });
+            compositor.click(50, 50);
+            // Pressed, it tells Later after a while.
+            run_until("pressed", || told() == ["Pressed", "Later"]);
+            compositor.press(50, 50);
+            run_until("held long", || told().iter().any(|told| told == "Held"));
+            compositor.release();
+            display.roundtrip();
+            assert_eq!(compositor.felt(), ["press"]);
+        })
+        .unwrap();
+}
+
+struct Flipped {
+    on: bool,
+}
+
+impl Component for Flipped {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.on = !self.on;
+    }
+
+    fn view(&self, style: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "switch",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            switch_row(style, "Flip", "", self.on, ()).least(300.0, 0.0),
+        )]
+    }
+}
+
+#[test]
+fn a_switch_flipped_ticks_the_motor() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Motor(true));
+    compositor.fake(Fake::Touchscreen(true));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Flipped { on: false });
+            run_until("shown", || compositor.screenshot().pixel(5, 5) != [0; 3]);
+            compositor.tap_touch(50, 20);
+            run_until("flipped", || app.with(|flipped| flipped.on));
+            display.roundtrip();
+            assert_eq!(compositor.felt(), ["control"]);
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_slider_ticks_the_motor_as_it_reaches_an_end() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Motor(true));
+    compositor.fake(Fake::Touchscreen(true));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Slid {
+                value: 0.5,
+                held: false,
+                told: Vec::new(),
+            });
+            run_until("the slider shown", || {
+                compositor.screenshot().pixel(2, 17) != [0; 3]
+            });
+            let told = || app.with(|slid| slid.told.len());
+            let slide = |x: f64| {
+                let before = told();
+                compositor.touch(TouchAction::Move {
+                    finger: 0,
+                    x,
+                    y: 17.0,
+                });
+                run_until("slid", || told() > before);
+                display.roundtrip();
+                compositor.felt()
+            };
+            compositor.touch(TouchAction::Down {
+                finger: 0,
+                x: 114.0,
+                y: 17.0,
+            });
+            run_until("held", || told() > 0);
+            assert_eq!(slide(160.0), Vec::<String>::new());
+            assert_eq!(slide(226.0), ["control"], "at the end");
+            assert_eq!(slide(227.0), Vec::<String>::new(), "still at the end");
+            assert_eq!(slide(150.0), Vec::<String>::new());
+            assert_eq!(slide(1.0), ["control"], "at the other end");
+            compositor.touch(TouchAction::Up { finger: 0 });
         })
         .unwrap();
 }

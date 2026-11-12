@@ -25,6 +25,7 @@ use crate::{
     display::Display,
     draw::{Drawing, Fade, Ids},
     focus::{Clip, Focus},
+    haptics::Feel,
     image::Pixels,
     input::{self, Fingers, Frame, Lift, WindowAsk},
     lock::SessionLock,
@@ -965,6 +966,7 @@ impl<C: Component + 'static> Running<C> {
         let mut lifts = Vec::new();
         let mut taking = None;
         let mut more = false;
+        let mut felt = Vec::new();
         for shown in &mut state.shown {
             let mut heard = Heard {
                 now,
@@ -975,6 +977,7 @@ impl<C: Component + 'static> Running<C> {
                 lifts: &mut lifts,
                 taking: &mut taking,
                 more: &mut more,
+                felt: &mut felt,
             };
             let settled = shown.drawn.take(
                 shown.surface.showing(),
@@ -996,12 +999,7 @@ impl<C: Component + 'static> Running<C> {
         for then in wakes {
             self.wake_at(then);
         }
-        for clip in clips {
-            match clip {
-                Clip::Paste(_) => self.display.paste(),
-                Clip::Copy(text) => self.display.copy(text),
-            }
-        }
+        self.ask_display(clips, felt);
         // Taken after what the fingers did, which comes first.
         messages.append(&mut self.inbox.borrow_mut());
         if !messages.is_empty() {
@@ -1119,6 +1117,18 @@ impl<C: Component + 'static> Running<C> {
             shown.access_stale = true;
         }
         schedule(self);
+    }
+
+    fn ask_display(&self, clips: Vec<Clip>, felt: Vec<Feel>) {
+        for clip in clips {
+            match clip {
+                Clip::Paste(_) => self.display.paste(),
+                Clip::Copy(text) => self.display.copy(text),
+            }
+        }
+        for feel in felt {
+            self.display.feel(feel);
+        }
     }
 
     fn wake_at(self: &Rc<Self>, then: Instant) {
@@ -1778,6 +1788,7 @@ struct Heard<'a, M> {
     lifts: &'a mut Vec<(Lift<M>, WlSurface)>,
     taking: &'a mut Option<bool>,
     more: &'a mut bool,
+    felt: &'a mut Vec<Feel>,
 }
 
 #[derive(Clone, Copy)]
@@ -2005,6 +2016,7 @@ impl Drawn {
         }
         let held = self.fingers.tick(root, heard.now, heard.told);
         heard.wakes.extend(held);
+        heard.felt.append(&mut self.fingers.felt);
         for popup in &mut self.popups {
             if let Some(popover) = popover(root, popup.anchor) {
                 // Escape closes a menu, as a press beside it does.
