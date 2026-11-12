@@ -900,6 +900,16 @@ fn a_finger_up_from_the_bottom_edge_leaves_search_on_a_mobile_display() {
 }
 
 #[test]
+fn a_tap_on_nothing_takes_search_away_on_a_mobile_display() {
+    let (searching, (width, height)) = mobile_sheet();
+    searching
+        .session
+        .compositor()
+        .tap_touch(width / 2, height / 3);
+    wait_until("the sheet gone", || sheet(&searching).is_none());
+}
+
+#[test]
 fn a_finger_up_on_mobile_home_brings_search_and_one_down_takes_it_away() {
     let searching = mobile();
     let compositor = searching.session.compositor();

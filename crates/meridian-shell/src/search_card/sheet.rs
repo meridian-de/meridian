@@ -3,7 +3,7 @@
 //! the field. A finger up on home brings it in, Meridian posing it while
 //! the finger has it; opened or closed otherwise, by home's own field
 //! too, Meridian slides it up from the bottom edge and back down. A finger
-//! down on it takes it shut.
+//! down on it takes it shut, and a tap where it shows nothing closes it.
 
 use meridian_toolkit::{
     Align, Output, Sides, Swipe, View, column, empty, overlay,
@@ -94,7 +94,10 @@ impl Card {
             })
             .align(Align::Fill, Align::End);
         overlay([
-            empty().expand(true, true).part(style, Tier::Backdrop),
+            empty()
+                .expand(true, true)
+                .part(style, Tier::Backdrop)
+                .on_tap(Message::Close),
             content,
         ])
         .clip()
