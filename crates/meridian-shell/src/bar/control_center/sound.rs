@@ -1,21 +1,22 @@
 //! The brightness and the volume: their sliders on the card, one for every
 //! display while they are not kept at the same brightness; the output and
-//! the input chosen from pages of their own; and the keys that set them,
-//! shown on the OSD while the card is closed.
+//! the input chosen from pages of their own, each app's volume under the
+//! outputs; and the keys that set them, shown on the OSD while the card is
+//! closed.
 
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Paint, SMALL_FONT, Sides, View, card_slider, column, icon, label, overlay, row,
-    style::Style, symbol,
+    Align, Paint, SMALL_FONT, Sides, View, card_slider, column, gio_icon, icon, label, overlay,
+    row, style::Style, symbol,
 };
 
 use super::{
     Event, Page,
     controls::Tiles,
-    parts::{SYMBOL, choice, page},
+    parts::{SYMBOL, choice, heading, page},
 };
 use crate::{
     bar::{Bars, Message},
@@ -34,6 +35,13 @@ const TILE_SIDES: Sides = Sides {
 const ROW_SPACING: f32 = 5.0;
 const SLIDER_ICON: f32 = 28.0;
 const SLIDER_SYMBOL: f32 = 18.0;
+const APP_ICON: f32 = 24.0;
+const APP_SIDES: Sides = Sides {
+    top: 0.0,
+    right: 16.0,
+    bottom: 0.0,
+    left: 16.0,
+};
 
 type Displays = Vec<(String, f64, bool)>;
 
@@ -44,7 +52,10 @@ pub(in crate::bar) enum Slider {
     Volume,
     Input,
     Peak(String),
+    App(u32),
 }
+
+type Playing = (u32, String, String, String, f64, bool, String);
 
 #[derive(Default)]
 pub(super) struct KeyStep {
@@ -235,7 +246,8 @@ impl Bars {
             self.slider(style, Slider::Volume, shown, top),
         ];
         let outputs: Vec<(String, String)> = bus::cached(audio, "Outputs").unwrap_or_default();
-        if outputs.len() > 1 {
+        // The page of the outputs has each app's volume too.
+        if outputs.len() > 1 || !self.playing().is_empty() {
             volume_row.push(slider_button(
                 style,
                 "go-next-symbolic",
@@ -282,6 +294,48 @@ impl Bars {
         slider_tile(style, self.tiles(), rows)
     }
 
+    fn playing(&self) -> Vec<Playing> {
+        bus::cached(self.center.services.audio.as_ref(), "Streams").unwrap_or_default()
+    }
+
+    fn app_levels(&self, style: &Style) -> Vec<View<Message>> {
+        let playing = self.playing();
+        if playing.is_empty() {
+            return Vec::new();
+        }
+        let top = self.top_volume();
+        let rows = playing
+            .into_iter()
+            .map(|(id, name, icon_name, app_id, volume, ..)| {
+                let entry = self.shell.apps.for_app_id(&app_id);
+                let face = match entry.as_ref().and_then(gio::prelude::AppInfoExt::icon) {
+                    Some(app_icon) => gio_icon(&app_icon, APP_ICON),
+                    None if !icon_name.is_empty() => icon(&icon_name, APP_ICON),
+                    None => icon("audio-x-generic-symbolic", APP_ICON),
+                };
+                let slider = Slider::App(id);
+                let value = self.slid(&slider, volume);
+                row([
+                    face.least(APP_ICON, APP_ICON)
+                        .align(Align::Center, Align::Center),
+                    column([
+                        label(name)
+                            .font(SMALL_FONT)
+                            .ellipsize()
+                            .align(Align::Start, Align::Center),
+                        self.slider(style, slider, value, top.max(volume)),
+                    ])
+                    .expand(true, false),
+                ])
+                .spacing(ROW_SPACING)
+                .margin(APP_SIDES)
+                .key(("app", id))
+            });
+        std::iter::once(heading(&gettext("Apps"), None))
+            .chain(rows)
+            .collect()
+    }
+
     pub(super) fn devices_page(&self, style: &Style, inputs: bool) -> View<Message> {
         let audio = self.center.services.audio.as_ref();
         let (title, listed, chosen, icon) = if inputs {
@@ -301,7 +355,7 @@ impl Bars {
         };
         let devices: Vec<(String, String)> = bus::cached(audio, listed).unwrap_or_default();
         let chosen: String = bus::cached(audio, chosen).unwrap_or_default();
-        let choices = devices
+        let mut choices: Vec<View<Message>> = devices
             .into_iter()
             .map(|(name, description)| {
                 let checked = name == chosen;
@@ -319,6 +373,9 @@ impl Bars {
                 )
             })
             .collect();
+        if !inputs {
+            choices.extend(self.app_levels(style));
+        }
         page(style, &title, None, Message::Center(Event::Back), choices)
     }
 
@@ -352,6 +409,11 @@ impl Bars {
                 self.top_volume(),
             ),
             Slider::Input => (bus::level(services.audio.as_ref(), "InputVolume"), 1.0),
+            Slider::App(id) => {
+                let playing = self.playing();
+                let found = playing.iter().find(|playing| playing.0 == *id);
+                (found.map_or(0.0, |playing| playing.4), self.top_volume())
+            }
             Slider::Peak(name) => {
                 let peaks = self.peaks();
                 let level = peaks.iter().find(|(peaked, _)| peaked == name);
@@ -380,6 +442,11 @@ impl Bars {
                 services.audio.as_ref(),
                 "SetInputVolume",
                 (value,).to_variant(),
+            ),
+            Slider::App(id) => (
+                services.audio.as_ref(),
+                "SetStreamVolume",
+                (*id, value).to_variant(),
             ),
             Slider::Peak(name) => {
                 if let Some(hdr) = &self.center.hdr {

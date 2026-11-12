@@ -33,6 +33,9 @@ const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
   <method name="SetInputMuted"><arg type="b" direction="in"/></method>
   <method name="SetInputVolume"><arg type="d" direction="in"/></method>
   <method name="SetDefaultInput"><arg type="s" direction="in"/></method>
+  <method name="SetStreamVolume">
+    <arg type="u" direction="in"/><arg type="d" direction="in"/>
+  </method>
   <method name="Play"><arg type="s" direction="in"/></method>
   <method name="PlayIfQuiet"><arg type="s" direction="in"/></method>
   <method name="PlayFile"><arg type="s" direction="in"/></method>
@@ -46,6 +49,7 @@ const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
   <property name="InputVolume" type="d" access="read"/>
   <property name="Inputs" type="a(ss)" access="read"/>
   <property name="DefaultInput" type="s" access="read"/>
+  <property name="Streams" type="a(usssdbs)" access="read"/>
 </interface></node>"#;
 const PRIVACY_PATH: &str = "/org/meridian/Privacy";
 const PRIVACY_XML: &str = r#"<node><interface name="org.meridian.Privacy">
@@ -229,10 +233,14 @@ fn daemon(session: &Session) -> Service {
                     vec![("microphone", "Microphone"), ("headset", "Headset")].to_variant(),
                 ),
                 ("DefaultInput", "microphone".to_variant()),
+                (
+                    "Streams",
+                    vec![(7u32, "Player", "", "", 0.8, false, "one")].to_variant(),
+                ),
             ],
             |call, properties| {
                 let name = match call.method.as_str() {
-                    "Play" | "PlayIfQuiet" | "PlayFile" => return Ok(None),
+                    "Play" | "PlayIfQuiet" | "PlayFile" | "SetStreamVolume" => return Ok(None),
                     "SetVolume" => "Volume",
                     "SetMuted" => "Muted",
                     "SetDefaultOutput" => "DefaultOutput",
@@ -774,6 +782,7 @@ const PAGE_SWITCH: (i32, i32) = (910, 70);
 const OSD: (i32, i32) = (592, 639);
 const LEVEL_Y: i32 = 635;
 
+const PLAYER_LOWER: (i32, i32) = (700, 206);
 const fn choice(row: i32) -> (i32, i32) {
     (680, 113 + 42 * row)
 }
@@ -1206,6 +1215,24 @@ fn the_microphone_is_turned_down_and_the_input_chosen() {
     wait_until("the second input to be the default", || {
         center.audio("DefaultInput").get::<String>().as_deref() == Some("headset")
     });
+}
+
+#[test]
+fn with_one_output_its_page_opens_for_the_apps_playing() {
+    let center = Center::start();
+    center
+        .daemon
+        .properties(AUDIO_PATH)
+        .set("Outputs", vec![("one", "Speakers One")].to_variant());
+    center.open_menu();
+    center.click_and_settle(OUTPUTS);
+    center.click(PLAYER_LOWER);
+    let turned = wait_called(&center.daemon, "SetStreamVolume");
+    let (id, volume) = turned
+        .parameters
+        .get::<(u32, f64)>()
+        .expect("an app's volume");
+    assert!(id == 7 && volume < 0.5, "{id} to {volume}");
 }
 
 #[test]
@@ -5292,8 +5319,10 @@ const EDGE_SLIDER: (i32, i32) = (20, 20);
 const EDGE_SLIDER_SIZE: (i32, i32) = (48, 200);
 const EDGE_MUTE: (i32, i32) = (44, 256);
 const EDGE_MORE: (i32, i32) = (44, 316);
-/// The second output on the Sound page over the whole of a phone's screen.
+/// The second output on the Sound page over the whole of a phone's screen,
+/// and under the outputs a third of the way along the player's slider.
 const WHOLE_SECOND_OUTPUT: (i32, i32) = (480, 218);
+const WHOLE_PLAYER_LOWER: (i32, i32) = (300, 312);
 
 fn edge_volume(center: &Center) -> Option<meridian_testing::LayerInfo> {
     center
@@ -5362,6 +5391,13 @@ fn the_edge_slider_opens_the_sound_page_and_goes_to_the_left_edge() {
     wait_until("the second output to be the default", || {
         center.audio("DefaultOutput").get::<String>().as_deref() == Some("two")
     });
+    center.click(WHOLE_PLAYER_LOWER);
+    let turned = wait_called(&center.daemon, "SetStreamVolume");
+    let (id, volume) = turned
+        .parameters
+        .get::<(u32, f64)>()
+        .expect("an app's volume");
+    assert!(id == 7 && volume < 0.5, "{id} to {volume}");
 }
 
 #[test]
