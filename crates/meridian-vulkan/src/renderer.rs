@@ -566,7 +566,9 @@ impl Ended {
 /// A picture read back from a texture, there once the run that copies it
 /// ends.
 pub struct Readback {
+    /// Kept between readbacks, so it may hold more than this one's bytes.
     mapped: Arc<Mapped>,
+    bytes: usize,
     ended: Ended,
     width: u32,
     height: u32,
@@ -614,7 +616,7 @@ impl Readback {
             return Err(VulkanError::Misuse("half floats read back as bytes"));
         }
         self.ended.wait(None)?;
-        let mut pixels = self.mapped.bytes().to_vec();
+        let mut pixels = self.mapped.bytes()[..self.bytes].to_vec();
         for pixel in pixels.chunks_exact_mut(4) {
             if self.swapped {
                 pixel.swap(0, 2);
@@ -637,9 +639,7 @@ impl Readback {
             return Err(VulkanError::Misuse("bytes read back as half floats"));
         }
         self.ended.wait(None)?;
-        Ok(self
-            .mapped
-            .bytes()
+        Ok(self.mapped.bytes()[..self.bytes]
             .chunks_exact(8)
             .map(|texel| {
                 let channel = |at: usize| half(u16::from_le_bytes([texel[at], texel[at + 1]]));
@@ -1539,12 +1539,19 @@ impl Renderer {
         let eight_bit = [vk::Format::R8G8B8A8_UNORM, vk::Format::B8G8R8A8_UNORM];
         let direct = halves || eight_bit.contains(&format.vk);
         let texel = if halves { 8 } else { 4 };
-        let mapped = Arc::new(Mapped::new(
-            &self.device,
-            region.width as usize * region.height as usize * texel,
-            vk::BufferUsageFlags::TRANSFER_DST,
-            Host::Reads,
-        )?);
+        let bytes = region.width as usize * region.height as usize * texel;
+        // Kept between readbacks: on msm making and freeing a buffer each
+        // holds back what the GPU draws next.
+        let usage = vk::BufferUsageFlags::TRANSFER_DST;
+        let mut mapped = match self
+            .staging
+            .take(|kept| kept.fits(bytes, usage, Host::Reads))
+        {
+            Some(kept) => kept,
+            None => Mapped::new(&self.device, room_for(bytes), usage, Host::Reads)?,
+        };
+        mapped.spares = Some(Arc::clone(&self.staging));
+        let mapped = Arc::new(mapped);
         if !texture.readable() {
             return Err(VulkanError::Misuse(
                 "a dmabuf whose modifier cannot be copied from",
@@ -1595,6 +1602,7 @@ impl Renderer {
         let ended = self.submit(recording, true)?;
         Ok(Readback {
             mapped,
+            bytes,
             ended,
             width: region.width,
             height: region.height,

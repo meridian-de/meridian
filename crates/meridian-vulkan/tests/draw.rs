@@ -221,6 +221,35 @@ fn pixels_growing_a_little_at_each_upload_take_the_staging_kept_of_the_last() {
 }
 
 #[test]
+fn a_readback_takes_the_memory_of_one_that_ended_and_reads_only_its_own_pixels() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let texture = renderer
+        .create_texture(ABGR, (40, 24), "test")
+        .expect("a target");
+    clear(&mut renderer, &texture, [1.0, 0.0, 0.0, 1.0]);
+    let _ = read(&mut renderer, &texture);
+    renderer.cleanup();
+    let (_, kept) = renderer.gpu_memory();
+    let smaller = Region {
+        x: 0,
+        y: 0,
+        width: 40,
+        height: 20,
+    };
+    let reading = renderer.read(&texture, smaller).expect("a readback");
+    let (_, after) = renderer.gpu_memory();
+    assert!(
+        kept.saturating_sub(after) >= 40 * 20 * 4,
+        "{} of {kept} kept taken",
+        kept.saturating_sub(after)
+    );
+    let pixels = reading.rgba().expect("the pixels");
+    assert_eq!(pixels.len(), 40 * 20 * 4);
+    assert_eq!(pixel(&pixels, 40, (20, 19)), [255, 0, 0, 255]);
+}
+
+#[test]
 fn an_upload_after_a_larger_one_ended_writes_only_its_own_pixels() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
