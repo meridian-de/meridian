@@ -162,7 +162,7 @@ impl LowBattery {
     }
 
     fn warn(&self, stage: Stage, percentage: f64) {
-        let left = format!("{} %", percentage.round());
+        let left = format!("{}%", percentage.round());
         let (summary, body, icon, sound, urgency) = if stage == Stage::Critical {
             (
                 gettext("Battery Nearly Empty"),

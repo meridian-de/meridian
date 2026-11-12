@@ -505,7 +505,7 @@ fn connect(sender: &Sender<Message>) -> Vec<glib::JoinHandle<()>> {
 }
 
 fn percent(level: f64) -> String {
-    format!("{} %", level.round())
+    format!("{}%", level.round())
 }
 
 const PERCENTAGE_PLACE: &str = "battery-percentage-place";
