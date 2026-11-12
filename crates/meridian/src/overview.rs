@@ -133,6 +133,9 @@ pub struct Overview {
     /// Close All, set, while a Mobile display's row has it past its last
     /// card.
     pub close_all: Option<Title>,
+    /// Said in the middle of a Mobile display's switcher while it holds no
+    /// card: no app is running.
+    pub no_apps: Option<Title>,
     cleared: Option<Cleared>,
     pub(crate) grid: Option<crate::layer_pull::Pull>,
     others: Animated,
@@ -1107,6 +1110,7 @@ impl State {
             search: Search::default(),
             labels: Vec::new(),
             close_all: None,
+            no_apps: None,
             cleared: None,
             grid: None,
             others: Animated::at(1.0),
@@ -2483,9 +2487,14 @@ impl State {
     }
 
     fn label_cards(&self, overview: &mut Overview, labelled: &[(WorkspaceId, WindowId, f64)]) {
-        if !labelled.is_empty() {
-            let font = &self.shell.desktop.look.title_font;
-            let typesetter = &self.shell.typesetter;
+        let font = &self.shell.desktop.look.title_font;
+        let typesetter = &self.shell.typesetter;
+        if labelled.is_empty() {
+            overview.no_apps.get_or_insert_with(|| {
+                set_title(typesetter, &gettext("No running apps"), font, WHITE_INK)
+            });
+        } else {
+            overview.no_apps = None;
             overview.close_all.get_or_insert_with(|| {
                 set_title(typesetter, &gettext("Close All"), font, WHITE_INK)
             });

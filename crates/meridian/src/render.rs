@@ -1414,6 +1414,20 @@ impl<'a> Painter<'a> {
         ));
     }
 
+    fn no_apps(&mut self, output: &Output, overview: &Overview) {
+        let Some(title) = &overview.no_apps else {
+            return;
+        };
+        let area = output_area(output).to_f64();
+        let size = title.text.size;
+        let at = Point::from((
+            area.loc.x + (area.size.w - size.w) / 2.0,
+            area.loc.y + (area.size.h - size.h) / 2.0,
+        ));
+        let alpha = overview.content(self.now) as f32;
+        self.text(&title.text, at, (1.0, 1.0), title.ink, alpha);
+    }
+
     fn close_all(&mut self, output: &Output, overview: &Overview) {
         let (Some(title), Some((frame, alpha))) =
             (&overview.close_all, overview.close_all_at(output, self.now))
@@ -1549,6 +1563,7 @@ impl<'a> Painter<'a> {
         );
         if overview.switcher(output) {
             self.close_all(output, overview);
+            self.no_apps(output, overview);
             return;
         }
         let glass = shell.desktop.glass;

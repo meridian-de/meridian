@@ -1702,7 +1702,7 @@ fn on_a_mobile_display_a_finger_resting_on_its_way_up_from_home_opens_the_switch
 }
 
 #[test]
-fn on_a_mobile_display_with_no_app_a_finger_up_from_the_bottom_opens_nothing() {
+fn on_a_mobile_display_with_no_app_a_finger_up_from_the_bottom_opens_a_switcher_saying_so() {
     let session = Session::configured(|config| {
         mobile(config);
         standing_in(config);
@@ -1726,7 +1726,15 @@ fn on_a_mobile_display_with_no_app_a_finger_up_from_the_bottom_opens_nothing() {
     std::thread::sleep(Duration::from_millis(500));
     touch(TouchAction::Up { finger: 1 });
     std::thread::sleep(Duration::from_millis(300));
-    assert!(!overview_active(&session), "an empty switcher open");
+    assert!(overview_active(&session), "no switcher");
+    session.settle();
+    let (width, height) = session.size;
+    let shot = session.screenshot();
+    let inked = (height / 2 - 20..height / 2 + 20)
+        .flat_map(|y| (width / 2 - 150..width / 2 + 150).map(move |x| (x, y)))
+        .filter(|&(x, y)| shot.pixel(x, y).iter().all(|&channel| channel > 0xE0))
+        .count();
+    assert!(inked > 30, "nothing written in the middle: {inked} pixels");
 }
 
 #[test]

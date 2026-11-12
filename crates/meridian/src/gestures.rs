@@ -251,7 +251,6 @@ impl State {
         let center = self.center_open();
         let output = grid.clone().or_else(|| self.current_output());
         let mobile = output.is_some() && output == self.mobile_output();
-        let apps = output.as_ref().is_some_and(|output| self.has_apps(output));
         let launching = mobile && output.as_ref().is_some_and(|output| self.launching(output));
         let Some(swipe) = self.swipe.as_mut() else {
             return;
@@ -297,7 +296,7 @@ impl State {
                     Along::Home
                 } else if overview {
                     Along::Grid
-                } else if total.y < 0.0 && (apps || !mobile) {
+                } else if total.y < 0.0 {
                     Along::Opening
                 } else {
                     Along::Nothing
@@ -467,13 +466,6 @@ impl State {
             }
             _ => {}
         }
-    }
-
-    fn has_apps(&self, output: &Output) -> bool {
-        let name = output.name();
-        self.shell.windows.iter().any(|window| {
-            window.mapped && self.shell.workspaces.output_of(window.workspace) == Some(&name)
-        })
     }
 
     fn swipe_desktop_let_go(&mut self, hold: &Hold, cancelled: bool, now: Instant) {
