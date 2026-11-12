@@ -1,6 +1,8 @@
-//! Notifications: Do Not Disturb, by hand and on a schedule, whether they
-//! show on the lock screen, and what each app that sent one may do, in its
-//! own org.gnome.desktop.notifications.application settings.
+//! Notifications: dots on the icons of apps with notifications, Do Not
+//! Disturb, by hand and on a schedule, whether they show on the lock
+//! screen, and what each app that sent one may do, in its own
+//! org.gnome.desktop.notifications.application settings and, for its dot,
+//! in org.meridian.notifications.
 
 use std::rc::Rc;
 
@@ -20,6 +22,8 @@ const APP_SCHEMA: &str = "org.gnome.desktop.notifications.application";
 const APP_PATH: &str = "/org/gnome/desktop/notifications/application";
 const CHILDREN: &str = "application-children";
 const SCHEDULE: &str = "schedule";
+const DOTS: &str = "dots";
+const NO_DOTS: &str = "apps-without-dots";
 const APP_SWITCHES: [(&str, &str); 4] = [
     ("enable", gettext_noop("Notifications")),
     ("show-banners", gettext_noop("Banners")),
@@ -37,7 +41,7 @@ struct App {
 struct Notifications {
     sender: Sender<Message>,
     notifications: Option<gio::Settings>,
-    schedule: Option<gio::Settings>,
+    own: Option<gio::Settings>,
     children: Vec<String>,
     apps: Vec<App>,
 }
@@ -46,7 +50,7 @@ pub fn page(sender: &Sender<Message>) -> Box<dyn Page> {
     let mut page = Notifications {
         sender: sender.clone(),
         notifications: installed_settings(sender, "org.gnome.desktop.notifications"),
-        schedule: installed_settings(sender, "org.meridian.notifications"),
+        own: installed_settings(sender, "org.meridian.notifications"),
         children: Vec::new(),
         apps: Vec::new(),
     };
@@ -107,7 +111,20 @@ impl Page for Notifications {
             return preferences_page([]);
         };
         let quiet = notifications.boolean("show-banners");
-        let mut rows = vec![
+        let mut rows: Vec<View<Message>> = self
+            .own
+            .iter()
+            .map(|own| {
+                switch(
+                    style,
+                    own,
+                    DOTS,
+                    gettext("Notification Dots"),
+                    gettext("A dot on the icon of an app with notifications"),
+                )
+            })
+            .collect();
+        rows.push(
             switch_row(
                 style,
                 gettext("Do Not Disturb"),
@@ -116,8 +133,8 @@ impl Page for Notifications {
                 Message::Write(notifications.clone(), "show-banners", (!quiet).to_variant()),
             )
             .key("do-not-disturb"),
-        ];
-        if let Some(schedule) = &self.schedule {
+        );
+        if let Some(schedule) = &self.own {
             let scheduled = schedule.boolean("do-not-disturb-scheduled");
             let enable = if scheduled {
                 Message::Write(
@@ -176,7 +193,8 @@ impl Page for Notifications {
         ));
         let mut groups = vec![group(style, "", "", rows).key("general")];
         if !self.apps.is_empty() {
-            let apps = self.apps.iter().map(|app| app_row(ui, style, app));
+            let own = self.own.as_ref();
+            let apps = self.apps.iter().map(|app| app_row(ui, style, app, own));
             groups.push(
                 preferences_group(
                     gettext("Apps"),
@@ -191,7 +209,7 @@ impl Page for Notifications {
     }
 }
 
-fn app_row(ui: &Ui, style: &Style, app: &App) -> View<Message> {
+fn app_row(ui: &Ui, style: &Style, app: &App, own: Option<&gio::Settings>) -> View<Message> {
     let id = format!("app:{}", app.child);
     let expanded = ui.is_expanded(&id);
     let icon = app.icon.as_ref().map_or_else(
@@ -203,9 +221,11 @@ fn app_row(ui: &Ui, style: &Style, app: &App) -> View<Message> {
     } else {
         gettext("Off")
     };
-    let switches = APP_SWITCHES
+    let mut switches: Vec<View<Message>> = APP_SWITCHES
         .iter()
-        .map(|&(key, title)| switch(style, &app.settings, key, gettext(title), ""));
+        .map(|&(key, title)| switch(style, &app.settings, key, gettext(title), ""))
+        .collect();
+    switches.extend(own.map(|own| dot_switch(style, own, &app.child)));
     expander_row(
         style,
         app.name.clone(),
@@ -217,6 +237,24 @@ fn app_row(ui: &Ui, style: &Style, app: &App) -> View<Message> {
         switches,
     )
     .key(id)
+}
+
+fn dot_switch(style: &Style, own: &gio::Settings, child: &str) -> View<Message> {
+    let mut without: Vec<String> = own.strv(NO_DOTS).iter().map(ToString::to_string).collect();
+    let dotted = !without.iter().any(|app| app == child);
+    if dotted {
+        without.push(child.to_owned());
+    } else {
+        without.retain(|app| app != child);
+    }
+    switch_row(
+        style,
+        gettext("Notification Dot"),
+        "",
+        dotted,
+        Message::Write(own.clone(), NO_DOTS, without.to_variant()),
+    )
+    .key(NO_DOTS)
 }
 
 fn name_and_icon(settings: &gio::Settings, child: &str) -> (String, Option<gio::Icon>) {

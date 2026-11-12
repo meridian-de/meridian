@@ -4503,8 +4503,16 @@ mod notifications {
     }
 
     #[test]
+    fn notification_dots_off() {
+        const DOTS: (i32, i32) = (840, 97);
+        let settings = with_an_app();
+        settings.click(DOTS.0, DOTS.1);
+        settings.wait_value(SCHEDULE, "dots", "false");
+    }
+
+    #[test]
     fn do_not_disturb_by_hand() {
-        const DO_NOT_DISTURB: (i32, i32) = (840, 97);
+        const DO_NOT_DISTURB: (i32, i32) = (840, 152);
         let settings = with_an_app();
         settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
         settings.wait_value("org.gnome.desktop.notifications", "show-banners", "false");
@@ -4512,9 +4520,9 @@ mod notifications {
 
     #[test]
     fn do_not_disturb_on_a_schedule() {
-        const SCHEDULED: (i32, i32) = (815, 152);
+        const SCHEDULED: (i32, i32) = (815, 207);
         // Once it is, the hour it starts at, a step later.
-        const LATER_FROM: (i32, i32) = (728, 207);
+        const LATER_FROM: (i32, i32) = (728, 262);
         let settings = with_an_app();
         settings.click(SCHEDULED.0, SCHEDULED.1);
         settings.wait_value(SCHEDULE, "do-not-disturb-scheduled", "true");
@@ -4522,11 +4530,12 @@ mod notifications {
         settings.wait_value(SCHEDULE, "do-not-disturb-from", "uint32 1380");
     }
 
+    const TESTER: (i32, i32) = (600, 396);
+
     #[test]
     fn an_app_kept_quiet() {
-        const TESTER: (i32, i32) = (600, 341);
         // Under it, once it is open: Notifications, Banners, then Sound.
-        const SOUND: (i32, i32) = (840, 506);
+        const SOUND: (i32, i32) = (840, 561);
         let settings = with_an_app();
         settings.click(TESTER.0, TESTER.1);
         settings.click(SOUND.0, SOUND.1);
@@ -4535,6 +4544,16 @@ mod notifications {
             "enable-sound-alerts",
             "false",
         );
+    }
+
+    #[test]
+    fn an_app_without_its_dot() {
+        // Under it, after On the Lock Screen.
+        const DOT: (i32, i32) = (840, 671);
+        let settings = with_an_app();
+        settings.click(TESTER.0, TESTER.1);
+        settings.click(DOT.0, DOT.1);
+        settings.wait_value(SCHEDULE, "apps-without-dots", "['tester']");
     }
 }
 
@@ -6871,7 +6890,7 @@ mod mobile {
     fn out_of_the_mobile_layout_its_page_is_not_listed() {
         // Settings keeps the size it filled the display at, a little in.
         const UNDER_DOCK: (i32, i32) = (148, 860);
-        const DO_NOT_DISTURB: (i32, i32) = (1190, 107);
+        const DO_NOT_DISTURB: (i32, i32) = (1190, 162);
         let settings = on_a_phone().at(Page::Dock);
         settings.set("org.meridian.behaviour", "device-type", "'desktop'");
         settings.session.compositor().settle();
