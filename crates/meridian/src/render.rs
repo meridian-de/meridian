@@ -1642,7 +1642,8 @@ impl<'a> Painter<'a> {
             clippy::cast_sign_loss,
             reason = "an icon's pixels"
         )]
-        let pixels = (area.size.w * self.place.scale.x).ceil() as u32;
+        // Drawn at its largest throughout, rather than again at each size.
+        let pixels = (card.largest_icon() * self.place.scale.x).ceil() as u32;
         if let Some(icon) = self.assets.theme_icons.icon(&card.icon, (pixels, pixels)) {
             if icon.symbolic {
                 let [red, green, blue, _] = card.color;

@@ -26,6 +26,7 @@ use crate::{
 };
 
 const ICON_ROUNDING: f64 = 0.22;
+const ICON_SHARE: f64 = 1.0 / 3.0;
 
 /// The cards of the launches going on, and the color each app had.
 #[derive(Debug, Default)]
@@ -83,17 +84,25 @@ impl Card {
         self.grown(self.frame.value(now))
     }
 
-    /// Where its icon is: as large as the one it came from, in its middle.
+    /// Where its icon is at `frame`: in its middle, growing with it from as
+    /// large as the one it came from to [`Self::largest_icon`].
     pub fn icon_area(&self, frame: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
-        let size = self.from.size;
+        let from = self.from.size.w.min(self.from.size.h);
+        let side = from + (self.largest_icon() - from) * self.grown(frame);
         Rectangle::new(
             (
-                frame.loc.x + (frame.size.w - size.w) / 2.0,
-                frame.loc.y + (frame.size.h - size.h) / 2.0,
+                frame.loc.x + (frame.size.w - side) / 2.0,
+                frame.loc.y + (frame.size.h - side) / 2.0,
             )
                 .into(),
-            size,
+            (side, side).into(),
         )
+    }
+
+    /// How large its icon is once it fills the display.
+    pub fn largest_icon(&self) -> f64 {
+        let from = self.from.size.w.min(self.from.size.h);
+        (self.to.size.w.min(self.to.size.h) * ICON_SHARE).max(from)
     }
 
     fn animating(&self, now: Instant) -> bool {
@@ -378,4 +387,38 @@ fn window_color(dark: bool) -> [f32; 4] {
     })
     .dialog
     .background
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_icon_grows_with_the_card_to_a_third_of_the_display() {
+        let from = Rectangle::new((40.0, 400.0).into(), (40.0, 40.0).into());
+        let to = Rectangle::new((0.0, 0.0).into(), (360.0, 780.0).into());
+        let card = Card {
+            token: String::new(),
+            app_id: String::new(),
+            output: String::new(),
+            from,
+            to,
+            frame: AnimatedRect::at(from),
+            alpha: Animated::at(1.0),
+            color: [0.0; 4],
+            icon: String::new(),
+            taken: None,
+            ending: false,
+            home: false,
+            expiry: None,
+            fill_id: Id::new(),
+            icon_id: Id::new(),
+        };
+        assert_eq!(card.icon_area(from), from, "as large as it came from");
+        let grown = card.icon_area(to);
+        assert_eq!(grown.size, (120.0, 120.0).into());
+        assert_eq!(grown.loc, (120.0, 330.0).into(), "in the middle");
+        let halfway = Rectangle::new((20.0, 200.0).into(), (200.0, 410.0).into());
+        assert_eq!(card.icon_area(halfway).size, (80.0, 80.0).into());
+    }
 }
