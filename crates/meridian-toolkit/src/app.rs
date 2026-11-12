@@ -958,7 +958,10 @@ impl<C: Component + 'static> Running<C> {
         if self.style.replace(style) != style {
             state.described = false;
         }
-        self.display.follow_rendering(&self.session.rendering());
+        self.display.follow_rendering(
+            &self.session.rendering(),
+            style.glass(meridian_style::Tier::Card).fill,
+        );
         let (interface, scale) = self.session.text();
         if state.typesetter.follow_session(&interface, scale) {
             for shown in &mut state.shown {

@@ -265,6 +265,7 @@ impl Display {
         } else {
             Canvases::Own(Rc::new(own_drawing(
                 &globals,
+                &compositor,
                 &mut queue,
                 &mut heard,
                 dmabuf.as_ref(),
@@ -330,9 +331,9 @@ impl Display {
         matches!(self.0.globals.canvases, Canvases::Own(_))
     }
 
-    pub(crate) fn follow_rendering(&self, rendering: &meridian_style::Rendering) {
+    pub(crate) fn follow_rendering(&self, rendering: &meridian_style::Rendering, glass: [f32; 4]) {
         if let Canvases::Own(drawing) = &self.0.globals.canvases
-            && drawing.set_look(drawing::Look::of(rendering))
+            && drawing.set_look(drawing::Look::of(rendering, glass))
         {
             self.redraw_own(drawing);
         }
@@ -688,6 +689,7 @@ impl Display {
 
 fn own_drawing(
     globals: &GlobalList,
+    compositor: &WlCompositor,
     queue: &mut EventQueue<Heard>,
     heard: &mut Heard,
     dmabuf: Option<&ZwpLinuxDmabufV1>,
@@ -697,15 +699,24 @@ fn own_drawing(
     let feedback = dmabuf
         .filter(|dmabuf| dmabuf.version() >= 4)
         .map(|dmabuf| dmabuf.get_default_feedback(&handle, ()));
+    let bound = drawing::Bound {
+        compositor: compositor.clone(),
+        shm: shm.cloned(),
+        fractional: globals.bind(&handle, 1..=1, ()).ok(),
+        viewporter: globals.bind(&handle, 1..=1, ()).ok(),
+        effects: {
+            let blurs = Arc::new(AtomicBool::new(false));
+            globals
+                .bind(&handle, 1..=1, Arc::clone(&blurs))
+                .ok()
+                .map(|manager| (manager, blurs))
+        },
+    };
+    // The device and what blurs, as the compositor tells them.
     queue.roundtrip(heard)?;
     if let Some(feedback) = feedback {
         feedback.destroy();
     }
-    let bound = drawing::Bound {
-        shm: shm.cloned(),
-        fractional: globals.bind(&handle, 1..=1, ()).ok(),
-        viewporter: globals.bind(&handle, 1..=1, ()).ok(),
-    };
     Ok(OwnDrawing::open(heard.main_device, bound, handle)?)
 }
 

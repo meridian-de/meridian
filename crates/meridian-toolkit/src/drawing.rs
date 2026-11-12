@@ -6,6 +6,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     fs::File,
     io,
     num::NonZeroU32,
@@ -31,8 +32,8 @@ use meridian_renderer::{
     gpu,
     icon::Icons,
     raster::Rasterizer,
-    rounded::Radii,
-    scene::{self, History, Tracker},
+    rounded::{Radii, RoundedRect},
+    scene::{self, History, Id, Tracker},
     target::Target,
     text::{Glyphs, Hinting},
 };
@@ -44,10 +45,15 @@ use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
     protocol::{
         wl_buffer::{self, WlBuffer},
+        wl_compositor::WlCompositor,
         wl_output::WlOutput,
         wl_shm::{self, WlShm},
         wl_surface::WlSurface,
     },
+};
+use wayland_protocols::ext::background_effect::v1::client::{
+    ext_background_effect_manager_v1::{self, ExtBackgroundEffectManagerV1},
+    ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
 };
 use wayland_protocols::wp::{
     fractional_scale::v1::client::{
@@ -73,10 +79,11 @@ pub(crate) struct Look {
     pub(crate) hinting: Hinting,
     pub(crate) icon_theme: String,
     pub(crate) pace: Pace,
+    pub(crate) glass: [f32; 4],
 }
 
 impl Look {
-    pub(crate) fn of(rendering: &meridian_style::Rendering) -> Self {
+    pub(crate) fn of(rendering: &meridian_style::Rendering, glass: [f32; 4]) -> Self {
         let icon_theme = if rendering.icon_theme.is_empty() {
             Self::default().icon_theme
         } else {
@@ -94,6 +101,7 @@ impl Look {
                 },
                 reduced: rendering.reduced_motion,
             },
+            glass: [glass[0], glass[1], glass[2], 1.0],
         }
     }
 }
@@ -104,6 +112,7 @@ impl Default for Look {
             hinting: Hinting::default(),
             icon_theme: String::from("hicolor"),
             pace: Pace::default(),
+            glass: [1.0; 4],
         }
     }
 }
@@ -128,9 +137,11 @@ pub(crate) enum DrawError {
 }
 
 pub(crate) struct Bound {
+    pub(crate) compositor: WlCompositor,
     pub(crate) shm: Option<WlShm>,
     pub(crate) fractional: Option<WpFractionalScaleManagerV1>,
     pub(crate) viewporter: Option<WpViewporter>,
+    pub(crate) effects: Option<(ExtBackgroundEffectManagerV1, Arc<AtomicBool>)>,
 }
 
 pub(crate) struct OwnDrawing {
@@ -302,6 +313,9 @@ impl OwnDrawing {
             attached: Cell::new(false),
             frame: Cell::new(None),
             framing: RefCell::default(),
+            effect: RefCell::default(),
+            blurred: RefCell::default(),
+            bases: RefCell::default(),
         });
         let mut canvases = self.canvases.borrow_mut();
         canvases.retain(|canvas| canvas.strong_count() > 0);
@@ -366,7 +380,12 @@ pub(crate) struct OwnCanvas {
     attached: Cell<bool>,
     frame: Cell<Option<Frame>>,
     framing: RefCell<Framing>,
+    effect: RefCell<Option<ExtBackgroundEffectSurfaceV1>>,
+    blurred: RefCell<Vec<Bounds>>,
+    bases: RefCell<HashMap<Id, Id>>,
 }
+
+type Bounds = (i32, i32, i32, i32);
 
 #[derive(Default)]
 struct Framing {
@@ -523,6 +542,7 @@ impl OwnCanvas {
             let resources = drawing.resources.borrow();
             canvas::elements(model, &resources, renderer, spot, painting)
         };
+        elements.extend(self.glass(&model.glass, spot.scale));
         if let Some(frame) = frame {
             let painting = Painting {
                 shape: None,
@@ -552,6 +572,70 @@ impl OwnCanvas {
             None => {}
         }
         Ok(())
+    }
+
+    fn glass(
+        &self,
+        panes: &[canvas::GlassPane],
+        scale: Scale<f64>,
+    ) -> Vec<meridian_renderer::OutputElement> {
+        let drawing = &*self.drawing;
+        let blurs = drawing
+            .bound
+            .effects
+            .as_ref()
+            .filter(|(_, blurs)| blurs.load(Ordering::Relaxed));
+        let mut bases = self.bases.borrow_mut();
+        if let Some((manager, _)) = blurs {
+            bases.clear();
+            let region: Vec<Bounds> = panes.iter().flat_map(|pane| strips(&pane.shape)).collect();
+            if *self.blurred.borrow() != region {
+                let mut effect = self.effect.borrow_mut();
+                let effect = effect.get_or_insert_with(|| {
+                    manager.get_background_effect(&self.surface, &drawing.handle, ())
+                });
+                if region.is_empty() {
+                    effect.set_blur_region(None);
+                } else {
+                    let made = drawing.bound.compositor.create_region(&drawing.handle, ());
+                    for &(x, y, width, height) in &region {
+                        made.add(x, y, width, height);
+                    }
+                    effect.set_blur_region(Some(&made));
+                    made.destroy();
+                }
+                self.blurred.replace(region);
+            }
+            return Vec::new();
+        }
+        if let Some(effect) = self.effect.borrow_mut().take() {
+            effect.destroy();
+            self.blurred.borrow_mut().clear();
+        }
+        bases.retain(|pane, _| panes.iter().any(|shown| shown.id == *pane));
+        let look = drawing.look.borrow();
+        panes
+            .iter()
+            .map(|pane| {
+                let id = *bases.entry(pane.id).or_default();
+                let rect = pane.shape.rect.to_f64();
+                let [top_left, top_right, bottom_right, bottom_left] =
+                    pane.shape.radii.map(|radius| f64::from(radius.max(0)));
+                RoundedRect::new(
+                    id,
+                    rect,
+                    look.glass,
+                    Radii {
+                        top_left,
+                        top_right,
+                        bottom_right,
+                        bottom_left,
+                    },
+                    pane.shape.opacity,
+                )
+                .element(scale)
+            })
+            .collect()
     }
 
     fn shadow(
@@ -814,8 +898,48 @@ fn framed(frame: Frame, (width, height): (u32, u32)) -> Vec<Edit> {
     ]
 }
 
+fn strips(shape: &meridian_renderer::glass::Shape) -> Vec<Bounds> {
+    let rect = shape.rect;
+    let (x, y, width, height) = (rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);
+    if width <= 0 || height <= 0 {
+        return Vec::new();
+    }
+    let [top_left, top_right, bottom_right, bottom_left] = shape
+        .radii
+        .map(|radius| radius.clamp(0, width.min(height) / 2));
+    // How far in from its side a corner of `radius` is, `row` rows in from
+    // its end.
+    let inset = |radius: i32, row: i32| {
+        if row >= radius {
+            return 0;
+        }
+        let from = f64::from(radius - row) - 0.5;
+        let radius = f64::from(radius);
+        (radius - (radius * radius - from * from).max(0.0).sqrt()).round() as i32
+    };
+    let mut strips = Vec::new();
+    let top = top_left.max(top_right);
+    let bottom = bottom_left.max(bottom_right);
+    for row in 0..top.min(height) {
+        let (left, right) = (inset(top_left, row), inset(top_right, row));
+        strips.push((x + left, y + row, width - left - right, 1));
+    }
+    let middle = height - top - bottom;
+    if middle > 0 {
+        strips.push((x, y + top, width, middle));
+    }
+    for row in 0..bottom.min(height - top) {
+        let (left, right) = (inset(bottom_left, row), inset(bottom_right, row));
+        strips.push((x + left, y + height - 1 - row, width - left - right, 1));
+    }
+    strips
+}
+
 impl Drop for OwnCanvas {
     fn drop(&mut self) {
+        if let Some(effect) = self.effect.get_mut().take() {
+            effect.destroy();
+        }
         if let Some((fractional, viewport)) = &self.scaled {
             fractional.destroy();
             viewport.destroy();
@@ -849,6 +973,27 @@ wayland_client::delegate_noop!(Heard: ignore WpFractionalScaleManagerV1);
 wayland_client::delegate_noop!(Heard: ignore WpViewporter);
 wayland_client::delegate_noop!(Heard: ignore WpViewport);
 
+impl Dispatch<ExtBackgroundEffectManagerV1, Arc<AtomicBool>> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &ExtBackgroundEffectManagerV1,
+        event: ext_background_effect_manager_v1::Event,
+        blurs: &Arc<AtomicBool>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let ext_background_effect_manager_v1::Event::Capabilities { flags } = event {
+            let blur = flags.into_result().is_ok_and(|flags| {
+                flags.contains(ext_background_effect_manager_v1::Capability::Blur)
+            });
+            blurs.store(blur, Ordering::Relaxed);
+            heard.changed = true;
+        }
+    }
+}
+
+wayland_client::delegate_noop!(Heard: ignore ExtBackgroundEffectSurfaceV1);
+
 impl Dispatch<WlBuffer, Arc<AtomicBool>> for Heard {
     fn event(
         _: &mut Self,
@@ -861,5 +1006,41 @@ impl Dispatch<WlBuffer, Arc<AtomicBool>> for Heard {
         if let wl_buffer::Event::Release = event {
             busy.store(false, Ordering::Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_renderer::{
+        geometry::{Point, Rectangle, Size},
+        glass::Shape,
+    };
+
+    use super::strips;
+
+    fn shape(width: i32, height: i32, radii: [i32; 4]) -> Shape {
+        Shape {
+            rect: Rectangle::new(Point::from((5, 7)), Size::from((width, height))),
+            radii,
+            opacity: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_square_pane_is_one_strip_and_a_rounded_one_steps_in_at_its_corners() {
+        assert_eq!(strips(&shape(10, 6, [0; 4])), [(5, 7, 10, 6)]);
+        assert_eq!(
+            strips(&shape(10, 8, [3, 0, 3, 0])),
+            [
+                (6, 7, 9, 1),
+                (5, 8, 10, 1),
+                (5, 9, 10, 1),
+                (5, 10, 10, 2),
+                (5, 14, 9, 1),
+                (5, 13, 10, 1),
+                (5, 12, 10, 1),
+            ]
+        );
+        assert!(strips(&shape(0, 6, [3; 4])).is_empty());
     }
 }
