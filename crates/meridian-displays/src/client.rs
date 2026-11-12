@@ -732,6 +732,7 @@ impl Dispatch<MeridianHdrDisplayV1, ObjectId> for State {
                     entry.answer = Some(false);
                 }
             }
+            _ => {}
         }
     }
 }

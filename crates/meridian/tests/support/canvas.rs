@@ -2,11 +2,6 @@
 //! from the test's own thread: edits sent, committed and answered one
 //! round trip at a time.
 
-#![allow(
-    clippy::wildcard_imports,
-    reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
-)]
-
 use std::{
     io::Write,
     os::{fd::AsFd, unix::fs::FileExt},
@@ -38,17 +33,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_surface_v1::{self, Anchor, ZwlrLayerSurfaceV1},
 };
 
-pub mod protocol {
-    use wayland_client::{self, protocol::*};
-
-    pub mod __interfaces {
-        use wayland_client::{backend as wayland_backend, protocol::__interfaces::*};
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-canvas-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-canvas-v1.xml");
-}
+pub use meridian_protocols::canvas::client as protocol;
 
 use protocol::{
     meridian_canvas_copy_v1::{self, MeridianCanvasCopyV1},
@@ -539,12 +524,12 @@ impl Dispatch<MeridianCanvasV1, ()> for Told {
         match event {
             meridian_canvas_v1::Event::Started { .. } => told.started += 1,
             meridian_canvas_v1::Event::Settled { cookie } => told.settled.push(cookie),
-            meridian_canvas_v1::Event::Covered { .. } => {}
             meridian_canvas_v1::Event::Behind { light } => told.behind.push(light),
             meridian_canvas_v1::Event::Tinted { red, green, blue } => {
                 told.tinted.push(Some([red, green, blue]));
             }
             meridian_canvas_v1::Event::Untinted => told.tinted.push(None),
+            _ => {}
         }
     }
 }
@@ -558,7 +543,9 @@ impl Dispatch<MeridianCanvasFontV1, ()> for Told {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_canvas_font_v1::Event::Failed { reason } = event;
+        let meridian_canvas_font_v1::Event::Failed { reason } = event else {
+            return;
+        };
         told.failed.push(reason);
     }
 }
@@ -577,6 +564,7 @@ impl Dispatch<MeridianCanvasImageV1, ()> for Told {
             meridian_canvas_image_v1::Event::Ready { width, height } => {
                 told.ready.push((width, height));
             }
+            _ => {}
         }
     }
 }
@@ -593,6 +581,7 @@ impl Dispatch<MeridianCanvasCopyV1, ()> for Told {
         told.copied = Some(match event {
             meridian_canvas_copy_v1::Event::Done => Ok(()),
             meridian_canvas_copy_v1::Event::Failed { reason } => Err(reason),
+            _ => return,
         });
     }
 }

@@ -13,22 +13,7 @@ use self::protocol::{
     meridian_hdr_manager_v1::MeridianHdrManagerV1,
 };
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
-    )]
-
-    use wayland_client;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-hdr-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-hdr-v1.xml");
-}
+use meridian_protocols::hdr::client as protocol;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Heard {
@@ -115,6 +100,7 @@ impl Dispatch<MeridianHdrDisplayV1, ()> for Heards {
             meridian_hdr_display_v1::Event::Done => Heard::Done,
             meridian_hdr_display_v1::Event::Failed => Heard::Failed,
             meridian_hdr_display_v1::Event::Gone => Heard::Gone,
+            _ => return,
         });
     }
 }

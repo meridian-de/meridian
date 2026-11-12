@@ -450,6 +450,7 @@ impl Dispatch<MeridianCanvasImageV1, ImageId> for Heard {
                 tracing::warn!("the compositor cannot picture an output: {reason}");
                 None
             }
+            _ => return,
         };
         heard.pictured.push((*id, size));
     }

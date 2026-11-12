@@ -726,7 +726,9 @@ impl Dispatch<MeridianCanvasFontV1, PathBuf> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_canvas_font_v1::Event::Failed { reason } = event;
+        let meridian_canvas_font_v1::Event::Failed { reason } = event else {
+            return;
+        };
         tracing::warn!("the compositor cannot read {}: {reason}", path.display());
     }
 }

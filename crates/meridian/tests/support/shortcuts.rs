@@ -10,22 +10,7 @@ use wayland_client::{
     protocol::wl_registry,
 };
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
-    )]
-
-    use wayland_client;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-shortcuts-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-shortcuts-v1.xml");
-}
+use meridian_protocols::shortcuts::client as protocol;
 
 pub use protocol::meridian_shortcut_v1::MeridianShortcutV1;
 use protocol::{meridian_shortcut_v1, meridian_shortcuts_v1::MeridianShortcutsV1};
@@ -118,6 +103,7 @@ impl Dispatch<MeridianShortcutV1, ()> for Heard {
             meridian_shortcut_v1::Event::Refused => Told::Refused,
             meridian_shortcut_v1::Event::Pressed { .. } => Told::Pressed,
             meridian_shortcut_v1::Event::Released { .. } => Told::Released,
+            _ => return,
         };
         heard.0.push((shortcut.id(), told));
     }

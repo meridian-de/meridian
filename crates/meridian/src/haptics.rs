@@ -190,14 +190,18 @@ impl Requests<MeridianHapticsV1> for Bound {
         match request {
             meridian_haptics_v1::Request::Feel {
                 feel: WEnum::Value(asked),
-            } => state.feel(match asked {
-                meridian_haptics_v1::Feel::Press => Feel::Press,
-                meridian_haptics_v1::Feel::Edge => Feel::Edge,
-                meridian_haptics_v1::Feel::Key => Feel::Key,
-                meridian_haptics_v1::Feel::Control => Feel::Control,
-                meridian_haptics_v1::Feel::Notification => Feel::Notification,
-                meridian_haptics_v1::Feel::Urgent => Feel::Urgent,
-            }),
+            } => {
+                let feel = match asked {
+                    meridian_haptics_v1::Feel::Press => Feel::Press,
+                    meridian_haptics_v1::Feel::Edge => Feel::Edge,
+                    meridian_haptics_v1::Feel::Key => Feel::Key,
+                    meridian_haptics_v1::Feel::Control => Feel::Control,
+                    meridian_haptics_v1::Feel::Notification => Feel::Notification,
+                    meridian_haptics_v1::Feel::Urgent => Feel::Urgent,
+                    _ => return,
+                };
+                state.feel(feel);
+            }
             meridian_haptics_v1::Request::Stop => state.stop_feeling(),
             _ => {}
         }

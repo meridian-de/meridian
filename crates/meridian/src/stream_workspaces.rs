@@ -173,7 +173,7 @@ impl Requests<MeridianStreamWorkspaceV1> for Given {
                     state.show_stream(workspace);
                 }
             }
-            Request::Destroy => {}
+            _ => {}
         }
         state.queue_frame();
     }

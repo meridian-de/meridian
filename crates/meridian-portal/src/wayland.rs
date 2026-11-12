@@ -500,7 +500,9 @@ impl Dispatch<MeridianLayoutV1, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_layout_v1::Event::Mobile { output } = event;
+        let meridian_layout_v1::Event::Mobile { output } = event else {
+            return;
+        };
         state.mobile = output;
     }
 }

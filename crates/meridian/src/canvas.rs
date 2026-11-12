@@ -539,7 +539,7 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                 );
                 self.picture_output(state, object, handle, &output, paint_cursors != 0);
             }
-            meridian_canvas_manager_v1::Request::Destroy => {}
+            _ => {}
         }
     }
 }
@@ -817,7 +817,7 @@ impl Requests<MeridianCanvasV1> for Object {
                 let icon = Rectangle::new((x, y).into(), (width, height).into());
                 state.launch_from(&self.0, Serial::from(serial), icon);
             }
-            meridian_canvas_v1::Request::Destroy => {}
+            _ => {}
         }
     }
 

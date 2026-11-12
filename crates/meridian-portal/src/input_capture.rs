@@ -405,6 +405,7 @@ impl Captures {
                     let _ = waiting.send(None);
                 }
             }
+            _ => {}
         }
     }
 

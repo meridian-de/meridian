@@ -20,6 +20,7 @@ icu_normalizer.workspace = true
 meridian-canvas.workspace = true
 meridian-i18n.workspace = true
 meridian-motion.workspace = true
+meridian-protocols = { workspace = true, features = ["client"] }
 meridian-style = { workspace = true, features = ["gio"] }
 meridian-text.workspace = true
 png.workspace = true
@@ -29,7 +30,6 @@ tracing.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["staging", "unstable"] }
 wayland-protocols-wlr.workspace = true
-wayland-scanner.workspace = true
 xkbcommon.workspace = true
 zeroize.workspace = true
 

@@ -63,25 +63,7 @@ use wayland_protocols::{
     },
 };
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        clippy::single_component_path_imports,
-        reason = "wayland-scanner's code needs these in scope, where an expect is never fulfilled"
-    )]
-
-    use wayland_client;
-    use wayland_protocols::xdg::shell::client::*;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        use wayland_protocols::xdg::shell::client::__interfaces::*;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-stream-workspace-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-stream-workspace-v1.xml");
-}
+use meridian_protocols::stream_workspace::client as protocol;
 
 use protocol::{
     meridian_stream_workspace_v1::{self, MeridianStreamWorkspaceV1},
@@ -773,6 +755,7 @@ impl Dispatch<MeridianStreamWorkspaceV1, ()> for State {
             meridian_stream_workspace_v1::Event::Disconnect => state.asked.push(Asked::Disconnect),
             meridian_stream_workspace_v1::Event::Connect => state.asked.push(Asked::Connect),
             meridian_stream_workspace_v1::Event::End => state.asked.push(Asked::End),
+            _ => {}
         }
     }
 }

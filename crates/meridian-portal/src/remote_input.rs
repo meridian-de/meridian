@@ -184,6 +184,7 @@ impl RemoteInput {
                         tracing::warn!("the compositor gave no connection to emulate input with");
                         None
                     }
+                    _ => return,
                 };
                 let waiting = inner.borrow_mut().connecting.pop_front();
                 if let Some(waiting) = waiting {

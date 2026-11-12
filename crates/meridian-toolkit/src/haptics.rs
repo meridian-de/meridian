@@ -70,7 +70,9 @@ impl Dispatch<MeridianHapticsV1, ()> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_haptics_v1::Event::Motor { present } = event;
+        let meridian_haptics_v1::Event::Motor { present } = event else {
+            return;
+        };
         let present = present != 0;
         heard.motor_changed |= heard.motor != present;
         heard.motor = present;

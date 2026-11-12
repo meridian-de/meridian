@@ -19,22 +19,7 @@ use wayland_client::{
     protocol::wl_registry,
 };
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
-    )]
-
-    use wayland_client;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-input-capture-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-input-capture-v1.xml");
-}
+use meridian_protocols::input_capture::client as protocol;
 
 pub use protocol::meridian_input_capture_v1::Capability;
 use protocol::{
@@ -287,6 +272,7 @@ impl Dispatch<MeridianInputCaptureSessionV1, ()> for Heard {
             Event::Disabled => heard.disabled += 1,
             Event::Connection { fd } => heard.connection = Some(fd),
             Event::Failed => panic!("no connection"),
+            _ => {}
         }
     }
 }

@@ -223,8 +223,9 @@ keys instead, with a summary and a description that say what the key does.
 
 ## Meridian's protocols
 
-`protocols/` holds Meridian's own Wayland protocols, under the MIT licence so
-any client or compositor can implement them:
+`crates/meridian-protocols/protocols/` holds Meridian's own Wayland protocols,
+under the MIT licence so any client or compositor can implement them; the
+crate around them makes their client and server code:
 
 | Protocol | For |
 | --- | --- |

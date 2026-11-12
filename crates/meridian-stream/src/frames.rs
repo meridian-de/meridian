@@ -25,25 +25,7 @@ use wayland_client::{
     },
 };
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        clippy::single_component_path_imports,
-        reason = "wayland-scanner's code needs these in scope, where an expect is never fulfilled"
-    )]
-
-    use wayland_client;
-    use wayland_client::protocol::*;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        use wayland_client::protocol::__interfaces::*;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-frames-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-frames-v1.xml");
-}
+use meridian_protocols::frames::client as protocol;
 
 use protocol::{
     meridian_frames_v1::{self, MeridianFramesV1},
@@ -390,6 +372,7 @@ impl Dispatch<MeridianOutputFramesV1, ()> for State {
             meridian_output_frames_v1::Event::PointerHeld { held } => {
                 state.events.push(Event::PointerHeld(held != 0));
             }
+            _ => {}
         }
     }
 }
@@ -432,7 +415,9 @@ impl Dispatch<MeridianFramesV1, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_frames_v1::Event::Device { device } = event;
+        let meridian_frames_v1::Event::Device { device } = event else {
+            return;
+        };
         state.device = device.try_into().ok().map(u64::from_ne_bytes);
     }
 }

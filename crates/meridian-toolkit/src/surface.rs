@@ -1370,6 +1370,7 @@ impl Dispatch<MeridianCanvasCopyV1, CopyTold> for Heard {
         let copied = match event {
             meridian_canvas_copy_v1::Event::Done => Ok(()),
             meridian_canvas_copy_v1::Event::Failed { reason } => Err(CopyError::Refused(reason)),
+            _ => return,
         };
         *told.lock().unwrap_or_else(PoisonError::into_inner) = Some(copied);
         heard.changed = true;

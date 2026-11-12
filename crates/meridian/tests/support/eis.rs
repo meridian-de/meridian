@@ -22,22 +22,7 @@ use wayland_client::{
     protocol::wl_registry,
 };
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
-    )]
-
-    use wayland_client;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-eis-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-eis-v1.xml");
-}
+use meridian_protocols::eis::client as protocol;
 
 use protocol::{
     meridian_eis_session_v1::{self, MeridianEisSessionV1},
@@ -410,6 +395,7 @@ impl Dispatch<MeridianEisSessionV1, ()> for Asking {
         match event {
             meridian_eis_session_v1::Event::Connection { fd } => *asking = Asking::Given(fd),
             meridian_eis_session_v1::Event::Failed => *asking = Asking::Failed,
+            _ => {}
         }
     }
 }

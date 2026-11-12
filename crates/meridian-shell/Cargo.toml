@@ -30,6 +30,7 @@ meridian-media.workspace = true
 meridian-modem.workspace = true
 meridian-motion.workspace = true
 meridian-paired.workspace = true
+meridian-protocols = { workspace = true, features = ["client"] }
 meridian-tailscale.workspace = true
 meridian-toolkit.workspace = true
 meridian-typing.workspace = true
@@ -45,7 +46,6 @@ wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 wayland-protocols-misc.workspace = true
 wayland-protocols-wlr.workspace = true
-wayland-scanner.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

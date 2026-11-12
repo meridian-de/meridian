@@ -53,6 +53,7 @@ meridian-media = { path = "crates/meridian-media" }
 meridian-modem = { path = "crates/meridian-modem" }
 meridian-motion = { path = "crates/meridian-motion" }
 meridian-paired = { path = "crates/meridian-paired" }
+meridian-protocols = { path = "crates/meridian-protocols" }
 meridian-realtime = { path = "crates/meridian-realtime" }
 meridian-renderer = { path = "crates/meridian-renderer" }
 meridian-style = { path = "crates/meridian-style" }
@@ -87,6 +88,7 @@ wayland-protocols = { version = "0.32", features = ["client"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-scanner = "0.31"
+wayland-server = "0.31"
 xkbcommon = "0.9"
 zeroize = "1.8"
 

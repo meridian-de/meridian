@@ -2567,6 +2567,7 @@ dependencies = [
  "meridian-kms",
  "meridian-malloc",
  "meridian-motion",
+ "meridian-protocols",
  "meridian-realtime",
  "meridian-renderer",
  "meridian-style",
@@ -2593,7 +2594,6 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
- "wayland-scanner",
  "wayland-server",
  "x11rb",
  "xcursor",
@@ -2690,9 +2690,9 @@ version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
+ "meridian-protocols",
  "wayland-client",
  "wayland-protocols-wlr",
- "wayland-scanner",
 ]
 
 [[package]]
@@ -2964,7 +2964,6 @@ dependencies = [
 name = "meridian-portal"
 version = "0.1.0"
 dependencies = [
- "bitflags 2.13.2",
  "drm",
  "futures-channel",
  "futures-util",
@@ -2979,6 +2978,7 @@ dependencies = [
  "meridian-displays",
  "meridian-i18n",
  "meridian-malloc",
+ "meridian-protocols",
  "meridian-testing",
  "meridian-toolkit",
  "meridian-watchdog",
@@ -2992,8 +2992,19 @@ dependencies = [
  "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
- "wayland-scanner",
  "zeroize",
+]
+
+[[package]]
+name = "meridian-protocols"
+version = "0.1.0"
+dependencies = [
+ "bitflags 2.13.2",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]
@@ -3114,6 +3125,7 @@ dependencies = [
  "meridian-modem",
  "meridian-motion",
  "meridian-paired",
+ "meridian-protocols",
  "meridian-tailscale",
  "meridian-testing",
  "meridian-toolkit",
@@ -3131,7 +3143,6 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
- "wayland-scanner",
  "zeroize",
 ]
 
@@ -3140,7 +3151,6 @@ name = "meridian-stream"
 version = "0.1.0"
 dependencies = [
  "ash",
- "bitflags 2.13.2",
  "clap",
  "evdev",
  "getrandom 0.4.3",
@@ -3153,6 +3163,7 @@ dependencies = [
  "meridian-dm",
  "meridian-i18n",
  "meridian-paired",
+ "meridian-protocols",
  "meridian-realtime",
  "meridian-testing",
  "meridian-video",
@@ -3172,7 +3183,6 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
- "wayland-scanner",
  "zeroize",
 ]
 
@@ -3248,6 +3258,7 @@ dependencies = [
  "meridian-canvas",
  "meridian-i18n",
  "meridian-motion",
+ "meridian-protocols",
  "meridian-style",
  "meridian-testing",
  "meridian-text",
@@ -3259,7 +3270,6 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
- "wayland-scanner",
  "xkbcommon",
  "zeroize",
 ]

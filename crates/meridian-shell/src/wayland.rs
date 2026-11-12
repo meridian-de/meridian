@@ -816,6 +816,7 @@ impl Dispatch<MeridianWindowBoxV1, u32> for State {
                 state.changes.windows |= complete;
                 return;
             }
+            _ => {}
         }
         let complete = toplevel.complete;
         state.changes.moved |= complete;
@@ -919,6 +920,7 @@ impl Dispatch<MeridianWindowIconV1, u32> for State {
                 toplevel.window.icon_image = toplevel.pending_icon_image.take();
                 toplevel.complete
             }
+            _ => return,
         };
         state.changes.windows |= changed;
     }

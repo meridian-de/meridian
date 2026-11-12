@@ -218,7 +218,9 @@ impl Dispatch<MeridianLayoutV1, ()> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_layout_v1::Event::Mobile { output } = event;
+        let meridian_layout_v1::Event::Mobile { output } = event else {
+            return;
+        };
         if heard.outputs.mobile != output {
             heard.outputs.mobile = output;
             heard.outputs_changed = true;

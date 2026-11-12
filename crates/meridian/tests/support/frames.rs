@@ -9,24 +9,7 @@ use wayland_client::{
     protocol::{wl_output::WlOutput, wl_registry},
 };
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
-    )]
-
-    use wayland_client;
-    use wayland_client::protocol::*;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        use wayland_client::protocol::__interfaces::*;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-frames-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-frames-v1.xml");
-}
+use meridian_protocols::frames::client as protocol;
 
 use protocol::{
     meridian_frames_v1::{self, MeridianFramesV1},
@@ -175,9 +158,6 @@ impl Dispatch<MeridianOutputFramesV1, ()> for Client {
             let _ = connection.flush();
         }
         match event {
-            meridian_output_frames_v1::Event::Device { .. }
-            | meridian_output_frames_v1::Event::Display { .. }
-            | meridian_output_frames_v1::Event::PointerHeld { .. } => {}
             meridian_output_frames_v1::Event::Image {
                 index,
                 width,
@@ -222,6 +202,7 @@ impl Dispatch<MeridianOutputFramesV1, ()> for Client {
             meridian_output_frames_v1::Event::Stopped => {
                 let _ = client.told.send(Told::Stopped);
             }
+            _ => {}
         }
     }
 }
@@ -261,7 +242,9 @@ impl Dispatch<MeridianFramesV1, ()> for GpuTold {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_frames_v1::Event::Device { device } = event;
+        let meridian_frames_v1::Event::Device { device } = event else {
+            return;
+        };
         told.0 = device.try_into().ok().map(u64::from_ne_bytes);
     }
 }

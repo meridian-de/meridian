@@ -79,7 +79,9 @@ impl Requests<MeridianLayoutV1> for Bound {
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, State>,
     ) {
-        let meridian_layout_v1::Request::Destroy = request;
+        let meridian_layout_v1::Request::Destroy = request else {
+            return;
+        };
     }
 
     fn destroyed(&self, state: &mut State, _client: ClientId, resource: &MeridianLayoutV1) {

@@ -9,22 +9,7 @@ use wayland_client::{
     protocol::wl_registry,
 };
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        reason = "wayland-scanner's code needs the interfaces in scope"
-    )]
-
-    use wayland_client;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-layout-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-layout-v1.xml");
-}
+use meridian_protocols::layout::client as protocol;
 
 use protocol::meridian_layout_v1::{self, MeridianLayoutV1};
 
@@ -69,7 +54,9 @@ impl Dispatch<MeridianLayoutV1, ()> for Told {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_layout_v1::Event::Mobile { output } = event;
+        let meridian_layout_v1::Event::Mobile { output } = event else {
+            return;
+        };
         told.0.push(output);
     }
 }

@@ -25,23 +25,7 @@ use wayland_client::{
 
 use crate::{net::input::Input, serve::clock_us};
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        clippy::single_component_path_imports,
-        reason = "wayland-scanner's code needs these in scope, where an expect is never fulfilled"
-    )]
-
-    use wayland_client;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-eis-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-eis-v1.xml");
-}
+use meridian_protocols::eis::client as protocol;
 
 use protocol::{
     meridian_eis_session_v1::{self, MeridianEisSessionV1},
@@ -457,6 +441,7 @@ impl Dispatch<MeridianEisSessionV1, ()> for Session {
         match event {
             meridian_eis_session_v1::Event::Connection { fd } => session.connection = Some(fd),
             meridian_eis_session_v1::Event::Failed => session.failed = true,
+            _ => {}
         }
     }
 }

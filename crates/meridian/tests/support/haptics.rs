@@ -9,22 +9,7 @@ use wayland_client::{
     protocol::wl_registry,
 };
 
-mod protocol {
-    #![allow(
-        clippy::wildcard_imports,
-        reason = "wayland-scanner's code needs the interfaces in scope, where an expect is never fulfilled"
-    )]
-
-    use wayland_client;
-
-    pub mod __interfaces {
-        use wayland_client::backend as wayland_backend;
-        wayland_scanner::generate_interfaces!("../../protocols/meridian-haptics-v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("../../protocols/meridian-haptics-v1.xml");
-}
+use meridian_protocols::haptics::client as protocol;
 
 pub use protocol::meridian_haptics_v1::Feel;
 use protocol::meridian_haptics_v1::{self, MeridianHapticsV1};
@@ -100,7 +85,9 @@ impl Dispatch<MeridianHapticsV1, ()> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let meridian_haptics_v1::Event::Motor { present } = event;
+        let meridian_haptics_v1::Event::Motor { present } = event else {
+            return;
+        };
         heard.0.push(present != 0);
     }
 }

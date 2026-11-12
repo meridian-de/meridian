@@ -39,7 +39,8 @@ Before a change goes in:
     crates/meridian-motion/       the springs animations run on
     crates/meridian-i18n/         the gettext catalogue and gettext_f/ngettext_f
     crates/meridian-testing/      a private session for tests: compositor, buses, settings
-    protocols/                    Meridian's own Wayland protocols
+    crates/meridian-renderer/     draws scenes, canvases, text, icons and glass on the GPU
+    crates/meridian-protocols/    Meridian's own Wayland protocols, as client and server code
     data/                         desktop entries, schemas, services, PAM files, udev rule
     po/                           the translation template and catalogues
 

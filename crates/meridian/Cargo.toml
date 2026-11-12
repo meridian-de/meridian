@@ -39,6 +39,7 @@ meridian-i18n.workspace = true
 meridian-kms.workspace = true
 meridian-malloc.workspace = true
 meridian-motion.workspace = true
+meridian-protocols = { workspace = true, features = ["server"] }
 meridian-realtime.workspace = true
 meridian-renderer.workspace = true
 meridian-style = { workspace = true, features = ["gio"] }
@@ -62,8 +63,7 @@ wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["server", "staging", "unstable"] }
 wayland-protocols-misc = { workspace = true, features = ["server"] }
 wayland-protocols-wlr = { workspace = true, features = ["server"] }
-wayland-scanner.workspace = true
-wayland-server = "0.31"
+wayland-server.workspace = true
 x11rb = { version = "0.13", features = ["composite", "render", "res", "xfixes"] }
 xcursor = "0.3"
 xkbcommon.workspace = true
@@ -72,6 +72,7 @@ xkbcommon.workspace = true
 meridian-glsl.workspace = true
 
 [dev-dependencies]
+meridian-protocols = { workspace = true, features = ["client"] }
 meridian-testing.workspace = true
 meridian-toolkit.workspace = true
 rustix = { workspace = true, features = ["event", "time"] }
@@ -80,7 +81,7 @@ wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 wayland-protocols-misc.workspace = true
 wayland-protocols-wlr = { workspace = true, features = ["server"] }
-wayland-server = "0.31"
+wayland-server.workspace = true
 
 [lints]
 workspace = true

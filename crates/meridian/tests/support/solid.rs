@@ -2810,6 +2810,7 @@ impl Dispatch<meridian_stream_workspace_v1::MeridianStreamWorkspaceV1, ()> for C
             meridian_stream_workspace_v1::Event::Disconnect => Heard::DisconnectAsked,
             meridian_stream_workspace_v1::Event::Connect => Heard::ConnectAsked,
             meridian_stream_workspace_v1::Event::End => Heard::Ended,
+            _ => return,
         });
     }
 }

@@ -11,9 +11,9 @@ publish = false
 [dependencies]
 gio.workspace = true
 glib.workspace = true
+meridian-protocols = { workspace = true, features = ["client"] }
 wayland-client.workspace = true
 wayland-protocols-wlr.workspace = true
-wayland-scanner.workspace = true
 
 [lints]
 workspace = true
