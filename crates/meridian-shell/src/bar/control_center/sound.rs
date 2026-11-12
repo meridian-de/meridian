@@ -14,7 +14,7 @@ use meridian_toolkit::{
 
 use super::{
     Event, Page,
-    controls::{TILE, TILE_SYMBOL},
+    controls::Tiles,
     parts::{SYMBOL, choice, page},
 };
 use crate::{
@@ -33,6 +33,7 @@ const TILE_SIDES: Sides = Sides {
 };
 const ROW_SPACING: f32 = 5.0;
 const SLIDER_ICON: f32 = 28.0;
+const SLIDER_SYMBOL: f32 = 18.0;
 
 type Displays = Vec<(String, f64, bool)>;
 
@@ -168,7 +169,7 @@ impl Bars {
             .spacing(ROW_SPACING)
         };
         let bright = |slider: View<Message>| {
-            slider_row(icon("display-brightness-symbolic", TILE_SYMBOL), slider)
+            slider_row(icon("display-brightness-symbolic", SLIDER_SYMBOL), slider)
         };
         let named = |name: &str| {
             label(self.display_title(name))
@@ -198,12 +199,12 @@ impl Bars {
             let slider = Slider::Peak(name.clone());
             let value = self.slid(&slider, *level);
             rows.push(slider_row(
-                icon("display-hdr-symbolic", TILE_SYMBOL).tooltip(title.clone()),
+                icon("display-hdr-symbolic", SLIDER_SYMBOL).tooltip(title.clone()),
                 self.slider(style, slider, value, 1.0)
                     .accessible_name(title),
             ));
         }
-        slider_tile(style, rows)
+        slider_tile(style, self.tiles(), rows)
     }
 
     pub(super) fn display_title(&self, connector: &str) -> String {
@@ -215,7 +216,7 @@ impl Bars {
 
     pub(super) fn sound_view(&self, style: &Style) -> View<Message> {
         let Some((volume, silent)) = self.center.volume() else {
-            return slider_tile(style, Vec::new());
+            return slider_tile(style, self.tiles(), Vec::new());
         };
         let audio = self.center.services.audio.as_ref();
         let top = self.top_volume().max(volume);
@@ -278,7 +279,7 @@ impl Bars {
             }
             rows.push(row(input_row).spacing(ROW_SPACING));
         }
-        slider_tile(style, rows)
+        slider_tile(style, self.tiles(), rows)
     }
 
     pub(super) fn devices_page(&self, style: &Style, inputs: bool) -> View<Message> {
@@ -546,12 +547,12 @@ impl Bars {
     }
 }
 
-fn slider_tile(style: &Style, rows: Vec<View<Message>>) -> View<Message> {
+fn slider_tile(style: &Style, tiles: Tiles, rows: Vec<View<Message>>) -> View<Message> {
     overlay([column(rows)
         .margin(TILE_SIDES)
         .align(Align::Fill, Align::Center)])
-    .least(0.0, TILE)
-    .radius(TILE / 2.0)
+    .least(0.0, tiles.height)
+    .radius(tiles.height / 2.0)
     .fill(Paint::Current(style.controls(style.glass).fill))
     .inset(style)
 }
@@ -560,7 +561,7 @@ fn slider_button(style: &Style, name: &str, tooltip: String, pressed: Event) -> 
     let size = if name == "go-next-symbolic" {
         SYMBOL
     } else {
-        TILE_SYMBOL
+        SLIDER_SYMBOL
     };
     overlay([symbol(name, size).align(Align::Center, Align::Center)])
         .least(SLIDER_ICON, SLIDER_ICON)

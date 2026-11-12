@@ -6,10 +6,7 @@
 use meridian_i18n::gettext;
 use meridian_toolkit::{Align, Paint, Sides, View, column, overlay, row, style::Style, symbol};
 
-use super::{
-    Event,
-    controls::{TILE, TILE_SYMBOL, titled},
-};
+use super::{Event, controls::titled};
 use crate::{
     bar::{Bars, Message},
     control_center::layout::Size,
@@ -28,7 +25,6 @@ const COVER_RADIUS: f32 = 14.0;
 const NO_COVER: f32 = 21.0;
 const SPACING: f32 = 10.0;
 const SHORT_PADDING: f32 = 9.0;
-const SHORT_COVER: f32 = TILE - 2.0 * SHORT_PADDING;
 const SHORT_NO_COVER: f32 = 18.0;
 const SHORT_SPACING: f32 = 8.0;
 /// How tall the buttons are, how wide where they do not share the tile's
@@ -45,10 +41,12 @@ impl Bars {
             .map_or_else(|| gettext("Not Playing"), |playing| playing.title.clone());
         let song = titled(&title, Some(&shown.artist));
         let tall = size == Size::Large;
+        let tiles = self.tiles();
+        let short_cover = tiles.height - 2.0 * SHORT_PADDING;
         let cover = if tall {
             playback.cover_view(style, COVER, COVER_RADIUS, NO_COVER)
         } else {
-            playback.cover_view(style, SHORT_COVER, SHORT_COVER / 2.0, SHORT_NO_COVER)
+            playback.cover_view(style, short_cover, short_cover / 2.0, SHORT_NO_COVER)
         }
         .inset(style)
         .align(Align::Start, Align::Center);
@@ -62,7 +60,7 @@ impl Bars {
             ("media-playback-start-symbolic", gettext("Play"))
         };
         let button = |((name, tooltip), action, can): ((&str, String), Action, bool)| {
-            let button = overlay([symbol(name, TILE_SYMBOL).align(Align::Center, Align::Center)])
+            let button = overlay([symbol(name, tiles.symbol).align(Align::Center, Align::Center)])
                 .radius(BUTTON / 2.0)
                 .item_control(style, true)
                 .tooltip(tooltip)
@@ -106,7 +104,7 @@ impl Bars {
             .margin(Sides::all(SHORT_PADDING))
         };
         overlay([parts])
-            .least(0.0, TILE)
+            .least(0.0, tiles.height)
             .radius(RADIUS)
             .fill(Paint::Current(style.controls(style.glass).fill))
             .inset(style)

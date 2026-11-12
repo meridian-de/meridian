@@ -58,9 +58,6 @@ const SLIDER_SIZES: &[Size] = &[Size::Medium, Size::Wide];
 const SPACING: f32 = 10.0;
 const ROWS: u32 = 4;
 const DOTS_ABOVE: f32 = 4.0;
-pub(super) const TILE: f32 = 52.0;
-const TILE_ICON: f32 = 34.0;
-const TILE_ICON_INSET: f32 = (TILE - TILE_ICON) / 2.0;
 const TILE_SIDES: Sides = Sides {
     top: 0.0,
     right: 14.0,
@@ -74,9 +71,37 @@ const OPENER_SIDES: Sides = Sides {
     bottom: 0.0,
     left: 9.0,
 };
-pub(super) const TILE_SYMBOL: f32 = 18.0;
-const SMALL_SYMBOL: f32 = 20.0;
 const TILE_TURN: Spring = Spring::SWIFT;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Tiles {
+    pub(super) height: f32,
+    icon: f32,
+    pub(super) symbol: f32,
+    small_symbol: f32,
+    spacing: f32,
+}
+
+impl Tiles {
+    fn icon_inset(self) -> f32 {
+        (self.height - self.icon) / 2.0
+    }
+}
+
+const CARD_TILES: Tiles = Tiles {
+    height: 52.0,
+    icon: 34.0,
+    symbol: 18.0,
+    small_symbol: 20.0,
+    spacing: SPACING,
+};
+const WHOLE_TILES: Tiles = Tiles {
+    height: 72.0,
+    icon: 40.0,
+    symbol: 22.0,
+    small_symbol: 24.0,
+    spacing: 8.0,
+};
 const TITLE_FONT: &str = "Adwaita Sans Semi-Bold 11";
 const SUBTITLE_FONT: &str = "Adwaita Sans 9.17";
 const SUBTITLE_OPACITY: f32 = 0.7;
@@ -411,6 +436,14 @@ impl Bars {
         }
     }
 
+    pub(super) fn tiles(&self) -> Tiles {
+        if self.whole_on().is_some() {
+            WHOLE_TILES
+        } else {
+            CARD_TILES
+        }
+    }
+
     pub(super) fn controls_view(&self, style: &Style) -> Option<View<Message>> {
         let shown = self.shown_in(&self.layout_shown());
         let pills = self.edit_pills(style).map(|pills| pills.key("pills"));
@@ -456,8 +489,9 @@ impl Bars {
         // Every column there, however few controls are, for each to be a
         // quarter of the card.
         cells.extend((0..COLUMNS).map(|column| empty().cell(whole(column), 0, 1, 1)));
+        let spacing = self.tiles().spacing;
         let grid = grid(cells)
-            .grid_spacing(SPACING, SPACING)
+            .grid_spacing(spacing, spacing)
             .grid_homogeneous(true, false)
             .on_placed(|placed| Message::Center(Event::GridPlaced(placed)))
             .spills()
@@ -507,7 +541,9 @@ impl Bars {
         room.map_or_else(
             || self.center.rows(),
             |room| {
-                let fit = (room - DOTS_ABOVE - crate::app_grid::DOTS + SPACING) / (TILE + SPACING);
+                let tiles = self.tiles();
+                let fit = (room - DOTS_ABOVE - crate::app_grid::DOTS + tiles.spacing)
+                    / (tiles.height + tiles.spacing);
                 #[expect(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
@@ -553,6 +589,7 @@ impl Bars {
                 let tooltip = gettext_f("Power Mode: {mode}", &[("mode", &mode)]);
                 plain_tile(
                     style,
+                    self.tiles(),
                     (icon, &control.title(), Some(&mode)),
                     size,
                     (active != "balanced", self.center.tints()),
@@ -564,6 +601,7 @@ impl Bars {
                 let told = self.center.custom.told(id);
                 plain_tile(
                     style,
+                    self.tiles(),
                     (&control.icon, &control.title(), Some(&told.line)),
                     size,
                     (told.on, self.center.tints()),
@@ -576,6 +614,7 @@ impl Bars {
                 let state = if on { gettext("On") } else { gettext("Off") };
                 plain_tile(
                     style,
+                    self.tiles(),
                     (&control.icon, &title, Some(&state)),
                     size,
                     (on, self.center.tints()),
@@ -694,6 +733,7 @@ impl super::Center {
 
 fn plain_tile(
     style: &Style,
+    tiles: Tiles,
     (icon, title, subtitle): (&str, &str, Option<&str>),
     size: Size,
     (on, tints): (bool, bool),
@@ -701,15 +741,16 @@ fn plain_tile(
 ) -> View<Message> {
     let pressed = Message::Center(Event::Pressed(id.to_owned()));
     if size == Size::Small {
-        return small_tile(style, icon, on, false)
+        return small_tile(style, tiles, icon, on, false)
             .tooltip(title.to_owned())
             .on_press(pressed)
             .feels(Feel::Control);
     }
     plate(
         style,
+        tiles,
         overlay([row([
-            round_icon(style, icon, on, false).align(Align::Start, Align::Center),
+            round_icon(style, tiles, icon, on, false).align(Align::Start, Align::Center),
             titled(title, subtitle),
         ])
         .spacing(TILE_SPACING)
@@ -722,12 +763,12 @@ fn plain_tile(
     .feels(Feel::Control)
 }
 
-fn small_tile(style: &Style, icon: &str, on: bool, waiting: bool) -> View<Message> {
-    let small = overlay([symbol(icon, SMALL_SYMBOL)
+fn small_tile(style: &Style, tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
+    let small = overlay([symbol(icon, tiles.small_symbol)
         .pulses(waiting)
         .align(Align::Center, Align::Center)])
-    .least(TILE, TILE)
-    .radius(TILE / 2.0);
+    .least(tiles.height, tiles.height)
+    .radius(tiles.height / 2.0);
     if on {
         small.lit(style)
     } else {
@@ -736,12 +777,12 @@ fn small_tile(style: &Style, icon: &str, on: bool, waiting: bool) -> View<Messag
     .sinks()
 }
 
-fn round_icon(style: &Style, icon: &str, on: bool, waiting: bool) -> View<Message> {
-    let round = overlay([symbol(icon, TILE_SYMBOL)
+fn round_icon(style: &Style, tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
+    let round = overlay([symbol(icon, tiles.symbol)
         .pulses(waiting)
         .align(Align::Center, Align::Center)])
-    .least(TILE_ICON, TILE_ICON)
-    .radius(TILE_ICON / 2.0);
+    .least(tiles.icon, tiles.icon)
+    .radius(tiles.icon / 2.0);
     if on {
         round.lit(style)
     } else {
@@ -750,8 +791,8 @@ fn round_icon(style: &Style, icon: &str, on: bool, waiting: bool) -> View<Messag
     .animate(TILE_TURN)
 }
 
-fn plate(style: &Style, tile: View<Message>, tinted: bool) -> View<Message> {
-    let tile = tile.least(0.0, TILE).radius(TILE / 2.0);
+fn plate(style: &Style, tiles: Tiles, tile: View<Message>, tinted: bool) -> View<Message> {
+    let tile = tile.least(0.0, tiles.height).radius(tiles.height / 2.0);
     if tinted {
         tile.tile_on(style)
     } else {
@@ -770,31 +811,34 @@ pub(super) struct Switchable<'a> {
 
 pub(super) fn switch_tile(
     style: &Style,
+    tiles: Tiles,
     shown: &Switchable,
     size: Size,
     switched: Message,
     opened: Message,
 ) -> View<Message> {
     if size == Size::Small {
-        return small_tile(style, shown.icon, shown.on, shown.waiting)
+        return small_tile(style, tiles, shown.icon, shown.on, shown.waiting)
             .tooltip(shown.title.clone())
             .on_press(switched)
             .feels(Feel::Control);
     }
-    let round = round_icon(style, shown.icon, shown.on, shown.waiting)
+    let inset = tiles.icon_inset();
+    let round = round_icon(style, tiles, shown.icon, shown.on, shown.waiting)
         .sinks()
         .tooltip(shown.title.clone())
         .on_press(switched)
         .feels(Feel::Control)
         .margin(Sides {
-            top: TILE_ICON_INSET,
+            top: inset,
             right: 0.0,
-            bottom: TILE_ICON_INSET,
-            left: TILE_ICON_INSET,
+            bottom: inset,
+            left: inset,
         })
         .align(Align::Start, Align::Center);
     plate(
         style,
+        tiles,
         overlay([row([
             round,
             titled(&shown.title, Some(&shown.subtitle)).margin(OPENER_SIDES),

@@ -5383,3 +5383,32 @@ fn clicks_under_a_bar_s_shadow_reach_the_window_there() {
             .any(|input| matches!(input, Input::Button { pressed: true, .. }))
     });
 }
+
+#[test]
+fn over_a_mobile_display_the_control_center_s_tiles_are_large() {
+    let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    panel.activate("control-center");
+    wait_until("the Control Center", || panel.center_whole());
+    // The first run of the plate's lighter gray down the rightmost column
+    // longer than the icons over the tiles.
+    let tall = || {
+        let image = panel.screenshot();
+        let x = i32::try_from(image.width).expect("a width") - 70;
+        let height = i32::try_from(image.height).expect("a height");
+        let sheet = image.pixel(x, height - 10);
+        let lighter = |y: i32| image.pixel(x, y)[0] > sheet[0].saturating_add(12);
+        let mut y = 0;
+        while y < height {
+            let run = (y..height).take_while(|&y| lighter(y)).count();
+            if run > 40 {
+                return Some(run);
+            }
+            y += i32::try_from(run).expect("a run") + 1;
+        }
+        None
+    };
+    wait_until("a tile", || tall().is_some());
+    panel.session.compositor().settle();
+    let height = tall().expect("a tile");
+    assert!((70..=74).contains(&height), "{height} tall");
+}

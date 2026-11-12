@@ -311,6 +311,7 @@ impl Bars {
         let on = network.data_on();
         switch_tile(
             style,
+            self.tiles(),
             &Switchable {
                 tinted: self.center.tints(),
                 icon: if on { ON_ICON } else { OFF_ICON },

@@ -788,6 +788,7 @@ impl Bars {
         };
         switch_tile(
             style,
+            self.tiles(),
             &Switchable {
                 tinted: self.center.tints(),
                 icon,
