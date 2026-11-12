@@ -809,6 +809,49 @@ fn a_handheld_s_power_button_turns_the_screen_off_and_on() {
     assert!(logind.calls_to("Suspend").is_empty());
 }
 
+const SHELL_XML: &str = r#"<node><interface name="org.gtk.Actions">
+  <method name="Activate">
+    <arg type="s" direction="in"/><arg type="av" direction="in"/>
+    <arg type="a{sv}" direction="in"/>
+  </method>
+</interface></node>"#;
+
+#[test]
+fn a_handheld_s_power_button_held_opens_the_power_menu() {
+    let directory = tempfile::tempdir().expect("a directory");
+    let bus = Bus::start(directory.path());
+    let shell = Service::builder("org.meridian.Shell")
+        .object("/org/meridian/Shell", SHELL_XML, |_| Ok(None))
+        .start(&bus.address);
+    let address = bus.address.clone();
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.handheld = true;
+        config
+            .environment
+            .push(("DBUS_SESSION_BUS_ADDRESS".into(), address.into()));
+    });
+    let told = || -> Vec<String> {
+        shell
+            .calls_to("Activate")
+            .iter()
+            .filter_map(|call| call.parameters.child_value(0).get::<String>())
+            .collect()
+    };
+    session.key("XF86PowerOff", KeyAction::Press);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(told().is_empty(), "acted on while held: {:?}", told());
+    wait_until(
+        || told() == ["power-menu"],
+        "the power menu opened by the button held",
+    );
+    session.key("XF86PowerOff", KeyAction::Release);
+    session.key("XF86PowerOff", KeyAction::Tap);
+    wait_until(
+        || told() == ["power-menu", "power-button"],
+        "a press let go of at once",
+    );
+}
+
 #[test]
 fn a_suspend_logind_refuses_leaves_the_displays_dark() {
     let (session, logind, _bus, _directory) =

@@ -155,6 +155,7 @@ pub struct State {
     pub shell_actions: ShellActions,
     /// The power button, while Meridian holds it from logind.
     pub power_key: Option<crate::power_key::PowerKey>,
+    pub(crate) power_held: Option<crate::power_key::PowerHeld>,
     pub control: Option<ControlSocket>,
     /// Being the desktop session, when it is.
     pub session: Option<DesktopSession>,
@@ -821,6 +822,7 @@ impl State {
             super_tap: SuperTap::Up,
             shell_actions: ShellActions::new(&config.environment),
             power_key: None,
+            power_held: None,
             control: None,
             session: None,
             sounds: config.sounds,

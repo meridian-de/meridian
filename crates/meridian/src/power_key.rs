@@ -1,19 +1,35 @@
 //! The power button where no shell takes it from logind, as on the login
 //! screen: Meridian keeps logind from acting on it and suspends or powers
 //! off as `org.meridian.behaviour` asks. Should logind refuse, the displays
-//! go dark.
+//! go dark. On a phone or a tablet with the shell running, the button acts
+//! as it is let go of, and held a second opens the shell's power menu.
 
-use std::{os::fd::OwnedFd, sync::mpsc};
+use std::{os::fd::OwnedFd, sync::mpsc, time::Duration};
 
-use calloop::{LoopHandle, channel};
+use calloop::{
+    LoopHandle, RegistrationToken, channel,
+    timer::{TimeoutAction, Timer},
+};
 use gio::prelude::*;
 use glib::variant::Handle;
 
 use crate::{
+    seat::keyboard::Keycode,
     session,
     settings::{PowerButton, ShellAction},
     state::State,
 };
+
+const HELD_FOR_MENU: Duration = Duration::from_secs(1);
+
+/// The power button down on a phone or a tablet, waiting to be let go of
+/// or held long enough for the power menu, which it no longer waits for
+/// once it opened.
+#[derive(Debug)]
+pub struct PowerHeld {
+    code: Keycode,
+    waiting: Option<RegistrationToken>,
+}
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
@@ -126,6 +142,45 @@ impl State {
                     .send(self.shell.desktop.behaviour.power_button);
             }
             None => self.shell_actions.activate(ShellAction::PowerButton.name()),
+        }
+    }
+
+    pub(crate) fn power_waits(&self) -> bool {
+        self.shell.desktop.behaviour.handheld
+            && self.power_key.is_none()
+            && !self.locked()
+            && !self.idle.pressed_in_the_dark
+    }
+
+    pub(crate) fn power_pressed(&mut self, code: Keycode) {
+        let waiting = self
+            .loop_handle
+            .insert_source(Timer::from_duration(HELD_FOR_MENU), |_, (), state| {
+                state.power_held_long();
+                TimeoutAction::Drop
+            })
+            .inspect_err(|error| tracing::warn!("the power button's hold is not timed: {error}"))
+            .ok();
+        let held = PowerHeld { code, waiting };
+        if let Some(waiting) = self.power_held.replace(held).and_then(|held| held.waiting) {
+            self.loop_handle.remove(waiting);
+        }
+    }
+
+    fn power_held_long(&mut self) {
+        if let Some(held) = &mut self.power_held {
+            held.waiting = None;
+            self.shell_actions.activate(ShellAction::PowerMenu.name());
+        }
+    }
+
+    pub(crate) fn power_released(&mut self, code: Keycode) {
+        let Some(held) = self.power_held.take_if(|held| held.code == code) else {
+            return;
+        };
+        if let Some(waiting) = held.waiting {
+            self.loop_handle.remove(waiting);
+            self.power_button();
         }
     }
 

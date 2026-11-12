@@ -261,10 +261,12 @@ pub enum ShellAction {
     PickColor,
     /// Suspends, hibernates or powers off, as the settings ask.
     PowerButton,
+    /// Opens the power menu of a phone or a tablet.
+    PowerMenu,
 }
 
 impl ShellAction {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::VolumeUp,
         Self::VolumeDown,
         Self::VolumeMute,
@@ -284,6 +286,7 @@ impl ShellAction {
         Self::EmojiPicker,
         Self::PickColor,
         Self::PowerButton,
+        Self::PowerMenu,
     ];
 
     pub fn name(self) -> &'static str {
@@ -307,6 +310,7 @@ impl ShellAction {
             Self::EmojiPicker => "emoji-picker",
             Self::PickColor => "pick-color",
             Self::PowerButton => "power-button",
+            Self::PowerMenu => "power-menu",
         }
     }
 

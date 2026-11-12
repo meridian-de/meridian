@@ -142,6 +142,11 @@ impl State {
             {
                 tracing::debug!("the press that woke the machine is not taken");
             }
+            Some(Taken::Shortcut(Action::Shell(ShellAction::PowerButton), _))
+                if self.power_waits() =>
+            {
+                self.power_pressed(code);
+            }
             Some(Taken::Shortcut(action, held)) => {
                 if let Action::Shell(action) = action
                     && action.repeats()
@@ -159,7 +164,10 @@ impl State {
             Some(Taken::Switcher(keysym)) => self.switcher_key(keysym),
             Some(Taken::Captured) => self.capture_key(code.raw() - 8, true, time),
             Some(Taken::GiveInputBack) => self.give_input_back(None),
-            Some(Taken::Release) => self.capture_key(code.raw() - 8, false, time),
+            Some(Taken::Release) => {
+                self.power_released(code);
+                self.capture_key(code.raw() - 8, false, time);
+            }
             None => {}
         }
         self.switcher_modifiers(&self.seat.keyboard.modifier_state());
