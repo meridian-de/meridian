@@ -32,8 +32,8 @@ use std::{
 
 use meridian_control::{Follower, Layouts};
 use meridian_toolkit::{
-    Component, Display, Drag, Output, Placed as PopoverPlaced, Sender, Spring, Surface, Timer,
-    Touch, View, grid, layer, overlay, row, stack,
+    Component, Display, Drag, Feel, Output, Phase, Placed as PopoverPlaced, Sender, Spring,
+    Surface, Timer, Touch, View, grid, layer, overlay, row, stack,
     style::{Choices, Style},
 };
 use meridian_typing::{Key as Pressed, Modifiers, Named};
@@ -667,6 +667,7 @@ impl Keys {
         overlay(std::iter::once(keys).chain(self.trail(style)))
             .expand(true, true)
             .on_touch(|touch| Some(Message::Finger(touch)))
+            .feels_touch(|touch| (touch.phase == Phase::Down).then_some(Feel::Key))
     }
 
     fn body(&self, style: &Style, display: &Output, row_height: f32) -> View<Message> {

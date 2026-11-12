@@ -381,6 +381,19 @@ fn the_keys_type_into_a_text_field_through_the_input_method() {
 }
 
 #[test]
+fn every_key_pressed_ticks_the_motor() {
+    let keyboard = Keyboard::start();
+    let compositor = keyboard.session.compositor();
+    compositor.fake(Fake::Motor(true));
+    let editor = Window::open_with_text_field(compositor, "editor");
+    keyboard.bring_up();
+    keyboard.tap(Q);
+    keyboard.tap(W);
+    editor.wait_typed("qw");
+    assert_eq!(compositor.felt(), ["key", "key"]);
+}
+
+#[test]
 fn shift_types_one_capital() {
     let keyboard = Keyboard::start();
     let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
