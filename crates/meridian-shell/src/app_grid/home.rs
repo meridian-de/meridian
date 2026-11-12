@@ -42,6 +42,15 @@ pub(super) const NAME_SHADOW: Shadow = Shadow {
 };
 const ICON_SHARE: f32 = 0.62;
 const SMALLEST_ICON: f32 = 24.0;
+/// How home's cells are laid out: how many across, how wide each is, and
+/// how large an icon in one is. Search's rows of icons over home follow it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HomeCells {
+    pub columns: usize,
+    pub width: f32,
+    pub icon: f32,
+}
+
 const GRID: &str = "home-grid";
 const DEFAULT_GRID: (usize, usize) = (4, 6);
 const SEARCH: &str = "home-search";

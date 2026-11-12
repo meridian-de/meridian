@@ -415,9 +415,7 @@ fn an_app_pinned_from_search_on_a_mobile_display_goes_into_its_dock() {
     compositor.settle();
     compositor.type_text("beta");
     compositor.settle();
-    // The one row: over the room under the field, the field and the line.
-    let height = compositor.outputs().remove(0).height;
-    let (x, y) = (200, height - 16 - 54 - 1 - 8 - 22);
+    let (x, y) = ONLY_ONE;
     compositor.right_click(x, y);
     compositor.settle();
     // With no room under the row, the menu opens over it, Pin to Dock last.
@@ -742,6 +740,45 @@ fn mobile() -> Searching {
         "'phone'",
     ))
 }
+
+fn mobile_with_starts() -> Searching {
+    let searching = Searching::start_in(
+        Session::builder()
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .setting(
+                "org/meridian/dock",
+                "launcher-usage",
+                "{'org.example.Alpha.desktop': uint32 1, 'org.example.Beta.desktop': uint32 3}",
+            ),
+    );
+    let compositor = searching.session.compositor();
+    compositor.chord(&["Super_L", "x"]);
+    wait_until("the sheet", || sheet(&searching).is_some());
+    compositor.settle();
+    searching
+}
+
+#[test]
+fn with_nothing_typed_search_on_a_mobile_display_offers_the_apps_started_most() {
+    let searching = mobile_with_starts();
+    let compositor = searching.session.compositor();
+    compositor.click(FIRST_OF_TWO.0, FIRST_OF_TWO.1);
+    wait_until("Beta started", || searching.launches(BETA) == 1);
+    assert_eq!(searching.launches(ALPHA), 0);
+}
+
+#[test]
+fn apps_found_on_a_mobile_display_are_icons_over_the_field() {
+    let searching = mobile_with_starts();
+    let compositor = searching.session.compositor();
+    compositor.type_text("alpha");
+    compositor.settle();
+    compositor.click(ONLY_ONE.0, ONLY_ONE.1);
+    wait_until("Alpha started", || searching.launches(ALPHA) == 1);
+}
+
+const FIRST_OF_TWO: (i32, i32) = (503, 690);
+const ONLY_ONE: (i32, i32) = (640, 690);
 
 fn sheet(searching: &Searching) -> Option<(i32, i32, i32, i32)> {
     searching

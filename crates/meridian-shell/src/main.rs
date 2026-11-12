@@ -46,7 +46,7 @@ mod system_monitor;
 mod wayland;
 mod window_menu;
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::*;
 
@@ -88,6 +88,8 @@ pub struct Shell {
     /// Control Center lists.
     pub notifications: Rc<notifications::Notifications>,
     pub open_card: control_center::open_card::OpenCard,
+    /// Home's cells on a Mobile display, once it is laid out.
+    pub home_cells: Cell<Option<app_grid::HomeCells>>,
     /// Streams from the PCs paired with.
     pub streams: Rc<streams::Streams>,
 }
@@ -177,6 +179,7 @@ fn main() -> glib::ExitCode {
             media: meridian_media::Players::watch(|| ()),
             notifications,
             open_card: control_center::open_card::OpenCard::default(),
+            home_cells: Cell::new(None),
         });
         started.replace(Some(Started {
             _dock: Dock::install(&shell, application),

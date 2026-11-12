@@ -1,19 +1,48 @@
 //! Search over the whole of a Mobile display: a sheet of glass over home
 //! with the field at its bottom, over the keys, and what it finds above
-//! the field. A finger up on home brings it in, Meridian posing it while
-//! the finger has it; opened or closed otherwise, by home's own field
-//! too, Meridian slides it up from the bottom edge and back down. A finger
-//! down on it takes it shut, and a tap where it shows nothing closes it.
+//! the field: the apps in a row of icons as large as home's right above
+//! it, under the thumb, and the rest in rows above them. Before anything is
+//! typed the row holds the apps started most and last. A finger up on home
+//! brings it in, Meridian posing it while the finger has it; opened or
+//! closed otherwise, by home's own field too, Meridian slides it up from
+//! the bottom edge and back down. A finger down on it takes it shut, and a
+//! tap where it shows nothing closes it.
 
+use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Output, Sides, Swipe, View, column, empty, overlay,
+    Align, Axis, Output, Sides, Swipe, View, column, empty, label, overlay, row, scroll,
     style::{Style, Tier},
 };
 
-use super::{ACTION, Card, Message, Way};
-use crate::{app_grid::Pull, session};
+use super::{ACTION, Card, Hit, Message, NONE_OPACITY, ROW, ROWS_PADDING, Way, hit_row};
+use crate::{
+    Shell,
+    app_grid::{HomeCells, Pull},
+    apps, session,
+};
 
 const BELOW: f32 = 16.0;
+const CELLS: HomeCells = HomeCells {
+    columns: 4,
+    width: 96.0,
+    icon: 56.0,
+};
+const TILE_INSET: f32 = 12.0;
+const TILE_PADDING: f32 = 6.0;
+const TILE_RADIUS: f32 = 24.0;
+const NAME_SPACING: f32 = 8.0;
+const NAME_FONT: &str = "Adwaita Sans 9";
+const NAME_ROOM: f32 = 4.0;
+
+type Found<'a> = (usize, &'a Hit);
+
+pub(super) fn columns(shell: &Shell) -> usize {
+    cells(shell).columns
+}
+
+fn cells(shell: &Shell) -> HomeCells {
+    shell.home_cells.get().unwrap_or(CELLS)
+}
 
 impl Card {
     pub(super) fn sheet_on(&self) -> Option<&Output> {
@@ -82,11 +111,21 @@ impl Card {
         });
     }
 
-    pub(super) fn sheet(&self, style: &Style, output: &Output) -> View<Message> {
-        #[expect(clippy::cast_precision_loss, reason = "the width of a display")]
-        let width = output.width as f32;
+    pub(super) fn sheet(&self, style: &Style) -> View<Message> {
         let bar = crate::mobile::bar_height(self.mobile.as_ref());
-        let content = column(self.parts(style, width, None))
+        let mut parts = Vec::new();
+        if self.finding() {
+            parts.push(self.found(style));
+        } else if self.text.trim().is_empty() && !self.suggested.is_empty() {
+            let suggested = self
+                .suggested
+                .iter()
+                .enumerate()
+                .map(|(at, app)| (app, Message::Suggested(at), false, None));
+            parts.push(self.icons(style, suggested));
+        }
+        parts.push(self.field());
+        let content = column(parts)
             .margin(Sides {
                 top: bar,
                 bottom: BELOW,
@@ -102,5 +141,78 @@ impl Card {
         ])
         .clip()
         .shut_by(Swipe::Down)
+    }
+
+    fn found(&self, style: &Style) -> View<Message> {
+        if self.hits.is_empty() {
+            return label(gettext("Nothing found"))
+                .opacity(NONE_OPACITY)
+                .least(0.0, ROW)
+                .align(Align::Center, Align::Center);
+        }
+        let (apps, others): (Vec<Found>, Vec<Found>) = self
+            .hits
+            .iter()
+            .enumerate()
+            .partition(|(_, hit)| hit.app().is_some());
+        let mut parts = Vec::new();
+        if !others.is_empty() {
+            let rows = others
+                .into_iter()
+                .map(|(at, hit)| hit_row(style, hit, at, at == self.selected).least(0.0, ROW));
+            parts.push(
+                scroll(Axis::Down, column(rows).margin(Sides::all(ROWS_PADDING)))
+                    .grows_to(f32::INFINITY),
+            );
+        }
+        if !apps.is_empty() {
+            let columns = columns(&self.shell);
+            let icons = apps.into_iter().take(columns).filter_map(|(at, hit)| {
+                Some((
+                    hit.app()?,
+                    Message::Chose(at),
+                    at == self.selected,
+                    Some(at),
+                ))
+            });
+            parts.push(self.icons(style, icons));
+        }
+        column(parts)
+    }
+
+    fn icons<'a>(
+        &self,
+        style: &Style,
+        apps: impl Iterator<Item = (&'a gio_unix::DesktopAppInfo, Message, bool, Option<usize>)>,
+    ) -> View<Message> {
+        let cells = cells(&self.shell);
+        let tiles = apps.map(|(app, pressed, chosen, menu)| {
+            let icon = gio::prelude::AppInfoExt::icon(app).map_or_else(
+                || meridian_toolkit::icon("application-x-executable", cells.icon),
+                |icon| apps::icon_view(&icon, cells.icon),
+            );
+            let name = label(gio::prelude::AppInfoExt::name(app).to_string())
+                .font(NAME_FONT)
+                .ellipsize()
+                .at_most(cells.width - NAME_ROOM)
+                .align(Align::Center, Align::Start);
+            let face = column([icon.align(Align::Center, Align::Start), name])
+                .spacing(NAME_SPACING)
+                .margin(Sides::all(TILE_PADDING));
+            let mut button = overlay([face.align(Align::Center, Align::Center)])
+                .least(cells.width - TILE_INSET, 0.0)
+                .radius(TILE_RADIUS)
+                .icon_control(style, chosen)
+                .on_press(pressed);
+            if let Some(at) = menu {
+                button = button.on_secondary_press(move |x, y| Message::Menu(at, x, y));
+            }
+            overlay([button.align(Align::Center, Align::Center)]).least(cells.width, 0.0)
+        });
+        row(tiles).align(Align::Center, Align::End).margin(Sides {
+            top: ROWS_PADDING,
+            bottom: ROWS_PADDING,
+            ..Sides::default()
+        })
     }
 }

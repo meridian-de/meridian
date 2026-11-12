@@ -33,6 +33,7 @@ use crate::{
     calculator, motion,
     search::{
         SESSION_ACTIONS, SETTINGS_PAGES, Searchable, Usage, find_apps, finds, remember_started,
+        suggested,
     },
     session,
 };
@@ -178,6 +179,7 @@ impl SearchCard {
                 drawn: false,
                 text: String::new(),
                 hits: Rc::default(),
+                suggested: Vec::new(),
                 listed: false,
                 selected: 0,
                 sight: 0,
@@ -262,6 +264,7 @@ enum Message {
     Move(isize),
     Choose,
     Chose(usize),
+    Suggested(usize),
     Menu(usize, f32, f32),
     AppChose(usize, AppChoice),
     MenuClosed,
@@ -289,6 +292,7 @@ struct Card {
     drawn: bool,
     text: String,
     hits: Rc<Vec<Hit>>,
+    suggested: Vec<gio_unix::DesktopAppInfo>,
     /// The rows are on the card: something was typed since it showed.
     listed: bool,
     selected: usize,
@@ -345,6 +349,33 @@ impl Card {
         }
         self.text.clear();
         self.find();
+        self.suggest();
+    }
+
+    fn suggest(&mut self) {
+        let columns = sheet::columns(&self.shell);
+        let usage = Usage::read(self.settings.as_ref());
+        let ids = suggested(
+            self.apps.iter().map(|(id, _, _)| id.as_str()),
+            &usage,
+            columns,
+        );
+        self.suggested = ids
+            .into_iter()
+            .filter_map(|id| self.apps.iter().find(|(kept, _, _)| kept == id))
+            .map(|(_, app, _)| app.clone())
+            .collect();
+    }
+
+    fn start_suggested(&mut self, index: usize) {
+        let Some(app) = self.suggested.get(index) else {
+            return;
+        };
+        apps::launch(app, false);
+        if let Some(settings) = &self.settings {
+            remember_started(settings, app);
+        }
+        self.done();
     }
 
     fn show(&mut self) {
@@ -780,6 +811,7 @@ impl Component for Card {
             Message::Move(by) => self.move_by(by),
             Message::Choose => self.choose(self.selected),
             Message::Chose(index) => self.choose(index),
+            Message::Suggested(index) => self.start_suggested(index),
             Message::Menu(index, x, y) => {
                 self.select(index);
                 self.menu = Some((index, x, y));
@@ -801,7 +833,7 @@ impl Component for Card {
         let overview = self.way == Way::Overview;
         let sheet = self.sheet_on();
         let mut layers = vec![match sheet {
-            Some(output) => self.sheet(style, output).holds_presses(),
+            Some(_) => self.sheet(style).holds_presses(),
             None => self.placed_card(style, overview),
         }];
         layers.extend(self.menu(style));

@@ -42,7 +42,7 @@ use crate::{
     search::{Searchable, remember_started},
 };
 
-pub use self::home::Home;
+pub use self::home::{Home, HomeCells};
 
 const OVERLAY: &str = "apps";
 const ICON_SIZE: f32 = 96.0;
@@ -451,6 +451,13 @@ impl Grid {
             ((6, 4), Tiles::FULL)
         };
         self.tiles = tiles;
+        if self.home.is_some() {
+            self.shell.home_cells.set(Some(HomeCells {
+                columns: size.0,
+                width: tiles.width,
+                icon: tiles.icon,
+            }));
+        }
         let resized = std::mem::replace(&mut self.size, size) != size;
         if std::mem::take(&mut self.stale) || resized {
             self.list_apps();

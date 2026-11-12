@@ -358,6 +358,10 @@ impl Usage {
         }
     }
 
+    fn started(&self, id: &str) -> bool {
+        self.starts.contains_key(id) || self.recent.iter().any(|kept| kept == id)
+    }
+
     fn order(&self, id: &str) -> (Reverse<u32>, usize) {
         (
             Reverse(self.starts.get(id).copied().unwrap_or_default()),
@@ -382,9 +386,20 @@ pub(crate) fn find_apps<'a>(
     found.into_iter().map(|(_, _, _, id)| id).collect()
 }
 
+pub(crate) fn suggested<'a>(
+    ids: impl IntoIterator<Item = &'a str>,
+    usage: &Usage,
+    most: usize,
+) -> Vec<&'a str> {
+    let mut started: Vec<&str> = ids.into_iter().filter(|id| usage.started(id)).collect();
+    started.sort_by_key(|id| usage.order(id));
+    started.truncate(most);
+    started
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SESSION_ACTIONS, SETTINGS_PAGES, Searchable, Usage, find_apps};
+    use super::{SESSION_ACTIONS, SETTINGS_PAGES, Searchable, Usage, find_apps, suggested};
 
     fn app(name: &str, keywords: &str) -> Searchable {
         Searchable {
@@ -434,6 +449,18 @@ mod tests {
             ["plain", "also", "often", "lately"],
             "by name with nothing started"
         );
+    }
+
+    #[test]
+    fn the_apps_suggested_are_the_ones_started_most_then_last() {
+        let ids = ["never", "once", "often", "lately"];
+        let usage = Usage::of(
+            &[("often", 9), ("once", 1), ("lately", 1)],
+            &["lately", "once"],
+        );
+        assert_eq!(suggested(ids, &usage, 2), ["often", "lately"]);
+        assert_eq!(suggested(ids, &usage, 9), ["often", "lately", "once"]);
+        assert!(suggested(ids, &Usage::default(), 4).is_empty());
     }
 
     #[test]
