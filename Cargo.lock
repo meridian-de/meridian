@@ -2545,12 +2545,10 @@ dependencies = [
  "clap_complete_nushell",
  "cursor-icon",
  "drm-ffi",
- "drm-fourcc",
  "foldhash",
  "gbm",
  "gio",
  "gio-unix",
- "glam",
  "glib",
  "glib-unix",
  "glycin",
@@ -2566,11 +2564,11 @@ dependencies = [
  "meridian-dmem",
  "meridian-glsl",
  "meridian-i18n",
- "meridian-icons",
  "meridian-kms",
  "meridian-malloc",
  "meridian-motion",
  "meridian-realtime",
+ "meridian-renderer",
  "meridian-style",
  "meridian-testing",
  "meridian-text",
@@ -2588,7 +2586,6 @@ dependencies = [
  "skrifa 0.48.0",
  "tempfile",
  "thiserror",
- "tiny-skia-path",
  "tracing",
  "tracing-subscriber",
  "udev",
@@ -3030,6 +3027,27 @@ dependencies = [
  "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
+]
+
+[[package]]
+name = "meridian-renderer"
+version = "0.1.0"
+dependencies = [
+ "drm-fourcc",
+ "foldhash",
+ "glam",
+ "meridian-canvas",
+ "meridian-glsl",
+ "meridian-icons",
+ "meridian-text",
+ "meridian-vulkan",
+ "png",
+ "resvg",
+ "rustix 1.1.5",
+ "skrifa 0.48.0",
+ "thiserror",
+ "tiny-skia-path",
+ "tracing",
 ]
 
 [[package]]

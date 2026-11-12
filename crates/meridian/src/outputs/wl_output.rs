@@ -12,7 +12,7 @@ use wayland_server::{
 use super::output::{Inner, Mode, Output, Subpixel, WeakOutput, client_scale};
 use crate::{
     dispatch::{Binds, Requests},
-    geometry::{Logical, Point, Transform},
+    geometry::{Logical, Point, Transform, wl_transform},
     state::State,
 };
 
@@ -211,7 +211,7 @@ fn send_geometry(object: &WlOutput, inner: &Inner) {
         physical.subpixel.into(),
         physical.make.clone(),
         physical.model.clone(),
-        inner.transform.into(),
+        wl_transform(inner.transform),
     );
 }
 

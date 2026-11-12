@@ -287,7 +287,7 @@ impl Icons {
                 }
                 Some((Picture::Painted(painted), symbolic)) => {
                     let size = painted.bounds.size;
-                    match crate::renderer::texture(renderer, "icon", (size.w, size.h)) {
+                    match crate::gpu::texture(renderer, "icon", (size.w, size.h)) {
                         Ok(texture) => {
                             painting.push((painted, texture.clone()));
                             Some(Icon { texture, symbolic })
@@ -531,17 +531,17 @@ mod tests {
             Picture::Pixels(pixmap) => return pixmap.data().to_vec(),
             Picture::Painted(painted) => painted,
         };
-        let mut gpu = crate::renderer::testing::Gpu::any().expect("a GPU");
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
         let size = painted.bounds.size;
-        let target = crate::renderer::texture(&mut gpu.renderer, "test", (size.w, size.h))
-            .expect("a texture");
+        let target =
+            crate::gpu::texture(&mut gpu.renderer, "test", (size.w, size.h)).expect("a texture");
         let job = Job {
             painted: &painted,
             target: &target,
             at: Point::from((0, 0)),
         };
         color_glyphs::draw(&mut gpu.renderer, &mut Rasterizer::default(), &[job]).expect("drawn");
-        crate::renderer::read(&mut gpu.renderer, &target, painted.bounds)
+        crate::gpu::testing::read(&mut gpu.renderer, &target, painted.bounds)
             .expect("read back")
             .pixels
     }
@@ -592,7 +592,7 @@ mod tests {
 
     #[test]
     fn icons_not_drawn_lately_go_once_there_are_too_many() {
-        let mut gpu = crate::renderer::testing::Gpu::any().expect("a GPU");
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
         let icons = Icons::default();
         icons.prepare("Adwaita");
         // Five a little under a quarter of the budget each: one too many.
@@ -604,7 +604,7 @@ mod tests {
             ("now", 3),
             ("too", 3),
         ] {
-            let texture = crate::renderer::texture_of(
+            let texture = crate::gpu::texture_of(
                 &mut gpu.renderer,
                 "test",
                 DrmFourcc::Abgr8888,
@@ -645,11 +645,11 @@ mod tests {
 
     #[test]
     fn icons_the_last_frame_drew_stay_however_many_there_are() {
-        let mut gpu = crate::renderer::testing::Gpu::any().expect("a GPU");
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
         let icons = Icons::default();
         icons.prepare("Adwaita");
         for name in ["one", "two", "three", "four", "five"] {
-            let texture = crate::renderer::texture_of(
+            let texture = crate::gpu::texture_of(
                 &mut gpu.renderer,
                 "test",
                 DrmFourcc::Abgr8888,

@@ -13,10 +13,8 @@ use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use crate::{
     geometry::{Physical, Rectangle},
-    render::{
-        raster::{Rasterizer, Rule, Shape as Mask},
-        text::Key,
-    },
+    raster::{Rasterizer, Rule, Shape as Mask},
+    text::Key,
 };
 
 /// The largest side a shape is kept whole at; one larger keeps only what
@@ -181,7 +179,7 @@ impl Shapes {
         }
         // A frame not yet drawn may still read the coverage it had, so it
         // gets a texture of its own.
-        let texture = crate::renderer::texture_of(
+        let texture = crate::gpu::texture_of(
             renderer,
             "shape coverage",
             DrmFourcc::R8,
@@ -219,7 +217,7 @@ mod tests {
     use meridian_canvas::{FillRule, Path, Point};
 
     use super::*;
-    use crate::renderer::testing::Gpu;
+    use crate::gpu::testing::Gpu;
 
     fn square() -> Path {
         let at = |x, y| Point { x, y };

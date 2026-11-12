@@ -678,7 +678,7 @@ fn picture(state: &mut State, buffer: &WlBuffer) -> Result<Option<Image>, Vulkan
     let renderer = &mut state.backend.gpu_mut().renderer;
     if let Some(dmabuf) = crate::dmabuf::dmabuf_of(buffer) {
         let texture = crate::renderer::import_dmabuf(renderer, dmabuf, false)?;
-        let held = scene::Held::of(buffer.clone(), dmabuf.clone());
+        let held = scene::Held::new(scene::ClientBuffer::of(buffer.clone(), dmabuf.clone()));
         return Ok(Some(Image {
             texture,
             held: Some(held),

@@ -11,9 +11,9 @@ use skrifa::{
 
 use super::color_glyphs::{Drawing, LARGEST, PADDING, drawn_into};
 use crate::{
+    face::Face,
     geometry::{Physical, Point, Rectangle, Transform},
-    render::face::Face,
-    renderer::{
+    gpu::{
         self,
         programs::{halved, premultiply},
     },
@@ -125,7 +125,7 @@ impl Strike {
         let mut picture = if self.premultiplied {
             uploaded
         } else {
-            let texture = renderer::texture(
+            let texture = gpu::texture(
                 renderer,
                 "glyph strike",
                 (width.cast_signed(), height.cast_signed()),
@@ -146,7 +146,7 @@ impl Strike {
         );
         while width >= 2 * shown.0 && height >= 2 * shown.1 {
             (width, height) = (width.div_ceil(2), height.div_ceil(2));
-            let half = renderer::texture(
+            let half = gpu::texture(
                 renderer,
                 "glyph strike",
                 (width.cast_signed(), height.cast_signed()),
@@ -218,7 +218,7 @@ pub(super) mod tests {
     use meridian_text::{Blob, FontData};
 
     use super::*;
-    use crate::renderer::testing::Gpu;
+    use crate::gpu::testing::Gpu;
 
     /// Fonts showing U+1F7E5 as a strike of 64 pixels at ppem 64, its left
     /// half red and its right half blue, from 52 pixels above the baseline
@@ -292,7 +292,7 @@ pub(super) mod tests {
             let strike = strike(&face, square(&face), at(16.0)).expect(name);
             let size = strike.bounds.size;
             let target =
-                renderer::texture(&mut gpu.renderer, "test", (size.w, size.h)).expect("a texture");
+                gpu::texture(&mut gpu.renderer, "test", (size.w, size.h)).expect("a texture");
             draw(
                 &mut gpu.renderer,
                 &[Job {
@@ -302,8 +302,9 @@ pub(super) mod tests {
                 }],
             )
             .expect("drawn");
-            let image = renderer::read(&mut gpu.renderer, &target, Rectangle::from_size(size))
-                .expect("read back");
+            let image =
+                crate::gpu::testing::read(&mut gpu.renderer, &target, Rectangle::from_size(size))
+                    .expect("read back");
             let pixel = |x: i32, y: i32| {
                 let at = ((y * size.w + x) * 4) as usize;
                 &image.pixels[at..at + 4]

@@ -26,9 +26,9 @@ use super::{
     strikes::{self, Strike},
 };
 use crate::{
+    face::Face,
     geometry::{Physical, Point, Rectangle, Size, Transform},
-    render::face::Face,
-    renderer::programs::glyphs,
+    gpu::programs::glyphs,
     scene::{Draw, Element, Id, Input, Sampled},
 };
 
@@ -548,12 +548,8 @@ impl Atlas {
         } else {
             DrmFourcc::R8
         };
-        let texture = crate::renderer::texture_of(
-            renderer,
-            "glyph page",
-            format,
-            (page_size.w, page_size.h),
-        )?;
+        let texture =
+            crate::gpu::texture_of(renderer, "glyph page", format, (page_size.w, page_size.h))?;
         self.pages_made += 1;
         let mut page = Page {
             id: self.pages_made,
@@ -737,7 +733,7 @@ impl Hinting {
 mod tests {
     use super::*;
     use crate::{
-        renderer::{self, testing::Gpu},
+        gpu::{self, testing::Gpu},
         scene,
     };
 
@@ -847,7 +843,7 @@ mod tests {
         };
         assert!(glyph.color);
         assert_eq!(glyph.place, Rectangle::new((9, 13).into(), (34, 34).into()));
-        let image = renderer::read(
+        let image = crate::gpu::testing::read(
             &mut gpu.renderer,
             &glyph.page,
             Rectangle::new(glyph.source, glyph.place.size),
@@ -864,7 +860,7 @@ mod tests {
     #[test]
     fn a_glyph_is_drawn_from_where_it_is_in_its_page() {
         let mut gpu = Gpu::any().expect("a GPU");
-        let page = renderer::texture_of(&mut gpu.renderer, "test", DrmFourcc::R8, (PAGE, PAGE))
+        let page = gpu::texture_of(&mut gpu.renderer, "test", DrmFourcc::R8, (PAGE, PAGE))
             .expect("a page");
         // Nothing at the page's top left, all covered at (40, 40).
         let mut square = Outline::default();
@@ -901,7 +897,7 @@ mod tests {
             &mut Vec::new(),
             &mut elements,
         );
-        let texture = renderer::texture(&mut gpu.renderer, "test", (64, 64)).expect("a texture");
+        let texture = gpu::texture(&mut gpu.renderer, "test", (64, 64)).expect("a texture");
         scene::draw_into(
             &mut gpu.renderer,
             &texture,
@@ -911,7 +907,7 @@ mod tests {
             [0.0; 4],
         )
         .expect("drawn");
-        let image = renderer::read(
+        let image = crate::gpu::testing::read(
             &mut gpu.renderer,
             &texture,
             Rectangle::new((20, 30).into(), (10, 10).into()),

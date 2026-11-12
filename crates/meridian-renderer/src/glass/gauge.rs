@@ -10,8 +10,8 @@ use meridian_vulkan::{Readback, Region, Renderer, VulkanError};
 
 use super::backdrop::Backdrop;
 use crate::{
+    OutputElement,
     geometry::{Physical, Rectangle},
-    render::OutputElement,
 };
 
 /// What is behind is read at most this often while it keeps changing; the
@@ -46,6 +46,10 @@ pub struct Gauge {
 }
 
 impl Gauge {
+    /// A gauge taking `measure` of what is behind `area`.
+    ///
+    /// # Errors
+    /// When the GPU has no memory for its pictures.
     pub fn new(
         renderer: &mut Renderer,
         area: Rectangle<i32, Physical>,

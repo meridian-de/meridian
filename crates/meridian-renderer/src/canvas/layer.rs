@@ -16,17 +16,15 @@ use meridian_canvas::NodeId;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use crate::{
+    OutputElement,
     geometry::{Buffer, Physical, Point, Rectangle, Size, Transform},
-    render::{
-        OutputElement,
-        rounded::{Radii, faded},
-    },
-    renderer::{
+    gpu::{
         self,
         programs::{
             filtered, filtered_light, gaussian, gaussian_first, halved, halved_first, symbolic,
         },
     },
+    rounded::{Radii, faded},
     scene::{self, Content, Draw, Element, History, Id, Input, Sampled, Tracker},
 };
 
@@ -193,7 +191,7 @@ struct Drawn {
 impl Drawn {
     fn new(renderer: &mut Renderer, size: Size<i32, Physical>) -> Result<Self, VulkanError> {
         Ok(Self {
-            texture: renderer::picture(renderer, "group picture", (size.w, size.h))?,
+            texture: gpu::picture(renderer, "group picture", (size.w, size.h))?,
             tracker: Tracker::default(),
             kept: false,
             history: Rc::new(History::default()),
@@ -283,7 +281,7 @@ fn left(deviation: f64, halvings: u32) -> f64 {
 fn light(renderer: &mut Renderer, size: Size<i32, Physical>) -> Result<Texture, VulkanError> {
     // Half floats: light needs more than a byte to keep dark tones apart,
     // and a soft shadow's alpha bands in eight bits.
-    renderer::picture_of(
+    gpu::picture_of(
         renderer,
         "group blur",
         DrmFourcc::Abgr16161616f,
@@ -394,6 +392,9 @@ impl Layer {
     /// first: drawn into its picture, and what its look makes of it, over
     /// only what of the output may show within `bounds`; in one picture
     /// drawn whole when `whole`, for it to be scaled.
+    ///
+    /// # Errors
+    /// When the GPU has no memory for what it draws into, or fails.
     pub fn elements(
         &mut self,
         renderer: &mut Renderer,
@@ -461,6 +462,9 @@ impl Layer {
     /// tiles over its clip, those that show within `bounds` drawn where
     /// they changed and cut to them. Those near enough to come into sight
     /// again are kept.
+    ///
+    /// # Errors
+    /// When the GPU has no memory for what it draws into, or fails.
     pub fn tiled(
         &mut self,
         renderer: &mut Renderer,
@@ -557,7 +561,7 @@ impl Layer {
         });
         if !fits {
             self.flat = Some(Flat {
-                texture: renderer::picture(renderer, "group faded whole", size)?,
+                texture: gpu::picture(renderer, "group faded whole", size)?,
                 history: Rc::new(History::default()),
             });
         }
@@ -740,7 +744,7 @@ impl Passes {
         // alone, it cuts the picture as it is drawn.
         let cut = (look.clip.is_some()
             && (look.blurred() || look.colored() || !look.shadows.is_empty()))
-        .then(|| renderer::picture(renderer, "group cut", (size.w, size.h)))
+        .then(|| gpu::picture(renderer, "group cut", (size.w, size.h)))
         .transpose()?;
         let blur = look
             .blurred()
@@ -836,7 +840,7 @@ fn halvings_of((across, down): (f64, f64)) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::renderer::testing::Gpu;
+    use crate::gpu::testing::Gpu;
 
     const SIZE: (i32, i32) = (320, 240);
 
@@ -881,7 +885,7 @@ mod tests {
             .elements(&mut gpu.renderer, inner, &look, whole, false)
             .expect("the layer draws");
         let cast = elements.into_iter().nth(1).expect("a shadow");
-        let texture = renderer::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
+        let texture = gpu::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
         scene::draw_into(
             &mut gpu.renderer,
             &texture,
@@ -891,7 +895,7 @@ mod tests {
             [0.0; 4],
         )
         .expect("drawn");
-        renderer::read(&mut gpu.renderer, &texture, whole)
+        crate::gpu::testing::read(&mut gpu.renderer, &texture, whole)
             .expect("read back")
             .pixels
             .chunks_exact(4)

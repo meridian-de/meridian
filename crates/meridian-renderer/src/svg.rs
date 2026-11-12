@@ -464,11 +464,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        render::{
-            color_glyphs::{Job, draw},
-            raster::Rasterizer,
-        },
-        renderer,
+        color_glyphs::{Job, draw},
+        gpu,
+        raster::Rasterizer,
     };
 
     const SIDE: u32 = 48;
@@ -482,9 +480,9 @@ mod tests {
 
     fn drawn(tree: &usvg::Tree) -> Vec<u8> {
         let painted = painted(tree, (SIDE, SIDE)).expect("painted");
-        let mut gpu = crate::renderer::testing::Gpu::any().expect("a GPU");
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
         let side = SIDE.cast_signed();
-        let target = renderer::texture(&mut gpu.renderer, "test", (side, side)).expect("a texture");
+        let target = gpu::texture(&mut gpu.renderer, "test", (side, side)).expect("a texture");
         let job = Job {
             painted: &painted,
             target: &target,
@@ -492,7 +490,7 @@ mod tests {
         };
         draw(&mut gpu.renderer, &mut Rasterizer::default(), &[job]).expect("drawn");
         let whole = Rectangle::from_size((side, side).into());
-        renderer::read(&mut gpu.renderer, &target, whole)
+        crate::gpu::testing::read(&mut gpu.renderer, &target, whole)
             .expect("read back")
             .pixels
     }

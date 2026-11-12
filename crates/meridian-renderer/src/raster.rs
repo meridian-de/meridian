@@ -9,7 +9,7 @@ use meridian_vulkan::{Renderer, Texture, VulkanError};
 use super::rounded::unit_space;
 use crate::{
     geometry::{Physical, Point, Rectangle, Size, Transform},
-    renderer::{
+    gpu::{
         self,
         programs::{covered, covered_even_odd, raster_16, raster_64, raster_256},
     },
@@ -277,7 +277,7 @@ impl Rasterizer {
                 return Ok(scratch.clone());
             }
         }
-        let scratch = renderer::texture_of(
+        let scratch = gpu::texture_of(
             renderer,
             "raster scratch",
             DrmFourcc::Abgr16161616f,
@@ -430,11 +430,11 @@ fn summing(lines: &[[f32; 4]], origin: [f32; 2], size: [f32; 2]) -> Draw<Texture
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::renderer::testing::Gpu;
+    use crate::gpu::testing::Gpu;
 
     fn rasterized(outline: Outline, size: (i32, i32), rule: Rule) -> Vec<u8> {
         let mut gpu = Gpu::any().expect("a GPU");
-        let target = renderer::texture_of(
+        let target = gpu::texture_of(
             &mut gpu.renderer,
             "test",
             DrmFourcc::R8,
@@ -450,7 +450,7 @@ mod tests {
         Rasterizer::default()
             .rasterize(&mut gpu.renderer, &target, &[(shape, Point::from((3, 5)))])
             .expect("rasterized");
-        let image = renderer::read(
+        let image = crate::gpu::testing::read(
             &mut gpu.renderer,
             &target,
             Rectangle::new((3, 5).into(), size.into()),

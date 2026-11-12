@@ -3,10 +3,8 @@
 //! each shape it asked for. The overview's blurred wallpaper goes through
 //! the same blur.
 
-mod backdrop;
-pub(super) mod chain;
-mod gauge;
-mod pane;
+pub(super) use meridian_renderer::glass::chain;
+use meridian_renderer::glass::{backdrop, gauge, pane};
 
 use std::{
     collections::VecDeque,

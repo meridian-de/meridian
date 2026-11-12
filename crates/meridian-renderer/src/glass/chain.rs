@@ -7,7 +7,7 @@ use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use crate::{
     geometry::{Physical, Rectangle, Size},
-    renderer::{
+    gpu::{
         self,
         programs::{blur_down, blur_first, blur_up},
     },
@@ -44,6 +44,9 @@ impl Chain {
     /// For pictures `size` large, halved `halvings` times, each pass
     /// spreading `spread` of its usual reach, the blur ending at their size
     /// when `whole`, at half of it otherwise.
+    ///
+    /// # Errors
+    /// When the GPU has no memory for its pictures.
     pub fn new(
         renderer: &mut Renderer,
         size: Size<i32, Physical>,
@@ -53,7 +56,7 @@ impl Chain {
     ) -> Result<Self, VulkanError> {
         let mut texture = |level| {
             let size = halved(size, level);
-            renderer::picture_of(renderer, "blur", DrmFourcc::Abgr16161616f, (size.w, size.h))
+            gpu::picture_of(renderer, "blur", DrmFourcc::Abgr16161616f, (size.w, size.h))
         };
         let down = (1..=halvings).map(&mut texture).collect::<Result<_, _>>()?;
         let up = (u32::from(!whole)..halvings)
@@ -64,6 +67,9 @@ impl Chain {
 
     /// Halvings alone, `halvings` of them, of pictures `size` large: each
     /// texel the mean of the four under it, spread no further.
+    ///
+    /// # Errors
+    /// When the GPU has no memory for its pictures.
     pub fn halving(
         renderer: &mut Renderer,
         size: Size<i32, Physical>,
@@ -72,7 +78,7 @@ impl Chain {
         let down = (1..=halvings)
             .map(|level| {
                 let size = halved(size, level);
-                renderer::picture_of(renderer, "blur", DrmFourcc::Abgr16161616f, (size.w, size.h))
+                gpu::picture_of(renderer, "blur", DrmFourcc::Abgr16161616f, (size.w, size.h))
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {
@@ -89,6 +95,9 @@ impl Chain {
 
     /// Blurs `picture`, encoded as drawn, again where `changed` reaches,
     /// in its pixels: where the blur changed, in the blur's.
+    ///
+    /// # Errors
+    /// When the GPU fails.
     pub fn blur(
         &mut self,
         renderer: &mut Renderer,
@@ -206,11 +215,11 @@ mod tests {
     const SIZE: (i32, i32) = (397, 261);
 
     fn renderer() -> Renderer {
-        let node = crate::renderer::testing::test_node().map(|path| {
+        let node = crate::gpu::testing::test_node().map(|path| {
             let file = File::open(path).expect("the node opens");
             rustix::fs::fstat(&file).expect("the node stats").st_rdev
         });
-        renderer::open(node, true).expect("a renderer")
+        gpu::open(node, true).expect("a renderer")
     }
 
     fn picture(renderer: &mut Renderer, lit: Option<Rect>) -> Texture {

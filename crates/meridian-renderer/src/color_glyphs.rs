@@ -18,9 +18,9 @@ use super::{
     shelves::Shelves,
 };
 use crate::{
+    face::Face,
     geometry::{Physical, Point, Rectangle, Size, Transform as Turned},
-    render::face::Face,
-    renderer::{
+    gpu::{
         self,
         programs::{colr_fill, colr_merge},
     },
@@ -978,7 +978,7 @@ impl<'a> Batch<'a> {
         if self.glyphs.is_empty() {
             return Ok(());
         }
-        let clip_texture = renderer::picture_of(
+        let clip_texture = gpu::picture_of(
             renderer,
             "colour glyph clips",
             DrmFourcc::R8,
@@ -987,7 +987,7 @@ impl<'a> Batch<'a> {
         rasterize(renderer, rasterizer, &clip_texture, &self.clips)?;
         let mut below: Option<Texture> = None;
         for level in self.levels.iter().rev() {
-            let texture = renderer::picture_of(
+            let texture = gpu::picture_of(
                 renderer,
                 "colour glyph layer",
                 DrmFourcc::Abgr8888,
@@ -1239,8 +1239,8 @@ mod tests {
         assert!(composites > 0);
     }
 
-    fn gpu() -> crate::renderer::testing::Gpu {
-        crate::renderer::testing::Gpu::any().expect("a GPU")
+    fn gpu() -> crate::gpu::testing::Gpu {
+        crate::gpu::testing::Gpu::any().expect("a GPU")
     }
 
     fn rectangle(x0: f32, y0: f32, x1: f32, y1: f32) -> Clip {
@@ -1279,7 +1279,7 @@ mod tests {
             foreground: false,
         };
         let mut gpu = gpu();
-        let target = renderer::texture(&mut gpu.renderer, "test", (16, 16)).expect("a texture");
+        let target = gpu::texture(&mut gpu.renderer, "test", (16, 16)).expect("a texture");
         draw(
             &mut gpu.renderer,
             &mut Rasterizer::default(),
@@ -1290,7 +1290,7 @@ mod tests {
             }],
         )
         .expect("drawn");
-        let image = renderer::read(
+        let image = crate::gpu::testing::read(
             &mut gpu.renderer,
             &target,
             Rectangle::from_size((16, 16).into()),
@@ -1481,8 +1481,7 @@ mod tests {
         let painted = paint(&face, glyph(&face, '😀'), AT_64).expect("painted");
         let size = painted.bounds.size;
         let mut gpu = gpu();
-        let target =
-            renderer::texture(&mut gpu.renderer, "test", (size.w, size.h)).expect("a texture");
+        let target = gpu::texture(&mut gpu.renderer, "test", (size.w, size.h)).expect("a texture");
         draw(
             &mut gpu.renderer,
             &mut Rasterizer::default(),
@@ -1493,8 +1492,9 @@ mod tests {
             }],
         )
         .expect("drawn");
-        let image = renderer::read(&mut gpu.renderer, &target, Rectangle::from_size(size))
-            .expect("read back");
+        let image =
+            crate::gpu::testing::read(&mut gpu.renderer, &target, Rectangle::from_size(size))
+                .expect("read back");
         if let Some(out) = std::env::var_os("MERIDIAN_COLOR_GLYPH_PNG") {
             let file = std::fs::File::create(out).expect("a file");
             let mut encoder = png::Encoder::new(file, image.width, image.height);

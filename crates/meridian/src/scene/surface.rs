@@ -11,7 +11,7 @@
 
 use std::{
     cell::RefCell,
-    os::fd::{AsFd, BorrowedFd, OwnedFd},
+    os::fd::BorrowedFd,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -24,7 +24,7 @@ use wayland_server::{
     protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
 };
 
-use super::{Content, Draw, Element, History, Id, Sampled};
+use super::{Content, Draw, Element, Held, History, Id, Sampled};
 use crate::render::canvas::{Painting, Spot};
 use crate::{
     alpha_modifier::multiplier_of,
@@ -636,7 +636,7 @@ pub fn hides(states: &SurfaceData, rect: Rectangle<i32, Logical>) -> bool {
 /// Keeps a client's buffer from it until the frame drawing the element
 /// that holds it is fenced.
 #[derive(Clone)]
-pub struct Held {
+pub struct ClientBuffer {
     keep: Rc<Attached>,
     /// The client's dmabuf backing the element, eligible for direct plane
     /// scanout without GPU compositing.
@@ -645,7 +645,7 @@ pub struct Held {
     pub encoding: Encoding,
 }
 
-impl Held {
+impl ClientBuffer {
     /// Keeps `buffer`, of `dmabuf`, from its client until every holder is
     /// gone, the frames drawing it fenced.
     pub fn of(buffer: WlBuffer, dmabuf: Dmabuf) -> Self {
@@ -660,6 +660,11 @@ impl Held {
     }
 }
 
+/// The client's buffer `element` shows, which a plane may show as it is.
+pub fn client_buffer<T>(element: &Element<T>) -> Option<&ClientBuffer> {
+    element.held.as_ref()?.downcast_ref()
+}
+
 /// A buffer in shared memory copied onto the GPU anew; none when it is not
 /// one, or its file cannot be read, which ends its client.
 ///
@@ -669,7 +674,7 @@ pub fn upload(renderer: &mut Renderer, buffer: &WlBuffer) -> Result<Option<Textu
     copy_memory(renderer, buffer, None, None)
 }
 
-impl vulkan::Fenced for Held {
+impl vulkan::Fenced for ClientBuffer {
     fn fenced(&self, sync_file: BorrowedFd<'_>) -> bool {
         let mut release = self.keep.release.borrow_mut();
         let Some(release) = release.as_mut() else {
@@ -688,9 +693,9 @@ impl vulkan::Fenced for Held {
     }
 }
 
-impl std::fmt::Debug for Held {
+impl std::fmt::Debug for ClientBuffer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Held")
+        f.write_str("ClientBuffer")
     }
 }
 
@@ -844,11 +849,11 @@ fn element_of(
     if let Some(Kind::Gpu(dmabuf)) = &state.kind
         && let Some(attached) = &state.attached
     {
-        element.held = Some(Held {
+        element.held = Some(Held::new(ClientBuffer {
             keep: Rc::clone(attached),
             dmabuf: dmabuf.clone(),
             encoding: state.encoding,
-        });
+        }));
     }
     Ok(Some(element))
 }

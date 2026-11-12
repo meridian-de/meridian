@@ -21,10 +21,8 @@ gbm.workspace = true
 glycin.workspace = true
 gio.workspace = true
 drm-ffi.workspace = true
-drm-fourcc.workspace = true
 gio-unix.workspace = true
 glib-unix.workspace = true
-glam = "0.33"
 glib = { workspace = true, features = ["v2_72"] }
 input = { version = "0.10", default-features = false, features = ["libinput_1_19", "udev"] }
 libc.workspace = true
@@ -38,11 +36,11 @@ meridian-device.workspace = true
 meridian-displays.workspace = true
 meridian-dmem.workspace = true
 meridian-i18n.workspace = true
-meridian-icons.workspace = true
 meridian-kms.workspace = true
 meridian-malloc.workspace = true
 meridian-motion.workspace = true
 meridian-realtime.workspace = true
+meridian-renderer.workspace = true
 meridian-style = { workspace = true, features = ["gio"] }
 meridian-text.workspace = true
 meridian-themes.workspace = true
@@ -57,7 +55,6 @@ serde.workspace = true
 serde_json.workspace = true
 skrifa.workspace = true
 thiserror.workspace = true
-tiny-skia-path.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 udev = "0.9"

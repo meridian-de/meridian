@@ -12,8 +12,8 @@ use meridian_canvas::Spinner;
 use super::{OutputElement, Painting, Placing, Spot, premultiplied};
 use crate::{
     geometry::{Physical, Rectangle},
-    render::rounded::unit_space,
-    renderer::programs::spinner,
+    gpu::programs::spinner,
+    rounded::unit_space,
     scene::{Draw, Element, Id},
 };
 

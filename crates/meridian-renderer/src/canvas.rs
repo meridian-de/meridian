@@ -36,7 +36,7 @@ use super::{
 };
 use crate::{
     geometry::{Buffer, Logical, Physical, Point, Rectangle, Scale},
-    renderer::programs::{blocks, box_shadow, masked, palette, symbolic},
+    gpu::programs::{blocks, box_shadow, masked, palette, symbolic},
     scene::{Draw, Element, Id, Input, Sampled},
 };
 
@@ -1412,7 +1412,7 @@ mod tests {
     use super::*;
     use crate::{
         geometry::{Size, Transform},
-        renderer::{self, testing::Gpu},
+        gpu::{self, testing::Gpu},
         scene,
     };
 
@@ -1459,7 +1459,7 @@ mod tests {
             drives: Drives::default(),
         };
         let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
-        let texture = renderer::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
+        let texture = gpu::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
         scene::draw_into(
             &mut gpu.renderer,
             &texture,
@@ -1469,7 +1469,7 @@ mod tests {
             [0.0; 4],
         )
         .expect("drawn");
-        let image = renderer::read(
+        let image = crate::gpu::testing::read(
             &mut gpu.renderer,
             &texture,
             Rectangle::from_size(Size::from(SIZE)),

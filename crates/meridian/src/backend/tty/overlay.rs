@@ -11,7 +11,7 @@ use meridian_kms::{Format, Framebuffer, KmsError, Plane, Request, drm::control::
 use super::screen::raw;
 use crate::{
     geometry::{Physical, Rectangle},
-    scene::{Held, Id},
+    scene::{ClientBuffer, Id},
 };
 
 /// The frames a window stays fit for before it goes on a plane, at first.
@@ -25,7 +25,7 @@ const REMEMBERED_FRAMES: u32 = 600;
 pub(super) struct OnPlane {
     pub id: Id,
     pub framebuffer: Rc<Framebuffer>,
-    pub held: Held,
+    pub held: ClientBuffer,
     pub format: Format,
     pub src: [u64; 4],
     pub dst: Rectangle<i32, Physical>,

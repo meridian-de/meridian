@@ -1,25 +1,16 @@
 //! What an output shows, as scene elements, topmost first.
 
-pub mod canvas;
-pub mod color_glyphs;
-pub mod face;
 pub mod glass;
-pub mod icon;
 pub mod lamp;
 pub mod loupe;
-pub mod raster;
 pub mod receded;
-pub mod rounded;
 pub mod shadow;
-pub mod shelves;
 pub mod snapshot;
 pub mod stream;
-pub mod strikes;
-pub mod svg;
-pub mod target;
-pub mod text;
 pub mod titlebar;
 pub mod wallpaper;
+
+pub use meridian_renderer::{OutputElement, canvas, face, icon, raster, rounded, target, text};
 
 use std::{ops::Range, time::Instant};
 
@@ -65,9 +56,6 @@ use crate::{
 const DIM: f32 = 0.3;
 const SNAP_PREVIEW: f32 = 0.35;
 const EVERYWHERE: i32 = 1 << 28;
-
-/// One thing an output shows.
-pub type OutputElement = Element<Texture>;
 
 /// What drawing windows takes besides the renderer: what is kept on the
 /// GPU from frame to frame.

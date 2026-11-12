@@ -1,0 +1,31 @@
+[package]
+name = "meridian-renderer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Draws scenes of rounded rectangles, text, icons, pictures and glass on the GPU through Vulkan"
+repository.workspace = true
+publish = false
+
+[dependencies]
+drm-fourcc.workspace = true
+foldhash.workspace = true
+glam = "0.33"
+meridian-canvas.workspace = true
+meridian-icons.workspace = true
+meridian-text.workspace = true
+meridian-vulkan.workspace = true
+png.workspace = true
+resvg.workspace = true
+rustix = { workspace = true, features = ["fs", "process"] }
+skrifa.workspace = true
+thiserror.workspace = true
+tiny-skia-path.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+meridian-glsl.workspace = true
+
+[lints]
+workspace = true

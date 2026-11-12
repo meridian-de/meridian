@@ -38,7 +38,7 @@ use crate::{
     outputs::{Output, gamma::Ramps},
     presentation::{Presented, Refresh},
     render::{OutputElement, Painted, glass::Panes, target::Target},
-    scene::{self, Draw, Held, Id, Tracker},
+    scene::{self, ClientBuffer, Draw, Id, Tracker},
     state::{FRAME, refresh_period},
     window::WindowId,
 };
@@ -149,7 +149,7 @@ enum Queued {
 #[derive(Clone)]
 struct Scanned {
     framebuffer: Rc<Framebuffer>,
-    held: Held,
+    held: ClientBuffer,
     size: (u32, u32),
 }
 
@@ -975,7 +975,8 @@ impl Screen {
             turn.transform_size(Size::<i32, Physical>::from((size.w, size.h))),
         );
         let element = elements.first()?;
-        let (Draw::Texture(sampled), Some(held)) = (&element.draw, element.held.as_ref()) else {
+        let (Draw::Texture(sampled), Some(held)) = (&element.draw, scene::client_buffer(element))
+        else {
             tracing::trace!(
                 output = self.output.name(),
                 kind = element.kind(),
@@ -1026,7 +1027,7 @@ impl Screen {
         element: &OutputElement,
         tearing: bool,
     ) -> Option<bool> {
-        let held = element.held.clone()?;
+        let held = scene::client_buffer(element)?.clone();
         let dmabuf = held.dmabuf.clone();
         let framebuffer = self.framebuffer_of(device, &dmabuf)?;
         let same = self
@@ -1200,7 +1201,7 @@ impl Screen {
         let Draw::Texture(sampled) = &element.draw else {
             return false;
         };
-        let Some(held) = &element.held else {
+        let Some(held) = scene::client_buffer(element) else {
             return false;
         };
         let format = held.dmabuf.format();
@@ -1233,7 +1234,7 @@ impl Screen {
         let Draw::Texture(sampled) = &element.draw else {
             return None;
         };
-        let held = element.held.clone()?;
+        let held = scene::client_buffer(element)?.clone();
         let framebuffer = self.framebuffer_of(device, &held.dmabuf)?;
         let format = held.dmabuf.format();
         let fixed = |value: f64| (value * 65536.0).round() as u64;

@@ -24,7 +24,7 @@ use wayland_server::{
 use super::sources::target_of;
 use crate::{
     dispatch::{Binds, Requests},
-    geometry::{Buffer as BufferCoords, Rectangle, Transform},
+    geometry::{Buffer as BufferCoords, Rectangle, Transform, wl_transform},
     security::unsandboxed,
     state::State,
 };
@@ -64,7 +64,7 @@ impl Asked {
         damage: &[Rectangle<i32, BufferCoords>],
         presented: Duration,
     ) {
-        self.frame.transform(transform.into());
+        self.frame.transform(wl_transform(transform));
         for rect in damage {
             self.frame
                 .damage(rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);

@@ -238,7 +238,9 @@ fn standard(matrix: Mat3, tex_matrix: Mat3, alpha: f32) -> Standard {
     }
 }
 
-pub(crate) fn sampling_matrix<T: Image>(sampled: &Sampled<T>, dst: Size<i32, Physical>) -> Mat3 {
+/// From the pixels of a texture's draw over a rectangle `dst` large,
+/// relative to it, to the texture's coordinates.
+pub fn sampling_matrix<T: Image>(sampled: &Sampled<T>, dst: Size<i32, Physical>) -> Mat3 {
     let matrix = texture_matrix(
         sampled.src,
         Rectangle::from_size(dst),
@@ -252,7 +254,10 @@ pub(crate) fn sampling_matrix<T: Image>(sampled: &Sampled<T>, dst: Size<i32, Phy
     }
 }
 
-pub(crate) fn projection(size: Size<i32, Physical>, transform: Transform) -> Mat3 {
+/// The projection: from the pixels of an output `size`
+/// large as it shows them, to clip space in its buffer turned by
+/// `transform`, rows top first.
+pub fn projection(size: Size<i32, Physical>, transform: Transform) -> Mat3 {
     // The output's transform turns its buffer into what it shows; drawing
     // goes the other way.
     let undo = transform.invert();
@@ -287,7 +292,9 @@ fn turn(transform: Transform) -> Affine2 {
     Affine2::from_cols_array(&[columns[0], columns[1], columns[2], columns[3], 0.0, 0.0])
 }
 
-pub(crate) fn texture_matrix(
+/// The texture matrix: from the pixels drawn to, relative
+/// to `dst`, to the texture's coordinates of `src`, turned by `transform`.
+pub fn texture_matrix(
     src: Rectangle<f64, Buffer>,
     dst: Rectangle<i32, Physical>,
     texture: Size<i32, Buffer>,
@@ -314,7 +321,8 @@ pub(crate) fn texture_matrix(
     Mat3::from(matrix)
 }
 
-pub(crate) fn affine(matrix: Mat3) -> vulkan::Affine {
+/// The two columns and translation of an affine matrix.
+pub fn affine(matrix: Mat3) -> vulkan::Affine {
     [
         [matrix.x_axis.x, matrix.x_axis.y],
         [matrix.y_axis.x, matrix.y_axis.y],
@@ -322,7 +330,9 @@ pub(crate) fn affine(matrix: Mat3) -> vulkan::Affine {
     ]
 }
 
-pub(crate) fn instances(
+/// The damage inside a rectangle `size` large, each piece as a rectangle
+/// of the quad's instances, offset by `origin`.
+pub fn instances(
     damage: &[Rectangle<i32, Physical>],
     size: Size<i32, Physical>,
     origin: (i32, i32),
@@ -349,10 +359,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        renderer::programs::rounded_rect,
+        gpu::programs::rounded_rect,
         scene::{Id, Tracker, tests::rect},
     };
-    use meridian_vulkan::{Device, Params as _, Region, Renderer};
+    use meridian_vulkan::{Device, Region, Renderer};
 
     #[test]
     fn the_projection_undoes_the_output_transform_as_geometry_does() {
@@ -396,7 +406,7 @@ mod tests {
     }
 
     fn gpu() -> Gpu {
-        let node = crate::renderer::testing::test_node().map(|path| {
+        let node = crate::gpu::testing::test_node().map(|path| {
             let file = File::open(path).expect("the node opens");
             rustix::fs::fstat(&file).expect("the node stats").st_rdev
         });

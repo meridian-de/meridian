@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use calloop::timer::{TimeoutAction, Timer};
 use tracing::info;
 use wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::Type;
-use wayland_server::protocol::wl_output::Transform as WlTransform;
 
 use crate::{
     backend::Backend,
@@ -597,8 +596,7 @@ fn kept_setting(output: &Output, kept: &Kept) -> Setting {
                 refresh: kept.refresh,
             })
     });
-    let transform =
-        WlTransform::try_from(kept.transform).map_or(Transform::Normal, Transform::from);
+    let transform = Transform::of_wire(kept.transform);
     Setting::Enabled(Change {
         mode,
         position: Some((kept.x, kept.y).into()),

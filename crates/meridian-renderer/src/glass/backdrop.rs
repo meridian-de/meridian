@@ -7,9 +7,9 @@ use meridian_vulkan::{Renderer, Texture, VulkanError};
 
 use super::chain::Chain;
 use crate::{
+    OutputElement,
     geometry::{Physical, Point, Rectangle, Transform},
-    render::OutputElement,
-    renderer,
+    gpu,
     scene::{self, History, Tracker},
 };
 
@@ -31,6 +31,11 @@ pub struct Backdrop {
 }
 
 impl Backdrop {
+    /// A backdrop of `area`, blurred by `halvings` halvings each spreading
+    /// `spread` of its usual reach.
+    ///
+    /// # Errors
+    /// When the GPU has no memory for its pictures.
     pub fn new(
         renderer: &mut Renderer,
         area: Rectangle<i32, Physical>,
@@ -41,7 +46,7 @@ impl Backdrop {
             halvings,
             spread,
             damage: Tracker::default(),
-            behind: renderer::picture(renderer, "glass backdrop", (area.size.w, area.size.h))?,
+            behind: gpu::picture(renderer, "glass backdrop", (area.size.w, area.size.h))?,
             drawn: false,
             chain: Chain::new(
                 renderer,
@@ -55,6 +60,9 @@ impl Backdrop {
     }
 
     /// The same, only halved `halvings` times, to be measured.
+    ///
+    /// # Errors
+    /// When the GPU has no memory for its pictures.
     pub fn halved(
         renderer: &mut Renderer,
         area: Rectangle<i32, Physical>,
@@ -65,7 +73,7 @@ impl Backdrop {
             halvings,
             spread: 0.0,
             damage: Tracker::default(),
-            behind: renderer::picture(renderer, "gauge backdrop", (area.size.w, area.size.h))?,
+            behind: gpu::picture(renderer, "gauge backdrop", (area.size.w, area.size.h))?,
             drawn: false,
             chain: Chain::halving(renderer, area.size, halvings)?,
             history: Rc::new(History::default()),
@@ -74,6 +82,9 @@ impl Backdrop {
 
     /// Draws what changed of what is `below` the glass, and blurs it again
     /// if anything did: whether it did.
+    ///
+    /// # Errors
+    /// When the GPU has no memory for what it draws into, or fails.
     pub fn update(
         &mut self,
         renderer: &mut Renderer,

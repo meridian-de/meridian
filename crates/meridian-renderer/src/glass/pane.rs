@@ -6,9 +6,9 @@ use std::rc::Rc;
 use meridian_vulkan::Texture;
 
 use crate::{
+    OutputElement,
     geometry::{Logical, Physical, Rectangle, Transform},
-    render::OutputElement,
-    renderer::programs::{glass, glass_inside},
+    gpu::programs::{glass, glass_inside},
     scene::{Content, Draw, Element, History, Id, Input, Sampled},
 };
 

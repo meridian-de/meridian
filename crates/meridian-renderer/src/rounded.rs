@@ -8,7 +8,7 @@ use super::OutputElement;
 use crate::{
     color::Conversion,
     geometry::{Logical, Physical, Rectangle, Scale, Size},
-    renderer::programs::{rounded_rect, rounded_texture, rounded_texture_converted},
+    gpu::programs::{rounded_rect, rounded_texture, rounded_texture_converted},
     scene::{Draw, Element, Id, Image, Input, Sampled, opaque_within, sampling_matrix},
 };
 
@@ -39,6 +39,7 @@ impl Radii {
         }
     }
 
+    #[must_use]
     pub fn scaled(self, scale: f64) -> Self {
         Self {
             top_left: self.top_left * scale,
@@ -268,6 +269,7 @@ impl RoundedRect {
 
     /// Shading from its color at its top to `bottom`, premultiplied, at
     /// its bottom.
+    #[must_use]
     pub fn shaded_to(self, bottom: [f32; 4]) -> Self {
         Self {
             bottom: Some(bottom),
@@ -277,6 +279,7 @@ impl RoundedRect {
 
     /// Shading from its color to `end`, premultiplied, along `angle`
     /// degrees: 0 from left to right, 90 from top to bottom.
+    #[must_use]
     pub fn shaded_along(self, end: [f32; 4], angle: f64) -> Self {
         Self {
             bottom: Some(end),
@@ -287,6 +290,7 @@ impl RoundedRect {
 
     /// Only what of it is left with itself moved in by `inset`, from the
     /// left, top, right and bottom, cut out: by 1 all round its rim.
+    #[must_use]
     pub fn hollowed(self, inset: [f64; 4]) -> Self {
         Self {
             hollow: Some(inset),
@@ -465,7 +469,7 @@ mod tests {
     fn shaded(angle: f64) -> impl Fn(i32, i32) -> [u8; 3] {
         use crate::{
             geometry::Size,
-            renderer::{self, testing::Gpu},
+            gpu::{self, testing::Gpu},
             scene,
         };
         const SIZE: (i32, i32) = (100, 50);
@@ -474,7 +478,7 @@ mod tests {
         let element = RoundedRect::new(Id::new(), area, [1.0, 0.0, 0.0, 1.0], Radii::all(0.0), 1.0)
             .shaded_along([0.0, 0.0, 1.0, 1.0], angle)
             .element(Scale::from(1.0));
-        let texture = renderer::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
+        let texture = gpu::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
         scene::draw_into(
             &mut gpu.renderer,
             &texture,
@@ -484,7 +488,7 @@ mod tests {
             [0.0; 4],
         )
         .expect("drawn");
-        let image = renderer::read(
+        let image = crate::gpu::testing::read(
             &mut gpu.renderer,
             &texture,
             Rectangle::from_size(Size::from(SIZE)),

@@ -17,8 +17,8 @@ use meridian_vulkan::Texture;
 
 use super::{GlassPane, Layer, Layers, Shapes};
 use crate::{
+    face::Face,
     geometry::{Logical, Physical, Rectangle, Size},
-    render::face::Face,
     scene::{self, Id},
 };
 

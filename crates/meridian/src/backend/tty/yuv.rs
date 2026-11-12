@@ -5,7 +5,7 @@
 use meridian_kms::{KmsError, Plane, Request};
 use meridian_vulkan::{self as vulkan, Encoding, Matrix};
 
-use crate::scene::Held;
+use crate::scene::ClientBuffer;
 
 enum Told {
     Nothing,
@@ -36,7 +36,7 @@ fn told(plane: &Plane, encoding: Encoding) -> Told {
     }
 }
 
-fn is_yuv(held: &Held) -> bool {
+fn is_yuv(held: &ClientBuffer) -> bool {
     vulkan::format_of(held.dmabuf.format().fourcc).is_some_and(|format| format.yuv)
 }
 
@@ -44,7 +44,7 @@ fn is_yuv(held: &Held) -> bool {
 /// card known to read YUV as BT.601 in limited range with no way to ask for
 /// anything else. A plane with no properties on another card reads it some way
 /// nothing tells, so it is drawn instead.
-pub(super) fn reads_rightly(plane: &Plane, fixed_bt601: bool, held: &Held) -> bool {
+pub(super) fn reads_rightly(plane: &Plane, fixed_bt601: bool, held: &ClientBuffer) -> bool {
     if !is_yuv(held) {
         return true;
     }
@@ -65,7 +65,7 @@ pub(super) fn reads_rightly(plane: &Plane, fixed_bt601: bool, held: &Held) -> bo
 pub(super) fn set_encoding(
     request: &mut Request,
     plane: &Plane,
-    held: &Held,
+    held: &ClientBuffer,
 ) -> Result<(), KmsError> {
     if is_yuv(held)
         && let Told::Values(matrix, range) = told(plane, held.encoding)

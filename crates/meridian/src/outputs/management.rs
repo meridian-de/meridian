@@ -16,7 +16,7 @@ use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, WEnum, back
 use super::{Change, Setting};
 use crate::{
     dispatch::{Binds, Requests},
-    geometry::{Logical, Point, Transform},
+    geometry::{Logical, Point, Transform, of_wl_transform, wl_transform},
     outputs::{Mode, Output},
     security::unsandboxed,
     shell::output_area,
@@ -229,7 +229,7 @@ impl Head {
             head.position(current.position.x, current.position.y);
         }
         if was.is_none_or(|was| was.transform != current.transform) {
-            head.transform(current.transform.into());
+            head.transform(wl_transform(current.transform));
         }
         if was.is_none_or(|was| was.scale.to_bits() != current.scale.to_bits()) {
             head.scale(current.scale);
@@ -526,7 +526,7 @@ impl Requests<ZwlrOutputConfigurationHeadV1> for ConfigurationHeadData {
             Request::SetPosition { x, y } => change.position = Some((x, y).into()),
             Request::SetTransform {
                 transform: WEnum::Value(transform),
-            } => change.transform = Some(transform.into()),
+            } => change.transform = Some(of_wl_transform(transform)),
             Request::SetScale { scale } => change.scale = Some(scale),
             Request::SetAdaptiveSync {
                 state: WEnum::Value(state),

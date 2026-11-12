@@ -25,7 +25,7 @@ use super::{
 };
 use crate::{
     dispatch::Requests,
-    geometry::{Buffer, Logical, Point, Rectangle, Size, Transform},
+    geometry::{Buffer, Logical, Point, Rectangle, Size, Transform, of_wl_transform, wl_transform},
     state::State,
     user_data::UserDataMap,
 };
@@ -275,7 +275,7 @@ pub fn send_surface_state(
         surface.preferred_buffer_scale(scale);
     }
     if told_transform != transform {
-        surface.preferred_buffer_transform(transform.into());
+        surface.preferred_buffer_transform(wl_transform(transform));
     }
     states.preferred.set((scale, transform));
 }
@@ -360,7 +360,7 @@ impl Requests<WlSurface> for Surface {
                     );
                     return;
                 };
-                pending(&mut |attributes| attributes.buffer_transform = transform.into());
+                pending(&mut |attributes| attributes.buffer_transform = of_wl_transform(transform));
             }
             wl_surface::Request::SetBufferScale { scale } => {
                 if scale < 1 {
