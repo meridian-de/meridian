@@ -682,7 +682,8 @@ fn a_card_in_a_mobile_display_s_app_switcher_has_no_close_button() {
         y: f64::from(place.y + place.height / 2),
     }));
     session.settle();
-    let corner = (place.x + place.width - 6, place.y + 6);
+    // Within the card's rounding, where a close button would be.
+    let corner = (place.x + place.width - 20, place.y + 20);
     assert!(
         greenish(session.screenshot().pixel(corner.0, corner.1)),
         "a close button over the card's corner"
@@ -926,4 +927,26 @@ fn a_mobile_display_s_app_switcher_comes_at_a_phone_s_pace() {
     // From the whole width to 60% of it.
     let along = (1.0 - shown / f64::from(width)) / 0.4;
     assert!(along > 0.64, "{along:.2} of the way after 1.2 s");
+}
+
+#[test]
+fn a_window_in_a_mobile_display_s_overview_is_as_round_as_its_card() {
+    let session = mobile();
+    let (_client, window) = session.open_window(Solid::new("red", 0xFF0000));
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let place = overview_place(&session, window.id).expect("a place for the window");
+    let shot = session.screenshot();
+    // Five pixels in from a corner each way is outside a card's rounding
+    // and inside a window's own, a quarter as round.
+    for (x, y) in [
+        (place.x + 5, place.y + 5),
+        (place.x + place.width - 6, place.y + place.height - 6),
+    ] {
+        let shown = shot.pixel(x, y);
+        assert!(!close_to(shown, [0xFF, 0, 0]), "{shown:02x?} at {x}, {y}");
+    }
+    let middle = place.center();
+    assert!(close_to(shot.pixel(middle.0, middle.1), [0xFF, 0, 0]));
 }

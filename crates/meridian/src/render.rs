@@ -383,9 +383,11 @@ pub fn output_elements(
                     let shown = workspaces.is_active(window.workspace);
                     painter.spread_stream(stream, window, pose, overview, shown);
                 }
+                // A desktop card holds several windows, each round as it is.
                 painter.card = overview
                     .cards(output, now)
                     .into_iter()
+                    .filter(|_| overview.switcher(output))
                     .find(|card| card.workspace == window.workspace)
                     .map(|card| (card.frame, card.radius));
                 painter.spread_window(window, pose, dimmed, overview, selected);
@@ -601,6 +603,7 @@ struct Framing {
     real_content: Rectangle<i32, Logical>,
     surface_offset: Point<i32, Logical>,
     corners: i32,
+    card: Option<f64>,
     under_room: bool,
 }
 
@@ -629,12 +632,14 @@ impl Framing {
             real_content: Rectangle::new(window.content_origin(), geometry.size),
             surface_offset: Point::default() - geometry.loc,
             corners: window.corner_radius(),
+            card: None,
             under_room: false,
         }
     }
 
     fn radius(&self) -> f64 {
-        f64::from(self.corners) * self.decor * self.pose.round
+        self.card
+            .unwrap_or_else(|| f64::from(self.corners) * self.decor * self.pose.round)
     }
 }
 
@@ -941,8 +946,10 @@ impl<'a> Painter<'a> {
             self.picture(before.element(self.place, pose, share as f32));
         }
         let mut framing = Framing::new(window, pose);
+        framing.card = self.card.map(|(_, radius)| radius);
         let room = self.room_above(window, pose, &framing);
-        framing.under_room = room.is_some();
+        // In a card the room is all of the card, round as it is.
+        framing.under_room = room.is_some() && self.card.is_none();
         if dimmed > 0.0 {
             self.dim(window, &framing, dimmed);
         }
@@ -957,10 +964,13 @@ impl<'a> Painter<'a> {
                 pose.alpha,
             ));
         }
-        // One drawn as a card casts none, as cards do.
+        // One drawn as a card casts none, as cards do; nor one filling a
+        // card, whose shadow would be of its own corners, not the card's.
         if window.gets_shadow() && pose.round > 0.0 && self.rounded.is_none() {
             self.border(window, &framing);
-            self.shadow(window, &framing);
+            if self.card.is_none() {
+                self.shadow(window, &framing);
+            }
         }
     }
 

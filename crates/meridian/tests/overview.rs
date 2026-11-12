@@ -153,6 +153,22 @@ fn a_maximized_window_is_round_in_the_overview() {
     ));
 }
 
+#[test]
+fn a_window_in_a_desktop_card_keeps_its_own_corners() {
+    let overview = Overview::start(false);
+    let red = overview.window("red").id;
+    overview.open();
+    let place = overview.place(red);
+    let shot = overview.session.screenshot();
+    // Inside a corner a fifth as round as a card's, outside a card's.
+    let (x, y) = (place.x + 4, place.y + place.height - 5);
+    assert!(
+        close_to(shot.pixel(x, y), rgb(WINDOWS[0].1)),
+        "{:?} at {x}, {y}",
+        shot.pixel(x, y)
+    );
+}
+
 fn fitted_titled_window(fit: fn(&Session, WindowId, Switch)) -> ([u8; 3], [u8; 3]) {
     let overview = Overview::start(false);
     let (_client, window) = overview.session.open_window(

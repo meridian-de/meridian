@@ -1650,6 +1650,42 @@ fn on_a_mobile_display_a_finger_up_from_the_bottom_over_the_switcher_goes_home()
 }
 
 #[test]
+fn on_a_mobile_display_an_app_under_the_bar_is_round_at_the_top_of_its_card() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    probe.session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_active(&probe.session), "the switcher open");
+    probe.session.settle();
+    let shot = probe.session.screenshot();
+    let [_, red, green, blue] = COLOR.to_be_bytes();
+    let app = |x: i32, y: i32| close_to(shot.pixel(x, y), [red, green, blue]);
+    let top = (0..640).find(|&y| app(480, y)).expect("the card");
+    let bottom = (top..640)
+        .take_while(|&y| app(480, y))
+        .last()
+        .expect("the card");
+    let left = (0..960).find(|&x| app(x, 320)).expect("the card");
+    let right = (left..960)
+        .take_while(|&x| app(x, 320))
+        .last()
+        .expect("the card");
+    for (x, y) in [
+        (left + 2, top + 2),
+        (right - 2, top + 2),
+        (left + 2, bottom - 2),
+        (right - 2, bottom - 2),
+    ] {
+        assert!(!app(x, y), "square at {x}, {y}");
+    }
+    // Nor does it cast a shadow of its own corners round the card's: none
+    // along its edges, as round the corners.
+    let behind = shot.pixel(20, 20);
+    for (x, y) in [(480, top - 2), (left - 2, 320)] {
+        assert!(close_to(shot.pixel(x, y), behind), "a shadow at {x}, {y}");
+    }
+}
+
+#[test]
 fn on_a_mobile_display_a_finger_resting_on_its_way_up_from_home_opens_the_switcher() {
     let with = WithShell::configured(|config| {
         mobile(config);
