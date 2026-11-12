@@ -1474,3 +1474,24 @@ fn centred_the_keys_keep_to_the_middle_and_widen_at_both_sides() {
     keyboard.tap_in(Mode::Centred, W);
     editor.wait_typed("q w");
 }
+
+#[test]
+fn a_window_s_edge_behind_the_keys_does_not_read_through_them() {
+    let keyboard = Keyboard::start_with(Session::builder().size(960, 640).setting(
+        "org/meridian/appearance",
+        "glass",
+        "true",
+    ));
+    let compositor = keyboard.session.compositor();
+    let _editor = Window::open_with_text_field(compositor, "editor");
+    keyboard.bring_up();
+    // Its left edge under the top of the plate.
+    let id = compositor.wait_window("editor").id;
+    compositor.move_window(id, 300, 380);
+    compositor.settle();
+    let across = || {
+        let shot = compositor.screenshot();
+        shot.pixel(285, 412)[0].abs_diff(shot.pixel(315, 412)[0])
+    };
+    wait_until("the edge frosted away", || across() < 40);
+}
