@@ -187,6 +187,7 @@ enum Along {
     Grid,
     Center,
     Home,
+    Launch,
     Nothing,
 }
 
@@ -251,6 +252,7 @@ impl State {
         let output = grid.clone().or_else(|| self.current_output());
         let mobile = output.is_some() && output == self.mobile_output();
         let apps = output.as_ref().is_some_and(|output| self.has_apps(output));
+        let launching = mobile && output.as_ref().is_some_and(|output| self.launching(output));
         let Some(swipe) = self.swipe.as_mut() else {
             return;
         };
@@ -289,6 +291,8 @@ impl State {
                     Along::Workspaces
                 } else if overview && total.y > 0.0 {
                     Along::Closing
+                } else if launching && total.y < 0.0 && !overview {
+                    Along::Launch
                 } else if overview && mobile {
                     Along::Home
                 } else if overview {
@@ -299,6 +303,11 @@ impl State {
                     Along::Nothing
                 };
                 swipe.along = Some(along);
+                if along == Along::Launch
+                    && let Some(output) = &output
+                {
+                    self.send_launches_home(output);
+                }
                 if along == Along::Grid
                     && let Some(output) = output
                 {
@@ -327,7 +336,7 @@ impl State {
             Along::Grid | Along::Center if on_screen => self.layer_pull_follow(total.y, now),
             Along::Grid => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, now),
             Along::Center => self.layer_pull_hold(total.y / layer_pull::TRAVEL, now),
-            Along::Home | Along::Nothing => {}
+            Along::Home | Along::Launch | Along::Nothing => {}
         }
     }
 

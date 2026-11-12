@@ -50,6 +50,7 @@ pub struct Card {
     /// The window it is under, fading in over it.
     pub taken: Option<WindowId>,
     ending: bool,
+    home: bool,
     expiry: Option<RegistrationToken>,
     pub fill_id: Id,
     pub icon_id: Id,
@@ -175,6 +176,7 @@ impl State {
             icon,
             taken: None,
             ending: false,
+            home: false,
             expiry,
             fill_id: Id::new(),
             icon_id: Id::new(),
@@ -182,7 +184,7 @@ impl State {
         self.queue_frame();
     }
 
-    pub(crate) fn launch_taken(&mut self, token: &str, id: WindowId, opening: bool) {
+    pub(crate) fn launch_taken(&mut self, token: &str, id: WindowId, opening: bool) -> bool {
         let spring = self.launch_spring(Spring::SWIFT);
         let Some(card) = self
             .shell
@@ -191,8 +193,18 @@ impl State {
             .iter_mut()
             .find(|card| card.token == token && card.taken.is_none())
         else {
-            return;
+            // Taken already as the window opened.
+            return self
+                .shell
+                .launches
+                .of_window(id)
+                .is_some_and(|card| card.home);
         };
+        // Sent home, it stays until no window can come for it.
+        if card.home {
+            card.taken = Some(id);
+            return true;
+        }
         if let Some(expiry) = card.expiry.take() {
             self.loop_handle.remove(expiry);
         }
@@ -203,9 +215,52 @@ impl State {
             card.ending = true;
         }
         self.queue_frame();
+        false
+    }
+
+    pub(crate) fn opens_at_home(&self, id: WindowId) -> bool {
+        let launches = &self.shell.launches;
+        if let Some(card) = launches.of_window(id) {
+            return card.home;
+        }
+        let Some(app_id) = self.shell.window(id).map(crate::window::Window::app_id) else {
+            return false;
+        };
+        launches
+            .cards
+            .iter()
+            .any(|card| card.home && card.taken.is_none() && card.app_id == app_id)
+    }
+
+    pub(crate) fn launching(&self, output: &crate::outputs::Output) -> bool {
+        let name = output.name();
+        self.shell
+            .launches
+            .cards
+            .iter()
+            .any(|card| card.output == name && card.taken.is_none() && !card.ending)
+    }
+
+    pub(crate) fn send_launches_home(&mut self, output: &crate::outputs::Output) {
+        let spring = self.launch_spring(Spring::SMOOTH);
+        let (name, now) = (output.name(), Instant::now());
+        for card in &mut self.shell.launches.cards {
+            if card.output == name && card.taken.is_none() && !card.ending {
+                card.ending = true;
+                card.home = true;
+                card.frame = card.frame.toward(card.from, spring, now);
+                card.alpha = card.alpha.toward(0.0, spring, now);
+            }
+        }
+        self.queue_frame();
     }
 
     pub(crate) fn end_launch(&mut self, token: &str) {
+        // One sent home is let go of once no window can come for it.
+        self.shell
+            .launches
+            .cards
+            .retain(|card| !(card.token == token && card.home));
         let spring = self.launch_spring(Spring::SMOOTH);
         let Some(card) = self
             .shell
@@ -235,10 +290,33 @@ impl State {
                 .launches
                 .cards
                 .iter()
-                .find(|card| card.taken.is_none() && !card.ending && card.app_id == app_id)
+                .find(|card| {
+                    card.taken.is_none() && (!card.ending || card.home) && card.app_id == app_id
+                })
                 .map(|card| card.token.clone())
         {
             self.launch_taken(&token, id, true);
+        }
+        // Sent home, it opens in the row unseen: on a workspace not shown,
+        // or put aside at home on the one shown.
+        if self
+            .shell
+            .launches
+            .of_window(id)
+            .is_some_and(|card| card.home)
+        {
+            let workspaces = &self.shell.workspaces;
+            if let Some(window) = self
+                .shell
+                .windows
+                .iter_mut()
+                .find(|window| window.id == id)
+                .filter(|window| workspaces.shows(window))
+            {
+                window.aside = true;
+                window.set_out(None);
+            }
+            return true;
         }
         let Some(from) = self.launch_pose(id, now) else {
             return false;
@@ -281,6 +359,8 @@ impl crate::state::Shell {
     pub(crate) fn finish_launches(&mut self, now: Instant) {
         let windows = &self.windows;
         self.launches.cards.retain(|card| match card.taken {
+            // Kept until no window can come for it.
+            _ if card.home => true,
             _ if card.ending => card.animating(now),
             Some(id) => windows
                 .iter()

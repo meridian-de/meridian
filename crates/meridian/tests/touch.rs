@@ -2292,6 +2292,43 @@ fn on_a_mobile_display_a_launch_fills_the_display_with_a_card_until_its_app_ends
 }
 
 #[test]
+fn on_a_mobile_display_a_finger_up_from_the_bottom_sends_a_launch_home() {
+    const LAUNCHED: u32 = 0x30a050;
+    let with = WithShell::configured(|config| {
+        slowed(config);
+        standing_in(config);
+    });
+    let session = &with.probe.session;
+    let far = (session.size.0 - 20, 20);
+    let before = session.screenshot().pixel(far.0, far.1);
+    let token = launch_token_now(&with, (40.0, 400.0, 40.0, 40.0), "launched");
+    std::thread::sleep(Duration::from_millis(200));
+    rise(&with.probe, 300.0);
+    with.probe.up(1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!overview_active(session), "the switcher opened");
+    wait_until(
+        || close_to(session.screenshot().pixel(far.0, far.1), before),
+        "the card back into its icon",
+    );
+    let _app = session.open(Solid::new("launched", LAUNCHED).started_with(&token));
+    session.wait_window("launched");
+    session.settle();
+    assert!(
+        !close_to(session.screenshot().pixel(far.0, far.1), rgb(LAUNCHED)),
+        "the app came up: {:?}",
+        session.windows()
+    );
+    assert!(
+        !session
+            .windows()
+            .iter()
+            .any(|window| window.app_id == "launched" && window.focused),
+        "the app took the keyboard"
+    );
+}
+
+#[test]
 fn on_a_mobile_display_a_launched_window_fades_in_over_its_card() {
     launched_window_fades_in_over_its_card(true);
 }

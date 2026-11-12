@@ -131,8 +131,10 @@ impl State {
                 .shell
                 .window(id)
                 .is_some_and(|window| window.aside && self.on_mobile(window));
-            self.launch_taken(&token.name, id, home);
-            self.focus(Some(id));
+            // A launch sent home by a finger leaves the app there.
+            if !self.launch_taken(&token.name, id, home) {
+                self.focus(Some(id));
+            }
         } else {
             self.launch_taken(&token.name, id, false);
             self.want_attention(id);

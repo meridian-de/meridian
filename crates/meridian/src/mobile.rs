@@ -265,7 +265,10 @@ impl State {
             return;
         };
         self.send_to_workspace(id, own);
-        self.activate_workspace(own, None);
+        // One whose launch a finger sent home opens in the row unseen.
+        if !self.opens_at_home(id) {
+            self.activate_workspace(own, None);
+        }
     }
 
     pub(crate) fn spread_on_mobile(&mut self) {
