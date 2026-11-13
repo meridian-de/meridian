@@ -156,6 +156,7 @@ impl Row {
             }
             layers.push(self.item_view(style, item, slot, (top, bottom, on), moving));
         }
+        layers.extend(self.home_field(style, height, on));
         let (dx, dy) = on.shift((0.0, self.sunk));
         let content = overlay(layers).expand(true, true).offset(dx, dy);
         let content = match foreground(style, look) {
@@ -556,7 +557,7 @@ impl OnSurface {
         if self.side() { y } else { x }
     }
 
-    fn place<M>(self, view: View<M>, at: (f32, f32), size: (f32, f32)) -> View<M> {
+    pub(super) fn place<M>(self, view: View<M>, at: (f32, f32), size: (f32, f32)) -> View<M> {
         let ((x, y), (width, height)) = self.box_of(at, size);
         view.least(width, height)
             .align(Align::Start, Align::Start)

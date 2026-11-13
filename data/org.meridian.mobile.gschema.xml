@@ -50,7 +50,7 @@
     <key name="home-search" type="b">
       <default>true</default>
       <summary>A search field on a Mobile display's home</summary>
-      <description>Over the page dots; tapped, it brings Search in over home.</description>
+      <description>Under the dock, at the foot of the display; tapped, it brings Search in over home.</description>
     </key>
     <key name="home-places" type="a(suuu)">
       <default>[]</default>

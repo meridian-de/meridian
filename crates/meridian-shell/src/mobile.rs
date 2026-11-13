@@ -48,6 +48,16 @@ pub fn handle_strip(mobile: Option<&gio::Settings>) -> f32 {
     if on { HANDLE_STRIP } else { 0.0 }
 }
 
+const HOME_SEARCH: &str = "home-search";
+
+/// Whether home on a Mobile display has its search field, as `home-search`
+/// says.
+pub fn home_search(mobile: Option<&gio::Settings>) -> bool {
+    mobile
+        .filter(|mobile| crate::motion::has_key(mobile, HOME_SEARCH))
+        .is_none_or(|mobile| mobile.boolean(HOME_SEARCH))
+}
+
 /// The most apps a Mobile display's dock holds.
 pub const MOST_DOCK_APPS: usize = 5;
 const DOCK_APPS: &str = "dock-apps";

@@ -306,7 +306,6 @@ enum Message {
     DroppedOnFound(String, String),
     EdgeTurn,
     HomeSettings,
-    HomeSearch,
     HomeMade(wayland_client::protocol::wl_surface::WlSurface),
     Windows,
     OpenHeld(String),
@@ -452,12 +451,17 @@ impl Grid {
             ((6, 4), Tiles::FULL)
         };
         self.tiles = tiles;
-        if self.home.is_some() {
-            self.shell.home_cells.set(Some(HomeCells {
+        if let Some(home) = &self.home {
+            let cells = Some(HomeCells {
                 columns: size.0,
                 width: tiles.width,
                 icon: tiles.icon,
-            }));
+            });
+            if self.shell.home_cells.replace(cells) != cells
+                && let Some(told) = &*home.laid_out.borrow()
+            {
+                told();
+            }
         }
         let resized = std::mem::replace(&mut self.size, size) != size;
         if std::mem::take(&mut self.stale) || resized {
@@ -838,7 +842,6 @@ impl Component for Grid {
             Message::Pinned => self.pinned_changed(),
             Message::Outputs(outputs) => self.outputs_changed(outputs),
             Message::HomeSettings => self.fit(),
-            Message::HomeSearch => self.open_search(),
             Message::HomeMade(surface) => self.home_made(surface),
             Message::Windows | Message::Notified => {}
             Message::Typed(text) => self.typed(text),
@@ -1022,10 +1025,7 @@ impl Grid {
         } else {
             (self.search(style), style.card.foreground)
         };
-        let mut parts = vec![top, shown];
-        parts.extend(self.search_field(style));
-        parts.push(dots);
-        let content = column(parts)
+        let content = column([top, shown, dots])
             .foreground(foreground)
             .scale(scale)
             .opacity(opacity)

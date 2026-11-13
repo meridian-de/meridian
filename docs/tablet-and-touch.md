@@ -132,8 +132,9 @@ a little room before the next name, and cut short only past that. A tap
 on an icon starts its
 app, a long press opens its menu, and a sideways swipe turns the page.
 The dots under the pages show which one is shown, its dot drawn long, as
-the panel's workspace dots are. Over the dots is a search field, which the
-Mobile page's Search Field switch takes away; a tap on it brings Search.
+the panel's workspace dots are. Under the dock, at the foot of the
+display, is a search field, which the Mobile page's Search Field switch
+takes away; a tap on it brings Search.
 A Mobile display has no app grid: Show Apps (Meta+A) goes home there.
 Home is where a finger flicked up from the bottom edge goes, every window
 on the display shrinking into its app's icon. While the finger moves, the

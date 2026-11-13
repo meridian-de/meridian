@@ -6,6 +6,7 @@
 mod built_ins;
 mod devices;
 mod hiding;
+mod home_field;
 mod items;
 mod layout;
 mod menus;
@@ -98,10 +99,18 @@ impl Dock {
         let app_grid = AppGrid::new(shell, settings.as_ref());
         let home = Home::new(shell, settings.as_ref());
         let app = App::new(&shell.display, |sender| {
-            Row::new(sender, shell, settings.clone(), Rc::clone(&app_grid), home)
+            Row::new(
+                sender,
+                shell,
+                settings.clone(),
+                Rc::clone(&app_grid),
+                Rc::clone(&home),
+            )
         });
         let sender = app.sender();
         app_grid.connect_shown(move |shown| sender.send(Message::OverAppGrid(shown)));
+        let sender = app.sender();
+        home.connect_laid_out(move || sender.send(Message::Settings));
         add_actions(application, &app.sender());
         let listeners = follow(shell, settings.as_ref(), &app.sender());
         Self {
@@ -266,6 +275,7 @@ enum Message {
     Pictures,
     Refresh,
     Settings,
+    HomeSearch,
     AppletSettings,
     Enabled(Rc<Enabled>),
     TrashFull(bool),
@@ -731,13 +741,13 @@ impl Row {
     }
 
     /// How far the plate is from the bottom edge: clear of it while it
-    /// floats, above the gesture handle's strip on a Mobile display, at it
-    /// otherwise.
+    /// floats, above home's search field and the gesture handle's strip on
+    /// a Mobile display, at it otherwise.
     fn row_below(&self) -> f32 {
         if self.look().floats() {
             ROW_BELOW
         } else if self.on_mobile() {
-            crate::mobile::handle_strip(self.mobile.as_ref())
+            crate::mobile::handle_strip(self.mobile.as_ref()) + self.home_field_room()
         } else {
             0.0
         }
@@ -1073,6 +1083,7 @@ impl Component for Row {
         session.for_shell()
     }
 
+    #[expect(clippy::too_many_lines, reason = "a case for each message")]
     fn update(&mut self, message: Message) {
         match message {
             Message::Windows => {
@@ -1095,6 +1106,7 @@ impl Component for Row {
                 self.refresh();
                 self.apply_visibility();
             }
+            Message::HomeSearch => self.open_search(),
             Message::AppletSettings => self.applet_settings_changed(),
             Message::Readings => self.readings_came(),
             Message::NowPlaying(event) => self.now_playing(event),

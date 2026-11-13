@@ -923,8 +923,10 @@ fn a_tap_on_home_s_search_field_brings_search() {
     wait_until("the field back", || home_field(&searching).is_some());
     compositor.settle();
     let (x, y) = home_field(&searching).expect("the field on home");
-    compositor.tap_touch(x, y);
     let output = compositor.outputs().remove(0);
+    // At the foot, under the dock and over the gesture handle's strip.
+    assert!((output.height - 60..output.height - 36).contains(&y), "{y}");
+    compositor.tap_touch(x, y);
     wait_until("the sheet", || {
         sheet(&searching) == Some((0, 0, output.width, output.height))
     });

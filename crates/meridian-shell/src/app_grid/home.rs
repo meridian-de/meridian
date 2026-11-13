@@ -3,17 +3,15 @@
 //! says, clear of the bar and the dock. Each icon stays in the cell it was
 //! put in, with empty cells between them (`cells`); the folders are Show
 //! Apps', and an app in the Mobile display's dock is there instead. An
-//! app's window goes back into its icon there as it closes. A search field
-//! over the dots, unless switched off, brings Search in.
+//! app's window goes back into its icon there as it closes. Its search
+//! field is the dock's, under the dock's icons.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
-use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, App, KeyboardInteractivity, Layer, LayerOptions, Pulled, Sides, Surface, Swipe,
-    View, icon, label, layer, overlay, row,
-    style::{Shadow, Style, Tier},
+    Anchor, App, KeyboardInteractivity, Layer, LayerOptions, Pulled, Surface, Swipe, layer,
+    style::{Shadow, Style},
 };
 
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -28,7 +26,6 @@ use super::{
 use crate::{
     Shell,
     edge::Edge,
-    search_card, session,
     wayland::{Change, ListenerId, Rect},
 };
 
@@ -51,19 +48,23 @@ pub struct HomeCells {
     pub icon: f32,
 }
 
+impl HomeCells {
+    /// How far across the icons of a row reach, from the left of the
+    /// first to the right of the last.
+    pub fn reach(self) -> f32 {
+        float(self.columns) * self.width - (self.width - self.icon)
+    }
+}
+
 const GRID: &str = "home-grid";
 const DEFAULT_GRID: (usize, usize) = (4, 6);
-const SEARCH: &str = "home-search";
-const FIELD: f32 = 44.0;
-const FIELD_ABOVE: f32 = 8.0;
-const FIELD_BELOW: f32 = 6.0;
-const FIELD_SIDES: f32 = 16.0;
-const FIELD_SPACING: f32 = 10.0;
-const FIELD_SYMBOL: f32 = 16.0;
-const FIELD_OPACITY: f32 = 0.7;
+
+/// Told each time home's cells are laid out otherwise.
+type LaidOut = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
 pub(super) struct Kept {
     pub(super) mobile: Option<gio::Settings>,
+    pub(super) laid_out: LaidOut,
     surface: Option<WlSurface>,
     sent: HashMap<u32, Rect>,
 }
@@ -73,6 +74,7 @@ pub struct Home {
     keyboard: glib::JoinHandle<()>,
     shell: Rc<Shell>,
     windows: ListenerId,
+    laid_out: LaidOut,
 }
 
 impl Drop for Home {
@@ -88,10 +90,12 @@ impl Home {
     pub fn new(shell: &Rc<Shell>, settings: Option<&gio::Settings>) -> Rc<Self> {
         let folders = folders::settings();
         let mobile = crate::mobile::settings();
+        let laid_out = LaidOut::default();
         let app = App::new(&shell.display, |sender| {
             let mut grid = Grid::new(sender, shell, settings, folders.as_ref(), Rc::default());
             grid.home = Some(Kept {
                 mobile: mobile.clone(),
+                laid_out: Rc::clone(&laid_out),
                 surface: None,
                 sent: HashMap::new(),
             });
@@ -105,7 +109,7 @@ impl Home {
             let told = app.sender();
             mobile.connect_changed(None, move |_, key| match key {
                 "dock-apps" | cells::KEY => told.send(Message::Pinned),
-                GRID | SEARCH | crate::mobile::BAR_HEIGHT => told.send(Message::HomeSettings),
+                GRID | crate::mobile::BAR_HEIGHT => told.send(Message::HomeSettings),
                 _ => {}
             });
         }
@@ -120,6 +124,7 @@ impl Home {
             keyboard,
             shell: Rc::clone(shell),
             windows,
+            laid_out,
         })
     }
 
@@ -127,6 +132,12 @@ impl Home {
     /// `depth` in from it.
     pub fn keep_clear_of_dock(&self, edge: Edge, depth: f32) {
         self.app.sender().send(Message::DockReaches(edge, depth));
+    }
+
+    /// Has `listener` told each time its cells are laid out otherwise,
+    /// which `Shell::home_cells` then tells of.
+    pub fn connect_laid_out(&self, listener: impl Fn() + 'static) {
+        self.laid_out.replace(Some(Box::new(listener)));
     }
 }
 
@@ -146,69 +157,9 @@ impl Grid {
             width,
             height,
             self.bar_height(),
-            (Room::of(self.dock), self.field_room()),
+            Room::of(self.dock),
             (columns, rows),
         )
-    }
-
-    fn has_search(&self) -> bool {
-        self.mobile()
-            .filter(|mobile| crate::motion::has_key(mobile, SEARCH))
-            .is_none_or(|mobile| mobile.boolean(SEARCH))
-    }
-
-    pub(super) fn field_room(&self) -> f32 {
-        if self.home.is_some() && self.has_search() {
-            FIELD_ABOVE + FIELD + FIELD_BELOW
-        } else {
-            0.0
-        }
-    }
-
-    pub(super) fn search_field(&self, style: &Style) -> Option<View<Message>> {
-        if self.field_room() == 0.0 {
-            return None;
-        }
-        let tiles = self.tiles;
-        let inset = (tiles.width() - tiles.icon()) / 2.0;
-        let (left, _) = self.corner_in_page(Board::Pages);
-        let width = float(self.size.0) * tiles.width() - 2.0 * inset;
-        let field = row([
-            icon("system-search-symbolic", FIELD_SYMBOL).align(Align::Center, Align::Center),
-            label(gettext("Search")).align(Align::Start, Align::Center),
-        ])
-        .spacing(FIELD_SPACING)
-        .opacity(FIELD_OPACITY)
-        .margin(Sides {
-            left: FIELD_SIDES,
-            right: FIELD_SIDES,
-            ..Sides::default()
-        });
-        let pill = overlay([field])
-            .least(width, FIELD)
-            .radius(FIELD / 2.0)
-            .part(style, Tier::Bar)
-            .on_press(Message::HomeSearch);
-        Some(
-            overlay([pill.align(Align::Start, Align::Start)]).margin(Sides {
-                top: FIELD_ABOVE,
-                bottom: FIELD_BELOW,
-                left: left + inset,
-                ..Sides::default()
-            }),
-        )
-    }
-
-    pub(super) fn open_search(&self) {
-        let Some(output) = self.output.clone() else {
-            return;
-        };
-        glib::spawn_future_local(async move {
-            let words = ["slide", search_card::ACTION, "in", &output];
-            if let Err(error) = session::ask_meridian(&words).await {
-                tracing::warn!("meridian did not slide Search in on {output}: {error}");
-            }
-        });
     }
 
     pub(super) fn mobile(&self) -> Option<&gio::Settings> {
@@ -370,11 +321,11 @@ fn home_fitting(
     width: f32,
     height: f32,
     top: f32,
-    (room, field): (Room, f32),
+    room: Room,
     (columns, rows): (usize, usize),
 ) -> ((usize, usize), Tiles) {
     let across = width - room.left - room.right - 2.0 * beside_pages(width);
-    let down = height - top - ROOM_ABOVE - field - DOTS - ROOM_BELOW - room.below;
+    let down = height - top - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
     let cell = (
         (across / float(columns)).floor(),
         (down / float(rows)).floor(),
@@ -407,7 +358,7 @@ mod tests {
     #[test]
     fn an_upright_phone_s_cells_fill_it_and_its_icons_their_cells() {
         let room = Room::of(Some((Edge::Bottom, 76.0)));
-        let (size, tiles) = home_fitting(400.0, 869.0, 40.0, (room, 0.0), (4, 6));
+        let (size, tiles) = home_fitting(400.0, 869.0, 40.0, room, (4, 6));
         assert_eq!(size, (4, 6));
         let across = 400.0 - 2.0 * beside_pages(400.0);
         assert!(across - 4.0 * tiles.width() < 4.0, "{tiles:?}");
@@ -419,8 +370,8 @@ mod tests {
     #[test]
     fn more_columns_make_the_icons_smaller() {
         let room = Room::of(Some((Edge::Bottom, 76.0)));
-        let (_, four) = home_fitting(400.0, 869.0, 40.0, (room, 0.0), (4, 6));
-        let (_, six) = home_fitting(400.0, 869.0, 40.0, (room, 0.0), (6, 6));
+        let (_, four) = home_fitting(400.0, 869.0, 40.0, room, (4, 6));
+        let (_, six) = home_fitting(400.0, 869.0, 40.0, room, (6, 6));
         assert!(six.icon() < four.icon(), "{four:?} {six:?}");
     }
 }

@@ -25,6 +25,7 @@ const BETA: &str = "org.example.Beta";
 const GAMMA: &str = "org.example.Gamma";
 const CARD: u32 = 0x36_36_3a;
 const HANDLE_STRIP: i32 = 20;
+const HOME_FIELD: i32 = 58;
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 
@@ -228,10 +229,11 @@ impl Dock {
                 .zip(wallpaper)
                 .any(|(&channel, wallpaper)| channel.abs_diff(wallpaper) > 40)
         };
-        let bottom = (self.height - 150..self.height - HANDLE_STRIP)
+        let above = self.height - 200;
+        let bottom = (above..self.height - HANDLE_STRIP - HOME_FIELD)
             .rev()
             .find(|&y| differs(y))?;
-        let top = (self.height - 150..bottom).rev().find(|&y| !differs(y))?;
+        let top = (above..bottom).rev().find(|&y| !differs(y))?;
         Some((x, i32::midpoint(top, bottom)))
     }
 
