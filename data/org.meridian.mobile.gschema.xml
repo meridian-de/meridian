@@ -98,5 +98,10 @@
       <summary>The colour of a solid dock on a Mobile display</summary>
       <description>As "#rrggbb". The icons' names and marks are white or black, whichever shows better on it.</description>
     </key>
+    <key name="kept-button-layout" type="s">
+      <default>''</default>
+      <summary>The window buttons kept while a Mobile display is alone</summary>
+      <description>While a Mobile display has no other display beside it, windows have no buttons: the shell sets org.gnome.desktop.wm.preferences button-layout to ":" and keeps the layout chosen here, putting it back once another display is plugged in or the Mobile layout is left. A layout set meanwhile is kept here in its place. Empty while nothing is kept.</description>
+    </key>
   </schema>
 </schemalist>

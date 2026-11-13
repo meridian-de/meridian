@@ -100,9 +100,9 @@ impl ButtonLayout {
 
     /// Tells `told` the layout as the settings portal has it, and again
     /// each time it changes. The portal leaves the buttons out where
-    /// windows close by other means, as on a Mobile display alone, which
-    /// the session's own setting does not say. Without a portal nothing is
-    /// told, and [`Self::of_session`] stands.
+    /// windows close by other means, as on a Mobile display alone, as soon
+    /// as the displays change. Without a portal nothing is told, and
+    /// [`Self::of_session`] stands.
     pub fn follow(told: impl Fn(Self) + 'static) {
         glib::spawn_future_local(async move {
             let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {

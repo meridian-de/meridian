@@ -44,6 +44,7 @@ mod sounds;
 mod streams;
 mod system_monitor;
 mod wayland;
+mod window_buttons;
 mod window_menu;
 
 use std::{cell::Cell, rc::Rc};
@@ -123,6 +124,7 @@ struct Started {
     _accent: Option<Rc<Accent>>,
     _cursor: Option<Rc<cursor::Cursor>>,
     _gtk_theme: Option<Rc<gtk_theme::GtkTheme>>,
+    _window_buttons: Option<Rc<window_buttons::WindowButtons>>,
     _sounds: Rc<sounds::Changes>,
     _low_battery: Rc<low_battery::LowBattery>,
     _pairing: Rc<pairing::Pairing>,
@@ -197,6 +199,7 @@ fn main() -> glib::ExitCode {
             _accent: Accent::follow(),
             _cursor: cursor::Cursor::follow(),
             _gtk_theme: gtk_theme::GtkTheme::follow(),
+            _window_buttons: window_buttons::WindowButtons::follow(&shell),
             _sounds: sounds::Changes::follow(),
             _low_battery: low_battery::LowBattery::follow(),
             _pairing: pairing::Pairing::start(&shell),

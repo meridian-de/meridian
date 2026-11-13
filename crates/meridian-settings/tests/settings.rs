@@ -1065,6 +1065,32 @@ mod appearance {
         );
     }
 
+    #[test]
+    fn a_layout_kept_aside_for_a_mobile_display_is_shown_and_changed() {
+        let settings = Settings::start(
+            Session::builder()
+                .size(1600, 2200)
+                .setting("org/gnome/desktop/wm/preferences", "button-layout", "':'")
+                .setting(
+                    "org/meridian/mobile",
+                    "kept-button-layout",
+                    "'close,minimize,maximize:appmenu'",
+                ),
+        )
+        .tall(TALL_HEIGHT)
+        .at(Page::Appearance);
+        settings.pick(TITLEBAR_BUTTONS, &["Home", "Down"]);
+        settings.wait_value(
+            "org.meridian.mobile",
+            "kept-button-layout",
+            "'close,minimize:appmenu'",
+        );
+        assert_eq!(
+            settings.get("org.gnome.desktop.wm.preferences", "button-layout"),
+            "':'"
+        );
+    }
+
     const BORDERS: i32 = 1345;
     const BORDERS_SWITCH: i32 = 812;
     const DEFAULT_COLORS: i32 = 1400;

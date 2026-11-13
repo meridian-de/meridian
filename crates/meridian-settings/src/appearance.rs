@@ -46,6 +46,7 @@ const ACCENT_ENDS: f32 = 15.0;
 
 const RIGHT_BUTTONS: [&str; 3] = ["close", "minimize,close", "minimize,maximize,close"];
 const LEFT_BUTTONS: [&str; 3] = ["close", "close,minimize", "close,minimize,maximize"];
+const KEPT_BUTTONS: &str = "kept-button-layout";
 
 const SCHEDULE: &str = "dark-schedule";
 const SPEED: &str = "animation-speed";
@@ -118,6 +119,7 @@ struct Appearance {
     appearance: Option<gio::Settings>,
     background: Option<gio::Settings>,
     wm: Option<gio::Settings>,
+    mobile: Option<gio::Settings>,
     width: f32,
     listed: Option<Rc<[Wallpaper]>>,
     listing: u64,
@@ -140,6 +142,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         appearance: installed_settings(sender, "org.meridian.appearance"),
         background: installed_settings(sender, "org.gnome.desktop.background"),
         wm: installed_settings(sender, "org.gnome.desktop.wm.preferences"),
+        mobile: installed_settings(sender, "org.meridian.mobile"),
         width: CONTENT,
         listed: None,
         listing: 0,
@@ -909,11 +912,20 @@ impl Appearance {
         .key("shell")
     }
 
+    fn kept_aside(&self) -> Option<&gio::Settings> {
+        self.mobile.as_ref().filter(|mobile| {
+            has_key(mobile, KEPT_BUTTONS) && !mobile.string(KEPT_BUTTONS).is_empty()
+        })
+    }
+
     fn windows_group(&self, ui: &Ui, style: &Style, wm: &gio::Settings) -> View<Shown> {
         // The rows offer three sets of buttons on either side. A layout
         // written elsewhere shows as the set it comes closest to, and is
         // only rewritten when one of the rows is changed.
-        let layout = wm.string("button-layout");
+        let layout = self.kept_aside().map_or_else(
+            || wm.string("button-layout"),
+            |mobile| mobile.string(KEPT_BUTTONS),
+        );
         let left = match (layout.find("close"), layout.find(':')) {
             (Some(close), Some(colon)) => close < colon,
             (Some(_), None) => true,
@@ -1239,7 +1251,10 @@ impl Page for Appearance {
                 } else {
                     format!("appmenu:{buttons}")
                 };
-                write(wm, "button-layout", &layout.to_variant());
+                match self.kept_aside() {
+                    Some(mobile) => write(mobile, KEPT_BUTTONS, &layout.to_variant()),
+                    None => write(wm, "button-layout", &layout.to_variant()),
+                }
             }
         }
     }

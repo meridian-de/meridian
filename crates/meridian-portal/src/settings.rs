@@ -184,11 +184,8 @@ impl Schemas {
             return false;
         };
         let outputs = wayland.outputs();
-        wayland.mobile_output().is_some()
-            && (outputs.len() <= 1
-                || outputs
-                    .iter()
-                    .all(|output| meridian_displays::is_built_in(&output.name)))
+        let names: Vec<&str> = outputs.iter().map(|output| output.name.as_str()).collect();
+        meridian_displays::mobile_alone(wayland.mobile_output().is_some(), &names)
     }
 
     fn follow_layout(&self, connection: &DBusConnection) {
