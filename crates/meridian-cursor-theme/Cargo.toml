@@ -1,0 +1,18 @@
+[package]
+name = "meridian-cursor-theme"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Builds Meridian's cursor themes from their SVG sources"
+repository.workspace = true
+publish = false
+
+[dependencies]
+resvg.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

@@ -36,6 +36,8 @@ check_dir := "target/check"
 programs := "mdm meridian meridian-greeter meridian-lock meridian-recorder meridian-settings meridian-shell meridian-stream"
 pam_module := "libpam_meridian_keyring.so"
 helpers := "meridian-daemon meridian-dmem meridian-keyboard meridian-keyring meridian-polkit-agent xdg-desktop-portal-meridian"
+# Cursor themes beside Meridian's icon theme, which holds the graphite cursors.
+cursor_themes := "Meridian-Light Meridian-Classic Meridian-Colour"
 # Fills in where the programs are installed, for the files that start them.
 paths := "sed -e 's|@bindir@|" + prefix + "/bin|g' -e 's|@libexecdir@|" + libexec + "|g'"
 # A desktop entry with the translations of po/ merged in, on standard output.
@@ -51,6 +53,7 @@ default:
 # Release build of every program, looking for its translations under the install prefix.
 build:
     LOCALEDIR={{prefix}}/share/locale LIBEXECDIR={{libexec}} cargo build --release --locked
+    {{release}}/meridian-cursor-theme data/cursors {{release}}/icons
 
 # Debug build.
 build-debug:
@@ -178,6 +181,10 @@ install:
     for icon in data/icons/apps/*.svg; do case $icon in *-symbolic.svg) kind=symbolic ;; *) kind=scalable ;; esac; install -Dm644 $icon {{datadir}}/icons/hicolor/$kind/apps/$(basename $icon); done
     # Meridian's icon theme, the session's default.
     (cd data/icons/Meridian && find . -type f -o -type l) | while read -r file; do install -Dm644 data/icons/Meridian/$file {{datadir}}/icons/Meridian/$file; done
+    # Its cursors and the cursor themes beside it; a cursor's other names link to it.
+    for theme in Meridian {{cursor_themes}}; do rm -rf {{datadir}}/icons/$theme/cursors; done
+    cp -R {{release}}/icons/. {{datadir}}/icons/
+    for theme in Meridian {{cursor_themes}}; do chmod -R u=rwX,go=rX {{datadir}}/icons/$theme; done
     # Spiral's menu of a picture offers to set it as the wallpaper.
     mkdir -p {{datadir}}/spiral/item-menu
     {{translated}} data/item-menu/meridian-wallpaper.desktop.in | {{paths}} > {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
@@ -220,6 +227,7 @@ uninstall:
     rm -f {{datadir}}/icons/hicolor/scalable/apps/meridian.svg {{datadir}}/icons/hicolor/scalable/apps/meridian-light.svg {{datadir}}/icons/hicolor/symbolic/apps/meridian-symbolic.svg
     rm -f {{datadir}}/icons/hicolor/scalable/apps/org.meridian.Settings.svg {{datadir}}/icons/hicolor/symbolic/apps/org.meridian.Settings-symbolic.svg
     rm -rf {{datadir}}/icons/Meridian
+    for theme in {{cursor_themes}}; do rm -rf {{datadir}}/icons/$theme; done
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
     rm -f '{{userunitdir}}/session-meridian\x2dapplets.slice'
     for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal meridian-stream; do rm -f {{userunitdir}}/$part.service; done

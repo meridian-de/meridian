@@ -2654,6 +2654,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-cursor-theme"
+version = "0.1.0"
+dependencies = [
+ "resvg",
+ "serde",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "meridian-daemon"
 version = "0.1.0"
 dependencies = [

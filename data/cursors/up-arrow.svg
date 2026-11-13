@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <defs>
+    <filter id="shadow" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="0.75" stdDeviation="0.7" flood-opacity="0.35"/>
+    </filter>
+    <path id="shape" d="M12 20V10H9L12.5 6L16 10H13V20Z"/>
+  </defs>
+  <g filter="url(#shadow)" stroke-linejoin="round" stroke-linecap="round">
+    <use href="#shape" fill="#fff" stroke="#fff" stroke-width="4"/>
+    <use href="#shape" fill="#1b1c20" stroke="#1b1c20" stroke-width="2"/>
+  </g>
+</svg>

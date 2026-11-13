@@ -1,6 +1,6 @@
 [Icon Theme]
 Name=Meridian
-Comment=Meridian's icons
+Comment=Meridian's icons and cursors
 Inherits=Adwaita,hicolor
 Example=folder
 Directories=scalable/places,symbolic/places,scalable/mimetypes,symbolic/mimetypes,scalable/devices,symbolic/devices,symbolic/actions,symbolic/status,symbolic/categories,symbolic/apps,symbolic/emblems,symbolic/emotes,scalable/status
