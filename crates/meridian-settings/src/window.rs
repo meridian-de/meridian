@@ -12,9 +12,9 @@ use meridian_i18n::{gettext, gettext_noop};
 use meridian_modem::Modem;
 use meridian_toolkit::{
     Align, Answer, Axis, ButtonLayout, Component, Display, Keystroke, Keysym, Modifiers, Output,
-    Secret, Sender, Sides, Surface, Timer, View, WindowOptions, WindowState, alert, column, empty,
-    header_bar, icon, label, overlay, row, scroll, secret_entry, shade, sidebar, sidebar_item,
-    sidebar_title, style::Style, toast, window, window_buttons,
+    Paint, Role, Secret, Sender, Sides, Surface, Timer, View, WindowOptions, WindowState, alert,
+    column, empty, header_bar, icon, label, overlay, row, scroll, secret_entry, shade, sidebar,
+    sidebar_item, sidebar_title, style::Style, toast, window, window_buttons,
 };
 
 use crate::{
@@ -368,6 +368,14 @@ const NARROW: f32 = 640.0;
 const SIDEBAR_SHARE: f32 = 0.25;
 const SIDEBAR_LEAST: f32 = 180.0;
 const SIDEBAR_MOST: f32 = 280.0;
+const SIDEBAR_SIDES: f32 = 6.0;
+const SEARCH_HEIGHT: f32 = 34.0;
+const SEARCH_RADIUS: f32 = 9.0;
+const SEARCH_SIDES: f32 = 9.0;
+const SEARCH_SYMBOL_OPACITY: f32 = 0.55;
+const FOUND_HEIGHT: f32 = 34.0;
+const FOUND_RADIUS: f32 = 8.0;
+const FOUND_INDENT: f32 = 42.0;
 
 fn follow_modems(sender: &Sender<Message>) {
     let sender = sender.clone();
@@ -466,6 +474,10 @@ pub struct Toast {
 pub enum Message {
     /// The page of this name, as other apps open it.
     Show(String),
+    /// What is typed in the sidebar's search field.
+    Search(String),
+    /// The page of this name at the row of this key, as the search found it.
+    Found(&'static str, &'static str),
     /// Back from the page to the sidebar, on a narrow window.
     Back,
     Close,
@@ -559,6 +571,9 @@ pub struct Settings {
     buttons: ButtonLayout,
     state: WindowState,
     width: f32,
+    search: String,
+    found: Option<(&'static str, &'static str)>,
+    found_count: u64,
 }
 
 impl Settings {
@@ -598,6 +613,9 @@ impl Settings {
             buttons: ButtonLayout::of_session(),
             state: WindowState::default(),
             width: 0.0,
+            search: String::new(),
+            found: None,
+            found_count: 0,
         };
         settings.show(0);
         follow_modems(&settings.sender);
@@ -638,6 +656,59 @@ impl Settings {
     }
 
     fn sidebar(&self, style: &Style, width: f32) -> View<Message> {
+        let list = if self.search.trim().is_empty() {
+            self.pages_list(style).key("pages")
+        } else {
+            self.found_list(style).key("found")
+        };
+        let start = (!self.buttons.start.is_empty())
+            .then(|| window_buttons(&self.buttons.start, self.state, &Message::Close));
+        let end = (self.narrow() && !self.buttons.end.is_empty())
+            .then(|| window_buttons(&self.buttons.end, self.state, &Message::Close));
+        column([
+            header_bar(gettext("Settings"), start, end).key("header"),
+            self.search_field().key("search"),
+            list.expand(true, true),
+        ])
+        .least(width, 0.0)
+        .expand(false, true)
+        .fill(style.sidebar.background)
+        .foreground(style.sidebar.foreground)
+    }
+
+    fn search_field(&self) -> View<Message> {
+        let field = overlay([row([
+            icon("system-search-symbolic", 16.0)
+                .opacity(SEARCH_SYMBOL_OPACITY)
+                .align(Align::Center, Align::Center),
+            meridian_toolkit::entry(&self.search)
+                .placeholder(gettext("Search Settings"))
+                .role(Role::SearchInput)
+                .on_input(Message::Search)
+                .expand(true, false)
+                .align(Align::Fill, Align::Center)
+                .key("field"),
+        ])
+        .spacing(6.0)
+        .margin(Sides {
+            top: 0.0,
+            right: SEARCH_SIDES,
+            bottom: 0.0,
+            left: SEARCH_SIDES,
+        })])
+        .least(0.0, SEARCH_HEIGHT)
+        .radius(SEARCH_RADIUS)
+        .fill(Paint::Current(0.1))
+        .focus_within();
+        overlay([field]).margin(Sides {
+            top: 0.0,
+            right: SIDEBAR_SIDES,
+            bottom: SIDEBAR_SIDES,
+            left: SIDEBAR_SIDES,
+        })
+    }
+
+    fn pages_list(&self, style: &Style) -> View<Message> {
         let mut at = 0;
         let sections = SECTIONS.iter().map(|(title, entries)| {
             let items = entries
@@ -659,19 +730,50 @@ impl Settings {
                 .collect();
             (sidebar_title(gettext(*title)).key(*title), items)
         });
-        let sections: Vec<_> = sections.collect();
-        let start = (!self.buttons.start.is_empty())
-            .then(|| window_buttons(&self.buttons.start, self.state, &Message::Close));
-        let end = (self.narrow() && !self.buttons.end.is_empty())
-            .then(|| window_buttons(&self.buttons.end, self.state, &Message::Close));
-        column([
-            header_bar(gettext("Settings"), start, end).key("header"),
-            sidebar(sections).expand(true, true).key("pages"),
-        ])
-        .least(width, 0.0)
-        .expand(false, true)
-        .fill(style.sidebar.background)
-        .foreground(style.sidebar.foreground)
+        sidebar(sections.collect::<Vec<_>>())
+    }
+
+    fn found_list(&self, style: &Style) -> View<Message> {
+        let text = self.search.trim().to_lowercase();
+        let mut items = Vec::new();
+        for (place, entry) in in_order().enumerate() {
+            if !self.lists(entry, place) {
+                continue;
+            }
+            let indexed = meridian_pages::page(entry.name);
+            let found = indexed.map_or_else(
+                || gettext(entry.title).to_lowercase().contains(&text),
+                |page| page.matches(&text),
+            );
+            if !found {
+                continue;
+            }
+            items.push(
+                sidebar_item(
+                    style,
+                    entry.icon,
+                    gettext(entry.title),
+                    false,
+                    Message::Show(entry.name.to_owned()),
+                )
+                .key(entry.name),
+            );
+            let rows = indexed.into_iter().flat_map(|page| page.rows_found(&text));
+            items.extend(rows.map(|row| found_row(style, entry.name, row)));
+        }
+        if items.is_empty() {
+            items.push(
+                label(gettext("No Results"))
+                    .opacity(SEARCH_SYMBOL_OPACITY)
+                    .align(Align::Center, Align::Start)
+                    .margin(Sides {
+                        top: SIDEBAR_SIDES * 2.0,
+                        ..Sides::default()
+                    })
+                    .key("none"),
+            );
+        }
+        sidebar([(empty(), items)])
     }
 
     fn page(&self, style: &Style) -> View<Message> {
@@ -699,6 +801,10 @@ impl Settings {
         let content = match &self.pages[self.shown] {
             Some(page) => page.view(&self.ui, style),
             None => empty(),
+        };
+        let content = match self.found {
+            Some((name, key)) if name == entry.name => content.reveals(key, self.found_count),
+            _ => content,
         };
         column([
             header_bar(gettext(entry.title), start.into_iter().chain(back), end).key("header"),
@@ -784,6 +890,28 @@ impl Settings {
 /// How tall what a question lists is at most before it scrolls.
 const LISTING_HEIGHT: f32 = 240.0;
 
+fn found_row(style: &Style, page: &'static str, found: &meridian_pages::Row) -> View<Message> {
+    let shades = style.list_row();
+    let title = gettext(found.title);
+    overlay([label(title.clone())
+        .ellipsize()
+        .align(Align::Start, Align::Center)
+        .margin(Sides {
+            top: 0.0,
+            right: SEARCH_SIDES,
+            bottom: 0.0,
+            left: FOUND_INDENT,
+        })])
+    .least(0.0, FOUND_HEIGHT)
+    .radius(FOUND_RADIUS)
+    .hovered_fill(Paint::Current(shades.hover))
+    .pressed_fill(Paint::Current(shades.pressed))
+    .on_press(Message::Found(page, found.key))
+    .role(Role::Tab)
+    .accessible_name(title)
+    .key((page, found.key))
+}
+
 impl Component for Settings {
     type Message = Message;
 
@@ -798,9 +926,16 @@ impl Component for Settings {
                 if let Some(at) = in_order().position(|entry| entry.name == name) {
                     self.show(at);
                     self.page_shown = true;
+                    self.found = None;
                 } else {
                     tracing::warn!("no page {name}");
                 }
+            }
+            Message::Search(text) => self.search = text,
+            Message::Found(name, key) => {
+                self.update(Message::Show(name.to_owned()));
+                self.found = Some((name, key));
+                self.found_count += 1;
             }
             Message::Back => self.page_shown = false,
             Message::Close => {
@@ -999,5 +1134,46 @@ impl Component for Settings {
         } else {
             window
         }]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path};
+
+    use super::in_order;
+
+    fn sources(folder: &Path, text: &mut String) {
+        for entry in fs::read_dir(folder).expect("the sources can be listed") {
+            let path = entry.expect("a source").path();
+            if path.is_dir() {
+                sources(&path, text);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                text.push_str(&fs::read_to_string(&path).expect("a source can be read"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_search_knows_every_page_and_the_rows_on_it_are_there() {
+        let mut text = String::new();
+        sources(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut text,
+        );
+        for entry in in_order() {
+            let page = meridian_pages::page(entry.name)
+                .unwrap_or_else(|| panic!("{} is not searched", entry.name));
+            assert_eq!(page.title, entry.title, "{}", entry.name);
+            for row in page.rows {
+                for word in [row.title, row.key] {
+                    assert!(
+                        text.contains(&format!("\"{word}\"")),
+                        "{} has no {word}",
+                        entry.name
+                    );
+                }
+            }
+        }
     }
 }

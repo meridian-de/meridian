@@ -307,6 +307,24 @@ fn the_app_ends_once_the_compositor_is_gone() {
     settings.app.wait();
 }
 
+#[test]
+fn a_row_searched_for_opens_its_page_scrolled_to_it() {
+    // The sidebar's search field, and the first row found, under its page.
+    const SEARCH_FIELD: (i32, i32) = (120, 64);
+    const FIRST_ROW_FOUND: (i32, i32) = (120, 152);
+    // Night Light's switch, its group brought up from the end of the page;
+    // the page at its top has another switch there.
+    const NIGHT_LIGHT_Y: i32 = 519;
+    let settings = Settings::standard().at(Page::Sound);
+    settings.click(SEARCH_FIELD.0, SEARCH_FIELD.1);
+    let compositor = settings.session.compositor();
+    compositor.type_text("night light");
+    compositor.settle();
+    settings.click(FIRST_ROW_FOUND.0, FIRST_ROW_FOUND.1);
+    settings.click(SWITCH_X, NIGHT_LIGHT_Y);
+    settings.wait_value("org.meridian.displays", "night-light", "true");
+}
+
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PORTAL_SETTINGS: &str = "org.freedesktop.portal.Settings";
@@ -434,7 +452,7 @@ mod appearance {
     const HINTING: i32 = 339;
     const ANTIALIASING: i32 = 394;
     const MORE_SCALING: (i32, i32) = (846, 449);
-    const FONTS_IN_SIDEBAR: (i32, i32) = (80, 630);
+    const FONTS_IN_SIDEBAR: (i32, i32) = (80, 670);
     const INTERFACE_FONT: i32 = 96;
     const TALL_HEIGHT: i32 = 2150;
 
@@ -6306,7 +6324,7 @@ mod mobile_network {
         .unwrap();
     }
 
-    const SIDEBAR_ROW: (i32, i32) = (118, 191);
+    const SIDEBAR_ROW: (i32, i32) = (118, 231);
     const DATA_SWITCH: (i32, i32) = (840, 98);
     const ROAMING_SWITCH: (i32, i32) = (840, 153);
     const NETWORK_TYPE: i32 = 271;
@@ -6932,7 +6950,7 @@ mod mobile {
     use super::*;
 
     const SCHEMA: &str = "org.meridian.mobile";
-    const UNDER_DOCK: (i32, i32) = (140, 851);
+    const UNDER_DOCK: (i32, i32) = (140, 891);
     const SWITCH_X: i32 = 1190;
     const CLOCK: i32 = 170;
     const BATTERY: i32 = 224;
@@ -6944,7 +6962,11 @@ mod mobile {
     const GESTURE_HANDLE: i32 = 743;
 
     fn on_a_phone() -> Settings {
-        Settings::start(Session::builder().size(1600, 900).setting(
+        on_a_phone_this_tall(900)
+    }
+
+    fn on_a_phone_this_tall(height: i32) -> Settings {
+        Settings::start(Session::builder().size(1600, height).setting(
             "org/meridian/behaviour",
             "device-type",
             "'phone'",
@@ -6953,7 +6975,7 @@ mod mobile {
 
     #[test]
     fn in_the_mobile_layout_its_page_follows_the_dock_s() {
-        let settings = on_a_phone().at(Page::Dock);
+        let settings = on_a_phone_this_tall(1000).at(Page::Dock);
         settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
         settings.click(SWITCH_X, BATTERY);
         settings.wait_value(SCHEMA, "battery-percentage", "true");
@@ -6962,9 +6984,9 @@ mod mobile {
     #[test]
     fn out_of_the_mobile_layout_its_page_is_not_listed() {
         // Settings keeps the size it filled the display at, a little in.
-        const UNDER_DOCK: (i32, i32) = (148, 860);
+        const UNDER_DOCK: (i32, i32) = (148, 900);
         const DO_NOT_DISTURB: (i32, i32) = (1190, 162);
-        let settings = on_a_phone().at(Page::Dock);
+        let settings = on_a_phone_this_tall(1000).at(Page::Dock);
         settings.set("org.meridian.behaviour", "device-type", "'desktop'");
         settings.session.compositor().settle();
         settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
