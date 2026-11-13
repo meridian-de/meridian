@@ -291,17 +291,14 @@ fn icon_shape(session: &Session, theme: &str) -> Vec<bool> {
 }
 
 #[test]
-fn titlebar_buttons_take_their_icons_from_the_icon_theme() {
+fn titlebar_buttons_are_drawn_for_meridian_whatever_the_icon_theme() {
     let session = Session::start();
     let (_client, _window) = open(&session, Decorations::Server);
     let adwaita = icon_shape(&session, "Adwaita");
-    let breeze = icon_shape(&session, "breeze");
-    let none = icon_shape(&session, "no-such-theme");
-    for shape in [&adwaita, &breeze, &none] {
-        assert!(shape.iter().filter(|&&dark| dark).count() > 10, "no icon");
+    assert!(adwaita.iter().filter(|&&dark| dark).count() > 10, "no icon");
+    for theme in ["breeze", "no-such-theme"] {
+        assert_eq!(icon_shape(&session, theme), adwaita, "{theme}");
     }
-    assert_ne!(adwaita, breeze);
-    assert_ne!(adwaita, none, "the theme's icon is its own glyph");
 }
 
 #[test]
