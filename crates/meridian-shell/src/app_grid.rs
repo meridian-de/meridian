@@ -281,7 +281,7 @@ enum Message {
     Pressed(String),
     Beside,
     FolderBeside,
-    TileMenu(String, Option<Board>, bool),
+    TileMenu(String, Option<Board>),
     PagesMenu(f32, f32),
     MenuClosed,
     Opened(String),
@@ -869,7 +869,7 @@ impl Component for Grid {
                     self.close_folder();
                 }
             }
-            Message::TileMenu(key, board, grabs) => self.open_menu(key, board, grabs),
+            Message::TileMenu(key, board) => self.open_menu(key, board),
             Message::PagesMenu(x, y) => self.offer_sorting(x, y),
             Message::MenuClosed => self.menu_closed(),
             Message::Notice(heard) => self.notice_heard(heard),

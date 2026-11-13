@@ -4839,11 +4839,19 @@ fn a_long_press_on_a_tile_opens_its_menu_rather_than_its_app() {
     let dock = two_pages();
     touchscreen_then_grid(&dock);
     let compositor = dock.session.compositor();
+    let on_menu = || {
+        close_to(
+            dock.screenshot().pixel(TOOLS.0 + 40, TOOLS.1 + MENU_FIRST),
+            CARD,
+            8,
+        )
+    };
     long_press(&dock, TOOLS, TOOLS);
-    pause(300);
+    wait_until("the menu open", on_menu);
     assert_eq!(dock.launches("00page00"), 0, "the app started");
     // A tap beside it closes the menu alone.
     compositor.tap_touch(800, 1000);
+    wait_until("the menu closed", || !on_menu());
     dock.settle();
     assert!(grid_shown(&dock), "the apps closed");
     long_press(&dock, TOOLS, TOOLS);

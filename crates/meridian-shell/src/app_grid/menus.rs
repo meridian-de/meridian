@@ -14,17 +14,13 @@ use crate::{
 };
 
 pub(super) enum Menu {
-    Tile {
-        key: String,
-        board: Option<Board>,
-        grabs: bool,
-    },
+    Tile { key: String, board: Option<Board> },
     Pages(f32, f32),
 }
 
 impl Grid {
-    pub(super) fn open_menu(&mut self, key: String, board: Option<Board>, grabs: bool) {
-        self.menu = Some(Menu::Tile { key, board, grabs });
+    pub(super) fn open_menu(&mut self, key: String, board: Option<Board>) {
+        self.menu = Some(Menu::Tile { key, board });
     }
 
     pub(super) fn offer_sorting(&mut self, x: f32, y: f32) {
@@ -43,11 +39,10 @@ impl Grid {
         style: &Style,
         key: &str,
         board: Option<Board>,
-    ) -> Option<(View<Message>, bool)> {
+    ) -> Option<View<Message>> {
         let Some(Menu::Tile {
             key: open,
             board: on,
-            grabs,
         }) = &self.menu
         else {
             return None;
@@ -94,7 +89,7 @@ impl Grid {
         let menu = menu.on_key(|keystroke| {
             (keystroke.pressed && keystroke.keysym == Keysym::Escape).then_some(Message::MenuClosed)
         });
-        Some((menu, *grabs))
+        Some(menu)
     }
 
     pub(super) fn menu_closed(&mut self) {

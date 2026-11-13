@@ -144,8 +144,8 @@ impl Grid {
         // the focus.
         .focusable(false)
         .on_press(Message::Pressed(key.clone()))
-        .on_secondary_press(move |_, _| Message::TileMenu(menu_key.clone(), board, true))
-        .on_finger_held(Message::TileMenu(key.clone(), board, false));
+        .on_secondary_press(move |_, _| Message::TileMenu(menu_key.clone(), board))
+        .on_finger_held(Message::TileMenu(key.clone(), board));
         if !key.is_empty() {
             let (icon_style, icon_tile, lifted) = (*style, tile.clone(), key.clone());
             button = button
@@ -157,13 +157,11 @@ impl Grid {
                     DragPhase::Ended | DragPhase::Refused => Message::Ended,
                 });
         }
-        if let Some((menu, grabs)) = self.tile_menu(style, &key, board) {
+        if let Some(menu) = self.tile_menu(style, &key, board) {
             button = button
                 .popover(Side::Bottom, menu)
-                .popover_offset(0.0, MENU_GAP);
-            if grabs {
-                button = button.on_popover_dismissed(Message::MenuClosed);
-            }
+                .popover_offset(0.0, MENU_GAP)
+                .on_popover_dismissed(Message::MenuClosed);
         }
         // An app carried onto one found makes a folder of the two.
         if board.is_none() && self.folders.is_some() && self.lifted.is_some() {
