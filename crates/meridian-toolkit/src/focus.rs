@@ -602,6 +602,38 @@ mod tests {
     }
 
     #[test]
+    fn a_shortcut_of_a_view_holding_the_focus_is_told_past_a_text_field() {
+        let view: View<Told> = crate::column![
+            entry("").on_input(Told::Typed),
+            empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
+        ]
+        .shortcut("<Control>q", Told::Pressed(9))
+        .into();
+        let mut root = drawn(view, 10.0, 30.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        let control_q = |pressed| Keystroke {
+            modifiers: Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+            ..struck(Keysym::q, pressed, false)
+        };
+        let mut typesetter = Typesetter::default();
+        for focused in [false, true] {
+            if focused {
+                tap(&mut focus, &mut root, Keysym::Tab, false);
+            }
+            let mut told = Vec::new();
+            for pressed in [true, false] {
+                focus.key(&mut root, &control_q(pressed), &mut typesetter, &mut told);
+            }
+            assert_eq!(told, [Told::Pressed(9)], "focused: {focused}");
+        }
+        assert!(tap(&mut focus, &mut root, Keysym::w, false).is_empty());
+    }
+
+    #[test]
     fn tab_goes_round_the_views_that_take_the_focus_and_enter_presses_it() {
         let mut root = drawn(buttons(), 10.0, 30.0);
         let mut focus = Focus::default();

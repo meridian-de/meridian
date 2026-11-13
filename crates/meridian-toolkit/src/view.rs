@@ -2309,6 +2309,28 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
+    /// Tells `message` when `accelerator`, written as `<Control>q`, is
+    /// pressed while it or a view in it has the keyboard's focus, or nothing
+    /// in its surface has; a text field with the focus takes the keys it
+    /// edits with first. Other keys go on to what it said before.
+    #[must_use]
+    fn shortcut(self, accelerator: &str, message: Self::Message) -> Self
+    where
+        Self::Message: Clone + 'static,
+    {
+        let accelerator = accelerator.to_owned();
+        self.with_view(move |mut view| {
+            let before = view.handlers.key.take();
+            view.handlers.key = Some(Rc::new(move |keystroke: &Keystroke| {
+                if keystroke.pressed && crate::accelerator::struck(keystroke, &accelerator) {
+                    return Some(message.clone());
+                }
+                before.as_ref().and_then(|before| before(keystroke))
+            }));
+            view
+        })
+    }
+
     /// While not `sensitive`, neither it nor what is in it takes presses,
     /// touches, keys or the focus, and it is drawn half faded; the focus
     /// it had goes, and comes back to what asks for it once it is

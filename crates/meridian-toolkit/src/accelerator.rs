@@ -199,6 +199,30 @@ pub fn of(keystroke: &Keystroke) -> Option<String> {
     Some(written)
 }
 
+/// Whether `keystroke` strikes `accelerator`: by its key as it is with no
+/// modifier held, Shift written out, or by the symbol Shift made of it, so
+/// that `<Control>question` is struck where Shift and the key give `?`.
+pub(crate) fn struck(keystroke: &Keystroke, accelerator: &str) -> bool {
+    [of(keystroke), shifted(keystroke)]
+        .into_iter()
+        .flatten()
+        .any(|struck| same(&struck, accelerator))
+}
+
+fn shifted(keystroke: &Keystroke) -> Option<String> {
+    if !keystroke.modifiers.shift || lower(keystroke.keysym) == lower(keystroke.plain) {
+        return None;
+    }
+    of(&Keystroke {
+        plain: keystroke.keysym,
+        modifiers: Modifiers {
+            shift: false,
+            ..keystroke.modifiers
+        },
+        ..keystroke.clone()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +285,30 @@ mod tests {
         );
         assert_eq!(listed_of(&["<Super>a", "<Super>b", "<Super>c"]).len(), 2);
         assert!(listed_of(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_shortcut_is_struck_by_its_key_or_by_what_shift_makes_of_it() {
+        let pressed = |keysym: u32, plain: u32, shift: bool| Keystroke {
+            keysym: Keysym::new(keysym),
+            plain: Keysym::new(plain),
+            text: String::new(),
+            modifiers: Modifiers {
+                shift,
+                control: true,
+                ..Modifiers::default()
+            },
+            pressed: true,
+            repeat: false,
+        };
+        let question = pressed(xkb::keysyms::KEY_question, xkb::keysyms::KEY_slash, true);
+        assert!(struck(&question, "<Control>question"));
+        assert!(struck(&question, "<Shift><Control>slash"));
+        let slash = pressed(xkb::keysyms::KEY_slash, xkb::keysyms::KEY_slash, false);
+        assert!(!struck(&slash, "<Control>question"));
+        let big_q = pressed(xkb::keysyms::KEY_Q, xkb::keysyms::KEY_q, true);
+        assert!(!struck(&big_q, "<Control>q"));
+        assert!(struck(&big_q, "<Shift><Control>q"));
     }
 
     #[test]
