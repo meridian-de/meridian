@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions, Surface,
-    Widget, empty, layer, navigation, split_view,
+    Widget, empty, layer, navigation, split_view, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -128,6 +128,45 @@ fn a_split_view_shows_both_when_wide_and_what_is_open_over_the_list_when_narrow(
             compositor.tap("Escape");
             run_until("the list", || {
                 narrow.with(|split| !split.open) && pixel(200, 150) == [0xFF, 0, 0]
+            });
+        })
+        .unwrap();
+}
+
+struct Switched {
+    chosen: usize,
+}
+
+impl Component for Switched {
+    type Message = usize;
+
+    fn update(&mut self, chosen: usize) {
+        self.chosen = chosen;
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<usize>> {
+        let switcher = view_switcher(["Keypad", "Recent", "Contacts"], self.chosen, |at| at);
+        vec![layer("switched", options(), switcher)]
+    }
+}
+
+#[test]
+fn a_view_is_chosen_from_its_tab() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Switched { chosen: 0 });
+            run_until("the pill", || {
+                compositor.screenshot().pixel(200, 150) != [0, 0, 0]
+            });
+            for key in ["Tab", "Tab", "Tab", "Return"] {
+                compositor.tap(key);
+            }
+            run_until("the last tab chosen", || {
+                app.with(|switched| switched.chosen) == 2
             });
         })
         .unwrap();

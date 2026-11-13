@@ -71,7 +71,9 @@ pub use menu::{
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;
-pub use navigation::{SPLIT_WIDTH, capsule, large_title, navigation, split_view, status_page};
+pub use navigation::{
+    SPLIT_WIDTH, capsule, large_title, navigation, split_view, status_page, view_switcher,
+};
 pub use outputs::Output;
 pub use picture::KeptPicture;
 pub use preferences::{

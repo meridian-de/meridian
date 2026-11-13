@@ -7,7 +7,8 @@ use std::rc::Rc;
 use meridian_style::Tier;
 
 use crate::{
-    button::icon_button,
+    access::Role,
+    button::{button, icon_button},
     i18n::gettext,
     view::{
         Align, Axis, Keysym, LARGE_TITLE_FONT, Sides, TITLE_FONT, View, Widget, icon, label, pages,
@@ -135,4 +136,28 @@ pub fn capsule<M>(buttons: impl IntoIterator<Item = impl Into<View<M>>>) -> View
     crate::overlay![crate::row(buttons).margin(Sides::all(CAPSULE_ROOM))]
         .radius(CAPSULE_RADIUS)
         .part(Tier::Bar)
+}
+
+/// A page's views as tabs on a capsule floating over it, `chosen` of
+/// `names` marked; pressing one tells what `choose` makes of its index.
+pub fn view_switcher<M: 'static>(
+    names: impl IntoIterator<Item = impl Into<String>>,
+    chosen: usize,
+    choose: impl Fn(usize) -> M,
+) -> View<M> {
+    let tabs: Vec<View<M>> = names
+        .into_iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let name: String = name.into();
+            let tab = button(name.clone()).pill().on_press(choose(at));
+            let tab = if at == chosen { tab } else { tab.flat() };
+            tab.role(Role::Tab)
+                .accessible_name(name)
+                .selected(at == chosen)
+                .key(at)
+                .into()
+        })
+        .collect();
+    capsule(tabs).role(Role::TabList)
 }
