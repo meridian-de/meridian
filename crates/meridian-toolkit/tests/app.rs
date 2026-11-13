@@ -123,6 +123,75 @@ fn a_view_pressed_tells_its_component() {
         .unwrap();
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum Step {
+    Up,
+    Down,
+}
+
+fn stepper() -> meridian_toolkit::View<Step> {
+    row![
+        empty().least(100.0, 40.0).fill(RED).on_press(Step::Up),
+        meridian_toolkit::with_style(|_| empty()
+            .least(100.0, 40.0)
+            .fill(BLUE)
+            .on_press(Step::Down)),
+    ]
+    .into()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Parent {
+    Stepped(Step),
+}
+
+#[derive(Default)]
+struct Steps(Vec<Step>);
+
+impl Component for Steps {
+    type Message = Parent;
+
+    fn update(&mut self, Parent::Stepped(step): Parent) {
+        self.0.push(step);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Parent>> {
+        vec![layer(
+            "steps",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            stepper().map(Parent::Stepped),
+        )]
+    }
+}
+
+#[test]
+fn a_part_mapped_into_its_parent_tells_the_parent_its_messages() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Steps::default());
+            run_until("the views shown", || {
+                compositor.screenshot().pixel(103, 3) == [0, 0, 0xFF]
+            });
+            compositor.press(50, 20);
+            compositor.release();
+            run_until("told up", || app.with(|steps| steps.0.len()) == 1);
+            compositor.press(150, 20);
+            compositor.release();
+            run_until("told down", || app.with(|steps| steps.0.len()) == 2);
+            assert_eq!(app.with(|steps| steps.0.clone()), [Step::Up, Step::Down]);
+        })
+        .unwrap();
+}
+
 struct Slid {
     value: f32,
     held: bool,

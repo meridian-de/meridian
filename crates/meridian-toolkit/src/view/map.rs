@@ -1,0 +1,253 @@
+//! A view of one component's messages made into a view of another's, for
+//! a part with messages of its own shown inside its parent.
+
+use std::{any::Any, rc::Rc};
+
+use meridian_style::Style;
+
+use super::{
+    Boxed, Carries, Columns, Grid, Handlers, Kind, LazyGrid, Making, Popover, PopoverOptions,
+    Stack, View,
+};
+use crate::access::{Access, Value};
+
+type Told<M, N> = Rc<dyn Fn(M) -> N>;
+
+type Maybe<A, M> = Rc<dyn Fn(&A) -> Option<M>>;
+
+impl<M: 'static> View<M> {
+    pub(crate) fn mapped<N: 'static>(self, told: &Told<M, N>) -> View<N> {
+        View {
+            key: self.key,
+            styling: self.styling,
+            kind: kind(self.kind, told),
+            layout: self.layout,
+            look: self.look,
+            handlers: handlers(self.handlers, told),
+            popover: self.popover.map(|popover| Popover {
+                side: popover.side,
+                root: Box::new(popover.root.mapped(told)),
+            }),
+            popover_options: popover_options(self.popover_options, told),
+        }
+    }
+}
+
+fn views<M: 'static, N: 'static>(views: Vec<View<M>>, told: &Told<M, N>) -> Vec<View<N>> {
+    views.into_iter().map(|view| view.mapped(told)).collect()
+}
+
+fn then<A: ?Sized + 'static, M: 'static, N: 'static>(
+    made: Rc<dyn Fn(&A) -> M>,
+    told: &Told<M, N>,
+) -> Rc<dyn Fn(&A) -> N> {
+    let told = Rc::clone(told);
+    Rc::new(move |taken| told(made(taken)))
+}
+
+fn maybe<A: ?Sized + 'static, M: 'static, N: 'static>(
+    made: Maybe<A, M>,
+    told: &Told<M, N>,
+) -> Maybe<A, N> {
+    let told = Rc::clone(told);
+    Rc::new(move |taken| made(taken).map(|message| told(message)))
+}
+
+fn owned<A: 'static, M: 'static, N: 'static>(
+    made: Rc<dyn Fn(A) -> M>,
+    told: &Told<M, N>,
+) -> Rc<dyn Fn(A) -> N> {
+    let told = Rc::clone(told);
+    Rc::new(move |taken| told(made(taken)))
+}
+
+fn owned_maybe<A: 'static, M: 'static, N: 'static>(
+    made: Rc<dyn Fn(A) -> Option<M>>,
+    told: &Told<M, N>,
+) -> Rc<dyn Fn(A) -> Option<N>> {
+    let told = Rc::clone(told);
+    Rc::new(move |taken| made(taken).map(|message| told(message)))
+}
+
+fn two<M: 'static, N: 'static>(
+    made: Rc<dyn Fn(f32, f32) -> M>,
+    told: &Told<M, N>,
+) -> Rc<dyn Fn(f32, f32) -> N> {
+    let told = Rc::clone(told);
+    Rc::new(move |x, y| told(made(x, y)))
+}
+
+fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
+    match kind {
+        Kind::Boxed(boxed) => Kind::Boxed(Boxed {
+            axis: boxed.axis,
+            spacing: boxed.spacing,
+            homogeneous: boxed.homogeneous,
+            children: views(boxed.children, told),
+        }),
+        Kind::Overlay(children) => Kind::Overlay(views(children, told)),
+        Kind::Centred(children) => Kind::Centred(views(children, told)),
+        Kind::Grid(grid) => Kind::Grid(Grid {
+            spacing: grid.spacing,
+            homogeneous: grid.homogeneous,
+            children: views(grid.children, told),
+        }),
+        Kind::Columns(columns) => Kind::Columns(Columns {
+            count: columns.count,
+            spacing: columns.spacing,
+            children: views(columns.children, told),
+        }),
+        Kind::Stack(stack) => Kind::Stack(Stack {
+            shown: stack.shown,
+            crossfade: stack.crossfade,
+            children: views(stack.children, told),
+        }),
+        Kind::Scroll(axis, content, grows, page) => {
+            Kind::Scroll(axis, Box::new(content.mapped(told)), grows, page)
+        }
+        Kind::LazyGrid(grid) => {
+            let (build, told) = (grid.build, Rc::clone(told));
+            Kind::LazyGrid(LazyGrid {
+                columns: grid.columns,
+                fit: grid.fit,
+                scroll_to: grid.scroll_to,
+                count: grid.count,
+                cell: grid.cell,
+                spacing: grid.spacing,
+                build: Rc::new(move |at| build(at).mapped(&told)),
+            })
+        }
+        Kind::Label(label) => Kind::Label(label),
+        Kind::Icon(icon) => Kind::Icon(icon),
+        Kind::Picture(picture) => Kind::Picture(picture),
+        Kind::Spinner => Kind::Spinner,
+        Kind::Path(path) => Kind::Path(path),
+        Kind::Marquee(content, widest) => Kind::Marquee(Box::new(content.mapped(told)), widest),
+        Kind::Entry(entry) => Kind::Entry(entry),
+        Kind::Empty => Kind::Empty,
+        Kind::Kept(making) => Kind::Kept(Box::new(Mapped {
+            making,
+            told: Rc::clone(told),
+        })),
+        Kind::Styled(make) => {
+            let told = Rc::clone(told);
+            Kind::Styled(Box::new(move |style: &Style| make(style).mapped(&told)))
+        }
+    }
+}
+
+struct Mapped<M, N> {
+    making: Box<dyn Making<M>>,
+    told: Told<M, N>,
+}
+
+impl<M: 'static, N: 'static> Making<N> for Mapped<M, N> {
+    fn same(&self, kept: &dyn Any) -> bool {
+        self.making.same(kept)
+    }
+
+    fn make(self: Box<Self>) -> (View<N>, Box<dyn Any>) {
+        let (made, kept) = self.making.make();
+        (made.mapped(&self.told), kept)
+    }
+}
+
+fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) -> Handlers<N> {
+    let message = |message: Option<M>| message.map(|message| told(message));
+    Handlers {
+        press: message(handlers.press),
+        finger_press: message(handlers.finger_press),
+        tap: message(handlers.tap),
+        double_tap: message(handlers.double_tap),
+        link: handlers.link.map(|link| owned(link, told)),
+        holds_presses: handlers.holds_presses,
+        press_within: handlers.press_within.map(|within| two(within, told)),
+        solid: handlers.solid,
+        long_press: message(handlers.long_press),
+        held_by_fingers: handlers.held_by_fingers,
+        secondary: handlers.secondary.map(|secondary| two(secondary, told)),
+        middle: message(handlers.middle),
+        wheel: handlers.wheel.map(|wheel| two(wheel, told)),
+        drag: handlers.drag.map(|drag| owned(drag, told)),
+        drag_along: handlers.drag_along,
+        dragged_by_handle: handlers.dragged_by_handle,
+        drag_handle: handlers.drag_handle,
+        carries: handlers.carries.map(|carries| {
+            let (icon, told) = (carries.icon, Rc::clone(told));
+            Carries {
+                carried: carries.carried,
+                icon: Rc::new(move |lifting| icon(lifting).mapped(&told)),
+                thrown_away: carries.thrown_away,
+            }
+        }),
+        carried: handlers.carried.map(|carried| owned_maybe(carried, told)),
+        spring_loaded: handlers.spring_loaded.map(|rested| maybe(rested, told)),
+        touch: handlers.touch.map(|touch| owned_maybe(touch, told)),
+        feel: handlers.feel,
+        touch_feel: handlers.touch_feel,
+        pointer: handlers.pointer.map(|pointer| owned(pointer, told)),
+        key: handlers.key.map(|key| maybe(key, told)),
+        input: handlers.input.map(|input| then(input, told)),
+        submit: message(handlers.submit),
+        focusable: handlers.focusable,
+        autofocus: handlers.autofocus,
+        modal: handlers.modal,
+        arrows: handlers.arrows,
+        take_focus: handlers.take_focus,
+        reveals: handlers.reveals,
+        focus: handlers.focus.map(|focus| owned(focus, told)),
+        scrolled: handlers.scrolled.map(|scrolled| owned(scrolled, told)),
+        turned: handlers.turned.map(|turned| owned(turned, told)),
+        sized: handlers.sized.map(|sized| two(sized, told)),
+        placed: handlers.placed.map(|placed| owned(placed, told)),
+        left_out: handlers.left_out.map(|left_out| owned(left_out, told)),
+        insensitive: handlers.insensitive,
+        spills: handlers.spills,
+        inert: handlers.inert,
+        tooltip: handlers.tooltip,
+        opens_menu: handlers.opens_menu,
+        cursor: handlers.cursor,
+        moves_window: handlers.moves_window,
+        shut_by: handlers.shut_by,
+        opens: handlers.opens,
+        window: handlers.window,
+        access: handlers
+            .access
+            .map(|access| Box::new(self::access(*access, told))),
+    }
+}
+
+fn access<M: 'static, N: 'static>(access: Access<M>, told: &Told<M, N>) -> Access<N> {
+    Access {
+        role: access.role,
+        name: access.name,
+        description: access.description,
+        hidden: access.hidden,
+        shows: access.shows,
+        toggled: access.toggled,
+        expanded: access.expanded,
+        selected: access.selected,
+        value: access.value.map(|value| Value {
+            now: value.now,
+            lower: value.lower,
+            upper: value.upper,
+            step: value.step,
+            set: owned(value.set, told),
+        }),
+        measured: access.measured,
+    }
+}
+
+fn popover_options<M: 'static, N: 'static>(
+    options: PopoverOptions<M>,
+    told: &Told<M, N>,
+) -> PopoverOptions<N> {
+    PopoverOptions {
+        offset: options.offset,
+        gap: options.gap,
+        align: options.align,
+        passive: options.passive,
+        placed: options.placed.map(|placed| owned(placed, told)),
+        dismissed: options.dismissed.map(|dismissed| told(dismissed)),
+    }
+}

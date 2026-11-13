@@ -2,6 +2,8 @@
 //! changes: boxes of other views, labels, and how each is laid out and
 //! painted.
 
+mod map;
+
 use std::{
     any::Any,
     hash::{BuildHasher, Hash},
@@ -1624,6 +1626,18 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// It with the view it is made into changed by `change`.
     #[must_use]
     fn with_view(self, change: impl FnOnce(View<Self::Message>) -> View<Self::Message>) -> Self;
+
+    /// The view it is made into, telling what `told` makes of each message
+    /// it would tell, so that a part written with messages of its own goes
+    /// into its parent's view.
+    #[must_use]
+    fn map<N: 'static>(self, told: impl Fn(Self::Message) -> N + 'static) -> View<N>
+    where
+        Self::Message: 'static,
+    {
+        self.into()
+            .mapped(&(Rc::new(told) as Rc<dyn Fn(Self::Message) -> N>))
+    }
 
     #[must_use]
     fn key(self, key: impl Hash) -> Self {
