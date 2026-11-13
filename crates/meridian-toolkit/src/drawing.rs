@@ -10,7 +10,10 @@ use std::{
     fs::File,
     io,
     num::NonZeroU32,
-    os::{fd::AsFd, unix::fs::FileExt},
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::fs::FileExt,
+    },
     path::Path,
     rc::{Rc, Weak},
     sync::{
@@ -39,7 +42,7 @@ use meridian_renderer::{
 };
 use meridian_style::WindowShadow;
 use meridian_text::Blob;
-use meridian_vulkan::{Encoding, Plane, Region, Renderer, Texture, VulkanError, vk};
+use meridian_vulkan::{Encoding, Ended, Plane, Region, Renderer, Texture, VulkanError, vk};
 use rustix::fs::MemfdFlags;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
@@ -63,8 +66,14 @@ use wayland_protocols::wp::{
     linux_dmabuf::zv1::client::{
         zwp_linux_buffer_params_v1::Flags as DmabufFlags, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     },
+    linux_drm_syncobj::v1::client::{
+        wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
+        wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
+    },
     viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
 };
+
+mod syncobj;
 
 use crate::{
     display::Heard,
@@ -146,6 +155,7 @@ pub(crate) struct Bound {
     pub(crate) fractional: Option<WpFractionalScaleManagerV1>,
     pub(crate) viewporter: Option<WpViewporter>,
     pub(crate) effects: Option<(ExtBackgroundEffectManagerV1, Arc<AtomicBool>)>,
+    pub(crate) syncobj: Option<WpLinuxDrmSyncobjManagerV1>,
 }
 
 pub(crate) struct OwnDrawing {
@@ -157,6 +167,9 @@ pub(crate) struct OwnDrawing {
     look: RefCell<Look>,
     bound: Bound,
     shareable: RefCell<Vec<u64>>,
+    /// Explicit sync of the dmabufs, where the compositor and the kernel
+    /// have it; their fences otherwise.
+    explicit: RefCell<Option<syncobj::Explicit>>,
     handle: QueueHandle<Heard>,
     canvases: RefCell<Vec<Weak<OwnCanvas>>>,
 }
@@ -190,6 +203,18 @@ impl OwnDrawing {
         } else {
             Vec::new()
         };
+        let explicit = bound
+            .syncobj
+            .clone()
+            .zip(renderer.device().render_node)
+            .filter(|_| !shareable.is_empty())
+            .and_then(|(manager, node)| {
+                syncobj::Explicit::new(manager, node, &handle)
+                    .inspect_err(|error| {
+                        tracing::warn!("dmabufs are synced by their fences: {error}");
+                    })
+                    .ok()
+            });
         Ok(Self {
             renderer: RefCell::new(renderer),
             resources: RefCell::default(),
@@ -199,6 +224,7 @@ impl OwnDrawing {
             look: RefCell::default(),
             bound,
             shareable: RefCell::new(shareable),
+            explicit: RefCell::new(explicit),
             handle,
             canvases: RefCell::default(),
         })
@@ -339,6 +365,7 @@ impl OwnDrawing {
             framing: RefCell::default(),
             effect: RefCell::default(),
             blurred: RefCell::default(),
+            synced: RefCell::default(),
             bases: RefCell::default(),
         });
         let mut canvases = self.canvases.borrow_mut();
@@ -377,7 +404,17 @@ struct CanvasBuffer {
     memory: Memory,
     size: (i32, i32),
     busy: Arc<AtomicBool>,
+    release: Option<syncobj::Release>,
     count: u64,
+}
+
+impl CanvasBuffer {
+    fn free(&self) -> bool {
+        match &self.release {
+            Some(release) => release.given_back(),
+            None => !self.busy.load(Ordering::Relaxed),
+        }
+    }
 }
 
 enum Memory {
@@ -411,6 +448,7 @@ pub(crate) struct OwnCanvas {
     framing: RefCell<Framing>,
     effect: RefCell<Option<ExtBackgroundEffectSurfaceV1>>,
     blurred: RefCell<Vec<Bounds>>,
+    synced: RefCell<Option<WpLinuxDrmSyncobjSurfaceV1>>,
     bases: RefCell<HashMap<Id, Id>>,
 }
 
@@ -545,19 +583,21 @@ impl OwnCanvas {
         if drawn.is_empty() && self.attached.get() {
             return Ok(());
         }
-        let mut drawing_into = || -> Result<(), DrawError> {
+        let mut drawing_into = || -> Result<Ended, DrawError> {
             let mut frame =
                 renderer.frame(&into, (size.w.cast_unsigned(), size.h.cast_unsigned()))?;
             scene::draw(&mut frame, &drawn, size, Transform::Normal, CLEAR)?;
-            frame.finish()?;
-            Ok(())
+            Ok(frame.finish()?)
         };
         let drew = drawing_into();
         drop(drawn);
-        if let Err(error) = drew {
-            tracker.reset();
-            return Err(error);
-        }
+        let ended = match drew {
+            Ok(ended) => ended,
+            Err(error) => {
+                tracker.reset();
+                return Err(error);
+            }
+        };
         let damage = tracker.last_damage().map(<[_]>::to_vec).unwrap_or_default();
         drop(tracker);
         let count = self.history.borrow().changed(
@@ -575,7 +615,7 @@ impl OwnCanvas {
             self.copy_behind(renderer, &into, file, buffer.count)?;
         }
         buffer.count = count;
-        self.attach(buffer, &damage);
+        self.attach(buffer, &damage, ended.sync_file());
         match &self.scaled {
             Some((_, viewport)) => viewport.set_destination(
                 i32::try_from(width).map_err(|_| too_large())?,
@@ -779,7 +819,13 @@ impl OwnCanvas {
         Ok(())
     }
 
-    fn attach(&self, buffer: &CanvasBuffer, damage: &[Rectangle<i32, Physical>]) {
+    fn attach(
+        &self,
+        buffer: &mut CanvasBuffer,
+        damage: &[Rectangle<i32, Physical>],
+        fence: Option<BorrowedFd<'_>>,
+    ) {
+        self.sync(buffer, fence);
         buffer.busy.store(true, Ordering::Relaxed);
         self.surface.attach(Some(&buffer.buffer), 0, 0);
         for rect in damage {
@@ -792,13 +838,41 @@ impl OwnCanvas {
         self.attached.set(true);
     }
 
+    fn sync(&self, buffer: &mut CanvasBuffer, fence: Option<BorrowedFd<'_>>) {
+        let drawing = &*self.drawing;
+        let synced = {
+            let explicit = drawing.explicit.borrow();
+            explicit
+                .as_ref()
+                .zip(buffer.release.as_mut())
+                .map(|(explicit, release)| {
+                    let mut synced = self.synced.borrow_mut();
+                    let synced = synced
+                        .get_or_insert_with(|| explicit.surface(&self.surface, &drawing.handle));
+                    explicit.sync(synced, release, fence)
+                })
+        };
+        match synced {
+            Some(Ok(())) => return,
+            Some(Err(error)) => {
+                tracing::warn!("dmabufs are synced by their fences: {error}");
+                drawing.explicit.replace(None);
+            }
+            None => {}
+        }
+        if let Some(synced) = self.synced.take() {
+            synced.destroy();
+        }
+        buffer.release = None;
+    }
+
     fn free_buffer(
         &self,
         buffers: &mut Vec<CanvasBuffer>,
         renderer: &mut Renderer,
         size: (i32, i32),
     ) -> Result<usize, DrawError> {
-        let free = |buffer: &CanvasBuffer| !buffer.busy.load(Ordering::Relaxed);
+        let free = CanvasBuffer::free;
         // Buffers of a size no longer drawn are kept until this size has
         // one free, each a memory to take in the meantime.
         if buffers
@@ -885,11 +959,18 @@ impl OwnCanvas {
             Arc::clone(&busy),
         );
         params.destroy();
+        let release = drawing.explicit.borrow().as_ref().and_then(|explicit| {
+            explicit
+                .release(&drawing.handle)
+                .inspect_err(|error| tracing::warn!("a dmabuf is synced by its fences: {error}"))
+                .ok()
+        });
         Ok(Some(CanvasBuffer {
             buffer,
             memory: Memory::Shared(texture),
             size: (width, height),
             busy,
+            release,
             count: 0,
         }))
     }
@@ -928,6 +1009,7 @@ impl OwnCanvas {
             memory: Memory::Shm(file),
             size,
             busy,
+            release: None,
             count: 0,
         })
     }
@@ -1089,6 +1171,9 @@ impl Drop for OwnCanvas {
     fn drop(&mut self) {
         if let Some(effect) = self.effect.get_mut().take() {
             effect.destroy();
+        }
+        if let Some(synced) = self.synced.get_mut().take() {
+            synced.destroy();
         }
         if let Some((fractional, viewport)) = &self.scaled {
             fractional.destroy();

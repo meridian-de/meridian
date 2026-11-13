@@ -55,6 +55,9 @@ pub struct Device {
     pub dmabufs: bool,
     /// Whether it reads YUV images through a conversion.
     pub ycbcr: bool,
+    /// Its render node, as the kernel numbers it (`st_rdev`); none for
+    /// the software device.
+    pub render_node: Option<u64>,
     /// Nanoseconds a tick of the queue's timestamps lasts; none where it
     /// keeps no time.
     pub timestamp_period: Option<f32>,
@@ -66,6 +69,20 @@ pub struct Device {
 }
 
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
+
+fn render_node(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Option<u64> {
+    let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
+    // SAFETY: the device comes from this instance, and has the extension.
+    unsafe { instance.get_physical_device_properties2(physical, &mut properties) };
+    if drm.has_render != vk::TRUE {
+        return None;
+    }
+    Some(rustix::fs::makedev(
+        u32::try_from(drm.render_major).ok()?,
+        u32::try_from(drm.render_minor).ok()?,
+    ))
+}
 
 struct Validation {
     debug_utils: ext::debug_utils::Instance,
@@ -225,6 +242,11 @@ impl Device {
                 let timed = families
                     .get(graphics.family as usize)
                     .is_some_and(|family| family.timestamp_valid_bits > 0);
+                let render_node = if dmabufs {
+                    render_node(&instance, physical)
+                } else {
+                    None
+                };
                 Ok(Arc::new(Self {
                     _entry: entry,
                     instance,
@@ -234,6 +256,7 @@ impl Device {
                     prioritized,
                     dmabufs,
                     ycbcr,
+                    render_node,
                     timestamp_period: (timed && period > 0.0).then_some(period),
                     memory,
                     memory_fd,

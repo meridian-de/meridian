@@ -11,6 +11,7 @@ repository.workspace = true
 accesskit.workspace = true
 accesskit_unix.workspace = true
 async-channel.workspace = true
+drm-ffi.workspace = true
 drm-fourcc.workspace = true
 gio.workspace = true
 glib.workspace = true

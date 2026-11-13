@@ -713,6 +713,7 @@ fn own_drawing(
                 .ok()
                 .map(|manager| (manager, blurs))
         },
+        syncobj: globals.bind(&handle, 1..=1, ()).ok(),
     };
     // The device and what blurs, as the compositor tells them.
     queue.roundtrip(heard)?;
