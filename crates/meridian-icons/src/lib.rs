@@ -461,4 +461,46 @@ mod tests {
         );
         assert_eq!(first(&["none", "neither"]), None);
     }
+
+    #[test]
+    fn meridians_theme_has_icons_for_file_types_and_code_in_the_code_icon() {
+        let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
+        let theme = IconTheme {
+            themes: vec![Theme::read(&[icons], "Meridian").unwrap().0],
+            bases: Vec::new(),
+        };
+        // Names as a file's type gives them: its own, then a generic one.
+        let shown = |names: &[&str], size| {
+            let (_, file) = theme.find_first(names, size, 1).unwrap();
+            let file = file.canonicalize().unwrap();
+            file.file_stem().unwrap().to_string_lossy().into_owned()
+        };
+        assert_eq!(
+            shown(&["text-x-csrc", "text-x-generic"], 64),
+            "text-x-script"
+        );
+        assert_eq!(
+            shown(&["text-rust-symbolic", "text-x-generic-symbolic"], 16),
+            "text-x-script-symbolic"
+        );
+        assert_eq!(
+            shown(&["application-pdf", "x-office-document"], 48),
+            "application-pdf"
+        );
+        assert_eq!(
+            shown(
+                &["application-pdf-symbolic", "x-office-document-symbolic"],
+                16
+            ),
+            "x-office-document-symbolic"
+        );
+        assert_eq!(
+            shown(&["application-zip", "package-x-generic"], 32),
+            "package-x-generic"
+        );
+        assert_eq!(
+            shown(&["application-octet-stream", "application-x-generic"], 64),
+            "application-x-generic"
+        );
+    }
 }
