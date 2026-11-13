@@ -18,8 +18,9 @@ use meridian_vulkan::Texture;
 use super::{GlassPane, Layer, Layers, Shapes};
 use crate::{
     face::Face,
-    geometry::{Logical, Physical, Rectangle, Size},
+    geometry::{Logical, Physical, Rectangle, Scale, Size},
     scene::{self, Id},
+    target::Target,
 };
 
 /// How long a picture a canvas was drawn through is kept once it is not,
@@ -130,10 +131,10 @@ pub struct Drawn {
 pub struct Model {
     pub tree: Tree<Drawn>,
     motions: HashMap<(NodeId, Channel), Motion>,
-    /// The pictures of groups drawn on their own.
-    pub layers: Layers,
-    /// The coverage of its paths, and of glyphs too large for a page.
-    pub shapes: Shapes,
+    /// The pictures it was last drawn through, for `sight`.
+    pub pictures: Pictures,
+    sight: Option<Sight>,
+    apart: Vec<(Sight, Pictures)>,
     /// Its panes of glass as last drawn, and the element under all it
     /// draws, which what is behind it starts under and its panes go over.
     pub glass: Vec<GlassPane>,
@@ -146,6 +147,57 @@ pub struct Model {
     pub spinners: HashMap<NodeId, Instant>,
     /// Whether a spinner was drawn last time, which goes on moving.
     pub spinning: bool,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            tree: Tree::default(),
+            motions: HashMap::new(),
+            pictures: Pictures::default(),
+            sight: None,
+            apart: Vec::new(),
+            glass: Vec::new(),
+            gauge: None,
+            tint: None,
+            floor: Id::new(),
+            spinners: HashMap::new(),
+            spinning: false,
+        }
+    }
+}
+
+/// What a canvas is drawn for, which it keeps pictures of its own for: the
+/// scale they are drawn at before any stretch, the colors they are drawn
+/// in, and whether they go into a display's frame. The GPU draws a
+/// display's frame only once all of it is built, so a draw for anything
+/// else in between, as a window drawn alone for the color along its
+/// edges, would leave what it drew in the pictures that frame shows.
+#[derive(Debug, Clone, Copy)]
+pub struct Sight {
+    pub scale: Scale<f64>,
+    pub target: Target,
+    pub display: bool,
+}
+
+impl Sight {
+    fn is(&self, other: &Self) -> bool {
+        // A stretched canvas' scale comes back from the stretch a hair off.
+        let near = |one: f64, other: f64| (one - other).abs() < 1e-9;
+        near(self.scale.x, other.scale.x)
+            && near(self.scale.y, other.scale.y)
+            && self.target == other.target
+            && self.display == other.display
+    }
+}
+
+/// The pictures and coverage kept from drawing a canvas for one sight.
+#[derive(Debug, Default)]
+pub struct Pictures {
+    /// Of groups drawn on their own.
+    pub layers: Layers,
+    /// The coverage of its paths, and of glyphs too large for a page.
+    pub shapes: Shapes,
     /// What it draws in the window's corners, each corner a picture cut to
     /// the window's rounded shape; or all it draws as the first, when the
     /// shape does not lie on whole pixels.
@@ -158,30 +210,39 @@ pub struct Model {
     /// is drawn stretched, and when it last was.
     pub stretched: Layer,
     pub stretched_used: Option<Instant>,
-    /// When it was last drawn, while it keeps pictures from then.
+    /// When it was last drawn through, while they are kept from then.
     pub drawn: Option<Instant>,
 }
 
-impl Default for Model {
-    fn default() -> Self {
-        Self {
-            tree: Tree::default(),
-            motions: HashMap::new(),
-            layers: Layers::default(),
-            shapes: Shapes::default(),
-            glass: Vec::new(),
-            gauge: None,
-            tint: None,
-            floor: Id::new(),
-            spinners: HashMap::new(),
-            spinning: false,
-            shaped: Default::default(),
-            faded: Layer::default(),
-            faded_used: None,
-            stretched: Layer::default(),
-            stretched_used: None,
-            drawn: None,
+impl Pictures {
+    fn until(&self) -> Option<Instant> {
+        [self.drawn, self.faded_used, self.stretched_used]
+            .into_iter()
+            .flatten()
+            .map(|used| used + PICTURES_KEPT_FOR)
+            .chain(self.layers.until(PICTURES_KEPT_FOR))
+            .min()
+    }
+
+    fn let_go(&mut self, now: Instant) {
+        let gone = |used: Option<Instant>| {
+            used.is_some_and(|used| now.saturating_duration_since(used) >= PICTURES_KEPT_FOR)
+        };
+        if gone(self.drawn) {
+            self.layers = Layers::default();
+            self.shapes = Shapes::default();
+            self.shaped = Default::default();
+            self.drawn = None;
         }
+        if self.drawn.is_none() || gone(self.faded_used) {
+            self.faded = Layer::default();
+            self.faded_used = None;
+        }
+        if self.drawn.is_none() || gone(self.stretched_used) {
+            self.stretched = Layer::default();
+            self.stretched_used = None;
+        }
+        self.layers.let_go(now, PICTURES_KEPT_FOR);
     }
 }
 
@@ -317,38 +378,40 @@ impl Model {
         }
     }
 
+    /// Takes up the pictures kept for `sight` to draw through, keeping
+    /// those it was drawn through before apart.
+    pub fn draw_for(&mut self, sight: Sight) {
+        if self.sight.is_some_and(|drawn| drawn.is(&sight)) {
+            return;
+        }
+        let kept = (self.apart.iter())
+            .position(|(apart, _)| apart.is(&sight))
+            .map(|at| self.apart.swap_remove(at).1);
+        let before = std::mem::replace(&mut self.pictures, kept.unwrap_or_default());
+        if let Some(drawn) = self.sight.replace(sight)
+            && before.drawn.is_some()
+        {
+            self.apart.push((drawn, before));
+        }
+    }
+
     /// When the first of its pictures not drawn through lately is let go
     /// of.
     pub fn pictures_until(&self) -> Option<Instant> {
-        [self.drawn, self.faded_used, self.stretched_used]
-            .into_iter()
-            .flatten()
-            .map(|used| used + PICTURES_KEPT_FOR)
-            .chain(self.layers.until(PICTURES_KEPT_FOR))
+        std::iter::once(&self.pictures)
+            .chain(self.apart.iter().map(|(_, pictures)| pictures))
+            .filter_map(Pictures::until)
             .min()
     }
 
-    /// Lets go of the pictures not drawn through for a while: all of them
-    /// once it is not drawn at all.
+    /// Lets go of the pictures not drawn through for a while: all of those
+    /// for what it was not drawn for in that while.
     pub fn let_go_of_pictures(&mut self, now: Instant) {
-        let gone = |used: Option<Instant>| {
-            used.is_some_and(|used| now.saturating_duration_since(used) >= PICTURES_KEPT_FOR)
-        };
-        if gone(self.drawn) {
-            self.layers = Layers::default();
-            self.shapes = Shapes::default();
-            self.shaped = Default::default();
-            self.drawn = None;
+        self.pictures.let_go(now);
+        for (_, pictures) in &mut self.apart {
+            pictures.let_go(now);
         }
-        if self.drawn.is_none() || gone(self.faded_used) {
-            self.faded = Layer::default();
-            self.faded_used = None;
-        }
-        if self.drawn.is_none() || gone(self.stretched_used) {
-            self.stretched = Layer::default();
-            self.stretched_used = None;
-        }
-        self.layers.let_go(now, PICTURES_KEPT_FOR);
+        self.apart.retain(|(_, pictures)| pictures.drawn.is_some());
     }
 }
 

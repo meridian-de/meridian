@@ -934,6 +934,7 @@ impl<'a> Painter<'a> {
             shape,
             stretch,
             drives: self.drives,
+            display: true,
         };
         scene::surface_elements(self.renderer, surface, at, scale, alpha, painting)
     }

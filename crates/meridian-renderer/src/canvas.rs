@@ -18,7 +18,7 @@ use tiny_skia_path::{LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, S
 
 use self::{
     layer::{Cast, Look},
-    model::{Model, PICTURES_KEPT_FOR, Resources},
+    model::{Model, PICTURES_KEPT_FOR, Resources, Sight},
     shapes::{Outlined, Shape},
 };
 pub use self::{
@@ -63,6 +63,8 @@ pub struct Painting<'a> {
     pub stretch: Scale<f64>,
     /// How far along what drives animations is on the output.
     pub drives: Drives,
+    /// Whether it goes into a display's frame.
+    pub display: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -255,7 +257,15 @@ pub fn elements(
     let Some(root) = canvas.tree.root() else {
         return Vec::new();
     };
-    canvas.drawn = Some(painting.now);
+    canvas.draw_for(Sight {
+        scale: Scale::from((
+            spot.scale.x / painting.stretch.x,
+            spot.scale.y / painting.stretch.y,
+        )),
+        target: *painting.target,
+        display: painting.display,
+    });
+    canvas.pictures.drawn = Some(painting.now);
     let surface = spot.physical(whole(canvas));
     let Some(bounds) = painting
         .area
@@ -284,7 +294,7 @@ pub fn elements(
         drawn = cut_to(canvas, renderer, drawn, shape, bounds);
     }
     if spot.alpha < 1.0 && !stretching {
-        canvas.faded_used = Some(painting.now);
+        canvas.pictures.faded_used = Some(painting.now);
         drawn = faded(canvas, renderer, drawn, spot.alpha, bounds);
     }
     drawn.reverse();
@@ -308,8 +318,8 @@ fn built(
     painting: Painting<'_>,
     (bounds, surface): (Rectangle<i32, Physical>, Rectangle<i32, Physical>),
 ) -> Vec<OutputElement> {
-    let mut layers = std::mem::take(&mut canvas.layers);
-    let mut shapes = std::mem::take(&mut canvas.shapes);
+    let mut layers = std::mem::take(&mut canvas.pictures.layers);
+    let mut shapes = std::mem::take(&mut canvas.pictures.shapes);
     let mut building = Building {
         canvas,
         resources,
@@ -334,9 +344,9 @@ fn built(
     let glass = std::mem::take(&mut building.glass);
     let spinning = building.spinning;
     layers.let_go(painting.now, PICTURES_KEPT_FOR);
-    canvas.layers = layers;
+    canvas.pictures.layers = layers;
     shapes.keep_drawn();
-    canvas.shapes = shapes;
+    canvas.pictures.shapes = shapes;
     if let Some(gauge) = canvas.gauge.as_mut() {
         gauge.placed = Some(spot.exact(gauge.rect));
     }
@@ -428,8 +438,8 @@ fn stretched(
         fade: [0.0; 4],
         opacity: 1.0,
     };
-    canvas.stretched_used = Some(painting.now);
-    match canvas.stretched.elements(renderer, inner, &look, all, true) {
+    canvas.pictures.stretched_used = Some(painting.now);
+    match (canvas.pictures.stretched).elements(renderer, inner, &look, all, true) {
         Ok(mut elements) => {
             elements.reverse();
             for element in &mut elements {
@@ -475,7 +485,7 @@ fn faded(
         fade: [0.0; 4],
         opacity: alpha,
     };
-    match canvas.faded.elements(renderer, inner, &look, bounds, false) {
+    match (canvas.pictures.faded).elements(renderer, inner, &look, bounds, false) {
         Ok(mut elements) => {
             elements.reverse();
             kept.extend(elements);
@@ -878,7 +888,7 @@ fn cut_to(
         (vec![whole], Vec::new())
     };
     let mut cut = Vec::new();
-    for (index, layer) in canvas.shaped.iter_mut().enumerate() {
+    for (index, layer) in canvas.pictures.shaped.iter_mut().enumerate() {
         let Some(corner) = pictured
             .get(index)
             .and_then(|corner| corner.intersection(bounds))
@@ -1457,6 +1467,7 @@ mod tests {
             shape: None,
             stretch: Scale::from(1.0),
             drives: Drives::default(),
+            display: false,
         };
         let element = cast(scene::Id::new(), shadow, whole, spot, painting).expect("a shadow");
         let texture = gpu::texture(&mut gpu.renderer, "test", SIZE).expect("a texture");
@@ -1476,6 +1487,144 @@ mod tests {
         )
         .expect("read back");
         image.pixels.chunks_exact(4).map(|pixel| pixel[3]).collect()
+    }
+
+    /// A display large enough for a canvas of [`clipped`] at scale 2.
+    const DISPLAY: (i32, i32) = (1200, 1200);
+
+    fn clipped() -> Model {
+        let id = |number| NodeId(std::num::NonZeroU32::new(number).expect("not zero"));
+        let all = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 600.0,
+        };
+        let half = |x, color| {
+            NodeData::Rectangle(Filled {
+                rect: Rect {
+                    x,
+                    width: 300.0,
+                    ..all
+                },
+                radii: [0.0; 4],
+                color,
+                bottom: None,
+                border: None,
+            })
+        };
+        let group = Group {
+            clip: Some(meridian_canvas::Clip {
+                rect: all,
+                radii: [16.0; 4],
+                fade: At { x: 0.0, y: 0.0 },
+            }),
+            ..Group::default()
+        };
+        let mut model = Model::default();
+        let mut effects = Vec::new();
+        for edit in [
+            meridian_canvas::Edit::Size {
+                width: 600,
+                height: 600,
+            },
+            meridian_canvas::Edit::Node {
+                id: id(1),
+                node: NodeData::Group(group),
+            },
+            meridian_canvas::Edit::Node {
+                id: id(2),
+                node: half(0.0, [1.0, 0.0, 0.0, 1.0]),
+            },
+            meridian_canvas::Edit::Node {
+                id: id(3),
+                node: half(300.0, [0.0, 0.0, 1.0, 1.0]),
+            },
+            meridian_canvas::Edit::Children {
+                group: id(1),
+                children: vec![id(2), id(3)],
+            },
+            meridian_canvas::Edit::Root(Some(id(1))),
+        ] {
+            model.tree.apply(edit, &mut effects).expect("applied");
+        }
+        model
+    }
+
+    fn shown(gpu: &mut Gpu, elements: Vec<OutputElement>) -> Vec<u8> {
+        let texture = gpu::texture(&mut gpu.renderer, "test", DISPLAY).expect("a texture");
+        scene::draw_into(
+            &mut gpu.renderer,
+            &texture,
+            elements,
+            Size::from(DISPLAY),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("drawn");
+        crate::gpu::testing::read(
+            &mut gpu.renderer,
+            &texture,
+            Rectangle::from_size(Size::from(DISPLAY)),
+        )
+        .expect("read back")
+        .pixels
+    }
+
+    #[test]
+    fn a_canvas_drawn_alone_between_a_displays_frame_and_its_drawing_leaves_the_frame_as_built() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let (glyphs, icons, raster) = (Glyphs::default(), Icons::default(), RefCell::default());
+        let painting = |display| Painting {
+            now: Instant::now(),
+            target: &Target::SDR,
+            area: None,
+            glyphs: &glyphs,
+            icons: &icons,
+            raster: &raster,
+            shape: None,
+            stretch: Scale::from(1.0),
+            drives: Drives::default(),
+            display,
+        };
+        let spot = |scale: f64, origin: f64| Spot {
+            origin: Point::from((origin, origin)),
+            scale: Scale::from(scale),
+            alpha: 1.0,
+        };
+        let resources = Resources::default();
+        let mut alone = clipped();
+        let at = spot(2.0, 0.0);
+        let frame = elements(
+            &mut alone,
+            &resources,
+            &mut gpu.renderer,
+            at,
+            painting(true),
+        );
+        let expected = shown(&mut gpu, frame);
+
+        for drawn_alone in [spot(1.0, 0.0), spot(2.0, 0.5)] {
+            let mut model = clipped();
+            let frame = elements(
+                &mut model,
+                &resources,
+                &mut gpu.renderer,
+                at,
+                painting(true),
+            );
+            elements(
+                &mut model,
+                &resources,
+                &mut gpu.renderer,
+                drawn_alone,
+                painting(false),
+            );
+            assert!(
+                shown(&mut gpu, frame) == expected,
+                "the frame shows what the canvas drawn alone at {drawn_alone:?} drew"
+            );
+        }
     }
 
     fn within(

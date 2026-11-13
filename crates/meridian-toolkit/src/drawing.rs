@@ -665,6 +665,7 @@ impl OwnCanvas {
             shape,
             stretch: Scale::from(1.0),
             drives: Drives::default(),
+            display: false,
         };
         let mut elements = {
             let resources = drawing.resources.borrow();
@@ -1048,6 +1049,7 @@ impl OwnCanvas {
             shape: None,
             stretch: Scale::from(1.0),
             drives: Drives::default(),
+            display: false,
         };
         let elements = {
             let resources = drawing.resources.borrow();
