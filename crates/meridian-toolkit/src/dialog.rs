@@ -89,6 +89,8 @@ fn sheet<M>(radius: f32, content: View<M>) -> View<M> {
         .align(Align::Center, Align::Center)
 }
 
+const BANNER_HEIGHT: f32 = 48.0;
+
 /// A dialog titled `title` over `content`, `width` wide, a button closing
 /// it telling `close`.
 pub fn dialog<M: Clone>(
@@ -463,4 +465,30 @@ pub fn color_chooser<M: Clone + 'static>(
     let columns = PALETTE.len() as f32;
     let width = columns * SWATCH + (columns - 1.0) * SWATCH_SPACING + 2.0 * 18.0;
     dialog(title, width, close, content)
+}
+
+/// A message that stays above a page's content while what it tells is so,
+/// as that the app is offline, with a button telling `action`'s message
+/// when there is one.
+pub fn banner<M>(text: impl Into<String>, action: Option<(String, M)>) -> View<M> {
+    crate::overlay![
+        crate::row![
+            label(text)
+                .wrap()
+                .align(Align::Start, Align::Center)
+                .expand(true, false),
+            ..action.map(|(text, pressed)| button(text).pill().on_press(pressed).key("action")),
+        ]
+        .spacing(12.0)
+        .margin(Sides {
+            top: 8.0,
+            right: 8.0,
+            bottom: 8.0,
+            left: 16.0,
+        })
+    ]
+    .least(0.0, BANNER_HEIGHT)
+    .radius(BANNER_HEIGHT / 2.0)
+    .fill(crate::paint::ACCENT.opacity(0.2))
+    .role(Role::Group)
 }

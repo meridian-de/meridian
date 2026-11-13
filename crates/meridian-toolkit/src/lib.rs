@@ -3,6 +3,7 @@
 //! them for the desktop's own parts; any other app, and one sandboxed on
 //! Meridian, draws them itself with the same renderer, on any compositor.
 
+mod about;
 pub mod accelerator;
 mod access;
 mod app;
@@ -41,12 +42,14 @@ mod program;
 mod protocol;
 mod rows;
 mod seat;
+mod shortcuts;
 mod surface;
 mod text_input;
 mod tree;
 mod view;
 mod widgets;
 
+pub use about::{About, about_dialog};
 pub use access::Role;
 pub use app::{
     App, Component, Context, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
@@ -58,7 +61,8 @@ pub use controls::{
     slider, swatch, switch, symbol, volume_slider,
 };
 pub use dialog::{
-    Answer, alert, color_chooser, color_of, dialog, form_dialog, hex, parse_hex, shade, toast,
+    Answer, alert, banner, color_chooser, color_of, dialog, form_dialog, hex, parse_hex, shade,
+    toast,
 };
 pub use display::{Display, Error};
 pub use export::Exported;
@@ -85,6 +89,7 @@ pub use rows::{
     Choice, Steps, action_row, combo_row, entry_row, expander_row, popover_card, popover_menu,
     search_combo_row, search_entry, spin_button, spin_row, suffix, switch_row, toggle_group,
 };
+pub use shortcuts::{ShortcutSection, keycaps, shortcuts_dialog};
 pub use surface::{
     Anchor, CopyError, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions,
     WindowState,

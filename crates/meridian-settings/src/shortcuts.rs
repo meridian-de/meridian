@@ -4,9 +4,9 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, BoxShadow, Keystroke, Keysym, Modifiers, Paint, Sender, Sides, View, accelerator,
-    action_row, boxed_list, canvas::Point, column, dialog, entry, entry_row, form_dialog, icon,
-    label, overlay, preferences_group, preferences_page, row,
+    Align, Keystroke, Keysym, Modifiers, Sender, Sides, View, accelerator, action_row, boxed_list,
+    column, dialog, entry, entry_row, form_dialog, icon, label, preferences_group,
+    preferences_page, row,
 };
 
 use crate::{
@@ -245,10 +245,6 @@ const GROUPS: [(&str, &str); 5] = [
 const DIALOG_WIDTH: f32 = 420.0;
 const STATUS_ICON: f32 = 96.0;
 const STATUS_TITLE_FONT: &str = "Adwaita Sans ExtraBold 13.75";
-const KEYCAP: f32 = 28.0;
-const KEYCAP_SIDES: f32 = 6.0;
-const KEYCAP_FONT: &str = "Adwaita Sans 10";
-const KEYCAP_RADIUS: f32 = 6.0;
 
 /// What a shortcut can belong to: an action of [`ACTIONS`], the custom
 /// shortcut at an index of custom-shortcuts, or the app's shortcut at an
@@ -945,47 +941,10 @@ fn app_name(app_id: &str) -> String {
 /// The keys of the shortcuts `accelerator::listed` picks, so a row keeps room
 /// for its title, each in a cap; Disabled for none.
 fn keycaps(accelerators: &[String]) -> View<Shown> {
-    let shown = accelerator::listed(accelerators);
-    if shown.is_empty() {
+    if accelerator::listed(accelerators).is_empty() {
         return label(gettext("Disabled"))
             .opacity(meridian_toolkit::style::DIM)
             .into();
     }
-    let mut parts: Vec<View<Shown>> = Vec::new();
-    for (at, keys) in shown.into_iter().enumerate() {
-        if at > 0 {
-            parts.push(
-                label("/")
-                    .opacity(meridian_toolkit::style::DIM)
-                    .align(Align::Center, Align::Center)
-                    .into(),
-            );
-        }
-        for key in keys {
-            parts.push(
-                overlay![
-                    label(key)
-                        .font(KEYCAP_FONT)
-                        .align(Align::Center, Align::Center)
-                        .margin(Sides {
-                            left: KEYCAP_SIDES,
-                            right: KEYCAP_SIDES,
-                            ..Sides::default()
-                        })
-                ]
-                .least(KEYCAP, KEYCAP)
-                .radius(KEYCAP_RADIUS)
-                .fill(Paint::Current(0.1))
-                .box_shadow(BoxShadow {
-                    offset: Point { x: 0.0, y: -2.0 },
-                    blur: 0.0,
-                    spread: 0.0,
-                    color: [0.0, 0.0, 0.0, 0.12],
-                    inset: true,
-                })
-                .align(Align::Center, Align::Center),
-            );
-        }
-    }
-    row(parts).spacing(6.0).into()
+    meridian_toolkit::keycaps(accelerators)
 }

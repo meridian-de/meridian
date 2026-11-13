@@ -1,0 +1,122 @@
+use meridian_testing::{Session, wait_until};
+use meridian_toolkit::{
+    About, Anchor, App, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions,
+    ShortcutSection, Surface, about_dialog, banner, layer, shortcuts_dialog,
+};
+
+fn run_until(what: &str, mut done: impl FnMut() -> bool) {
+    let context = glib::MainContext::ref_thread_default();
+    wait_until(what, || {
+        while context.iteration(false) {}
+        done()
+    });
+}
+
+fn options() -> LayerOptions {
+    LayerOptions {
+        layer: Layer::Overlay,
+        anchor: Anchor::Top | Anchor::Left,
+        keyboard: KeyboardInteractivity::Exclusive,
+        size: (600, 600),
+        namespace: "test".to_owned(),
+        ..LayerOptions::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Told {
+    Close,
+    Open(String),
+    Retry,
+}
+
+struct Shown {
+    which: &'static str,
+    told: Vec<Told>,
+}
+
+impl Component for Shown {
+    type Message = Told;
+
+    fn update(&mut self, told: Told) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Told>> {
+        let shown = match self.which {
+            "about" => about_dialog(
+                &About {
+                    icon: "org.meridian.Test".to_owned(),
+                    name: "Test".to_owned(),
+                    version: "1.0".to_owned(),
+                    developer: "Someone".to_owned(),
+                    website: Some("https://example.org".to_owned()),
+                    issues: Some("https://example.org/issues".to_owned()),
+                    license: "GPL-3.0-or-later".to_owned(),
+                    copyright: String::new(),
+                },
+                Told::Close,
+                Told::Open,
+            ),
+            "shortcuts" => shortcuts_dialog(
+                &[ShortcutSection {
+                    title: "General".to_owned(),
+                    shortcuts: vec![("Quit".to_owned(), vec!["<Control>q".to_owned()])],
+                }],
+                Told::Close,
+            ),
+            _ => banner("Offline", Some(("Retry".to_owned(), Told::Retry))),
+        };
+        vec![layer("shown", options(), shown)]
+    }
+}
+
+fn pressed(which: &'static str, tabs: usize) -> Vec<Told> {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let bare = compositor.screenshot().pixel(300, 300);
+            let display =
+                Display::from_socket(compositor.connect()).expect("the session's display");
+            let app = App::new(&display, |_| Shown {
+                which,
+                told: Vec::new(),
+            });
+            run_until("the dialog", || {
+                compositor.screenshot().pixel(300, 300) != bare
+            });
+            for _ in 0..tabs {
+                compositor.tap("Tab");
+            }
+            compositor.tap("Return");
+            run_until("an answer", || app.with(|shown| !shown.told.is_empty()));
+            app.with(|shown| shown.told.clone())
+        })
+        .expect("the thread's own loop")
+}
+
+#[test]
+fn the_about_dialog_opens_its_links_and_closes() {
+    assert_eq!(pressed("about", 1), [Told::Close]);
+
+    assert_eq!(
+        pressed("about", 2),
+        [Told::Open("https://example.org".to_owned())]
+    );
+    assert_eq!(
+        pressed("about", 3),
+        [Told::Open("https://example.org/issues".to_owned())]
+    );
+}
+
+#[test]
+fn the_shortcuts_dialog_closes() {
+    assert_eq!(pressed("shortcuts", 1), [Told::Close]);
+}
+
+#[test]
+fn a_banner_tells_its_action() {
+    assert_eq!(pressed("banner", 1), [Told::Retry]);
+}
