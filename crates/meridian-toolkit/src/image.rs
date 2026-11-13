@@ -350,46 +350,6 @@ impl Display {
         })
     }
 
-    /// What the output named `output` shows now, with the pointers on it
-    /// when `cursors` says so, told to `ready` once the compositor made
-    /// it: none when it cannot, or has no such output.
-    pub fn picture_output(
-        &self,
-        output: &str,
-        cursors: bool,
-        ready: impl FnOnce(Option<Image>) + 'static,
-    ) {
-        let asked = self.output(output).and_then(|output| {
-            let mut pictures = self.0.pictures.borrow_mut();
-            let manager = match &pictures.canvases {
-                Canvases::Compositor(manager) if manager.version() >= 2 => manager.clone(),
-                _ => {
-                    tracing::warn!("the compositor pictures no outputs");
-                    return None;
-                }
-            };
-            let id = pictures
-                .next_handle()
-                .inspect_err(|error| tracing::warn!("cannot picture {output:?}: {error}"))
-                .ok()?;
-            let object =
-                manager.capture_output(id.0, &output, u32::from(cursors), &pictures.handle, id);
-            Some((id, object))
-        });
-        let Some((id, object)) = asked else {
-            ready(None);
-            return;
-        };
-        self.0.pictures.borrow_mut().picturing.insert(
-            id,
-            Picturing {
-                object,
-                ready: Box::new(ready),
-            },
-        );
-        self.flush();
-    }
-
     pub(crate) fn hand_out_pictured(&self) {
         let pictured = std::mem::take(&mut self.0.heard.borrow_mut().pictured);
         for (id, size) in pictured {
@@ -548,6 +508,45 @@ impl Dispatch<MeridianCanvasImageV1, (u32, u32)> for Heard {
         if let meridian_canvas_image_v1::Event::Failed { reason } = event {
             tracing::warn!("the compositor cannot draw an image of {width}x{height}: {reason}");
         }
+    }
+}
+
+impl crate::meridian::OutputPictures for Display {
+    fn picture_output(
+        &self,
+        output: &str,
+        cursors: bool,
+        ready: impl FnOnce(Option<Image>) + 'static,
+    ) {
+        let asked = self.output(output).and_then(|output| {
+            let mut pictures = self.0.pictures.borrow_mut();
+            let manager = match &pictures.canvases {
+                Canvases::Compositor(manager) if manager.version() >= 2 => manager.clone(),
+                _ => {
+                    tracing::warn!("the compositor pictures no outputs");
+                    return None;
+                }
+            };
+            let id = pictures
+                .next_handle()
+                .inspect_err(|error| tracing::warn!("cannot picture {output:?}: {error}"))
+                .ok()?;
+            let object =
+                manager.capture_output(id.0, &output, u32::from(cursors), &pictures.handle, id);
+            Some((id, object))
+        });
+        let Some((id, object)) = asked else {
+            ready(None);
+            return;
+        };
+        self.0.pictures.borrow_mut().picturing.insert(
+            id,
+            Picturing {
+                object,
+                ready: Box::new(ready),
+            },
+        );
+        self.flush();
     }
 }
 

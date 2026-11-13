@@ -3,6 +3,7 @@
 //! any was pictured at, so nothing is thrown away; drawn on the GPU.
 
 use futures_channel::oneshot;
+use meridian_toolkit::meridian::OutputPictures;
 use meridian_toolkit::{
     Align, App, Component, CopyError, Display, Image, Output, Pixels, Surface, copy, image,
     overlay, style::Style,

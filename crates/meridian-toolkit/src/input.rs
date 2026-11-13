@@ -1557,6 +1557,7 @@ mod tests {
     use super::{Fingers, LONG_PRESS, SPRING_LOADING, TOOLTIP_WAIT, WindowAsk};
     use crate::{
         draw::drawn,
+        meridian::Pulls,
         seat::Input,
         tree::Node,
         tree::Shown,

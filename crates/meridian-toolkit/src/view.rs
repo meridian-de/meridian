@@ -1535,25 +1535,6 @@ impl<M> View<M> {
         self
     }
 
-    /// Has a finger dragged over it the way `swipe` goes hand its layer to
-    /// the compositor, which takes it shut with the finger as an edge pull
-    /// does: on what drags no other way, and where no list under the
-    /// finger scrolls that way any more.
-    #[must_use]
-    pub fn shut_by(mut self, swipe: Swipe) -> Self {
-        self.handlers.shut_by = Some(swipe);
-        self
-    }
-
-    /// Has a finger dragged over it the way `swipe` goes hand itself to the
-    /// compositor, which takes the shell's layer `pulled` open with it as
-    /// an edge pull does: on what drags no other way.
-    #[must_use]
-    pub fn opens_by(mut self, swipe: Swipe, pulled: Pulled) -> Self {
-        self.handlers.opens.push((swipe, pulled));
-        self
-    }
-
     /// Has a press on it, let go of over it, have the compositor do
     /// `control` to the window it is in.
     #[must_use]
@@ -2428,6 +2409,18 @@ impl<M> View<M> {
             label.wrap = true;
             label.lines = Some(most.max(1));
         }
+        self
+    }
+}
+
+impl<M> crate::meridian::Pulls for View<M> {
+    fn shut_by(mut self, swipe: Swipe) -> Self {
+        self.handlers.shut_by = Some(swipe);
+        self
+    }
+
+    fn opens_by(mut self, swipe: Swipe, pulled: Pulled) -> Self {
+        self.handlers.opens.push((swipe, pulled));
         self
     }
 }

@@ -25,6 +25,7 @@ mod launch;
 mod layout;
 mod lock;
 mod menu;
+pub mod meridian;
 mod outputs;
 mod picture;
 mod preferences;

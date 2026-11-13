@@ -9,6 +9,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
+use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
     Anchor, App, KeyboardInteractivity, Layer, LayerOptions, Pulled, Surface, Swipe, layer,
     style::{Shadow, Style},

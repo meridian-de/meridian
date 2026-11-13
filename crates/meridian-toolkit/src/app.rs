@@ -184,49 +184,6 @@ impl<M> Surface<M> {
         self
     }
 
-    /// Has a layer's component told what `covered` makes of whether a
-    /// window in front covers it whole, as a fullscreen one covers the top
-    /// layer, each time that changes: it is not covered until told.
-    #[must_use]
-    pub fn on_covered(mut self, covered: impl Fn(bool) -> M + 'static) -> Self {
-        self.covered = Some(Rc::new(covered));
-        self
-    }
-
-    /// Has a layer's component told what `behind` makes of how light what
-    /// is behind all of the layer is, from 0 for black to 1 for white, as
-    /// the eye judges it: once the compositor first measured it, and as it
-    /// changes. A layer with no plate draws over it light or dark by it.
-    #[must_use]
-    pub fn on_behind(mut self, behind: impl Fn(f32) -> M + 'static) -> Self {
-        self.behind = Some(Rc::new(behind));
-        self
-    }
-
-    /// Has a layer's component told what `tint` makes of the color along
-    /// the top of the window shown up to `below` logical pixels below the
-    /// layer, once the compositor first read it and as it changes, or of
-    /// none being there: over the desktop, in the overview or under
-    /// another layer. A bar is filled with it to run on into the window.
-    #[must_use]
-    pub fn on_tint(
-        mut self,
-        below: u32,
-        tint: impl Fn(Option<meridian_style::Color>) -> M + 'static,
-    ) -> Self {
-        self.tint = Some((below, Rc::new(tint)));
-        self
-    }
-
-    /// Has what the compositor measures behind and below a layer taken
-    /// over its top `height` logical pixels alone, for a bar whose surface
-    /// reaches further down than its plate.
-    #[must_use]
-    pub fn measured_over(mut self, height: u32) -> Self {
-        self.measured_over = Some(height);
-        self
-    }
-
     /// Has the component told `message` when a window is asked to close,
     /// by the compositor or as the window it is a dialog of goes: it
     /// closes once no longer described.
@@ -2354,5 +2311,31 @@ fn anchored<M>(node: &Node<M>, parent: Frame, anchors: &mut Vec<(NodeId, Bounds)
     let inner = frame.within(node);
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {
         anchored(child, inner, anchors);
+    }
+}
+
+impl<M> crate::meridian::LayerTold<M> for Surface<M> {
+    fn on_covered(mut self, covered: impl Fn(bool) -> M + 'static) -> Self {
+        self.covered = Some(Rc::new(covered));
+        self
+    }
+
+    fn on_behind(mut self, behind: impl Fn(f32) -> M + 'static) -> Self {
+        self.behind = Some(Rc::new(behind));
+        self
+    }
+
+    fn on_tint(
+        mut self,
+        below: u32,
+        tint: impl Fn(Option<meridian_style::Color>) -> M + 'static,
+    ) -> Self {
+        self.tint = Some((below, Rc::new(tint)));
+        self
+    }
+
+    fn measured_over(mut self, height: u32) -> Self {
+        self.measured_over = Some(height);
+        self
     }
 }
