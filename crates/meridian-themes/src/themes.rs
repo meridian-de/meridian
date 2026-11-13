@@ -25,8 +25,10 @@ pub fn gtk_themes(bases: &[PathBuf]) -> Vec<Theme> {
         name: BUILT_IN.to_owned(),
     }];
     themes.extend(found(bases, |folder| {
-        (folder.join("gtk-3.0").is_dir() && !folder.ends_with(BUILT_IN))
-            .then(|| named(folder, ICON_SECTION))
+        folder
+            .join("gtk-3.0")
+            .is_dir()
+            .then(|| (!folder.ends_with(BUILT_IN)).then(|| named(folder, ICON_SECTION)))
     }));
     sorted(themes)
 }
@@ -42,15 +44,17 @@ pub fn icon_themes(bases: &[PathBuf]) -> Vec<Theme> {
         let hidden =
             index.boolean(ICON_SECTION, "Hidden").unwrap_or(false) && !folder.ends_with(BUILT_IN);
         let fallback = FALLBACKS.iter().any(|name| folder.ends_with(name));
-        (listed && !hidden && !fallback).then(|| named(folder, ICON_SECTION))
+        Some((listed && !hidden && !fallback).then(|| named(folder, ICON_SECTION)))
     }))
 }
 
 /// Cursor themes: those with a cursors folder.
 pub fn cursor_themes(bases: &[PathBuf]) -> Vec<Theme> {
     sorted(found(bases, |folder| {
-        (folder.join("cursors").is_dir() && !folder.ends_with(ALIAS))
-            .then(|| named(folder, ICON_SECTION))
+        folder
+            .join("cursors")
+            .is_dir()
+            .then(|| (!folder.ends_with(ALIAS)).then(|| named(folder, ICON_SECTION)))
     }))
 }
 
@@ -59,7 +63,7 @@ pub fn sound_themes(bases: &[PathBuf]) -> Vec<Theme> {
     sorted(found(bases, |folder| {
         let index = index(folder)?;
         let hidden = index.boolean(SOUND_SECTION, "Hidden").unwrap_or(false);
-        (index.has_group(SOUND_SECTION) && !hidden).then(|| named(folder, SOUND_SECTION))
+        Some((index.has_group(SOUND_SECTION) && !hidden).then(|| named(folder, SOUND_SECTION)))
     }))
 }
 
@@ -98,7 +102,7 @@ fn named(folder: &Path, section: &str) -> Theme {
     Theme { id, name }
 }
 
-fn found(bases: &[PathBuf], theme: impl Fn(&Path) -> Option<Theme>) -> Vec<Theme> {
+fn found(bases: &[PathBuf], theme: impl Fn(&Path) -> Option<Option<Theme>>) -> Vec<Theme> {
     let mut seen = HashSet::new();
     let mut themes = Vec::new();
     for base in bases {
@@ -115,10 +119,12 @@ fn found(bases: &[PathBuf], theme: impl Fn(&Path) -> Option<Theme>) -> Vec<Theme
             let Some(name) = folder.file_name().map(ToOwned::to_owned) else {
                 continue;
             };
-            if seen.insert(name)
-                && let Some(found) = theme(&folder)
-            {
-                themes.push(found);
+            if seen.contains(&name) {
+                continue;
+            }
+            if let Some(found) = theme(&folder) {
+                seen.insert(name);
+                themes.extend(found);
             }
         }
     }
@@ -207,13 +213,36 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_of_icons_without_an_index_leaves_the_theme_of_its_name_listed() {
+        let copies = Scratch::new("icons-copies");
+        let system = Scratch::new("icons-installed");
+        copies.file("Meridian/scalable/places/folder.svg", "<svg/>");
+        system.file(
+            "Meridian/index.theme",
+            "[Icon Theme]\nName=Meridian\nDirectories=scalable/places\n",
+        );
+        system.file(
+            "Hidden/index.theme",
+            "[Icon Theme]\nName=Hidden\nDirectories=a\n",
+        );
+        copies.file(
+            "Hidden/index.theme",
+            "[Icon Theme]\nName=Hidden\nDirectories=a\nHidden=true\n",
+        );
+        let themes = icon_themes(&[copies.0.clone(), system.0.clone()]);
+        assert_eq!(ids(&themes), ["Meridian"]);
+    }
+
+    #[test]
     fn cursor_themes_have_cursors() {
         let system = Scratch::new("cursors");
+        let user = Scratch::new("cursors-user");
         system.folder("arrows/cursors");
         system.folder("default/cursors");
         system.file("papirus/index.theme", "[Icon Theme]\nDirectories=a\n");
+        user.file("arrows/index.theme", "[Icon Theme]\nName=Arrows\n");
         assert_eq!(
-            ids(&cursor_themes(std::slice::from_ref(&system.0))),
+            ids(&cursor_themes(&[user.0.clone(), system.0.clone()])),
             ["arrows"]
         );
     }
