@@ -82,8 +82,8 @@ pub use navigation::{
 pub use outputs::Output;
 pub use picture::KeptPicture;
 pub use preferences::{
-    ButtonLayout, HEADER_BAR, WindowButton, header_bar, preferences_group, preferences_page,
-    sidebar, sidebar_item, sidebar_title, window_buttons,
+    ButtonLayout, HEADER_BAR, WindowButton, header_bar, preferences_dialog, preferences_group,
+    preferences_page, sidebar, sidebar_item, sidebar_title, window_buttons,
 };
 pub use program::Program;
 pub use rows::{

@@ -1,7 +1,8 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
     About, Anchor, App, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions,
-    ShortcutSection, Surface, about_dialog, banner, layer, shortcuts_dialog,
+    ShortcutSection, Surface, about_dialog, action_row, banner, layer, preferences_dialog,
+    preferences_group, preferences_page, shortcuts_dialog,
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -28,6 +29,7 @@ enum Told {
     Close,
     Open(String),
     Retry,
+    Show(usize),
 }
 
 struct Shown {
@@ -63,6 +65,20 @@ impl Component for Shown {
                     title: "General".to_owned(),
                     shortcuts: vec![("Quit".to_owned(), vec!["<Control>q".to_owned()])],
                 }],
+                Told::Close,
+            ),
+            "preferences" => preferences_dialog(
+                "Preferences",
+                ["General", "Games"]
+                    .into_iter()
+                    .map(|name| {
+                        let row = action_row(name, "", [], [], None);
+                        let group = preferences_group(name, "", None, [row]);
+                        (name.to_owned(), preferences_page([group]))
+                    })
+                    .collect(),
+                0,
+                Told::Show,
                 Told::Close,
             ),
             _ => banner("Offline", Some(("Retry".to_owned(), Told::Retry))),
@@ -119,4 +135,10 @@ fn the_shortcuts_dialog_closes() {
 #[test]
 fn a_banner_tells_its_action() {
     assert_eq!(pressed("banner", 1), [Told::Retry]);
+}
+
+#[test]
+fn a_preferences_dialog_shows_the_page_chosen() {
+    assert_eq!(pressed("preferences", 1), [Told::Close]);
+    assert_eq!(pressed("preferences", 3), [Told::Show(1)]);
 }

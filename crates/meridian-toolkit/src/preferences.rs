@@ -305,6 +305,11 @@ pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -
     .into()
 }
 
+/// How wide a dialog of settings is, and how tall it grows before its
+/// page scrolls.
+const PREFERENCES_DIALOG_WIDTH: f32 = 640.0;
+const PREFERENCES_DIALOG_MOST: f32 = 600.0;
+
 /// A page of `groups` one under another, scrolled when they do not fit,
 /// in a column a wide window does not stretch.
 pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> crate::Scroll<M> {
@@ -318,6 +323,35 @@ pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> crate::
         })]
         .clamp(PAGE_MOST, PAGE_TIGHTENING),
     )
+}
+
+/// A dialog of settings titled `title`: the page shown of `pages`, each
+/// named, with a view switcher choosing among them over it when there are
+/// several, telling what `show` makes of the index chosen; a button
+/// closing it telling `close`.
+pub fn preferences_dialog<M: Clone + 'static>(
+    title: impl Into<String>,
+    pages: Vec<(String, crate::Scroll<M>)>,
+    shown: usize,
+    show: impl Fn(usize) -> M,
+    close: M,
+) -> View<M> {
+    let several = pages.len() > 1;
+    let names: Vec<String> = pages.iter().map(|(name, _)| name.clone()).collect();
+    let page = pages
+        .into_iter()
+        .nth(shown)
+        .map(|(name, page)| page.grows_to(PREFERENCES_DIALOG_MOST).key(name));
+    let content = crate::column![
+        ..several.then(|| crate::view_switcher(names, shown, show)
+            .align(Align::Center, Align::Start)
+            .margin(Sides {
+                top: 8.0,
+                ..Sides::default()
+            })),
+        ..page,
+    ];
+    crate::dialog::dialog(title, PREFERENCES_DIALOG_WIDTH, close, content)
 }
 
 /// A group of settings: its `title` and `description` over `content`,
