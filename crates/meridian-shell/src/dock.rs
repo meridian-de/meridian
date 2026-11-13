@@ -741,13 +741,13 @@ impl Row {
     }
 
     /// How far the plate is from the bottom edge: clear of it while it
-    /// floats, above home's search field and the gesture handle's strip on
-    /// a Mobile display, at it otherwise.
+    /// floats, above home's search field and the bottom edge's band on a
+    /// Mobile display, at it otherwise.
     fn row_below(&self) -> f32 {
         if self.look().floats() {
             ROW_BELOW
         } else if self.on_mobile() {
-            crate::mobile::handle_strip(self.mobile.as_ref()) + self.home_field_room()
+            crate::mobile::EDGE_BAND + self.home_field_room()
         } else {
             0.0
         }

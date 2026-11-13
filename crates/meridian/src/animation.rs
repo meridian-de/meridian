@@ -36,9 +36,8 @@ pub struct Pose {
     /// window's are at 1.
     pub round: f64,
     /// How much of the room above a window filling a Mobile display shows
-    /// over it, and of the gesture handle's strip under it: all of it as
-    /// the window shows the whole display, none in its card, which only
-    /// the window fills.
+    /// over it: all of it as the window shows the whole display, none in
+    /// its card, which only the window fills.
     pub room: f64,
 }
 
@@ -526,36 +525,6 @@ impl AnimatedRect {
 
     fn parts(rect: Rectangle<f64, Logical>) -> [f64; 4] {
         [rect.loc.x, rect.loc.y, rect.size.w, rect.size.h]
-    }
-}
-
-/// A color, red, green, blue and alpha, on its way to the one it was last
-/// sent to, each channel as it is stored.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AnimatedColor([Animated; 4]);
-
-impl AnimatedColor {
-    pub fn at(color: [f32; 4]) -> Self {
-        Self(color.map(|channel| Animated::at(f64::from(channel))))
-    }
-
-    /// Sent to `color` from wherever it is, keeping the speed it has.
-    #[must_use]
-    pub fn toward(self, color: [f32; 4], spring: Spring, now: Instant) -> Self {
-        let mut channels = self.0;
-        for (channel, to) in channels.iter_mut().zip(color) {
-            *channel = channel.toward(f64::from(to), spring, now);
-        }
-        Self(channels)
-    }
-
-    #[expect(clippy::cast_possible_truncation, reason = "channels from 0 to 1")]
-    pub fn value(&self, now: Instant) -> [f32; 4] {
-        self.0.map(|channel| channel.value(now) as f32)
-    }
-
-    pub fn done(&self, now: Instant) -> bool {
-        self.0.iter().all(|channel| channel.done(now))
     }
 }
 

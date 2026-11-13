@@ -6,10 +6,7 @@ mod support;
 
 use std::path::Path;
 
-use meridian::{
-    control::{Place, PointerAction, Request, Response, Switch, TouchAction},
-    settings::GestureHandle,
-};
+use meridian::control::{Place, PointerAction, Request, Response, Switch, TouchAction};
 
 use support::{
     BTN_LEFT, Decorations, Heard, Session, Solid, close_to, frame, solid::Running, wait_until,
@@ -26,29 +23,16 @@ fn workspaces(session: &Session) -> (usize, usize) {
     }
 }
 
-const HANDLE_STRIP: i32 = 20;
-
-fn room(session: &Session) -> (i32, i32) {
-    let (width, height) = session.size;
-    (width, height - HANDLE_STRIP)
-}
-
 #[test]
 fn an_app_s_window_fills_a_mobile_display_with_no_room_around_it() {
     let session = mobile();
     let (_client, window) = session.open_window(Solid::new("red", 0xFF0000).size(300, 200));
-    let (width, height) = room(&session);
-    wait_until(
-        || frame(&session.window(window.id)) == (0, 0, width, height),
-        "the window filling the display above the strip",
-    );
-    assert!(session.window(window.id).maximized);
-    session.change_settings(|desktop| desktop.behaviour.gesture_handle = None);
     let (width, height) = session.size;
     wait_until(
         || frame(&session.window(window.id)) == (0, 0, width, height),
-        "the window down to the bottom",
+        "the window filling the display",
     );
+    assert!(session.window(window.id).maximized);
 }
 
 #[test]
@@ -94,7 +78,7 @@ fn a_window_framed_by_meridian_has_no_titlebar_on_a_mobile_display() {
             .size(300, 200)
             .decorations(Decorations::Server),
     );
-    let (width, height) = room(&session);
+    let (width, height) = session.size;
     wait_until(
         || frame(&session.window(window.id)) == (0, 0, width, height),
         "the window filling the display",
@@ -133,7 +117,7 @@ fn a_window_of_one_size_is_held_in_the_middle_of_a_mobile_display() {
     let session = mobile();
     session.request(Request::Fake(meridian::control::Fake::Touchscreen(true)));
     let (_client, window) = session.open_window(one_size().moving_on_touch());
-    let (width, height) = room(&session);
+    let (width, height) = session.size;
     let middle = ((width - 300) / 2, (height - 200) / 2, 300, 200);
     wait_until(
         || frame(&session.window(window.id)) == middle,
@@ -161,7 +145,7 @@ fn a_window_of_one_size_is_held_in_the_middle_of_a_mobile_display() {
 fn a_window_of_one_size_keeps_its_shape_in_its_card() {
     let session = mobile();
     let (_client, window) = session.open_window(one_size());
-    let (width, height) = room(&session);
+    let (width, height) = session.size;
     wait_until(
         || frame(&session.window(window.id)) == ((width - 300) / 2, (height - 200) / 2, 300, 200),
         "the window in the middle",
@@ -269,7 +253,7 @@ fn an_app_too_wide_for_a_mobile_display_is_scaled_down_to_fit_until_it_leaves() 
             .margin(10)
             .hearing_scales(),
     );
-    let (width, height) = room(&session);
+    let (width, height) = session.size;
     wait_until(
         || frame(&session.window(window.id)) == (0, 0, width, height),
         "the window fitting the display",
@@ -513,7 +497,7 @@ fn in_the_overview_a_mobile_display_s_window_fills_a_card_three_fifths_as_wide()
     session.request(Request::Overview(Some(Switch::On)));
     wait_until(|| overview_open(&session), "the overview open");
     session.settle();
-    let (width, height) = room(&session);
+    let (width, height) = session.size;
     let place = overview_place(&session, window.id).expect("a place for the window");
     let card = (f64::from(width) * 0.6).round() as i32;
     assert_eq!(
@@ -932,7 +916,7 @@ fn home_recedes_around_a_window_of_one_size() {
         config.desktop.glass = false;
     });
     let (_client, window) = session.open_window(one_size());
-    let (width, height) = room(&session);
+    let (width, height) = session.size;
     wait_until(
         || frame(&session.window(window.id)) == ((width - 300) / 2, (height - 200) / 2, 300, 200),
         "the window in the middle",
@@ -1055,18 +1039,11 @@ fn a_mobile_display_s_app_switcher_opened_again_over_home_does_not_blur_it_again
 
 const BAR: i32 = 43;
 
-fn under_a_bar(speed: Option<f64>) -> (Session, support::layer_shell::Placed, Running) {
+fn mobile_bar(session: &Session) -> support::layer_shell::Placed {
     use support::layer_shell::{Asked, Placed};
     use wayland_protocols_wlr::layer_shell::v1::client::{
         zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
     };
-    let session = Session::configured(|config| {
-        config.desktop.behaviour.mobile_layout = true;
-        if let Some(speed) = speed {
-            config.desktop.animations.enabled = true;
-            config.desktop.animations.speed = speed;
-        }
-    });
     let mut bar = Placed::new(
         session.connect(),
         "panel",
@@ -1079,6 +1056,18 @@ fn under_a_bar(speed: Option<f64>) -> (Session, support::layer_shell::Placed, Ru
         },
     );
     bar.draw((10, BAR));
+    bar
+}
+
+fn under_a_bar(speed: Option<f64>) -> (Session, support::layer_shell::Placed, Running) {
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        if let Some(speed) = speed {
+            config.desktop.animations.enabled = true;
+            config.desktop.animations.speed = speed;
+        }
+    });
+    let bar = mobile_bar(&session);
     let (client, window) =
         session.open_window(Solid::new("dark", 0x1D1D20).decorations(Decorations::Client));
     wait_until(
@@ -1098,28 +1087,16 @@ fn the_room_under_a_mobile_display_s_bar_takes_the_colour_of_the_window_below() 
 }
 
 #[test]
-fn the_gesture_handle_s_strip_takes_the_colour_of_the_window_above() {
-    let session = mobile();
-    let (_client, _window) = session.open_window(Solid::new("dark", 0x1D1D20));
-    let (_, height) = session.size;
-    wait_until(
-        || {
-            close_to(
-                session.screenshot().pixel(40, height - HANDLE_STRIP / 2),
-                [0x1D, 0x1D, 0x20],
-            )
-        },
-        "the window's colour under it",
-    );
-}
-
-#[test]
-fn the_gesture_handle_s_strip_takes_the_colour_of_a_drawn_window_s_bottom() {
+fn the_room_under_a_mobile_display_s_bar_takes_the_colour_of_a_drawn_window_s_top() {
     use meridian_canvas::{Edit, Group, NodeData, NodeId, Rect, Rectangle};
-    let session = mobile();
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+    });
+    let _bar = mobile_bar(&session);
     // As large as the room it is held in: the test's client takes no size
     // it is asked to.
-    let (width, height) = room(&session);
+    let (width, height) = session.size;
+    let height = height - BAR;
     #[expect(clippy::cast_precision_loss, reason = "a display's pixels")]
     let (across, down) = (width as f32, height as f32);
     let id = |n| NodeId(std::num::NonZeroU32::new(n).unwrap());
@@ -1154,7 +1131,7 @@ fn the_gesture_handle_s_strip_takes_the_colour_of_a_drawn_window_s_bottom() {
         Edit::Node {
             id: id(3),
             node: filled(
-                down - 40.0,
+                0.0,
                 40.0,
                 [
                     f32::from(0x2Au8) / 255.0,
@@ -1171,140 +1148,9 @@ fn the_gesture_handle_s_strip_takes_the_colour_of_a_drawn_window_s_bottom() {
         Edit::Root(Some(id(1))),
     ]);
     session.wait_window("drawn");
-    let (_, bottom) = session.size;
     wait_until(
-        || {
-            close_to(
-                session.screenshot().pixel(40, bottom - HANDLE_STRIP / 2),
-                [0x2A, 0x10, 0x40],
-            )
-        },
-        "the window's colour under it",
-    );
-}
-
-fn lightness([red, green, blue]: [u8; 3]) -> u16 {
-    (u16::from(red) + u16::from(green) + u16::from(blue)) / 3
-}
-
-#[test]
-fn the_gesture_handle_is_light_over_a_dark_app_and_dark_over_a_light_one() {
-    let session = mobile();
-    let (width, height) = session.size;
-    let handle = || {
-        session
-            .screenshot()
-            .pixel(width / 2, height - HANDLE_STRIP / 2)
-    };
-    let (_dark_client, _dark) = session.open_window(Solid::new("dark", 0x1D1D20));
-    wait_until(|| lightness(handle()) > 200, "a light handle");
-    let (_light_client, _light) = session.open_window(Solid::new("light", 0xF0F0F0));
-    wait_until(|| lightness(handle()) < 60, "a dark handle");
-}
-
-#[test]
-fn with_the_gesture_handle_off_none_is_drawn() {
-    let session = Session::configured(|config| {
-        config.desktop.behaviour.mobile_layout = true;
-        config.desktop.behaviour.gesture_handle = None;
-    });
-    let (width, height) = session.size;
-    let (_client, window) = session.open_window(Solid::new("dark", 0x1D1D20));
-    wait_until(
-        || frame(&session.window(window.id)) == (0, 0, width, height),
-        "the window down to the bottom",
-    );
-    session.settle();
-    support::assert_color(
-        &session.screenshot(),
-        (width / 2, height - HANDLE_STRIP / 2),
-        [0x1D, 0x1D, 0x20],
-    );
-}
-
-#[test]
-fn the_gesture_handle_s_strip_and_the_handle_are_as_tall_and_wide_as_set() {
-    let session = mobile();
-    let (width, height) = session.size;
-    let (_client, window) = session.open_window(Solid::new("dark", 0x1D1D20));
-    session.change_settings(|desktop| {
-        desktop.behaviour.gesture_handle = Some(GestureHandle {
-            room: 36,
-            width: 200,
-        });
-    });
-    wait_until(
-        || frame(&session.window(window.id)) == (0, 0, width, height - 36),
-        "the window ending above the taller strip",
-    );
-    wait_until(
-        || {
-            let shot = session.screenshot();
-            let light = |x| lightness(shot.pixel(x, height - 18)) > 200;
-            light(width / 2 - 95)
-                && light(width / 2 + 95)
-                && !light(width / 2 - 105)
-                && !light(width / 2 + 105)
-        },
-        "a handle 200 wide in the middle of the strip",
-    );
-}
-
-#[test]
-fn the_strip_and_the_handle_go_over_to_a_new_colour() {
-    use meridian_canvas::{Edit, NodeData, NodeId, Rect, Rectangle};
-    let session = Session::configured(|config| {
-        config.desktop.behaviour.mobile_layout = true;
-        config.desktop.animations.enabled = true;
-        config.desktop.animations.speed = 0.2;
-    });
-    let (width, height) = room(&session);
-    let id = NodeId(std::num::NonZeroU32::new(1).unwrap());
-    #[expect(clippy::cast_precision_loss, reason = "a display's pixels")]
-    let filled = |color| Edit::Node {
-        id,
-        node: NodeData::Rectangle(Rectangle {
-            rect: Rect {
-                x: 0.0,
-                y: 0.0,
-                width: width as f32,
-                height: height as f32,
-            },
-            radii: [0.0; 4],
-            color,
-            bottom: None,
-            border: None,
-        }),
-    };
-    let mut painted = support::canvas::Painted::window(session.connect(), "drawn", 0);
-    painted.edit(&[
-        Edit::Size {
-            width: width.cast_unsigned(),
-            height: height.cast_unsigned(),
-        },
-        filled([0.1, 0.1, 0.1, 1.0]),
-        Edit::Root(Some(id)),
-    ]);
-    session.wait_window("drawn");
-    let (_, bottom) = session.size;
-    let under = |x| lightness(session.screenshot().pixel(x, bottom - HANDLE_STRIP / 2));
-    let (strip, handle) = (40, width / 2);
-    wait_until(
-        || under(strip) < 40 && under(handle) > 200,
-        "a dark strip and a light handle",
-    );
-    painted.edit(&[filled([0.95, 0.95, 0.95, 1.0])]);
-    wait_until(
-        || (60..200).contains(&under(strip)),
-        "the strip between the two",
-    );
-    wait_until(
-        || (60..200).contains(&under(handle)),
-        "the handle between the two",
-    );
-    wait_until(
-        || under(strip) > 230 && under(handle) < 60,
-        "a light strip and a dark handle",
+        || close_to(session.screenshot().pixel(40, BAR / 2), [0x2A, 0x10, 0x40]),
+        "the window's colour under the bar",
     );
 }
 

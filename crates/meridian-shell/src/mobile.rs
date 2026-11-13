@@ -36,27 +36,9 @@ pub fn bar_height(mobile: Option<&gio::Settings>) -> f32 {
     }
 }
 
-const GESTURE_HANDLE: &str = "gesture-handle";
-const HANDLE_HEIGHT: &str = "gesture-handle-height";
-const HANDLE_STRIPS: (i32, i32) = (20, 40);
-
-/// How tall the gesture handle's strip along the bottom of a Mobile
-/// display is, as `gesture-handle` and its height say: none while it is
-/// off.
-pub fn handle_strip(mobile: Option<&gio::Settings>) -> f32 {
-    let on = mobile
-        .filter(|mobile| crate::motion::has_key(mobile, GESTURE_HANDLE))
-        .is_none_or(|mobile| mobile.boolean(GESTURE_HANDLE));
-    let height = mobile
-        .filter(|mobile| crate::motion::has_key(mobile, HANDLE_HEIGHT))
-        .map_or(HANDLE_STRIPS.0, |mobile| {
-            mobile
-                .int(HANDLE_HEIGHT)
-                .clamp(HANDLE_STRIPS.0, HANDLE_STRIPS.1)
-        });
-    #[expect(clippy::cast_precision_loss, reason = "the height of a strip")]
-    if on { height as f32 } else { 0.0 }
-}
+/// How far up from a Mobile display's bottom edge a finger is the edge's,
+/// which home's dock and search field keep clear of.
+pub const EDGE_BAND: f32 = 20.0;
 
 const HOME_SEARCH: &str = "home-search";
 

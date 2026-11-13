@@ -35,7 +35,6 @@ use crate::{
     idle_dim::IdleDim,
     layers::{BELOW, Layer, LayerSurface, layer_geometry, map_of, stacked, top_menu_open},
     lock::Locked,
-    mobile::handle::{self, Handle},
     on_screen_keyboard,
     outputs::Output,
     overview::{self, CardShown, Overview, WorkspaceThumbnail},
@@ -104,42 +103,6 @@ pub fn edges(rect: Rectangle<f64, Physical>) -> Rectangle<i32, Physical> {
     let loc = rect.loc.to_i32_round();
     let end = (rect.loc + rect.size.to_point()).to_i32_round();
     Rectangle::new(loc, (end - loc).to_size())
-}
-
-fn room_below(
-    window: &Window,
-    pose: Pose,
-    framing: &Framing,
-    now: Instant,
-) -> Option<(Rectangle<f64, Logical>, [f32; 4], Radii)> {
-    let color = window
-        .bottom_color
-        .filter(|_| window.held_filling)?
-        .value(now);
-    let output = window.filling()?;
-    let strip = handle::room(output);
-    let frame = window.frame();
-    let whole = output_area(output);
-    let room = whole.loc.y + whole.size.h - (frame.loc.y + frame.size.h);
-    if room <= 0 || room > strip {
-        return None;
-    }
-    let stretch = pose.frame.size.h / f64::from(frame.size.h.max(1));
-    let height = f64::from(room) * stretch * pose.room;
-    if height <= 0.0 {
-        return None;
-    }
-    let radius = framing.radius();
-    let area = Rectangle::new(
-        (pose.frame.loc.x, pose.frame.loc.y + pose.frame.size.h).into(),
-        (pose.frame.size.w, height).into(),
-    );
-    let radii = Radii {
-        bottom_left: radius,
-        bottom_right: radius,
-        ..Radii::default()
-    };
-    Some((area, color, radii))
 }
 
 /// All of a texture, as it is.
@@ -314,7 +277,6 @@ pub fn output_elements(
         painter.desktop_menus(output, shell);
     }
     painter.rotate_button(output, shell);
-    painter.gesture_handle(output, shell);
     painter.layers(output, shell.layers_above(output), shell);
     // Under the scratchpad's glass, out of reach while it is called up.
     let before = painter.elements.len();
@@ -641,7 +603,6 @@ struct Framing {
     corners: i32,
     card: Option<f64>,
     under_room: bool,
-    over_room: bool,
 }
 
 impl Framing {
@@ -671,7 +632,6 @@ impl Framing {
             corners: window.corner_radius(),
             card: None,
             under_room: false,
-            over_room: false,
         }
     }
 
@@ -989,19 +949,21 @@ impl<'a> Painter<'a> {
         let mut framing = Framing::new(window, pose);
         framing.card = self.card.map(|(_, radius)| radius);
         let room = self.room_above(window, pose, &framing);
-        let below = room_below(window, pose, &framing, self.now);
         // In a card the room is all of the card, round as it is.
         framing.under_room = room.is_some() && self.card.is_none();
-        framing.over_room = below.is_some();
         if dimmed > 0.0 {
             self.dim(window, &framing, dimmed);
         }
         self.surfaces(window, &framing);
-        for (id, room) in [(window.ids.room, room), (window.ids.room_below, below)] {
-            if let Some((area, color, radii)) = room {
-                let area = Rectangle::new(area.loc - self.place.origin.to_f64(), area.size);
-                self.shape(RoundedRect::new(id, area, color, radii, pose.alpha));
-            }
+        if let Some((area, color, radii)) = room {
+            let area = Rectangle::new(area.loc - self.place.origin.to_f64(), area.size);
+            self.shape(RoundedRect::new(
+                window.ids.room,
+                area,
+                color,
+                radii,
+                pose.alpha,
+            ));
         }
         // One drawn as a card casts none, as cards do; nor one filling a
         // card, whose shadow would be of its own corners, not the card's.
@@ -1080,24 +1042,6 @@ impl<'a> Painter<'a> {
             1.0,
             shell.desktop.glass,
         );
-    }
-
-    fn gesture_handle(&mut self, output: &Output, shell: &Shell) {
-        let Some(handle) = shell.desktop.behaviour.gesture_handle else {
-            return;
-        };
-        if !shell.handle_shows(output, self.now) {
-            return;
-        }
-        let area = Handle::area(output, f64::from(handle.width));
-        let area = Rectangle::new(area.loc - self.place.origin.to_f64(), area.size);
-        self.shape(RoundedRect::new(
-            shell.handle.id,
-            area,
-            shell.handle.color(self.now),
-            Radii::all(handle::HEIGHT / 2.0),
-            1.0,
-        ));
     }
 
     fn border(&mut self, window: &Window, framing: &Framing) {
@@ -2209,17 +2153,6 @@ impl<'a> Painter<'a> {
             Radii::all(radius)
         } else if own_shape {
             Radii::default()
-        } else if framing.over_room {
-            let radius = if framing.under_room {
-                0.0
-            } else {
-                framing.radius()
-            };
-            Radii {
-                top_left: radius,
-                top_right: radius,
-                ..Radii::default()
-            }
         } else if window.decorated && framing.titlebar > 0.0 || framing.under_room {
             Radii::bottom(framing.radius())
         } else {

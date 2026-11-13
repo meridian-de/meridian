@@ -74,15 +74,11 @@ pub fn stacked(map: &LayerMap, layer: Layer) -> Vec<LayerSurface> {
 }
 
 /// What of an output windows may cover: all of it but the zones layer
-/// surfaces keep for themselves, the keys while up and the gesture
-/// handle's strip.
+/// surfaces keep for themselves.
 pub fn usable_area(output: &Output) -> Rectangle<i32, Logical> {
     let mut zone = zones_leave(output);
     let keys = area_above_keys(output);
-    let whole = crate::shell::output_area(output);
-    let bottom = (zone.loc.y + zone.size.h)
-        .min(keys.loc.y + keys.size.h)
-        .min(whole.loc.y + whole.size.h - crate::mobile::handle::room(output));
+    let bottom = (zone.loc.y + zone.size.h).min(keys.loc.y + keys.size.h);
     zone.size.h = bottom - zone.loc.y;
     zone
 }

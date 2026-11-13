@@ -301,15 +301,13 @@ pub const PAGES: &[Page] = &[
         name: "mobile",
         title: gettext_noop("Mobile"),
         icon: "phone-symbolic",
-        keywords: "phone bar home dock gesture handle",
+        keywords: "phone bar home dock",
         rows: &[
             row(gettext_noop("Battery Percentage"), "battery-percentage"),
             row(gettext_noop("Side Room"), "side-room"),
             row(gettext_noop("Home Grid"), "home-grid"),
             row(gettext_noop("Icon Size"), "home-icon-size"),
             row(gettext_noop("Search Field"), "home-search"),
-            row(gettext_noop("Bottom Edge"), "bottom-edge"),
-            row(gettext_noop("Gesture Handle"), "gesture-handle"),
         ],
     },
     Page {

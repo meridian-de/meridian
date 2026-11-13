@@ -23,23 +23,6 @@
       <summary>How far a Mobile display's bar keeps from the sides</summary>
       <description>In pixels, at each side: room for a display's rounded corners, which the time and the icons on the bar would otherwise run into. The Control Center's header there keeps the same room.</description>
     </key>
-    <key name="gesture-handle" type="b">
-      <default>true</default>
-      <summary>A handle along the bottom edge of a Mobile display</summary>
-      <description>A short bar centred over the bottom edge, where a finger swiped up goes home or opens the app switcher. Apps end a strip above the bottom, filled with the colour along their bottom edge, the handle drawn on it. Off, apps take the full height and the edge works the same.</description>
-    </key>
-    <key name="gesture-handle-height" type="i">
-      <range min="20" max="40"/>
-      <default>20</default>
-      <summary>How tall the gesture handle's strip is</summary>
-      <description>In pixels: how far above the bottom edge apps end, the handle in the middle of the strip. Docked on-screen keys leave at least as much under their last row.</description>
-    </key>
-    <key name="gesture-handle-width" type="i">
-      <range min="80" max="240"/>
-      <default>160</default>
-      <summary>How wide the gesture handle is</summary>
-      <description>In pixels.</description>
-    </key>
     <key name="battery-percentage" type="b">
       <default>false</default>
       <summary>Write the battery's percentage on a Mobile display's bar</summary>

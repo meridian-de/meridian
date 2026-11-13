@@ -946,7 +946,7 @@ fn a_tap_on_home_s_search_field_brings_search() {
     compositor.settle();
     let (x, y) = home_field(&searching).expect("the field on home");
     let output = compositor.outputs().remove(0);
-    // At the foot, under the dock and over the gesture handle's strip.
+    // At the foot, under the dock and over the bottom edge's band.
     assert!((output.height - 60..output.height - 36).contains(&y), "{y}");
     compositor.tap_touch(x, y);
     wait_until("the sheet", || {

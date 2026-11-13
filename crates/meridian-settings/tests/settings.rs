@@ -7077,9 +7077,6 @@ mod mobile {
     const HOME_GRID: (i32, i32) = (1150, 507);
     const ICON_SIZE: (i32, i32) = (1150, 562);
     const DOCK_STYLE: (i32, i32) = (1150, 680);
-    const GESTURE_HANDLE: i32 = 798;
-    const HANDLE_HEIGHT: (i32, i32) = (1114, 853);
-    const HANDLE_WIDTH: (i32, i32) = (1158, 908);
 
     fn on_a_phone() -> Settings {
         on_a_phone_this_tall(900)
@@ -7182,30 +7179,6 @@ mod mobile {
         settings.click_to_open(DOCK_STYLE.0, DOCK_STYLE.1);
         settings.keys(&["End", "Return"]);
         settings.wait_value(SCHEMA, "dock-style", "'solid'");
-    }
-
-    #[test]
-    fn the_gesture_handle_is_switched_off() {
-        let settings = on_a_phone().at(Page::Mobile);
-        settings.click(SWITCH_X, GESTURE_HANDLE);
-        settings.wait_value(SCHEMA, "gesture-handle", "false");
-    }
-
-    #[test]
-    fn the_gesture_handle_s_height_and_width_are_set_by_their_sliders() {
-        let settings = on_a_phone_this_tall(1100).at(Page::Mobile);
-        let set = |key, within: std::ops::RangeInclusive<i32>| {
-            wait_until(&format!("{key} in {within:?}"), || {
-                settings
-                    .get(SCHEMA, key)
-                    .parse::<i32>()
-                    .is_ok_and(|value| within.contains(&value))
-            });
-        };
-        settings.click(HANDLE_HEIGHT.0, HANDLE_HEIGHT.1);
-        set("gesture-handle-height", 28..=32);
-        settings.click(HANDLE_WIDTH.0, HANDLE_WIDTH.1);
-        set("gesture-handle-width", 190..=210);
     }
 }
 

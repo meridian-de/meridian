@@ -24,7 +24,7 @@ const ALPHA: &str = "org.example.Alpha";
 const BETA: &str = "org.example.Beta";
 const GAMMA: &str = "org.example.Gamma";
 const CARD: u32 = 0x36_36_3a;
-const HANDLE_STRIP: i32 = 20;
+const EDGE_BAND: i32 = 20;
 const HOME_FIELD: i32 = 58;
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
@@ -230,7 +230,7 @@ impl Dock {
                 .any(|(&channel, wallpaper)| channel.abs_diff(wallpaper) > 40)
         };
         let above = self.height - 200;
-        let bottom = (above..self.height - HANDLE_STRIP - HOME_FIELD)
+        let bottom = (above..self.height - EDGE_BAND - HOME_FIELD)
             .rev()
             .find(|&y| differs(y))?;
         let top = (above..bottom).rev().find(|&y| !differs(y))?;
@@ -550,7 +550,7 @@ fn a_phone_s_dock_gives_its_room_to_windows_whatever_set() {
     dock.gsettings("org.meridian.behaviour", "device-type", "phone");
     let given_back = || {
         let area = dock.usable();
-        dock.usable_bottom() == dock.height - HANDLE_STRIP && area.x + area.width == dock.width
+        dock.usable_bottom() == dock.height && area.x + area.width == dock.width
     };
     wait_until("the room given back", given_back);
     dock.gsettings("org.meridian.dock", "visibility", "always");
@@ -991,32 +991,7 @@ fn a_mobile_display_s_dock_stays_on_home_under_the_apps() {
         .find(|layer| layer.namespace == "dock")
         .map(|layer| layer.layer);
     assert_eq!(layer.as_deref(), Some("bottom"));
-    assert_eq!(dock.usable_bottom(), dock.height - HANDLE_STRIP);
-}
-
-#[test]
-fn a_mobile_display_s_dock_keeps_above_the_gesture_handle() {
-    let dock = Dock::start_mobile(
-        Dock::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/mobile",
-                "dock-apps",
-                &format!("['{BETA}.desktop']"),
-            ),
-    );
-    let (_beta, beta) = dock.open(BETA);
-    dock.settle();
-    let above = dock.icon_of(beta.id);
-    dock.gsettings("org.meridian.mobile", "gesture-handle", "false");
-    wait_until("the icon down by the strip", || {
-        dock.icon_of(beta.id).y == above.y + HANDLE_STRIP
-    });
-    dock.gsettings("org.meridian.mobile", "gesture-handle-height", "32");
-    dock.gsettings("org.meridian.mobile", "gesture-handle", "true");
-    wait_until("the icon above the taller strip", || {
-        dock.icon_of(beta.id).y == above.y + HANDLE_STRIP - 32
-    });
+    assert_eq!(dock.usable_bottom(), dock.height);
 }
 
 #[test]

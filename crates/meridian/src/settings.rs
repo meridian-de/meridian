@@ -172,9 +172,6 @@ pub struct Behaviour {
     /// The built-in display, or the only one, is in the Mobile layout: it
     /// holds every app's window filling it.
     pub mobile_layout: bool,
-    /// A handle marks the bottom edge of the Mobile display, apps ending
-    /// a strip above it: how tall the strip is and how wide the handle.
-    pub gesture_handle: Option<GestureHandle>,
     /// The session runs on a phone or a tablet, whose power button turns
     /// the screen off and on instead of suspending.
     pub handheld: bool,
@@ -190,31 +187,6 @@ pub struct Behaviour {
     pub pointer_hides_when_still: Option<Duration>,
     /// What the power button does where Meridian takes it from logind.
     pub power_button: PowerButton,
-}
-
-/// The handle over the bottom edge of the Mobile display.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GestureHandle {
-    /// How tall the strip along the bottom that apps end above is, the
-    /// handle centered in it.
-    pub room: i32,
-    /// How wide the handle is.
-    pub width: i32,
-}
-
-impl GestureHandle {
-    /// How tall the strip can be made, and how wide the handle.
-    pub const ROOMS: (i32, i32) = (20, 40);
-    pub const WIDTHS: (i32, i32) = (80, 240);
-}
-
-impl Default for GestureHandle {
-    fn default() -> Self {
-        Self {
-            room: 20,
-            width: 160,
-        }
-    }
 }
 
 impl Default for Behaviour {
@@ -238,7 +210,6 @@ impl Default for Behaviour {
             on_screen_keyboard_opens: true,
             on_screen_keyboard_pinned: false,
             mobile_layout: false,
-            gesture_handle: Some(GestureHandle::default()),
             handheld: false,
             double_tap_to_wake: false,
             bottom_edge_gestures: false,

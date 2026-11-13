@@ -286,10 +286,11 @@ pub struct Shell {
     /// Apps started from an icon on the Mobile display, each a card until
     /// its window shows.
     pub launches: crate::mobile::launch::Launches,
-    /// The gesture handle over the Mobile display's bottom edge.
-    pub handle: crate::mobile::handle::Handle,
     /// The button turning the display held by the rotation lock once.
     pub rotate_button: crate::rotation::RotateButton,
+    /// Until when the Mobile display's bottom edge is the gestures' over the
+    /// fullscreen app in front, a first finger there having gone to the app.
+    pub edge_armed: Option<Instant>,
     /// The Mobile display's row held in its order after an app was gone to
     /// along the bottom edge, until an app is used or a while has passed.
     pub order_held: Option<calloop::RegistrationToken>,
@@ -448,7 +449,6 @@ impl Shell {
                     || !window.in_use.done(now)
                     || !window.dimmed.done(now)
                     || window.buttons.iter().any(|button| !button.done(now))
-                    || window.bottom_color.is_some_and(|color| !color.done(now))
             })
             || self
                 .snapping
@@ -463,7 +463,6 @@ impl Shell {
                 .flatten()
                 .any(|layouts| layouts.animating(Instant::now()))
             || self.on_screen_keyboard.animating(Instant::now())
-            || self.handle.fading(Instant::now())
             || self.bar_moving(Instant::now())
             || self.text_loupe.animating(Instant::now())
             || self.canvases_animating()
@@ -1085,12 +1084,8 @@ impl State {
         }
         if previous.behaviour.mobile_layout != self.shell.desktop.behaviour.mobile_layout {
             self.fade_relayout();
-            self.set_handle_rooms();
             self.fit_all_to_layout();
             self.tell_mobile_output();
-        } else if previous.behaviour.gesture_handle != self.shell.desktop.behaviour.gesture_handle {
-            self.keep_handle_rooms();
-            self.queue_frame();
         }
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();

@@ -21,7 +21,6 @@
 //! their server has one scale for all of them.
 
 mod ending;
-pub mod handle;
 pub(crate) mod homing;
 pub mod launch;
 mod order;

@@ -19,7 +19,6 @@ use meridian_vulkan::{DmabufFormat, Ended, Renderer, Texture, VulkanError, vk};
 use wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface};
 
 use crate::{
-    animation::{AnimatedColor, Spring},
     capture::write_into,
     control::Image,
     dmabuf::{Dmabuf, Feedback, WeakDmabuf, dmabuf_of},
@@ -28,7 +27,7 @@ use crate::{
     picking::{Pick, pixel_under},
     render::{
         self, Assets, OutputElement, Painted,
-        glass::{self, Along, Panes, Pictured},
+        glass::{self, Panes, Pictured},
         loupe,
         snapshot::{self, Snapshot},
         target::Target,
@@ -835,86 +834,38 @@ impl Gpu {
         ) {
             crate::canvas::tell_tint(&surface, tint);
         }
-        // A window's own edges are drawn again only when it committed, or
-        // to take up a reading: not each frame it moves or something else
-        // changes. Its bottom is read for the gesture handle's strip.
+        // A window's own top is drawn again only when it committed, or to
+        // take up a reading: not each frame it moves or something else
+        // changes.
         let now = Instant::now();
-        let along: &[Along] = if crate::mobile::handle::room(output) > 0 {
-            &[Along::Top, Along::Bottom]
-        } else {
-            &[Along::Top]
-        };
-        let held: Vec<(WindowId, Along)> = shell
+        let held: Vec<WindowId> = shell.held_on(output).map(|window| window.id).collect();
+        panes.keep_tops(&held);
+        // Its rows are read from the window drawn only near them: what it
+        // pictures for the reading is kept for no more than that.
+        let tops = shell
             .held_on(output)
-            .flat_map(|window| along.iter().map(|&along| (window.id, along)))
-            .collect();
-        panes.keep_edges(&held);
-        // Each edge's rows are read from the window drawn only near them:
-        // what it pictures for the reading is kept for no more than that.
-        let edges = shell
-            .held_on(output)
-            .filter(|window| panes.edges_wanted(window.id, along, window.commits, now))
-            .map(|window| glass::Edges {
-                id: window.id,
-                rows: along
-                    .iter()
-                    .map(|&along| {
-                        let rows = match along {
-                            Along::Top => crate::tint::own_top_rows(window),
-                            Along::Bottom => crate::tint::own_bottom_rows(window),
-                        };
-                        let near = Rectangle::new(
-                            rows.loc - Point::from((EDGE_REACH, EDGE_REACH)),
-                            rows.size + Size::from((2 * EDGE_REACH, 2 * EDGE_REACH)),
-                        );
-                        (along, rows, self.window_elements(window, Some(near)))
-                    })
-                    .collect(),
-                commits: window.commits,
+            .filter(|window| panes.top_wanted(window.id, window.commits, now))
+            .map(|window| {
+                let rows = crate::tint::own_top_rows(window);
+                let near = Rectangle::new(
+                    rows.loc - Point::from((EDGE_REACH, EDGE_REACH)),
+                    rows.size + Size::from((2 * EDGE_REACH, 2 * EDGE_REACH)),
+                );
+                glass::Top {
+                    id: window.id,
+                    rows,
+                    commits: window.commits,
+                    elements: self.window_elements(window, Some(near)),
+                }
             })
             .collect();
-        let eased = shell.desktop.animations.spring(Spring::QUICK);
-        for (id, along, color) in glass::window_edges(&mut self.renderer, clear, edges, panes) {
+        for (id, color) in glass::window_tops(&mut self.renderer, clear, tops, panes) {
             if let Some(window) = shell.windows.iter_mut().find(|window| window.id == id) {
                 let color =
                     [color[0], color[1], color[2], 255].map(|channel| f32::from(channel) / 255.0);
-                match along {
-                    Along::Top => {
-                        window.top_color = Some(color);
-                        shell.launches.keep_color(&window.app_id(), color);
-                    }
-                    // Eased, as what scrolls past an app's bottom changes it
-                    // often, a reading at most every tenth of a second.
-                    Along::Bottom => {
-                        window.bottom_color = Some(window.bottom_color.map_or_else(
-                            || AnimatedColor::at(color),
-                            |shown| shown.toward(color, eased, now),
-                        ));
-                        shell.gauge_due = Some(now);
-                    }
-                }
+                window.top_color = Some(color);
+                shell.launches.keep_color(&window.app_id(), color);
             }
-        }
-        let handle = elements
-            .iter()
-            .position(|element| element.id == shell.handle.id);
-        let width = (shell.desktop.behaviour.gesture_handle).map(|handle| f64::from(handle.width));
-        let area = handle.zip(width).and_then(|(_, width)| {
-            let area = crate::mobile::handle::Handle::read_area(output, width);
-            Rectangle::new(area.loc - output.current_location().to_f64(), area.size)
-                .to_physical_precise_round(output.current_scale())
-                .intersection(Rectangle::from_size(
-                    output
-                        .current_transform()
-                        .transform_size(output.current_mode()?.size),
-                ))
-        });
-        let under = handle.map_or(&[][..], |index| &elements[index + 1..]);
-        let faded = shell.desktop.animations.spring(Spring::SWIFT);
-        if let Some(light) = glass::under_handle(&mut self.renderer, clear, panes, area, under)
-            && shell.handle.read(light, faded, now)
-        {
-            shell.gauge_due = Some(now);
         }
         shell.gauge_due = [shell.gauge_due, panes.gauge_due()]
             .into_iter()

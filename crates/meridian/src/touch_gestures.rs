@@ -12,7 +12,10 @@
 //! the dock or along the edge, for a hand that holds the device. Anything
 //! else reaches what is under the fingers as it would without them.
 
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use calloop::timer::{TimeoutAction, Timer};
 use glib::prelude::*;
@@ -44,6 +47,7 @@ const RESTING: std::time::Duration = std::time::Duration::from_millis(300);
 /// How far from its edge a finger brings the dock before the dock comes
 /// out on its own.
 const DOCK_ZONE: f64 = 120.0;
+const EDGE_ARMED: Duration = Duration::from_secs(3);
 
 fn on_edge(area: Rectangle<f64, Logical>, edge: Edge, at: Point<f64, Logical>) -> bool {
     let from_edge = match edge {
@@ -210,7 +214,7 @@ impl State {
         if whole || self.finger_places.len() > 1 {
             return false;
         }
-        if self.handle_brought_back_at(at) {
+        if self.arm_edge_at(at) {
             return false;
         }
         let edge = if let Some(edge) = self.dock_edge_swipes_at(at) {
@@ -280,23 +284,33 @@ impl State {
         })
     }
 
-    fn handle_brought_back_at(&mut self, at: Point<f64, Logical>) -> bool {
+    /// Over a fullscreen app on the Mobile display, a finger landing on its
+    /// bottom edge with the edge's gestures on goes to the app, so that a
+    /// game is not left by accident, and leaves the edge to the next finger
+    /// a while: true when it did.
+    fn arm_edge_at(&mut self, at: Point<f64, Logical>) -> bool {
         if !self.shell.desktop.behaviour.bottom_edge_gestures || self.locked() {
             return false;
         }
-        let Some(output) = self
+        let now = Instant::now();
+        let armed = self
             .output_at(at)
+            .filter(|output| self.mobile_output().as_ref() == Some(output))
             .filter(|output| on_edge(output_area(output).to_f64(), Edge::Bottom, at))
-        else {
-            return false;
-        };
-        self.bring_handle_back(&output)
+            .is_some_and(|output| self.shell.fullscreen_in_front(&output))
+            && !self.edge_armed(now);
+        if armed {
+            self.shell.edge_armed = Some(now + EDGE_ARMED);
+        }
+        armed
+    }
+
+    fn edge_armed(&self, now: Instant) -> bool {
+        self.shell.edge_armed.is_some_and(|until| now < until)
     }
 
     fn covers(&self, output: &Output) -> bool {
-        if self.shell.handle.brought_back(Instant::now())
-            && self.mobile_output().as_ref() == Some(output)
-        {
+        if self.edge_armed(Instant::now()) && self.mobile_output().as_ref() == Some(output) {
             return false;
         }
         self.front_on(&output.name())

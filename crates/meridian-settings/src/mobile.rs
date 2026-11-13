@@ -1,6 +1,5 @@
 //! The bar and the dock of a Mobile display, which meridian-shell reads
-//! there in place of the panel's and the dock's own settings, and the
-//! handle over its bottom edge.
+//! there in place of the panel's and the dock's own settings.
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
@@ -17,9 +16,6 @@ const SCHEMA: &str = "org.meridian.mobile";
 const CLOCK_FORMAT: &str = "clock-format";
 const MOST_SIDE_ROOM: f64 = 96.0;
 const HEIGHTS: (f64, f64) = (32.0, 64.0);
-const GESTURE_HANDLE: &str = "gesture-handle";
-const HANDLE_HEIGHTS: (f64, f64) = (20.0, 40.0);
-const HANDLE_WIDTHS: (f64, f64) = (80.0, 240.0);
 
 #[derive(Clone)]
 pub enum Message {
@@ -58,37 +54,6 @@ fn dock_styles(_: &gio::Settings) -> Vec<Choice> {
         Choice::new("transparent", gettext("Transparent")),
         Choice::new("solid", gettext("Solid")),
     ]
-}
-
-fn bottom_edge(ui: &Ui, style: &Style, mobile: &gio::Settings) -> Vec<View<Shown>> {
-    let mut rows = vec![switch(
-        style,
-        mobile,
-        GESTURE_HANDLE,
-        gettext("Gesture Handle"),
-        gettext("Marks where a swipe up goes home; apps end above it"),
-    )];
-    if mobile.boolean(GESTURE_HANDLE) {
-        rows.extend([
-            scale(
-                ui,
-                style,
-                mobile,
-                "gesture-handle-height",
-                gettext("Height"),
-                HANDLE_HEIGHTS,
-            ),
-            scale(
-                ui,
-                style,
-                mobile,
-                "gesture-handle-width",
-                gettext("Width"),
-                HANDLE_WIDTHS,
-            ),
-        ]);
-    }
-    rows
 }
 
 impl Mobile {
@@ -198,13 +163,6 @@ impl Page for Mobile {
             )
             .key("home"),
             group(style, gettext("Dock"), "", dock).key("dock"),
-            group(
-                style,
-                gettext("Bottom Edge"),
-                "",
-                bottom_edge(ui, style, mobile),
-            )
-            .key("bottom-edge"),
         ])
     }
 

@@ -1381,26 +1381,6 @@ fn on_a_mobile_display_docked_keys_leave_a_strip_under_the_space_bar() {
     editor.wait_typed(" ");
 }
 
-#[test]
-fn on_a_mobile_display_docked_keys_leave_a_taller_gesture_handle_strip_whole() {
-    let keyboard = Keyboard::start_with(
-        Session::builder()
-            .size(600, 1000)
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting("org/meridian/mobile", "gesture-handle-height", "40"),
-    );
-    let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
-    keyboard.bring_up();
-    let surface = keyboard.surface().expect("the keyboard's surface");
-    let middle = surface.x + surface.width / 2;
-    let bottom = surface.y + surface.height;
-    keyboard.tap_at((middle, bottom - 40));
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(editor.typed(), "", "the handle's strip typed");
-    keyboard.tap_at((middle, bottom - 70));
-    editor.wait_typed(" ");
-}
-
 /// A phone on its side floats its keys until set otherwise, so that the
 /// app keeps its whole height.
 #[test]

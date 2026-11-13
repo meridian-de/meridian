@@ -1,5 +1,5 @@
 //! Home's search field on a Mobile display: under the dock's icons, over
-//! the gesture handle's strip, as wide as home's icons reach; a tap slides
+//! the bottom edge's band, as wide as home's icons reach; a tap slides
 //! Search in. It is the dock's, so that it shows over a solid dock and
 //! takes the presses the dock would.
 
@@ -43,7 +43,7 @@ impl Row {
         let width = (self.shell.home_cells.get())
             .map_or(length - 2.0 * BESIDE, HomeCells::reach)
             .min(length);
-        let bottom = height - crate::mobile::handle_strip(self.mobile.as_ref()) - BELOW;
+        let bottom = height - crate::mobile::EDGE_BAND - BELOW;
         let content = row([
             icon("system-search-symbolic", SYMBOL).align(Align::Center, Align::Center),
             label(gettext("Search")).align(Align::Start, Align::Center),
