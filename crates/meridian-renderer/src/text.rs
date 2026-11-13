@@ -188,6 +188,11 @@ impl Glyphs {
         atlas.hinters.retain(|_, (_, used)| *used >= kept);
     }
 
+    /// How glyphs are fitted to the grid this frame.
+    pub fn hinting(&self) -> Hinting {
+        self.0.borrow().hinting
+    }
+
     /// Places glyphs of `run` with their pens at `pens`, in output pixels,
     /// those that show within `bounds`: the glyphs not drawn before are
     /// rasterized by the next [`Glyphs::flush`]; those too large for a

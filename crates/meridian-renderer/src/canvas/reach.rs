@@ -41,6 +41,11 @@ impl<'a> Reach<'a> {
         }
     }
 
+    /// Whether `id`, or anything in it, is on its way somewhere.
+    pub fn moves(&self, id: NodeId) -> bool {
+        self.moving.contains(&id)
+    }
+
     /// What `id` may draw over, in the coordinates of the group it is in;
     /// none when it draws nothing.
     pub fn of(&self, id: NodeId) -> Option<Rect> {

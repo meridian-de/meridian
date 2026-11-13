@@ -270,7 +270,7 @@ impl OwnDrawing {
             tracing::warn!("font data has no face {}", font.index);
         }
         let read = face.is_some();
-        self.resources.borrow_mut().fonts.insert(id.0, face);
+        self.resources.borrow_mut().set_font(id.0, face);
         read
     }
 
@@ -288,7 +288,7 @@ impl OwnDrawing {
             stride as usize,
             false,
         )?;
-        self.resources.borrow_mut().images.insert(
+        self.resources.borrow_mut().set_image(
             id,
             Image {
                 texture,
@@ -316,7 +316,7 @@ impl OwnDrawing {
             false,
             false,
         )?;
-        self.resources.borrow_mut().images.insert(
+        self.resources.borrow_mut().set_image(
             id,
             Image {
                 texture,
@@ -327,7 +327,7 @@ impl OwnDrawing {
     }
 
     pub(crate) fn let_go_of_image(&self, id: u32) {
-        self.resources.borrow_mut().images.remove(&id);
+        self.resources.borrow_mut().remove_image(id);
     }
 
     pub(crate) fn canvas(

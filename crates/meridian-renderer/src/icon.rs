@@ -128,6 +128,7 @@ struct Kept {
     loaded: HashMap<Key, Loaded>,
     coming: HashMap<Vec<String>, (u32, u32)>,
     taken: u64,
+    changes: u64,
     wanted: Arc<Wanted>,
     drawn: mpsc::Receiver<Drawn>,
     sender: mpsc::Sender<Drawn>,
@@ -162,6 +163,7 @@ impl Default for Icons {
             loaded: HashMap::new(),
             coming: HashMap::new(),
             taken: 0,
+            changes: 0,
             wanted: Arc::default(),
             drawn,
             sender,
@@ -198,6 +200,7 @@ impl Icons {
             return;
         }
         kept.accent = accent;
+        kept.changes += 1;
         kept.loaded.retain(|_, loaded| !loaded.accented);
         kept.wanted
             .asked
@@ -273,6 +276,12 @@ impl Icons {
         kept.loaded.contains_key(&(names.to_vec(), pixels)) || !kept.ask(names, pixels)
     }
 
+    /// How many times what an icon asked for draws may have changed since
+    /// they were made: what was drawn with them holds while this stays.
+    pub fn changes(&self) -> u64 {
+        self.0.borrow().changes
+    }
+
     /// Whether icons asked for are still on their way.
     pub fn coming(&self) -> bool {
         !self.0.borrow().coming.is_empty()
@@ -303,6 +312,7 @@ impl Icons {
                 continue;
             }
             kept.taken += 1;
+            kept.changes += 1;
             taken += 1;
             let (names, pixels) = &drawn.key;
             if kept.coming.get(names) == Some(pixels) {
@@ -377,6 +387,7 @@ impl Kept {
             return;
         }
         theme.clone_into(&mut self.theme);
+        self.changes += 1;
         self.loaded.clear();
         self.coming.clear();
         self.wanted
@@ -738,6 +749,22 @@ mod tests {
         );
         std::fs::remove_file(&file).expect("the icon removed");
         std::fs::remove_file(&plain).expect("the other removed");
+    }
+
+    #[test]
+    fn another_accent_or_theme_counts_as_a_change_of_icons() {
+        let icons = Icons::default();
+        icons.prepare("Meridian");
+        icons.set_accent(0x3584e4);
+        let before = icons.changes();
+        icons.set_accent(0x3584e4);
+        icons.prepare("Meridian");
+        assert_eq!(icons.changes(), before, "the same accent and theme");
+        icons.set_accent(0xe62d42);
+        assert!(icons.changes() > before, "another accent");
+        let before = icons.changes();
+        icons.prepare("Other");
+        assert!(icons.changes() > before, "another theme");
     }
 
     #[test]

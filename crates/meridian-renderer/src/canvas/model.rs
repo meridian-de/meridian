@@ -72,12 +72,10 @@ pub enum Content {
 /// them.
 #[derive(Debug, Default)]
 pub struct Resources {
-    /// Each until it is read, or for good when it cannot be, without a
-    /// face.
-    pub fonts: HashMap<u32, Option<Arc<Face>>>,
-    pub images: HashMap<u32, Image>,
-    /// The images of outputs asked for and not made yet.
-    pub capturing: HashSet<u32>,
+    fonts: HashMap<u32, Option<Arc<Face>>>,
+    images: HashMap<u32, Image>,
+    capturing: HashSet<u32>,
+    changes: u64,
 }
 
 impl Resources {
@@ -85,13 +83,55 @@ impl Resources {
         self.fonts.get(&id.0)?.as_ref()
     }
 
+    pub fn has_font(&self, handle: u32) -> bool {
+        self.fonts.contains_key(&handle)
+    }
+
+    /// Font `handle`, without a face until it is read, or for good when it
+    /// cannot be.
+    pub fn set_font(&mut self, handle: u32, face: Option<Arc<Face>>) {
+        self.fonts.insert(handle, face);
+        self.changes += 1;
+    }
+
+    pub fn remove_font(&mut self, handle: u32) {
+        self.fonts.remove(&handle);
+        self.changes += 1;
+    }
+
     pub fn image(&self, id: ImageId) -> Option<&Image> {
         self.images.get(&id.0)
+    }
+
+    pub fn set_image(&mut self, handle: u32, image: Image) {
+        self.images.insert(handle, image);
+        self.changes += 1;
+    }
+
+    /// Lets go of image `handle`, and of making it.
+    pub fn remove_image(&mut self, handle: u32) {
+        self.images.remove(&handle);
+        self.capturing.remove(&handle);
+        self.changes += 1;
+    }
+
+    /// Image `handle` is an output's picture on its way.
+    pub fn capture(&mut self, handle: u32) {
+        self.capturing.insert(handle);
+    }
+
+    /// Whether image `handle` was still on its way, which it no longer is.
+    pub fn captured(&mut self, handle: u32) -> bool {
+        self.capturing.remove(&handle)
     }
 
     /// Whether `handle` names an image, or one on its way.
     pub fn image_handle_used(&self, handle: u32) -> bool {
         self.images.contains_key(&handle) || self.capturing.contains(&handle)
+    }
+
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 }
 

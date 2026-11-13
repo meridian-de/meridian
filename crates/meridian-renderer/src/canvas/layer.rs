@@ -11,7 +11,7 @@ use std::{
 };
 
 use drm_fourcc::DrmFourcc;
-use foldhash::HashMap;
+use foldhash::{HashMap, HashSet};
 use meridian_canvas::NodeId;
 use meridian_vulkan::{Renderer, Texture, VulkanError};
 
@@ -26,6 +26,8 @@ use crate::{
     },
     rounded::{Radii, faded},
     scene::{self, Content, Draw, Element, History, Id, Input, Sampled, Tracker},
+    target::Target,
+    text::Hinting,
 };
 
 const MOST_DEVIATION: f64 = 8.0;
@@ -171,6 +173,27 @@ pub struct Layer {
     passes: Option<Passes>,
     flat: Option<Flat>,
     tiles: HashMap<(i32, i32), Tile>,
+    kept: Option<(Source, [f32; 4])>,
+    /// The tiles found to hold nothing, since it was kept.
+    empty: HashSet<(i32, i32)>,
+}
+
+/// What a group's tiles are drawn from, but for where it is: tiles drawn
+/// from the same hold the same, moved with it by whole pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Source {
+    /// The tree's mark on the group, for it and all in it.
+    pub changed: u64,
+    /// How many times the fonts and images, and the icons, had changed.
+    pub resources: u64,
+    pub icons: u64,
+    pub hinting: Hinting,
+    /// Its scale on the output, across and down.
+    pub scale: (f64, f64),
+    /// Where the canvas starts within an output pixel.
+    pub within_pixel: (f64, f64),
+    pub target: Target,
+    pub display: bool,
 }
 
 #[derive(Debug)]
@@ -410,6 +433,8 @@ impl Layer {
         whole: bool,
     ) -> Result<Vec<OutputElement>, VulkanError> {
         self.tiles.clear();
+        self.kept = None;
+        self.empty.clear();
         let Some(area) = area(&inner, look, bounds) else {
             *self = Self {
                 ids: std::mem::take(&mut self.ids),
@@ -471,6 +496,11 @@ impl Layer {
     /// the same while it moves past the clip's edges. Those near enough to
     /// come into sight again are kept.
     ///
+    /// Drawn `from` what [`Layer::kept_from`] kept them from, the tiles
+    /// drawn are shown as they are and `inner` need hold only what is in
+    /// those [`Layer::missing`]; from anything else, all that show are
+    /// drawn, and with no source they are drawn again every time.
+    ///
     /// # Errors
     /// When the GPU has no memory for what it draws into, or fails.
     pub fn tiled(
@@ -478,8 +508,8 @@ impl Layer {
         renderer: &mut Renderer,
         inner: &[OutputElement],
         look: &Look,
-        origin: Point<i32, Physical>,
-        bounds: Rectangle<i32, Physical>,
+        (origin, bounds): (Point<i32, Physical>, Rectangle<i32, Physical>),
+        from: Option<Source>,
     ) -> Result<Vec<OutputElement>, VulkanError> {
         self.drawn = None;
         self.passes = None;
@@ -491,18 +521,45 @@ impl Layer {
         let cut = whole_pixels(shape);
         let grid = Grid { origin, cut };
         let near = grown(bounds, TILE);
-        self.tiles
-            .retain(|&at, _| grid.tile(at).is_some_and(|rect| rect.overlaps(near)));
+        let same = from.is_some() && self.kept.is_some_and(|(kept, _)| Some(kept) == from);
+        if !same {
+            self.kept = from.map(|from| (from, look.fade));
+            self.empty.clear();
+        }
         let Some(seen) = cut.intersection(bounds) else {
+            self.tiles
+                .retain(|&at, _| grid.tile(at).is_some_and(|rect| rect.overlaps(near)));
             return Ok(Vec::new());
         };
         let (first, last) = grid.over(seen);
+        let showing = |(across, down): (i32, i32)| {
+            (first.0..=last.0).contains(&across) && (first.1..=last.1).contains(&down)
+        };
+        // Drawn from something else, those out of sight hold what is no
+        // longer so.
+        let fresh = from.is_some() && !same;
+        self.tiles.retain(|&at, _| {
+            (!fresh || showing(at)) && grid.tile(at).is_some_and(|rect| rect.overlaps(near))
+        });
         let mut elements = Vec::new();
         for down in first.1..=last.1 {
             for across in first.0..=last.0 {
                 let Some(rect) = grid.tile((across, down)) else {
                     continue;
                 };
+                if same && self.empty.contains(&(across, down)) {
+                    continue;
+                }
+                let drawn = same
+                    && self
+                        .tiles
+                        .get(&(across, down))
+                        .is_some_and(|tile| tile.drawn.size() == rect.size);
+                if drawn {
+                    let tile = &self.tiles[&(across, down)];
+                    elements.extend(shown_tile(tile, rect, seen, look));
+                    continue;
+                }
                 let offset = Point::from((-rect.loc.x, -rect.loc.y));
                 // Each cut by only what of its clip crosses the tile, for
                 // the tile to be the same while edges away from it move.
@@ -513,6 +570,9 @@ impl Layer {
                     .collect();
                 if within.is_empty() {
                     self.tiles.remove(&(across, down));
+                    if self.kept.is_some() {
+                        self.empty.insert((across, down));
+                    }
                     continue;
                 }
                 let tile = match self.tiles.entry((across, down)) {
@@ -532,21 +592,45 @@ impl Layer {
                     }),
                 };
                 tile.drawn.update(renderer, within)?;
-                let sampled = sampled(&tile.drawn.texture, &tile.drawn.history, (0.0, 0.0));
-                let mut element = Element::new(
-                    tile.id,
-                    rect,
-                    faded(sampled, rect, look.clip, look.fade, None),
-                );
-                element.alpha = look.opacity;
-                // Cut by only what of the clip crosses the tile: a tile is
-                // the same while edges of the clip away from it move.
-                if let Some(shown) = seen.intersection(rect) {
-                    elements.push(element.clipped(shown));
-                }
+                elements.extend(shown_tile(tile, rect, seen, look));
             }
         }
         Ok(elements)
+    }
+
+    /// How its clip faded what is in it when its tiles were drawn `from`
+    /// that, which they still hold; none when they were not.
+    pub fn kept_from(&self, from: &Source) -> Option<[f32; 4]> {
+        self.kept
+            .filter(|(kept, _)| kept == from)
+            .map(|(_, fade)| fade)
+    }
+
+    /// The tiles of a group cut to `cut`, laid from `origin`, that show
+    /// within `bounds` and are neither drawn nor known to hold nothing.
+    pub fn missing(
+        &self,
+        origin: Point<i32, Physical>,
+        cut: Rectangle<i32, Physical>,
+        bounds: Rectangle<i32, Physical>,
+    ) -> Vec<Rectangle<i32, Physical>> {
+        let grid = Grid { origin, cut };
+        let Some(seen) = cut.intersection(bounds) else {
+            return Vec::new();
+        };
+        let (first, last) = grid.over(seen);
+        (first.1..=last.1)
+            .flat_map(|down| (first.0..=last.0).map(move |across| (across, down)))
+            .filter(|at| !self.empty.contains(at))
+            .filter_map(|at| {
+                let rect = grid.tile(at)?;
+                let drawn = self
+                    .tiles
+                    .get(&at)
+                    .is_some_and(|tile| tile.drawn.size() == rect.size);
+                (!drawn).then_some(rect)
+            })
+            .collect()
     }
 
     fn flatten(
@@ -602,6 +686,25 @@ impl Layer {
         element.alpha = opacity;
         Ok(vec![element])
     }
+}
+
+/// A tile over `rect` as it shows: faded and cut by only what of the clip
+/// crosses it, so that it is the same while edges of the clip away from it
+/// move.
+fn shown_tile(
+    tile: &Tile,
+    rect: Rectangle<i32, Physical>,
+    seen: Rectangle<i32, Physical>,
+    look: &Look,
+) -> Option<OutputElement> {
+    let sampled = sampled(&tile.drawn.texture, &tile.drawn.history, (0.0, 0.0));
+    let mut element = Element::new(
+        tile.id,
+        rect,
+        faded(sampled, rect, look.clip, look.fade, None),
+    );
+    element.alpha = look.opacity;
+    Some(element.clipped(seen.intersection(rect)?))
 }
 
 fn whole_pixels(shape: Rectangle<f64, Physical>) -> Rectangle<i32, Physical> {
@@ -1103,8 +1206,8 @@ mod tests {
                     &mut gpu.renderer,
                     &rows,
                     &look,
-                    (20, 100 - step * 8).into(),
-                    whole,
+                    ((20, 100 - step * 8).into(), whole),
+                    None,
                 )
                 .expect("the layer draws");
             pictures.push(counts(&elements));
@@ -1168,8 +1271,8 @@ mod tests {
                     &mut gpu.renderer,
                     &rows(top),
                     &look,
-                    (20, top).into(),
-                    whole,
+                    ((20, top).into(), whole),
+                    None,
                 )
                 .expect("the layer draws");
             for element in &elements {

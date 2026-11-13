@@ -514,7 +514,7 @@ impl Requests<MeridianCanvasManagerV1> for Manager {
                     );
                     return;
                 };
-                if self.0.get().borrow().fonts.contains_key(&handle) {
+                if self.0.get().borrow().has_font(handle) {
                     resource.post_error(
                         meridian_canvas_manager_v1::Error::HandleInUse,
                         format!("font {handle} exists"),
@@ -594,7 +594,7 @@ impl Manager {
         );
         match image {
             Ok(image) => {
-                self.0.get().borrow_mut().images.insert(handle, image);
+                self.0.get().borrow_mut().set_image(handle, image);
             }
             Err(error) => object.failed(error.to_string()),
         }
@@ -614,17 +614,17 @@ impl Manager {
             object.failed("the output shows nothing".to_owned());
             return;
         };
-        self.0.get().borrow_mut().capturing.insert(handle);
+        self.0.get().borrow_mut().capture(handle);
         let resources = Arc::clone(&self.0);
         let made = Box::new(move |made: Result<Texture, &'static str>| {
             let mut kept = resources.get().borrow_mut();
-            if !kept.capturing.remove(&handle) || !object.is_alive() {
+            if !kept.captured(handle) || !object.is_alive() {
                 return;
             }
             match made {
                 Ok(texture) => {
                     let (width, height) = texture.size();
-                    kept.images.insert(
+                    kept.set_image(
                         handle,
                         Image {
                             texture,
@@ -657,7 +657,7 @@ impl Manager {
     ) {
         let face = state.fonts.open(&asked);
         let reading = face.is_none();
-        self.0.get().borrow_mut().fonts.insert(handle, face);
+        self.0.get().borrow_mut().set_font(handle, face);
         if !reading {
             return;
         }
@@ -671,11 +671,7 @@ impl Manager {
                 }
                 match opened {
                     Ok(face) => {
-                        resources
-                            .get()
-                            .borrow_mut()
-                            .fonts
-                            .insert(handle, Some(face));
+                        resources.get().borrow_mut().set_font(handle, Some(face));
                         state.queue_frame();
                     }
                     Err(reason) => told.failed(reason.to_string()),
@@ -937,7 +933,7 @@ impl Requests<MeridianCanvasFontV1> for FontObject {
     }
 
     fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &MeridianCanvasFontV1) {
-        self.resources.get().borrow_mut().fonts.remove(&self.handle);
+        self.resources.get().borrow_mut().remove_font(self.handle);
     }
 }
 
@@ -960,8 +956,6 @@ impl Requests<MeridianCanvasImageV1> for ImageObject {
     }
 
     fn destroyed(&self, _state: &mut State, _client: ClientId, _resource: &MeridianCanvasImageV1) {
-        let mut resources = self.resources.get().borrow_mut();
-        resources.images.remove(&self.handle);
-        resources.capturing.remove(&self.handle);
+        self.resources.get().borrow_mut().remove_image(self.handle);
     }
 }

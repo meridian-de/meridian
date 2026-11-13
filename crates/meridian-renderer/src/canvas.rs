@@ -498,6 +498,14 @@ fn faded(
     kept
 }
 
+#[derive(Default)]
+struct Over {
+    tiles: Option<(Point<i32, Physical>, Rectangle<i32, Physical>)>,
+    source: Option<layer::Source>,
+    kept: Option<[f32; 4]>,
+    within: Option<Rectangle<i32, Physical>>,
+}
+
 struct Building<'a, 'b> {
     canvas: &'a Model,
     resources: &'a Resources,
@@ -757,6 +765,99 @@ impl Building<'_, '_> {
         }
     }
 
+    fn children(
+        &mut self,
+        children: &[NodeId],
+        placed: Placing,
+        (depth, within): (usize, Option<Rectangle<i32, Physical>>),
+        drawn: &mut Vec<OutputElement>,
+    ) -> bool {
+        let panes = self.glass.len();
+        let spinning = std::mem::take(&mut self.spinning);
+        let shown_bounds = self.bounds;
+        if let Some(within) = within {
+            self.bounds = within;
+            for &child in children {
+                if self.within_bounds(child, placed) {
+                    self.node(child, placed, depth + 1, drawn);
+                }
+            }
+        }
+        self.bounds = shown_bounds;
+        let held = self.glass.len() == panes && !self.spinning;
+        self.spinning |= spinning;
+        held
+    }
+
+    fn over(
+        &mut self,
+        id: NodeId,
+        group: &Group,
+        placed: Placing,
+        cut: Option<Rectangle<i32, Physical>>,
+        (bounds, unscaled): (Rectangle<i32, Physical>, bool),
+    ) -> Over {
+        let canvas = self.canvas;
+        let Ok(node) = canvas.tree.get(id) else {
+            return Over::default();
+        };
+        // Pictured in tiles, what is in it may show anywhere the tiles that
+        // show reach, and is drawn that far: else what is at the edge of
+        // what shows would change as it moves, and every tile it is in.
+        let widest = group.clip.map_or([0.0; 4], |clip| {
+            [clip.fade.x, clip.fade.x, clip.fade.y, clip.fade.y]
+        });
+        let widest = look(group, placed, self.spot, self.painting, widest);
+        let tiles = (unscaled && widest.cut_only())
+            .then(|| self.tiles_origin(node.children(), placed))
+            .zip(cut)
+            .map(|(origin, cut)| (origin.unwrap_or(cut.loc), cut));
+        // Its tiles drawn from what it still is, what is in it is drawn only
+        // where tiles come into sight, and fades as it did.
+        let source = tiles
+            .filter(|_| !self.reach.moves(id))
+            .map(|_| self.source(node.changed(), placed));
+        let kept = source.zip(tiles).and_then(|(source, (origin, cut))| {
+            let layer = self.layers.of(id, self.painting.now);
+            Some((
+                layer.kept_from(&source)?,
+                layer.missing(origin, cut, bounds),
+            ))
+        });
+        // What its blur and shadows spread into sight is drawn too.
+        let within = match &kept {
+            Some((_, missing)) => missing.iter().copied().reduce(Rectangle::merge),
+            None => Some(
+                tiles
+                    .and_then(|(origin, cut)| layer::tiles_cover(origin, cut, bounds))
+                    .unwrap_or_else(|| layer::grown(bounds, widest.spill())),
+            ),
+        };
+        Over {
+            tiles,
+            source,
+            kept: kept.map(|(fade, _)| fade),
+            within,
+        }
+    }
+
+    fn source(&self, changed: u64, placed: Placing) -> layer::Source {
+        let painting = self.painting;
+        layer::Source {
+            changed,
+            resources: self.resources.changes(),
+            icons: painting.icons.changes(),
+            hinting: painting.glyphs.hinting(),
+            scale: (
+                placed.scale.0 * self.spot.scale.x,
+                placed.scale.1 * self.spot.scale.y,
+            ),
+            within_pixel: (self.spot.origin.x.fract(), self.spot.origin.y.fract()),
+            target: *painting.target,
+            display: painting.display,
+        }
+    }
+
     fn within_bounds(&self, id: NodeId, placing: Placing) -> bool {
         if placing.scale.0 <= 0.0 || placing.scale.1 <= 0.0 {
             return true;
@@ -809,39 +910,32 @@ impl Building<'_, '_> {
         let cut = group
             .clip
             .map(|clip| (clip, self.spot.physical(placed.rect(clip.rect))));
-        // Pictured in tiles, what is in it may show anywhere the tiles that
-        // show reach, and is drawn that far: else what is at the edge of
-        // what shows would change as it moves, and every tile it is in.
-        let widest = group.clip.map_or([0.0; 4], |clip| {
-            [clip.fade.x, clip.fade.x, clip.fade.y, clip.fade.y]
-        });
-        let widest = look(group, placed, self.spot, self.painting, widest);
-        let tiles = (resize.is_none() && widest.cut_only())
-            .then(|| self.tiles_origin(node.children(), placed))
-            .zip(cut)
-            .map(|(origin, (_, cut))| (origin.unwrap_or(cut.loc), cut));
-        // What its blur and shadows spread into sight is drawn too.
-        let within = tiles
-            .and_then(|(origin, cut)| layer::tiles_cover(origin, cut, bounds))
-            .unwrap_or_else(|| layer::grown(bounds, widest.spill()));
-        let shown_bounds = std::mem::replace(&mut self.bounds, within);
+        let Over {
+            tiles,
+            source,
+            kept,
+            within,
+        } = self.over(
+            id,
+            group,
+            placed,
+            cut.map(|(_, cut)| cut),
+            (bounds, resize.is_none()),
+        );
         let panes_before = self.glass.len();
         // What is in it goes straight into `drawn`, so that an element is
         // not copied again at every group above it.
         let (first, cuts) = (drawn.len(), self.cuts.len());
-        for &child in node.children() {
-            if self.within_bounds(child, placed) {
-                self.node(child, placed, depth + 1, drawn);
-            }
-        }
-        self.bounds = shown_bounds;
+        let held = self.children(node.children(), placed, (depth, within), drawn);
         if let Some((_, resize)) = resize {
             for pane in &mut self.glass[panes_before..] {
                 resize.pane(pane);
             }
         }
         let mut fade = [0.0; 4];
-        if let Some((clip, cut)) = cut {
+        if let Some(faded) = kept {
+            fade = faded;
+        } else if let Some((clip, cut)) = cut {
             let widths = (
                 f64::from(clip.fade.x) * placed.scale.0 * self.spot.scale.x,
                 f64::from(clip.fade.y) * placed.scale.1 * self.spot.scale.y,
@@ -887,7 +981,13 @@ impl Building<'_, '_> {
         self.rasterize();
         let layer = self.layers.of(id, self.painting.now);
         let elements = match tiles.filter(|_| pictured) {
-            Some((origin, _)) => layer.tiled(self.renderer, &inner, &look, origin, bounds),
+            Some((origin, _)) => layer.tiled(
+                self.renderer,
+                &inner,
+                &look,
+                (origin, bounds),
+                source.filter(|_| held),
+            ),
             None => layer.elements(self.renderer, inner, &look, bounds, resize.is_some()),
         };
         match elements {
@@ -2298,5 +2398,423 @@ mod tests {
         let alpha = |x: usize, y: usize| pixels[(y * DISPLAY.0 as usize + x) * 4 + 3];
         assert!(alpha(70, 10) > 0, "the blur of a shadow above reaches down");
         assert!(alpha(210, 30) > 200, "a group above casts its shadow down");
+    }
+
+    fn card_row(row: u32, color: [f32; 4]) -> meridian_canvas::Edit {
+        meridian_canvas::Edit::Node {
+            id: node_id(10 + row),
+            node: NodeData::Rectangle(Filled {
+                rect: Rect {
+                    x: 20.0,
+                    y: row as f32 * 66.0 + 10.0,
+                    width: 260.0,
+                    height: 50.0,
+                },
+                radii: [0.0; 4],
+                color,
+                bottom: None,
+                border: None,
+            }),
+        }
+    }
+
+    fn shade(row: u32) -> [f32; 4] {
+        let shade = (row % 5) as f32 / 5.0;
+        [shade, 1.0 - shade, 0.5, 1.0]
+    }
+
+    fn card(scrolled: f32, more: Vec<(u32, NodeData)>) -> Model {
+        let mut edits = vec![
+            moved_to(scrolled),
+            meridian_canvas::Edit::Node {
+                id: node_id(3),
+                node: NodeData::Group(Group {
+                    clip: Some(meridian_canvas::Clip {
+                        rect: Rect {
+                            x: 10.0,
+                            y: 0.0,
+                            width: 280.0,
+                            height: 40.0 * 66.0,
+                        },
+                        radii: [12.0; 4],
+                        fade: At { x: 0.0, y: 0.0 },
+                    }),
+                    ..Group::default()
+                }),
+            },
+        ];
+        edits.extend((0..40).map(|row| card_row(row, shade(row))));
+        let mut children: Vec<NodeId> = (0..40).map(|row| node_id(10 + row)).collect();
+        for (number, node) in more {
+            edits.push(meridian_canvas::Edit::Node {
+                id: node_id(number),
+                node,
+            });
+            children.push(node_id(number));
+        }
+        edits.extend([
+            meridian_canvas::Edit::Children {
+                group: node_id(3),
+                children,
+            },
+            meridian_canvas::Edit::Children {
+                group: node_id(2),
+                children: vec![node_id(3)],
+            },
+        ]);
+        tree(edits, vec![node_id(2)])
+    }
+
+    fn moved_to(scrolled: f32) -> meridian_canvas::Edit {
+        meridian_canvas::Edit::Node {
+            id: node_id(2),
+            node: NodeData::Group(Group {
+                translation: At {
+                    x: 0.0,
+                    y: -scrolled,
+                },
+                ..Group::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn a_card_shows_what_changed_in_it_in_sight_or_out_of_it() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let resources = Resources::default();
+        let now = Instant::now();
+        let mut pixels_of = |model: &mut Model| {
+            let drawn = elements(
+                model,
+                &resources,
+                &mut gpu.renderer,
+                at_one(),
+                painting_at(now, &drawing),
+            );
+            shown(&mut gpu, drawn)
+        };
+        let mut model = card(0.0, Vec::new());
+        // Its second tile drawn, then kept out of sight.
+        for scrolled in [0.0, 300.0, 0.0] {
+            model
+                .tree
+                .apply(moved_to(scrolled), &mut Vec::new())
+                .expect("moved");
+            pixels_of(&mut model);
+        }
+        let red = [1.0, 0.0, 0.0, 1.0];
+        let blue = [0.0, 0.0, 1.0, 1.0];
+        model
+            .tree
+            .apply(card_row(3, red), &mut Vec::new())
+            .expect("set");
+        model
+            .tree
+            .apply(card_row(10, blue), &mut Vec::new())
+            .expect("set");
+        let mut fresh = card(0.0, vec![]);
+        fresh
+            .tree
+            .apply(card_row(3, red), &mut Vec::new())
+            .expect("set");
+        fresh
+            .tree
+            .apply(card_row(10, blue), &mut Vec::new())
+            .expect("set");
+        assert!(
+            pixels_of(&mut model) == pixels_of(&mut fresh),
+            "a row in sight changed"
+        );
+        model
+            .tree
+            .apply(moved_to(300.0), &mut Vec::new())
+            .expect("moved");
+        fresh
+            .tree
+            .apply(moved_to(300.0), &mut Vec::new())
+            .expect("moved");
+        let mut drawn_once = card(300.0, vec![]);
+        drawn_once
+            .tree
+            .apply(card_row(3, red), &mut Vec::new())
+            .expect("set");
+        drawn_once
+            .tree
+            .apply(card_row(10, blue), &mut Vec::new())
+            .expect("set");
+        let expected = pixels_of(&mut drawn_once);
+        assert!(
+            pixels_of(&mut model) == expected,
+            "a row changed out of sight comes into it"
+        );
+    }
+
+    #[test]
+    fn a_card_shows_an_image_it_holds_as_the_image_changes() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let now = Instant::now();
+        let image = NodeData::Image(Image {
+            rect: Rect {
+                x: 40.0,
+                y: 100.0,
+                width: 80.0,
+                height: 80.0,
+            },
+            image: meridian_canvas::ImageId(1),
+            source: None,
+            radii: [0.0; 4],
+            blocks: 0,
+        });
+        let filled =
+            |renderer: &mut Renderer, resources: &mut Resources, [blue, green, red]: [u8; 3]| {
+                let pixels: Vec<u8> = [blue, green, red, 255].repeat(16 * 16);
+                let texture = renderer
+                    .import_memory(
+                        &pixels,
+                        drm_fourcc::DrmFourcc::Argb8888 as u32,
+                        (16, 16),
+                        64,
+                        false,
+                    )
+                    .expect("an image");
+                resources.set_image(
+                    1,
+                    model::Image {
+                        texture,
+                        held: None,
+                    },
+                );
+            };
+        let mut resources = Resources::default();
+        filled(&mut gpu.renderer, &mut resources, [0, 0, 255]);
+        let mut model = card(0.0, vec![(60, image.clone())]);
+        let drawn = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+        let before = shown(&mut gpu, drawn);
+        filled(&mut gpu.renderer, &mut resources, [255, 0, 0]);
+        let drawn = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+        let after = shown(&mut gpu, drawn);
+        let mut fresh = card(0.0, vec![(60, image)]);
+        let drawn = elements(
+            &mut fresh,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+        assert!(after != before, "the image changed");
+        assert!(
+            after == shown(&mut gpu, drawn),
+            "it shows the image as it is"
+        );
+    }
+
+    #[test]
+    fn what_a_card_holds_that_goes_on_by_itself_is_drawn_every_time() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let resources = Resources::default();
+        let rect = Rect {
+            x: 40.0,
+            y: 100.0,
+            width: 60.0,
+            height: 60.0,
+        };
+        let spinner = NodeData::Spinner(meridian_canvas::Spinner {
+            rect,
+            color: [1.0; 4],
+        });
+        let glass = NodeData::Glass(meridian_canvas::Glass {
+            rect,
+            radii: [8.0; 4],
+            opacity: 1.0,
+            contrast: meridian_canvas::Contrast::None,
+            frost: 1,
+        });
+        let start = Instant::now();
+        let mut spinning = card(0.0, vec![(60, spinner)]);
+        let mut glazed = card(0.0, vec![(60, glass)]);
+        for frame in 0..3 {
+            let now = start + std::time::Duration::from_millis(frame * 16);
+            for model in [&mut spinning, &mut glazed] {
+                elements(
+                    model,
+                    &resources,
+                    &mut gpu.renderer,
+                    at_one(),
+                    painting_at(now, &drawing),
+                );
+            }
+            assert!(spinning.spinning, "the spinner turns at frame {frame}");
+            assert_eq!(glazed.glass.len(), 1, "the glass shows at frame {frame}");
+        }
+    }
+
+    #[test]
+    fn a_row_on_its_way_in_a_card_is_drawn_where_it_is() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let resources = Resources::default();
+        let now = Instant::now();
+        let mut model = card(0.0, Vec::new());
+        elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+        let mut bytes = Vec::new();
+        meridian_canvas::Edit::Animate(meridian_canvas::Animation {
+            node: node_id(12),
+            channel: Channel::Bounds,
+            target: [120.0, 142.0, 100.0, 50.0],
+            velocity: None,
+            curve: meridian_canvas::Curve::Spring { response: 1.0 },
+            cookie: 0,
+        })
+        .write(&mut bytes);
+        model.apply(&bytes, now, model::Pace::default());
+        let sooner = now + std::time::Duration::from_millis(100);
+        elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(sooner, &drawing),
+        );
+        let later = now + std::time::Duration::from_millis(200);
+        let row = &model.tree.get(node_id(12)).expect("the row").data;
+        let shown_row = model
+            .shown(node_id(12), row, later, Drives::default())
+            .into_owned();
+        let drawn = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(later, &drawing),
+        );
+        let mut fresh = card(0.0, Vec::new());
+        fresh
+            .tree
+            .apply(
+                meridian_canvas::Edit::Node {
+                    id: node_id(12),
+                    node: shown_row,
+                },
+                &mut Vec::new(),
+            )
+            .expect("set");
+        let expected = elements(
+            &mut fresh,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(later, &drawing),
+        );
+        assert!(shown(&mut gpu, drawn) == shown(&mut gpu, expected));
+    }
+
+    fn written(resources: &mut Resources) -> (u32, NodeData) {
+        use skrifa::MetadataProvider;
+
+        const SANS: &str = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf";
+        let bytes = std::fs::read(SANS).expect("Adwaita Sans installed");
+        let face = crate::face::Face::of(
+            &meridian_text::FontData::new(meridian_text::Blob::from(bytes), 0),
+            &[],
+        )
+        .expect("a face");
+        let glyphs = "Keyboard"
+            .chars()
+            .zip(0..)
+            .map(|(letter, at)| meridian_canvas::Glyph {
+                id: face.font().charmap().map(letter).expect("a glyph").to_u32(),
+                offset: At {
+                    x: at as f32 * 9.0,
+                    y: 0.0,
+                },
+            })
+            .collect();
+        resources.set_font(1, Some(std::sync::Arc::new(face)));
+        let text = NodeData::Text(Text {
+            origin: At { x: 40.0, y: 120.0 },
+            font: meridian_canvas::FontId(1),
+            size: 15.0,
+            color: [0.0, 0.0, 0.0, 1.0],
+            glyphs,
+        });
+        (60, text)
+    }
+
+    #[test]
+    fn a_card_moved_by_part_of_a_pixel_is_drawn_where_it_is() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let mut resources = Resources::default();
+        let text = written(&mut resources);
+        let now = Instant::now();
+        let mut model = card(0.0, vec![text.clone()]);
+        elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+        let half = Spot {
+            origin: Point::from((0.5, 0.5)),
+            ..at_one()
+        };
+        let drawn = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            half,
+            painting_at(now, &drawing),
+        );
+        let expected = elements(
+            &mut card(0.0, vec![text]),
+            &resources,
+            &mut gpu.renderer,
+            half,
+            painting_at(now, &drawing),
+        );
+        assert!(shown(&mut gpu, drawn) == shown(&mut gpu, expected));
+    }
+
+    #[test]
+    fn a_scroll_view_at_rest_fades_as_it_did() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let resources = Resources::default();
+        let now = Instant::now();
+        let mut model = scrolled(40.0);
+        let mut frames = Vec::new();
+        for _ in 0..3 {
+            let drawn = elements(
+                &mut model,
+                &resources,
+                &mut gpu.renderer,
+                at_one(),
+                painting_at(now, &drawing),
+            );
+            frames.push(shown(&mut gpu, drawn));
+        }
+        assert!(frames[0] == frames[1] && frames[1] == frames[2]);
     }
 }
