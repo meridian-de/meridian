@@ -1255,6 +1255,22 @@ fn keys_typed_on_after_a_resize_do_not_hold_the_window_back_from_fitting() {
 }
 
 #[test]
+fn floating_keys_with_no_place_kept_stand_in_the_middle() {
+    let keyboard = Keyboard::start_with(Session::builder().setting(
+        "org/meridian/keyboard",
+        "mode-landscape",
+        "'floating'",
+    ));
+    keyboard.bring_up();
+    let display = keyboard.display_width();
+    let (left, _, right, _) = keyboard.plate();
+    assert!(
+        (left - (display - right)).abs() <= 1,
+        "plate from {left} to {right} on a display {display} wide"
+    );
+}
+
+#[test]
 fn the_floating_keys_follow_their_handle_and_stay_where_let_go() {
     let keyboard = Keyboard::start_with(Session::builder().setting(
         "org/meridian/keyboard",

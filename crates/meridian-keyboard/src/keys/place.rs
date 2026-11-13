@@ -190,7 +190,9 @@ impl Keys {
             .row
             .unwrap_or(FLOATING_ROW)
             .clamp(ROW_LOWEST, ROW_TALLEST);
-        let left = floating.left.unwrap_or((display.width - width) / 2);
+        let left = floating
+            .left
+            .unwrap_or((display.width - floating_surface_width(width)) / 2);
         let bottom = floating.bottom.unwrap_or(FLOATING_ABOVE);
         (left, bottom, width, row)
     }
@@ -236,8 +238,7 @@ impl Keys {
         let mut height = PADDING.top + TOOLBAR_HEIGHT + TOOLBAR_BELOW + rows * row + PADDING.bottom;
         let width = if self.mode == Mode::Floating {
             height += HANDLE + FLOATING_MARGIN.top + FLOATING_MARGIN.bottom;
-            let keys = (self.floating_now(display).2 as f32).max(TOOLBAR_WIDTH);
-            keys + PADDING.left + PADDING.right + FLOATING_MARGIN.left + FLOATING_MARGIN.right
+            floating_surface_width(self.floating_now(display).2) as f32
         } else {
             height += self.docked_gap(display) as f32 + self.strip(display);
             display.width as f32
@@ -558,6 +559,14 @@ pub fn one_handed_width(display: &Output) -> i32 {
 
 fn suited_row(display: &Output) -> f64 {
     (f64::from(display.height) * 0.07).clamp(44.0, 72.0)
+}
+
+/// How wide a floating surface is round keys `keys` wide: the plate's
+/// padding and the room round it for its shadow.
+fn floating_surface_width(keys: i32) -> i32 {
+    let keys = (keys as f32).max(TOOLBAR_WIDTH);
+    (keys + PADDING.left + PADDING.right + FLOATING_MARGIN.left + FLOATING_MARGIN.right).ceil()
+        as i32
 }
 
 fn on_display(display: &Output, at: (f32, f32), frame: Frame) -> (f32, f32) {
