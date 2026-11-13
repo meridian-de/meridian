@@ -43,6 +43,9 @@ impl History {
     fn copy(&self, text: &str) {
         self.copier.copy(text);
         self.copier.wait_read(text);
+        wait_until(&format!("{text:?} kept"), || {
+            entries(&self.session).first().map(String::as_str) == Some(text)
+        });
     }
 
     /// Whether the card is under the pointer, in its padding.
@@ -284,13 +287,25 @@ fn an_entry_that_is_a_colour_has_a_dot_of_it_at_the_right() {
     history.copy("#00ff00");
     history.copy("rgb(0, 0, 255)");
     history.open();
-    let shot = history.session.compositor().screenshot();
+    let compositor = history.session.compositor();
     // At the right end of each row, a row under the other.
     let (x, y) = POINTER;
-    let dot = |row: i32| shot.pixel(x + 439, y + 76 + row * 41);
-    assert!(close_to(dot(0), [0, 0, 0xFF], 8), "{:?}", dot(0));
-    assert!(close_to(dot(1), [0, 0xFF, 0], 8), "{:?}", dot(1));
-    assert!(close_to(dot(2), CARD, 8), "{:?}", dot(2));
+    let dots = || {
+        let shot = compositor.screenshot();
+        [0, 1, 2].map(|row| shot.pixel(x + 439, y + 76 + row * 41))
+    };
+    let shown = |[blue, green, plain]: [[u8; 3]; 3]| {
+        close_to(blue, [0, 0, 0xFF], 8)
+            && close_to(green, [0, 0xFF, 0], 8)
+            && close_to(plain, CARD, 8)
+    };
+    let mut seen = dots();
+    let deadline = std::time::Instant::now() + meridian_testing::PATIENCE;
+    while !shown(seen) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        seen = dots();
+    }
+    assert!(shown(seen), "{seen:?}");
 }
 
 #[test]
