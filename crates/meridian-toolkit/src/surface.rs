@@ -60,7 +60,7 @@ use crate::{
         meridian_canvas_v1::{self, MeridianCanvasV1},
     },
     seat::Input,
-    view::{Align, Cursor, Finger, Pulled, Side},
+    view::{Align, Cursor, Finger, Modifiers, Pulled, Side},
 };
 
 /// The most bytes of edits one request carries, inside Wayland's 4 KiB a
@@ -177,7 +177,7 @@ pub(crate) struct Told {
     close_asked: bool,
     orphaned: bool,
     keeps_shortcuts: bool,
-    shortcuts_taken_back: bool,
+    shortcuts_taken_back: Option<Modifiers>,
 }
 
 impl Told {
@@ -831,7 +831,7 @@ impl WindowSurface {
             inhibitor.destroy();
             let mut told = self.painted.told();
             told.keeps_shortcuts = false;
-            told.shortcuts_taken_back = false;
+            told.shortcuts_taken_back = None;
             return;
         }
         let shared = self.painted.display.shared();
@@ -852,8 +852,8 @@ impl WindowSurface {
         *inhibitor = made;
     }
 
-    pub(crate) fn take_shortcuts_taken_back(&self) -> bool {
-        std::mem::take(&mut self.painted.told().shortcuts_taken_back)
+    pub(crate) fn take_shortcuts_taken_back(&self) -> Option<Modifiers> {
+        self.painted.told().shortcuts_taken_back.take()
     }
 
     pub(crate) fn configured(&self) -> Option<(u32, u32)> {
@@ -1466,7 +1466,9 @@ impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, Shared> for Heard {
         match event {
             zwp_keyboard_shortcuts_inhibitor_v1::Event::Active => told.keeps_shortcuts = true,
             zwp_keyboard_shortcuts_inhibitor_v1::Event::Inactive => {
-                told.shortcuts_taken_back |= std::mem::take(&mut told.keeps_shortcuts);
+                if std::mem::take(&mut told.keeps_shortcuts) {
+                    told.shortcuts_taken_back = Some(heard.keys.modifiers());
+                }
             }
             _ => return,
         }

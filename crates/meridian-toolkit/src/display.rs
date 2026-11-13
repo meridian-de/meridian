@@ -71,7 +71,6 @@ use crate::{
         meridian_canvas_manager_v1::MeridianCanvasManagerV1,
     },
     seat,
-    view::Modifiers,
 };
 
 /// Why there is no connection to Meridian.
@@ -389,10 +388,6 @@ impl Display {
             .touchscreen_changed
             .borrow_mut()
             .push(Box::new(changed));
-    }
-
-    pub(crate) fn modifiers(&self) -> Modifiers {
-        self.0.heard.borrow().keys.modifiers()
     }
 
     pub(crate) fn pressed(&self) -> Option<(WlSeat, u32)> {

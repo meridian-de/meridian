@@ -1003,7 +1003,7 @@ impl<C: Component + 'static> Running<C> {
                 .leaving
                 .is_some_and(|cookie| settled.contains(&cookie));
             shown.ask_window(&self.display);
-            messages.extend(shown.window_told(&self.display));
+            messages.extend(shown.window_told());
         }
         leave(&mut state.shown, &mut messages);
         if let Some(taken) = taking {
@@ -1508,7 +1508,7 @@ impl<M> Shown<M> {
         Some(tell(name))
     }
 
-    fn window_told(&mut self, display: &Display) -> Vec<M>
+    fn window_told(&mut self) -> Vec<M>
     where
         M: Clone,
     {
@@ -1517,10 +1517,10 @@ impl<M> Shown<M> {
         };
         let mut told = Vec::new();
         surface.keep_shortcuts(self.told_shortcuts.is_some());
-        if surface.take_shortcuts_taken_back()
+        if let Some(held) = surface.take_shortcuts_taken_back()
             && let Some(taken_back) = &self.told_shortcuts
         {
-            told.push(taken_back(display.modifiers()));
+            told.push(taken_back(held));
         }
         if surface.take_close_asked() {
             told.extend(self.told_close.clone());
