@@ -56,10 +56,9 @@ impl TextInput {
         self.field(self.active.as_ref()?)
     }
 
-    /// Whether the field in use is of the app with `surface`.
-    pub fn in_app_of(&self, surface: &ObjectId) -> bool {
-        self.active_field()
-            .is_some_and(|field| field.object.id().same_client_as(surface))
+    /// Whether the field in use brings keys of its own on the screen.
+    pub fn active_has_own_keys(&self) -> bool {
+        self.active_field().is_some_and(Field::has_own_keys)
     }
 
     /// The surface the field in use is on, and where on it the text cursor
@@ -189,6 +188,7 @@ impl State {
         };
         let said = std::mem::take(&mut field.pending);
         let enabling = said.enabled == Some(true);
+        let had_own_keys = !enabling && field.has_own_keys();
         // Enabled, a field starts over from what it says now.
         field.state = if enabling {
             Said::default().then(said)
@@ -218,8 +218,9 @@ impl State {
             (true, true) => self.tell_method(),
             _ => {}
         }
-        if enabling && self.shell.text_input.active.as_ref() == Some(id) {
-            self.text_field_enabled();
+        let active = self.shell.text_input.active.as_ref() == Some(id);
+        if active && !had_own_keys && self.shell.text_input.active_has_own_keys() {
+            self.keys_not_wanted();
         }
         self.place_method_popups();
     }
@@ -256,12 +257,12 @@ impl State {
     }
 
     fn tell_method(&mut self) {
-        let said = self
-            .shell
-            .text_input
-            .active_field()
-            .map(|field| field.state.clone());
-        self.text_field_in_use(said.is_some());
+        let active = self.shell.text_input.active_field();
+        let (said, in_use) = (
+            active.map(|field| field.state.clone()),
+            active.map(|field| field.object.id()),
+        );
+        self.text_field_in_use(in_use);
         let Some(method) = &mut self.shell.text_input.method else {
             return;
         };
@@ -320,6 +321,12 @@ impl Field {
             activated_on: None,
             preediting: false,
         }
+    }
+
+    fn has_own_keys(&self) -> bool {
+        self.state
+            .content
+            .is_some_and(|(hint, _)| hint.contains(ContentHint::OnScreenInputProvided))
     }
 
     fn enter(&self, surface: &WlSurface) {

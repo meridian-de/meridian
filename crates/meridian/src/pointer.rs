@@ -304,7 +304,6 @@ impl State {
         }
         if state == ButtonState::Pressed {
             self.super_tap = SuperTap::Up;
-            self.pressed_by_finger(None);
             if self.close_menus_elsewhere(self.shell.pointer, time)
                 || self.press_lost_stream(self.shell.pointer)
                 || self.press_rotate_button(self.shell.pointer)

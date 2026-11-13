@@ -1,10 +1,12 @@
 //! The text field with the focus, told to input methods through the seat's
 //! text input while it is on the surface: enabled, with the field's text,
 //! purpose and caret as they change, and enabled again as the field is
-//! pressed, which brings the on-screen keys up for a finger.
+//! pressed. Enabled while the seat's last press was a finger's, it asks for
+//! the on-screen keys.
 
 use meridian_canvas::NodeId;
 use meridian_text::Typesetter;
+use wayland_client::Proxy;
 use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
     ChangeCause, ContentHint, ContentPurpose, ZwpTextInputV3,
 };
@@ -99,6 +101,10 @@ impl TextInput {
         }
         told.send(&object, before, by_method);
         seat::commit(&object);
+        // The field in use once committed, the keys are asked for it.
+        if enable && object.version() >= 2 && seat::pressed_by_finger(&object) {
+            object.show_input_panel();
+        }
         self.told = Some((id, told));
         true
     }

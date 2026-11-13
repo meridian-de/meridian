@@ -195,6 +195,20 @@ pub struct Solid {
     /// Its text field speaks the older text-input, version 1, as browsers
     /// do.
     pub old_text_field: bool,
+    /// Its text field speaks the second version of text-input 3, which
+    /// says when the on-screen keyboard is wanted.
+    pub newer_text_field: bool,
+    /// Its text field asks for the on-screen keyboard as a finger lifts
+    /// from its window, as toolkits do for a tap on a field, and for it to
+    /// go at a click.
+    pub asking_for_keys: bool,
+    /// Its text field has keys of its own on the screen.
+    pub own_keys: bool,
+    /// The right half of its window is a second text field, with keys of
+    /// its own on the screen; a finger coming down on either half moves
+    /// its one text-input to that field, disabling and enabling it again
+    /// as toolkits do.
+    pub keypad_field: bool,
     /// Where its text field's cursor is on its window.
     pub text_cursor: (i32, i32, i32, i32),
     /// Its text field's cursor goes across with a finger moving on it, as a
@@ -404,6 +418,10 @@ impl Solid {
             gestures: false,
             text_field: false,
             old_text_field: false,
+            newer_text_field: false,
+            asking_for_keys: false,
+            own_keys: false,
+            keypad_field: false,
             text_cursor: TEXT_CURSOR,
             text_cursor_following: false,
             pointing_popup: false,
@@ -798,6 +816,28 @@ impl Solid {
         self.with_text_field()
     }
 
+    pub fn with_newer_text_field(mut self) -> Self {
+        self.newer_text_field = true;
+        self.with_text_field()
+    }
+
+    pub fn asking_for_keys(mut self) -> Self {
+        self.asking_for_keys = true;
+        self
+    }
+
+    /// Has keys of its own on the screen, saying so over the second
+    /// version of text-input 3.
+    pub fn with_own_keys(mut self) -> Self {
+        self.own_keys = true;
+        self.with_newer_text_field()
+    }
+
+    pub fn with_keypad_field(mut self) -> Self {
+        self.keypad_field = true;
+        self.with_text_field()
+    }
+
     pub fn hearing_gestures(mut self) -> Self {
         self.gestures = true;
         self.hearing_pointer()
@@ -1046,7 +1086,13 @@ fn client(options: Solid, stream: UnixStream, heard: Option<Sender<Heard>>) {
         relative_pointers: globals.bind(&handle, 1..=1, ()).ok(),
         timestamps: globals.bind(&handle, 1..=1, ()).ok(),
         gestures: globals.bind(&handle, 1..=3, ()).ok(),
-        text_inputs: globals.bind(&handle, 1..=1, ()).ok(),
+        text_inputs: globals
+            .bind(
+                &handle,
+                1..=if options.newer_text_field { 2 } else { 1 },
+                (),
+            )
+            .ok(),
         old_text_inputs: globals.bind(&handle, 1..=1, ()).ok(),
         old_text_input: None,
         text_input: None,
@@ -2350,6 +2396,26 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Client {
 }
 
 impl Client {
+    fn ask_for_keys(&self, up: bool) {
+        if let Some(field) = &self.old_text_input {
+            if up {
+                field.show_input_panel();
+            } else {
+                field.hide_input_panel();
+            }
+        } else if let Some(field) = self
+            .text_input
+            .as_ref()
+            .filter(|field| field.version() >= 2)
+        {
+            if up {
+                field.show_input_panel();
+            } else {
+                field.hide_input_panel();
+            }
+        }
+    }
+
     fn hear_composed(&mut self) {
         if let Some((before, after)) = self.deleting.take() {
             self.hear(Heard::Deleted { before, after });
@@ -2613,6 +2679,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Client {
         } = event
         {
             client.hear(Heard::Pressed { serial });
+            if client.options.asking_for_keys {
+                client.ask_for_keys(false);
+            }
             let popup =
                 client.options.menu || client.options.layered.is_some_and(|layered| layered.popup);
             if popup && client.windows.len() == 1 {
@@ -2640,6 +2709,25 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
                 device: "touch",
                 millis: time,
             });
+        }
+        if let wl_touch::Event::Up { .. } = event
+            && client.options.asking_for_keys
+        {
+            client.ask_for_keys(true);
+        }
+        if let (wl_touch::Event::Down { x, .. }, Some(text_input)) = (&event, &client.text_input)
+            && client.options.keypad_field
+        {
+            let hint = if *x >= f64::from(client.options.size.0) / 2.0 {
+                zwp_text_input_v3::ContentHint::OnScreenInputProvided
+            } else {
+                zwp_text_input_v3::ContentHint::None
+            };
+            text_input.disable();
+            text_input.commit();
+            text_input.enable();
+            text_input.set_content_type(hint, zwp_text_input_v3::ContentPurpose::Normal);
+            text_input.commit();
         }
         if let wl_touch::Event::Down { serial, .. } = event {
             client.hear(Heard::Touched { serial });
@@ -2951,10 +3039,12 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for Client {
         match event {
             zwp_text_input_v3::Event::Enter { .. } => {
                 text_input.enable();
-                text_input.set_content_type(
-                    zwp_text_input_v3::ContentHint::None,
-                    zwp_text_input_v3::ContentPurpose::Normal,
-                );
+                let hint = if client.options.own_keys {
+                    zwp_text_input_v3::ContentHint::OnScreenInputProvided
+                } else {
+                    zwp_text_input_v3::ContentHint::None
+                };
+                text_input.set_content_type(hint, zwp_text_input_v3::ContentPurpose::Normal);
                 let (x, y, width, height) = client.options.text_cursor;
                 text_input.set_cursor_rectangle(x, y, width, height);
                 text_input.commit();

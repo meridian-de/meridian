@@ -374,6 +374,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                     && let Some(seat) = &pointing.seat
                 {
                     heard.pressed = Some((seat.clone(), serial));
+                    pressed_by(seat, false);
                 }
                 if closes_menus(heard, &mut pointing, button, state) {
                     return;
@@ -587,6 +588,7 @@ impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
                 y,
             } => {
                 heard.pressed = Some((seat.clone(), serial));
+                pressed_by(seat, true);
                 let at = happened(time, stamps.take());
                 // Its moves and lift go nowhere either, its surface unknown.
                 if surface::close_menus_beside(heard, &surface) {
@@ -755,6 +757,9 @@ impl Dispatch<WlKeyboard, ()> for Heard {
                 let pressed = state == KeyState::Pressed;
                 if pressed {
                     heard.keys.serial = Some(serial);
+                    for seat in &heard.seats {
+                        pressed_by(seat, false);
+                    }
                 }
                 let (Some(surface), Some(keystroke)) = (
                     heard.keys.focus.clone(),
@@ -824,13 +829,45 @@ fn read_keymap(fd: OwnedFd, size: usize) -> Option<xkb::Keymap> {
     )
 }
 
-/// A seat's text input: the surface it is on, the commits sent on it, and
-/// what an input method composed since it last said done.
+/// A seat's text input: the surface it is on, the commits sent on it, what
+/// an input method composed since it last said done, and whether the seat's
+/// last press was a finger's.
 #[derive(Debug, Default)]
 pub(crate) struct Composing {
     on: Option<WlSurface>,
     commits: u32,
     composed: Composed,
+    by_finger: bool,
+}
+
+fn pressed_by(seat: &WlSeat, finger: bool) {
+    let text_input = seat.data::<Mutex<Devices>>().and_then(|devices| {
+        devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .text_input
+            .clone()
+    });
+    if let Some(composing) = text_input
+        .as_ref()
+        .and_then(|text_input| text_input.data::<Mutex<Composing>>())
+    {
+        composing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .by_finger = finger;
+    }
+}
+
+pub(crate) fn pressed_by_finger(text_input: &ZwpTextInputV3) -> bool {
+    text_input
+        .data::<Mutex<Composing>>()
+        .is_some_and(|composing| {
+            composing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .by_finger
+        })
 }
 
 pub(crate) fn commit(text_input: &ZwpTextInputV3) {

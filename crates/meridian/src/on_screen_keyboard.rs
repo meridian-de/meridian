@@ -1,9 +1,10 @@
 //! The on-screen keyboard: the layer surface meridian-keyboard shows its keys
 //! on, which is there at once as it comes up and fades out going down, as
-//! menus do. It comes up by itself as a text field comes into use after a
-//! finger touched its app, unless set to come up only when asked for; a
-//! key pressed on a hardware keyboard sends it down, as does the field going
-//! out of use.
+//! menus do. Unless set not to, it comes up by itself only as a text
+//! field's app asks for it; a field with keys of its own gets none. A key
+//! pressed on a hardware keyboard sends it down, as does the field going
+//! out of use, or a field of another app coming into use that does not want
+//! it.
 //!
 //! Up, the room it takes comes off what windows may fill, and windows
 //! filling the display are fitted above it; a floating window in use moves
@@ -32,7 +33,7 @@ use calloop::{
     timer::{TimeoutAction, Timer},
 };
 use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::Anchor;
-use wayland_server::{Resource, backend::ObjectId, protocol::wl_surface::WlSurface};
+use wayland_server::{Resource, backend::ObjectId};
 
 use meridian_motion::Animated;
 
@@ -58,8 +59,8 @@ pub fn keyboard_room(output: &Output) -> i32 {
 #[derive(Debug)]
 pub struct OnScreenKeyboard {
     shown: Animated,
-    touched: Option<ObjectId>,
-    field: bool,
+    field: Option<ObjectId>,
+    last_field: Option<ObjectId>,
     next_field: Option<RegistrationToken>,
     moved: Option<(WindowId, i32)>,
     roomed: Option<Output>,
@@ -71,8 +72,8 @@ impl Default for OnScreenKeyboard {
     fn default() -> Self {
         Self {
             shown: Animated::at(0.0),
-            touched: None,
-            field: false,
+            field: None,
+            last_field: None,
             next_field: None,
             moved: None,
             roomed: None,
@@ -330,19 +331,23 @@ impl State {
         self.move_back();
     }
 
-    pub(crate) fn pressed_by_finger(&mut self, surface: Option<&WlSurface>) {
-        self.shell.on_screen_keyboard.touched = surface.map(Resource::id);
-    }
-
-    pub(crate) fn text_field_in_use(&mut self, in_use: bool) {
+    pub(crate) fn text_field_in_use(&mut self, field: Option<ObjectId>) {
         let keyboard = &mut self.shell.on_screen_keyboard;
-        if std::mem::replace(&mut keyboard.field, in_use) == in_use {
+        if keyboard.field == field {
             return;
         }
         if let Some(waiting) = keyboard.next_field.take() {
             self.loop_handle.remove(waiting);
         }
-        if in_use || self.shell.desktop.behaviour.on_screen_keyboard_pinned {
+        let next = field
+            .as_ref()
+            .zip(keyboard.last_field.as_ref())
+            .is_some_and(|(field, last)| field.same_client_as(last));
+        keyboard.field.clone_from(&field);
+        if field.is_some() {
+            keyboard.last_field = field;
+        }
+        if next || !keyboard.up() || self.shell.desktop.behaviour.on_screen_keyboard_pinned {
             return;
         }
         let timer = self.loop_handle.insert_source(
@@ -362,19 +367,41 @@ impl State {
         }
     }
 
-    pub(crate) fn text_field_enabled(&mut self) {
-        let touched = self.shell.on_screen_keyboard.touched.as_ref();
-        if touched.is_some_and(|surface| self.shell.text_input.in_app_of(surface))
-            && self.shell.desktop.behaviour.on_screen_keyboard_opens
-        {
-            self.show_on_screen_keyboard(true);
+    pub(crate) fn keys_asked(&mut self, id: &ObjectId, up: bool) {
+        if self.shell.on_screen_keyboard.field.as_ref() != Some(id) {
+            return;
         }
+        if !up {
+            self.keys_not_wanted();
+        } else if self.shell.desktop.behaviour.on_screen_keyboard_opens
+            && !self.shell.text_input.active_has_own_keys()
+        {
+            self.keys_wanted();
+        }
+    }
+
+    fn keys_wanted(&mut self) {
+        if let Some(waiting) = self.shell.on_screen_keyboard.next_field.take() {
+            self.loop_handle.remove(waiting);
+        }
+        self.show_on_screen_keyboard(true);
+    }
+
+    /// The keys go down, the field in use not wanting them, unless pinned
+    /// up.
+    pub(crate) fn keys_not_wanted(&mut self) {
+        if self.shell.desktop.behaviour.on_screen_keyboard_pinned {
+            return;
+        }
+        if let Some(waiting) = self.shell.on_screen_keyboard.next_field.take() {
+            self.loop_handle.remove(waiting);
+        }
+        self.show_on_screen_keyboard(false);
     }
 
     /// A key pressed on a hardware keyboard, which types instead, unless
     /// the keys are pinned up.
     pub(crate) fn hardware_key_pressed(&mut self) {
-        self.pressed_by_finger(None);
         if !self.shell.desktop.behaviour.on_screen_keyboard_pinned {
             self.show_on_screen_keyboard(false);
         }
@@ -398,7 +425,11 @@ impl State {
     pub(crate) fn on_screen_keyboard_request(&mut self, switch: Option<Switch>) -> Response {
         if let Some(switch) = switch {
             let up = self.shell.on_screen_keyboard.up();
-            self.show_on_screen_keyboard(switch.apply(up));
+            if switch.apply(up) {
+                self.keys_wanted();
+            } else {
+                self.show_on_screen_keyboard(false);
+            }
         }
         Response::OnScreenKeyboard {
             shown: self.shell.on_screen_keyboard.up(),

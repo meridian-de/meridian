@@ -93,9 +93,7 @@ impl State {
         }
         self.put_pointer_away(time);
         self.finger_places.insert(id, at);
-        if self.touch_gesture_down(id, at, time) {
-            self.pressed_by_finger(None);
-        } else {
+        if !self.touch_gesture_down(id, at, time) {
             self.deliver_down(id, at, time);
         }
     }
@@ -124,11 +122,6 @@ impl State {
             }
             Finger::Nothing => {}
         }
-        let reached = match &finger {
-            Finger::Surface(hit, _) => Some(hit.0.clone()),
-            Finger::Untouched(_) => self.seat.pointer.focus_hit().map(|hit| hit.0.clone()),
-            Finger::Pointer | Finger::Nothing => None,
-        };
         if let Finger::Untouched(untouched) = &mut finger {
             untouched.long_press = self
                 .loop_handle
@@ -139,7 +132,6 @@ impl State {
                 .ok();
         }
         self.touches.insert(id, finger);
-        self.pressed_by_finger(reached.as_ref());
     }
 
     pub(crate) fn touch_moved(&mut self, id: u32, at: Point<f64, Logical>, time: InputTime) {

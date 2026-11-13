@@ -49,7 +49,8 @@ fn editor(session: &Session) -> (Running, WindowId) {
     let (client, window) = session.open_window(
         Solid::new("editor", EDITOR)
             .size(400, 200)
-            .with_text_field(),
+            .with_newer_text_field()
+            .asking_for_keys(),
     );
     session.move_window(window.id, 100, 40);
     session.settle();
@@ -107,6 +108,30 @@ fn a_text_field_touched_brings_it_up_and_a_key_typed_on_a_keyboard_sends_it_down
 }
 
 #[test]
+fn a_field_that_cannot_ask_for_it_gets_none_from_a_finger() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let (_other, other) = session.open_window(Solid::new("other", 0x3584E4).size(200, 100));
+    session.move_window(other.id, 600, 400);
+    let (_terminal, terminal) = session.open_window(
+        Solid::new("terminal", EDITOR)
+            .size(400, 200)
+            .with_text_field(),
+    );
+    session.move_window(terminal.id, 100, 40);
+    session.settle();
+    tap(&session, 700.0, 450.0);
+    session.settle();
+    tap(&session, 300.0, 140.0);
+    session.settle();
+    tap(&session, 300.0, 140.0);
+    session.settle();
+    std::thread::sleep(Duration::from_millis(300));
+    session.settle();
+    assert!(!shown(&session), "up for a field that cannot ask");
+}
+
+#[test]
 fn a_text_field_clicked_leaves_it_down() {
     let session = Session::start();
     let _keys = keyboard(&session);
@@ -135,11 +160,8 @@ fn not_opening_by_itself_a_text_field_touched_leaves_it_down_but_it_comes_up_whe
 fn a_field_coming_into_use_untouched_leaves_it_down() {
     let session = Session::start();
     let _keys = keyboard(&session);
-    let (_other, other) = session.open_window(
-        Solid::new("other editor", EDITOR)
-            .size(400, 200)
-            .with_text_field(),
-    );
+    let (_other, other) =
+        session.open_window(Solid::new("notes", EDITOR).size(400, 200).with_text_field());
     session.move_window(other.id, 520, 40);
     let (_touched, touched) = editor(&session);
     tap(&session, 300.0, 140.0);
@@ -161,7 +183,8 @@ fn going_from_one_text_field_to_another_it_stays_up() {
     let (_second, second) = session.open_window(
         Solid::new("other editor", EDITOR)
             .size(400, 200)
-            .with_text_field(),
+            .with_newer_text_field()
+            .asking_for_keys(),
     );
     session.move_window(second.id, 520, 40);
     session.settle();
@@ -173,6 +196,121 @@ fn going_from_one_text_field_to_another_it_stays_up() {
     while start.elapsed() < Duration::from_millis(500) {
         assert!(shown(&session), "down between the fields");
     }
+}
+
+#[test]
+fn a_field_of_another_app_coming_into_use_untouched_sends_it_down() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let (_editor, _) = editor(&session);
+    let (_other, other) = session.open_window(Solid::new("other", 0x3584E4).size(200, 100));
+    session.move_window(other.id, 600, 400);
+    session.settle();
+    tap(&session, 300.0, 140.0);
+    wait_until(|| shown(&session), "the keyboard up");
+    let (_opened, opened) = session.open_window(
+        Solid::new("opened editor", EDITOR)
+            .size(400, 200)
+            .with_text_field(),
+    );
+    session.move_window(opened.id, 520, 40);
+    wait_until(
+        || !shown(&session),
+        "the keyboard down for the window opened",
+    );
+}
+
+#[test]
+fn a_field_saying_when_it_wants_it_brings_it_up_and_down_as_it_asks() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let (_asking, asking) = session.open_window(
+        Solid::new("asking", EDITOR)
+            .size(400, 200)
+            .with_newer_text_field(),
+    );
+    session.move_window(asking.id, 100, 40);
+    let (_other, other) = session.open_window(Solid::new("other", 0x3584E4).size(200, 100));
+    session.move_window(other.id, 600, 400);
+    session.settle();
+    tap(&session, 300.0, 140.0);
+    session.settle();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!shown(&session), "up for a finger alone");
+
+    let (_editor, editor) = session.open_window(
+        Solid::new("editor", EDITOR)
+            .size(400, 200)
+            .with_newer_text_field()
+            .asking_for_keys(),
+    );
+    session.move_window(editor.id, 520, 40);
+    session.settle();
+    tap(&session, 720.0, 140.0);
+    wait_until(|| shown(&session), "the keyboard up as asked");
+    session.click(720, 140);
+    wait_until(|| !shown(&session), "the keyboard down as asked");
+}
+
+#[test]
+fn a_field_of_the_older_text_input_brings_it_up_and_down_as_it_asks() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let (_browser, browser) = session.open_window(
+        Solid::new("browser", EDITOR)
+            .size(400, 200)
+            .with_old_text_field()
+            .asking_for_keys(),
+    );
+    session.move_window(browser.id, 100, 40);
+    session.settle();
+    tap(&session, 300.0, 140.0);
+    wait_until(|| shown(&session), "the keyboard up as asked");
+    session.click(300, 140);
+    wait_until(|| !shown(&session), "the keyboard down as asked");
+}
+
+#[test]
+fn a_field_with_keys_of_its_own_gets_none() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let (_editor, _) = editor(&session);
+    let (_keypad, keypad) = session.open_window(
+        Solid::new("keypad", EDITOR)
+            .size(400, 200)
+            .with_own_keys()
+            .asking_for_keys(),
+    );
+    session.move_window(keypad.id, 520, 40);
+    session.settle();
+    tap(&session, 300.0, 140.0);
+    wait_until(|| shown(&session), "the keyboard up for the editor");
+    tap(&session, 720.0, 140.0);
+    wait_until(|| !shown(&session), "the keyboard down for the keypad");
+    std::thread::sleep(Duration::from_millis(300));
+    session.settle();
+    assert!(!shown(&session), "up for the keypad");
+}
+
+#[test]
+fn a_field_with_keys_of_its_own_beside_another_in_its_app_sends_it_down() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let (_calculator, calculator) = session.open_window(
+        Solid::new("calculator", EDITOR)
+            .size(400, 200)
+            .with_keypad_field()
+            .with_newer_text_field()
+            .asking_for_keys(),
+    );
+    session.move_window(calculator.id, 100, 40);
+    session.settle();
+    tap(&session, 200.0, 140.0);
+    wait_until(|| shown(&session), "the keyboard up for the field");
+    tap(&session, 400.0, 140.0);
+    wait_until(|| !shown(&session), "the keyboard down for the keypad");
+    tap(&session, 200.0, 140.0);
+    wait_until(|| shown(&session), "the keyboard up for the field again");
 }
 
 #[test]

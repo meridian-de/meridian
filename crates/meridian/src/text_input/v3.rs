@@ -15,7 +15,7 @@ use crate::{
 };
 
 pub(super) fn create_global(display: &DisplayHandle) {
-    display.create_global::<State, ZwpTextInputManagerV3, _>(1, ManagerGlobal);
+    display.create_global::<State, ZwpTextInputManagerV3, _>(2, ManagerGlobal);
 }
 
 #[derive(Debug)]
@@ -110,6 +110,24 @@ impl Requests<ZwpTextInputV3> for FieldData {
             zwp_text_input_v3::Request::Commit => {
                 field.serial += 1;
                 state.field_committed(&id);
+            }
+            zwp_text_input_v3::Request::ShowInputPanel => state.keys_asked(&id, true),
+            zwp_text_input_v3::Request::HideInputPanel => state.keys_asked(&id, false),
+            zwp_text_input_v3::Request::SetAvailableActions { available_actions } => {
+                let actions: Vec<u32> = available_actions
+                    .chunks_exact(4)
+                    .map(|bytes| u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+                    .collect();
+                let repeated = actions
+                    .iter()
+                    .enumerate()
+                    .any(|(at, action)| actions[..at].contains(action));
+                if actions.contains(&0) || repeated {
+                    resource.post_error(
+                        zwp_text_input_v3::Error::InvalidAction,
+                        format!("actions none or repeated: {actions:?}"),
+                    );
+                }
             }
             _ => {}
         }

@@ -145,6 +145,8 @@ impl Requests<ZwpTextInputV1> for FieldData {
                 state.field_committed(&id);
             }
             zwp_text_input_v1::Request::Reset => state.field_committed(&id),
+            zwp_text_input_v1::Request::ShowInputPanel => state.keys_asked(&id, true),
+            zwp_text_input_v1::Request::HideInputPanel => state.keys_asked(&id, false),
             _ => {}
         }
     }

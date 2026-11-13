@@ -3013,6 +3013,13 @@ fn a_finger_on_the_field_with_the_focus_brings_the_keys_up() {
                 !compositor.on_screen_keyboard(None),
                 "not up for a field that took the focus by itself"
             );
+            compositor.click(100, 25);
+            let start = Instant::now();
+            run_until("a while", || start.elapsed() > Duration::from_millis(200));
+            assert!(
+                !compositor.on_screen_keyboard(None),
+                "not up for a field clicked"
+            );
             compositor.tap_touch(100, 25);
             run_until("the keys up", || compositor.on_screen_keyboard(None));
         })
