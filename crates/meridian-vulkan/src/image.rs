@@ -4,6 +4,7 @@
 #![expect(unsafe_code, reason = "Vulkan is called through raw function pointers")]
 
 use std::{
+    ops::Range,
     os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd},
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
@@ -1209,8 +1210,14 @@ pub struct Mapped {
     pub size: usize,
     usage: vk::BufferUsageFlags,
     host: Host,
+    coherent: bool,
     pub(crate) spares: Option<Arc<Spares<Self>>>,
 }
+
+/// What a flush of memory that is not coherent is widened to: every
+/// device's `nonCoherentAtomSize` is a power of two of 256 at most, so
+/// divides it.
+const ATOM: usize = 256;
 
 /// Which way data goes through a mapped buffer, which decides the memory
 /// that suits it best.
@@ -1253,13 +1260,25 @@ impl Mapped {
             Host::Reads => visible | vk::MemoryPropertyFlags::HOST_CACHED,
             Host::Writes => visible | vk::MemoryPropertyFlags::DEVICE_LOCAL,
         };
-        let memory = device
+        let (memory, flags) = device
             .allocate(requirements, preferred, "a buffer")
-            .or_else(|_| device.allocate(requirements, visible, "a buffer"))
+            .map(|memory| (memory, preferred))
+            .or_else(|_| {
+                device
+                    .allocate(requirements, visible, "a buffer")
+                    .map(|memory| (memory, visible))
+            })
             .inspect_err(|_| {
                 // SAFETY: the buffer is not used.
                 unsafe { raw.destroy_buffer(buffer, None) };
             })?;
+        let coherent = device
+            .memory_type(requirements.memory_type_bits, flags)
+            .is_some_and(|index| {
+                device
+                    .memory_flags(index)
+                    .contains(vk::MemoryPropertyFlags::HOST_COHERENT)
+            });
         let mut readable = Self {
             device: Arc::clone(device),
             buffer,
@@ -1268,6 +1287,7 @@ impl Mapped {
             size,
             usage,
             host,
+            coherent,
             spares: None,
         };
         // SAFETY: the memory was allocated for this buffer, and is mapped
@@ -1285,18 +1305,20 @@ impl Mapped {
 
     /// What the GPU wrote, once it is done writing.
     pub fn bytes(&self) -> &[u8] {
-        let range = vk::MappedMemoryRange::default()
-            .memory(self.memory)
-            .size(vk::WHOLE_SIZE);
-        // SAFETY: the memory is mapped whole and the GPU is done with it;
-        // invalidating makes uncached writes visible.
-        unsafe {
-            let _ = self
-                .device
-                .device
-                .invalidate_mapped_memory_ranges(std::slice::from_ref(&range));
-            std::slice::from_raw_parts(self.mapped, self.size)
+        if !self.coherent {
+            let range = vk::MappedMemoryRange::default()
+                .memory(self.memory)
+                .size(vk::WHOLE_SIZE);
+            // SAFETY: the memory is mapped whole and the GPU is done with
+            // it; invalidating makes its writes visible.
+            let _ = unsafe {
+                self.device
+                    .device
+                    .invalidate_mapped_memory_ranges(std::slice::from_ref(&range))
+            };
         }
+        // SAFETY: the memory is mapped whole for as long as it lives.
+        unsafe { std::slice::from_raw_parts(self.mapped, self.size) }
     }
 
     /// Room to write what the GPU is to read, while it is not reading.
@@ -1305,19 +1327,36 @@ impl Mapped {
         unsafe { std::slice::from_raw_parts_mut(self.mapped, self.size) }
     }
 
-    /// Makes what was written visible to the GPU, for memory that is not
-    /// coherent.
-    pub fn flush(&self) {
+    /// Makes the bytes `written` visible to the GPU, where the memory is
+    /// not coherent. Drivers clean the CPU's caches over all they are
+    /// handed, coherent memory too, line by line.
+    pub fn flush(&self, written: Range<usize>) {
+        if self.coherent || written.is_empty() {
+            return;
+        }
+        let (offset, size) = atoms(written, self.size);
         let range = vk::MappedMemoryRange::default()
             .memory(self.memory)
-            .size(vk::WHOLE_SIZE);
-        // SAFETY: the memory is mapped whole.
+            .offset(offset)
+            .size(size);
+        // SAFETY: the memory is mapped whole, and the range lies in it.
         let _ = unsafe {
             self.device
                 .device
                 .flush_mapped_memory_ranges(std::slice::from_ref(&range))
         };
     }
+}
+
+fn atoms(bytes: Range<usize>, size: usize) -> (u64, u64) {
+    let start = bytes.start / ATOM * ATOM;
+    let end = bytes.end.next_multiple_of(ATOM);
+    let length = if end >= size {
+        vk::WHOLE_SIZE
+    } else {
+        (end - start) as u64
+    };
+    (start as u64, length)
 }
 
 impl Mapped {
@@ -1337,6 +1376,7 @@ impl Drop for Mapped {
                 size: self.size,
                 usage: self.usage,
                 host: self.host,
+                coherent: self.coherent,
                 spares: None,
             });
             return;
@@ -1363,6 +1403,15 @@ mod tests {
         fn bytes(&self) -> usize {
             self.0
         }
+    }
+
+    #[test]
+    fn a_flush_covers_the_atoms_written_and_runs_to_the_end_past_the_buffer() {
+        assert_eq!(atoms(300..700, 4096), (256, 512));
+        assert_eq!(atoms(0..1, 4096), (0, 256));
+        assert_eq!(atoms(512..768, 4096), (512, 256));
+        assert_eq!(atoms(3900..4000, 4000), (3840, vk::WHOLE_SIZE));
+        assert_eq!(atoms(3900..4000, 4096), (3840, vk::WHOLE_SIZE));
     }
 
     #[test]

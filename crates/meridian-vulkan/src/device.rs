@@ -458,6 +458,11 @@ impl Device {
         })
     }
 
+    /// The properties of memory type `index`.
+    pub fn memory_flags(&self, index: u32) -> vk::MemoryPropertyFlags {
+        self.memory.memory_types[index as usize].property_flags
+    }
+
     /// Memory for `requirements`, with these properties.
     ///
     /// # Errors

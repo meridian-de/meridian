@@ -429,7 +429,7 @@ impl Stager {
             offset += length.next_multiple_of(8);
         }
         pixels.read(&mut rows)?;
-        staging.flush();
+        staging.flush(0..offset);
         staged.staging = Some(staging);
         Ok(staged)
     }
@@ -1436,7 +1436,7 @@ impl Renderer {
             .as_mut()
             .unwrap_or_else(|| unreachable!("made above"));
         arena.bytes_mut()[offset..offset + data.len()].copy_from_slice(data);
-        arena.flush();
+        arena.flush(offset..offset + data.len());
         recording.arena_used = offset + data.len();
         Ok((arena.buffer, offset))
     }
