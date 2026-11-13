@@ -888,12 +888,13 @@ fn place_scrolled<M>(
 
 impl<M> Node<M> {
     fn scroll_target(&mut self, axis: Axis) -> Option<(f32, f32, bool)> {
-        if std::mem::take(&mut self.reveal) {
+        let revealed = std::mem::take(&mut self.revealed);
+        if std::mem::take(&mut self.reveal) || revealed {
             let length = match axis {
                 Axis::Across => self.place.width,
                 Axis::Down => self.place.height,
             };
-            return Some((0.0, length, true));
+            return Some((0.0, length, !revealed));
         }
         match &mut self.shown {
             Shown::LazyGrid(lazy) => {
@@ -1886,6 +1887,34 @@ mod tests {
         node.update(cells(8, 2), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 70.0);
+    }
+
+    #[test]
+    fn a_view_brings_one_keyed_in_it_to_the_start_of_its_scroll_view_once_a_generation() {
+        let page = |key: i32, generation: u8| {
+            overlay([scroll(
+                Axis::Down,
+                column((0..10).map(|at| empty::<()>().least(0.0, 50.0).key(("row", at)))),
+            )])
+            .reveals(("row", key), generation)
+        };
+        let mut node = laid_out(page(6, 1), 200.0, 100.0);
+        assert_eq!(offset(&node.children[0]), 300.0);
+        let place = node.place;
+        let mut typesetter = Typesetter::default();
+        let crate::tree::Shown::Scroll(scrolled) = &mut node.children[0].shown else {
+            unreachable!("a scroll view");
+        };
+        scrolled.offset = 0.0;
+        node.update(page(6, 1), &mut Vec::new());
+        node.allocate(place, &mut typesetter);
+        assert_eq!(offset(&node.children[0]), 0.0, "asked once");
+        node.update(page(2, 2), &mut Vec::new());
+        node.allocate(place, &mut typesetter);
+        assert_eq!(offset(&node.children[0]), 100.0);
+        node.update(page(9, 3), &mut Vec::new());
+        node.allocate(place, &mut typesetter);
+        assert_eq!(offset(&node.children[0]), 400.0, "as far as it goes");
     }
 
     #[test]

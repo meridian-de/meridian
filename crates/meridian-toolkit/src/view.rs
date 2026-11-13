@@ -758,6 +758,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) modal: bool,
     pub(crate) arrows: bool,
     pub(crate) take_focus: Option<Key>,
+    pub(crate) reveals: Option<(Key, Key)>,
     pub(crate) focus: Option<Focused<M>>,
     pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
     pub(crate) turned: Option<Rc<dyn Fn(usize) -> M>>,
@@ -812,6 +813,7 @@ impl<M> Default for Handlers<M> {
             modal: false,
             arrows: false,
             take_focus: None,
+            reveals: None,
             focus: None,
             scrolled: None,
             turned: None,
@@ -2006,6 +2008,15 @@ impl<M> View<M> {
     #[must_use]
     pub fn take_focus(mut self, generation: impl Hash) -> Self {
         self.handlers.take_focus = Some(Key::of(generation));
+        self
+    }
+
+    /// Moves the scroll view that the view keyed `key` in it is in to show
+    /// that view from its start, as it comes and each time `generation`
+    /// is another than it was last described with.
+    #[must_use]
+    pub fn reveals(mut self, key: impl Hash, generation: impl Hash) -> Self {
+        self.handlers.reveals = Some((Key::of(key), Key::of(generation)));
         self
     }
 

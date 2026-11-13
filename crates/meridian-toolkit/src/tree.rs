@@ -359,6 +359,7 @@ pub(crate) struct Node<M> {
     pub(crate) touched: Touched,
     pub(crate) focus_asked: bool,
     pub(crate) reveal: bool,
+    pub(crate) revealed: bool,
     pub(crate) sent: Sent,
     pub(crate) leaving: Option<u32>,
     pub(crate) departing: Vec<Departing<M>>,
@@ -505,7 +506,7 @@ impl<M> Node<M> {
         };
         let (shown, children) = split(kind);
         let left_out = view.layout.for_left_out;
-        Self {
+        let mut node = Self {
             key: view.key,
             shown,
             layout: view.layout,
@@ -516,6 +517,7 @@ impl<M> Node<M> {
             touched: Touched::default(),
             focus_asked: false,
             reveal: false,
+            revealed: false,
             sent: Sent::default(),
             leaving: None,
             departing: Vec::new(),
@@ -535,7 +537,22 @@ impl<M> Node<M> {
             told_place: None,
             slide: None,
             kept,
+        };
+        if let Some((key, _)) = node.handlers.reveals {
+            node.reveal_keyed(key);
         }
+        node
+    }
+
+    fn reveal_keyed(&mut self, key: Key) -> bool {
+        self.children.iter_mut().any(|child| {
+            if child.key == Some(key) {
+                child.revealed = true;
+                true
+            } else {
+                child.reveal_keyed(key)
+            }
+        })
     }
 
     pub(crate) fn retypeset(&mut self) {
@@ -574,6 +591,9 @@ impl<M> Node<M> {
         {
             self.focus_asked = true;
         }
+        let revealed = (view.handlers.reveals)
+            .filter(|now| self.handlers.reveals != Some(*now))
+            .map(|(key, _)| key);
         self.handlers = view.handlers;
         match (&mut self.popover, view.popover) {
             (Some(popover), Some(new)) => {
@@ -651,6 +671,9 @@ impl<M> Node<M> {
         // A lazy grid's cells are made as it is laid out.
         if !matches!(self.shown, Shown::LazyGrid(_)) && !as_it_was {
             changed |= self.update_children(children, gone);
+        }
+        if let Some(key) = revealed {
+            changed |= self.reveal_keyed(key);
         }
         if changed {
             self.measured.clear();
