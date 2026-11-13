@@ -1,0 +1,249 @@
+# One table per sound, named as the freedesktop sound naming specification
+# names it. A sound is its notes, each with:
+#
+#   at      when it starts, in seconds
+#   voice   "pluck" (a warm knock, as a marimba), "chime" (a clear ring),
+#           "bass" (a low round pluck), "pad" (a held tone)
+#   pitch   a note name such as "F#4", or a frequency in Hz
+#   decay   how fast a pluck, chime or bass dies away, in seconds
+#           (0.16, 0.3 and 0.14 unless given)
+#   hold    how long a pad lasts, in seconds
+#   attack  how slowly a pad comes in, in seconds, 0.03 unless given
+#   level   how loud it is next to the other notes, 1 unless given
+#
+# and, for the whole sound:
+#
+#   aliases other names it goes by, symlinked to it
+#   repeat  how many times the notes are played, `every` so many seconds
+#   room    how much of the room is heard, 0.2 unless given
+#   peak    its loudest point in dBFS, -10 unless given
+
+[bell]
+aliases = ["bell-window-system", "bell-terminal"]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "D5", decay = 0.12 },
+    { at = 0.0, voice = "bass", pitch = "D3", decay = 0.1, level = 0.4 },
+]
+
+[audio-volume-change]
+room = 0.06
+peak = -14
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "A5", decay = 0.04 },
+]
+
+[message-new-instant]
+aliases = ["message"]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "A4", decay = 0.14 },
+    { at = 0.1, voice = "pluck", pitch = "D5", decay = 0.22 },
+    { at = 0.1, voice = "chime", pitch = "D6", level = 0.12 },
+]
+
+[message-new-email]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "F#4", decay = 0.14 },
+    { at = 0.11, voice = "pluck", pitch = "A4", decay = 0.14 },
+    { at = 0.22, voice = "pluck", pitch = "E5", decay = 0.24 },
+]
+
+[message-sent-instant]
+peak = -14
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "D5", decay = 0.06 },
+    { at = 0.06, voice = "pluck", pitch = "A5", decay = 0.1, level = 0.7 },
+]
+
+[dialog-information]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "A4", decay = 0.2 },
+    { at = 0.0, voice = "pluck", pitch = "D5", decay = 0.2, level = 0.8 },
+    { at = 0.0, voice = "chime", pitch = "A5", level = 0.15 },
+]
+
+[dialog-question]
+aliases = ["window-question"]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "F#4", decay = 0.14 },
+    { at = 0.12, voice = "pluck", pitch = "B4", decay = 0.22 },
+]
+
+[dialog-warning]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "E4", decay = 0.1 },
+    { at = 0.0, voice = "pluck", pitch = "B4", decay = 0.1, level = 0.6 },
+    { at = 0.16, voice = "pluck", pitch = "E4" },
+    { at = 0.16, voice = "pluck", pitch = "B4", level = 0.6 },
+]
+
+[dialog-error]
+aliases = ["suspend-error"]
+notes = [
+    { at = 0.0, voice = "bass", pitch = "D3", decay = 0.12 },
+    { at = 0.0, voice = "pluck", pitch = "D4", decay = 0.1, level = 0.5 },
+    { at = 0.15, voice = "bass", pitch = "Bb2", decay = 0.2 },
+    { at = 0.15, voice = "pluck", pitch = "Bb3", decay = 0.18, level = 0.5 },
+]
+
+[window-attention]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "D5", decay = 0.12 },
+    { at = 0.18, voice = "pluck", pitch = "D5", level = 0.4 },
+]
+
+[complete]
+notes = [
+    { at = 0.0, voice = "bass", pitch = "D3", level = 0.4 },
+    { at = 0.0, voice = "pluck", pitch = "D4", decay = 0.12 },
+    { at = 0.08, voice = "pluck", pitch = "A4", decay = 0.12 },
+    { at = 0.16, voice = "pluck", pitch = "D5", decay = 0.24 },
+    { at = 0.16, voice = "chime", pitch = "A5", level = 0.3 },
+]
+
+[device-added]
+notes = [
+    { at = 0.0, voice = "bass", pitch = "D3", decay = 0.1, level = 0.4 },
+    { at = 0.0, voice = "pluck", pitch = "D4", decay = 0.1 },
+    { at = 0.09, voice = "pluck", pitch = "A4" },
+]
+
+[device-removed]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "A4", decay = 0.1 },
+    { at = 0.09, voice = "pluck", pitch = "D4" },
+    { at = 0.09, voice = "bass", pitch = "D3", decay = 0.1, level = 0.4 },
+]
+
+[power-plug]
+notes = [
+    { at = 0.0, voice = "bass", pitch = "G3", decay = 0.1 },
+    { at = 0.07, voice = "pluck", pitch = "D4", decay = 0.1 },
+    { at = 0.14, voice = "pluck", pitch = "G4", level = 0.8 },
+]
+
+[power-unplug]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "G4", decay = 0.1, level = 0.8 },
+    { at = 0.07, voice = "pluck", pitch = "D4", decay = 0.1 },
+    { at = 0.14, voice = "bass", pitch = "G3" },
+]
+
+[battery-low]
+notes = [
+    { at = 0.0, voice = "bass", pitch = "A2", decay = 0.25, level = 0.5 },
+    { at = 0.0, voice = "pluck", pitch = "E4" },
+    { at = 0.18, voice = "pluck", pitch = "C#4", decay = 0.22 },
+]
+
+[battery-caution]
+repeat = 2
+every = 0.42
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "E4", decay = 0.1 },
+    { at = 0.14, voice = "pluck", pitch = "C#4", decay = 0.14 },
+]
+
+[network-connectivity-established]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "F#4", decay = 0.08 },
+    { at = 0.07, voice = "pluck", pitch = "A4", decay = 0.08 },
+    { at = 0.14, voice = "pluck", pitch = "D5", decay = 0.18 },
+]
+
+[network-connectivity-lost]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "D5", decay = 0.08 },
+    { at = 0.07, voice = "pluck", pitch = "A4", decay = 0.08 },
+    { at = 0.14, voice = "pluck", pitch = "F#4", decay = 0.18 },
+]
+
+[service-login]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "F#4", decay = 0.12 },
+    { at = 0.09, voice = "pluck", pitch = "D5", decay = 0.22 },
+]
+
+[service-logout]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "D5", decay = 0.12 },
+    { at = 0.09, voice = "pluck", pitch = "F#4", decay = 0.22 },
+]
+
+[desktop-login]
+room = 0.35
+notes = [
+    { at = 0.0, voice = "pad", pitch = "D3", attack = 0.12, hold = 0.9, level = 0.4 },
+    { at = 0.0, voice = "pad", pitch = "A3", attack = 0.12, hold = 0.9, level = 0.3 },
+    { at = 0.0, voice = "pad", pitch = "F#4", attack = 0.12, hold = 0.9, level = 0.2 },
+    { at = 0.0, voice = "bass", pitch = "D3", decay = 0.4, level = 0.6 },
+    { at = 0.05, voice = "chime", pitch = "D5", decay = 0.45, level = 0.5 },
+    { at = 0.2, voice = "chime", pitch = "A5", decay = 0.45, level = 0.4 },
+    { at = 0.35, voice = "chime", pitch = "E6", decay = 0.45, level = 0.3 },
+]
+
+[desktop-logout]
+room = 0.35
+notes = [
+    { at = 0.0, voice = "pad", pitch = "D3", attack = 0.08, hold = 0.6, level = 0.4 },
+    { at = 0.0, voice = "pad", pitch = "A3", attack = 0.08, hold = 0.6, level = 0.3 },
+    { at = 0.0, voice = "chime", pitch = "E5", level = 0.5 },
+    { at = 0.15, voice = "chime", pitch = "A4", level = 0.6 },
+    { at = 0.3, voice = "pluck", pitch = "D4", decay = 0.4 },
+]
+
+[screen-capture]
+aliases = ["camera-shutter"]
+room = 0.08
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "A5", decay = 0.015 },
+    { at = 0.055, voice = "pluck", pitch = "D5", decay = 0.03 },
+    { at = 0.055, voice = "bass", pitch = "D3", decay = 0.04, level = 0.6 },
+]
+
+[trash-empty]
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "D5", decay = 0.04 },
+    { at = 0.045, voice = "pluck", pitch = "B4", decay = 0.04, level = 0.9 },
+    { at = 0.09, voice = "pluck", pitch = "A4", decay = 0.04, level = 0.8 },
+    { at = 0.135, voice = "pluck", pitch = "F#4", decay = 0.05, level = 0.7 },
+    { at = 0.2, voice = "bass", pitch = "D3", decay = 0.12 },
+]
+
+[alarm-clock-elapsed]
+repeat = 4
+every = 0.8
+notes = [
+    { at = 0.0, voice = "pluck", pitch = "A4", decay = 0.1 },
+    { at = 0.14, voice = "pluck", pitch = "D5", decay = 0.1 },
+    { at = 0.28, voice = "pluck", pitch = "A4" },
+    { at = 0.14, voice = "chime", pitch = "D6", decay = 0.2, level = 0.15 },
+]
+
+[phone-incoming-call]
+repeat = 2
+every = 1.4
+notes = [
+    { at = 0.0, voice = "bass", pitch = "D3", decay = 0.2, level = 0.6 },
+    { at = 0.0, voice = "pluck", pitch = "A4", decay = 0.12 },
+    { at = 0.12, voice = "pluck", pitch = "D5", decay = 0.12 },
+    { at = 0.24, voice = "pluck", pitch = "F#5", decay = 0.12, level = 0.8 },
+    { at = 0.36, voice = "bass", pitch = "A2", decay = 0.2, level = 0.6 },
+    { at = 0.36, voice = "pluck", pitch = "D5", decay = 0.12 },
+    { at = 0.48, voice = "pluck", pitch = "A4", decay = 0.12 },
+    { at = 0.6, voice = "pluck", pitch = "D5", decay = 0.2 },
+]
+
+[phone-outgoing-calling]
+peak = -14
+notes = [
+    { at = 0.0, voice = "pad", pitch = "A4", hold = 0.9 },
+    { at = 0.0, voice = "pad", pitch = "E5", hold = 0.9, level = 0.6 },
+]
+
+[phone-outgoing-busy]
+peak = -14
+repeat = 3
+every = 0.45
+notes = [
+    { at = 0.0, voice = "pad", pitch = "E4", hold = 0.1 },
+]

@@ -1,0 +1,22 @@
+[package]
+name = "meridian-sound-theme"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Synthesizes Meridian's sound theme from its notes"
+repository.workspace = true
+publish = false
+
+[dependencies]
+realfft.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+vorbis_rs.workspace = true
+
+[dev-dependencies]
+lewton.workspace = true
+
+[lints]
+workspace = true

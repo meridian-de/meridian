@@ -54,6 +54,7 @@ default:
 build:
     LOCALEDIR={{prefix}}/share/locale LIBEXECDIR={{libexec}} cargo build --release --locked
     {{release}}/meridian-cursor-theme data/cursors {{release}}/icons
+    {{release}}/meridian-sound-theme data/sounds/sounds.toml {{release}}/sounds
 
 # Debug build.
 build-debug:
@@ -184,7 +185,12 @@ install:
     # Its cursors and the cursor themes beside it; a cursor's other names link to it.
     for theme in Meridian {{cursor_themes}}; do rm -rf {{datadir}}/icons/$theme/cursors; done
     cp -R {{release}}/icons/. {{datadir}}/icons/
+    # Meridian's sound theme, the session's default.
+    rm -rf {{datadir}}/sounds/Meridian
+    mkdir -p {{datadir}}/sounds
+    cp -R {{release}}/sounds/. {{datadir}}/sounds/
     for theme in Meridian {{cursor_themes}}; do chmod -R u=rwX,go=rX {{datadir}}/icons/$theme; done
+    chmod -R u=rwX,go=rX {{datadir}}/sounds/Meridian
     # Spiral's menu of a picture offers to set it as the wallpaper.
     mkdir -p {{datadir}}/spiral/item-menu
     {{translated}} data/item-menu/meridian-wallpaper.desktop.in | {{paths}} > {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
@@ -228,6 +234,7 @@ uninstall:
     rm -f {{datadir}}/icons/hicolor/scalable/apps/org.meridian.Settings.svg {{datadir}}/icons/hicolor/symbolic/apps/org.meridian.Settings-symbolic.svg
     rm -rf {{datadir}}/icons/Meridian
     for theme in {{cursor_themes}}; do rm -rf {{datadir}}/icons/$theme; done
+    rm -rf {{datadir}}/sounds/Meridian
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
     rm -f '{{userunitdir}}/session-meridian\x2dapplets.slice'
     for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal meridian-stream; do rm -f {{userunitdir}}/$part.service; done

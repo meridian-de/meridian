@@ -1,5 +1,4 @@
 # In a Meridian session, the Meridian sound theme unless the user picks another.
-# It is packaged on its own; without it, the freedesktop theme plays.
 [org.gnome.desktop.sound:meridian]
 theme-name='Meridian'
 

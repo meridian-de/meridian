@@ -24,8 +24,6 @@ At run time a few more things are used when they are there:
   Fusion's `mesa-vulkan-drivers-freeworld` has them. Without them, recordings
   are encoded in H.264 on the CPU by **openh264**, which then has to be
   installed.
-- **The Meridian sound theme**, packaged on its own. Without it the
-  freedesktop sound theme plays.
 - **Spiral**, the file manager, which also answers the file chooser portal.
   Without it, the GTK file chooser is used.
 - **xdg-desktop-portal-gtk**, for the portals Meridian does not answer:

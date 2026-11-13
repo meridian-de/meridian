@@ -123,10 +123,9 @@ setup.
 | [Rill](https://github.com/sachesi/rill) | A small BitTorrent client |
 | [Mimebind](https://github.com/sachesi/mimebind) | Choosing which app opens which file type and link |
 
-Two themes round it out: the [Meridian sound theme](https://github.com/sachesi/meridian-sound-theme),
-synthesized plucks and soft chimes that a Meridian session plays by default, and
-[Meridian Cursor](https://github.com/sachesi/meridian-cursor), a chunky, rounded
-cursor theme.
+Meridian draws its own cursors and makes its own sounds: a chunky, rounded
+cursor theme in four looks, and synthesized plucks and soft chimes. A Meridian
+session uses both by default.
 
 ## Building
 
@@ -140,7 +139,7 @@ xkbcommon.
 
 `just install` only copies what the build produced, so the build can run as
 another user, in a container say. [Installing](docs/installing.md) lists the
-optional pieces, such as GPU video encoding and the Meridian sound theme.
+optional pieces, such as GPU video encoding and the file manager.
 
 ## Running
 
