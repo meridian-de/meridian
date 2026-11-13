@@ -18,8 +18,8 @@ use glib::{
 };
 use meridian_testing::{
     Call, Client, Compositor, Fake, ICCID, Image, KeyAction, MODEM_PATH, ModemManager, PIN,
-    PLAYER_PATH, PUK, Properties, Service, ServiceBuilder, Session, Song, Tailscaled, Window,
-    wait_until,
+    PLAYER_PATH, PUK, Properties, Request, Service, ServiceBuilder, Session, Song, Tailscaled,
+    Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -5394,10 +5394,10 @@ const EDGE_SLIDER: (i32, i32) = (20, 20);
 const EDGE_SLIDER_SIZE: (i32, i32) = (48, 200);
 const EDGE_MUTE: (i32, i32) = (44, 256);
 const EDGE_MORE: (i32, i32) = (44, 316);
-/// The second output on the Sound page over the whole of a phone's screen,
-/// and under the outputs a third of the way along the player's slider.
-const WHOLE_SECOND_OUTPUT: (i32, i32) = (480, 218);
-const WHOLE_PLAYER_LOWER: (i32, i32) = (300, 312);
+/// On the Sound card in the middle of a phone's screen, the second output,
+/// and a third of the way along the player's slider.
+const CARD_SECOND_OUTPUT: (i32, i32) = (480, 333);
+const CARD_PLAYER_LOWER: (i32, i32) = (450, 604);
 
 fn edge_volume(center: &Center) -> Option<meridian_testing::LayerInfo> {
     center
@@ -5443,38 +5443,57 @@ fn on_a_phone_a_volume_key_shows_a_slider_at_the_edge() {
 }
 
 #[test]
-fn the_edge_slider_opens_the_sound_page_and_goes_to_the_left_edge() {
+fn the_edge_slider_opens_the_sound_card_and_goes_to_the_left_edge() {
     let center = Center::start_with(&[
         ("org/meridian/behaviour", "device-type", "'phone'"),
         ("org/meridian/sound", "volume-slider-side", "'left'"),
     ]);
     let compositor = center.session.compositor();
+    let card = || {
+        compositor
+            .layers()
+            .into_iter()
+            .find(|layer| layer.namespace == "sound-card")
+    };
     center.key("XF86AudioLowerVolume");
     wait_until("the slider", || edge_volume(&center).is_some());
     compositor.settle();
     let layer = edge_volume(&center).expect("the slider");
     assert_eq!(layer.x, 0, "{layer:?}");
     center.click((layer.x + EDGE_MORE.0, layer.y + EDGE_MORE.1));
-    wait_until("the Control Center", || {
-        compositor
-            .layers()
-            .iter()
-            .any(|layer| layer.namespace == "control-center")
-    });
+    wait_until("the Sound card", || card().is_some());
     wait_until("the slider gone", || edge_volume(&center).is_none());
-    thread::sleep(Duration::from_millis(450));
     compositor.settle();
-    center.click(WHOLE_SECOND_OUTPUT);
+    let output = &compositor.outputs()[0];
+    let layer = card().expect("the Sound card");
+    assert_eq!(
+        (layer.x, layer.y, layer.width, layer.height),
+        (0, 0, output.width, output.height),
+        "{layer:?}"
+    );
+    center.click(CARD_SECOND_OUTPUT);
     wait_until("the second output to be the default", || {
         center.audio("DefaultOutput").get::<String>().as_deref() == Some("two")
     });
-    center.click(WHOLE_PLAYER_LOWER);
+    center.click(CARD_PLAYER_LOWER);
     let turned = wait_called(&center.daemon, "SetStreamVolume");
     let (id, volume) = turned
         .parameters
         .get::<(u32, f64)>()
         .expect("an app's volume");
     assert!(id == 7 && volume < 0.5, "{id} to {volume}");
+    assert!(card().is_some(), "a press on it closed it");
+    // Beside it, near the bottom of the screen.
+    center.click((output.width / 2, output.height - 20));
+    wait_until("the Sound card gone", || card().is_none());
+    center.key("XF86AudioLowerVolume");
+    wait_until("the slider", || edge_volume(&center).is_some());
+    compositor.settle();
+    let layer = edge_volume(&center).expect("the slider");
+    center.click((layer.x + EDGE_MORE.0, layer.y + EDGE_MORE.1));
+    wait_until("the Sound card again", || card().is_some());
+    compositor.request(Request::Home);
+    wait_until("the Sound card gone home", || card().is_none());
 }
 
 #[test]

@@ -251,9 +251,18 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         apps,
         settings,
         _enabled: enabled,
-        meridian: vec![keyboard, layouts],
+        meridian: vec![keyboard, layouts, follow_home(sender)],
         _recording: recording,
     }
+}
+
+fn follow_home(sender: &Sender<Message>) -> glib::JoinHandle<()> {
+    let told = sender.clone();
+    session::follow_meridian(&["home"], move |event| {
+        if event["event"] == "home" {
+            told.send(Message::Center(control_center::Event::Home));
+        }
+    })
 }
 
 #[derive(Clone)]
@@ -951,6 +960,7 @@ impl Component for Bars {
             .chain(chips)
             .chain(self.whole_center(style))
             .chain(self.edge_volume(style))
+            .chain(self.sound_card(style))
             .collect()
     }
 }

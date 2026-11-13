@@ -1,8 +1,8 @@
 //! The slider a phone's volume keys show at the edge of its screen, in
 //! place of the level over the dock: upright, filled from its round lower
 //! end, where the volume's icon is, up to where it is set, and taking a
-//! finger along it. Under it a mute button and one opening the Control
-//! Center's Sound page. It goes a moment after the last key or touch.
+//! finger along it. Under it a mute button and one opening the Sound card.
+//! It goes a moment after the last key or touch.
 
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use meridian_toolkit::{
     symbol,
 };
 
-use super::{Event, Page, Slider, sound::volume_icon};
+use super::{Event, Slider, sound::volume_icon};
 use crate::{
     bar::{Bars, Message},
     control_center::bus,
@@ -85,12 +85,7 @@ impl Bars {
             }
             Asked::More => {
                 self.hide_edge_volume();
-                if self.center_open() {
-                    self.turn_to(Page::Outputs);
-                } else {
-                    self.center.page = Page::Outputs;
-                    self.open_center(Some(&output), false);
-                }
+                self.open_sound_card(output);
             }
             Asked::Hide(shown) if shown == self.center.edge.shown => {
                 // Not from under a finger.
@@ -142,7 +137,7 @@ impl Bars {
         let more = round_button(
             style,
             "view-more-horizontal-symbolic",
-            gettext("Sound Output"),
+            gettext("Sound"),
             false,
             Asked::More,
         );

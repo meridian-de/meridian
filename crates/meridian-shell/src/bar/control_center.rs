@@ -20,6 +20,7 @@ mod network;
 mod notices;
 mod parts;
 mod sound;
+mod sound_card;
 mod stream;
 mod torch;
 mod whole;
@@ -160,6 +161,8 @@ pub(super) enum Event {
     TorchSet,
     NotSlid(Option<String>),
     EdgeVolume(edge_volume::Asked),
+    CloseSoundCard,
+    Home,
 }
 
 struct Settings {
@@ -212,6 +215,7 @@ pub(super) struct Center {
     key_volume: KeyStep,
     osd: Rc<Osd>,
     edge: edge_volume::EdgeVolume,
+    sound_card: sound_card::SoundCard,
     editing: editing::Editing,
     tile_page: usize,
     network: network::Network,
@@ -276,6 +280,7 @@ impl Center {
             key_volume: KeyStep::default(),
             osd: Osd::new(display),
             edge: edge_volume::EdgeVolume::default(),
+            sound_card: sound_card::SoundCard::default(),
             editing: editing::Editing::default(),
             tile_page: 0,
             network: network::Network::new(sender),
@@ -691,6 +696,7 @@ impl Bars {
             }
             Event::NotSlid(None) => self.menu_gone(),
             Event::EdgeVolume(asked) => self.edge_volume_asked(asked),
+            Event::CloseSoundCard | Event::Home => self.close_sound_card(),
         }
     }
 

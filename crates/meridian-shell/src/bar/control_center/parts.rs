@@ -11,7 +11,7 @@ const CIRCLE_SYMBOL: f32 = 16.0;
 pub(super) const TOP_BUTTON: f32 = 34.0;
 pub(super) const TOP_SYMBOL: f32 = 18.0;
 pub(super) const SYMBOL: f32 = 16.0;
-const PAGE_TITLE_FONT: &str = "Adwaita Sans Semi-Bold 12";
+pub(super) const PAGE_TITLE_FONT: &str = "Adwaita Sans Semi-Bold 12";
 const PAGE_SPACING: f32 = 7.0;
 const HEADING_SPACING: f32 = 10.0;
 /// The most a page's list grows to before it scrolls.

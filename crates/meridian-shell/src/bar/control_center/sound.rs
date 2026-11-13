@@ -32,7 +32,7 @@ const TILE_SIDES: Sides = Sides {
     bottom: 5.0,
     left: 9.0,
 };
-const ROW_SPACING: f32 = 5.0;
+pub(super) const ROW_SPACING: f32 = 5.0;
 const SLIDER_ICON: f32 = 28.0;
 const SLIDER_SYMBOL: f32 = 18.0;
 const APP_ICON: f32 = 24.0;
@@ -230,21 +230,7 @@ impl Bars {
             return slider_tile(style, self.tiles(), Vec::new());
         };
         let audio = self.center.services.audio.as_ref();
-        let top = self.top_volume().max(volume);
-        let shown = self.slid(&Slider::Volume, if silent { 0.0 } else { volume });
-        let mut volume_row = vec![
-            slider_button(
-                style,
-                volume_icon(volume, silent),
-                if silent {
-                    gettext("Unmute")
-                } else {
-                    gettext("Mute")
-                },
-                Event::Mute,
-            ),
-            self.slider(style, Slider::Volume, shown, top),
-        ];
+        let mut volume_row = self.output_controls(style, volume, silent);
         let outputs: Vec<(String, String)> = bus::cached(audio, "Outputs").unwrap_or_default();
         // The page of the outputs has each app's volume too.
         if outputs.len() > 1 || !self.playing().is_empty() {
@@ -259,27 +245,7 @@ impl Bars {
         let recording: Vec<String> =
             bus::cached(self.center.services.privacy.as_ref(), "Recording").unwrap_or_default();
         if bus::flag(audio, "HasInput") && !recording.is_empty() {
-            let muted = bus::flag(audio, "InputMuted");
-            let level: f64 = bus::cached(audio, "InputVolume").unwrap_or_default();
-            let silent = muted || level <= 0.0;
-            let shown = self.slid(&Slider::Input, if silent { 0.0 } else { level });
-            let mut input_row = vec![
-                slider_button(
-                    style,
-                    if silent {
-                        "microphone-disabled-symbolic"
-                    } else {
-                        "audio-input-microphone-symbolic"
-                    },
-                    if silent {
-                        gettext("Unmute")
-                    } else {
-                        gettext("Mute")
-                    },
-                    Event::InputMute,
-                ),
-                self.slider(style, Slider::Input, shown, 1.0),
-            ];
+            let mut input_row = self.input_controls(style);
             let inputs: Vec<(String, String)> = bus::cached(audio, "Inputs").unwrap_or_default();
             if inputs.len() > 1 {
                 input_row.push(slider_button(
@@ -294,11 +260,59 @@ impl Bars {
         slider_tile(style, self.tiles(), rows)
     }
 
+    pub(super) fn output_controls(
+        &self,
+        style: &Style,
+        volume: f64,
+        silent: bool,
+    ) -> Vec<View<Message>> {
+        let top = self.top_volume().max(volume);
+        let shown = self.slid(&Slider::Volume, if silent { 0.0 } else { volume });
+        vec![
+            slider_button(
+                style,
+                volume_icon(volume, silent),
+                if silent {
+                    gettext("Unmute")
+                } else {
+                    gettext("Mute")
+                },
+                Event::Mute,
+            ),
+            self.slider(style, Slider::Volume, shown, top),
+        ]
+    }
+
+    pub(super) fn input_controls(&self, style: &Style) -> Vec<View<Message>> {
+        let audio = self.center.services.audio.as_ref();
+        let muted = bus::flag(audio, "InputMuted");
+        let level: f64 = bus::cached(audio, "InputVolume").unwrap_or_default();
+        let silent = muted || level <= 0.0;
+        let shown = self.slid(&Slider::Input, if silent { 0.0 } else { level });
+        vec![
+            slider_button(
+                style,
+                if silent {
+                    "microphone-disabled-symbolic"
+                } else {
+                    "audio-input-microphone-symbolic"
+                },
+                if silent {
+                    gettext("Unmute")
+                } else {
+                    gettext("Mute")
+                },
+                Event::InputMute,
+            ),
+            self.slider(style, Slider::Input, shown, 1.0),
+        ]
+    }
+
     fn playing(&self) -> Vec<Playing> {
         bus::cached(self.center.services.audio.as_ref(), "Streams").unwrap_or_default()
     }
 
-    fn app_levels(&self, style: &Style) -> Vec<View<Message>> {
+    pub(super) fn app_levels(&self, style: &Style) -> Vec<View<Message>> {
         let playing = self.playing();
         if playing.is_empty() {
             return Vec::new();
@@ -337,25 +351,28 @@ impl Bars {
     }
 
     pub(super) fn devices_page(&self, style: &Style, inputs: bool) -> View<Message> {
-        let audio = self.center.services.audio.as_ref();
-        let (title, listed, chosen, icon) = if inputs {
-            (
-                gettext("Sound Input"),
-                "Inputs",
-                "DefaultInput",
-                "audio-input-microphone-symbolic",
-            )
+        let title = if inputs {
+            gettext("Sound Input")
         } else {
-            (
-                gettext("Sound Output"),
-                "Outputs",
-                "DefaultOutput",
-                "audio-speakers-symbolic",
-            )
+            gettext("Sound Output")
+        };
+        let mut choices = self.device_choices(style, inputs);
+        if !inputs {
+            choices.extend(self.app_levels(style));
+        }
+        page(style, &title, None, Message::Center(Event::Back), choices)
+    }
+
+    pub(super) fn device_choices(&self, style: &Style, inputs: bool) -> Vec<View<Message>> {
+        let audio = self.center.services.audio.as_ref();
+        let (listed, chosen, icon) = if inputs {
+            ("Inputs", "DefaultInput", "audio-input-microphone-symbolic")
+        } else {
+            ("Outputs", "DefaultOutput", "audio-speakers-symbolic")
         };
         let devices: Vec<(String, String)> = bus::cached(audio, listed).unwrap_or_default();
         let chosen: String = bus::cached(audio, chosen).unwrap_or_default();
-        let mut choices: Vec<View<Message>> = devices
+        devices
             .into_iter()
             .map(|(name, description)| {
                 let checked = name == chosen;
@@ -372,11 +389,7 @@ impl Bars {
                     Message::Center(event),
                 )
             })
-            .collect();
-        if !inputs {
-            choices.extend(self.app_levels(style));
-        }
-        page(style, &title, None, Message::Center(Event::Back), choices)
+            .collect()
     }
 
     pub(super) fn slide(&mut self, slider: Slider, value: f64, held: bool) {
@@ -493,7 +506,7 @@ impl Bars {
     }
 
     fn show_volume(&mut self, level: f64, silent: bool, top: f64) {
-        if self.center_open() {
+        if self.center_open() || self.sound_card_open() {
             return;
         }
         if let Some(phone) = crate::mobile::display(&self.outputs) {
@@ -628,7 +641,7 @@ impl Bars {
     }
 }
 
-fn slider_tile(style: &Style, tiles: Tiles, rows: Vec<View<Message>>) -> View<Message> {
+pub(super) fn slider_tile(style: &Style, tiles: Tiles, rows: Vec<View<Message>>) -> View<Message> {
     overlay([column(rows)
         .margin(TILE_SIDES)
         .align(Align::Fill, Align::Center)])
