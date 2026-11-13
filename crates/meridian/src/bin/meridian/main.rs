@@ -130,6 +130,8 @@ enum Command {
     /// What the compositor's GPU memory holds, by what it is for, and how
     /// much it keeps for reuse.
     GpuMemory(Plain),
+    /// The GPU drawing the desktop, by the name its driver gives it.
+    Gpu(Plain),
     /// Goes on printing what happens, a line each.
     Event(EventCommand),
     /// Runs what a shortcut can, or lists what there is.
@@ -694,6 +696,7 @@ fn main() -> ExitCode {
         | Command::Priority(Plain { client })
         | Command::Performance(Plain { client })
         | Command::GpuMemory(Plain { client })
+        | Command::Gpu(Plain { client })
         | Command::Input(InputCommand { client, .. })
         | Command::Action(ActionCommand { client, .. })
         | Command::Shortcut(Plain { client })

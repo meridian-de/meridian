@@ -158,6 +158,7 @@ impl State {
             Request::Priority => self.priority_request(),
             Request::Performance => self.performance_request(),
             Request::GpuMemory => self.gpu_memory_request(),
+            Request::Gpu => Response::Gpu(self.backend.gpu().renderer.device().name()),
             Request::StopStream => self.stop_stream_request(),
             Request::Key { keysym, action } => self.inject_key(&keysym, action),
             Request::Type(text) => self.type_request(&text),

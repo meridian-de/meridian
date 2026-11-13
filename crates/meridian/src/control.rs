@@ -66,6 +66,8 @@ pub enum Request {
     Performance,
     /// What the compositor's GPU memory holds, by what it is for.
     GpuMemory,
+    /// The GPU drawing the desktop.
+    Gpu,
     /// Stops sending a stream's display to whoever is watching it. The
     /// display and what is on it stay, for connecting again.
     StopStream,
@@ -492,6 +494,8 @@ pub enum Response {
         held: Vec<meridian_vulkan::Holding>,
         spare: u64,
     },
+    /// The name its driver gives the GPU.
+    Gpu(String),
     /// How many workspaces there are, and the number of the one shown.
     Workspaces {
         count: usize,

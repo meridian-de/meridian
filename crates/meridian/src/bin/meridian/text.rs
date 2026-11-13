@@ -31,8 +31,8 @@ pub fn answer(request: &str, answer: &Value) -> Option<String> {
     if let Some(performance) = field("performance") {
         return Some(performance_text(&performance));
     }
-    if let Some(Value::String(color)) = field("color") {
-        return Some(color);
+    if let Some(Value::String(said)) = field("color").or_else(|| field("gpu")) {
+        return Some(said);
     }
     if let Some(layers) = field("layers") {
         return Some(layers_text(

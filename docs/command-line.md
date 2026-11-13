@@ -109,6 +109,7 @@ answers with each part by name and a list answers with `choices`, each with its
 | `meridian on-screen-keyboard [on\|off\|toggle]` | Brings the on-screen keyboard up or sends it down, or says whether it is up |
 | `meridian priority` | Which app CPU time and VRAM are put first for |
 | `meridian performance` | The last second's frames: how many, how long the CPU and GPU took, how long input waited to show, how many were late |
+| `meridian gpu` | The GPU drawing the desktop, by the name its driver gives it |
 | `meridian gpu-memory` | The compositor's graphics memory by what holds it (window pictures, glyphs, glass, wallpaper) and how much it keeps for reuse |
 | `meridian applet check\|run FOLDER` | For writing [applets](applets.md#trying-it-out): what is wrong with one, or its program run outside the bar |
 | `meridian applet restart\|log INSTANCE` | Starts an applet's program again, or shows what it wrote to standard error |

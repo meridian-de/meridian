@@ -109,6 +109,7 @@ pub fn parse(
         ("priority", []) => single(Request::Priority),
         ("performance", []) => single(Request::Performance),
         ("gpu-memory", []) => single(Request::GpuMemory),
+        ("gpu", []) => single(Request::Gpu),
         ("stop-stream", []) => single(Request::StopStream),
         ("color", []) => single(Request::PickColor),
         ("quit", []) => single(Request::Quit),
@@ -163,7 +164,7 @@ pub fn parse(
         ("home", _) => Err("home takes nothing".into()),
         (
             "output" | "layer" | "priority" | "performance" | "color" | "quit" | "input" | "test"
-            | "shortcut" | "rule" | "version" | "pointer" | "lock",
+            | "shortcut" | "rule" | "version" | "pointer" | "lock" | "gpu",
             [first, ..],
         ) => Err(format!("{noun} does not take {first}").into()),
         (other, _) => Err(format!("unknown request {other}").into()),
@@ -759,6 +760,7 @@ pub fn encode(response: &Response) -> Value {
         Response::Shortcuts(shortcuts) => json!({ "ok": true, "shortcuts": shortcuts }),
         Response::Rules(rules) => json!({ "ok": true, "rules": rules }),
         Response::Version(version) => json!({ "ok": true, "version": version }),
+        Response::Gpu(name) => json!({ "ok": true, "gpu": name }),
         Response::Devices(devices) => json!({ "ok": true, "devices": devices }),
         Response::PointerPlace { x, y, output } => {
             json!({ "ok": true, "pointer": { "x": x, "y": y, "output": output } })
@@ -942,6 +944,14 @@ mod tests {
         assert_eq!(told["performance"]["late"], 2);
         assert_eq!(told["performance"]["hitch_ms"], 25.0);
         assert_eq!(told["performance"]["skipped"], 3);
+    }
+
+    #[test]
+    fn the_gpu_is_told_by_its_name() {
+        assert_eq!(requests("gpu"), [Request::Gpu]);
+        assert_eq!(mistake("gpu all"), "gpu does not take all");
+        let told = encode(&Response::Gpu("Graphics 650 (DRIVER)".to_owned()));
+        assert_eq!(told["gpu"], "Graphics 650 (DRIVER)");
     }
 
     #[test]

@@ -349,6 +349,15 @@ fn the_version_running_is_told_beside_the_command_s() {
 }
 
 #[test]
+fn the_gpu_drawing_is_told_by_its_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_meridian, control) = headless(directory.path());
+    let said = said(&control, &["gpu"]);
+    assert_eq!(said.lines().count(), 1, "{said:?}");
+    assert!(!said.trim().is_empty());
+}
+
+#[test]
 fn a_colour_picked_is_printed_in_the_notation_asked_for() {
     let directory = tempfile::tempdir().unwrap();
     let (_meridian, control) = headless(directory.path());
