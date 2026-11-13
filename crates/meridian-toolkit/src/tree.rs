@@ -9,6 +9,7 @@ use meridian_motion::Spring;
 use meridian_text::{Font, Set};
 
 use crate::{
+    draw::DrawnFrom,
     entry::Field,
     view::{
         Axis, Handlers, Icon, Key, Kind, Label, Layout, Leap, Look, Path, Pictured, Placed,
@@ -279,6 +280,8 @@ pub(crate) struct Sent {
     pub(crate) sunk: bool,
     pub(crate) pulse: Option<[f32; 4]>,
     pub(crate) drive: Option<Drive>,
+    pub(crate) listed: bool,
+    pub(crate) drawn_from: Option<DrawnFrom>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -557,6 +560,7 @@ impl<M> Node<M> {
 
     pub(crate) fn retypeset(&mut self) {
         self.measured.clear();
+        self.sent.drawn_from = None;
         match &mut self.shown {
             Shown::Label(text) => {
                 text.whole = None;
@@ -581,6 +585,7 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
+        self.sent.drawn_from = None;
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
         let mut changed = self.layout != view.layout;

@@ -789,6 +789,7 @@ struct Drawn {
     closed_by_press: bool,
     hovered_open: Option<NodeId>,
     sent: bool,
+    style: Option<Style>,
 }
 
 struct Popup {
@@ -2117,11 +2118,12 @@ impl Drawn {
                 focus_ring: style.focus_ring(),
                 selection: style.selection(),
                 link: style.accent.color,
+                afresh: self.style.replace(*style) != Some(*style),
             };
             for node in gone.drain(..) {
                 drawing.forget(node);
             }
-            let (drawn, faded) = drawing.node(root, fade);
+            let (drawn, faded) = drawing.root(root, fade);
             let drawn = on.shows.then_some(drawn);
             if self.root != drawn {
                 edits.push(Edit::Root(drawn));

@@ -16,7 +16,7 @@ use meridian_text::{FontData, Set, Spot, Typesetter};
 use crate::{
     entry::Field,
     tree::{self, Node, Place, Shown, Touched},
-    view::{self, Align, Axis, Look, Pictured, Segment, Trace},
+    view::{self, Align, Axis, Look, Pictured, Segment, Slide, Trace},
 };
 
 pub(crate) trait Fonts {
@@ -245,6 +245,40 @@ pub(crate) enum Fade {
 
 type Slot = Option<(NodeId, NodeData)>;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DrawnFrom {
+    place: Place,
+    touched: Touched,
+    foreground: Color,
+    cut_spring: Option<Spring>,
+    slide: Option<Slide>,
+    windowed: bool,
+}
+
+impl DrawnFrom {
+    fn of<M>(node: &Node<M>, foreground: Color) -> Self {
+        Self {
+            place: node.place,
+            touched: node.touched,
+            foreground,
+            cut_spring: node.cut_spring,
+            slide: node.slide,
+            windowed: node.window.is_some(),
+        }
+    }
+}
+
+fn steady<M>(shown: &Shown<M>) -> bool {
+    !matches!(
+        shown,
+        Shown::Entry(_)
+            | Shown::Scroll(_)
+            | Shown::LazyGrid(_)
+            | Shown::Stack { .. }
+            | Shown::Picture(_)
+    )
+}
+
 const CARET: f32 = 1.0;
 
 const DIMMED: f32 = 0.55;
@@ -268,9 +302,53 @@ pub(crate) struct Drawing<'a> {
     pub(crate) focus_ring: (Color, f32),
     pub(crate) selection: Color,
     pub(crate) link: Color,
+    pub(crate) afresh: bool,
 }
 
 impl Drawing<'_> {
+    pub(crate) fn root<M>(&mut self, root: &mut Node<M>, fade: Option<Fade>) -> (NodeId, bool) {
+        let drawn = self.node(root, fade);
+        #[cfg(debug_assertions)]
+        {
+            let afresh = std::mem::replace(&mut self.afresh, true);
+            let mark = self.edits.len();
+            self.node(root, fade);
+            assert!(
+                self.edits.len() == mark,
+                "nodes skipped as drawn changed: {:?}",
+                &self.edits[mark..]
+            );
+            self.afresh = afresh;
+        }
+        drawn
+    }
+
+    fn passed_over<M>(&mut self, node: &mut Node<M>, fade: Option<Fade>) -> Option<NodeId> {
+        let from = node
+            .sent
+            .drawn_from
+            .filter(|_| !self.afresh && fade.is_none())?;
+        let (group, _) = node.sent.group.as_ref()?;
+        let listed_as_shown =
+            (node.children.iter()).all(|child| node.shown.shows(child) == child.sent.listed);
+        let settled = from == DrawnFrom::of(node, self.foreground)
+            && node.glide.is_none()
+            && node.dropped.is_empty()
+            && node.departing.is_empty()
+            && listed_as_shown;
+        if !settled {
+            return None;
+        }
+        let group = *group;
+        let inherited = self.foreground;
+        self.foreground = node.look.foreground.unwrap_or(inherited);
+        for child in node.children.iter_mut().filter(|child| child.sent.listed) {
+            self.node(child, None);
+        }
+        self.foreground = inherited;
+        Some(group)
+    }
+
     fn send(&mut self, slot: &mut Slot, data: NodeData) -> NodeId {
         if let Some((id, sent)) = slot
             && std::mem::discriminant(sent) != std::mem::discriminant(&data)
@@ -553,6 +631,17 @@ impl Drawing<'_> {
     }
 
     pub(crate) fn node<M>(&mut self, node: &mut Node<M>, fade: Option<Fade>) -> (NodeId, bool) {
+        if let Some(group) = self.passed_over(node, fade) {
+            return (group, false);
+        }
+        let inherited = self.foreground;
+        let drawn = self.in_full(node, fade);
+        node.sent.drawn_from = (fade.is_none() && steady(&node.shown) && node.departing.is_empty())
+            .then(|| DrawnFrom::of(node, inherited));
+        drawn
+    }
+
+    fn in_full<M>(&mut self, node: &mut Node<M>, fade: Option<Fade>) -> (NodeId, bool) {
         for dropped in std::mem::take(&mut node.dropped) {
             self.forget(dropped);
         }
@@ -944,6 +1033,7 @@ impl Drawing<'_> {
                 .group
                 .as_ref()
                 .is_some_and(|(id, _)| sent.children.contains(id));
+            child.sent.listed = false;
             if shown.shows(child) {
                 if child.sent.group.is_none() && !self.ids.fit() {
                     continue;
@@ -961,6 +1051,7 @@ impl Drawing<'_> {
                 let fade = crossfading.or(unfolding);
                 child.leaving = None;
                 ids.push(self.node(child, fade).0);
+                child.sent.listed = true;
             } else if let Some(crossfade) = crossfade.filter(|_| attached) {
                 let starting = child.leaving.is_none();
                 let cookie = *child.leaving.get_or_insert_with(|| self.ids.cookie());
@@ -969,6 +1060,7 @@ impl Drawing<'_> {
                     child.leaving = None;
                 } else {
                     ids.push(id);
+                    child.sent.listed = true;
                 }
             } else {
                 child.leaving = None;
@@ -1357,8 +1449,9 @@ fn sent<M>(view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>
         focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
         selection: [0.0, 0.0, 1.0, 0.3],
         link: [0.0, 0.0, 1.0, 1.0],
+        afresh: false,
     }
-    .node(&mut node, None);
+    .root(&mut node, None);
     (node, edits)
 }
 
@@ -1450,11 +1543,12 @@ mod tests {
                 focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
                 selection: [0.0, 0.0, 1.0, 0.3],
                 link: [0.0, 0.0, 1.0, 1.0],
+                afresh: false,
             };
             for node in gone {
                 drawing.forget(node);
             }
-            drawing.node(&mut self.root, None);
+            drawing.root(&mut self.root, None);
             self.ids.sent();
             edits
         }
