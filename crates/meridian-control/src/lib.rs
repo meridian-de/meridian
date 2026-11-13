@@ -174,13 +174,15 @@ impl Layouts {
 }
 
 /// The on-screen keys: whether they are up, whether there are any to bring
-/// up, and the display and height they take from the bottom of.
+/// up, the display and height they take from the bottom of, and whether,
+/// pulled in from a side edge, they show floating until gone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Keys {
     pub shown: bool,
     pub available: bool,
     pub output: Option<String>,
     pub height: i32,
+    pub floating: bool,
 }
 
 impl Keys {
@@ -194,6 +196,7 @@ impl Keys {
                 .as_i64()
                 .and_then(|height| i32::try_from(height).ok())
                 .unwrap_or(0),
+            floating: told["floating"].as_bool().unwrap_or(false),
         }
     }
 }

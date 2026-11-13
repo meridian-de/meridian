@@ -145,6 +145,7 @@ impl Keys {
         self.floating = self.kept.floating(orientation);
         let mode = match self.kept.mode(orientation) {
             _ if self.login_screen => Mode::Docked,
+            _ if self.pulled => Mode::Floating,
             Mode::Split | Mode::Centred if mobile => Mode::Docked,
             mode => mode,
         };
@@ -211,7 +212,15 @@ impl Keys {
         };
         let (left, bottom, width, row) = self.floating_now(&display);
         let (shown_width, shown_height) = self.surface_size(&display);
-        let left = (left + dx).clamp(0, (display.width - shown_width).max(0));
+        let handled = self
+            .dragging
+            .as_ref()
+            .is_some_and(|dragging| dragging.edges.is_none());
+        let left = if self.pulled && handled {
+            left + dx
+        } else {
+            (left + dx).clamp(0, (display.width - shown_width).max(0))
+        };
         let bottom = (bottom - dy).clamp(0, (display.height - shown_height).max(0));
         self.floating = Floating {
             left: Some(left),
@@ -404,7 +413,19 @@ impl Keys {
                     .take()
                     .is_some_and(|dragging| dragging.edges.is_none());
                 // Resized, it is kept once done.
-                if moved && !self.resizing {
+                if !moved || self.resizing {
+                    return;
+                }
+                // Off a side by more than a third, pulled keys go down; less,
+                // they come back wholly on the display where let go, as a
+                // finger moving them up or down drifts aside too.
+                let (left, _, _, _) = self.floating_now(&display);
+                let width = self.surface_size(&display).0;
+                let off = (-left).max(left + width - display.width);
+                if off > width / 3 {
+                    meridian_control::tell("on-screen-keyboard off");
+                } else {
+                    self.move_floating(0, 0);
                     self.kept.set_floating(self.orientation, self.floating);
                 }
             }

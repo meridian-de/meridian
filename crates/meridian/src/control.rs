@@ -574,11 +574,14 @@ pub enum Event {
     },
     /// Whether the keys are up, whether there are keys to bring up, and the
     /// display and height they take from the bottom of while docked.
+    /// `floating` while keys pulled in from a side edge show, floating
+    /// whatever their mode, until they are gone.
     OnScreenKeyboard {
         shown: bool,
         available: bool,
         output: Option<String>,
         height: i32,
+        floating: bool,
     },
     /// Home was gone to, whether or not anything was in the way.
     Home,

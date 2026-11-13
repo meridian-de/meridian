@@ -142,6 +142,9 @@ pub enum Message {
     /// A word on the strip tapped, or held.
     Pick(usize),
     Keep(usize),
+    /// Whether the keys were pulled in from a side edge, floating until
+    /// gone whatever the mode.
+    Pulled(bool),
 }
 
 pub struct Keys {
@@ -157,6 +160,7 @@ pub struct Keys {
     height: f64,
     centred: Option<i32>,
     floating: Floating,
+    pulled: bool,
     resizing: bool,
     dragging: Option<Dragging>,
     drawn: Cell<Frame>,
@@ -202,9 +206,16 @@ impl Keys {
         let told = sender.clone();
         display.on_outputs(move |outputs| told.send(Message::Outputs(outputs.to_vec())));
         let told = sender.clone();
-        let follower = meridian_control::follow(&["keyboard-layout"], move |event| {
-            told.send(Message::Layouts(Layouts::told(event)));
-        });
+        let follower =
+            meridian_control::follow(&["keyboard-layout", "on-screen-keyboard"], move |event| {
+                if event["event"] == "on-screen-keyboard" {
+                    told.send(Message::Pulled(
+                        meridian_control::Keys::told(event).floating,
+                    ));
+                } else {
+                    told.send(Message::Layouts(Layouts::told(event)));
+                }
+            });
         let mut keys = Self {
             sender,
             seat,
@@ -218,6 +229,7 @@ impl Keys {
             height: 1.0,
             centred: None,
             floating: Floating::default(),
+            pulled: false,
             resizing: false,
             dragging: None,
             drawn: Cell::default(),
@@ -585,6 +597,12 @@ impl Component for Keys {
             Message::ToolbarDragged(drag) => toolbar::dragged(drag),
             Message::Pick(index) => self.pick(index),
             Message::Keep(index) => self.keep(index),
+            Message::Pulled(pulled) => {
+                if self.pulled != pulled {
+                    self.pulled = pulled;
+                    self.take_up_kept();
+                }
+            }
         }
     }
 

@@ -288,8 +288,9 @@ pub struct Shell {
     pub launches: crate::mobile::launch::Launches,
     /// The button turning the display held by the rotation lock once.
     pub rotate_button: crate::rotation::RotateButton,
-    /// Until when the Mobile display's bottom edge is the gestures' over the
-    /// fullscreen app in front, a first finger there having gone to the app.
+    /// Until when the Mobile display's edges are the gestures' over the
+    /// fullscreen app in front, a first finger on one having gone to the
+    /// app.
     pub edge_armed: Option<Instant>,
     /// The Mobile display's row held in its order after an app was gone to
     /// along the bottom edge, until an app is used or a while has passed.
@@ -536,6 +537,7 @@ impl Shell {
         }
         self.curtain.take_if(|curtain| curtain.gone(now));
         self.idle_dim.take_if(|dim| dim.gone(now));
+        self.on_screen_keyboard.finish(now);
         self.wallpaper_fade
             .take_if(|fade| fade.alpha(now).is_none());
         self.switcher_leaving

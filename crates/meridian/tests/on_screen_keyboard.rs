@@ -78,6 +78,198 @@ fn tap(session: &Session, x: f64, y: f64) {
     session.request(Request::Touch(TouchAction::Up { finger: 1 }));
 }
 
+const FLOATING: (i32, i32) = (300, 160);
+const FLOATING_MIDDLE: (i32, i32) = (SIZE.0 / 2, SIZE.1 - 60 - FLOATING.1 / 2);
+
+fn floating_keyboard(session: &Session, anchor: Anchor, margin: i32) -> Running {
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let keys = session.open(
+        Solid::new("keyboard", KEYS)
+            .size(FLOATING.0, FLOATING.1)
+            .hearing_pointer()
+            .layered(Layered {
+                layer: Layer::Overlay,
+                anchor,
+                margin,
+                ..Layered::default()
+            }),
+    );
+    keys.heard()
+        .wait_for("the keys drawn", |heard| *heard == Heard::Drawn);
+    session.settle();
+    keys
+}
+
+fn finger_across(session: &Session, (x, y): (f64, f64), to: f64) {
+    session.request(Request::Touch(TouchAction::Down { finger: 1, x, y }));
+    for step in 1..=8 {
+        let x = x + (to - x) * f64::from(step) / 8.0;
+        session.request(Request::Touch(TouchAction::Move { finger: 1, x, y }));
+    }
+}
+
+fn lift(session: &Session) {
+    session.request(Request::Touch(TouchAction::Up { finger: 1 }));
+}
+
+fn told_floating(events: &std::sync::mpsc::Receiver<Event>) -> Vec<bool> {
+    let mut floating = Vec::new();
+    while let Ok(event) = events.recv_timeout(Duration::from_millis(300)) {
+        if let Event::OnScreenKeyboard { floating: told, .. } = event {
+            floating.push(told);
+        }
+    }
+    floating
+}
+
+fn keys_at(session: &Session, (x, y): (i32, i32)) -> bool {
+    close_to(session.screenshot().pixel(x, y), KEYS_COLOR)
+}
+
+#[test]
+fn a_finger_in_from_a_side_edge_pulls_the_keys_in_with_it() {
+    let session = Session::start();
+    let _keys = floating_keyboard(&session, Anchor::Bottom, 60);
+    let events = session.subscribe(&["on-screen-keyboard"]);
+    session.settle();
+    finger_across(&session, (2.0, 300.0), 200.0);
+    session.settle();
+    let y = FLOATING_MIDDLE.1;
+    assert!(keys_at(&session, (150, y)), "the keys not under the finger");
+    assert!(!keys_at(&session, (250, y)), "the keys past the finger");
+    assert!(
+        !keys_at(&session, FLOATING_MIDDLE),
+        "the keys at their place"
+    );
+    lift(&session);
+    wait_until(
+        || keys_at(&session, FLOATING_MIDDLE),
+        "the keys at their place",
+    );
+    assert!(shown(&session), "the keys down");
+    assert_eq!(told_floating(&events).last(), Some(&true));
+}
+
+#[test]
+fn keys_pulled_in_short_go_back_out() {
+    let session = Session::start();
+    let _keys = floating_keyboard(&session, Anchor::Bottom, 60);
+    let events = session.subscribe(&["on-screen-keyboard"]);
+    session.settle();
+    finger_across(&session, (f64::from(SIZE.0) - 2.0, 300.0), 900.0);
+    session.settle();
+    lift(&session);
+    wait_until(|| !shown(&session), "the keys down");
+    session.settle();
+    assert!(
+        !keys_at(&session, FLOATING_MIDDLE),
+        "the keys at their place"
+    );
+    let floating = told_floating(&events);
+    assert!(
+        floating.contains(&true),
+        "never told floating: {floating:?}"
+    );
+    assert_eq!(floating.last(), Some(&false));
+}
+
+#[test]
+fn keys_pulled_in_show_nothing_until_laid_out_floating() {
+    let session = Session::start();
+    let _keys = keyboard(&session);
+    let events = session.subscribe(&["on-screen-keyboard"]);
+    session.settle();
+    finger_across(&session, (2.0, 300.0), 600.0);
+    session.settle();
+    assert!(!keys_show(&session), "the keys along the bottom");
+    let heard: Vec<Event> =
+        std::iter::from_fn(|| events.recv_timeout(Duration::from_millis(300)).ok()).collect();
+    assert!(
+        heard.iter().any(|event| matches!(
+            event,
+            Event::OnScreenKeyboard {
+                shown: true,
+                floating: true,
+                height: 0,
+                ..
+            }
+        )),
+        "{heard:?}"
+    );
+    lift(&session);
+    wait_until(|| !shown(&session), "the keys down");
+}
+
+#[test]
+fn with_the_keys_up_a_side_edge_pulls_nothing() {
+    let session = Session::start();
+    let _keys = floating_keyboard(&session, Anchor::Bottom, 60);
+    session.request(Request::OnScreenKeyboard(Some(Switch::On)));
+    let events = session.subscribe(&["on-screen-keyboard"]);
+    session.settle();
+    finger_across(&session, (2.0, 300.0), 600.0);
+    lift(&session);
+    session.settle();
+    assert!(shown(&session), "the keys down");
+    assert!(!told_floating(&events).contains(&true), "told floating");
+}
+
+#[test]
+fn along_a_dock_at_a_side_that_edge_is_the_dock_s() {
+    let session = Session::start();
+    let _dock = session.open(Solid::new("dock", 0x24_1F31).size(60, 0).layered(Layered {
+        anchor: Anchor::Left | Anchor::Top | Anchor::Bottom,
+        ..Layered::default()
+    }));
+    let _keys = floating_keyboard(&session, Anchor::Bottom, 60);
+    session.settle();
+    finger_across(&session, (2.0, 300.0), 600.0);
+    lift(&session);
+    session.settle();
+    assert!(!shown(&session), "pulled in along the dock");
+    finger_across(&session, (f64::from(SIZE.0) - 2.0, 300.0), 360.0);
+    lift(&session);
+    wait_until(|| shown(&session), "the keys pulled in from the other side");
+}
+
+#[test]
+fn on_a_mobile_display_the_second_finger_from_a_side_pulls_the_keys_over_a_fullscreen_app() {
+    let session = Session::configured(|config| config.desktop.behaviour.mobile_layout = true);
+    let _keys = floating_keyboard(&session, Anchor::Bottom, 60);
+    let (app, window) = session.open_window(Solid::new("game", 0x3584E4).with_input());
+    session.fullscreen(window.id, Switch::On);
+    session.settle();
+    let mark = app.heard().mark();
+    finger_across(&session, (2.0, 300.0), 600.0);
+    lift(&session);
+    session.settle();
+    assert!(!shown(&session), "pulled in over the app");
+    app.heard().wait_since(mark, "the app touched", |heard| {
+        matches!(heard, Heard::Touched { .. })
+    });
+    finger_across(&session, (2.0, 300.0), 600.0);
+    lift(&session);
+    wait_until(
+        || shown(&session),
+        "the keys pulled in by the second finger",
+    );
+}
+
+#[test]
+fn pulled_keys_sent_down_partly_off_an_edge_slide_out_past_it() {
+    let session = Session::configured(|config| config.desktop.animations.enabled = true);
+    let _keys = floating_keyboard(&session, Anchor::Left | Anchor::Bottom, -60);
+    session.settle();
+    finger_across(&session, (f64::from(SIZE.0) - 2.0, 300.0), 400.0);
+    lift(&session);
+    let shown_at = (100, SIZE.1 - 50);
+    wait_until(|| keys_at(&session, shown_at), "the keys at their place");
+    session.settle();
+    session.request(Request::OnScreenKeyboard(Some(Switch::Off)));
+    assert!(keys_at(&session, shown_at), "the keys fading");
+    wait_until(|| !keys_at(&session, shown_at), "the keys gone");
+}
+
 #[test]
 fn it_stays_down_until_asked_for() {
     let session = Session::start();
@@ -337,6 +529,7 @@ fn it_is_brought_up_and_sent_down_as_asked_and_subscribers_hear_the_room_it_take
                 available: true,
                 output: Some(_),
                 height: KEYS_HEIGHT,
+                floating: false,
             }
         )
     });
@@ -345,6 +538,7 @@ fn it_is_brought_up_and_sent_down_as_asked_and_subscribers_hear_the_room_it_take
         available: true,
         output: None,
         height: 0,
+        floating: false,
     });
     assert!(up && down, "{heard:?}");
 }

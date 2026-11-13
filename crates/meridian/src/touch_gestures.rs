@@ -81,10 +81,15 @@ pub(crate) enum TouchGesture {
     Resting {
         finger: u32,
         edge: Edge,
+        keys: bool,
         start: Point<f64, Logical>,
         at: Point<f64, Logical>,
         down: Instant,
         time: InputTime,
+    },
+    Keys {
+        finger: u32,
+        output: Output,
     },
     Rising {
         finger: u32,
@@ -131,6 +136,7 @@ impl TouchGesture {
             | Self::Rising { finger, .. }
             | Self::Lowering { finger, .. }
             | Self::Pulling { finger, .. }
+            | Self::Keys { finger, .. }
             | Self::Spent { finger }
             | Self::Standing { finger, .. } => *finger == id,
             Self::Fingers { .. } => places.contains_key(&id),
@@ -196,6 +202,7 @@ impl State {
                 TouchGesture::Rising { .. }
                 | TouchGesture::Lowering { .. }
                 | TouchGesture::Pulling { .. }
+                | TouchGesture::Keys { .. }
                 | TouchGesture::Spent { .. }
                 | TouchGesture::Standing { .. },
             ) => return true,
@@ -217,12 +224,14 @@ impl State {
         if self.arm_edge_at(at) {
             return false;
         }
-        let edge = if let Some(edge) = self.dock_edge_swipes_at(at) {
-            edge
+        let (edge, keys) = if let Some(edge) = self.dock_edge_swipes_at(at) {
+            (edge, false)
         } else if self.bottom_stands_in_at(at) {
-            Edge::Bottom
+            (Edge::Bottom, false)
         } else if self.top_swipes_at(at) {
-            Edge::Top
+            (Edge::Top, false)
+        } else if let Some(edge) = self.keys_pull_at(at) {
+            (edge, true)
         } else {
             return false;
         };
@@ -230,6 +239,7 @@ impl State {
         self.touch_gesture = Some(TouchGesture::Resting {
             finger: id,
             edge,
+            keys,
             start: at,
             at,
             down,
@@ -285,20 +295,30 @@ impl State {
     }
 
     /// Over a fullscreen app on the Mobile display, a finger landing on its
-    /// bottom edge with the edge's gestures on goes to the app, so that a
-    /// game is not left by accident, and leaves the edge to the next finger
-    /// a while: true when it did.
+    /// bottom edge with the edge's gestures on, or on a side edge that pulls
+    /// the on-screen keys in, goes to the app, so that a game is not left
+    /// by accident, and leaves the edges to the next finger a while: true
+    /// when it did.
     fn arm_edge_at(&mut self, at: Point<f64, Logical>) -> bool {
-        if !self.shell.desktop.behaviour.bottom_edge_gestures || self.locked() {
+        if self.locked() {
             return false;
         }
-        let now = Instant::now();
-        let armed = self
+        let Some(output) = self
             .output_at(at)
             .filter(|output| self.mobile_output().as_ref() == Some(output))
-            .filter(|output| on_edge(output_area(output).to_f64(), Edge::Bottom, at))
-            .is_some_and(|output| self.shell.fullscreen_in_front(&output))
-            && !self.edge_armed(now);
+        else {
+            return false;
+        };
+        let area = output_area(&output).to_f64();
+        let bottom =
+            self.shell.desktop.behaviour.bottom_edge_gestures && on_edge(area, Edge::Bottom, at);
+        let side = self.keys_pullable()
+            && [Edge::Left, Edge::Right]
+                .into_iter()
+                .any(|edge| on_edge(area, edge, at));
+        let now = Instant::now();
+        let armed =
+            (bottom || side) && self.shell.fullscreen_in_front(&output) && !self.edge_armed(now);
         if armed {
             self.shell.edge_armed = Some(now + EDGE_ARMED);
         }
@@ -307,6 +327,22 @@ impl State {
 
     fn edge_armed(&self, now: Instant) -> bool {
         self.shell.edge_armed.is_some_and(|until| now < until)
+    }
+
+    fn keys_pullable(&self) -> bool {
+        !self.shell.on_screen_keyboard.up() && self.keyboard_layer().is_some()
+    }
+
+    fn keys_pull_at(&self, at: Point<f64, Logical>) -> Option<Edge> {
+        if !self.keys_pullable() {
+            return None;
+        }
+        let output = self.output_at(at)?;
+        let area = output_area(&output).to_f64();
+        let edge = [Edge::Left, Edge::Right]
+            .into_iter()
+            .find(|&edge| on_edge(area, edge, at))?;
+        (self.locked() || self.over_desktop() || !self.covers(&output)).then_some(edge)
     }
 
     fn covers(&self, output: &Output) -> bool {
@@ -436,15 +472,20 @@ impl State {
             Some(TouchGesture::Resting {
                 finger,
                 edge,
+                keys,
                 start,
                 at: last,
                 ..
             }) => {
                 *last = at;
-                let (finger, edge, start) = (*finger, *edge, *start);
+                let (finger, edge, keys, start) = (*finger, *edge, *keys, *start);
                 let (went, along) = away_from(edge, start, at);
                 let stands_in = edge == Edge::Bottom && self.stands_in();
                 if went >= DECIDING && went > along.abs() {
+                    if keys {
+                        self.pull_keys(finger, edge, at, time);
+                        return true;
+                    }
                     if stands_in && !self.dock_rises_at(start) {
                         self.stand_in(finger, start, at, time);
                         return true;
@@ -474,6 +515,10 @@ impl State {
                 let down = at.y - start.y;
                 self.layer_pull_follow(down, time.instant());
             }
+            Some(TouchGesture::Keys { output, .. }) => {
+                let x = at.x - f64::from(output_area(output).loc.x);
+                self.keys_pull_follow(x);
+            }
             Some(TouchGesture::Standing { at: last, .. }) => {
                 let delta = at - *last;
                 *last = at;
@@ -482,6 +527,17 @@ impl State {
             Some(TouchGesture::Spent { .. }) | None => {}
         }
         true
+    }
+
+    fn pull_keys(&mut self, finger: u32, edge: Edge, at: Point<f64, Logical>, time: InputTime) {
+        let Some(output) = self.output_at(at) else {
+            self.touch_gesture = Some(TouchGesture::Spent { finger });
+            return;
+        };
+        self.release_menus(time);
+        let x = at.x - f64::from(output_area(&output).loc.x);
+        self.keys_pull_begin(output.clone(), edge == Edge::Left, x);
+        self.touch_gesture = Some(TouchGesture::Keys { finger, output });
     }
 
     fn swiped_down(&mut self, finger: u32, start: Point<f64, Logical>) -> TouchGesture {
@@ -616,6 +672,7 @@ impl State {
             }
             Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
             Some(TouchGesture::Pulling { .. }) => self.layer_pull_let_go(false, time.instant()),
+            Some(TouchGesture::Keys { .. }) => self.keys_pull_let_go(false),
             Some(TouchGesture::Standing { .. }) => {
                 if !self.swipe_home(time.instant()) {
                     self.gesture(Gesture::SwipeEnd { cancelled: false }, time);
@@ -643,6 +700,7 @@ impl State {
             }
             Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
             Some(TouchGesture::Pulling { .. }) => self.layer_pull_let_go(true, Instant::now()),
+            Some(TouchGesture::Keys { .. }) => self.keys_pull_let_go(true),
             Some(TouchGesture::Standing { .. }) => {
                 self.gesture(Gesture::SwipeEnd { cancelled: true }, InputTime::now());
             }

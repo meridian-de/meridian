@@ -1922,7 +1922,9 @@ impl<'a> Painter<'a> {
                     }
                     _ => (shell.layer_shown(namespace, output, self.now), 0),
                 };
-                let posing = Posing::default();
+                let Some(posing) = self.keys_posing(surface, output, shell) else {
+                    continue;
+                };
                 match shell.layer_pose(output, namespace, self.now) {
                     Some((shown, slid)) => {
                         let posing = layer_geometry(surface).map_or(posing, |geometry| {
@@ -1954,8 +1956,26 @@ impl<'a> Painter<'a> {
             .filter(|surface| on_screen_keyboard::over_lock(surface))
         {
             let alpha = shell.layer_shown(surface.namespace(), output, self.now);
-            self.layer_surface(surface, Layer::Overlay, alpha, 0, Posing::default());
+            if let Some(posing) = self.keys_posing(surface, output, shell) {
+                self.layer_surface(surface, Layer::Overlay, alpha, 0, posing);
+            }
         }
+    }
+
+    fn keys_posing(
+        &self,
+        surface: &LayerSurface,
+        output: &Output,
+        shell: &Shell,
+    ) -> Option<Posing> {
+        if surface.namespace() != on_screen_keyboard::NAMESPACE {
+            return Some(Posing::default());
+        }
+        let slid = shell.on_screen_keyboard.slid(surface, output, self.now)?;
+        Some(Posing {
+            moved: Point::from((slid * self.place.scale.x, 0.0)),
+            ..Posing::default()
+        })
     }
 
     fn layer_surface(

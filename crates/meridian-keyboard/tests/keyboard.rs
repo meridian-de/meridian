@@ -362,6 +362,16 @@ impl Keyboard {
         self.grid.set((widest, rows + 1.0));
     }
 
+    fn pull_in(&self) {
+        let compositor = self.session.compositor();
+        let (width, y) = (self.display_width(), compositor.outputs()[0].height / 2);
+        compositor.touch_drag(&[((2, y), (width * 3 / 4, y))], true);
+        wait_until("the keys floating", || self.width() < width);
+        compositor.touch(TouchAction::Up { finger: 0 });
+        compositor.settle();
+        assert!(compositor.on_screen_keyboard(None), "the keys down");
+    }
+
     fn setting(&self, key: &str) -> String {
         let mut command = self.session.command("gsettings");
         command.args(["get", "org.meridian.keyboard", key]);
@@ -827,6 +837,93 @@ fn the_menu_floats_the_keys_and_they_float_still_when_started_again() {
     });
     keyboard.choose(Mode::Docked);
     wait_until("the keyboard docked", || keyboard.width() == display);
+}
+
+#[test]
+fn pulled_in_from_a_side_the_keys_float_until_gone() {
+    let keyboard = Keyboard::start();
+    let display = keyboard.display_width();
+    let mode = keyboard.setting("mode-landscape");
+    keyboard.pull_in();
+    assert_eq!(keyboard.setting("mode-landscape"), mode);
+    keyboard
+        .session
+        .compositor()
+        .on_screen_keyboard(Some(Switch::Off));
+    wait_until("the keys docked again", || keyboard.width() == display);
+    keyboard.bring_up();
+    assert_eq!(keyboard.width(), display, "floating again");
+}
+
+#[test]
+fn pulled_keys_rest_wholly_on_a_narrow_display() {
+    let keyboard = Keyboard::start_with(Session::builder().size(432, 960));
+    keyboard.pull_in();
+    let surface = keyboard.surface().expect("the keyboard's surface");
+    assert!(
+        surface.x >= 0 && surface.x + surface.width <= keyboard.display_width(),
+        "{surface:?}"
+    );
+}
+
+#[test]
+fn pulled_keys_dragged_up_a_little_aside_stay_on_a_narrow_display() {
+    let keyboard = Keyboard::start_with(Session::builder().size(432, 960));
+    keyboard.pull_in();
+    let before = keyboard.surface().expect("the keyboard's surface");
+    let handle = (
+        before.x + before.width / 2,
+        before.y + before.height - FLOATING_MARGIN.2 - BELOW - HANDLE / 2,
+    );
+    keyboard.swipe(&[(handle, (handle.0 - 20, handle.1 - 150))]);
+    wait_until("the keys moved up", || {
+        keyboard
+            .surface()
+            .is_some_and(|after| (after.y - before.y + 150).abs() <= 2)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        keyboard.session.compositor().on_screen_keyboard(None),
+        "the keys gone"
+    );
+    let after = keyboard.surface().expect("the keyboard's surface");
+    assert!(
+        after.x >= 0 && after.x + after.width <= keyboard.display_width(),
+        "{after:?}"
+    );
+}
+
+#[test]
+fn pulled_keys_dragged_partly_off_a_side_go_down() {
+    let keyboard = Keyboard::start();
+    let kept = keyboard.setting("floating-landscape");
+    keyboard.pull_in();
+    let surface = keyboard.surface().expect("the keyboard's surface");
+    let handle = (
+        surface.x + surface.width / 2,
+        surface.y + surface.height - FLOATING_MARGIN.2 - BELOW - HANDLE / 2,
+    );
+    let to = (handle.0 - surface.x - surface.width / 2, handle.1);
+    keyboard.swipe(&[(handle, to)]);
+    wait_until("the keys down", || {
+        !keyboard.session.compositor().on_screen_keyboard(None)
+    });
+    assert_eq!(keyboard.setting("floating-landscape"), kept);
+}
+
+#[test]
+fn a_mode_picked_on_keys_pulled_in_holds() {
+    let keyboard = Keyboard::start();
+    let display = keyboard.display_width();
+    keyboard.pull_in();
+    keyboard.choose(Mode::Docked);
+    wait_until("the keys docked", || keyboard.width() == display);
+    let compositor = keyboard.session.compositor();
+    wait_until("the keys taking their room", || {
+        let output = &compositor.outputs()[0];
+        output.usable.height < output.height
+    });
+    assert!(compositor.on_screen_keyboard(None), "the keys down");
 }
 
 #[test]
