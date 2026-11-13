@@ -1,5 +1,6 @@
 //! meridian-settings: the settings of the Meridian session.
 
+mod about;
 mod accounts;
 mod appearance;
 mod applet_sources;

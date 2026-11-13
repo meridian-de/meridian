@@ -18,10 +18,10 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    appearance, applet_sources, applets, autostart, behaviour, bluetooth, connection_details,
-    control_center, date_time, default_apps, displays, dock, edge_style, fonts, keyboard, mobile,
-    mobile_network, mouse, multitasking, network, notifications, panel, power, privacy,
-    rows::write, screen_time, search, shortcuts, sound, streaming, themes, users, wifi,
+    about, appearance, applet_sources, applets, autostart, behaviour, bluetooth,
+    connection_details, control_center, date_time, default_apps, displays, dock, edge_style, fonts,
+    keyboard, mobile, mobile_network, mouse, multitasking, network, notifications, panel, power,
+    privacy, rows::write, screen_time, search, shortcuts, sound, streaming, themes, users, wifi,
     window_rules,
 };
 
@@ -357,6 +357,12 @@ const SECTIONS: [(&str, &[Entry]); 5] = [
                 "system-users-symbolic",
                 Some(users::page),
             ),
+            entry(
+                "about",
+                gettext_noop("About"),
+                "help-about-symbolic",
+                Some(about::page),
+            ),
         ],
     ),
 ];
@@ -554,6 +560,7 @@ pub enum Message {
     Users(users::Message),
     Autostart(autostart::Message),
     Streaming(streaming::Message),
+    About(about::Message),
 }
 
 pub struct Settings {

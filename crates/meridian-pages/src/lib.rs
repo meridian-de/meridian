@@ -434,6 +434,17 @@ pub const PAGES: &[Page] = &[
             row(gettext_noop("Other Accounts"), "others"),
         ],
     },
+    Page {
+        name: "about",
+        title: gettext_noop("About"),
+        icon: "help-about-symbolic",
+        keywords: "system version device computer hostname kernel model hardware processor cpu memory ram graphics gpu storage disk",
+        rows: &[
+            row(gettext_noop("Device Name"), "name"),
+            row(gettext_noop("Software"), "software"),
+            row(gettext_noop("Hardware"), "hardware"),
+        ],
+    },
 ];
 
 #[cfg(test)]
