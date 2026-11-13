@@ -1,5 +1,7 @@
 # Meridian
 
+<img src="data/icons/apps/meridian.svg" width="96" alt="">
+
 A complete Wayland desktop for Linux, written in Rust: a compositor of its own,
 drawing with Vulkan, and every program a session needs around it, from the
 login screen to the panel, the dock, the lock screen, the keyring and the

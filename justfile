@@ -174,6 +174,8 @@ install:
     # The desktop's own icons, found by name as the compositor draws its
     # components' views.
     for icon in data/icons/*.svg; do install -Dm644 $icon {{datadir}}/icons/hicolor/scalable/actions/$(basename $icon); done
+    # Meridian's mark and Settings' icon, as apps install theirs.
+    for icon in data/icons/apps/*.svg; do case $icon in *-symbolic.svg) kind=symbolic ;; *) kind=scalable ;; esac; install -Dm644 $icon {{datadir}}/icons/hicolor/$kind/apps/$(basename $icon); done
     # Meridian's icon theme, the session's default.
     (cd data/icons/Meridian && find . -type f -o -type l) | while read -r file; do install -Dm644 data/icons/Meridian/$file {{datadir}}/icons/Meridian/$file; done
     # Spiral's menu of a picture offers to set it as the wallpaper.
@@ -214,6 +216,8 @@ uninstall:
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/org.meridian.Stream.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
+    rm -f {{datadir}}/icons/hicolor/scalable/apps/meridian.svg {{datadir}}/icons/hicolor/symbolic/apps/meridian-symbolic.svg
+    rm -f {{datadir}}/icons/hicolor/scalable/apps/org.meridian.Settings.svg {{datadir}}/icons/hicolor/symbolic/apps/org.meridian.Settings-symbolic.svg
     rm -rf {{datadir}}/icons/Meridian
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
     rm -f '{{userunitdir}}/session-meridian\x2dapplets.slice'

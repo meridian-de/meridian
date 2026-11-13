@@ -2,6 +2,7 @@
 Type=Application
 Name=Meridian
 Comment=The Meridian desktop
+Icon=meridian
 Exec=@bindir@/meridian --session
 TryExec=@bindir@/meridian
 DesktopNames=meridian;
