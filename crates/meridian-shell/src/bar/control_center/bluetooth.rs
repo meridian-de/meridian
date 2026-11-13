@@ -226,7 +226,7 @@ impl Bars {
             &Switchable {
                 tinted: self.center.tints(),
                 icon: if shown.powered {
-                    "bluetooth-active-symbolic"
+                    "bluetooth-symbolic"
                 } else {
                     "bluetooth-disabled-symbolic"
                 },

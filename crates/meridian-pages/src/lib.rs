@@ -126,7 +126,7 @@ pub const PAGES: &[Page] = &[
     Page {
         name: "bluetooth",
         title: gettext_noop("Bluetooth"),
-        icon: "bluetooth-active-symbolic",
+        icon: "bluetooth-symbolic",
         keywords: "bluetooth devices pair headphones speaker keyboard mouse",
         rows: &[row(gettext_noop("Nearby Devices"), "nearby")],
     },

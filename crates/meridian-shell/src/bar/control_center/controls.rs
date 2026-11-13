@@ -183,7 +183,7 @@ pub(super) const CONTROLS: &[Control] = &[
     Control {
         id: Cow::Borrowed("bluetooth"),
         title: Cow::Borrowed(gettext_noop("Bluetooth")),
-        icon: Cow::Borrowed("bluetooth-active-symbolic"),
+        icon: Cow::Borrowed("bluetooth-symbolic"),
         sizes: TILE_SIZES,
         settings_page: Some("bluetooth"),
         made: None,

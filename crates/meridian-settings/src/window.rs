@@ -190,7 +190,7 @@ const SECTIONS: [(&str, &[Entry]); 5] = [
             entry(
                 "bluetooth",
                 gettext_noop("Bluetooth"),
-                "bluetooth-active-symbolic",
+                "bluetooth-symbolic",
                 Some(bluetooth::page),
             ),
             entry(
