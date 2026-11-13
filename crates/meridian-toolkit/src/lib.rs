@@ -79,7 +79,7 @@ pub use meridian_motion::Spring;
 pub use meridian_style as style;
 pub use navigation::{
     Crumb, SPLIT_WIDTH, capsule, large_title, navigation, path_bar, split_view, status_page,
-    tab_bar, view_switcher,
+    tab_bar, view_switcher, window_title,
 };
 pub use outputs::Output;
 pub use picture::KeptPicture;

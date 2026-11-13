@@ -128,6 +128,26 @@ pub fn status_page<M>(
     .into()
 }
 
+/// A page's title and, when it has one, a subtitle under it, centered, as
+/// a header shows what a pushed page is about.
+pub fn window_title<M>(title: impl Into<String>, subtitle: impl Into<String>) -> View<M> {
+    let subtitle: String = subtitle.into();
+    crate::column![
+        label(title)
+            .font(crate::view::HEADING_FONT)
+            .ellipsize()
+            .align(Align::Center, Align::Center),
+        ..(!subtitle.is_empty()).then(|| label(subtitle)
+            .font(crate::view::SMALL_FONT)
+            .opacity(meridian_style::DIM)
+            .ellipsize()
+            .align(Align::Center, Align::Center)),
+    ]
+    .align(Align::Center, Align::Center)
+    .role(Role::Heading)
+    .into()
+}
+
 /// A page's title, large, at the top of its first page.
 pub fn large_title<M>(title: impl Into<String>) -> View<M> {
     label(title)
@@ -272,4 +292,23 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
     .radius(CAPSULE_RADIUS)
     .part(Tier::Bar)
     .accessible_name(gettext("Location"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::window_title;
+    use crate::{draw::drawn, tree::Shown};
+
+    #[test]
+    fn a_subtitle_goes_under_the_title_only_when_there_is_one() {
+        let labels = |subtitle: &str| {
+            let root = drawn::<()>(window_title("Library", subtitle), 300.0, 60.0);
+            root.children
+                .iter()
+                .filter(|child| matches!(child.shown, Shown::Label(_)))
+                .count()
+        };
+        assert_eq!(labels("12 games"), 2);
+        assert_eq!(labels(""), 1);
+    }
 }
