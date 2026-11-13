@@ -422,7 +422,7 @@ impl Bars {
                     return None;
                 }
                 toggle(
-                    symbol("preferences-desktop-screensaver-symbolic"),
+                    symbol("keep-awake-symbolic"),
                     self.shell.wayland.kept_awake(),
                 )
                 .tooltip(gettext("Keep the Screen On"))

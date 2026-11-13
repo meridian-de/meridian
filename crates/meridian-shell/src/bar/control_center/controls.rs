@@ -223,7 +223,7 @@ pub(super) const CONTROLS: &[Control] = &[
     Control {
         id: Cow::Borrowed("keep-awake"),
         title: Cow::Borrowed(gettext_noop("Keep the Screen On")),
-        icon: Cow::Borrowed("preferences-desktop-screensaver-symbolic"),
+        icon: Cow::Borrowed("keep-awake-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("power"),
         made: None,
