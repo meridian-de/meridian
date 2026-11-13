@@ -302,7 +302,7 @@ impl Keys {
                 left: gap,
             })
         } else {
-            plate.radii([CARD_RADIUS, CARD_RADIUS, 0.0, 0.0])
+            plate
         }
     }
 

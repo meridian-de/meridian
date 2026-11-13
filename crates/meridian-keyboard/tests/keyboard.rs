@@ -1336,6 +1336,32 @@ fn docked_the_keys_keep_the_room_windows_keep_from_the_sides() {
 }
 
 #[test]
+fn docked_keys_reaching_the_display_s_edges_are_square() {
+    let keyboard = Keyboard::start();
+    let _editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
+    keyboard.bring_up();
+    // The plate's top left pixel, against the backdrop far above it.
+    let corner_shows_behind = || {
+        let (left, top, _, _) = keyboard.whole_plate();
+        let shot = keyboard.session.compositor().screenshot();
+        let (corner, behind) = (shot.pixel(left + 1, top + 1), shot.pixel(left + 1, top - 60));
+        corner
+            .iter()
+            .zip(behind)
+            .all(|(&corner, behind)| corner.abs_diff(behind) <= 6)
+    };
+    assert!(corner_shows_behind(), "a square corner keeping room");
+
+    let mut command = keyboard.session.command("gsettings");
+    command.args(["set", "org.meridian.behaviour", "edge-tiling", "false"]);
+    assert!(command.status().expect("gsettings runs").success());
+    keyboard.docked_gap.set(0);
+    std::thread::sleep(Duration::from_millis(300));
+    keyboard.session.compositor().settle();
+    assert!(!corner_shows_behind(), "a round corner at the display's edge");
+}
+
+#[test]
 fn on_a_mobile_display_docked_keys_leave_a_strip_under_the_space_bar() {
     let keyboard = Keyboard::start_with(Session::builder().size(600, 1000).setting(
         "org/meridian/behaviour",
