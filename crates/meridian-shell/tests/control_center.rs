@@ -1008,6 +1008,18 @@ impl Center {
         wait_until("the shell on the bus", || {
             bus.has_owner(&connection, "org.meridian.Shell")
         });
+        // The card lays its tiles out as the shell reads what they are
+        // for, and the places the tests click are those of every tile
+        // there. Bluetooth's reply needs fewer turns of the shell's loop
+        // than the network's reading, which shows in the bar once done.
+        if let Some(bluez) = &center.bluez {
+            wait_called(bluez, "GetManagedObjects");
+        }
+        if center.network.is_some() {
+            wait_until("the network's icon in the bar", || {
+                network_icon_shown(&center.screenshot())
+            });
+        }
         center.session.compositor().settle();
         center
     }
@@ -1293,6 +1305,13 @@ fn a_vpn_set_up_is_brought_up_and_down_from_the_network_page() {
     );
 }
 
+fn network_icon_shown(image: &Image) -> bool {
+    let end = i32::try_from(image.width).expect("a width");
+    (end - 120..end - 98)
+        .flat_map(|x| (8..24).map(move |y| (x, y)))
+        .any(|(x, y)| image.pixel(x, y).iter().all(|&channel| channel > 200))
+}
+
 fn bar(image: &Image) -> Vec<[u8; 3]> {
     (840..900)
         .flat_map(|x| (8..24).map(move |y| (x, y)))
@@ -1416,9 +1435,19 @@ const MOBILE_FILL: (i32, i32) = (MOBILE_TOGGLE.0 - 14, MOBILE_TOGGLE.1);
 
 fn with_modem() -> (Center, ModemManager) {
     let center = Center::start_with(&[("org/meridian/control-center", "layout", WITH_MOBILE_DATA)]);
+    let before = bar(&center.screenshot());
     let modems = ModemManager::start(&center.session);
+    wait_until("the modem's signal in the bar", || {
+        bar(&center.screenshot()) != before
+    });
+    center.session.compositor().settle();
+    let signal = bar(&center.screenshot());
     let network = center.network().properties(NM);
     network.set("Devices", paths(&[PORT, WIRED, PHONE, WIFI, MOBILE]));
+    wait_until("the letters beside the signal", || {
+        let shown = bar(&center.screenshot());
+        shown != signal && shown != before
+    });
     (center, modems)
 }
 
