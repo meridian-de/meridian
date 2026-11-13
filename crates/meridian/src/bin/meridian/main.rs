@@ -762,12 +762,26 @@ fn forget_x11_display() {
     unsafe { std::env::remove_var("DISPLAY") };
 }
 
+/// Names the desktop when what started the session did not, as a display
+/// manager does from the session's entry, so that the defaults the settings
+/// have for this desktop are the compositor's as well as its programs'.
+#[expect(unsafe_code, reason = "the environment is changed under the process")]
+fn name_desktop() {
+    if std::env::var_os("XDG_CURRENT_DESKTOP").is_none_or(|desktop| desktop.is_empty()) {
+        // SAFETY: called before the compositor starts any thread.
+        unsafe { std::env::set_var("XDG_CURRENT_DESKTOP", "meridian") };
+    }
+}
+
 fn compositor(cli: Compositor) -> ExitCode {
     log();
     meridian_i18n::init();
     let x11 = !cli.greeter && !cli.no_x11;
     if cli.no_x11 {
         forget_x11_display();
+    }
+    if cli.session {
+        name_desktop();
     }
     let settings = match (cli.settings_keyfile, cli.schemas) {
         (Some(file), Some(schemas)) => {

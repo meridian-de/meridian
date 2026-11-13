@@ -64,6 +64,7 @@ impl Desktop {
                 ),
             )
             .env("XDG_CURRENT_DESKTOP", "")
+            .env("GSETTINGS_SCHEMA_DIR", root.join("schemas"))
             .env(
                 "XDG_DATA_DIRS",
                 concat!(env!("CARGO_MANIFEST_DIR"), "/../../data:/usr/share"),
@@ -103,6 +104,16 @@ impl Desktop {
                         .extension()
                         .is_none_or(|extension| extension != "lock")
             })
+    }
+
+    fn ask(&self, request: &str) -> serde_json::Value {
+        let control = self.path("control.sock");
+        wait_until(|| control.exists(), "the control socket");
+        let mut stream = UnixStream::connect(&control).unwrap();
+        stream.write_all(format!("{request}\n").as_bytes()).unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
     }
 
     fn quit(&mut self) {
@@ -494,4 +505,37 @@ fn what_systemd_starts_finds_the_accent_icons_first_then_its_own_directories() {
         heard.recv_timeout(WAIT).expect("the directories set back"),
         "SetEnvironment XDG_DATA_DIRS=/opt/exports/share:/usr/share"
     );
+}
+
+#[test]
+fn the_desktops_own_defaults_are_the_compositors_too() {
+    let desktop = Desktop::start(&[], |root, _| {
+        let schemas = root.join("schemas");
+        fs::create_dir(&schemas).unwrap();
+        // The system's schemas, with Meridian's and its defaults as they
+        // are in the tree.
+        for directory in [
+            Path::new("/usr/share/glib-2.0/schemas"),
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")),
+        ] {
+            for entry in fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy();
+                if [".gschema.xml", ".enums.xml", ".gschema.override"]
+                    .iter()
+                    .any(|kind| name.ends_with(kind))
+                {
+                    fs::copy(&path, schemas.join(&*name)).unwrap();
+                }
+            }
+        }
+        let compiled = Command::new("glib-compile-schemas")
+            .arg(&schemas)
+            .status()
+            .unwrap();
+        assert!(compiled.success(), "glib-compile-schemas: {compiled}");
+    });
+    let style = desktop.ask("style");
+    assert_eq!(style["icon"], "Meridian", "{style}");
+    assert_eq!(style["sound"], "Meridian", "{style}");
 }
