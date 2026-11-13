@@ -5559,7 +5559,16 @@ fn on_a_mobile_display_the_control_center_is_round_at_its_bottom() {
     let image = center.screenshot();
     let sheet = image.pixel(width / 2, height - 3);
     assert_ne!(sheet, behind[0], "the sheet not over the bottom edge");
-    assert_eq!(corners(), behind, "square at the bottom");
+    let shown = corners();
+    for (corner, behind) in shown.iter().zip(&behind) {
+        for (dark, light) in corner.iter().zip(behind) {
+            let share = f64::from(*dark) / f64::from(*light);
+            assert!(
+                (0.65..0.75).contains(&share),
+                "square at the bottom: {shown:?} against {behind:?}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -830,6 +830,50 @@ fn on_a_mobile_display_what_the_control_center_does_not_cover_yet_darkens_as_it_
 }
 
 #[test]
+fn on_a_mobile_display_what_the_control_center_does_not_cover_stays_dark_while_it_is_open() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    let session = &probe.session;
+    let below = || {
+        let shot = session.screenshot();
+        let height = i32::try_from(shot.height).expect("a height");
+        shot.pixel(480, height - 20)
+    };
+    let before = below();
+    probe.down(1, (480.0, 2.0));
+    probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 250.0));
+    probe.up(1);
+    // Short of the bottom, which shows what is under it.
+    let center = session.open(
+        Solid::new("control-center", 0x30a050)
+            .size(300, 400)
+            .layered(Layered {
+                layer: zwlr_layer_shell_v1::Layer::Top,
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                keyboard: zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+                zone: -1,
+                ..Layered::default()
+            }),
+    );
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "kept"),
+        "the Control Center kept open",
+    );
+    session.settle();
+    let darkened = below();
+    for (dark, light) in darkened.into_iter().zip(before) {
+        let share = f64::from(dark) / f64::from(light);
+        assert!(
+            (0.65..0.75).contains(&share),
+            "{darkened:?} against {before:?}"
+        );
+    }
+    drop(center);
+    session.settle();
+    assert!(close_to(below(), before), "still dark once it is gone");
+}
+
+#[test]
 fn on_a_mobile_display_the_control_center_gone_back_before_it_shows_stays_out_of_sight() {
     const CENTER: u32 = 0x30a050;
     let with = WithShell::configured(mobile);

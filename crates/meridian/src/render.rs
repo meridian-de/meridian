@@ -1975,11 +1975,11 @@ impl<'a> Painter<'a> {
                             }
                         });
                         self.layer_surface(surface, layer, alpha * shown, raised, posing);
-                        if let Some((scrim, dark)) = shell.pull_scrim(output, namespace, self.now) {
-                            self.darken(output, scrim, dark);
-                        }
                     }
                     None => self.layer_surface(surface, layer, alpha, raised, posing),
+                }
+                if let Some((scrim, dark)) = shell.layer_scrim(output, namespace, self.now) {
+                    self.darken(output, scrim, dark);
                 }
             }
         }

@@ -298,6 +298,11 @@ pub struct Shell {
     pub home_glass: crate::scene::Id,
     /// The app grid while fingers take it open or shut, and as it settles.
     pub layer_pull: Option<crate::layer_pull::LayerPull>,
+    /// The Control Center or Search come to rest open where it was slid
+    /// in, which stays darkened under it while it shows.
+    pub layer_rested: Option<(crate::outputs::Output, crate::layer_pull::Pulled)>,
+    /// What darkens what the Control Center or Search does not cover.
+    pub layer_scrim: crate::scene::Id,
     /// How far the dock's plate at rest reaches up from the bottom of its
     /// output, as the dock tells: none while it is not there.
     pub dock_reach: i32,

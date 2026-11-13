@@ -128,7 +128,6 @@ pub struct LayerPull {
     from: f64,
     gap: f64,
     seen: bool,
-    scrim: Id,
 }
 
 impl LayerPull {
@@ -168,16 +167,22 @@ impl Shell {
     }
 
     /// What darkens what is under the layer `namespace` on `output` at
-    /// `now`, while the Control Center or Search is on its way: with it, to
-    /// [`SCRIM`] once it is all the way in.
-    pub fn pull_scrim(&self, output: &Output, namespace: &str, now: Instant) -> Option<(Id, f32)> {
-        let pull = self.layer_pull.as_ref().filter(|pull| {
-            pull.output == *output
-                && pull.pulled.namespace() == namespace
-                && matches!(pull.pulled, Pulled::Center | Pulled::Search)
-                && pull.phase != Phase::Leaving
-        })?;
-        Some((pull.scrim, (SCRIM * pull.pull.value(now)) as f32))
+    /// `now`, while the Control Center or Search slid in there is over it:
+    /// with it on its way, and at [`SCRIM`] once it is all the way in, for
+    /// as long as it stays open.
+    pub fn layer_scrim(&self, output: &Output, namespace: &str, now: Instant) -> Option<(Id, f32)> {
+        let pulled = [Pulled::Center, Pulled::Search]
+            .into_iter()
+            .find(|pulled| pulled.namespace() == namespace)?;
+        let shown = match &self.layer_pull {
+            Some(pull) if pull.output == *output && pull.pulled == pulled => {
+                (pull.phase != Phase::Leaving).then(|| pull.pull.value(now))?
+            }
+            // Let go of before each frame once it shows nothing.
+            _ if self.layer_rested.as_ref() == Some(&(output.clone(), pulled)) => 1.0,
+            _ => return None,
+        };
+        Some((self.layer_scrim, (SCRIM * shown) as f32))
     }
 
     /// How far in the Control Center is once its sheet is opaque.
@@ -457,7 +462,6 @@ impl State {
             from: at,
             gap: 0.0,
             seen: false,
-            scrim: Id::new(),
         });
     }
 
@@ -537,6 +541,11 @@ impl State {
     }
 
     pub(crate) fn settle_layer_pull(&mut self, now: Instant) {
+        if let Some((output, pulled)) = &self.shell.layer_rested
+            && !shows(output, *pulled)
+        {
+            self.shell.layer_rested = None;
+        }
         if let Some(pull) = self.shell.layer_pull.as_mut() {
             pull.seen |= shows(&pull.output, pull.pulled);
         }
@@ -547,7 +556,9 @@ impl State {
         match pull.phase {
             Phase::Settling(open) if pull.pull.shown.done(now) => {
                 if open {
-                    self.shell.layer_pull = None;
+                    self.shell.layer_rested = (self.shell.layer_pull.take())
+                        .map(|pull| (pull.output, pull.pulled))
+                        .filter(|(_, pulled)| matches!(pulled, Pulled::Center | Pulled::Search));
                     self.shell_actions
                         .activate_with(pulled.action(), Some("kept".to_variant()));
                     if matches!(pulled, Pulled::Grid { .. }) {
