@@ -12,8 +12,8 @@ use crate::access::Role;
 use crate::haptics::Feel;
 use crate::paint;
 use crate::view::{
-    Align, BoxShadow, Glass, HEADING_FONT, Look, Paint, Phase, Segment, Sides, Touch, Trace, View,
-    column, empty, icon, label, overlay, path, row, stack,
+    Align, BoxShadow, Glass, Look, Paint, Phase, Segment, Sides, Touch, Trace, View, column, empty,
+    icon, label, overlay, path, row, stack,
 };
 
 const RADIO: f32 = 20.0;
@@ -275,22 +275,6 @@ pub(crate) fn tooltip<M>(text: &str) -> View<M> {
     .least(0.0, TOOLTIP)
     .radius(TOOLTIP / 2.0)
     .part(Tier::Menu)
-}
-
-const CARD_BUTTON: f32 = 46.0;
-
-/// A button along the bottom of a card, its words bold on a pill filled
-/// as a control, set into the card's glass when `on_glass`.
-pub fn card_button<M>(text: impl Into<String>, on_glass: bool) -> View<M> {
-    crate::overlay![label(text).font(HEADING_FONT).ellipsize().margin(Sides {
-        top: 5.0,
-        right: 10.0,
-        bottom: 5.0,
-        left: 10.0,
-    })]
-    .least(0.0, CARD_BUTTON)
-    .radius(CARD_BUTTON / 2.0)
-    .control(on_glass)
 }
 
 const SLIDER: f32 = 34.0;
@@ -669,6 +653,20 @@ pub(crate) fn signal(look: &mut Look, fill: Color, on: Color) {
     look.hovered = Some(fill.into());
     look.pressed = Some(fill.into());
     look.foreground = Some(on.into());
+}
+
+pub(crate) fn flat(look: &mut Look, style: &Style) {
+    let shades = style.controls(false);
+    shaded(look, None, shades.hover, shades.pressed);
+}
+
+pub(crate) fn destructive(look: &mut Look, style: &Style, on_glass: bool) {
+    let fill = if on_glass && style.glass {
+        style.glass(Tier::Card).destructive
+    } else {
+        style.destructive.background
+    };
+    signal(look, fill, style.destructive.foreground);
 }
 
 pub(crate) fn chosen(look: &mut Look, style: &Style, on_glass: bool) {

@@ -13,8 +13,8 @@ use std::{
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Component, Context, DEFAULT_FONT, Display, KeyboardInteractivity, Keysym,
-    Layer, LayerOptions, Secret, Sender, Sides, Spring, Surface, View, card_button, column, entry,
-    icon, label, layer, overlay, row, secret_entry,
+    Layer, LayerOptions, Secret, Sender, Sides, Spring, Surface, View, button, column, entry, icon,
+    label, layer, overlay, row, secret_entry,
     style::{Choices, Tier},
 };
 
@@ -273,15 +273,21 @@ impl Card {
         let (cancel_text, cancel_key) = mnemonic(&gettext("_Cancel"));
         let (answer_text, answer_key) = mnemonic(&question.answer);
         let typing = question.typed != Typed::Nothing;
-        let cancel = card_button(cancel_text, true)
+        let cancel = button(cancel_text)
+            .large()
+            .pill()
+            .on_glass()
             .on_press(Message::Leave(asked.clone()))
             .key("cancel");
-        let answer = card_button(answer_text, true)
+        let answer = button(answer_text)
+            .large()
+            .pill()
+            .on_glass()
             .on_press(Message::Answer(asked.clone()))
             .key("answer");
         let answer = match question.kind {
-            Answer::Suggested => answer.chosen(true),
-            Answer::Destructive => answer.destructive(true),
+            Answer::Suggested => answer.suggested(),
+            Answer::Destructive => answer.destructive(),
         };
         let (cancel, answer) = match (typing, question.answer_by_default) {
             (false, true) => (cancel, answer.autofocus()),

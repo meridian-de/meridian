@@ -13,10 +13,7 @@ use meridian_toolkit::{
 };
 
 use super::{DIALOG_WIDTH, ask_modem, secret_field};
-use crate::{
-    rows::text_button,
-    window::{Asked, Message as Shown, Reply, Ui},
-};
+use crate::window::{Asked, Message as Shown, Reply, Ui};
 
 #[derive(Clone)]
 pub enum Message {
@@ -291,10 +288,11 @@ pub fn locked_group(modem: &Modem) -> Option<View<Shown>> {
         ),
     };
     let unlock = unlocked.then(|| {
-        text_button(gettext("Unlock…"))
+        meridian_toolkit::button(gettext("Unlock…"))
             .on_press(told(Message::AskUnlock))
             .align(Align::Center, Align::Center)
             .key("unlock")
+            .into()
     });
     Some(preferences_group(
         "",

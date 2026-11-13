@@ -23,7 +23,7 @@ use meridian_toolkit::{
 use crate::{
     chooser,
     dark_choice::DarkChoice,
-    rows::{Choice, choices, installed_settings, spin, switch, text_button, time, write},
+    rows::{Choice, choices, installed_settings, spin, switch, time, write},
     wallpapers,
     window::{Message as Shown, Page, Toast, Ui},
 };
@@ -726,10 +726,11 @@ impl Appearance {
             } else {
                 gettext("Show All")
             };
-            text_button(text)
+            meridian_toolkit::button(text)
                 .on_press(Shown::Appearance(Message::All(!self.all)))
                 .align(Align::Center, Align::Center)
                 .key("all")
+                .into()
         });
         let pictures = preferences_group(
             gettext("Background"),

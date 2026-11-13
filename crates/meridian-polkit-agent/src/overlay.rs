@@ -8,8 +8,8 @@ use std::{cell::Cell, rc::Rc};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, Component, Context, HEADING_FONT, KeyboardInteractivity, Keysym, Label, Layer,
-    LayerOptions, Secret, Sender, Sides, Spring, Surface, TITLE_FONT, View, card_button, entry_row,
-    icon, label, layer, overlay, row, secret_entry, suffix,
+    LayerOptions, Secret, Sender, Sides, Spring, Surface, TITLE_FONT, View, entry_row, icon, label,
+    layer, overlay, row, secret_entry, suffix,
 };
 
 /// Total card width including padding; long text wraps inside this width.
@@ -230,13 +230,16 @@ pub fn button(
     sensitive: bool,
     pressed: Message,
 ) -> View<Message> {
-    let button = card_button(text, true)
+    let button = meridian_toolkit::button(text)
+        .large()
+        .pill()
+        .on_glass()
         .sensitive(sensitive)
         .on_press(pressed);
     if suggested {
-        button.chosen(true)
+        button.suggested().into()
     } else {
-        button
+        button.into()
     }
 }
 

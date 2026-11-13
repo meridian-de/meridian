@@ -1,0 +1,218 @@
+//! Buttons: words or a symbol on a control, in the sizes and kinds every
+//! app and part of the desktop shares.
+
+use meridian_style::Style;
+
+use crate::{
+    controls,
+    view::{Align, HEADING_FONT, Look, Sides, View, Widget, icon, label},
+};
+
+const REGULAR: f32 = 34.0;
+const REGULAR_RADIUS: f32 = 9.0;
+const LARGE: f32 = 44.0;
+const LARGE_RADIUS: f32 = 12.0;
+const SIDES: f32 = 10.0;
+const SYMBOL: f32 = 16.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Plain,
+    Flat,
+    Suggested,
+    Destructive,
+}
+
+/// A button, from [`button`] or [`icon_button`]: plain, at the regular
+/// size, with rounded corners, until told otherwise.
+#[must_use]
+pub struct Button<M> {
+    view: View<M>,
+    kind: Kind,
+    on_glass: bool,
+    large: bool,
+    pill: bool,
+    square: bool,
+}
+
+/// A button showing `text`.
+pub fn button<M>(text: impl Into<String>) -> Button<M> {
+    let words = label(text)
+        .font(HEADING_FONT)
+        .ellipsize()
+        .align(Align::Center, Align::Center)
+        .margin(Sides {
+            right: SIDES,
+            left: SIDES,
+            ..Sides::default()
+        });
+    Button::made(crate::overlay![words], false)
+}
+
+/// A button showing the symbolic icon `name`, called `called` by
+/// assistive technologies and in its tooltip.
+pub fn icon_button<M>(name: &str, called: impl Into<String>) -> Button<M> {
+    let called = called.into();
+    let symbol = icon(name, SYMBOL).align(Align::Center, Align::Center);
+    Button::made(crate::overlay![symbol], true)
+        .accessible_name(called.clone())
+        .tooltip(called)
+}
+
+impl<M> Button<M> {
+    fn made(view: View<M>, square: bool) -> Self {
+        Self {
+            // Its material first, for every look said of it later to win.
+            view: view.styled(|_, _| {}),
+            kind: Kind::Plain,
+            on_glass: false,
+            large: false,
+            pill: false,
+            square,
+        }
+        .shaped()
+        .restyled()
+    }
+
+    /// Filled only under the pointer and pressed, as one among others in a
+    /// bar or beside a field.
+    pub fn flat(self) -> Self {
+        Self {
+            kind: Kind::Flat,
+            ..self
+        }
+        .restyled()
+    }
+
+    /// The one most asked for, in the accent.
+    pub fn suggested(self) -> Self {
+        Self {
+            kind: Kind::Suggested,
+            ..self
+        }
+        .restyled()
+    }
+
+    /// One that loses something, in the destructive red.
+    pub fn destructive(self) -> Self {
+        Self {
+            kind: Kind::Destructive,
+            ..self
+        }
+        .restyled()
+    }
+
+    /// Set into the glass of the part it is on.
+    pub fn on_glass(self) -> Self {
+        Self {
+            on_glass: true,
+            ..self
+        }
+        .restyled()
+    }
+
+    /// As large as a dialog's answers and a page's main action.
+    pub fn large(self) -> Self {
+        Self {
+            large: true,
+            ..self
+        }
+        .shaped()
+    }
+
+    /// Its ends round, as a capsule or, showing a symbol, a circle.
+    pub fn pill(self) -> Self {
+        Self { pill: true, ..self }.shaped()
+    }
+
+    fn shaped(self) -> Self {
+        let (height, radius) = if self.large {
+            (LARGE, LARGE_RADIUS)
+        } else {
+            (REGULAR, REGULAR_RADIUS)
+        };
+        let radius = if self.pill { height / 2.0 } else { radius };
+        let width = if self.square { height } else { 0.0 };
+        self.least(width, height).radius(radius)
+    }
+
+    fn restyled(mut self) -> Self {
+        let (kind, on_glass) = (self.kind, self.on_glass);
+        self.view.styling[0] = Box::new(move |look: &mut Look, style: &Style| match kind {
+            Kind::Plain => controls::control(look, style, on_glass),
+            Kind::Flat => controls::flat(look, style),
+            Kind::Suggested => controls::chosen(look, style, on_glass),
+            Kind::Destructive => controls::destructive(look, style, on_glass),
+        });
+        self
+    }
+}
+
+impl<M> From<Button<M>> for View<M> {
+    fn from(button: Button<M>) -> Self {
+        button.view
+    }
+}
+
+impl<M> Widget for Button<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            view: change(self.view),
+            ..self
+        }
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::float_cmp, reason = "sizes are compared as they were given")]
+mod tests {
+    use meridian_style::{Choices, Style};
+
+    use super::{Button, button, icon_button};
+    use crate::view::{Fill, Paint, View, Widget};
+
+    fn style() -> Style {
+        Style::new(Choices::default())
+    }
+
+    fn fill(button: Button<()>) -> Option<Fill> {
+        View::from(button).styled_in(&style()).look.fill
+    }
+
+    #[test]
+    fn each_kind_of_button_is_filled_as_the_style_says() {
+        let style = style();
+        assert_eq!(
+            fill(button("Save").suggested()),
+            Some(style.accent.background.into())
+        );
+        assert_eq!(
+            fill(button("Delete").destructive()),
+            Some(style.destructive.background.into())
+        );
+        assert_eq!(fill(button("Back").flat()), None);
+        assert_eq!(
+            fill(button("Cancel")),
+            Some(Paint::Current(style.controls(false).fill).into())
+        );
+    }
+
+    #[test]
+    fn a_fill_said_of_a_button_wins_over_its_kind_told_before_or_after() {
+        let red = [1.0, 0.0, 0.0, 1.0];
+        assert_eq!(fill(button("Go").fill(red).suggested()), Some(red.into()));
+        assert_eq!(fill(button("Go").suggested().fill(red)), Some(red.into()));
+    }
+
+    #[test]
+    fn a_large_pill_has_round_ends_and_a_symbol_s_button_is_square() {
+        let pill = View::from(button::<()>("Call").large().pill());
+        assert_eq!(pill.layout.least[1], 44.0);
+        assert_eq!(pill.look.radii, [22.0; 4]);
+        let symbol = View::from(icon_button::<()>("edit-symbolic", "Edit"));
+        assert_eq!(symbol.layout.least, [34.0, 34.0]);
+        assert_eq!(symbol.look.radii, [9.0; 4]);
+    }
+}

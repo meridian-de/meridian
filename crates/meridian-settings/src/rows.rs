@@ -8,8 +8,8 @@ use glib::Variant;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Align, Paint, Sender, Sides, Steps, View, action_row, boxed_list, column, combo_row, entry,
-    entry_row, icon, label, overlay, paint, preferences_group, row, slider, spin_button, spin_row,
-    switch_row,
+    entry_row, icon, icon_button, label, overlay, paint, preferences_group, row, slider,
+    spin_button, spin_row, switch_row,
 };
 
 use crate::window::{Message, Ui};
@@ -350,38 +350,15 @@ pub fn pill(text: String, kind: Pill) -> View<Message> {
     }
 }
 
-const ROW_BUTTON: f32 = 34.0;
-
 /// A flat round button with an icon, at the end of a row, `tooltip` saying
 /// what pressing it does.
 pub fn row_button(icon: &str, tooltip: &str, pressed: Message) -> View<Message> {
-    overlay![meridian_toolkit::icon(icon, 16.0).align(Align::Center, Align::Center)]
-        .least(ROW_BUTTON, ROW_BUTTON)
-        .radius(ROW_BUTTON / 2.0)
-        .hovered_fill(Paint::Current(0.07))
-        .pressed_fill(Paint::Current(0.16))
-        .tooltip(tooltip)
+    icon_button(icon, tooltip)
+        .flat()
+        .pill()
         .on_press(pressed)
         .key(icon.to_owned())
-}
-
-/// A button with `text`, at the end of a row.
-pub fn text_button(text: String) -> View<Message> {
-    overlay![
-        label(text)
-            .font(meridian_toolkit::HEADING_FONT)
-            .align(Align::Center, Align::Center)
-            .margin(Sides {
-                left: 10.0,
-                right: 10.0,
-                ..Sides::default()
-            })
-    ]
-    .least(0.0, ROW_BUTTON)
-    .radius(8.0)
-    .fill(Paint::Current(0.1))
-    .hovered_fill(Paint::Current(0.15))
-    .pressed_fill(Paint::Current(0.3))
+        .into()
 }
 
 /// Minutes after midnight that `key` holds, as an hour and a minute each

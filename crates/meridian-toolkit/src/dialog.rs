@@ -11,6 +11,7 @@ use meridian_style::{DISABLED, Scheme};
 use crate::paint;
 
 use crate::access::Role;
+use crate::button::button;
 use crate::view::{
     Align, BoxShadow, HEADING_FONT, Keysym, Paint, Sides, TITLE_FONT, View, column, empty, entry,
     grid, icon, label, overlay, row,
@@ -21,13 +22,9 @@ const ALERT_RADIUS: f32 = 18.0;
 const ALERT_WIDTH: f32 = 372.0;
 const ALERT_SIDES: f32 = 24.0;
 const ALERT_TOP: f32 = 32.0;
-const ANSWER: f32 = 44.0;
-const ANSWER_RADIUS: f32 = 12.0;
 const ANSWER_SPACING: f32 = 12.0;
 const DIALOG_HEADER: f32 = 47.0;
 const CLOSE: f32 = 24.0;
-const FORM_BUTTON: f32 = 34.0;
-const FORM_BUTTON_RADIUS: f32 = 9.0;
 const TOAST: f32 = 40.0;
 const TOAST_BOTTOM: f32 = 24.0;
 const TOAST_SIDES: f32 = 12.0;
@@ -155,30 +152,11 @@ pub fn form_dialog<M: Clone>(
     content: impl Into<View<M>>,
 ) -> View<M> {
     let content = content.into();
-    let button = |text: String| {
-        crate::overlay![
-            label(text)
-                .font(HEADING_FONT)
-                .align(Align::Center, Align::Center)
-                .margin(Sides {
-                    left: 10.0,
-                    right: 10.0,
-                    ..Sides::default()
-                })
-        ]
-        .least(0.0, FORM_BUTTON)
-        .radius(FORM_BUTTON_RADIUS)
-    };
-    let cancel = button(cancel.0)
-        .fill(Paint::Current(0.1))
-        .hovered_fill(Paint::Current(0.15))
-        .pressed_fill(Paint::Current(0.3))
-        .on_press(cancel.1)
-        .key("cancel");
+    let cancel = button(cancel.0).on_press(cancel.1).key("cancel");
     let confirm = match confirm.1 {
-        Some(pressed) => button(confirm.0).chosen(false).on_press(pressed),
+        Some(pressed) => button(confirm.0).suggested().on_press(pressed),
         None => button(confirm.0)
-            .chosen(false)
+            .suggested()
             .sensitive(false)
             .opacity(DISABLED),
     }
@@ -256,25 +234,15 @@ pub fn alert<M: Clone>(
         .into_iter()
         .enumerate()
         .map(|(at, (text, look, pressed))| {
-            let button = crate::overlay![
-                label(text)
-                    .font(HEADING_FONT)
-                    .ellipsize()
-                    .align(Align::Center, Align::Center)
-            ]
-            .least(0.0, ANSWER)
-            .radius(ANSWER_RADIUS)
-            .fill(Paint::Current(0.1))
-            .hovered_fill(Paint::Current(0.15))
-            .pressed_fill(Paint::Current(0.3))
+            let button = button(text).large();
+            let button = match look {
+                Answer::Plain => button,
+                Answer::Suggested => button.suggested(),
+                Answer::Destructive => button.destructive(),
+            }
             .on_press(pressed)
             .expand(true, false)
             .key(("answer", at));
-            let button = match look {
-                Answer::Plain => button,
-                Answer::Suggested => button.chosen(false),
-                Answer::Destructive => button.destructive(false),
-            };
             if at == 0 {
                 button.take_focus("answer")
             } else {

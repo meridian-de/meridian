@@ -19,7 +19,7 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    rows::{Pill, button_row, installed_settings, pill, row_button, switch, text_button},
+    rows::{Pill, button_row, installed_settings, pill, row_button, switch},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -583,9 +583,10 @@ impl Streaming {
                     pc.address.clone(),
                     [icon("computer-symbolic", 24.0).into()],
                     [
-                        text_button(gettext("Connect"))
+                        meridian_toolkit::button(gettext("Connect"))
                             .on_press(Shown::Streaming(Message::Connect(pc.key().to_owned())))
-                            .key("connect"),
+                            .key("connect")
+                            .into(),
                         icon("go-next-symbolic", 16.0).into(),
                     ],
                     Some(Shown::Streaming(Message::Details(pc.key().to_owned()))),

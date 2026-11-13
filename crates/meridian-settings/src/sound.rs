@@ -27,7 +27,7 @@ use meridian_toolkit::{
 use crate::{
     rows::{
         Choice, Pill, SUFFIX_SPACING, choices, follow, group, installed_settings, pill, scale,
-        spin, switch, text_button, write,
+        spin, switch, write,
     },
     window::{Message as Shown, Page, Ui},
 };
@@ -485,7 +485,9 @@ impl Sound {
                     gettext("Test Speakers"),
                     gettext("Hear each speaker say where it is"),
                     [],
-                    [text_button(gettext("Test")).on_press(Shown::Sound(Message::Testing(true)))],
+                    [meridian_toolkit::button(gettext("Test"))
+                        .on_press(Shown::Sound(Message::Testing(true)))
+                        .into()],
                     Some(Shown::Sound(Message::Testing(true))),
                 )
                 .key("test"),

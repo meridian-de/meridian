@@ -9,7 +9,7 @@ use meridian_i18n::gettext;
 use meridian_text::Font;
 use meridian_toolkit::{
     Align, Axis, Keystroke, Keysym, Paint, Sender, Sides, Steps, View, action_row, boxed_list,
-    card_button, column, dialog, icon, label, lazy_grid, overlay, preferences_page, row, scroll,
+    button, column, dialog, icon, label, lazy_grid, overlay, preferences_page, row, scroll,
     search_entry, spin_row,
 };
 
@@ -302,11 +302,15 @@ impl Page for Fonts {
             )
             .key("size"),
             row![
-                card_button(gettext("Cancel"), false)
+                button(gettext("Cancel"))
+                    .large()
+                    .pill()
                     .on_press(Shown::Fonts(Message::Cancel))
                     .key("cancel"),
-                card_button(gettext("Select"), false)
-                    .chosen(false)
+                button(gettext("Select"))
+                    .large()
+                    .pill()
+                    .suggested()
                     .on_press(Shown::Fonts(Message::Choose))
                     .key("select"),
             ]

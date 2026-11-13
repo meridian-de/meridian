@@ -2903,12 +2903,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// pressed.
     #[must_use]
     fn flat_control(self) -> Self {
-        self.with_view(move |view| {
-            view.styled(|look, style| {
-                let shades = style.controls(false);
-                controls::shaded(look, None, shades.hover, shades.pressed);
-            })
-        })
+        self.with_view(move |view| view.styled(controls::flat))
     }
 
     /// A button of a bar: no fill at rest, filled under the pointer and
@@ -3047,14 +3042,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     #[must_use]
     fn destructive(self, on_glass: bool) -> Self {
         self.with_view(move |view| {
-            view.styled(move |look, style| {
-                let fill = if on_glass && style.glass {
-                    style.glass(Tier::Card).destructive
-                } else {
-                    style.destructive.background
-                };
-                controls::signal(look, fill, style.destructive.foreground);
-            })
+            view.styled(move |look, style| controls::destructive(look, style, on_glass))
         })
     }
 }

@@ -7,6 +7,7 @@ pub mod accelerator;
 mod access;
 mod app;
 mod avatar;
+mod button;
 mod carry;
 mod clipboard;
 mod controls;
@@ -50,9 +51,10 @@ pub use app::{
     App, Component, Context, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
 };
 pub use avatar::avatar;
+pub use button::{Button, button, icon_button};
 pub use controls::{
-    Charge, Tint, balance_slider, battery, boxed_list, card_button, card_slider, check, level,
-    progress, radio, slider, swatch, switch, symbol, volume_slider,
+    Charge, Tint, balance_slider, battery, boxed_list, card_slider, check, level, progress, radio,
+    slider, swatch, switch, symbol, volume_slider,
 };
 pub use dialog::{
     Answer, alert, color_chooser, color_of, dialog, form_dialog, hex, parse_hex, shade, toast,
@@ -85,11 +87,11 @@ pub use surface::{
 };
 pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
-    Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting, Modifiers, Paint,
-    Phase, Placed, Pose, Pulled, SMALL_FONT, Secret, Segment, Side, Sides, Swipe, TITLE_FONT,
-    Touch, Trace, View, Widget, WindowControl, centred_row, column, columns, empty, entry,
-    gio_icon, grid, icon, image, image_part, kept, label, lazy_grid, marquee, overlay, pages, path,
-    picture, row, scroll, secret_entry, spinner, stack, themed_icon, with_style,
+    Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting,
+    Modifiers, Paint, Phase, Placed, Pose, Pulled, SMALL_FONT, Secret, Segment, Side, Sides, Swipe,
+    TITLE_FONT, Touch, Trace, View, Widget, WindowControl, centred_row, column, columns, empty,
+    entry, gio_icon, grid, icon, image, image_part, kept, label, lazy_grid, marquee, overlay,
+    pages, path, picture, row, scroll, secret_entry, spinner, stack, themed_icon, with_style,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Pages, Row, Scroll, Stack};

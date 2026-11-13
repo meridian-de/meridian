@@ -12,7 +12,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, Context, DEFAULT_FONT, Display, HEADING_FONT, Keysym, Sides,
-    Surface, TITLE_FONT, View, WindowOptions, action_row, boxed_list, card_button, check, column,
+    Surface, TITLE_FONT, View, WindowOptions, action_row, boxed_list, button, check, column,
     combo_row, icon, label, overlay, radio, row, scroll,
     style::{DIM, Style},
     switch, switch_row, window,
@@ -389,15 +389,21 @@ impl Card {
             }
             Extra::Sources(sources) => content.extend(self.sources(sources)),
         }
-        let deny = card_button(self.deny.clone(), true)
+        let deny = button(self.deny.clone())
+            .large()
+            .pill()
+            .on_glass()
             .on_press(Message::Answer(id, false))
             // A question about what an app may do opens on the answer that
             // gives it nothing, so a stray key never grants anything.
             .autofocus()
             .key("deny");
         let grantable = self.grantable();
-        let grant = card_button(self.grant.clone(), true)
-            .chosen(true)
+        let grant = button(self.grant.clone())
+            .large()
+            .pill()
+            .on_glass()
+            .suggested()
             .sensitive(grantable)
             .opacity(if grantable { 1.0 } else { 0.5 })
             .on_press(Message::Answer(id, true))

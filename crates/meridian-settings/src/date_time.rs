@@ -7,7 +7,7 @@ use std::{rc::Rc, time::Duration};
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Keysym, Paint, Sender, Sides, Steps, Timer, View, action_row, card_button, column,
+    Align, Axis, Keysym, Paint, Sender, Sides, Steps, Timer, View, action_row, button, column,
     dialog, grid, icon, label, overlay, paint, preferences_group, preferences_page, row, scroll,
     search_entry, spin_button, switch_row,
 };
@@ -537,8 +537,10 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
         heading.key("heading"),
         grid(cells).key("days"),
         time.key("time"),
-        card_button(gettext("Set"), false)
-            .chosen(false)
+        button(gettext("Set"))
+            .large()
+            .pill()
+            .suggested()
             .on_press(Shown::DateTime(Message::Set))
             .key("set"),
     ]
