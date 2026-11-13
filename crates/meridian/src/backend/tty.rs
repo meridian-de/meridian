@@ -1117,6 +1117,7 @@ impl Tty {
                     asked: screen.asked,
                     due: asked.due,
                     lead: Some(lead.ahead),
+                    wait: Some(wait),
                     hitch: None,
                     moved: None,
                     held: screen.hold.take(),

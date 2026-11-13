@@ -45,6 +45,8 @@ pub struct Flip {
     pub asked: Option<Instant>,
     pub due: Option<Instant>,
     pub lead: Option<Duration>,
+    /// What of the lead was for the GPU to wait before it ran the frame.
+    pub wait: Option<Duration>,
     /// How much later than it could have been it was shown, and the
     /// refreshes that went by without it, once it was and that is half a
     /// period or more.
@@ -85,6 +87,7 @@ impl Flip {
             asked: None,
             due: None,
             lead: None,
+            wait: None,
             hitch: None,
             moved: None,
             held: None,
@@ -126,7 +129,7 @@ impl FlipLog {
         let at =
             |at: Option<Instant>| at.map_or_else(|| "-".to_owned(), |at| format!("{:.3}", ms(at)));
         let line = format!(
-            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} due={} lead={} asked={} late={} hitch={:.3} skipped={} moved={} game={} held={} commit={} plane={} unfinished={} areas={} drew={} changed={}\n",
+            "{output} shown={:.3} seq={sequence} frame={:.3} start={:.3} end={:.3} list={:.3} planes={} draw={} kms={:.3} fenced={} aimed={} due={} lead={} wait={} asked={} late={} hitch={:.3} skipped={} moved={} game={} held={} commit={} plane={} unfinished={} areas={} drew={} changed={}\n",
             ms(shown),
             ms(flip.frame),
             ms(flip.started),
@@ -150,6 +153,10 @@ impl FlipLog {
             flip.lead.map_or_else(
                 || "-".to_owned(),
                 |lead| format!("{:.3}", lead.as_secs_f64() * 1000.0)
+            ),
+            flip.wait.map_or_else(
+                || "-".to_owned(),
+                |wait| format!("{:.3}", wait.as_secs_f64() * 1000.0)
             ),
             at(flip.asked),
             u8::from(late),
