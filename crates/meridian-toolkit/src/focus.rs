@@ -73,7 +73,11 @@ impl Focus {
         let Some((field, place)) = entry(root, id) else {
             return false;
         };
-        field.point(place.across(x) + field.scroll, false, typesetter);
+        let (across, down) = (
+            place.across(x) + field.scroll,
+            place.down(y) + field.scroll_down,
+        );
+        field.point(across, down, false, typesetter);
         self.selecting = selects.then_some(id);
         true
     }
@@ -81,14 +85,18 @@ impl Focus {
     pub(crate) fn pointed<M>(
         &mut self,
         root: &mut Node<M>,
-        (x, _): (f32, f32),
+        (x, y): (f32, f32),
         typesetter: &mut Typesetter,
     ) {
         let Some(id) = self.selecting else {
             return;
         };
         if let Some((field, place)) = entry(root, id) {
-            field.point(place.across(x) + field.scroll, true, typesetter);
+            let (across, down) = (
+                place.across(x) + field.scroll,
+                place.down(y) + field.scroll_down,
+            );
+            field.point(across, down, true, typesetter);
         }
     }
 
@@ -503,6 +511,10 @@ pub(crate) struct Framed {
 impl Framed {
     pub(crate) fn across(self, x: f32) -> f32 {
         (x - self.frame.x) / self.frame.scale.max(f32::MIN_POSITIVE)
+    }
+
+    pub(crate) fn down(self, y: f32) -> f32 {
+        (y - self.frame.y) / self.frame.scale.max(f32::MIN_POSITIVE)
     }
 }
 

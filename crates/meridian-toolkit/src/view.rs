@@ -709,6 +709,7 @@ pub(crate) struct Entry {
     pub(crate) font: String,
     pub(crate) color: Option<Paint>,
     pub(crate) centred: bool,
+    pub(crate) lines: bool,
 }
 
 /// What points at a view.
@@ -1137,6 +1138,7 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
         font: DEFAULT_FONT.to_owned(),
         color: None,
         centred: false,
+        lines: false,
     })))
 }
 
@@ -1152,6 +1154,7 @@ pub fn secret_entry<M>(text: &Secret) -> widgets::Entry<M> {
         font: DEFAULT_FONT.to_owned(),
         color: None,
         centred: false,
+        lines: false,
     })))
 }
 
@@ -1467,6 +1470,14 @@ impl<M> View<M> {
     pub(crate) fn revealed(mut self, revealed: bool) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.revealed = revealed;
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn multiline(mut self) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.lines = true;
         }
         self
     }

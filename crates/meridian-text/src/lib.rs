@@ -578,12 +578,22 @@ impl Typesetter {
 
     /// `text` in `font` on one line, to be edited.
     pub fn editable(&mut self, text: &str, font: &Font) -> Editable {
-        let layout = self.lay_out(text, font, None);
+        self.editable_in(text, font, None)
+    }
+
+    /// `text` in `font` to be edited, its lines broken where they would be
+    /// wider than `width` when it is given, and at each of its newlines.
+    pub fn editable_in(&mut self, text: &str, font: &Font, width: Option<f32>) -> Editable {
+        let layout = self.lay_out(text, font, width);
         let mut set = Set::default();
         set.add(&layout, Kept::Whole, 0);
-        // An empty line is as tall as one with text in it.
+        // An empty line is as tall as one with text in it, the one after a
+        // last newline too.
+        let line = self.lay_out(" ", font, None).height();
         if text.is_empty() {
-            set.height = self.lay_out(" ", font, None).height();
+            set.height = line;
+        } else if text.ends_with('\n') && layout.len() <= text.matches('\n').count() {
+            set.height += line;
         }
         Editable {
             layout,
@@ -851,6 +861,57 @@ impl Editable {
     /// The place nearest `x` from the line's start.
     pub fn index_at(&self, x: f32) -> usize {
         Cursor::from_point(&self.layout, x, 0.0).index()
+    }
+
+    /// Where a caret at `index` stands: across from the start of its line,
+    /// down from the top of the first, and how tall it is.
+    pub fn caret_place(&self, index: usize) -> (f32, f32, f32) {
+        let place = self.cursor(index).geometry(&self.layout, 0.0);
+        (
+            place.x0 as f32,
+            place.y0 as f32,
+            (place.y1 - place.y0) as f32,
+        )
+    }
+
+    /// The place nearest (`x`, `y`) from the top left of its lines.
+    pub fn index_at_point(&self, x: f32, y: f32) -> usize {
+        Cursor::from_point(&self.layout, x, y).index()
+    }
+
+    /// The place nearest `x` on the line above `index`, or below it when
+    /// `down`; none from its first line up or its last down.
+    pub fn vertical(&self, index: usize, x: f32, down: bool) -> Option<usize> {
+        let (_, top, height) = self.caret_place(index);
+        let y = if down { top + height + 1.0 } else { top - 1.0 };
+        (y >= 0.0 && y < self.set.height).then(|| self.index_at_point(x, y))
+    }
+
+    /// Where the line `index` is on starts and ends, as Home and End move.
+    pub fn line_ends(&self, index: usize) -> (usize, usize) {
+        let selection = Selection::new(self.cursor(index), self.cursor(index));
+        (
+            selection.line_start(&self.layout, false).focus().index(),
+            selection.line_end(&self.layout, false).focus().index(),
+        )
+    }
+
+    /// Where `range` is drawn: each span's left, top, right and bottom from
+    /// the top left of its lines.
+    pub fn boxes(&self, range: Range<usize>) -> Vec<[f32; 4]> {
+        let selection = Selection::new(self.cursor(range.start), self.cursor(range.end));
+        selection
+            .geometry(&self.layout)
+            .into_iter()
+            .map(|(rect, _)| {
+                [
+                    rect.x0 as f32,
+                    rect.y0 as f32,
+                    rect.x1 as f32,
+                    rect.y1 as f32,
+                ]
+            })
+            .collect()
     }
 
     /// The place a character or cluster right of `index`, as the right
@@ -1505,5 +1566,29 @@ mod tests {
         assert!(empty.set.height > 0.0);
         assert!((empty.set.height - full.set.height).abs() < 0.5);
         assert!(empty.caret(0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn lines_of_an_editable_are_moved_between_and_ended() {
+        let mut typesetter = Typesetter::default();
+        let font = Font::from_description("Adwaita Sans 11");
+        let one = typesetter.editable_in("ab", &font, Some(200.0));
+        let lines = typesetter.editable_in("ab\ncd", &font, Some(200.0));
+        let (_, first, height) = lines.caret_place(1);
+        let (_, second, _) = lines.caret_place(4);
+        assert!(second >= first + height - 0.5, "{first} {second}");
+        let x = lines.caret_place(1).0;
+        assert_eq!(lines.vertical(1, x, true), Some(4));
+        assert_eq!(lines.vertical(4, x, false), Some(1));
+        assert_eq!(lines.vertical(1, x, false), None);
+        assert_eq!(lines.vertical(4, x, true), None);
+        assert_eq!(lines.line_ends(4), (3, 5));
+        assert_eq!(lines.index_at_point(0.0, second + 1.0), 3);
+        assert!((lines.set.height - 2.0 * one.set.height).abs() < 1.0);
+        let open = typesetter.editable_in("ab\n", &font, Some(200.0));
+        assert!((open.set.height - lines.set.height).abs() < 1.0);
+        let wrapped = typesetter.editable_in("word word word word", &font, Some(40.0));
+        assert!(wrapped.set.height > 2.0 * one.set.height);
+        assert_eq!(lines.boxes(0..5).len(), 2);
     }
 }

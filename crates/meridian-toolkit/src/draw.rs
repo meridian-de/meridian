@@ -1266,7 +1266,6 @@ impl Drawing<'_> {
             .color
             .map_or(self.foreground, |paint| paint.over(self.foreground));
         let top = field.top(place.height, self.typesetter);
-        let height = field.line(self.typesetter).set.height;
         let left = -field.scroll;
         let strip = |x: f32, y: f32, width: f32, height: f32, color: Color| {
             NodeData::Rectangle(Rectangle {
@@ -1284,8 +1283,8 @@ impl Drawing<'_> {
         };
         let mut nodes = Vec::new();
         if typing {
-            for (start, end) in &marks.selected {
-                nodes.push(strip(*start, 0.0, end - start, height, self.selection));
+            for &[x0, y0, x1, y1] in &marks.selected {
+                nodes.push(strip(x0, y0, x1 - x0, y1 - y0, self.selection));
             }
         }
         let origin = Point { x: left, y: top };
@@ -1304,11 +1303,11 @@ impl Drawing<'_> {
             let line = field.line(self.typesetter).set.clone();
             nodes.extend(self.glyphs(&line, origin, color));
         }
-        for (start, end) in &marks.composed {
-            nodes.push(strip(*start, height - CARET, end - start, CARET, color));
+        for &[x0, _, x1, y1] in &marks.composed {
+            nodes.push(strip(x0, y1 - CARET, x1 - x0, CARET, color));
         }
-        if typing && let Some(caret) = marks.caret {
-            nodes.push(strip(caret.round(), 0.0, CARET, height, color));
+        if typing && let Some((x, y, height)) = marks.caret {
+            nodes.push(strip(x.round(), y, CARET, height, color));
         }
         nodes
     }
@@ -3047,7 +3046,7 @@ mod tests {
         let Shown::Entry(field) = &mut canvas.root.shown else {
             unreachable!("an entry shows a field");
         };
-        field.point(0.0, true, &mut canvas.typesetter);
+        field.point(0.0, 0.0, true, &mut canvas.typesetter);
         apply(canvas.draw(None));
         let group = canvas.root.sent.group.as_ref().unwrap().0;
         assert_eq!(

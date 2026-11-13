@@ -1,5 +1,5 @@
-//! Text fields: a line of text edited by keys and the pointer, with its
-//! caret and selection; secret ones show dots for their characters unless
+//! Text fields: a line of text, or lines of it, edited by keys and the
+//! pointer, with its caret and selection; secret ones show dots for their characters unless
 //! revealed, are never copied out or told to input methods, and wipe what
 //! they held from memory as it goes.
 
@@ -85,9 +85,9 @@ pub(crate) struct Composed {
 
 #[derive(Debug, Default)]
 pub(crate) struct Marks {
-    pub(crate) caret: Option<f32>,
-    pub(crate) selected: Vec<(f32, f32)>,
-    pub(crate) composed: Vec<(f32, f32)>,
+    pub(crate) caret: Option<(f32, f32, f32)>,
+    pub(crate) selected: Vec<[f32; 4]>,
+    pub(crate) composed: Vec<[f32; 4]>,
 }
 
 pub(crate) struct Field {
@@ -99,9 +99,16 @@ pub(crate) struct Field {
     pub(crate) font: Font,
     pub(crate) color: Option<crate::view::Paint>,
     pub(crate) centred: bool,
+    pub(crate) lines: bool,
+    wrap: Option<f32>,
+    /// Its text changed since it was last laid out, which can change how
+    /// tall its lines are.
+    pub(crate) reflowed: bool,
     anchor: usize,
     caret: usize,
     pub(crate) scroll: f32,
+    pub(crate) scroll_down: f32,
+    column: Option<f32>,
     preedit: Option<Preedit>,
     line: Option<Editable>,
 }
@@ -118,9 +125,14 @@ impl Field {
             font,
             color: None,
             centred: false,
+            lines: false,
+            wrap: None,
+            reflowed: false,
             anchor: end,
             caret: end,
             scroll: 0.0,
+            scroll_down: 0.0,
+            column: None,
             preedit: None,
             line: None,
         }
@@ -138,7 +150,19 @@ impl Field {
             self.anchor = self.text.0.len();
             self.caret = self.anchor;
             self.line = None;
+            self.reflowed = true;
         }
+    }
+
+    pub(crate) fn redescribed(&mut self, new: &Self) -> bool {
+        self.describe(new.text.clone(), new.secret, new.revealed, new.font.clone());
+        self.placeholder.clone_from(&new.placeholder);
+        self.digits = new.digits;
+        self.color = new.color;
+        self.centred = new.centred;
+        let changed = self.lines != new.lines || (new.lines && std::mem::take(&mut self.reflowed));
+        self.lines = new.lines;
+        changed
     }
 
     pub(crate) fn retypeset(&mut self) {
@@ -230,7 +254,8 @@ impl Field {
     pub(crate) fn line(&mut self, typesetter: &mut Typesetter) -> &Editable {
         if self.line.is_none() {
             let shown = self.shown().into_owned();
-            self.line = Some(typesetter.editable(&shown, &self.font));
+            let wrap = self.wrap.filter(|_| self.lines);
+            self.line = Some(typesetter.editable_in(&shown, &self.font, wrap));
         }
         self.line.as_ref().expect("just laid out")
     }
@@ -255,11 +280,11 @@ impl Field {
                 caret: chosen
                     .as_ref()
                     .filter(|chosen| chosen.is_empty())
-                    .map(|_| line.caret(caret)),
+                    .map(|_| line.caret_place(caret)),
                 selected: chosen
                     .filter(|chosen| !chosen.is_empty())
-                    .map_or_else(Vec::new, |chosen| line.spans(chosen)),
-                composed: line.spans(start..start + length),
+                    .map_or_else(Vec::new, |chosen| line.boxes(chosen)),
+                composed: line.boxes(start..start + length),
             };
         }
         let selection = self.selection();
@@ -267,31 +292,55 @@ impl Field {
         let line = self.line(typesetter);
         if range.is_empty() {
             Marks {
-                caret: Some(line.caret(caret)),
+                caret: Some(line.caret_place(caret)),
                 ..Marks::default()
             }
         } else {
             Marks {
-                selected: line.spans(range),
+                selected: line.boxes(range),
                 ..Marks::default()
             }
         }
     }
 
     pub(crate) fn top(&mut self, height: f32, typesetter: &mut Typesetter) -> f32 {
+        if self.lines {
+            return -self.scroll_down;
+        }
         ((height - self.line(typesetter).set.height) / 2.0).floor()
     }
 
-    pub(crate) fn caret(&mut self, typesetter: &mut Typesetter) -> (f32, f32) {
+    pub(crate) fn caret(&mut self, typesetter: &mut Typesetter) -> (f32, f32, f32) {
         let caret = self.shown_caret();
-        let line = self.line(typesetter);
-        (line.caret(caret), line.set.height)
+        self.line(typesetter).caret_place(caret)
+    }
+
+    pub(crate) fn wrap_in(&mut self, width: f32) {
+        if self.lines && self.wrap != Some(width) {
+            self.wrap = Some(width);
+            self.line = None;
+        }
     }
 
     /// Moves the line so that the caret shows in `width`, and so that no
     /// room is left at its end while it is longer than that; a centered one
-    /// fitting there into the middle.
-    pub(crate) fn follow_caret(&mut self, width: f32, typesetter: &mut Typesetter) {
+    /// fitting there into the middle. Lines are broken in `width` and moved
+    /// up so that the caret shows in `height`.
+    pub(crate) fn follow_caret(&mut self, width: f32, height: f32, typesetter: &mut Typesetter) {
+        if self.lines {
+            self.wrap_in(width);
+            self.scroll = 0.0;
+            let (_, top, tall) = self.caret(typesetter);
+            let most = (self.line(typesetter).set.height - height).max(0.0);
+            let mut scroll = self.scroll_down.clamp(0.0, most);
+            if top < scroll {
+                scroll = top;
+            } else if top + tall > scroll + height {
+                scroll = (top + tall - height).min(most);
+            }
+            self.scroll_down = scroll;
+            return;
+        }
         let caret = self.shown_caret();
         let centred = self.centred;
         let line = self.line(typesetter);
@@ -310,8 +359,15 @@ impl Field {
         self.scroll = scroll;
     }
 
-    pub(crate) fn point(&mut self, x: f32, extend: bool, typesetter: &mut Typesetter) {
-        let shown = self.line(typesetter).index_at(x);
+    pub(crate) fn point(&mut self, x: f32, y: f32, extend: bool, typesetter: &mut Typesetter) {
+        let lines = self.lines;
+        let line = self.line(typesetter);
+        let shown = if lines {
+            line.index_at_point(x, y)
+        } else {
+            line.index_at(x)
+        };
+        self.column = None;
         self.caret = self.to_text(shown);
         if !extend {
             self.anchor = self.caret;
@@ -334,6 +390,26 @@ impl Field {
         }
         let words = held.control;
         match keystroke.keysym {
+            Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter
+                if self.lines && !held.control && !held.alt =>
+            {
+                self.insert("\n");
+                Struck::Changed
+            }
+            Keysym::Up | Keysym::KP_Up if self.lines => {
+                self.vertical(false, held.shift, typesetter)
+            }
+            Keysym::Down | Keysym::KP_Down if self.lines => {
+                self.vertical(true, held.shift, typesetter)
+            }
+            Keysym::Home | Keysym::KP_Home if self.lines && !held.control => {
+                let to = self.line_end(false, typesetter);
+                self.go(to, held.shift)
+            }
+            Keysym::End | Keysym::KP_End if self.lines && !held.control => {
+                let to = self.line_end(true, typesetter);
+                self.go(to, held.shift)
+            }
             Keysym::BackSpace => self.delete(false, words, typesetter),
             Keysym::Delete | Keysym::KP_Delete if held.shift => self.copy(true),
             Keysym::Delete | Keysym::KP_Delete => self.delete(true, words, typesetter),
@@ -368,8 +444,13 @@ impl Field {
     }
 
     pub(crate) fn paste(&mut self, pasted: &Secret) -> bool {
+        let lines = self.lines;
         let kept = Secret(Zeroizing::new(
-            pasted.0.chars().filter(|c| !c.is_control()).collect(),
+            pasted
+                .0
+                .chars()
+                .filter(|&c| !c.is_control() || (lines && c == '\n'))
+                .collect(),
         ));
         if kept.is_empty() && self.selection().is_empty() {
             return false;
@@ -381,6 +462,7 @@ impl Field {
     pub(crate) fn compose(&mut self, composed: Composed) -> bool {
         self.preedit = None;
         self.line = None;
+        self.reflowed = true;
         let mut changed = false;
         let (before, after) = composed.delete;
         if before > 0 || after > 0 {
@@ -427,11 +509,13 @@ impl Field {
     }
 
     pub(crate) fn insert(&mut self, text: &str) {
+        self.column = None;
         let selection = self.selection();
         self.text = self.text.replaced(selection.clone(), text);
         self.caret = selection.start + text.len();
         self.anchor = self.caret;
         self.line = None;
+        self.reflowed = true;
     }
 
     fn delete(&mut self, forward: bool, words: bool, typesetter: &mut Typesetter) -> Struck {
@@ -485,7 +569,30 @@ impl Field {
         self.go(to, extend)
     }
 
+    fn vertical(&mut self, down: bool, extend: bool, typesetter: &mut Typesetter) -> Struck {
+        let caret = self.to_shown(self.caret);
+        let column = self.column;
+        let line = self.line(typesetter);
+        let across = column.unwrap_or_else(|| line.caret_place(caret).0);
+        let to = line.vertical(caret, across, down);
+        let to = match to {
+            Some(to) => self.to_text(to),
+            None if down => self.text.0.len(),
+            None => 0,
+        };
+        self.go(to, extend);
+        self.column = Some(across);
+        Struck::Moved
+    }
+
+    fn line_end(&mut self, end: bool, typesetter: &mut Typesetter) -> usize {
+        let caret = self.to_shown(self.caret);
+        let (start, finish) = self.line(typesetter).line_ends(caret);
+        self.to_text(if end { finish } else { start })
+    }
+
     fn go(&mut self, to: usize, extend: bool) -> Struck {
+        self.column = None;
         self.caret = to;
         if !extend {
             self.anchor = to;
@@ -624,9 +731,9 @@ mod tests {
         let mut field = field("short", false);
         field.centred = true;
         let width = field.line(&mut typesetter).set.width;
-        field.follow_caret(width + 40.0, &mut typesetter);
+        field.follow_caret(width + 40.0, 20.0, &mut typesetter);
         assert!((field.scroll + 20.0).abs() <= 1.0, "{}", field.scroll);
-        field.follow_caret(width / 2.0, &mut typesetter);
+        field.follow_caret(width / 2.0, 20.0, &mut typesetter);
         assert!(
             (field.scroll - width / 2.0).abs() < 0.5,
             "moved to show the caret"
@@ -637,14 +744,14 @@ mod tests {
     fn the_line_moves_to_show_the_caret() {
         let mut typesetter = Typesetter::default();
         let mut field = field("a line far longer than its field", false);
-        field.follow_caret(40.0, &mut typesetter);
+        field.follow_caret(40.0, 20.0, &mut typesetter);
         let end = field.line(&mut typesetter).set.width;
         assert!((field.scroll - (end - 40.0)).abs() < 0.5);
         key(&mut field, Keysym::Home, NONE, &mut typesetter);
-        field.follow_caret(40.0, &mut typesetter);
+        field.follow_caret(40.0, 20.0, &mut typesetter);
         assert!(field.scroll.abs() < f32::EPSILON);
-        field.point(20.0, false, &mut typesetter);
-        let (caret, _) = field.caret(&mut typesetter);
+        field.point(20.0, 0.0, false, &mut typesetter);
+        let (caret, _, _) = field.caret(&mut typesetter);
         assert!((caret - 20.0).abs() < 5.0, "{caret}");
     }
 
@@ -696,10 +803,14 @@ mod tests {
         assert_eq!(field.shown(), "say heXny");
         let marks = field.marks(&mut typesetter);
         let line = field.line(&mut typesetter);
-        assert_eq!(marks.composed, line.spans(7..9));
-        assert_eq!(marks.caret, Some(line.caret(8)), "within what is composed");
+        assert_eq!(marks.composed, line.boxes(7..9));
+        assert_eq!(
+            marks.caret,
+            Some(line.caret_place(8)),
+            "within what is composed"
+        );
         let past = line.caret(9);
-        field.point(past, false, &mut typesetter);
+        field.point(past, 0.0, false, &mut typesetter);
         assert_eq!(
             field.selection(),
             7..7,
@@ -793,5 +904,58 @@ mod tests {
         );
         assert!(secret.paste(&Secret::from("sesame\n")));
         assert_eq!(secret.text.as_str(), "sesame", "pasted over all of it");
+    }
+
+    #[test]
+    fn lines_are_typed_moved_between_and_submitted() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("ab", false);
+        field.lines = true;
+        field.follow_caret(200.0, 100.0, &mut typesetter);
+        assert_eq!(
+            key(&mut field, Keysym::Return, NONE, &mut typesetter),
+            Struck::Changed
+        );
+        field.key(&press(Keysym::c, "cd", NONE), &mut typesetter);
+        assert_eq!(field.text.as_str(), "ab\ncd");
+        key(&mut field, Keysym::Up, NONE, &mut typesetter);
+        assert_eq!(field.caret, 2);
+        key(&mut field, Keysym::Home, SHIFT, &mut typesetter);
+        assert_eq!(field.selection(), 0..2);
+        key(&mut field, Keysym::Down, NONE, &mut typesetter);
+        key(&mut field, Keysym::End, NONE, &mut typesetter);
+        assert_eq!(field.caret, 5);
+        key(&mut field, Keysym::Down, NONE, &mut typesetter);
+        assert_eq!(field.caret, 5);
+        assert_eq!(
+            key(&mut field, Keysym::Return, CONTROL, &mut typesetter),
+            Struck::Passed
+        );
+        assert!(field.paste(&Secret::from("\nef")));
+        assert_eq!(field.text.as_str(), "ab\ncd\nef");
+        let (_, below, _) = field.caret(&mut typesetter);
+        let (_, top, _) = field.line(&mut typesetter).caret_place(0);
+        field.point(0.0, top + 1.0, false, &mut typesetter);
+        assert_eq!(field.caret, 0);
+        field.point(0.0, below + 1.0, false, &mut typesetter);
+        assert_eq!(field.caret, 6);
+    }
+
+    #[test]
+    fn lines_scroll_up_to_show_the_caret() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("1\n2\n3\n4\n5", false);
+        field.lines = true;
+        let line = typesetter.editable("", &field.font).set.height;
+        field.follow_caret(200.0, line * 2.0, &mut typesetter);
+        assert!(
+            (field.scroll_down - line * 3.0).abs() < 1.0,
+            "{}",
+            field.scroll_down
+        );
+        field.select_all();
+        field.go(0, false);
+        field.follow_caret(200.0, line * 2.0, &mut typesetter);
+        assert!(field.scroll_down.abs() < f32::EPSILON);
     }
 }

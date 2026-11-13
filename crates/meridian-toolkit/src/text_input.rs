@@ -114,7 +114,7 @@ impl TextInput {
             && let Some((field, place)) = entry(root, id)
         {
             field.compose(Composed::default());
-            field.follow_caret(place.width, typesetter);
+            field.follow_caret(place.width, place.height, typesetter);
         }
         self.held = false;
     }
@@ -122,7 +122,7 @@ impl TextInput {
 
 impl Told {
     fn of(field: &mut Field, place: Framed, typesetter: &mut Typesetter) -> Self {
-        let (x, height) = field.caret(typesetter);
+        let (x, y, height) = field.caret(typesetter);
         let top = field.top(place.height, typesetter);
         let Frame {
             x: left,
@@ -135,7 +135,7 @@ impl Told {
         )]
         let caret = (
             (left + (x - field.scroll) * scale).round() as i32,
-            (above + top * scale).round() as i32,
+            (above + (top + y) * scale).round() as i32,
             1,
             (height * scale).ceil() as i32,
         );

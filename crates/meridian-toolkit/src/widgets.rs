@@ -306,6 +306,13 @@ impl<M> Entry<M> {
         Self(self.0.placeholder(text))
     }
 
+    /// Lines of text, broken where they reach its width and where Enter
+    /// types a newline, as tall as they are; Ctrl+Enter submits it. Given
+    /// less room than its lines take, it scrolls to show its caret.
+    pub fn multiline(self) -> Self {
+        Self(self.0.multiline())
+    }
+
     /// Asking for digits, which input methods are told, so that on-screen
     /// keys show a number pad.
     pub fn digits(self) -> Self {

@@ -97,7 +97,7 @@ impl<M> Node<M> {
             Shown::Empty | Shown::Picture(_) | Shown::Path(_) => (0.0, 0.0),
             Shown::Spinner => (SPINNER, SPINNER),
             Shown::Label(text) => text.measure(axis, for_size, typesetter),
-            Shown::Entry(field) => field.measure(axis, typesetter),
+            Shown::Entry(field) => field.measure(axis, for_size, typesetter),
             Shown::Icon(icon) => (icon.size, icon.size),
             Shown::Scroll(scrolled) => {
                 let (along, grows) = (scrolled.axis, scrolled.grows);
@@ -668,7 +668,7 @@ impl<M> Node<M> {
                 }
             }
             Shown::Label(text) => text.fit(width, typesetter),
-            Shown::Entry(field) => field.follow_caret(width, typesetter),
+            Shown::Entry(field) => field.follow_caret(width, height, typesetter),
             Shown::Overlay | Shown::Stack { .. } => {
                 for child in &mut self.children {
                     child.allocate(whole, typesetter);
@@ -1169,9 +1169,21 @@ fn offset(align: Align, spare: f32) -> f32 {
 }
 
 impl Field {
-    fn measure(&mut self, axis: Axis, typesetter: &mut Typesetter) -> (f32, f32) {
+    fn measure(
+        &mut self,
+        axis: Axis,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
         match axis {
             Axis::Across => entry::WIDTH,
+            Axis::Down if self.lines => {
+                if let Some(width) = for_size {
+                    self.wrap_in(width);
+                }
+                let line = typesetter.editable("", &self.font).set.height;
+                (line, self.line(typesetter).set.height.max(line))
+            }
             Axis::Down => {
                 let height = self.line(typesetter).set.height;
                 (height, height)
