@@ -82,11 +82,8 @@ impl State {
         });
         if !again {
             self.dark_taps.tapped = Some((down.from, lifted));
-        } else if self.shell.desktop.behaviour.double_tap_to_wake
-            && self.displays_dark()
-            && !self.proximity.near
-        {
-            self.seat_used();
+        } else if self.shell.desktop.behaviour.double_tap_to_wake && self.displays_dark() {
+            self.wake_unless_near();
         }
         true
     }

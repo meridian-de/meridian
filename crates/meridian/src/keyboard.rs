@@ -96,9 +96,7 @@ impl State {
         // after the machine was told to sleep and turned them off.
         if pressed {
             self.idle.pressed_in_the_dark = self.displays_dark();
-            if self.wakes(code) {
-                self.seat_used();
-            }
+            self.wake_to_key(code);
         } else {
             self.seat_stirred();
         }
@@ -593,11 +591,13 @@ fn typed_keysym(character: char) -> Keysym {
 }
 
 impl State {
-    fn wakes(&self, code: Keycode) -> bool {
+    fn wake_to_key(&mut self, code: Keycode) {
         let behaviour = &self.shell.desktop.behaviour;
-        code.raw() != WAKE_UP
-            || !behaviour.handheld
-            || (behaviour.double_tap_to_wake && !self.proximity.near)
+        if code.raw() != WAKE_UP || !behaviour.handheld {
+            self.seat_used();
+        } else if behaviour.double_tap_to_wake {
+            self.wake_unless_near();
+        }
     }
 }
 

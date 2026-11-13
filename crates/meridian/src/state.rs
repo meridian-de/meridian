@@ -889,9 +889,9 @@ impl State {
             state.follow_accelerometer(follower);
         }
         if (config.accelerometer || system_bus.is_some())
-            && let Some(follower) = crate::proximity::watch(&state.loop_handle, system_bus.clone())
+            && let Some(reader) = crate::proximity::reader(&state.loop_handle, system_bus.clone())
         {
-            state.follow_proximity(follower);
+            state.read_proximity_on(reader);
         }
         if (config.accelerometer || system_bus.is_some())
             && let Some(follower) = crate::light::watch(
@@ -1094,12 +1094,6 @@ impl State {
         }
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();
-        }
-        if previous.behaviour.handheld != self.shell.desktop.behaviour.handheld
-            || previous.behaviour.double_tap_to_wake
-                != self.shell.desktop.behaviour.double_tap_to_wake
-        {
-            self.reconsider_proximity();
         }
         if previous.behaviour.screen_time && !self.shell.desktop.behaviour.screen_time {
             self.shell.screen_time.forget(&mut self.shell.disk);

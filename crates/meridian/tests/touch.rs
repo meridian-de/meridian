@@ -2504,6 +2504,10 @@ struct WithSensors {
 
 impl WithSensors {
     fn start(near: bool) -> Self {
+        Self::reading_in(near, Duration::ZERO)
+    }
+
+    fn reading_in(near: bool, reads: Duration) -> Self {
         let directory = tempfile::tempdir().expect("a directory for the bus");
         let bus = support::bus::Bus::start(directory.path());
         let sensors = meridian_testing::Service::builder(SENSORS)
@@ -2514,7 +2518,12 @@ impl WithSensors {
                     ("HasProximity", true.to_variant()),
                     ("ProximityNear", near.to_variant()),
                 ],
-                |_, _| Ok(None),
+                move |call, _| {
+                    if call.method == "ClaimProximity" {
+                        std::thread::sleep(reads);
+                    }
+                    Ok(None)
+                },
             )
             .start(&bus.address);
         let address = bus.address.clone();
@@ -2543,11 +2552,17 @@ impl WithSensors {
             on: false,
         });
         wait_until(|| dark(&self.probe.session), "the screen dark");
-        wait_until(
-            || self.calls("ClaimProximity") == 1,
-            "the proximity sensor claimed",
-        );
         std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(self.calls("ClaimProximity"), 0, "claimed while dark");
+    }
+
+    fn read(&self, times: usize) {
+        wait_until(
+            || self.calls("ClaimProximity") == times && self.calls("ReleaseProximity") == times,
+            "the proximity sensor read and let go of",
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        self.probe.session.settle();
     }
 }
 
@@ -2560,26 +2575,25 @@ fn something_near_a_handheld_s_dark_screen_keeps_double_taps_from_lighting_it() 
     with.darken();
     tap(probe, probe.at(50, 50));
     tap(probe, probe.at(50, 50));
+    with.read(1);
+    assert!(
+        dark(&probe.session),
+        "a double tap lit it with something near"
+    );
     probe.session.key("XF86WakeUp", KeyAction::Tap);
-    probe.session.settle();
-    assert!(dark(&probe.session), "lit with something near");
+    with.read(2);
+    assert!(
+        dark(&probe.session),
+        "the wake-up key lit it with something near"
+    );
 
     with.sensors
         .properties(SENSORS_PATH)
         .set("ProximityNear", false.to_variant());
-    wait_until(
-        || {
-            tap(probe, probe.at(50, 50));
-            tap(probe, probe.at(50, 50));
-            probe.session.settle();
-            !dark(&probe.session)
-        },
-        "the screen lit by a double tap",
-    );
-    wait_until(
-        || with.calls("ReleaseProximity") == 1,
-        "the proximity sensor let go of once lit",
-    );
+    tap(probe, probe.at(50, 50));
+    tap(probe, probe.at(50, 50));
+    wait_until(|| !dark(&probe.session), "the screen lit by a double tap");
+    with.read(3);
 }
 
 #[test]
@@ -2588,10 +2602,18 @@ fn a_handheld_s_dark_screen_with_nothing_near_lights_to_its_wake_up_key() {
     with.darken();
     with.probe.session.key("XF86WakeUp", KeyAction::Tap);
     wait_until(|| !dark(&with.probe.session), "the screen lit");
-    wait_until(
-        || with.calls("ReleaseProximity") == 1,
-        "the proximity sensor let go of once lit",
-    );
+    with.read(1);
+}
+
+#[test]
+fn a_proximity_sensor_slow_to_read_lets_a_double_tap_light_the_screen() {
+    let with = WithSensors::reading_in(true, Duration::from_secs(2));
+    let probe = &with.probe;
+    with.darken();
+    tap(probe, probe.at(50, 50));
+    tap(probe, probe.at(50, 50));
+    wait_until(|| !dark(&probe.session), "the screen lit");
+    with.read(1);
 }
 
 /// Three fingers on the touchpad up by `rise`, lifted after a moment so

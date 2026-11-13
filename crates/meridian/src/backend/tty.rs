@@ -1727,7 +1727,6 @@ impl State {
                 self.read_input_now();
                 self.reconsider_light();
                 self.reconsider_accelerometer();
-                self.reconsider_proximity();
             }
             Change::Activated => {
                 info!("the session is back");
@@ -1766,7 +1765,6 @@ impl State {
                 self.restore_hdr();
                 self.reconsider_light();
                 self.reconsider_accelerometer();
-                self.reconsider_proximity();
                 self.queue_frame();
             }
         }
