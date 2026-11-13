@@ -1,7 +1,8 @@
-use meridian_testing::{Session, wait_until};
+use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
-    Surface, Widget, empty, layer, navigation, path_bar, split_view, tab_bar, view_switcher,
+    Surface, Widget, empty, index_bar, layer, navigation, path_bar, split_view, tab_bar,
+    view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -275,6 +276,48 @@ fn a_step_of_the_path_is_opened() {
             }
             run_until("two steps opened", || {
                 app.with(|located| located.opened.clone()) == [0, 1]
+            });
+        })
+        .unwrap();
+}
+
+#[derive(Default)]
+struct Indexed {
+    picked: Vec<usize>,
+}
+
+impl Component for Indexed {
+    type Message = usize;
+
+    fn update(&mut self, at: usize) {
+        self.picked.push(at);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<usize>> {
+        let letters = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+        vec![layer("index", options(), index_bar(letters, |at| at))]
+    }
+}
+
+#[test]
+fn a_letter_is_picked_by_the_pointer_and_by_a_finger_along_them() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Indexed::default());
+            // Ten marks 16 high in the middle of 300: from 70 to 230.
+            run_until("the letters", || {
+                compositor.screenshot().pixel(390, 78) != compositor.screenshot().pixel(390, 20)
+            });
+            compositor.click(390, 78);
+            run_until("A picked", || app.with(|indexed| indexed.picked == [0]));
+            compositor.tap_touch(390, 226);
+            run_until("J picked", || {
+                app.with(|indexed| indexed.picked.last() == Some(&9))
             });
         })
         .unwrap();

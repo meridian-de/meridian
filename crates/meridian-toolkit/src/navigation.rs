@@ -31,6 +31,9 @@ const TAB_HEIGHT: f32 = crate::button::REGULAR;
 const TAB_LEAST: f32 = 120.0;
 const TAB_MOST: f32 = 220.0;
 const TAB_CLOSE: f32 = 26.0;
+/// A mark of an index bar: how wide, and how tall at least.
+const INDEX_WIDTH: f32 = 20.0;
+const INDEX_MARK: f32 = 16.0;
 const CRUMB_ARROW: f32 = 12.0;
 
 /// `stacked` pages shown one over another, the last on top. Each one
@@ -126,6 +129,53 @@ pub fn status_page<M>(
     .align(Align::Center, Align::Center)
     .expand(true, true)
     .into()
+}
+
+/// Short marks down the side of a long list, as the first letters of its
+/// sections: each tells what `pick` makes of its index as the pointer
+/// presses it, and as a finger lands on the marks and slides along them.
+pub fn index_bar<M: 'static>(
+    marks: impl IntoIterator<Item = impl Into<String>>,
+    pick: impl Fn(usize) -> M + 'static,
+) -> View<M> {
+    let marks: Vec<String> = marks.into_iter().map(Into::into).collect();
+    let count = marks.len();
+    let pick = Rc::new(pick);
+    let shown: Vec<View<M>> = marks
+        .into_iter()
+        .enumerate()
+        .map(|(at, mark)| {
+            label(mark.clone())
+                .font(crate::view::SMALL_FONT)
+                .align(Align::Center, Align::Center)
+                .least(INDEX_WIDTH, INDEX_MARK)
+                .on_press(pick(at))
+                .accessible_name(mark)
+                .key(at)
+                .into()
+        })
+        .collect();
+    crate::column(shown)
+        .align(Align::End, Align::Center)
+        .on_touch(move |touch| {
+            if !matches!(
+                touch.phase,
+                crate::view::Phase::Down | crate::view::Phase::Moved
+            ) || count == 0
+                || touch.height <= 0.0
+            {
+                return None;
+            }
+            let along = (touch.y / touch.height).clamp(0.0, 1.0);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a share of a short list's length"
+            )]
+            let at = ((along * count as f32) as usize).min(count - 1);
+            Some(pick(at))
+        })
+        .into()
 }
 
 /// A page's title and, when it has one, a subtitle under it, centered, as
