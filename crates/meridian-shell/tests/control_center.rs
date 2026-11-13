@@ -1336,6 +1336,19 @@ fn an_exit_node_in_use_shows_the_mesh_in_the_bar_and_is_left_from_the_page() {
 }
 
 #[test]
+fn tailscale_changed_before_its_watch_is_answered_is_read_once_it_is() {
+    let center = Center::start();
+    let before = bar(&center.screenshot());
+    let tailscaled = Tailscaled::start_holding_watchers(&center.session, &tailnet(true), true);
+    wait_until("the mesh in the bar", || {
+        bar(&center.screenshot()) != before
+    });
+    tailscaled.set_status(&tailnet(false));
+    tailscaled.let_watchers_in();
+    wait_until("the mesh gone", || bar(&center.screenshot()) == before);
+}
+
+#[test]
 fn tailscale_is_brought_down_from_the_network_page() {
     let center = Center::start();
     let tailscaled = Tailscaled::start(&center.session, &tailnet(false), true);

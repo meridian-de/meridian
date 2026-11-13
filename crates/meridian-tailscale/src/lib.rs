@@ -347,12 +347,13 @@ impl Watch {
             return;
         }
         let lines = gio::DataInputStream::new(&connection.input_stream());
-        // The head first, then a notice a line.
+        // The head first, then a notice a line. Once the head is in, notices
+        // come of every change, but none of one made while it connected, so
+        // its end is told too.
         let mut in_head = true;
         while let Ok(Some(line)) = lines.read_line_utf8_future(glib::Priority::DEFAULT).await {
-            if in_head {
-                in_head = !line.trim_end().is_empty();
-            } else {
+            in_head = in_head && !line.trim_end().is_empty();
+            if !in_head {
                 tell();
             }
         }

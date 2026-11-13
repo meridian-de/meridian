@@ -12,6 +12,8 @@ use std::{
 
 use crate::Session;
 
+const WATCHING: &[u8] = b"HTTP/1.0 200 OK\r\n\r\n";
+
 #[derive(Default)]
 struct Shared {
     status: String,
@@ -20,6 +22,7 @@ struct Shared {
     edits: Vec<String>,
     refusing: bool,
     watchers: Vec<UnixStream>,
+    held: Option<Vec<UnixStream>>,
 }
 
 impl Shared {
@@ -38,6 +41,21 @@ impl Tailscaled {
     /// Answers with `status`, the JSON of `/localapi/v0/status`; this user
     /// its operator if `operator`.
     pub fn start(session: &Session, status: &str, operator: bool) -> Self {
+        Self::started(session, status, operator, None)
+    }
+
+    /// As [`Tailscaled::start`], leaving those who come to watch unanswered
+    /// and untold until [`Tailscaled::let_watchers_in`].
+    pub fn start_holding_watchers(session: &Session, status: &str, operator: bool) -> Self {
+        Self::started(session, status, operator, Some(Vec::new()))
+    }
+
+    fn started(
+        session: &Session,
+        status: &str,
+        operator: bool,
+        held: Option<Vec<UnixStream>>,
+    ) -> Self {
         let path = session.runtime().join("tailscaled.sock");
         let listener = UnixListener::bind(&path).expect("the socket bound");
         let user = std::env::var("USER").unwrap_or_default();
@@ -47,6 +65,7 @@ impl Tailscaled {
                 r#"{{"OperatorUser": "{}"}}"#,
                 if operator { user.as_str() } else { "" }
             ),
+            held,
             ..Shared::default()
         }));
         let serving = Arc::clone(&shared);
@@ -67,6 +86,16 @@ impl Tailscaled {
         let mut shared = self.shared.lock().expect("not poisoned");
         status.clone_into(&mut shared.status);
         shared.tell();
+    }
+
+    /// Answers those held back from watching, and tells them from now on.
+    pub fn let_watchers_in(&self) {
+        let mut shared = self.shared.lock().expect("not poisoned");
+        for mut watcher in shared.held.take().unwrap_or_default() {
+            if watcher.write_all(WATCHING).is_ok() {
+                shared.watchers.push(watcher);
+            }
+        }
     }
 
     /// How many times the status was read.
@@ -123,7 +152,9 @@ fn answer(stream: UnixStream, shared: &Mutex<Shared>) {
     let mut shared = shared.lock().expect("not poisoned");
     let reply = match request.as_slice() {
         ["GET", path, ..] if path.starts_with("/localapi/v0/watch-ipn-bus") => {
-            if stream.write_all(b"HTTP/1.0 200 OK\r\n\r\n").is_ok() {
+            if let Some(held) = &mut shared.held {
+                held.push(stream);
+            } else if stream.write_all(WATCHING).is_ok() {
                 shared.watchers.push(stream);
             }
             return;
