@@ -11,7 +11,8 @@ use crate::{
     button::{button, icon_button},
     i18n::gettext,
     view::{
-        Align, Axis, Keysym, LARGE_TITLE_FONT, Sides, TITLE_FONT, View, Widget, icon, label, pages,
+        Align, Axis, Keysym, LARGE_TITLE_FONT, Paint, Sides, TITLE_FONT, View, Widget, icon, label,
+        pages, scroll,
     },
 };
 
@@ -26,6 +27,10 @@ const STATUS_SPACING: f32 = 12.0;
 const STATUS_WIDTH: f32 = 360.0;
 const CAPSULE_ROOM: f32 = 4.0;
 const CAPSULE_RADIUS: f32 = crate::button::REGULAR / 2.0 + CAPSULE_ROOM;
+const TAB_HEIGHT: f32 = crate::button::REGULAR;
+const TAB_LEAST: f32 = 120.0;
+const TAB_MOST: f32 = 220.0;
+const TAB_CLOSE: f32 = 26.0;
 
 /// `stacked` pages shown one over another, the last on top. Each one
 /// pushed has a back button at its top left; it, a finger or the pointer
@@ -160,4 +165,67 @@ pub fn view_switcher<M: 'static>(
         })
         .collect();
     capsule(tabs).role(Role::TabList)
+}
+
+/// Documents open side by side as tabs on a capsule along the top, each
+/// as wide as its title up to a limit and scrolled across when they do
+/// not fit: the `shown` one of `titles` filled, a press on one telling
+/// what `show` makes of its index, and its close button or the pointer's
+/// middle button what `close` does.
+pub fn tab_bar<M: Clone + 'static>(
+    titles: impl IntoIterator<Item = impl Into<String>>,
+    shown: usize,
+    show: impl Fn(usize) -> M,
+    close: impl Fn(usize) -> M,
+) -> View<M> {
+    let tabs: Vec<View<M>> = titles
+        .into_iter()
+        .enumerate()
+        .map(|(at, title)| {
+            let title: String = title.into();
+            let closing = icon_button("window-close-symbolic", gettext("Close"))
+                .flat()
+                .pill()
+                .least(TAB_CLOSE, TAB_CLOSE)
+                .on_press(close(at))
+                .align(Align::End, Align::Center);
+            let tab = crate::row![
+                label(title.clone())
+                    .ellipsize()
+                    .align(Align::Start, Align::Center)
+                    .expand(true, false),
+                closing,
+            ]
+            .spacing(4.0)
+            .margin(Sides {
+                left: 12.0,
+                right: 4.0,
+                ..Sides::default()
+            });
+            let tab = crate::overlay![tab]
+                .least(TAB_LEAST, TAB_HEIGHT)
+                .most_across(TAB_MOST)
+                .radius(TAB_HEIGHT / 2.0)
+                .hovered_fill(Paint::Current(0.06))
+                .pressed_fill(Paint::Current(0.12))
+                .on_press(show(at))
+                .on_middle_press(close(at))
+                .role(Role::Tab)
+                .selected(at == shown)
+                .accessible_name(title)
+                .key(at);
+            if at == shown {
+                tab.fill(Paint::Current(0.1))
+            } else {
+                tab
+            }
+        })
+        .collect();
+    crate::overlay![
+        scroll(Axis::Across, crate::row(tabs).spacing(4.0)).margin(Sides::all(CAPSULE_ROOM))
+    ]
+    .radius(CAPSULE_RADIUS)
+    .part(Tier::Bar)
+    .role(Role::TabList)
+    .align(Align::Fill, Align::Start)
 }

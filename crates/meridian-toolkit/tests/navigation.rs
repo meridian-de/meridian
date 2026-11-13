@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions, Surface,
-    Widget, empty, layer, navigation, split_view, view_switcher,
+    Widget, empty, layer, navigation, split_view, tab_bar, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -168,6 +168,61 @@ fn a_view_is_chosen_from_its_tab() {
             run_until("the last tab chosen", || {
                 app.with(|switched| switched.chosen) == 2
             });
+        })
+        .unwrap();
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Tabbed {
+    Show(usize),
+    Close(usize),
+}
+
+#[derive(Default)]
+struct Documents {
+    told: Vec<Tabbed>,
+}
+
+impl Component for Documents {
+    type Message = Tabbed;
+
+    fn update(&mut self, told: Tabbed) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Tabbed>> {
+        let bar = tab_bar(["One", "Two", "Three"], 0, Tabbed::Show, Tabbed::Close);
+        vec![layer("tabs", options(), bar)]
+    }
+}
+
+#[test]
+fn a_tab_is_shown_and_closed() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let bare = compositor.screenshot().pixel(30, 20);
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Documents::default());
+            run_until("the tabs", || compositor.screenshot().pixel(30, 20) != bare);
+            let told = |count: usize| {
+                run_until("a tab's message", || {
+                    app.with(|documents| documents.told.len()) == count
+                });
+                app.with(|documents| documents.told[count - 1].clone())
+            };
+            for key in ["Tab", "Tab", "Tab", "Return"] {
+                compositor.tap(key);
+            }
+            assert_eq!(told(1), Tabbed::Show(1));
+            for key in ["Tab", "Return"] {
+                compositor.tap(key);
+            }
+            assert_eq!(told(2), Tabbed::Close(1));
+            compositor.middle_click(30, 20);
+            assert_eq!(told(3), Tabbed::Close(0));
         })
         .unwrap();
 }
