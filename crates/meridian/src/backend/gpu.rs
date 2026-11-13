@@ -116,6 +116,7 @@ impl Seen {
     }
 }
 
+const EDGE_REACH: i32 = 8;
 /// The frames a capture can fall behind by and still be told only what
 /// changed since.
 const KEPT_FRAMES: usize = 8;
@@ -592,8 +593,13 @@ impl Gpu {
     }
 
     /// What a window's client drew, without what Meridian draws around it,
-    /// minimized or covered as it may be.
-    pub fn window_elements(&mut self, window: &Window) -> Vec<OutputElement> {
+    /// minimized or covered as it may be: all of it, or only what shows
+    /// within `area` of it.
+    pub fn window_elements(
+        &mut self,
+        window: &Window,
+        area: Option<Rectangle<i32, Physical>>,
+    ) -> Vec<OutputElement> {
         let geometry = window.geometry();
         scene::surface_elements(
             &mut self.renderer,
@@ -604,7 +610,7 @@ impl Gpu {
             crate::render::canvas::Painting {
                 now: std::time::Instant::now(),
                 target: &crate::render::target::Target::SDR,
-                area: None,
+                area,
                 glyphs: &self.assets.glyphs,
                 icons: &self.assets.theme_icons,
                 raster: &self.assets.raster,
@@ -842,6 +848,8 @@ impl Gpu {
             .flat_map(|window| along.iter().map(|&along| (window.id, along)))
             .collect();
         panes.keep_edges(&held);
+        // Each edge's rows are read from the window drawn only near them:
+        // what it pictures for the reading is kept for no more than that.
         let edges = shell
             .held_on(output)
             .filter(|window| panes.edges_wanted(window.id, along, window.commits, now))
@@ -854,11 +862,14 @@ impl Gpu {
                             Along::Top => crate::tint::own_top_rows(window),
                             Along::Bottom => crate::tint::own_bottom_rows(window),
                         };
-                        (along, rows)
+                        let near = Rectangle::new(
+                            rows.loc - Point::from((EDGE_REACH, EDGE_REACH)),
+                            rows.size + Size::from((2 * EDGE_REACH, 2 * EDGE_REACH)),
+                        );
+                        (along, rows, self.window_elements(window, Some(near)))
                     })
                     .collect(),
                 commits: window.commits,
-                elements: self.window_elements(window),
             })
             .collect();
         for (id, along, color) in glass::window_edges(&mut self.renderer, clear, edges, panes) {

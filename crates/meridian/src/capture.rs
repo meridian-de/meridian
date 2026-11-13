@@ -576,7 +576,7 @@ impl State {
                 let (elements, clear) = if kept_out {
                     (Vec::new(), [0.0, 0.0, 0.0, 1.0])
                 } else {
-                    (gpu.window_elements(window), [0.0; 4])
+                    (gpu.window_elements(window, None), [0.0; 4])
                 };
                 match gpu.copy(&asked.buffer, &seen, elements, clear) {
                     Ok(Some(drawn)) => {

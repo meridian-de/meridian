@@ -577,13 +577,12 @@ pub enum Along {
     Bottom,
 }
 
-/// One window's edges to read: the rows along each, its commits so far
-/// and, drawn alone, what it is.
+/// One window's edges to read: the rows along each with what the window,
+/// drawn alone, shows near them, and its commits so far.
 pub struct Edges {
     pub id: WindowId,
-    pub rows: Vec<(Along, Rectangle<i32, Physical>)>,
+    pub rows: Vec<(Along, Rectangle<i32, Physical>, Vec<OutputElement>)>,
     pub commits: u64,
-    pub elements: Vec<OutputElement>,
 }
 
 impl Panes {
@@ -615,7 +614,7 @@ pub fn window_edges(
     let now = Instant::now();
     let mut told = Vec::new();
     for window in edges {
-        for (along, rows) in window.rows {
+        for (along, rows, elements) in window.rows {
             let key = (window.id, along);
             if panes
                 .edges
@@ -636,7 +635,7 @@ pub fn window_edges(
                 continue;
             };
             *drawn = window.commits;
-            if let Some(color) = gauge.measure(renderer, &window.elements, clear, now) {
+            if let Some(color) = gauge.measure(renderer, &elements, clear, now) {
                 told.push((window.id, along, color));
             }
         }

@@ -1082,6 +1082,76 @@ fn the_gesture_handle_s_strip_takes_the_colour_of_the_window_above() {
     );
 }
 
+#[test]
+fn the_gesture_handle_s_strip_takes_the_colour_of_a_drawn_window_s_bottom() {
+    use meridian_canvas::{Edit, Group, NodeData, NodeId, Rect, Rectangle};
+    let session = mobile();
+    // As large as the room it is held in: the test's client takes no size
+    // it is asked to.
+    let (width, height) = room(&session);
+    #[expect(clippy::cast_precision_loss, reason = "a display's pixels")]
+    let (across, down) = (width as f32, height as f32);
+    let id = |n| NodeId(std::num::NonZeroU32::new(n).unwrap());
+    let filled = |y, tall, color| {
+        NodeData::Rectangle(Rectangle {
+            rect: Rect {
+                x: 0.0,
+                y,
+                width: across,
+                height: tall,
+            },
+            radii: [0.0; 4],
+            color,
+            bottom: None,
+            border: None,
+        })
+    };
+    let mut painted = support::canvas::Painted::window(session.connect(), "drawn", 0);
+    painted.edit(&[
+        Edit::Size {
+            width: width.cast_unsigned(),
+            height: height.cast_unsigned(),
+        },
+        Edit::Node {
+            id: id(1),
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Node {
+            id: id(2),
+            node: filled(0.0, down, [0.9, 0.9, 0.9, 1.0]),
+        },
+        Edit::Node {
+            id: id(3),
+            node: filled(
+                down - 40.0,
+                40.0,
+                [
+                    f32::from(0x2Au8) / 255.0,
+                    f32::from(0x10u8) / 255.0,
+                    f32::from(0x40u8) / 255.0,
+                    1.0,
+                ],
+            ),
+        },
+        Edit::Children {
+            group: id(1),
+            children: vec![id(2), id(3)],
+        },
+        Edit::Root(Some(id(1))),
+    ]);
+    session.wait_window("drawn");
+    let (_, bottom) = session.size;
+    wait_until(
+        || {
+            close_to(
+                session.screenshot().pixel(40, bottom - HANDLE_STRIP / 2),
+                [0x2A, 0x10, 0x40],
+            )
+        },
+        "the window's colour under it",
+    );
+}
+
 fn lightness([red, green, blue]: [u8; 3]) -> u16 {
     (u16::from(red) + u16::from(green) + u16::from(blue)) / 3
 }
