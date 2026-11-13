@@ -1223,6 +1223,64 @@ fn the_gesture_handle_s_strip_and_the_handle_are_as_tall_and_wide_as_set() {
 }
 
 #[test]
+fn the_strip_and_the_handle_go_over_to_a_new_colour() {
+    use meridian_canvas::{Edit, NodeData, NodeId, Rect, Rectangle};
+    let session = Session::configured(|config| {
+        config.desktop.behaviour.mobile_layout = true;
+        config.desktop.animations.enabled = true;
+        config.desktop.animations.speed = 0.2;
+    });
+    let (width, height) = room(&session);
+    let id = NodeId(std::num::NonZeroU32::new(1).unwrap());
+    #[expect(clippy::cast_precision_loss, reason = "a display's pixels")]
+    let filled = |color| Edit::Node {
+        id,
+        node: NodeData::Rectangle(Rectangle {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: width as f32,
+                height: height as f32,
+            },
+            radii: [0.0; 4],
+            color,
+            bottom: None,
+            border: None,
+        }),
+    };
+    let mut painted = support::canvas::Painted::window(session.connect(), "drawn", 0);
+    painted.edit(&[
+        Edit::Size {
+            width: width.cast_unsigned(),
+            height: height.cast_unsigned(),
+        },
+        filled([0.1, 0.1, 0.1, 1.0]),
+        Edit::Root(Some(id)),
+    ]);
+    session.wait_window("drawn");
+    let (_, bottom) = session.size;
+    let under = |x| lightness(session.screenshot().pixel(x, bottom - HANDLE_STRIP / 2));
+    let (strip, handle) = (40, width / 2);
+    wait_until(
+        || under(strip) < 40 && under(handle) > 200,
+        "a dark strip and a light handle",
+    );
+    painted.edit(&[filled([0.95, 0.95, 0.95, 1.0])]);
+    wait_until(
+        || (60..200).contains(&under(strip)),
+        "the strip between the two",
+    );
+    wait_until(
+        || (60..200).contains(&under(handle)),
+        "the handle between the two",
+    );
+    wait_until(
+        || under(strip) > 230 && under(handle) < 60,
+        "a light strip and a dark handle",
+    );
+}
+
+#[test]
 fn a_mobile_window_s_card_holds_its_colour_above_it_as_the_overview_opens() {
     const DARK: [u8; 3] = [0x1D, 0x1D, 0x20];
     let (session, _bar, _window) = under_a_bar(Some(0.25));

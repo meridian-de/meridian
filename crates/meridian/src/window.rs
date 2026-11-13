@@ -122,8 +122,8 @@ pub struct Window {
     /// Mobile display, which the room above it under the bar is drawn in.
     pub top_color: Option<[f32; 4]>,
     /// The same along its bottom, which the gesture handle's strip under it
-    /// is drawn in.
-    pub bottom_color: Option<[f32; 4]>,
+    /// is drawn in, going over to each new reading.
+    pub bottom_color: Option<crate::animation::AnimatedColor>,
     /// Placed on its first map, and left where the user put it afterwards.
     pub placed: bool,
     /// What of an output it lies over.

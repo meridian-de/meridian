@@ -529,6 +529,36 @@ impl AnimatedRect {
     }
 }
 
+/// A color, red, green, blue and alpha, on its way to the one it was last
+/// sent to, each channel as it is stored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnimatedColor([Animated; 4]);
+
+impl AnimatedColor {
+    pub fn at(color: [f32; 4]) -> Self {
+        Self(color.map(|channel| Animated::at(f64::from(channel))))
+    }
+
+    /// Sent to `color` from wherever it is, keeping the speed it has.
+    #[must_use]
+    pub fn toward(self, color: [f32; 4], spring: Spring, now: Instant) -> Self {
+        let mut channels = self.0;
+        for (channel, to) in channels.iter_mut().zip(color) {
+            *channel = channel.toward(f64::from(to), spring, now);
+        }
+        Self(channels)
+    }
+
+    #[expect(clippy::cast_possible_truncation, reason = "channels from 0 to 1")]
+    pub fn value(&self, now: Instant) -> [f32; 4] {
+        self.0.map(|channel| channel.value(now) as f32)
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        self.0.iter().all(|channel| channel.done(now))
+    }
+}
+
 pub(crate) fn mix(from: f64, to: f64, along: f64) -> f64 {
     from + (to - from) * along
 }

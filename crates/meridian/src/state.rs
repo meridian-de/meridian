@@ -448,6 +448,7 @@ impl Shell {
                     || !window.in_use.done(now)
                     || !window.dimmed.done(now)
                     || window.buttons.iter().any(|button| !button.done(now))
+                    || window.bottom_color.is_some_and(|color| !color.done(now))
             })
             || self
                 .snapping
@@ -462,6 +463,7 @@ impl Shell {
                 .flatten()
                 .any(|layouts| layouts.animating(Instant::now()))
             || self.on_screen_keyboard.animating(Instant::now())
+            || self.handle.fading(Instant::now())
             || self.bar_moving(Instant::now())
             || self.text_loupe.animating(Instant::now())
             || self.canvases_animating()

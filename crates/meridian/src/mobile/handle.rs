@@ -3,8 +3,9 @@
 //! along their bottom edge and know nothing of the handle, so they end a
 //! strip above the bottom, which is filled with the color along their
 //! bottom edge, the handle drawn on it. It shows over home and in the
-//! keys' empty strip too, light or dark by what is under it. The strip's
-//! height and the handle's width are the user's to set. A fullscreen
+//! keys' empty strip too, light or dark by what is under it, fading from
+//! one to the other. The strip's height and the handle's width are the
+//! user's to set. A fullscreen
 //! app has neither strip nor handle: the first finger from the edge brings
 //! the handle back a while, and only one landing while it shows takes the
 //! edge from the app.
@@ -15,6 +16,7 @@ use std::{
 };
 
 use crate::{
+    animation::{Animated, Spring, mix},
     geometry::{Logical, Rectangle},
     outputs::Output,
     scene::Id,
@@ -39,6 +41,7 @@ pub struct Handle {
     /// What it is known by from frame to frame.
     pub id: Id,
     on_light: bool,
+    dark: Animated,
     brought_back: Option<Instant>,
 }
 
@@ -47,6 +50,7 @@ impl Default for Handle {
         Self {
             id: Id::new(),
             on_light: false,
+            dark: Animated::at(0.0),
             brought_back: None,
         }
     }
@@ -83,13 +87,17 @@ impl Handle {
         )
     }
 
-    pub fn color(&self) -> [f32; 4] {
-        if self.on_light { DARK } else { LIGHT }
+    pub fn color(&self, now: Instant) -> [f32; 4] {
+        let dark = self.dark.value(now).clamp(0.0, 1.0);
+        #[expect(clippy::cast_possible_truncation, reason = "channels from 0 to 1")]
+        std::array::from_fn(|channel| {
+            mix(f64::from(LIGHT[channel]), f64::from(DARK[channel]), dark) as f32
+        })
     }
 
-    /// Takes up `light`, how light what is under it is, of 255: whether it
-    /// turned dark or light for it.
-    pub fn read(&mut self, light: u8) -> bool {
+    /// Takes up `light`, how light what is under it is, of 255, fading to
+    /// dark or light for it on `spring` from `now`: whether it turned.
+    pub fn read(&mut self, light: u8, spring: Spring, now: Instant) -> bool {
         let on_light = if light >= TURNS_DARK {
             true
         } else if light <= TURNS_LIGHT {
@@ -97,7 +105,16 @@ impl Handle {
         } else {
             self.on_light
         };
-        std::mem::replace(&mut self.on_light, on_light) != on_light
+        if std::mem::replace(&mut self.on_light, on_light) == on_light {
+            return false;
+        }
+        self.dark = self.dark.toward(f64::from(u8::from(on_light)), spring, now);
+        true
+    }
+
+    /// Whether it is still fading.
+    pub fn fading(&self, now: Instant) -> bool {
+        !self.dark.done(now)
     }
 
     /// Whether it was brought back over a fullscreen app and shows yet.

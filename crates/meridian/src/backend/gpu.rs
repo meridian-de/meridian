@@ -19,6 +19,7 @@ use meridian_vulkan::{DmabufFormat, Ended, Renderer, Texture, VulkanError, vk};
 use wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface};
 
 use crate::{
+    animation::{AnimatedColor, Spring},
     capture::write_into,
     control::Image,
     dmabuf::{Dmabuf, Feedback, WeakDmabuf, dmabuf_of},
@@ -872,6 +873,7 @@ impl Gpu {
                 commits: window.commits,
             })
             .collect();
+        let eased = shell.desktop.animations.spring(Spring::QUICK);
         for (id, along, color) in glass::window_edges(&mut self.renderer, clear, edges, panes) {
             if let Some(window) = shell.windows.iter_mut().find(|window| window.id == id) {
                 let color =
@@ -881,7 +883,15 @@ impl Gpu {
                         window.top_color = Some(color);
                         shell.launches.keep_color(&window.app_id(), color);
                     }
-                    Along::Bottom => window.bottom_color = Some(color),
+                    // Eased, as what scrolls past an app's bottom changes it
+                    // often, a reading at most every tenth of a second.
+                    Along::Bottom => {
+                        window.bottom_color = Some(window.bottom_color.map_or_else(
+                            || AnimatedColor::at(color),
+                            |shown| shown.toward(color, eased, now),
+                        ));
+                        shell.gauge_due = Some(now);
+                    }
                 }
             }
         }
@@ -900,8 +910,9 @@ impl Gpu {
                 ))
         });
         let under = handle.map_or(&[][..], |index| &elements[index + 1..]);
+        let faded = shell.desktop.animations.spring(Spring::SWIFT);
         if let Some(light) = glass::under_handle(&mut self.renderer, clear, panes, area, under)
-            && shell.handle.read(light)
+            && shell.handle.read(light, faded, now)
         {
             shell.gauge_due = Some(now);
         }

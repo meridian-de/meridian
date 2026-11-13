@@ -110,8 +110,12 @@ fn room_below(
     window: &Window,
     pose: Pose,
     framing: &Framing,
+    now: Instant,
 ) -> Option<(Rectangle<f64, Logical>, [f32; 4], Radii)> {
-    let color = window.bottom_color.filter(|_| window.held_filling)?;
+    let color = window
+        .bottom_color
+        .filter(|_| window.held_filling)?
+        .value(now);
     let output = window.filling()?;
     let strip = handle::room(output);
     let frame = window.frame();
@@ -985,7 +989,7 @@ impl<'a> Painter<'a> {
         let mut framing = Framing::new(window, pose);
         framing.card = self.card.map(|(_, radius)| radius);
         let room = self.room_above(window, pose, &framing);
-        let below = room_below(window, pose, &framing);
+        let below = room_below(window, pose, &framing, self.now);
         // In a card the room is all of the card, round as it is.
         framing.under_room = room.is_some() && self.card.is_none();
         framing.over_room = below.is_some();
@@ -1090,7 +1094,7 @@ impl<'a> Painter<'a> {
         self.shape(RoundedRect::new(
             shell.handle.id,
             area,
-            shell.handle.color(),
+            shell.handle.color(self.now),
             Radii::all(handle::HEIGHT / 2.0),
             1.0,
         ));
