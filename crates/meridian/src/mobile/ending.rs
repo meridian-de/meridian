@@ -3,8 +3,11 @@
 //! saved is lost. An app in a unit of its own goes with every process of
 //! the unit; one started otherwise, as from a terminal, with the process its
 //! window is of, the terminal staying. A window of Meridian's own, of a
-//! stream, or of a service that is not its app's own, is asked to close.
+//! stream, or of a service that is not its app's own, is asked to close,
+//! and so is one of an app with an icon in the tray, which goes on running
+//! there.
 
+use calloop::channel;
 use meridian_dmem::Places;
 use rustix::process::{Pid, Signal, kill_process};
 use tracing::warn;
@@ -40,17 +43,73 @@ impl State {
         } else {
             ending(places, uid, pid, &app_id)
         };
-        match ending {
-            Ending::Unit(unit) => {
-                let address = session::bus_address(&self.environment, gio::BusType::Session);
-                session::kill_unit(address, unit);
-            }
-            Ending::Process(pid) => {
-                if let Err(error) = kill_process(pid, Signal::KILL) {
-                    warn!("cannot kill {app_id}'s process {pid:?}: {error}");
+        if ending == Ending::Asked {
+            self.close(id);
+        } else {
+            self.end_unless_in_tray(id, ending, (places.clone(), uid), app_id);
+        }
+    }
+
+    fn end_unless_in_tray(
+        &self,
+        id: WindowId,
+        ending: Ending,
+        (places, uid): (Places, u32),
+        app_id: String,
+    ) {
+        let address = session::bus_address(&self.environment, gio::BusType::Session);
+        let (in_tray, heard) = channel::channel();
+        let inserted = self
+            .loop_handle
+            .insert_source(heard, move |event, (), state| {
+                if let channel::Event::Msg(()) = event {
+                    state.close(id);
                 }
+            });
+        if let Err(error) = inserted {
+            warn!("cannot end {app_id}: {error}");
+            return;
+        }
+        let ended = std::thread::Builder::new()
+            .name("end-app".to_owned())
+            .spawn(move || {
+                let bus = session::bus(address.as_deref());
+                let owners = bus.as_ref().map(session::tray_owners).unwrap_or_default();
+                if owners
+                    .into_iter()
+                    .any(|owner| ending.takes(&places, uid, owner))
+                {
+                    let _ = in_tray.send(());
+                    return;
+                }
+                match ending {
+                    Ending::Unit(unit) => {
+                        if let Some(bus) = bus {
+                            session::kill_unit(&bus, &unit);
+                        }
+                    }
+                    Ending::Process(pid) => {
+                        if let Err(error) = kill_process(pid, Signal::KILL) {
+                            warn!("cannot kill {app_id}'s process {pid:?}: {error}");
+                        }
+                    }
+                    Ending::Asked => {}
+                }
+            });
+        if let Err(error) = ended {
+            warn!("cannot end an app: {error}");
+        }
+    }
+}
+
+impl Ending {
+    fn takes(&self, places: &Places, uid: u32, pid: u32) -> bool {
+        match self {
+            Self::Unit(unit) => places.app_unit(uid, pid).as_ref() == Some(unit),
+            Self::Process(process) => {
+                i32::try_from(pid).is_ok_and(|pid| pid == process.as_raw_nonzero().get())
             }
-            Ending::Asked => self.close(id),
+            Self::Asked => false,
         }
     }
 }

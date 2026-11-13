@@ -1,6 +1,7 @@
 //! An app ended outright from a Mobile display's app switcher: every
 //! process of a unit of its own, else the process its window is of, while
-//! a window of a service that is not its app's own is asked to close.
+//! a window of a service that is not its app's own, or of an app with an
+//! icon in the tray, is asked to close.
 
 #![expect(
     clippy::unwrap_used,
@@ -18,7 +19,7 @@ use std::{
     },
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 
@@ -29,6 +30,8 @@ use support::{BTN_LEFT, Session, Solid, bus::Bus, wait_until};
 
 const APP: &str = "org.example.Doomed";
 const SOCKET: &str = "ENDING_TEST_SOCKET";
+const TRAY: &str = "ENDING_TEST_TRAY";
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WAIT: Duration = Duration::from_secs(10);
 
 struct Tree {
@@ -86,14 +89,25 @@ impl App {
     }
 
     fn named(session: &Session, directory: &Path, name: &str) -> Self {
+        Self::spawned(session, directory, name, None)
+    }
+
+    fn in_tray(session: &Session, directory: &Path, bus: &Bus) -> Self {
+        Self::spawned(session, directory, "app", Some(bus))
+    }
+
+    fn spawned(session: &Session, directory: &Path, name: &str, tray: Option<&Bus>) -> Self {
         let socket = directory.join(name);
         let listener = UnixListener::bind(&socket).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
             .args(["--exact", "app", "--ignored"])
             .env(SOCKET, &socket)
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stdout(Stdio::null());
+        if let Some(bus) = tray {
+            command.env(TRAY, &bus.address);
+        }
+        let child = command.spawn().unwrap();
         let (stream, _) = listener.accept().unwrap();
         session.add_client(stream);
         Self(child)
@@ -129,6 +143,22 @@ fn app() {
     let Some(socket) = std::env::var_os(SOCKET) else {
         return;
     };
+    let _tray = std::env::var(TRAY).ok().map(|address| {
+        let bus = connect(&address);
+        bus.call_sync(
+            Some(WATCHER),
+            "/StatusNotifierWatcher",
+            WATCHER,
+            "RegisterStatusNotifierItem",
+            Some(&("/StatusNotifierItem",).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .unwrap();
+        bus
+    });
     let stream = UnixStream::connect(socket).unwrap();
     let _running = Solid::new(APP, 0x00CC00).run(stream);
     loop {
@@ -141,33 +171,40 @@ const SYSTEMD: &str = r#"<node><interface name="org.freedesktop.systemd1.Manager
 <arg type="i" direction="in"/></method>
 </interface></node>"#;
 
-fn fake_systemd(bus: &Bus) -> mpsc::Receiver<String> {
-    let (told, heard) = mpsc::channel();
-    let address = bus.address.clone();
+fn connect(address: &str) -> gio::DBusConnection {
+    gio::DBusConnection::for_address_sync(
+        address,
+        gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+            | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+        None,
+        gio::Cancellable::NONE,
+    )
+    .unwrap()
+}
+
+fn stand_in(
+    bus: &Bus,
+    (name, path): (&str, &str),
+    (xml, interface): (&str, &str),
+    called: impl Fn(Option<&str>, glib::Variant) + Send + 'static,
+    read: impl Fn(&str) -> glib::Variant + Send + 'static,
+) {
+    let (ready, readied) = mpsc::channel();
+    let (address, name, path) = (bus.address.clone(), name.to_owned(), path.to_owned());
+    let (xml, interface) = (xml.to_owned(), interface.to_owned());
     std::thread::spawn(move || {
         let context = glib::MainContext::new();
         context
             .with_thread_default(|| {
-                let bus = gio::DBusConnection::for_address_sync(
-                    &address,
-                    gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
-                        | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-                    None,
-                    gio::Cancellable::NONE,
-                )
-                .unwrap();
-                let node = gio::DBusNodeInfo::for_xml(SYSTEMD).unwrap();
-                let interface = node
-                    .lookup_interface("org.freedesktop.systemd1.Manager")
-                    .unwrap();
-                let calls = told.clone();
-                bus.register_object("/org/freedesktop/systemd1", &interface)
-                    .method_call(move |_, _, _, _, _, arguments, invocation| {
-                        let (unit, whom, signal) =
-                            arguments.get::<(String, String, i32)>().unwrap();
-                        let _ = calls.send(format!("{unit} {whom} {signal}"));
+                let bus = connect(&address);
+                let node = gio::DBusNodeInfo::for_xml(&xml).unwrap();
+                let interface = node.lookup_interface(&interface).unwrap();
+                bus.register_object(&path, &interface)
+                    .method_call(move |_, sender, _, _, _, arguments, invocation| {
+                        called(sender, arguments);
                         invocation.return_value(None);
                     })
+                    .property(move |_, _, _, _, property| read(property))
                     .build()
                     .unwrap();
                 bus.call_sync(
@@ -175,20 +212,50 @@ fn fake_systemd(bus: &Bus) -> mpsc::Receiver<String> {
                     "/org/freedesktop/DBus",
                     "org.freedesktop.DBus",
                     "RequestName",
-                    Some(&("org.freedesktop.systemd1", 4_u32).to_variant()),
+                    Some(&(name.as_str(), 4_u32).to_variant()),
                     None,
                     gio::DBusCallFlags::NONE,
                     -1,
                     gio::Cancellable::NONE,
                 )
                 .unwrap();
-                let _ = told.send("READY".to_owned());
+                ready.send(()).unwrap();
                 glib::MainLoop::new(Some(&context), false).run();
             })
             .unwrap();
     });
-    assert_eq!(heard.recv_timeout(WAIT).unwrap(), "READY");
+    readied.recv_timeout(WAIT).unwrap();
+}
+
+fn fake_systemd(bus: &Bus) -> mpsc::Receiver<String> {
+    let (told, heard) = mpsc::channel();
+    let called = move |_: Option<&str>, arguments: glib::Variant| {
+        let (unit, whom, signal) = arguments.get::<(String, String, i32)>().unwrap();
+        let _ = told.send(format!("{unit} {whom} {signal}"));
+    };
+    let name = ("org.freedesktop.systemd1", "/org/freedesktop/systemd1");
+    let interface = (SYSTEMD, "org.freedesktop.systemd1.Manager");
+    stand_in(bus, name, interface, called, |_| 0_i32.to_variant());
     heard
+}
+
+const TRAY_WATCHER: &str = r#"<node><interface name="org.kde.StatusNotifierWatcher">
+<method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+<property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+</interface></node>"#;
+
+fn fake_watcher(bus: &Bus) {
+    let registered = Arc::new(Mutex::new(Vec::<String>::new()));
+    let listed = Arc::clone(&registered);
+    let called = move |sender: Option<&str>, arguments: glib::Variant| {
+        let (path,) = arguments.get::<(String,)>().unwrap();
+        let sender = sender.unwrap();
+        registered.lock().unwrap().push(format!("{sender}{path}"));
+    };
+    let name = (WATCHER, "/StatusNotifierWatcher");
+    stand_in(bus, name, (TRAY_WATCHER, WATCHER), called, move |_| {
+        listed.lock().unwrap().to_variant()
+    });
 }
 
 fn overview_open(session: &Session) -> bool {
@@ -201,11 +268,15 @@ fn overview_open(session: &Session) -> bool {
 fn in_the_switcher(session: &Session, tree: &Tree, under: &str, unit: &str) -> App {
     let app = App::start(session, tree.directory.path());
     tree.put_in(app.pid(), under, unit);
+    switcher_open(session);
+    app
+}
+
+fn switcher_open(session: &Session) {
     session.wait_window(APP);
     session.request(Request::Overview(Some(Switch::On)));
     wait_until(|| overview_open(session), "the overview open");
     session.settle();
-    app
 }
 
 fn throw_up(session: &Session) {
@@ -265,6 +336,40 @@ fn a_card_thrown_up_asks_a_window_of_another_s_service_to_close() {
     throw_up(&session);
     gone(&session);
     assert!(app.0.try_wait().unwrap().is_none(), "the service ended");
+}
+
+#[test]
+fn a_card_thrown_up_asks_an_app_with_a_tray_icon_in_its_own_unit_to_close() {
+    let tree = Tree::new();
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    let killed = fake_systemd(&bus);
+    fake_watcher(&bus);
+    let session = tree.session(Some(&bus));
+    let mut app = App::in_tray(&session, tree.directory.path(), &bus);
+    tree.put_in(
+        app.pid(),
+        "app.slice",
+        &format!("app-meridian-{APP}-7.scope"),
+    );
+    switcher_open(&session);
+    throw_up(&session);
+    gone(&session);
+    assert!(app.0.try_wait().unwrap().is_none(), "the app ended");
+    assert!(killed.try_recv().is_err(), "its unit was killed");
+}
+
+#[test]
+fn a_card_thrown_up_asks_an_app_with_a_tray_icon_started_outside_a_unit_to_close() {
+    let tree = Tree::new();
+    let bus = Bus::start(&tree.directory.path().join("bus"));
+    fake_watcher(&bus);
+    let session = tree.session(Some(&bus));
+    let mut app = App::in_tray(&session, tree.directory.path(), &bus);
+    tree.put_in(app.pid(), "session.slice", "vte-spawn-1.scope");
+    switcher_open(&session);
+    throw_up(&session);
+    gone(&session);
+    assert!(app.0.try_wait().unwrap().is_none(), "the app ended");
 }
 
 fn card_middle(session: &Session) -> (i32, i32) {

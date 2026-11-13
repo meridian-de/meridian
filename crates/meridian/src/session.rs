@@ -212,6 +212,12 @@ const SYSTEMD: Destination = Destination {
     interface: "org.freedesktop.systemd1.Manager",
 };
 
+const WATCHER: Destination = Destination {
+    name: "org.kde.StatusNotifierWatcher",
+    path: "/StatusNotifierWatcher",
+    interface: "org.kde.StatusNotifierWatcher",
+};
+
 pub(crate) fn bus_address(
     environment: &[(OsString, OsString)],
     kind: gio::BusType,
@@ -439,22 +445,56 @@ pub(crate) fn put_in_scope(bus: &gio::DBusConnection, id: &str, pid: u32) {
     }
 }
 
-pub(crate) fn kill_unit(address: Option<String>, unit: String) {
-    let killing = std::thread::Builder::new()
-        .name("kill-unit".to_owned())
-        .spawn(move || {
-            if let Some(bus) = bus(address.as_deref()) {
-                call(
-                    &bus,
-                    SYSTEMD,
-                    "KillUnit",
-                    &(unit.as_str(), "all", libc::SIGKILL).to_variant(),
-                );
-            }
-        });
-    if let Err(error) = killing {
-        warn!("cannot kill an app's unit: {error}");
-    }
+pub(crate) fn kill_unit(bus: &gio::DBusConnection, unit: &str) {
+    call(
+        bus,
+        SYSTEMD,
+        "KillUnit",
+        &(unit, "all", libc::SIGKILL).to_variant(),
+    );
+}
+
+pub(crate) fn tray_owners(bus: &gio::DBusConnection) -> Vec<u32> {
+    let listed = bus.call_sync(
+        Some(WATCHER.name),
+        WATCHER.path,
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&(WATCHER.interface, "RegisteredStatusNotifierItems").to_variant()),
+        glib::VariantTy::new("(v)").ok(),
+        gio::DBusCallFlags::NO_AUTO_START,
+        -1,
+        gio::Cancellable::NONE,
+    );
+    let items = match listed {
+        Ok(reply) => reply
+            .get::<(glib::Variant,)>()
+            .and_then(|(items,)| items.get::<Vec<String>>())
+            .unwrap_or_default(),
+        Err(error) => {
+            debug!("no tray icons read: {error}");
+            return Vec::new();
+        }
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            // A bus name, then the path of the icon's object on it.
+            let service = item.split_once('/').map_or(item.as_str(), |(name, _)| name);
+            let owner = bus.call_sync(
+                Some(BUS.name),
+                BUS.path,
+                BUS.interface,
+                "GetConnectionUnixProcessID",
+                Some(&(service,).to_variant()),
+                glib::VariantTy::new("(u)").ok(),
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            );
+            owner.ok()?.get::<(u32,)>().map(|(pid,)| pid)
+        })
+        .collect()
 }
 
 pub(crate) fn unit_escape(name: &str) -> String {
