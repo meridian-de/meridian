@@ -17,6 +17,9 @@ const SCHEMA: &str = "org.meridian.mobile";
 const CLOCK_FORMAT: &str = "clock-format";
 const MOST_SIDE_ROOM: f64 = 96.0;
 const HEIGHTS: (f64, f64) = (32.0, 64.0);
+const GESTURE_HANDLE: &str = "gesture-handle";
+const HANDLE_HEIGHTS: (f64, f64) = (20.0, 40.0);
+const HANDLE_WIDTHS: (f64, f64) = (80.0, 240.0);
 
 #[derive(Clone)]
 pub enum Message {
@@ -55,6 +58,37 @@ fn dock_styles(_: &gio::Settings) -> Vec<Choice> {
         Choice::new("transparent", gettext("Transparent")),
         Choice::new("solid", gettext("Solid")),
     ]
+}
+
+fn bottom_edge(ui: &Ui, style: &Style, mobile: &gio::Settings) -> Vec<View<Shown>> {
+    let mut rows = vec![switch(
+        style,
+        mobile,
+        GESTURE_HANDLE,
+        gettext("Gesture Handle"),
+        gettext("Marks where a swipe up goes home; apps end above it"),
+    )];
+    if mobile.boolean(GESTURE_HANDLE) {
+        rows.extend([
+            scale(
+                ui,
+                style,
+                mobile,
+                "gesture-handle-height",
+                gettext("Height"),
+                HANDLE_HEIGHTS,
+            ),
+            scale(
+                ui,
+                style,
+                mobile,
+                "gesture-handle-width",
+                gettext("Width"),
+                HANDLE_WIDTHS,
+            ),
+        ]);
+    }
+    rows
 }
 
 impl Mobile {
@@ -168,13 +202,7 @@ impl Page for Mobile {
                 style,
                 gettext("Bottom Edge"),
                 "",
-                [switch(
-                    style,
-                    mobile,
-                    "gesture-handle",
-                    gettext("Gesture Handle"),
-                    gettext("Marks where a swipe up goes home; apps end above it"),
-                )],
+                bottom_edge(ui, style, mobile),
             )
             .key("bottom-edge"),
         ])

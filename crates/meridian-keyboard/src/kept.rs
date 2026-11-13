@@ -2,7 +2,8 @@
 //! keys are along the bottom, how wide the centered ones are and where the
 //! floating one is, apart for landscape and portrait, the side the one-handed one keeps to and the
 //! rows it adds; the room windows keep from the display's sides, which the
-//! keys along the bottom keep too, and whether the keys are pinned up.
+//! keys along the bottom keep too, whether the keys are pinned up, and the
+//! gesture handle's strip along a Mobile display's bottom.
 
 use std::rc::Rc;
 
@@ -12,6 +13,9 @@ use crate::layout::Extras;
 
 const SCHEMA: &str = "org.meridian.keyboard";
 const BEHAVIOUR: &str = "org.meridian.behaviour";
+const MOBILE: &str = "org.meridian.mobile";
+const GESTURE_HANDLE: &str = "gesture-handle";
+const HANDLE_HEIGHT: &str = "gesture-handle-height";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -107,6 +111,7 @@ pub struct Floating {
 pub struct Kept {
     settings: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
+    mobile: Option<gio::Settings>,
 }
 
 fn installed(schema: &str) -> bool {
@@ -124,7 +129,23 @@ impl Kept {
         Self {
             settings: installed_here.then(|| gio::Settings::new(SCHEMA)),
             behaviour: installed(BEHAVIOUR).then(|| gio::Settings::new(BEHAVIOUR)),
+            mobile: installed(MOBILE)
+                .then(|| gio::Settings::new(MOBILE))
+                .filter(|mobile| {
+                    mobile.settings_schema().is_some_and(|schema| {
+                        schema.has_key(GESTURE_HANDLE) && schema.has_key(HANDLE_HEIGHT)
+                    })
+                }),
         }
+    }
+
+    /// How tall the gesture handle's strip along the bottom of a Mobile
+    /// display is: none while the handle is off or not installed.
+    pub fn handle_strip(&self) -> i32 {
+        self.mobile
+            .as_ref()
+            .filter(|mobile| mobile.boolean(GESTURE_HANDLE))
+            .map_or(0, |mobile| mobile.int(HANDLE_HEIGHT))
     }
 
     /// The room windows filling the display keep from its sides and bottom
@@ -309,6 +330,7 @@ impl Kept {
             settings.connect_changed(None, move |_, _| changed());
         }
         if let Some(behaviour) = &self.behaviour {
+            let changed = Rc::clone(&changed);
             behaviour.connect_changed(None, move |_, key| {
                 if matches!(
                     key,
@@ -318,6 +340,13 @@ impl Kept {
                         | "on-screen-keyboard-pinned"
                         | meridian_device::DEVICE_TYPE
                 ) {
+                    changed();
+                }
+            });
+        }
+        if let Some(mobile) = &self.mobile {
+            mobile.connect_changed(None, move |_, key| {
+                if matches!(key, GESTURE_HANDLE | HANDLE_HEIGHT) {
                     changed();
                 }
             });

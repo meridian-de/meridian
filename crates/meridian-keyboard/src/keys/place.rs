@@ -121,7 +121,8 @@ impl Keys {
 
     fn strip(&self, display: &Output) -> f32 {
         if self.mode != Mode::Floating && display.mobile {
-            STRIP
+            #[expect(clippy::cast_precision_loss, reason = "the height of a strip")]
+            STRIP.max(self.kept.handle_strip() as f32)
         } else {
             0.0
         }

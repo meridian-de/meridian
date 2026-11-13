@@ -1079,10 +1079,13 @@ impl<'a> Painter<'a> {
     }
 
     fn gesture_handle(&mut self, output: &Output, shell: &Shell) {
+        let Some(handle) = shell.desktop.behaviour.gesture_handle else {
+            return;
+        };
         if !shell.handle_shows(output, self.now) {
             return;
         }
-        let area = Handle::area(output);
+        let area = Handle::area(output, f64::from(handle.width));
         let area = Rectangle::new(area.loc - self.place.origin.to_f64(), area.size);
         self.shape(RoundedRect::new(
             shell.handle.id,

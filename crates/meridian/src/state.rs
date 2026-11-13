@@ -1077,6 +1077,7 @@ impl State {
             self.tell_mobile_output();
         } else if previous.behaviour.gesture_handle != self.shell.desktop.behaviour.gesture_handle {
             self.keep_handle_rooms();
+            self.queue_frame();
         }
         if previous.behaviour.rotation_locked != self.shell.desktop.behaviour.rotation_locked {
             self.reconsider_rotation();

@@ -1012,6 +1012,11 @@ fn a_mobile_display_s_dock_keeps_above_the_gesture_handle() {
     wait_until("the icon down by the strip", || {
         dock.icon_of(beta.id).y == above.y + HANDLE_STRIP
     });
+    dock.gsettings("org.meridian.mobile", "gesture-handle-height", "32");
+    dock.gsettings("org.meridian.mobile", "gesture-handle", "true");
+    wait_until("the icon above the taller strip", || {
+        dock.icon_of(beta.id).y == above.y + HANDLE_STRIP - 32
+    });
 }
 
 #[test]

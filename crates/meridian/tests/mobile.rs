@@ -6,7 +6,10 @@ mod support;
 
 use std::path::Path;
 
-use meridian::control::{Place, PointerAction, Request, Response, Switch, TouchAction};
+use meridian::{
+    control::{Place, PointerAction, Request, Response, Switch, TouchAction},
+    settings::GestureHandle,
+};
 
 use support::{
     BTN_LEFT, Decorations, Heard, Session, Solid, close_to, frame, solid::Running, wait_until,
@@ -40,7 +43,7 @@ fn an_app_s_window_fills_a_mobile_display_with_no_room_around_it() {
         "the window filling the display above the strip",
     );
     assert!(session.window(window.id).maximized);
-    session.change_settings(|desktop| desktop.behaviour.gesture_handle = false);
+    session.change_settings(|desktop| desktop.behaviour.gesture_handle = None);
     let (width, height) = session.size;
     wait_until(
         || frame(&session.window(window.id)) == (0, 0, width, height),
@@ -1175,7 +1178,7 @@ fn the_gesture_handle_is_light_over_a_dark_app_and_dark_over_a_light_one() {
 fn with_the_gesture_handle_off_none_is_drawn() {
     let session = Session::configured(|config| {
         config.desktop.behaviour.mobile_layout = true;
-        config.desktop.behaviour.gesture_handle = false;
+        config.desktop.behaviour.gesture_handle = None;
     });
     let (width, height) = session.size;
     let (_client, window) = session.open_window(Solid::new("dark", 0x1D1D20));
@@ -1188,6 +1191,34 @@ fn with_the_gesture_handle_off_none_is_drawn() {
         &session.screenshot(),
         (width / 2, height - HANDLE_STRIP / 2),
         [0x1D, 0x1D, 0x20],
+    );
+}
+
+#[test]
+fn the_gesture_handle_s_strip_and_the_handle_are_as_tall_and_wide_as_set() {
+    let session = mobile();
+    let (width, height) = session.size;
+    let (_client, window) = session.open_window(Solid::new("dark", 0x1D1D20));
+    session.change_settings(|desktop| {
+        desktop.behaviour.gesture_handle = Some(GestureHandle {
+            room: 36,
+            width: 200,
+        });
+    });
+    wait_until(
+        || frame(&session.window(window.id)) == (0, 0, width, height - 36),
+        "the window ending above the taller strip",
+    );
+    wait_until(
+        || {
+            let shot = session.screenshot();
+            let light = |x| lightness(shot.pixel(x, height - 18)) > 200;
+            light(width / 2 - 95)
+                && light(width / 2 + 95)
+                && !light(width / 2 - 105)
+                && !light(width / 2 + 105)
+        },
+        "a handle 200 wide in the middle of the strip",
     );
 }
 

@@ -3,7 +3,8 @@
 //! along their bottom edge and know nothing of the handle, so they end a
 //! strip above the bottom, which is filled with the color along their
 //! bottom edge, the handle drawn on it. It shows over home and in the
-//! keys' empty strip too, light or dark by what is under it. A fullscreen
+//! keys' empty strip too, light or dark by what is under it. The strip's
+//! height and the handle's width are the user's to set. A fullscreen
 //! app has neither strip nor handle: the first finger from the edge brings
 //! the handle back a while, and only one landing while it shows takes the
 //! edge from the app.
@@ -21,9 +22,7 @@ use crate::{
     state::{Shell, State},
 };
 
-/// How tall the strip under the apps is.
-pub const STRIP: i32 = 20;
-const WIDTH: f64 = 120.0;
+/// How tall the handle is.
 pub const HEIGHT: f64 = 4.0;
 const BROUGHT_BACK: Duration = Duration::from_secs(3);
 /// How light what is under the handle is, of 255, past which it turns
@@ -54,33 +53,33 @@ impl Default for Handle {
 }
 
 impl Handle {
-    /// Where it shows on `output`, in the layout: centered along the bottom,
-    /// in the middle of the strip.
-    pub fn area(output: &Output) -> Rectangle<f64, Logical> {
+    /// Where it shows on `output`, `width` wide, in the layout: centered
+    /// along the bottom, in the middle of the strip.
+    pub fn area(output: &Output, width: f64) -> Rectangle<f64, Logical> {
         let whole = output_area(output).to_f64();
-        let middle = whole.loc.y + whole.size.h - f64::from(STRIP) / 2.0;
+        let middle = whole.loc.y + whole.size.h - f64::from(room(output)) / 2.0;
         Rectangle::new(
             (
-                whole.loc.x + (whole.size.w - WIDTH) / 2.0,
+                whole.loc.x + (whole.size.w - width) / 2.0,
                 middle - HEIGHT / 2.0,
             )
                 .into(),
-            (WIDTH, HEIGHT).into(),
+            (width, HEIGHT).into(),
         )
     }
 
-    /// What of `output` is read for how light it is under the handle: as
-    /// wide as the handle, the strip's height.
-    pub fn read_area(output: &Output) -> Rectangle<f64, Logical> {
+    /// What of `output` is read for how light it is under the handle,
+    /// `width` wide: as wide as the handle, the strip's height.
+    pub fn read_area(output: &Output, width: f64) -> Rectangle<f64, Logical> {
         let whole = output_area(output).to_f64();
-        let strip = f64::from(STRIP);
+        let strip = f64::from(room(output));
         Rectangle::new(
             (
-                whole.loc.x + (whole.size.w - WIDTH) / 2.0,
+                whole.loc.x + (whole.size.w - width) / 2.0,
                 whole.loc.y + whole.size.h - strip,
             )
                 .into(),
-            (WIDTH, strip).into(),
+            (width, strip).into(),
         )
     }
 
@@ -128,18 +127,16 @@ pub fn room(output: &Output) -> i32 {
 
 impl State {
     pub(crate) fn set_handle_rooms(&self) -> Vec<Output> {
-        let mobile = self
-            .mobile_output()
-            .filter(|_| self.shell.desktop.behaviour.gesture_handle);
+        let mobile = self.mobile_output();
         self.shell
             .outputs
             .iter()
             .filter(|&output| {
-                let height = if Some(output) == mobile.as_ref() {
-                    STRIP
-                } else {
-                    0
-                };
+                let height = mobile
+                    .as_ref()
+                    .filter(|&mobile| mobile == output)
+                    .and(self.shell.desktop.behaviour.gesture_handle)
+                    .map_or(0, |handle| handle.room);
                 output.user_data().insert_if_missing(Room::default);
                 output
                     .user_data()

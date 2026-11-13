@@ -355,7 +355,14 @@ impl Store {
             dock: open(DOCK, &["live-previews"]),
             behaviour: open(BEHAVIOUR, &BEHAVIOUR_KEYS),
             sound: open(SOUND, &VIBRATION_KEYS),
-            mobile: open(MOBILE, &["gesture-handle"]),
+            mobile: open(
+                MOBILE,
+                &[
+                    "gesture-handle",
+                    "gesture-handle-height",
+                    "gesture-handle-width",
+                ],
+            ),
         }
     }
 
@@ -548,7 +555,14 @@ impl Store {
                 super::rules::read_window_rules(&behaviour.value("window-rules"));
         }
         if let Some(mobile) = &self.mobile {
-            desktop.behaviour.gesture_handle = mobile.boolean("gesture-handle");
+            let (rooms, widths) = (super::GestureHandle::ROOMS, super::GestureHandle::WIDTHS);
+            desktop.behaviour.gesture_handle =
+                mobile
+                    .boolean("gesture-handle")
+                    .then(|| super::GestureHandle {
+                        room: mobile.int("gesture-handle-height").clamp(rooms.0, rooms.1),
+                        width: mobile.int("gesture-handle-width").clamp(widths.0, widths.1),
+                    });
         }
         if let Some(workspaces) = &self.workspaces
             && !workspaces.boolean("dynamic")

@@ -888,8 +888,9 @@ impl Gpu {
         let handle = elements
             .iter()
             .position(|element| element.id == shell.handle.id);
-        let area = handle.and_then(|_| {
-            let area = crate::mobile::handle::Handle::read_area(output);
+        let width = (shell.desktop.behaviour.gesture_handle).map(|handle| f64::from(handle.width));
+        let area = handle.zip(width).and_then(|(_, width)| {
+            let area = crate::mobile::handle::Handle::read_area(output, width);
             Rectangle::new(area.loc - output.current_location().to_f64(), area.size)
                 .to_physical_precise_round(output.current_scale())
                 .intersection(Rectangle::from_size(
