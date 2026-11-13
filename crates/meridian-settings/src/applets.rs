@@ -22,11 +22,11 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    chooser,
     date_time::{describe_zone, time_zones, zones_dialog},
     rows::{Choice, choices, row_button, switch, write},
     window::{Asked, Message as Shown, Reply, Ui},
 };
+use meridian_toolkit::files;
 
 /// How long the folders programs are put in stay unchanged before they
 /// are looked in again: copying an applet in changes them many times.
@@ -1606,7 +1606,7 @@ impl Applets {
                     glib::spawn_future_local(async move {
                         let patterns: Vec<&str> = filters.iter().map(String::as_str).collect();
                         let named = [(title.as_str(), patterns.as_slice())];
-                        let chosen = chooser::choose(chooser::Asked {
+                        let chosen = files::open(files::Asked {
                             title: &title,
                             folder,
                             multiple: false,
@@ -1882,7 +1882,7 @@ pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
     let choose = Shown::Choose(Rc::new(move || {
         let kept = kept.clone();
         glib::spawn_future_local(async move {
-            let chosen = chooser::choose(chooser::Asked {
+            let chosen = files::open(files::Asked {
                 title: &gettext("Choose an Image"),
                 folder: false,
                 multiple: false,

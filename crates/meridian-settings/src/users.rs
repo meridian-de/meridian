@@ -19,11 +19,11 @@ use zeroize::Zeroizing;
 use crate::{
     accounts::{self, Account, AccountError},
     bus,
-    chooser::{self, Asked as Choose},
     passwd::{self, Changed},
     rows::{button_row, row_button, text_row},
     window::{Message as Shown, Page, Ui},
 };
+use meridian_toolkit::files::{self, Asked as Choose};
 
 const AVATAR: f32 = 48.0;
 const SMALL_AVATAR: f32 = 32.0;
@@ -403,7 +403,7 @@ impl Users {
     fn choose_picture(&self) {
         let sender = self.sender.clone();
         glib::spawn_future_local(async move {
-            let chosen = chooser::choose(Choose {
+            let chosen = files::open(Choose {
                 title: &gettext("Choose a Picture"),
                 folder: false,
                 multiple: false,

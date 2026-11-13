@@ -11,13 +11,13 @@ use meridian_toolkit::{
 
 use crate::{
     applets::{Applets, Owner},
-    chooser,
     edge_style::{self, EdgeStyle},
     rows::{
         Choice, button_row, choices, group, installed_settings, row_button, scale, switch, write,
     },
     window::{Message as Shown, Page, Ui},
 };
+use meridian_toolkit::files;
 
 const HIDING: [(&str, &str, &str); 3] = [
     (
@@ -61,7 +61,7 @@ impl Dock {
         Shown::Choose(std::rc::Rc::new(move || {
             let (sender, dock) = (sender.clone(), dock.clone());
             glib::spawn_future_local(async move {
-                let chosen = chooser::choose(chooser::Asked {
+                let chosen = files::open(files::Asked {
                     title: &gettext("Choose a Folder"),
                     folder: true,
                     multiple: false,

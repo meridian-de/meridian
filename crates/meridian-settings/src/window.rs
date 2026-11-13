@@ -19,7 +19,7 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    about, appearance, applet_sources, applets, autostart, behaviour, bluetooth, chooser,
+    about, appearance, applet_sources, applets, autostart, behaviour, bluetooth,
     connection_details, control_center, date_time, default_apps, displays, dock, edge_style, fonts,
     keyboard, mobile, mobile_network, mouse, multitasking, network, notifications, panel, power,
     privacy, rows::write, screen_time, search, shortcuts, sound, streaming, themes, users, wifi,
@@ -955,7 +955,7 @@ impl Component for Settings {
             }
             Message::Made(surface) => {
                 if let Some(display) = self.ui.display.clone() {
-                    chooser::over(move || display.export(&surface));
+                    meridian_toolkit::files::over(move || display.export(&surface));
                 }
             }
             Message::State(state) => self.state = state,

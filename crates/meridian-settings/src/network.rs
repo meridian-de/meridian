@@ -19,7 +19,6 @@ use meridian_toolkit::{
 use crate::{
     applets::flat_button,
     bus::{self, Properties, get, object_path, path_of, paths_of},
-    chooser,
     connection_details::{self, Details, InUse},
     proxy::Proxy,
     rows::{self, SUFFIX_SPACING, row_button},
@@ -27,6 +26,7 @@ use crate::{
     virtual_networks::VirtualNetworks,
     window::{Asked, Message as Shown, Page, Ui},
 };
+use meridian_toolkit::files;
 
 pub const SERVICE: &str = "org.freedesktop.NetworkManager";
 pub const PATH: &str = "/org/freedesktop/NetworkManager";
@@ -571,7 +571,7 @@ async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {
 fn import_vpn(sender: &Sender<Shown>) {
     let sender = sender.clone();
     glib::spawn_future_local(async move {
-        let chosen = chooser::choose(chooser::Asked {
+        let chosen = files::open(files::Asked {
             title: &gettext("Import a VPN"),
             folder: false,
             multiple: false,

@@ -21,12 +21,12 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    chooser,
     dark_choice::DarkChoice,
     rows::{Choice, choices, installed_settings, spin, switch, time, write},
     wallpapers,
     window::{Message as Shown, Page, Toast, Ui},
 };
+use meridian_toolkit::files;
 
 const ACCENTS: [(&str, &str, u32); 9] = [
     ("blue", meridian_i18n::gettext_noop("Blue"), 0x3584e4),
@@ -1148,7 +1148,7 @@ impl Page for Appearance {
             Message::Add => {
                 let sender = self.sender.clone();
                 glib::spawn_future_local(async move {
-                    let chosen = chooser::choose(chooser::Asked {
+                    let chosen = files::open(files::Asked {
                         title: &gettext("Add Pictures"),
                         folder: false,
                         multiple: true,

@@ -18,6 +18,7 @@ mod draw;
 mod drawing;
 mod entry;
 mod export;
+pub mod files;
 mod focus;
 mod haptics;
 mod i18n;

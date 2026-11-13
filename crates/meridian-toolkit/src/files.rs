@@ -1,11 +1,18 @@
-//! Files and folders chosen through the desktop portal's file chooser.
+//! Files and folders chosen through the desktop portal's file chooser,
+//! opened over the app's window.
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use futures_channel::oneshot;
 use gio::prelude::*;
 use glib::Variant;
-use meridian_toolkit::Exported;
+
+use crate::export::Exported;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -19,6 +26,15 @@ pub struct Asked<'a> {
     pub title: &'a str,
     pub folder: bool,
     pub multiple: bool,
+    pub filters: &'a [(&'a str, &'a [&'a str])],
+}
+
+/// Where a file is saved: its title, the name offered, the folder it
+/// starts in, and the patterns as [`Asked`] has them.
+pub struct Saving<'a> {
+    pub title: &'a str,
+    pub name: &'a str,
+    pub folder: Option<&'a Path>,
     pub filters: &'a [(&'a str, &'a [&'a str])],
 }
 
@@ -40,17 +56,71 @@ thread_local! {
 }
 
 /// Has the choosers opened from now on go over the window `export` hands
-/// out.
+/// out, as `move || display.export(&surface)`.
 pub fn over(export: impl Fn() -> Option<Exported> + 'static) {
     PARENT.set(Some(Box::new(export)));
 }
 
 /// The paths chosen, none when the chooser was closed without choosing.
-pub async fn choose(asked: Asked<'_>) -> Result<Vec<PathBuf>, ChooseError> {
+///
+/// # Errors
+/// When the portal cannot be reached or asked, or goes away.
+pub async fn open(asked: Asked<'_>) -> Result<Vec<PathBuf>, ChooseError> {
+    let options = glib::VariantDict::new(None);
+    options.insert("directory", asked.folder);
+    options.insert("multiple", asked.multiple);
+    filtered(&options, asked.filters);
+    ask("OpenFile", asked.title, options).await
+}
+
+/// The path to save to, none when the chooser was closed without one.
+///
+/// # Errors
+/// When the portal cannot be reached or asked, or goes away.
+pub async fn save(saving: Saving<'_>) -> Result<Option<PathBuf>, ChooseError> {
+    let options = glib::VariantDict::new(None);
+    options.insert("current_name", saving.name);
+    if let Some(folder) = saving.folder {
+        // A path as bytes ending in a nul, as the portal takes it.
+        let mut bytes = folder.as_os_str().as_encoded_bytes().to_vec();
+        bytes.push(0);
+        options.insert("current_folder", bytes);
+    }
+    filtered(&options, saving.filters);
+    Ok(ask("SaveFile", saving.title, options)
+        .await?
+        .into_iter()
+        .next())
+}
+
+fn filtered(options: &glib::VariantDict, filters: &[(&str, &[&str])]) {
+    if filters.is_empty() {
+        return;
+    }
+    let filters: Vec<(String, Vec<(u32, String)>)> = filters
+        .iter()
+        .map(|(name, patterns)| {
+            (
+                (*name).to_owned(),
+                patterns
+                    .iter()
+                    .map(|pattern| (u32::from(pattern.contains('/')), (*pattern).to_owned()))
+                    .collect(),
+            )
+        })
+        .collect();
+    options.insert("filters", &filters);
+}
+
+async fn ask(
+    method: &str,
+    title: &str,
+    options: glib::VariantDict,
+) -> Result<Vec<PathBuf>, ChooseError> {
     let bus = gio::bus_get_future(gio::BusType::Session)
         .await
         .map_err(ChooseError::Bus)?;
-    let token = format!("meridian_settings_{}", glib::random_int());
+    let token = format!("meridian_toolkit_{}", glib::random_int());
     let sender = bus
         .unique_name()
         .map(|name| name.trim_start_matches(':').replace('.', "_"))
@@ -74,27 +144,8 @@ pub async fn choose(asked: Asked<'_>) -> Result<Vec<PathBuf>, ChooseError> {
             }
         },
     );
-    let options = glib::VariantDict::new(None);
     options.insert("handle_token", &token);
     options.insert("modal", true);
-    options.insert("directory", asked.folder);
-    options.insert("multiple", asked.multiple);
-    if !asked.filters.is_empty() {
-        let filters: Vec<(String, Vec<(u32, String)>)> = asked
-            .filters
-            .iter()
-            .map(|(name, patterns)| {
-                (
-                    (*name).to_owned(),
-                    patterns
-                        .iter()
-                        .map(|pattern| (u32::from(pattern.contains('/')), (*pattern).to_owned()))
-                        .collect(),
-                )
-            })
-            .collect();
-        options.insert("filters", &filters);
-    }
     // Kept until the chooser is gone, as its handle is valid only so long.
     let parent = PARENT.with_borrow(|export| export.as_ref().and_then(|export| export()));
     let parent_window = parent
@@ -106,10 +157,10 @@ pub async fn choose(asked: Asked<'_>) -> Result<Vec<PathBuf>, ChooseError> {
             Some(PORTAL),
             PORTAL_PATH,
             FILE_CHOOSER,
-            "OpenFile",
+            method,
             Some(&Variant::tuple_from_iter([
                 parent_window.to_variant(),
-                asked.title.to_variant(),
+                title.to_variant(),
                 options.end(),
             ])),
             None,

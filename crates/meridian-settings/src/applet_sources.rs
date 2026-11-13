@@ -19,10 +19,10 @@ use meridian_toolkit::{
 
 use crate::{
     applets::{self, flat_button},
-    chooser,
     rows::row_button,
     window::{Asked, Message as Shown, Reply, Ui},
 };
+use meridian_toolkit::files;
 
 const LISTED: usize = 20;
 const LISTED_FILES: usize = 50;
@@ -99,7 +99,7 @@ impl Sources {
             Message::AddFolder => {
                 let (sender, panel) = (self.sender.clone(), self.panel.clone());
                 glib::spawn_future_local(async move {
-                    let chosen = chooser::choose(chooser::Asked {
+                    let chosen = files::open(files::Asked {
                         title: &gettext("Add Folder"),
                         folder: true,
                         multiple: false,

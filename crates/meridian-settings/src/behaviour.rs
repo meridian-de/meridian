@@ -12,10 +12,10 @@ use meridian_toolkit::{Sender, Steps, View, action_row, expander_row, preference
 use serde::Deserialize;
 
 use crate::{
-    chooser::{self, Asked},
     rows::{Choice, choices, group, installed_settings, row_button, spin, switch, write},
     window::{Message as Shown, Page, Ui},
 };
+use meridian_toolkit::files::{self, Asked};
 
 /// A folder the shell saves to, and where it saves when none is chosen:
 /// a folder in one of the user's.
@@ -308,7 +308,7 @@ fn folder_row(behaviour: &gio::Settings, folder: Folder, reset: &str) -> View<Sh
 
 fn choose_folder(behaviour: gio::Settings, folder: Folder) {
     glib::spawn_future_local(async move {
-        let chosen = chooser::choose(Asked {
+        let chosen = files::open(Asked {
             title: &gettext("Choose a Folder"),
             folder: true,
             multiple: false,
