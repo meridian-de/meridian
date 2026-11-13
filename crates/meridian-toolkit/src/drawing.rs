@@ -69,9 +69,11 @@ use wayland_protocols::wp::{
         wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
         wp_linux_drm_syncobj_surface_v1::WpLinuxDrmSyncobjSurfaceV1,
     },
+    presentation_time::client::wp_presentation::WpPresentation,
     viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
 };
 
+mod presented;
 mod syncobj;
 
 use crate::{
@@ -158,6 +160,7 @@ pub(crate) struct Bound {
     pub(crate) viewporter: Option<WpViewporter>,
     pub(crate) effects: Option<(ExtBackgroundEffectManagerV1, Arc<AtomicBool>)>,
     pub(crate) syncobj: Option<WpLinuxDrmSyncobjManagerV1>,
+    pub(crate) presentation: Option<(WpPresentation, presented::Clock)>,
 }
 
 pub(crate) struct OwnDrawing {
@@ -362,6 +365,8 @@ impl OwnDrawing {
             buffers: RefCell::default(),
             framed: Arc::new(AtomicBool::new(true)),
             due: Cell::new(false),
+            presented: Arc::default(),
+            aiming: Cell::new(None),
             attached: Cell::new(false),
             frame: Cell::new(None),
             framing: RefCell::default(),
@@ -456,6 +461,8 @@ pub(crate) struct OwnCanvas {
     framed: Arc<AtomicBool>,
     /// It changed since it was last drawn.
     due: Cell<bool>,
+    presented: Arc<Mutex<presented::Shown>>,
+    aiming: Cell<Option<(Instant, Instant)>>,
     attached: Cell<bool>,
     frame: Cell<Option<Frame>>,
     framing: RefCell<Framing>,
@@ -496,12 +503,18 @@ impl OwnCanvas {
     }
 
     pub(crate) fn draw(&self, now: Instant) {
-        let settled = self.settle(now);
+        let (first, aimed) = self
+            .presented
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .aimed(now);
+        let settled = self.settle(aimed);
         if !self.shown {
             return;
         }
         self.due.set(false);
-        if let Err(error) = self.draw_shown(now) {
+        self.aiming.set(Some((first, aimed)));
+        if let Err(error) = self.draw_shown(aimed) {
             tracing::warn!("cannot draw a canvas: {error}");
             self.tracker.borrow_mut().reset();
         }
@@ -860,6 +873,18 @@ impl OwnCanvas {
         self.framed.store(false, Ordering::Relaxed);
         self.surface
             .frame(&self.drawing.handle, Arc::clone(&self.framed));
+        if let (Some((presentation, clock)), Some(aiming)) =
+            (&self.drawing.bound.presentation, self.aiming.take())
+            && let Some(&clock) = clock.get()
+        {
+            presented::ask(
+                (presentation, clock),
+                &self.surface,
+                &self.drawing.handle,
+                aiming,
+                &self.presented,
+            );
+        }
         self.attached.set(true);
     }
 

@@ -761,6 +761,13 @@ fn own_drawing(
                 .map(|manager| (manager, blurs))
         },
         syncobj: globals.bind(&handle, 1..=1, ()).ok(),
+        presentation: {
+            let clock = Arc::default();
+            globals
+                .bind(&handle, 1..=2, Arc::clone(&clock))
+                .ok()
+                .map(|presentation| (presentation, clock))
+        },
     };
     // The device and what blurs, as the compositor tells them.
     queue.roundtrip(heard)?;
