@@ -1041,7 +1041,7 @@ fn a_phone_sleeps_soon_after_its_screen_goes_dark() {
         output: None,
         on: false,
     });
-    thread::sleep(Duration::from_millis(3000));
+    thread::sleep(Duration::from_secs(3));
     assert_eq!(suspends(), 0, "it waits for the screen to be lit again at once");
     wait_until("the phone asleep", || suspends() == 1);
     daemon.logind.emit(
@@ -1070,10 +1070,10 @@ fn a_computer_s_or_a_phone_s_screen_lit_again_does_not_sleep() {
             on: false,
         });
         if device == "'phone'" {
-            thread::sleep(Duration::from_millis(2000));
+            thread::sleep(Duration::from_secs(2));
             compositor.move_pointer(200, 200);
         }
-        thread::sleep(Duration::from_millis(7000));
+        thread::sleep(Duration::from_secs(7));
         assert!(daemon.logind.calls_to("Suspend").is_empty(), "{device}");
     }
 }
