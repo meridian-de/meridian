@@ -136,8 +136,8 @@ Next to them, the session reads and writes the desktop's shared schemas
 (`org.gnome.desktop.interface`, `org.gnome.desktop.wm.keybindings`,
 `org.gnome.desktop.sound` and others) that apps already follow, so the colour
 scheme, fonts, cursor and the like reach every app. A Meridian session changes
-two of their defaults: the Meridian sound theme, and titlebars with minimize,
-maximize and close.
+a few of their defaults: Meridian's icons, cursors and sounds, and titlebars
+with minimize, maximize and close.
 
 Any key can be read or set from a terminal, and the session follows at once:
 

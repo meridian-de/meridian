@@ -7,6 +7,7 @@ theme-name='Meridian'
 [org.gnome.desktop.wm.preferences:meridian]
 button-layout='appmenu:minimize,maximize,close'
 
-# In a Meridian session, Meridian's icon theme unless the user picks another.
+# In a Meridian session, Meridian's icons and cursors unless the user picks others.
 [org.gnome.desktop.interface:meridian]
 icon-theme='Meridian'
+cursor-theme='Meridian'
