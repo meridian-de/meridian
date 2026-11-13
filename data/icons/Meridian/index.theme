@@ -3,7 +3,7 @@ Name=Meridian
 Comment=Meridian's icons
 Inherits=Adwaita,hicolor
 Example=folder
-Directories=scalable/places,symbolic/places,scalable/mimetypes,symbolic/mimetypes
+Directories=scalable/places,symbolic/places,scalable/mimetypes,symbolic/mimetypes,scalable/devices,symbolic/devices
 
 [scalable/places]
 Context=Places
@@ -28,6 +28,20 @@ Type=Scalable
 
 [symbolic/mimetypes]
 Context=MimeTypes
+Size=16
+MinSize=8
+MaxSize=512
+Type=Scalable
+
+[scalable/devices]
+Context=Devices
+Size=64
+MinSize=8
+MaxSize=512
+Type=Scalable
+
+[symbolic/devices]
+Context=Devices
 Size=16
 MinSize=8
 MaxSize=512

@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn meridians_theme_has_icons_for_file_types_and_code_in_the_code_icon() {
+    fn meridians_theme_has_icons_for_file_types_and_devices() {
         let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
         let theme = IconTheme {
             themes: vec![Theme::read(&[icons], "Meridian").unwrap().0],
@@ -501,6 +501,15 @@ mod tests {
         assert_eq!(
             shown(&["application-octet-stream", "application-x-generic"], 64),
             "application-x-generic"
+        );
+        // As a disk names a drive, and a device its microphone.
+        assert_eq!(
+            shown(&["drive-harddisk-solidstate", "drive-harddisk"], 48),
+            "drive-harddisk"
+        );
+        assert_eq!(
+            shown(&["audio-input-microphone-symbolic"], 16),
+            "microphone-symbolic"
         );
     }
 }
