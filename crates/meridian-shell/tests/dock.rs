@@ -1102,6 +1102,20 @@ fn home_of_two() -> Dock {
 }
 
 #[test]
+fn home_s_icons_take_the_size_set_for_them() {
+    let dock = home_of_two();
+    let (_, medium) = dock.first_home_icon().expect("Alpha on home");
+    dock.gsettings("org.meridian.mobile", "home-icon-size", "large");
+    wait_until("Alpha larger", || {
+        dock.first_home_icon().is_some_and(|(_, top)| top < medium)
+    });
+    dock.gsettings("org.meridian.mobile", "home-icon-size", "small");
+    wait_until("Alpha smaller", || {
+        dock.first_home_icon().is_some_and(|(_, top)| top > medium)
+    });
+}
+
+#[test]
 fn an_icon_dragged_on_home_stays_where_it_is_let_go_its_cell_left_empty() {
     let dock = home_of_two();
     let (x, y) = dock.first_home_icon().expect("Alpha on home");

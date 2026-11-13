@@ -6958,8 +6958,9 @@ mod mobile {
     const SIDE_ROOM: (i32, i32) = (1114, 334);
     const SEARCH_FIELD: i32 = 453;
     const HOME_GRID: (i32, i32) = (1150, 507);
-    const DOCK_STYLE: (i32, i32) = (1150, 625);
-    const GESTURE_HANDLE: i32 = 743;
+    const ICON_SIZE: (i32, i32) = (1150, 562);
+    const DOCK_STYLE: (i32, i32) = (1150, 680);
+    const GESTURE_HANDLE: i32 = 798;
 
     fn on_a_phone() -> Settings {
         on_a_phone_this_tall(900)
@@ -7046,6 +7047,14 @@ mod mobile {
         settings.click_to_open(HOME_GRID.0, HOME_GRID.1);
         settings.keys(&["End", "Return"]);
         settings.wait_value(SCHEMA, "home-grid", "'6x6'");
+    }
+
+    #[test]
+    fn home_s_icon_size_is_chosen() {
+        let settings = on_a_phone().at(Page::Mobile);
+        settings.click_to_open(ICON_SIZE.0, ICON_SIZE.1);
+        settings.keys(&["End", "Return"]);
+        settings.wait_value(SCHEMA, "home-icon-size", "'large'");
     }
 
     #[test]

@@ -126,7 +126,9 @@ Home is under the windows: every app's icon on pages over the wallpaper,
 with the folders and in the order the app grid keeps, the dock along the
 bottom. An app in the dock is not on the pages. The Mobile page's Home Grid
 sets how many columns and rows of icons a page has, held upright, and the
-icons are as large as that leaves room for. Each icon's name is on one
+icons are as large as that leaves room for; its Icon Size makes them a
+fifth smaller or larger in their places, while the dock's keep their own
+size. Each icon's name is on one
 line under it, in a small plain font, as wide as the icon's place but for
 a little room before the next name, and cut short only past that. A tap
 on an icon starts its

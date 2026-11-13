@@ -17,8 +17,7 @@ use meridian_toolkit::{
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::{
-    DOTS, Grid, ICON_SIZE, Message, ROOM_ABOVE, ROOM_BELOW, Room, TILE_HEIGHT, Tile, Tiles,
-    beside_pages, cell,
+    DOTS, Grid, Message, ROOM_ABOVE, ROOM_BELOW, Room, Tile, Tiles, beside_pages, cell,
     cells::{self, Cell},
     drags::Board,
     float, folders, follow, follow_keyboard,
@@ -39,6 +38,7 @@ pub(super) const NAME_SHADOW: Shadow = Shadow {
 };
 const ICON_SHARE: f32 = 0.62;
 const SMALLEST_ICON: f32 = 24.0;
+const NAME_ROOM: f32 = 36.0;
 /// How home's cells are laid out: how many across, how wide each is, and
 /// how large an icon in one is. Search's rows of icons over home follow it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -58,6 +58,9 @@ impl HomeCells {
 
 const GRID: &str = "home-grid";
 const DEFAULT_GRID: (usize, usize) = (4, 6);
+const ICONS: &str = "home-icon-size";
+const SMALL_ICONS: f32 = 0.8;
+const LARGE_ICONS: f32 = 1.2;
 
 /// Told each time home's cells are laid out otherwise.
 type LaidOut = Rc<RefCell<Option<Box<dyn Fn()>>>>;
@@ -109,7 +112,9 @@ impl Home {
             let told = app.sender();
             mobile.connect_changed(None, move |_, key| match key {
                 "dock-apps" | cells::KEY => told.send(Message::Pinned),
-                GRID | crate::mobile::BAR_HEIGHT => told.send(Message::HomeSettings),
+                GRID | ICONS | crate::mobile::BAR_HEIGHT => {
+                    told.send(Message::HomeSettings);
+                }
                 _ => {}
             });
         }
@@ -159,7 +164,20 @@ impl Grid {
             self.bar_height(),
             Room::of(self.dock),
             (columns, rows),
+            self.icon_scale(),
         )
+    }
+
+    fn icon_scale(&self) -> f32 {
+        let size = self
+            .mobile()
+            .filter(|mobile| crate::motion::has_key(mobile, ICONS))
+            .map(|mobile| mobile.string(ICONS));
+        match size.as_deref() {
+            Some("small") => SMALL_ICONS,
+            Some("large") => LARGE_ICONS,
+            _ => 1.0,
+        }
     }
 
     pub(super) fn mobile(&self) -> Option<&gio::Settings> {
@@ -323,6 +341,7 @@ fn home_fitting(
     top: f32,
     room: Room,
     (columns, rows): (usize, usize),
+    scale: f32,
 ) -> ((usize, usize), Tiles) {
     let across = width - room.left - room.right - 2.0 * beside_pages(width);
     let down = height - top - ROOM_ABOVE - DOTS - ROOM_BELOW - room.below;
@@ -330,8 +349,8 @@ fn home_fitting(
         (across / float(columns)).floor(),
         (down / float(rows)).floor(),
     );
-    let icon = (cell.0 * ICON_SHARE)
-        .min(cell.1 - (TILE_HEIGHT - ICON_SIZE))
+    let icon = (cell.0 * ICON_SHARE * scale)
+        .min(cell.1 - NAME_ROOM)
         .max(SMALLEST_ICON)
         .round();
     (
@@ -358,7 +377,7 @@ mod tests {
     #[test]
     fn an_upright_phone_s_cells_fill_it_and_its_icons_their_cells() {
         let room = Room::of(Some((Edge::Bottom, 76.0)));
-        let (size, tiles) = home_fitting(400.0, 869.0, 40.0, room, (4, 6));
+        let (size, tiles) = home_fitting(400.0, 869.0, 40.0, room, (4, 6), 1.0);
         assert_eq!(size, (4, 6));
         let across = 400.0 - 2.0 * beside_pages(400.0);
         assert!(across - 4.0 * tiles.width() < 4.0, "{tiles:?}");
@@ -370,8 +389,24 @@ mod tests {
     #[test]
     fn more_columns_make_the_icons_smaller() {
         let room = Room::of(Some((Edge::Bottom, 76.0)));
-        let (_, four) = home_fitting(400.0, 869.0, 40.0, room, (4, 6));
-        let (_, six) = home_fitting(400.0, 869.0, 40.0, room, (6, 6));
+        let (_, four) = home_fitting(400.0, 869.0, 40.0, room, (4, 6), 1.0);
+        let (_, six) = home_fitting(400.0, 869.0, 40.0, room, (6, 6), 1.0);
         assert!(six.icon() < four.icon(), "{four:?} {six:?}");
+    }
+
+    #[test]
+    fn icons_grow_by_their_size_but_leave_room_for_their_names() {
+        let room = Room::of(Some((Edge::Bottom, 76.0)));
+        let icon = |grid, scale| home_fitting(400.0, 869.0, 40.0, room, grid, scale).1;
+        let (small, medium, large) = (
+            icon((4, 6), SMALL_ICONS),
+            icon((4, 6), 1.0),
+            icon((4, 6), LARGE_ICONS),
+        );
+        assert!(small.icon() < medium.icon(), "{small:?} {medium:?}");
+        assert!(medium.icon() < large.icon(), "{medium:?} {large:?}");
+        // Short cells keep room for the name under a large icon.
+        let short = icon((4, 9), LARGE_ICONS);
+        assert!(short.icon() + NAME_ROOM <= short.height(), "{short:?}");
     }
 }

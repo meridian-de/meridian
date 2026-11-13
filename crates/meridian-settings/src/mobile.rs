@@ -126,6 +126,20 @@ impl Page for Mobile {
                 .collect(),
             None,
         );
+        let icon_size = choices(
+            ui,
+            style,
+            mobile,
+            "home-icon-size",
+            gettext("Icon Size"),
+            gettext("On home's pages; the dock keeps its own"),
+            vec![
+                Choice::new("small", gettext("Small")),
+                Choice::new("medium", gettext("Medium")),
+                Choice::new("large", gettext("Large")),
+            ],
+            None,
+        );
         let dock = self.dock_style.rows(ui, style);
         preferences_page([
             group(
@@ -145,6 +159,7 @@ impl Page for Mobile {
                 [
                     switch(style, mobile, "home-search", gettext("Search Field"), ""),
                     home,
+                    icon_size,
                 ],
             )
             .key("home"),

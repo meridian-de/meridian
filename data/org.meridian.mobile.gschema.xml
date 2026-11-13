@@ -47,6 +47,16 @@
       <summary>The cells of each page of a Mobile display's home</summary>
       <description>Columns by rows, held upright. Icons are as large as the cells let them be.</description>
     </key>
+    <key name="home-icon-size" type="s">
+      <choices>
+        <choice value="small"/>
+        <choice value="medium"/>
+        <choice value="large"/>
+      </choices>
+      <default>'medium'</default>
+      <summary>How large the icons on a Mobile display's home are</summary>
+      <description>Within the cells home-grid makes, each a fifth smaller or larger than medium, and never so large that a name no longer fits under its icon. The dock's icons keep their own size.</description>
+    </key>
     <key name="home-search" type="b">
       <default>true</default>
       <summary>A search field on a Mobile display's home</summary>
