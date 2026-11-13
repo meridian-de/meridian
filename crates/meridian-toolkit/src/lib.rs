@@ -35,6 +35,7 @@ pub mod prelude {
 }
 mod picture;
 mod preferences;
+mod program;
 mod protocol;
 mod rows;
 mod seat;
@@ -73,6 +74,7 @@ pub use preferences::{
     ButtonLayout, HEADER_BAR, WindowButton, header_bar, preferences_group, preferences_page,
     sidebar, sidebar_item, sidebar_title, window_buttons,
 };
+pub use program::Program;
 pub use rows::{
     Choice, Steps, action_row, combo_row, entry_row, expander_row, popover_card, popover_menu,
     search_combo_row, search_entry, spin_button, spin_row, suffix, switch_row, toggle_group,
@@ -89,4 +91,5 @@ pub use view::{
     gio_icon, grid, icon, image, image_part, kept, label, lazy_grid, marquee, overlay, pages, path,
     picture, row, scroll, secret_entry, spinner, stack, themed_icon, with_style,
 };
+pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Pages, Row, Scroll, Stack};

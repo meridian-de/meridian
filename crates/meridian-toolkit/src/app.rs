@@ -582,8 +582,17 @@ struct Running<C: Component> {
     inbox: Rc<RefCell<Vec<C::Message>>>,
     sender: Sender<C::Message>,
     asked: async_channel::Sender<(Key, Request)>,
+    presenting: RefCell<Option<Present>>,
+    showing: Cell<bool>,
+    on_showing: RefCell<Option<OnShowing>>,
     state: RefCell<State<C>>,
 }
+
+struct Present {
+    token: Option<String>,
+}
+
+type OnShowing = Box<dyn Fn(bool)>;
 
 impl<C: Component + 'static> Wake for Running<C> {
     fn wake(self: Rc<Self>) {
@@ -927,6 +936,9 @@ impl<C: Component + 'static> App<C> {
                 scheduled: Cell::new(false),
                 inbox,
                 asked,
+                presenting: RefCell::default(),
+                showing: Cell::new(false),
+                on_showing: RefCell::default(),
                 state: RefCell::new(State {
                     component,
                     described: false,
@@ -977,6 +989,17 @@ impl<C: Component + 'static> App<C> {
             .iter()
             .find(|shown| shown.key == key && shown.leaving.is_none())
             .map(|shown| shown.surface.showing().wl_surface().clone())
+    }
+
+    /// Brings its first window forward once it is drawn, with `token`, the
+    /// one the program was started with.
+    pub fn present(&self, token: Option<String>) {
+        self.0.presenting.replace(Some(Present { token }));
+        schedule(&self.0);
+    }
+
+    pub(crate) fn on_showing(&self, changed: impl Fn(bool) + 'static) {
+        self.0.on_showing.replace(Some(Box::new(changed)));
     }
 }
 
@@ -1113,10 +1136,33 @@ impl<C: Component + 'static> Running<C> {
             }
         }
         let hid = leave(&mut state.shown, &mut told);
-        self.display.show_cursors();
+        self.drawn(&state.shown);
         if moved || more || hid || !told.is_empty() {
             self.inbox.borrow_mut().append(&mut told);
             schedule(self);
+        }
+    }
+
+    fn drawn(&self, shown: &[Shown<C::Message>]) {
+        self.display.show_cursors();
+        let window = shown.iter().find(|shown| {
+            shown.leaving.is_none()
+                && !shown.hidden
+                && matches!(shown.surface, Shell::Window { .. })
+        });
+        if let Some(window) = window
+            && let Some(present) = self.presenting.take()
+        {
+            self.display
+                .activate(present.token, window.surface.showing().wl_surface());
+        }
+        let showing = shown
+            .iter()
+            .any(|shown| shown.leaving.is_none() && !shown.hidden);
+        if self.showing.replace(showing) != showing
+            && let Some(changed) = &*self.on_showing.borrow()
+        {
+            changed(showing);
         }
     }
 
