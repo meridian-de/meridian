@@ -68,23 +68,28 @@ impl Properties {
         }
     }
 
+    /// Sets one, telling whoever follows it: no one once the bus is gone,
+    /// as it goes before the services at the end of a test.
     pub fn set(&self, name: &str, value: Variant) {
         let changed = glib::VariantDict::new(None);
         changed.insert_value(name, &value);
         self.set_quietly(name, value);
-        self.connection
-            .emit_signal(
-                None,
-                &self.path,
-                "org.freedesktop.DBus.Properties",
-                "PropertiesChanged",
-                Some(&Variant::tuple_from_iter([
-                    self.interface.to_variant(),
-                    changed.end(),
-                    Vec::<String>::new().to_variant(),
-                ])),
-            )
-            .expect("the change sent");
+        let sent = self.connection.emit_signal(
+            None,
+            &self.path,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            Some(&Variant::tuple_from_iter([
+                self.interface.to_variant(),
+                changed.end(),
+                Vec::<String>::new().to_variant(),
+            ])),
+        );
+        if let Err(error) = sent
+            && !error.matches(gio::IOErrorEnum::Closed)
+        {
+            panic!("the change of {name} not sent: {error}");
+        }
     }
 }
 
@@ -358,4 +363,31 @@ fn register(
         .build()
         .expect("the object registered");
     (registration, properties)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bus, wait_until};
+
+    const PATH: &str = "/org/meridian/Test";
+    const XML: &str = "<node><interface name='org.meridian.Test'>\
+                       <property name='Shown' type='b' access='read'/>\
+                       </interface></node>";
+
+    #[test]
+    fn a_change_once_the_bus_is_gone_is_kept_and_told_to_no_one() {
+        let directory = tempfile::tempdir().expect("a directory for the bus");
+        let bus = Bus::start(directory.path());
+        let service = Service::builder("org.meridian.Test")
+            .properties(PATH, XML, &[("Shown", false.to_variant())])
+            .start(bus.address());
+        drop(bus);
+        wait_until("the service's connection to close", || {
+            service.connection().is_closed()
+        });
+        let properties = service.properties(PATH);
+        properties.set("Shown", true.to_variant());
+        assert_eq!(properties.get("Shown"), Some(true.to_variant()));
+    }
 }
