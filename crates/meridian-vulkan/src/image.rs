@@ -364,6 +364,36 @@ pub struct Imported {
     pub(crate) released: Option<Arc<Released>>,
     pub(crate) ycbcr: Option<Ycbcr>,
     fresh: AtomicBool,
+    pub(crate) shared: Option<Arc<SharedMemory>>,
+}
+
+pub(crate) struct SharedMemory {
+    device: Arc<Device>,
+    memory: vk::DeviceMemory,
+    size: vk::DeviceSize,
+    index: u32,
+    file: OwnedFd,
+    dedicated: bool,
+}
+
+impl SharedMemory {
+    /// Whether an image with these needs can be bound into it at its start.
+    /// Memory more than twice what the image needs is passed over, so a
+    /// window made much smaller lets its larger memory go.
+    fn fits(&self, needs: &vk::MemoryRequirements) -> bool {
+        !self.dedicated
+            && needs.size <= self.size
+            && needs.size * 2 > self.size
+            && needs.memory_type_bits & (1 << self.index) != 0
+    }
+}
+
+impl Drop for SharedMemory {
+    fn drop(&mut self) {
+        // SAFETY: the images bound into it were destroyed before their
+        // last hold on it went, after the GPU was done with them.
+        unsafe { self.device.device.free_memory(self.memory, None) };
+    }
 }
 
 /// How an image made to be shared lies as a dmabuf: its file, its
@@ -457,6 +487,11 @@ pub fn importable(
 ) -> bool {
     shared_features(device, format, modifier, usage, disjoint, size)
         .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE)
+}
+
+fn copied(file: &OwnedFd) -> Result<OwnedFd, VulkanError> {
+    file.try_clone()
+        .map_err(|_| VulkanError::Call("making a shared image", vk::Result::ERROR_TOO_MANY_OBJECTS))
 }
 
 fn shared_features(
@@ -646,6 +681,7 @@ impl Imported {
             released: None,
             ycbcr,
             fresh: AtomicBool::new(false),
+            shared: None,
         };
         // From here a failure drops `imported`, which lets go of what was
         // made so far.
@@ -699,6 +735,7 @@ impl Imported {
         size: (u32, u32),
         modifiers: &[u64],
         usage: vk::ImageUsageFlags,
+        reusing: Option<&Arc<SharedMemory>>,
     ) -> Result<(Self, Exported), VulkanError> {
         let format = format_of(fourcc)
             .filter(|format| !format.yuv)
@@ -760,6 +797,7 @@ impl Imported {
             released: None,
             ycbcr: None,
             fresh: AtomicBool::new(true),
+            shared: None,
         };
         // From here a failure drops `made`, which lets go of what was made
         // so far.
@@ -769,7 +807,7 @@ impl Imported {
         unsafe { loader.get_image_drm_format_modifier_properties(image, &mut properties) }
             .called("making a shared image")?;
         made.modifier = properties.drm_format_modifier;
-        let file = made.share_memory()?;
+        let file = made.share_memory(reusing)?;
         let count = known
             .iter()
             .find(|known| known.drm_format_modifier == made.modifier)
@@ -778,9 +816,7 @@ impl Imported {
             .memory_planes(count)
             .ok_or(VulkanError::Unshareable(fourcc))?;
         made.views = views(raw, image, format, usage, None, "making a shared image")?;
-        made.files.push(file.try_clone().map_err(|_| {
-            VulkanError::Call("making a shared image", vk::Result::ERROR_TOO_MANY_OBJECTS)
-        })?);
+        made.files.push(copied(&file)?);
         let exported = Exported {
             file,
             modifier: made.modifier,
@@ -789,39 +825,91 @@ impl Imported {
         Ok((made, exported))
     }
 
-    fn share_memory(&mut self) -> Result<OwnedFd, VulkanError> {
+    fn share_memory(
+        &mut self,
+        reusing: Option<&Arc<SharedMemory>>,
+    ) -> Result<OwnedFd, VulkanError> {
         let device = &self.device;
         let raw = &device.device;
         let image = self.image;
+        let mut dedication = vk::MemoryDedicatedRequirements::default();
+        let mut asked = vk::MemoryRequirements2::default().push_next(&mut dedication);
+        let info = vk::ImageMemoryRequirementsInfo2::default().image(image);
         // SAFETY: the image was just made.
-        let requirements = unsafe { raw.get_image_memory_requirements(image) };
+        unsafe { raw.get_image_memory_requirements2(&info, &mut asked) };
+        let needs = asked.memory_requirements;
+        let dedicated = dedication.requires_dedicated_allocation == vk::TRUE
+            || shared_features(
+                device,
+                self.format.vk,
+                self.modifier,
+                self.usage,
+                false,
+                self.size,
+            )
+            .contains(vk::ExternalMemoryFeatureFlags::DEDICATED_ONLY);
+        if let Some(memory) = reusing.filter(|memory| !dedicated && memory.fits(&needs)) {
+            // SAFETY: the memory is large enough and of a type the image
+            // takes; what was bound into it before is no longer drawn.
+            unsafe { raw.bind_image_memory(image, memory.memory, 0) }
+                .called("making a shared image")?;
+            self.shared = Some(Arc::clone(memory));
+            return copied(&memory.file);
+        }
         let index = device
             .memory_type(
-                requirements.memory_type_bits,
+                needs.memory_type_bits,
                 vk::MemoryPropertyFlags::DEVICE_LOCAL,
             )
             .ok_or(VulkanError::NoMemory("a shared image"))?;
-        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
+        // Room to grow into, so a window widened by its edge allocates
+        // again only every quarter more.
+        let size = if dedicated {
+            needs.size
+        } else {
+            needs.size + needs.size / 4
+        };
+        tracing::debug!(size, dedicated, "memory allocated to share");
+        let mut alone = vk::MemoryDedicatedAllocateInfo::default().image(image);
         let mut export = vk::ExportMemoryAllocateInfo::default()
             .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
-        let allocate = vk::MemoryAllocateInfo::default()
-            .allocation_size(requirements.size)
+        let mut allocate = vk::MemoryAllocateInfo::default()
+            .allocation_size(size)
             .memory_type_index(index)
-            .push_next(&mut export)
-            .push_next(&mut dedicated);
+            .push_next(&mut export);
+        if dedicated {
+            allocate = allocate.push_next(&mut alone);
+        }
         // SAFETY: the chain is valid for the call.
         let memory =
             unsafe { raw.allocate_memory(&allocate, None) }.called("making a shared image")?;
-        self.memory.push(memory);
-        // SAFETY: the memory was allocated for this image alone.
-        unsafe { raw.bind_image_memory(image, memory, 0) }.called("making a shared image")?;
         let get = vk::MemoryGetFdInfoKHR::default()
             .memory(memory)
             .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
         // SAFETY: the memory was allocated to be exported as a dmabuf.
-        let fd = unsafe { device.memory_fd.get_memory_fd(&get) }.called("making a shared image")?;
-        // SAFETY: the call hands over a new descriptor, owned from here.
-        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        let fd = match unsafe { device.memory_fd.get_memory_fd(&get) } {
+            Ok(fd) => fd,
+            Err(error) => {
+                // SAFETY: nothing was bound into it.
+                unsafe { raw.free_memory(memory, None) };
+                return Err(VulkanError::Call("making a shared image", error));
+            }
+        };
+        let shared = Arc::new(SharedMemory {
+            device: Arc::clone(device),
+            memory,
+            size,
+            index,
+            // SAFETY: the call hands over a new descriptor, owned from here.
+            file: unsafe { OwnedFd::from_raw_fd(fd) },
+            dedicated,
+        });
+        // SAFETY: the memory was allocated for this image, of a type it
+        // takes.
+        unsafe { raw.bind_image_memory(image, memory, 0) }.called("making a shared image")?;
+        let file = copied(&shared.file);
+        self.shared = Some(shared);
+        file
     }
 
     fn memory_planes(&self, count: usize) -> Option<Vec<(u32, u32)>> {
@@ -1094,6 +1182,7 @@ impl Drop for Imported {
                 released: None,
                 ycbcr: self.ycbcr,
                 fresh: AtomicBool::new(false),
+                shared: self.shared.take(),
             });
             return;
         }

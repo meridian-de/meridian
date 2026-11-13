@@ -1029,7 +1029,9 @@ impl Renderer {
 
     /// A new texture `size` large to draw into, shared as a dmabuf of
     /// `fourcc` in whichever of `modifiers` the driver lays it out best:
-    /// the texture, and how the dmabuf lies.
+    /// the texture, and how the dmabuf lies. Where it fits, it is bound
+    /// into the memory of `reusing`, another texture made this way that
+    /// nothing draws into or reads any more; the dmabuf is then the same.
     ///
     /// # Errors
     /// When the GPU shares no such image in any of `modifiers`, or has no
@@ -1039,13 +1041,19 @@ impl Renderer {
         fourcc: u32,
         size: (u32, u32),
         modifiers: &[u64],
+        reusing: Option<&Texture>,
     ) -> Result<(Texture, Exported), VulkanError> {
+        let memory = reusing.and_then(|texture| match &texture.0.storage {
+            Storage::Shared { image } => image.shared.as_ref(),
+            _ => None,
+        });
         let (mut image, exported) = Imported::exported(
             &self.device,
             fourcc,
             size,
             modifiers,
             vk::ImageUsageFlags::COLOR_ATTACHMENT,
+            memory,
         )?;
         image.released = Some(Arc::clone(&self.released));
         let bytes = u64::from(size.0) * u64::from(size.1) * image.format.bytes_per_pixel() as u64;

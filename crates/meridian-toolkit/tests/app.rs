@@ -4474,8 +4474,14 @@ impl Component for Sample {
     }
 }
 
-fn assert_drawn_alike(compositor: &Compositor, plain: WindowId, boxed: WindowId) {
-    let (inset, width, height) = (16, 240 - 32, 160 - 32);
+fn assert_drawn_alike(
+    compositor: &Compositor,
+    plain: WindowId,
+    boxed: WindowId,
+    (width, height): (i32, i32),
+) {
+    let inset = 16;
+    let (width, height) = (width - 2 * inset, height - 2 * inset);
     let differing = |shot: &meridian_testing::Image| {
         let plain_at = compositor.window(plain);
         let boxed_at = compositor.window(boxed);
@@ -4544,7 +4550,65 @@ fn a_sandboxed_app_draws_its_window_itself_as_meridian_draws_it() {
                 };
                 drawn(plain_id) && drawn(boxed_id)
             });
-            assert_drawn_alike(compositor, plain_id, boxed_id);
+            assert_drawn_alike(compositor, plain_id, boxed_id, (240, 160));
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_sandboxed_app_resized_draws_each_size_as_meridian_draws_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let directory = tempfile::tempdir().unwrap();
+    let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let plain = Display::from_socket(compositor.connect()).unwrap();
+            let boxed = Display::from_socket(sandbox.connect()).unwrap();
+            let _plain = App::new(&plain, |_| Sample {
+                app_id: "org.example.Plain",
+            });
+            let _boxed = App::new(&boxed, |_| Sample {
+                app_id: "org.example.Boxed",
+            });
+            let find = |app_id: &str| {
+                compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == app_id)
+                    .map(|window| window.id)
+            };
+            let mut ids = None;
+            run_until("both windows", || {
+                ids = find("org.example.Plain").zip(find("org.example.Boxed"));
+                ids.is_some()
+            });
+            let (plain_id, boxed_id) = ids.unwrap();
+            compositor.move_window(plain_id, 40, 60);
+            compositor.move_window(boxed_id, 440, 60);
+            run_until("both drawn", || {
+                let shot = compositor.screenshot();
+                let drawn = |id| {
+                    let at = compositor.window(id);
+                    shot.pixel(at.x + 90, at.y + 90) == [0, 0, 0xFF]
+                };
+                drawn(plain_id) && drawn(boxed_id)
+            });
+            // Smaller, then larger than at first, then smaller again: each
+            // size is drawn into buffers that held another.
+            for size in [(200, 140), (360, 240), (220, 150)] {
+                compositor.resize_window(plain_id, size.0, size.1);
+                compositor.resize_window(boxed_id, size.0, size.1);
+                run_until("both resized", || {
+                    let sized = |id| {
+                        let at = compositor.window(id);
+                        (at.width, at.height) == size
+                    };
+                    sized(plain_id) && sized(boxed_id)
+                });
+                assert_drawn_alike(compositor, plain_id, boxed_id, size);
+            }
         })
         .unwrap();
 }
@@ -4687,7 +4751,7 @@ fn a_sandboxed_app_drawing_again_shows_each_change_as_meridian_draws_it() {
                     };
                     stepped(plain_id) && stepped(boxed_id)
                 });
-                assert_drawn_alike(compositor, plain_id, boxed_id);
+                assert_drawn_alike(compositor, plain_id, boxed_id, (240, 160));
                 plain_app.sender().send(());
                 boxed_app.sender().send(());
             }

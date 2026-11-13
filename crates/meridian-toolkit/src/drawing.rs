@@ -522,7 +522,6 @@ impl OwnCanvas {
             self.target.replace(None);
             self.tracker.borrow_mut().reset();
             self.history.replace(History::default());
-            buffers.retain(|buffer| buffer.size == (size.w, size.h));
             // What they hold was drawn before the history began again.
             for buffer in buffers.iter_mut() {
                 buffer.count = 0;
@@ -799,23 +798,36 @@ impl OwnCanvas {
         renderer: &mut Renderer,
         size: (i32, i32),
     ) -> Result<usize, DrawError> {
+        let free = |buffer: &CanvasBuffer| !buffer.busy.load(Ordering::Relaxed);
+        // Buffers of a size no longer drawn are kept until this size has
+        // one free, each a memory to take in the meantime.
+        if buffers
+            .iter()
+            .any(|buffer| buffer.size == size && free(buffer))
+        {
+            buffers.retain(|buffer| buffer.size == size || !free(buffer));
+        }
         if let Some(at) = buffers
             .iter()
-            .position(|buffer| buffer.size == size && !buffer.busy.load(Ordering::Relaxed))
+            .position(|buffer| buffer.size == size && free(buffer))
         {
             return Ok(at);
         }
+        // The oldest buffer of another size let go of gives up its memory,
+        // where the driver lets an image of the new size take it.
+        let replaced = buffers.iter().position(free).map(|at| buffers.remove(at));
+        let reusing = replaced.as_ref().and_then(|buffer| match &buffer.memory {
+            Memory::Shared(texture) => Some(texture),
+            Memory::Shm(_) => None,
+        });
         // Past the most, the oldest let go of goes first.
         while buffers.len() >= MOST_BUFFERS {
-            let Some(free) = buffers
-                .iter()
-                .position(|buffer| !buffer.busy.load(Ordering::Relaxed))
-            else {
+            let Some(oldest) = buffers.iter().position(free) else {
                 break;
             };
-            buffers.remove(free);
+            buffers.remove(oldest);
         }
-        let shared = self.shared_buffer(renderer, size).transpose();
+        let shared = self.shared_buffer(renderer, size, reusing).transpose();
         let buffer = match shared {
             Some(Ok(buffer)) => buffer,
             Some(Err(error)) => {
@@ -833,6 +845,7 @@ impl OwnCanvas {
         &self,
         renderer: &mut Renderer,
         (width, height): (i32, i32),
+        reusing: Option<&Texture>,
     ) -> Result<Option<CanvasBuffer>, VulkanError> {
         let drawing = &*self.drawing;
         let shareable = drawing.shareable.borrow();
@@ -849,6 +862,7 @@ impl OwnCanvas {
             fourcc,
             (width.cast_unsigned(), height.cast_unsigned()),
             &shareable,
+            reusing,
         )?;
         let params = dmabuf.create_params(&drawing.handle, ());
         for (plane, &(offset, stride)) in (0..).zip(&exported.planes) {

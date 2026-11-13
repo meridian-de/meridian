@@ -9,8 +9,9 @@ use std::{os::fd::AsFd, sync::Arc};
 
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};
 use meridian_vulkan::{
-    Affine, Dmabuf, DmabufFormat, Encoding, Filter, Matrix, Params, Plane, Region, Renderer,
-    Shader, Standard, Texture, VulkanError, put, put_mat3, set_deadline, signalled_at, vk,
+    Affine, Dmabuf, DmabufFormat, Encoding, Exported, Filter, Matrix, Params, Plane, Region,
+    Renderer, Shader, Standard, Texture, VulkanError, put, put_mat3, set_deadline, signalled_at,
+    vk,
 };
 use support::{Gpu, gpu};
 
@@ -747,24 +748,16 @@ fn a_dmabuf_drawn_into_reaches_its_owner() {
     assert!(mapped[1].abs_diff(128) <= 1, "{}", mapped[1]);
 }
 
-#[test]
-fn an_image_made_to_share_is_drawn_into_and_read_through_its_dmabuf() {
-    let gpu = gpu();
-    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
-    let size = (40, 24);
-    let offered: Vec<u64> = renderer
+fn shareable_argb(renderer: &Renderer) -> Vec<u64> {
+    renderer
         .dmabuf_formats(vk::ImageUsageFlags::COLOR_ATTACHMENT)
         .into_iter()
         .filter(|format| format.fourcc == ARGB)
         .map(|format| format.modifier)
-        .collect();
-    let (target, exported) = renderer
-        .export_dmabuf(ARGB, size, &offered)
-        .expect("an image to share");
-    assert!(offered.contains(&exported.modifier));
-    clear(&mut renderer, &target, [1.0, 0.5, 0.0, 1.0]);
+        .collect()
+}
 
-    // Taken in by another renderer, as the compositor would.
+fn middle_taken_in(gpu: &Gpu, exported: &Exported, size: (u32, u32)) -> [u8; 4] {
     let mut reader = Renderer::new(&gpu.vulkan).expect("a second renderer");
     let planes: Vec<Plane> = exported
         .planes
@@ -786,14 +779,130 @@ fn an_image_made_to_share_is_drawn_into_and_read_through_its_dmabuf() {
     let shown = reader
         .import_dmabuf(&dmabuf, false, false)
         .expect("the dmabuf is taken in");
-    let [r, g, b, a] = pixel(&read(&mut reader, &shown), size.0, (20, 12));
+    pixel(&read(&mut reader, &shown), size.0, (size.0 / 2, size.1 / 2))
+}
+
+fn inode(exported: &Exported) -> u64 {
+    rustix::fs::fstat(&exported.file)
+        .expect("the dmabuf stats")
+        .st_ino
+}
+
+#[test]
+fn an_image_made_to_share_is_drawn_into_and_read_through_its_dmabuf() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let size = (40, 24);
+    let offered = shareable_argb(&renderer);
+    let (target, exported) = renderer
+        .export_dmabuf(ARGB, size, &offered, None)
+        .expect("an image to share");
+    assert!(offered.contains(&exported.modifier));
+    clear(&mut renderer, &target, [1.0, 0.5, 0.0, 1.0]);
+
+    let [r, g, b, a] = middle_taken_in(&gpu, &exported, size);
     assert_eq!((r, b, a), (255, 0, 255));
     assert!(g.abs_diff(128) <= 1, "{g}");
 
     assert!(matches!(
-        renderer.export_dmabuf(ARGB, size, &[]),
+        renderer.export_dmabuf(ARGB, size, &[], None),
         Err(VulkanError::Unshareable(ARGB))
     ));
+}
+
+#[expect(unsafe_code, reason = "the driver is asked through raw Vulkan calls")]
+fn needs_own_memory(gpu: &Gpu, modifier: u64, (width, height): (u32, u32)) -> bool {
+    let vulkan = &gpu.vulkan;
+    let format = meridian_vulkan::format_of(ARGB).expect("ARGB is known").vk;
+    let modifiers = [modifier];
+    let mut list =
+        vk::ImageDrmFormatModifierListCreateInfoEXT::default().drm_format_modifiers(&modifiers);
+    let mut external = vk::ExternalMemoryImageCreateInfo::default()
+        .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+    let info = vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(format)
+        .extent(vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        })
+        .mip_levels(1)
+        .array_layers(1)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+        .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+        .push_next(&mut list)
+        .push_next(&mut external);
+    // SAFETY: the info and its chain are valid for the call.
+    let image = unsafe { vulkan.device.create_image(&info, None) }.expect("an image");
+    let mut dedication = vk::MemoryDedicatedRequirements::default();
+    let mut asked = vk::MemoryRequirements2::default().push_next(&mut dedication);
+    // SAFETY: the image was just made, and is used for nothing else.
+    unsafe {
+        let info = vk::ImageMemoryRequirementsInfo2::default().image(image);
+        vulkan
+            .device
+            .get_image_memory_requirements2(&info, &mut asked);
+        vulkan.device.destroy_image(image, None);
+    }
+    let required = dedication.requires_dedicated_allocation == vk::TRUE;
+    let mut drm = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
+        .drm_format_modifier(modifier)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    let mut external = vk::PhysicalDeviceExternalImageFormatInfo::default()
+        .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+    let info = vk::PhysicalDeviceImageFormatInfo2::default()
+        .format(format)
+        .ty(vk::ImageType::TYPE_2D)
+        .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+        .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+        .push_next(&mut drm)
+        .push_next(&mut external);
+    let mut shared = vk::ExternalImageFormatProperties::default();
+    let mut properties = vk::ImageFormatProperties2::default().push_next(&mut shared);
+    // SAFETY: the info and its chain are valid for the call.
+    unsafe {
+        vulkan
+            .instance
+            .get_physical_device_image_format_properties2(vulkan.physical, &info, &mut properties)
+    }
+    .expect("the driver tells the modifier's properties");
+    required
+        || shared
+            .external_memory_properties
+            .external_memory_features
+            .contains(vk::ExternalMemoryFeatureFlags::DEDICATED_ONLY)
+}
+
+#[test]
+fn a_smaller_image_to_share_takes_the_memory_of_one_let_go_of() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.vulkan).expect("a renderer");
+    let offered = shareable_argb(&renderer);
+    let large_size = (64, 48);
+    let (large, first) = renderer
+        .export_dmabuf(ARGB, large_size, &offered, None)
+        .expect("an image to share");
+    clear(&mut renderer, &large, [0.0, 0.0, 1.0, 1.0]);
+    let small_size = (56, 40);
+    let (small, second) = renderer
+        .export_dmabuf(ARGB, small_size, &offered, Some(&large))
+        .expect("a smaller image to share");
+    if needs_own_memory(&gpu, first.modifier, large_size) {
+        assert_ne!(inode(&first), inode(&second), "memory of its own");
+    } else {
+        assert_eq!(inode(&first), inode(&second), "the same dmabuf");
+    }
+    clear(&mut renderer, &small, [1.0, 0.5, 0.0, 1.0]);
+    let [r, g, b, a] = middle_taken_in(&gpu, &second, small_size);
+    assert_eq!((r, b, a), (255, 0, 255));
+    assert!(g.abs_diff(128) <= 1, "{g}");
+
+    let (_, third) = renderer
+        .export_dmabuf(ARGB, (256, 192), &offered, Some(&small))
+        .expect("a larger image to share");
+    assert_ne!(inode(&second), inode(&third), "more memory");
 }
 
 #[test]
