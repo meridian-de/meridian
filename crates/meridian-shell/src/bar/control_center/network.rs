@@ -196,7 +196,6 @@ fn chosen(links: &[Link]) -> Option<&Link> {
 
 #[derive(Debug, Clone, Default)]
 pub(in crate::bar) struct Snapshot {
-    running: bool,
     read: bool,
     links: Vec<Link>,
     modem_links: Vec<Link>,
@@ -240,6 +239,7 @@ pub(in crate::bar) enum Heard {
 
 pub(super) struct Network {
     connection: Option<gio::DBusConnection>,
+    running: bool,
     snapshot: Snapshot,
     modems: Vec<Mobile>,
     switched: Option<bool>,
@@ -275,6 +275,7 @@ impl Network {
         let changed = sender.clone();
         Self {
             connection: None,
+            running: false,
             snapshot: Snapshot::default(),
             modems: Vec::new(),
             switched: None,
@@ -403,7 +404,7 @@ impl Bars {
         match event {
             Heard::Connected(connection) => self.network_connected(connection),
             Heard::Running(running) => {
-                self.center.network.snapshot.running = running;
+                self.center.network.running = running;
                 self.network_changed();
             }
             Heard::Changed => self.network_changed(),
@@ -584,7 +585,7 @@ impl Bars {
         let Some(connection) = network.connection.clone() else {
             return;
         };
-        let running = network.snapshot.running;
+        let running = network.running;
         // A later read replaces one still going.
         if let Some(reading) = network.reading.take() {
             reading.abort();
@@ -598,7 +599,6 @@ impl Bars {
             };
             let tailnet = meridian_tailscale::read().await;
             sender.send(heard(Heard::Read(Box::new(Snapshot {
-                running,
                 tailnet,
                 ..snapshot
             }))));
