@@ -500,6 +500,60 @@ mod tests {
         }
     }
 
+    fn cut_short() -> impl Fn(i32, i32) -> u8 {
+        use crate::{
+            geometry::Size,
+            gpu::{self, testing::Gpu},
+            scene,
+        };
+        const SIZE: (i32, i32) = (40, 40);
+        let mut gpu = Gpu::any().expect("a GPU");
+        let whole = Rectangle::from_size(Size::from(SIZE));
+        let source = gpu::texture(&mut gpu.renderer, "source", SIZE).expect("a texture");
+        scene::draw_into(
+            &mut gpu.renderer,
+            &source,
+            vec![OutputElement::new(Id::new(), whole, Draw::Solid([1.0; 4]))],
+            Size::from(SIZE),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("filled");
+        let element = OutputElement::new(
+            Id::new(),
+            whole,
+            Draw::Texture(Sampled {
+                image: source,
+                src: Rectangle::from_size((40.0, 40.0).into()),
+                transform: Transform::Normal,
+                content: None,
+            }),
+        );
+        let shape = Rectangle::from_size((39.25, 40.0).into());
+        let element = rounded_surface(element, shape, Radii::all(10.0), false, None);
+        let target = gpu::texture(&mut gpu.renderer, "target", SIZE).expect("a texture");
+        scene::draw_into(
+            &mut gpu.renderer,
+            &target,
+            vec![element],
+            Size::from(SIZE),
+            Transform::Normal,
+            [0.0; 4],
+        )
+        .expect("drawn");
+        let image = crate::gpu::testing::read(&mut gpu.renderer, &target, whole).expect("read");
+        move |x, y| image.pixels[usize::try_from((y * SIZE.0 + x) * 4 + 3).expect("within")]
+    }
+
+    #[test]
+    fn a_pixel_the_edge_of_a_shape_passes_through_is_cut_by_it() {
+        let alpha = cut_short();
+        assert_eq!(alpha(38, 20), 0xFF, "inside");
+        let edge = alpha(39, 20);
+        assert!(edge > 0x10 && edge < 0x80, "the edge's pixel at {edge}");
+        assert!(alpha(39, 1) < 0x08, "the corner's at {}", alpha(39, 1));
+    }
+
     #[test]
     fn a_shape_shades_from_corner_to_corner_along_its_angle() {
         let across = shaded(0.0);
