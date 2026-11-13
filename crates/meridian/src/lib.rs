@@ -1,5 +1,6 @@
 //! Meridian, a Wayland compositor.
 
+mod accent_icons;
 mod activation;
 mod alpha_modifier;
 mod animation;
@@ -167,6 +168,8 @@ pub fn run(config: &Config) -> anyhow::Result<u8> {
     state.session = config
         .desktop_session
         .then(|| DesktopSession::start(&mut state.environment, state.spawner.as_ref()));
+    // The settings were first followed before there was a session.
+    state.follow_accent();
     match &config.startup {
         Some(command) if config.ends_with_startup => state.spawn_to_end(command),
         Some(command) => state.spawn(command),

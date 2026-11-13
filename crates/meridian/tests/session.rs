@@ -64,6 +64,10 @@ impl Desktop {
                 ),
             )
             .env("XDG_CURRENT_DESKTOP", "")
+            .env(
+                "XDG_DATA_DIRS",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../../data:/usr/share"),
+            )
             .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
             .env("GSETTINGS_BACKEND", "memory")
             .env_remove("WAYLAND_DISPLAY")
@@ -194,7 +198,7 @@ fn an_autostart_program_runs_in_a_scope_of_its_own() {
         .map(|(dir, file, entry)| (*dir, *file, entry.as_str()))
         .collect();
     let _desktop = Desktop::start(&entries, |_, bus| {
-        tx.send(fake_systemd(&bus.address)).unwrap();
+        tx.send(fake_systemd(&bus.address, &[])).unwrap();
     });
     let heard = rx.recv().unwrap();
     let mut scopes = Vec::new();
@@ -231,7 +235,7 @@ fn what_the_bus_starts_finds_the_session() {
             ),
         )
         .unwrap();
-        tx.send(fake_systemd(&bus.address)).unwrap();
+        tx.send(fake_systemd(&bus.address, &[])).unwrap();
     });
     let heard = rx.recv().unwrap();
     // Told after the bus is.
@@ -268,7 +272,7 @@ fn told_systemd(prepare: impl FnOnce(&Path)) -> (Desktop, String) {
     let (tx, rx) = mpsc::channel();
     let desktop = Desktop::start(&[], |root, bus| {
         prepare(root);
-        tx.send(fake_systemd(&bus.address)).unwrap();
+        tx.send(fake_systemd(&bus.address, &[])).unwrap();
     });
     let heard = rx.recv().unwrap();
     let set = std::iter::from_fn(|| heard.recv_timeout(WAIT).ok())
@@ -313,11 +317,16 @@ const SYSTEMD: &str = r#"<node><interface name="org.freedesktop.systemd1.Manager
 <method name="StartTransientUnit"><arg type="s" direction="in"/><arg type="s" direction="in"/>
 <arg type="a(sv)" direction="in"/><arg type="a(sa(sv))" direction="in"/>
 <arg type="o" direction="out"/></method>
+<property name="Environment" type="as" access="read"/>
 </interface></node>"#;
 
-fn fake_systemd(address: &str) -> mpsc::Receiver<String> {
+/// Stands in for systemd's manager on the bus, once it has the name,
+/// telling what it is asked, its environment `environment` until it is
+/// set otherwise.
+fn fake_systemd(address: &str, environment: &[&str]) -> mpsc::Receiver<String> {
     let (told, heard) = mpsc::channel();
     let address = address.to_owned();
+    let environment: Vec<String> = environment.iter().map(|&set| set.to_owned()).collect();
     std::thread::spawn(move || {
         let context = glib::MainContext::new();
         context
@@ -335,7 +344,10 @@ fn fake_systemd(address: &str) -> mpsc::Receiver<String> {
                     .lookup_interface("org.freedesktop.systemd1.Manager")
                     .unwrap();
                 let calls = told.clone();
+                let environment = std::rc::Rc::new(std::cell::RefCell::new(environment));
+                let read = std::rc::Rc::clone(&environment);
                 bus.register_object("/org/freedesktop/systemd1", &interface)
+                    .property(move |_, _, _, _, _| read.borrow().to_variant())
                     .method_call(move |_, _, _, _, method, arguments, invocation| {
                         let unit_and_mode = (method == "StartTransientUnit")
                             .then(|| {
@@ -357,6 +369,16 @@ fn fake_systemd(address: &str) -> mpsc::Receiver<String> {
                         }
                         let (names,): (Vec<String>,) = arguments.get().unwrap_or_default();
                         let _ = calls.send(format!("{method} {}", names.join(" ")));
+                        let mut environment = environment.borrow_mut();
+                        for name in &names {
+                            let variable = name.split_once('=').map_or(name.as_str(), |(n, _)| n);
+                            environment.retain(|set| {
+                                set.split_once('=').map(|(n, _)| n) != Some(variable)
+                            });
+                            if method == "SetEnvironment" {
+                                environment.push(name.clone());
+                            }
+                        }
                         invocation.return_value(None);
                     })
                     .build()
@@ -386,7 +408,7 @@ fn fake_systemd(address: &str) -> mpsc::Receiver<String> {
 fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
     let (tx, rx) = mpsc::channel();
     let mut desktop = Desktop::start(&[], |_, bus| {
-        tx.send(fake_systemd(&bus.address)).unwrap();
+        tx.send(fake_systemd(&bus.address, &[])).unwrap();
     });
     let heard = rx.recv().unwrap();
     let set = heard.recv_timeout(WAIT).expect("SetEnvironment");
@@ -426,5 +448,50 @@ fn systemd_is_told_of_the_session_starts_it_and_forgets_it_after() {
             "UnsetEnvironment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP \
              XDG_SESSION_TYPE MERIDIAN_SOCKET DESKTOP_SESSION XCURSOR_THEME XCURSOR_SIZE{agent}"
         )
+    );
+}
+
+#[test]
+fn what_systemd_starts_finds_the_accent_icons_first_then_its_own_directories() {
+    let (tx, rx) = mpsc::channel();
+    let mut desktop = Desktop::start(&[], |_, bus| {
+        let systemd = fake_systemd(
+            &bus.address,
+            &["XDG_DATA_DIRS=/opt/exports/share:/usr/share"],
+        );
+        tx.send(systemd).unwrap();
+    });
+    let heard = rx.recv().unwrap();
+    let set = heard.recv_timeout(WAIT).expect("SetEnvironment");
+    let base = desktop.path("meridian");
+    assert!(
+        set.contains(&format!(
+            " XDG_DATA_DIRS={}:/opt/exports/share:/usr/share",
+            base.display()
+        )),
+        "{set}"
+    );
+    assert_eq!(
+        heard.recv_timeout(WAIT).expect("StartUnit"),
+        "StartUnit meridian-session.target replace"
+    );
+    let folder = base.join("icons/Meridian/scalable/places/folder.svg");
+    wait_until(
+        || fs::read_to_string(&folder).is_ok_and(|icon| icon.contains("!important")),
+        "the folder copied in the accent",
+    );
+    desktop.quit();
+    assert_eq!(
+        heard.recv_timeout(WAIT).expect("StopUnit"),
+        "StopUnit meridian-session.target replace"
+    );
+    let unset = heard.recv_timeout(WAIT).expect("UnsetEnvironment");
+    assert!(
+        unset.starts_with("UnsetEnvironment ") && !unset.contains("XDG_DATA_DIRS"),
+        "{unset}"
+    );
+    assert_eq!(
+        heard.recv_timeout(WAIT).expect("the directories set back"),
+        "SetEnvironment XDG_DATA_DIRS=/opt/exports/share:/usr/share"
     );
 }

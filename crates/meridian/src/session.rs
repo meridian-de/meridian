@@ -7,9 +7,12 @@ use calloop::RegistrationToken;
 use gio::prelude::*;
 use tracing::{debug, warn};
 
-use crate::spawner::Spawner;
+use crate::{
+    accent_icons::{self, AccentIcons},
+    spawner::Spawner,
+};
 
-const EXPORTED: [&str; 9] = [
+const EXPORTED: [&str; 10] = [
     "WAYLAND_DISPLAY",
     "DISPLAY",
     "XDG_CURRENT_DESKTOP",
@@ -19,7 +22,10 @@ const EXPORTED: [&str; 9] = [
     "DESKTOP_SESSION",
     "XCURSOR_THEME",
     "XCURSOR_SIZE",
+    "XDG_DATA_DIRS",
 ];
+
+const DATA_DIRS: &str = "XDG_DATA_DIRS";
 
 const TARGET: &str = "meridian-session.target";
 
@@ -30,6 +36,7 @@ const SSH_SOCKET: &str = "meridian-keyring-ssh.socket";
 #[derive(Debug)]
 pub struct DesktopSession {
     exported: Vec<(String, String)>,
+    accent_icons: AccentIcons,
 }
 
 impl DesktopSession {
@@ -48,6 +55,10 @@ impl DesktopSession {
             let value = value.unwrap_or_else(|| "meridian".to_owned());
             environment.push((name.into(), value.into()));
         }
+        if let Some(base) = accent_icons::base() {
+            let dirs = accent_icons::with_base(&base, own(DATA_DIRS).as_deref());
+            environment.push((DATA_DIRS.into(), dirs.into()));
+        }
         let mut exported: Vec<(String, String)> = EXPORTED
             .iter()
             .filter_map(|&name| {
@@ -64,7 +75,10 @@ impl DesktopSession {
             environment.push(("SSH_AUTH_SOCK".into(), agent.clone().into()));
             exported.push(("SSH_AUTH_SOCK".to_owned(), agent));
         }
-        let session = Self { exported };
+        let session = Self {
+            exported,
+            accent_icons: AccentIcons::default(),
+        };
         let told = spawner.map(|spawner| spawner.start_session(&session.exported));
         if let Some(Err(error)) = &told {
             warn!("the spawner cannot start the session, so Meridian does: {error}");
@@ -74,6 +88,12 @@ impl DesktopSession {
             std::thread::spawn(move || begin(&started));
         }
         session
+    }
+
+    /// Has the icons apps draw from Meridian's theme in `accent`,
+    /// `0xRRGGBB`.
+    pub fn follow_accent(&mut self, accent: u32) {
+        self.accent_icons.follow(accent);
     }
 
     /// Tells D-Bus and systemd of names that changed, for what they start
@@ -105,9 +125,24 @@ impl DesktopSession {
             .exported
             .iter()
             .map(|(name, _)| name.as_str())
+            .filter(|&name| name != DATA_DIRS)
             .collect();
         call(&bus, SYSTEMD, "StopUnit", &(TARGET, "replace").to_variant());
         call(&bus, SYSTEMD, "UnsetEnvironment", &(names,).to_variant());
+        // Its data directories as they were, which the services that
+        // outlive it go on needing, without the accent icons' base.
+        if let Some(base) = accent_icons::base()
+            && let Some(theirs) = systemd_variable(&bus, DATA_DIRS)
+        {
+            let left = accent_icons::without_base(&base, &theirs);
+            let assignment = format!("{DATA_DIRS}={left}");
+            call(
+                &bus,
+                SYSTEMD,
+                "SetEnvironment",
+                &(vec![assignment],).to_variant(),
+            );
+        }
     }
 }
 
@@ -337,6 +372,18 @@ fn export(exported: &[(String, String)]) {
 }
 
 fn tell(bus: &gio::DBusConnection, exported: &[(String, String)]) {
+    let base = accent_icons::base();
+    let exported: Vec<(String, String)> = exported
+        .iter()
+        .map(|(name, value)| match &base {
+            Some(base) if name == DATA_DIRS => {
+                let theirs = systemd_variable(bus, DATA_DIRS);
+                let dirs = accent_icons::with_base(base, Some(theirs.as_deref().unwrap_or(value)));
+                (name.clone(), dirs)
+            }
+            _ => (name.clone(), value.clone()),
+        })
+        .collect();
     let activation: HashMap<&str, &str> = exported
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
@@ -352,6 +399,30 @@ fn tell(bus: &gio::DBusConnection, exported: &[(String, String)]) {
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
     call(bus, SYSTEMD, "SetEnvironment", &(assignments,).to_variant());
+}
+
+fn systemd_variable(bus: &gio::DBusConnection, name: &str) -> Option<String> {
+    let reply = bus
+        .call_sync(
+            Some(SYSTEMD.name),
+            SYSTEMD.path,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            Some(&(SYSTEMD.interface, "Environment").to_variant()),
+            glib::VariantTy::new("(v)").ok(),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .inspect_err(|error| debug!("systemd's environment unread: {error}"))
+        .ok()?;
+    let (environment,) = reply.get::<(glib::Variant,)>()?;
+    let assignments: Vec<String> = environment.get()?;
+    let prefix = format!("{name}=");
+    assignments
+        .iter()
+        .rev()
+        .find_map(|assignment| assignment.strip_prefix(&prefix).map(str::to_owned))
 }
 
 pub(crate) fn begin(exported: &[(String, String)]) {

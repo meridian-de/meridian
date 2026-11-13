@@ -58,9 +58,12 @@ size. "Different in Dark Style" gives each style a cursor theme of its own.
 
 Meridian has an icon theme of its own, called Meridian, which a Meridian
 session uses until another is picked. For an icon it has none of, apps take
-the one the other installed themes have. Where Meridian draws them, its
-folders and places are in the accent colour and change with it, the
-wallpaper's when the accent comes from the wallpaper.
+the one the other installed themes have. Its folders and places are in the
+accent colour and change with it, the wallpaper's when the accent comes from
+the wallpaper, in other apps too: the session keeps copies of them in the
+accent under its runtime directory, which comes first in the data
+directories apps are started with. An app already open shows the new colour
+the next time it looks its icons up, some only once started again.
 
 ## Fonts
 

@@ -1016,9 +1016,14 @@ impl State {
         Ok(())
     }
 
-    fn follow_accent(&mut self) {
+    /// Draws the parts of icons marked as the accent's in the look's
+    /// accent, Meridian's and those other apps draw alike.
+    pub fn follow_accent(&mut self) {
         let accent = self.shell.desktop.look.accent;
         self.backend.gpu().assets.theme_icons.set_accent(accent);
+        if let Some(session) = &mut self.session {
+            session.follow_accent(accent);
+        }
     }
 
     /// Follows settings that changed.
