@@ -11,7 +11,7 @@ use meridian_canvas::{
 };
 use meridian_motion::Spring;
 use meridian_style::alpha;
-use meridian_text::{Set, Spot, Typesetter};
+use meridian_text::{FontData, Set, Spot, Typesetter};
 
 use crate::{
     entry::Field,
@@ -20,7 +20,12 @@ use crate::{
 };
 
 pub(crate) trait Fonts {
-    fn font(&mut self, path: &Path, index: u32, coords: &[i16]) -> Option<FontId>;
+    fn font(
+        &mut self,
+        typesetter: &mut Typesetter,
+        font: &FontData,
+        coords: &[i16],
+    ) -> Option<FontId>;
 }
 
 pub(crate) trait Pictures {
@@ -1209,10 +1214,7 @@ impl Drawing<'_> {
     fn glyphs(&mut self, set: &Set, origin: Point, color: Color) -> Vec<NodeData> {
         let mut nodes = Vec::new();
         for run in set.runs.iter().filter(|run| !run.glyphs.is_empty()) {
-            let Some((path, index)) = self.typesetter.source(&run.font) else {
-                continue;
-            };
-            let Some(font) = self.fonts.font(&path, index, &run.coords) else {
+            let Some(font) = self.fonts.font(self.typesetter, &run.font, &run.coords) else {
                 continue;
             };
             nodes.push(NodeData::Text(Text {
@@ -1330,7 +1332,7 @@ impl Pictures for Framed {
 fn sent<M>(view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>) {
     struct Unnamed;
     impl Fonts for Unnamed {
-        fn font(&mut self, _: &Path, _: u32, _: &[i16]) -> Option<FontId> {
+        fn font(&mut self, _: &mut Typesetter, _: &FontData, _: &[i16]) -> Option<FontId> {
             Some(FontId(0))
         }
     }
@@ -1363,14 +1365,12 @@ fn sent<M>(view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "colours are compared as they were given")]
 mod tests {
-    use std::path::Path;
-
     use meridian_canvas::{
         Animation, Channel, Color, Contrast, Curve, Driver, Edit, Filter, FontId, ImageId,
         NodeData, NodeId, PathElement, Point, Rect, Sine, Tree,
     };
     use meridian_motion::Spring;
-    use meridian_text::Typesetter;
+    use meridian_text::{FontData, Typesetter};
 
     use super::{Drawing, Fonts, Ids};
     use crate::{
@@ -1389,11 +1389,16 @@ mod tests {
         [1.0, 0.0, 0.0, 1.0],
     ];
 
-    struct Named(Vec<std::path::PathBuf>);
+    struct Named(Vec<Option<std::path::PathBuf>>);
 
     impl Fonts for Named {
-        fn font(&mut self, path: &Path, _: u32, _: &[i16]) -> Option<FontId> {
-            self.0.push(path.to_owned());
+        fn font(
+            &mut self,
+            typesetter: &mut Typesetter,
+            font: &FontData,
+            _: &[i16],
+        ) -> Option<FontId> {
+            self.0.push(typesetter.source(font).map(|(path, _)| path));
             Some(FontId(7))
         }
     }
@@ -1484,7 +1489,14 @@ mod tests {
         let text = text.expect("a text node");
         assert_eq!(text.font, FontId(7));
         assert_eq!(text.glyphs.len(), 4);
-        assert!(canvas.fonts.0.iter().all(|path| path.is_absolute()));
+        assert!(!canvas.fonts.0.is_empty());
+        assert!(
+            canvas
+                .fonts
+                .0
+                .iter()
+                .all(|path| path.as_ref().is_some_and(|path| path.is_absolute()))
+        );
     }
 
     #[test]

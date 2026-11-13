@@ -9,7 +9,7 @@ use std::{
         fd::AsRawFd,
         unix::{fs::FileExt, net::UnixStream},
     },
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::{Rc, Weak},
     sync::{
         Arc, Mutex,
@@ -19,6 +19,7 @@ use std::{
 };
 
 use meridian_canvas::{FontId, ImageId};
+use meridian_text::{FontData, Typesetter};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use wayland_client::{
     Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
@@ -128,22 +129,29 @@ pub(crate) enum Canvases {
 pub(crate) struct Fonts {
     canvases: Canvases,
     handle: QueueHandle<Heard>,
-    made: HashMap<FontAsked, MadeFont>,
+    made: HashMap<(u64, u32), Vec<Variation>>,
+    count: u32,
 }
 
-type FontAsked = (PathBuf, u32, Vec<i16>);
+type Variation = (Vec<i16>, MadeFont);
 
 type MadeFont = (FontId, Option<MeridianCanvasFontV1>);
 
 impl draw::Fonts for Fonts {
-    fn font(&mut self, path: &Path, index: u32, coords: &[i16]) -> Option<FontId> {
-        let asked = (path.to_owned(), index, coords.to_owned());
-        if let Some((id, _)) = self.made.get(&asked) {
+    fn font(
+        &mut self,
+        typesetter: &mut Typesetter,
+        font: &FontData,
+        coords: &[i16],
+    ) -> Option<FontId> {
+        let faces = self.made.entry((font.data.id(), font.index)).or_default();
+        if let Some((_, (id, _))) = faces.iter().find(|(made, _)| made == coords) {
             return Some(*id);
         }
-        let id = FontId(u32::try_from(self.made.len()).ok()?);
+        let id = FontId(self.count);
         let object = match &self.canvases {
             Canvases::Compositor(manager) => {
+                let (path, index) = typesetter.source(font)?;
                 let Some(name) = path.to_str() else {
                     tracing::warn!("cannot name {} to the compositor", path.display());
                     return None;
@@ -158,18 +166,19 @@ impl draw::Fonts for Fonts {
                             .flat_map(|coord| coord.to_ne_bytes())
                             .collect(),
                         &self.handle,
-                        path.to_owned(),
+                        path,
                     ),
                 )
             }
             Canvases::Own(drawing) => {
-                if !drawing.font(id, path, index, coords) {
+                if !drawing.font(id, font, coords) {
                     return None;
                 }
                 None
             }
         };
-        self.made.insert(asked, (id, object));
+        self.count += 1;
+        faces.push((coords.to_owned(), (id, object)));
         Some(id)
     }
 }
@@ -287,6 +296,7 @@ impl Display {
             canvases: bound.canvases.clone(),
             handle: handle.clone(),
             made: HashMap::new(),
+            count: 0,
         };
         let display = Self(Rc::new_cyclic(|shared| Shared {
             pictures: RefCell::new(Pictures::new(

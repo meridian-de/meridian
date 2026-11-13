@@ -4460,7 +4460,7 @@ impl Component for Sample {
             ..WindowOptions::default()
         };
         let content = column([
-            label("Drawn the same"),
+            label("Drawn the same").font("Adwaita Sans Bold 11"),
             row([
                 icon("window-close-symbolic", 16.0),
                 empty().fill(BLUE).radius(8.0).least(80.0, 60.0),

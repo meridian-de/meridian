@@ -14,7 +14,6 @@ use std::{
         fd::{AsFd, BorrowedFd},
         unix::fs::FileExt,
     },
-    path::Path,
     rc::{Rc, Weak},
     sync::{
         Arc, Mutex, PoisonError,
@@ -41,7 +40,7 @@ use meridian_renderer::{
     text::{Glyphs, Hinting},
 };
 use meridian_style::WindowShadow;
-use meridian_text::Blob;
+use meridian_text::FontData;
 use meridian_vulkan::{Encoding, Ended, Plane, Region, Renderer, Texture, VulkanError, vk};
 use rustix::fs::MemfdFlags;
 use wayland_client::{
@@ -258,11 +257,11 @@ impl OwnDrawing {
         }
     }
 
-    pub(crate) fn font(&self, id: FontId, path: &Path, index: u32, coords: &[i16]) -> bool {
-        let face = std::fs::read(path)
-            .inspect_err(|error| tracing::warn!("cannot read {}: {error}", path.display()))
-            .ok()
-            .map(|data| Arc::new(Face::checked(Blob::new(Arc::new(data)), index, coords)));
+    pub(crate) fn font(&self, id: FontId, font: &FontData, coords: &[i16]) -> bool {
+        let face = Face::of(font, coords).map(Arc::new);
+        if face.is_none() {
+            tracing::warn!("font data has no face {}", font.index);
+        }
         let read = face.is_some();
         self.resources.borrow_mut().fonts.insert(id.0, face);
         read
