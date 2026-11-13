@@ -51,6 +51,15 @@ impl fmt::Debug for Secret {
     }
 }
 
+const UNDOS: usize = 100;
+
+#[derive(Clone)]
+struct Before {
+    text: Secret,
+    anchor: usize,
+    caret: usize,
+}
+
 /// The room a field takes across at least, a few characters, and as it
 /// would, a short phrase; it never grows with its text.
 pub(crate) const WIDTH: (f32, f32) = (40.0, 160.0);
@@ -109,6 +118,9 @@ pub(crate) struct Field {
     pub(crate) scroll: f32,
     pub(crate) scroll_down: f32,
     column: Option<f32>,
+    undos: Vec<Before>,
+    redos: Vec<Before>,
+    typing: bool,
     preedit: Option<Preedit>,
     line: Option<Editable>,
 }
@@ -133,6 +145,9 @@ impl Field {
             scroll: 0.0,
             scroll_down: 0.0,
             column: None,
+            undos: Vec::new(),
+            redos: Vec::new(),
+            typing: false,
             preedit: None,
             line: None,
         }
@@ -146,6 +161,9 @@ impl Field {
             self.line = None;
         }
         if text != self.text {
+            self.undos.clear();
+            self.redos.clear();
+            self.typing = false;
             self.text = text;
             self.anchor = self.text.0.len();
             self.caret = self.anchor;
@@ -384,10 +402,93 @@ impl Field {
             return Struck::Passed;
         }
         let held = keystroke.modifiers;
-        if !keystroke.text.is_empty() && !held.control && !held.alt && !held.logo {
+        let typed = !keystroke.text.is_empty() && !held.control && !held.alt && !held.logo;
+        if typed {
+            // A word and the space after it are undone together.
+            let goes_on = self.typing
+                && self.selection().is_empty()
+                && !keystroke.text.starts_with(char::is_whitespace);
+            if !goes_on {
+                self.keep();
+            }
             self.insert(&keystroke.text);
+            self.typing = true;
             return Struck::Changed;
         }
+        if held.control && !held.alt {
+            match (keystroke.plain, held.shift) {
+                (Keysym::z, false) => return self.undo(),
+                (Keysym::z, true) | (Keysym::y, false) => return self.redo(),
+                _ => {}
+            }
+        }
+        let before = self.before();
+        let struck = self.struck(keystroke, typesetter);
+        if matches!(struck, Struck::Changed | Struck::Copy { cut: true, .. }) {
+            self.kept(before);
+        } else if struck != Struck::Passed {
+            self.typing = false;
+        }
+        struck
+    }
+
+    fn before(&self) -> Before {
+        Before {
+            text: self.text.clone(),
+            anchor: self.anchor,
+            caret: self.caret,
+        }
+    }
+
+    fn keep(&mut self) {
+        let before = self.before();
+        self.kept(before);
+    }
+
+    fn kept(&mut self, before: Before) {
+        self.typing = false;
+        if self.secret {
+            return;
+        }
+        self.redos.clear();
+        if self.undos.len() == UNDOS {
+            self.undos.remove(0);
+        }
+        self.undos.push(before);
+    }
+
+    fn undo(&mut self) -> Struck {
+        let Some(before) = self.undos.pop() else {
+            return Struck::Passed;
+        };
+        let now = self.before();
+        self.redos.push(now);
+        self.restore(before);
+        Struck::Changed
+    }
+
+    fn redo(&mut self) -> Struck {
+        let Some(after) = self.redos.pop() else {
+            return Struck::Passed;
+        };
+        let now = self.before();
+        self.undos.push(now);
+        self.restore(after);
+        Struck::Changed
+    }
+
+    fn restore(&mut self, to: Before) {
+        self.text = to.text;
+        self.anchor = to.anchor;
+        self.caret = to.caret;
+        self.typing = false;
+        self.column = None;
+        self.line = None;
+        self.reflowed = true;
+    }
+
+    fn struck(&mut self, keystroke: &Keystroke, typesetter: &mut Typesetter) -> Struck {
+        let held = keystroke.modifiers;
         let words = held.control;
         match keystroke.keysym {
             Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter
@@ -455,11 +556,15 @@ impl Field {
         if kept.is_empty() && self.selection().is_empty() {
             return false;
         }
+        self.keep();
         self.insert(kept.as_str());
         true
     }
 
     pub(crate) fn compose(&mut self, composed: Composed) -> bool {
+        if composed.commit.is_some() || composed.delete != (0, 0) {
+            self.keep();
+        }
         self.preedit = None;
         self.line = None;
         self.reflowed = true;
@@ -957,5 +1062,57 @@ mod tests {
         field.go(0, false);
         field.follow_caret(200.0, line * 2.0, &mut typesetter);
         assert!(field.scroll_down.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn edits_are_undone_a_word_at_a_time_and_made_again() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("", false);
+        for typed in ["a", "b", " ", "c", "d"] {
+            field.key(&press(Keysym::a, typed, NONE), &mut typesetter);
+        }
+        key(&mut field, Keysym::BackSpace, NONE, &mut typesetter);
+        assert_eq!(field.text.as_str(), "ab c");
+        let undo = |field: &mut Field, typesetter: &mut Typesetter| {
+            let struck = key(field, Keysym::z, CONTROL, typesetter);
+            (struck, field.text.as_str().to_owned())
+        };
+        assert_eq!(
+            undo(&mut field, &mut typesetter),
+            (Struck::Changed, "ab cd".to_owned())
+        );
+        assert_eq!(undo(&mut field, &mut typesetter).1, "ab");
+        assert_eq!(undo(&mut field, &mut typesetter).1, "");
+        assert_eq!(undo(&mut field, &mut typesetter).0, Struck::Passed);
+        key(
+            &mut field,
+            Keysym::z,
+            Modifiers {
+                shift: true,
+                ..CONTROL
+            },
+            &mut typesetter,
+        );
+        assert_eq!(field.text.as_str(), "ab");
+        assert_eq!(field.caret, 2);
+        field.key(&press(Keysym::x, "x", NONE), &mut typesetter);
+        assert_eq!(
+            key(&mut field, Keysym::y, CONTROL, &mut typesetter),
+            Struck::Passed
+        );
+        assert!(field.paste(&Secret::from("!")));
+        assert_eq!(undo(&mut field, &mut typesetter).1, "abx");
+    }
+
+    #[test]
+    fn nothing_of_a_secret_is_kept_to_undo() {
+        let mut typesetter = Typesetter::default();
+        let mut field = field("", true);
+        field.key(&press(Keysym::a, "pw", NONE), &mut typesetter);
+        assert_eq!(
+            key(&mut field, Keysym::z, CONTROL, &mut typesetter),
+            Struck::Passed
+        );
+        assert_eq!(field.text.as_str(), "pw");
     }
 }
