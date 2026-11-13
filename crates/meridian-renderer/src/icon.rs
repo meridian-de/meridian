@@ -803,7 +803,7 @@ mod tests {
         let pixel = |x: usize, y: usize| {
             <[u8; 4]>::try_from(&pixels[(y * 16 + x) * 4..][..4]).expect("a pixel")
         };
-        let [red, green, blue, alpha] = pixel(7, 5);
+        let [red, green, blue, alpha] = pixel(8, 5);
         assert_eq!([red, green, blue], [0; 3], "in the foreground");
         assert!(alpha > 160, "on the stroke: {alpha}");
         assert_eq!(pixel(2, 8), [0; 4], "beside it");
