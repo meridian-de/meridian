@@ -10,7 +10,10 @@ use std::{
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::{Align, Sender, View, column, icon, label, preferences_page, style::Style};
+use meridian_toolkit::{
+    Align, Sender, View, column, icon, label, preferences_page,
+    style::{Scheme, Style},
+};
 use serde::Deserialize;
 
 use crate::{
@@ -218,8 +221,14 @@ impl Page for About {
     }
 
     fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+        // Other programs read the one `meridian` icon, the dark tile, which
+        // the light style shows its own paper tile in place of.
+        let mark = match style.scheme {
+            Scheme::Light => "meridian-light",
+            Scheme::Dark => "meridian",
+        };
         let head = column([
-            icon("meridian", MARK).align(Align::Center, Align::Center),
+            icon(mark, MARK).align(Align::Center, Align::Center),
             label("Meridian")
                 .font(meridian_toolkit::TITLE_FONT)
                 .align(Align::Center, Align::Center),
