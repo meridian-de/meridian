@@ -30,6 +30,7 @@ const SYMBOL: f32 = 20.0;
 const SPACING: f32 = 12.0;
 const PADDING: f32 = 8.0;
 const MARGIN: f32 = 12.0;
+const TALL: f32 = DOWN + 2.0 * (ACROSS + SPACING + PADDING + MARGIN);
 
 #[derive(Default)]
 pub(super) struct EdgeVolume {
@@ -151,17 +152,27 @@ impl Bars {
         .radius(ACROSS / 2.0 + PADDING)
         .part(style, Tier::Bar)
         .margin(Sides::all(MARGIN));
-        let anchor = if self.edge_on_left() {
+        let side = if self.edge_on_left() {
             Anchor::Left
         } else {
             Anchor::Right
         };
+        // A fifth of the way down, beside where most phones have their
+        // volume keys, as far as it fits.
+        let height = (self.outputs.iter())
+            .find(|shown| shown.name == output)
+            .map_or(0, |shown| shown.height);
+        #[expect(clippy::cast_possible_truncation, reason = "a few hundred pixels")]
+        let top = (height / 5).min(height - TALL as i32).max(0);
         Some(
             layer(
                 NAMESPACE,
                 LayerOptions {
                     layer: Layer::Overlay,
-                    anchor,
+                    anchor: side | Anchor::Top,
+                    // From the display's top, the bar's room or not.
+                    exclusive_zone: -1,
+                    margins: [top, 0, 0, 0],
                     keyboard: KeyboardInteractivity::None,
                     output: Some(output),
                     namespace: NAMESPACE.to_owned(),

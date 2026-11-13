@@ -5417,8 +5417,10 @@ fn on_a_phone_a_volume_key_shows_a_slider_at_the_edge() {
     wait_until("the slider", || edge_volume(&center).is_some());
     compositor.settle();
     let layer = edge_volume(&center).expect("the slider");
-    let width = compositor.outputs()[0].width;
-    assert_eq!(layer.x + layer.width, width, "{layer:?}");
+    let output = &compositor.outputs()[0];
+    assert_eq!(layer.x + layer.width, output.width, "{layer:?}");
+    // A fifth of the way down, beside where the keys are.
+    assert_eq!(layer.y, output.height / 5, "{layer:?}");
     assert!(
         !compositor
             .layers()
