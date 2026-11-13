@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn meridians_theme_has_icons_for_file_types_and_devices() {
+    fn meridians_theme_has_icons_for_file_types_devices_and_its_own_names() {
         let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
         let theme = IconTheme {
             themes: vec![Theme::read(&[icons], "Meridian").unwrap().0],
@@ -510,6 +510,21 @@ mod tests {
         assert_eq!(
             shown(&["audio-input-microphone-symbolic"], 16),
             "microphone-symbolic"
+        );
+        // Names Meridian's own parts give, as the widgets show them.
+        for name in [
+            "view-refresh-symbolic",
+            "network-wireless-signal-good-symbolic",
+            "preferences-system-privacy-symbolic",
+            "accessories-calculator-symbolic",
+            "emblem-ok-symbolic",
+            "emoji-food-symbolic",
+        ] {
+            assert_eq!(shown(&[name], 16), name);
+        }
+        assert_eq!(
+            shown(&["preferences-system-time-symbolic"], 16),
+            "emoji-recent-symbolic"
         );
     }
 }
