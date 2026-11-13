@@ -311,7 +311,7 @@ pub(super) const CONTROLS: &[Control] = &[
     Control {
         id: Cow::Borrowed("hdr"),
         title: Cow::Borrowed(gettext_noop("HDR")),
-        icon: Cow::Borrowed("video-display-symbolic"),
+        icon: Cow::Borrowed("display-hdr-symbolic"),
         sizes: BUTTON_SIZES,
         settings_page: Some("displays"),
         made: None,
