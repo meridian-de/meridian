@@ -171,10 +171,16 @@ fn most_lead(period: Duration) -> Duration {
     period.saturating_sub(FLIP_HEARD).max(period * 3 / 4)
 }
 
-pub(super) fn ahead_lead(draws: Draws, wait: Duration, period: Duration) -> Option<Lead> {
+pub(super) fn ahead_lead(
+    draws: Draws,
+    wake: &Wake,
+    wait: Duration,
+    period: Duration,
+) -> Option<Lead> {
     let (draw, mostly) = (draws.longest?, draws.mostly?);
     let most = most_lead(period);
-    (mostly + wait + DRAW_MARGIN > most).then(|| {
+    let one_at_a_time = wake.expected_after(period.saturating_sub(mostly));
+    (mostly + one_at_a_time + DRAW_MARGIN > most).then(|| {
         let alone = draw * 3 / 2 + DRAW_MARGIN;
         let ahead = (alone + wait).min(period + most);
         Lead {
@@ -360,14 +366,23 @@ impl Wake {
         let Some(since) = self.rested_since else {
             return Duration::ZERO;
         };
-        let longest = |at: usize| self.waits[at].iter().flatten().max().copied();
-        let found = if self.busy {
-            (0..RESTS).find_map(longest)
-        } else {
-            let at = rested(now.saturating_duration_since(since));
-            (0..=at).rev().find_map(longest)
-        };
-        found.unwrap_or_default()
+        if self.busy {
+            return (0..RESTS)
+                .find_map(|at| self.longest(at))
+                .unwrap_or_default();
+        }
+        self.expected_after(now.saturating_duration_since(since))
+    }
+
+    fn expected_after(&self, rest: Duration) -> Duration {
+        (0..=rested(rest))
+            .rev()
+            .find_map(|at| self.longest(at))
+            .unwrap_or_default()
+    }
+
+    fn longest(&self, at: usize) -> Option<Duration> {
+        self.waits[at].iter().flatten().max().copied()
     }
 }
 
@@ -725,25 +740,65 @@ mod tests {
         }
     }
 
+    fn waking(rest: Duration, wait: Duration) -> (Wake, Instant) {
+        let mut wake = Wake::default();
+        let mut at = Instant::now();
+        for _ in 0..4 {
+            shown_after(&mut wake, &mut at, rest, wait + MS);
+            shown_after(&mut wake, &mut at, Duration::ZERO, MS);
+        }
+        (wake, at)
+    }
+
     #[test]
     fn frames_fitting_in_the_most_lead_are_not_drawn_ahead() {
         let ninety = Duration::from_micros(11_111);
-        assert_eq!(ahead_lead(Draws::default(), Duration::ZERO, ninety), None);
-        assert_eq!(ahead_lead(draws(8, 8), Duration::ZERO, ninety), None);
-        // Its wait for the GPU to wake counts too.
-        assert!(ahead_lead(draws(8, 8), MS, ninety).is_some());
+        let unknown = Wake::default();
+        assert_eq!(
+            ahead_lead(Draws::default(), &unknown, Duration::ZERO, ninety),
+            None
+        );
+        assert_eq!(
+            ahead_lead(draws(8, 8), &unknown, Duration::ZERO, ninety),
+            None
+        );
+        // The wait for the GPU to wake that frames one at a time get, after
+        // the 3 ms the period leaves them, counts too.
+        let (waking, _) = waking(3 * MS, MS);
+        assert!(ahead_lead(draws(8, 8), &waking, Duration::ZERO, ninety).is_some());
         // One long frame now and then is not enough.
-        assert_eq!(ahead_lead(draws(20, 6), Duration::ZERO, ninety), None);
+        assert_eq!(
+            ahead_lead(draws(20, 6), &unknown, Duration::ZERO, ninety),
+            None
+        );
+    }
+
+    #[test]
+    fn frames_go_ahead_or_not_alike_with_a_frame_on_the_gpu_or_none() {
+        let ninety = Duration::from_micros(11_111);
+        let (mut wake, at) = waking(3 * MS, MS);
+        let now = at + 3 * MS;
+        let rested = wake.expected(now);
+        let ahead_rested = ahead_lead(draws(8, 8), &wake, rested, ninety);
+        let fits_rested = ahead_lead(draws(7, 7), &wake, rested, ninety);
+        wake.handed();
+        let busy = wake.expected(now);
+        assert!(busy < rested);
+        assert!(ahead_rested.is_some());
+        assert!(ahead_lead(draws(8, 8), &wake, busy, ninety).is_some());
+        assert_eq!(fits_rested, None);
+        assert_eq!(ahead_lead(draws(7, 7), &wake, busy, ninety), None);
     }
 
     #[test]
     fn frames_longer_than_one_lead_gives_are_drawn_ahead_by_the_longest() {
         let ninety = Duration::from_micros(11_111);
-        let ahead = ahead_lead(draws(12, 9), Duration::ZERO, ninety).unwrap();
+        let unknown = Wake::default();
+        let ahead = ahead_lead(draws(12, 9), &unknown, Duration::ZERO, ninety).unwrap();
         assert_eq!(ahead.ahead, 20 * MS);
         assert_eq!(ahead.least, 10 * MS);
         // At most a period more than one frame at a time has.
-        let longest = ahead_lead(draws(20, 9), Duration::ZERO, ninety).unwrap();
+        let longest = ahead_lead(draws(20, 9), &unknown, Duration::ZERO, ninety).unwrap();
         assert_eq!(longest.ahead, ninety + ninety.saturating_sub(FLIP_HEARD));
     }
 

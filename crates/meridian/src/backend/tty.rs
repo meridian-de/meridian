@@ -683,7 +683,7 @@ impl Tty {
             || self.screens.iter().any(|screen| {
                 !screen.queued
                     || screen.lost(now).is_some()
-                    || ahead_of(screen, draws, wait).is_some()
+                    || ahead_of(screen, draws, &self.wake, wait).is_some()
             })
             || self.virtuals.iter().any(|display| !display.is_queued())
     }
@@ -693,7 +693,7 @@ impl Tty {
     pub fn draws_ahead_on(&self, output: &Output, draws: Draws) -> bool {
         let wait = self.wake.expected(Instant::now());
         self.screen(output)
-            .is_some_and(|screen| ahead_of(screen, draws, wait).is_some())
+            .is_some_and(|screen| ahead_of(screen, draws, &self.wake, wait).is_some())
     }
 
     /// When the next frame is to be drawn: at the earliest deadline of the
@@ -713,7 +713,7 @@ impl Tty {
                 screen.refreshed,
                 screen.drawn_for.refresh(),
                 period,
-                ahead_of(screen, draws, wait)
+                ahead_of(screen, draws, &self.wake, wait)
                     .unwrap_or_else(|| lead_of(screen, draws.longest, wait, period)),
                 screen.following(),
                 screen.queued,
@@ -723,7 +723,7 @@ impl Tty {
         let due_virtual =
             |display: &VirtualDisplay| display.due(now, |period| lead(draws.longest, wait, period));
         lit()
-            .filter(|screen| !screen.queued || ahead_of(screen, draws, wait).is_some())
+            .filter(|screen| !screen.queued || ahead_of(screen, draws, &self.wake, wait).is_some())
             .map(due)
             .chain(
                 lit_virtuals()
@@ -966,7 +966,7 @@ impl Tty {
             // one is drawn to follow it.
             let ahead = screen
                 .queued
-                .then(|| ahead_of(screen, draws, wait))
+                .then(|| ahead_of(screen, draws, &self.wake, wait))
                 .flatten();
             if screen.queued && ahead.is_none() && !screen.dark && screen.captures.is_empty() {
                 continue;
@@ -1988,11 +1988,11 @@ impl Tty {
     }
 }
 
-fn ahead_of(screen: &Screen, draws: Draws, wait: Duration) -> Option<Lead> {
+fn ahead_of(screen: &Screen, draws: Draws, wake: &Wake, wait: Duration) -> Option<Lead> {
     let period = refresh_period(&screen.output).unwrap_or(FRAME);
     screen
         .draws_ahead()
-        .then(|| ahead_lead(draws, wait, period))
+        .then(|| ahead_lead(draws, wake, wait, period))
         .flatten()
 }
 
