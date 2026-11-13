@@ -33,6 +33,7 @@ use wayland_client::{
         wl_registry::{self, WlRegistry},
         wl_seat::WlSeat,
         wl_shm::WlShm,
+        wl_surface::WlSurface,
     },
 };
 use wayland_protocols::{
@@ -200,6 +201,7 @@ pub(crate) struct Heard {
     pub(crate) touchscreens: HashSet<ObjectId>,
     pub(crate) outputs: Outputs,
     pub(crate) pressed: Option<(WlSeat, u32)>,
+    pub(crate) menus: Vec<WlSurface>,
     pub(crate) seats: Vec<WlSeat>,
     pub(crate) keys: seat::Keys,
     text_inputs: Option<ZwpTextInputManagerV3>,

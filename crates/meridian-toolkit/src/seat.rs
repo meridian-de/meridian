@@ -35,7 +35,7 @@ use xkbcommon::xkb;
 use crate::{
     display::Heard,
     entry::{Composed, Preedit, Secret},
-    surface::Shared,
+    surface::{self, Shared},
     view::{Carry, Cursor, Finger, Keystroke, Modifiers},
 };
 
@@ -256,6 +256,7 @@ pub(crate) struct Pointing {
     shape: Option<WpCursorShapeDeviceV1>,
     entered: u32,
     shown: Option<Cursor>,
+    closing: Vec<u32>,
 }
 
 impl Pointing {
@@ -374,6 +375,9 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 {
                     heard.pressed = Some((seat.clone(), serial));
                 }
+                if closes_menus(heard, &mut pointing, button, state) {
+                    return;
+                }
                 match pressed(button, state, pointing.at) {
                     Some(input) => input,
                     None => return,
@@ -450,6 +454,29 @@ fn pressed(button: u32, state: ButtonState, (x, y): (f32, f32)) -> Option<Input>
         (ButtonState::Released, BTN_RIGHT) => Input::SecondaryUp { x, y },
         _ => return None,
     })
+}
+
+fn closes_menus(
+    heard: &mut Heard,
+    pointing: &mut Pointing,
+    button: u32,
+    state: ButtonState,
+) -> bool {
+    if state == ButtonState::Released {
+        let Some(closing) = pointing.closing.iter().position(|&held| held == button) else {
+            return false;
+        };
+        pointing.closing.swap_remove(closing);
+        return true;
+    }
+    let closed = pointing
+        .over
+        .as_ref()
+        .is_some_and(|surface| surface::close_menus_beside(heard, surface));
+    if closed {
+        pointing.closing.push(button);
+    }
+    closed
 }
 
 fn framed(heard: &mut Heard, pointing: &mut Pointing) {
@@ -560,9 +587,13 @@ impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
                 y,
             } => {
                 heard.pressed = Some((seat.clone(), serial));
+                let at = happened(time, stamps.take());
+                // Its moves and lift go nowhere either, its surface unknown.
+                if surface::close_menus_beside(heard, &surface) {
+                    return;
+                }
                 let by = Finger::Touch(id);
                 let (x, y) = (x as f32, y as f32);
-                let at = happened(time, stamps.take());
                 queue_at(heard, &surface, Input::Down { by, x, y }, at);
                 surfaces.insert(id, surface);
             }

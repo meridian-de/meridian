@@ -16,6 +16,7 @@ use meridian_canvas::Edit;
 use rustix::fs::MemfdFlags;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
+    backend::ObjectId,
     protocol::{
         wl_buffer::WlBuffer,
         wl_output::WlOutput,
@@ -184,6 +185,7 @@ pub(crate) struct Told {
     orphaned: bool,
     keeps_shortcuts: bool,
     shortcuts_taken_back: Option<Modifiers>,
+    opened_from: Option<ObjectId>,
 }
 
 impl Told {
@@ -199,6 +201,36 @@ impl Told {
 }
 
 pub(crate) type Shared = Arc<Mutex<Told>>;
+
+pub(crate) fn close_menus_beside(heard: &mut Heard, surface: &WlSurface) -> bool {
+    let pressed = surface
+        .data::<Shared>()
+        .and_then(|told| {
+            told.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .opened_from
+                .clone()
+        })
+        .unwrap_or_else(|| surface.id());
+    let mut closed = false;
+    heard.menus.retain(|menu| {
+        let Some(told) = menu.data::<Shared>().filter(|_| menu.is_alive()) else {
+            return false;
+        };
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        if told.closed {
+            return false;
+        }
+        if told.opened_from.as_ref() == Some(&pressed) {
+            return true;
+        }
+        told.closed = true;
+        closed = true;
+        false
+    });
+    heard.changed |= closed;
+    closed
+}
 
 struct Painted {
     display: Display,
@@ -1310,8 +1342,18 @@ impl PopupSurface {
             ),
         };
         positioner.destroy();
+        painted.told().opened_from = match parent {
+            Parent::Layer(layer) => Some(layer.wl_surface().id()),
+            Parent::Window(window) => Some(window.wl_surface().id()),
+            Parent::Popup(parent) => parent.painted.told().opened_from.clone(),
+        };
         if let Some((seat, serial)) = grabbing {
             popup.grab(&seat, serial);
+            shared
+                .heard
+                .borrow_mut()
+                .menus
+                .push(painted.surface.clone());
         }
         painted.show();
         Self {

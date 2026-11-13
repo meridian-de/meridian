@@ -1092,6 +1092,72 @@ fn a_menu_takes_the_input_and_is_dismissed_by_a_press_outside_it() {
         .unwrap();
 }
 
+struct Beside {
+    presses: u32,
+}
+
+impl Component for Beside {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.presses += 1;
+    }
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        vec![layer(
+            "beside",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                margins: [0, 0, 0, 300],
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty().least(100.0, 40.0).fill(BLUE).on_press(()),
+        )]
+    }
+}
+
+#[test]
+fn a_press_on_another_surface_of_the_program_only_closes_a_menu() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    compositor.fake(Fake::Touchscreen(true));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Menus::default());
+            let beside = App::new(&display, |_| Beside { presses: 0 });
+            let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+            run_until("the views", || {
+                shows(50, 20, [0xFF, 0, 0]) && shows(350, 20, [0, 0, 0xFF])
+            });
+            compositor.click(50, 20);
+            run_until("the menu", || shows(50, 55, [0, 0xFF, 0]));
+            compositor.click(350, 20);
+            run_until("told it was dismissed", || {
+                app.with(|menus| menus.told == [Menu::Open, Menu::Dismissed])
+            });
+            run_until("the menu gone", || !shows(50, 55, [0, 0xFF, 0]));
+            assert_eq!(beside.with(|beside| beside.presses), 0, "the press went on");
+
+            compositor.tap_touch(50, 20);
+            run_until("the menu by a finger", || shows(50, 55, [0, 0xFF, 0]));
+            compositor.tap_touch(350, 20);
+            run_until("told it was dismissed again", || {
+                app.with(|menus| menus.told.len() == 4)
+            });
+            assert_eq!(beside.with(|beside| beside.presses), 0, "the tap went on");
+
+            compositor.click(350, 20);
+            run_until("pressed with no menu open", || {
+                beside.with(|beside| beside.presses) == 1
+            });
+        })
+        .unwrap();
+}
+
 #[derive(Default)]
 struct KeyedMenus(Menus);
 
