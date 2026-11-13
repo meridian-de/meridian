@@ -216,6 +216,7 @@ uninstall:
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/org.meridian.Stream.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
+    for icon in data/icons/*.svg; do rm -f {{datadir}}/icons/hicolor/scalable/actions/$(basename $icon); done
     rm -f {{datadir}}/icons/hicolor/scalable/apps/meridian.svg {{datadir}}/icons/hicolor/symbolic/apps/meridian-symbolic.svg
     rm -f {{datadir}}/icons/hicolor/scalable/apps/org.meridian.Settings.svg {{datadir}}/icons/hicolor/symbolic/apps/org.meridian.Settings-symbolic.svg
     rm -rf {{datadir}}/icons/Meridian
