@@ -2698,6 +2698,9 @@ impl Panel {
         self.red_icon(height - 120..height)
     }
 
+    /// The middle of the last line of text on a page of the Control Center
+    /// over a whole display, once the page has come in: the card it turns
+    /// from has lines too, so one counts once it stays where it is.
     fn last_page_line(&self) -> i32 {
         let line = || {
             let image = self.screenshot();
@@ -2709,9 +2712,15 @@ impl Panel {
                 .last()
                 .map(|top| top + 4)
         };
-        wait_until("a line on the page", || line().is_some());
-        self.session.compositor().settle();
-        line().expect("a line")
+        let mut seen = None;
+        wait_until("a line on the page staying where it is", || {
+            self.session.compositor().settle();
+            let now = line();
+            let stayed = now.is_some() && now == seen;
+            seen = now;
+            stayed
+        });
+        seen.expect("a line")
     }
 }
 
@@ -2763,6 +2772,7 @@ fn over_a_mobile_display_a_tray_icon_goes_behind_the_chevron_and_back() {
     compositor.settle();
     let (x, y) = panel.bottom_icon().expect("the icon");
     compositor.click(x, y);
+    wait_until("its menu read", || !app.calls_to("GetLayout").is_empty());
     let hide = panel.last_page_line();
     compositor.click(120, hide);
     wait_until("the icon hidden", || panel.hidden_tray_items() != "@as []");
