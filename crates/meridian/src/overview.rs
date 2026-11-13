@@ -1160,6 +1160,7 @@ impl State {
     pub fn close_overview(&mut self, chosen: Option<WindowId>) {
         let now = Instant::now();
         let speed = self.overview_speed();
+        let switcher = self.in_app_switcher();
         let Some(overview) = self
             .shell
             .overview
@@ -1193,6 +1194,10 @@ impl State {
             .toward(0.0, Spring::SMOOTH.at_speed(speed), now);
         if let Some(chosen) = chosen {
             self.focus(Some(chosen));
+        } else if switcher && !home {
+            // The cards looked at in the app switcher had no focus: the app
+            // it was opened from shows again.
+            self.focus(self.focused());
         }
         self.repoint(InputTime::now());
         self.shortcuts_follow_focus(self.keyboard_focus().as_ref());
@@ -1741,7 +1746,8 @@ impl State {
     fn mobile_let_go(&mut self, point: Point<f64, Logical>, workspace: Option<WorkspaceId>) {
         if let Some(workspace) = workspace {
             self.overview_workspace(workspace);
-            self.close_overview(self.focused());
+            let chosen = self.shell.overview.as_ref().and_then(Overview::selected);
+            self.close_overview(chosen);
             return;
         }
         let now = Instant::now();
@@ -1892,13 +1898,28 @@ impl State {
             .workspaces
             .output_of(workspace)
             .map(str::to_owned);
-        self.focus(output.and_then(|output| self.front_on(&output)));
+        let front = output.and_then(|output| self.front_on(&output));
+        // A card in a Mobile display's app switcher is only looked at: its
+        // app is used once chosen.
+        let switcher = self.in_app_switcher();
+        if !switcher {
+            self.focus(front);
+        }
         if let Some(overview) = self.shell.overview.as_mut() {
             overview.selected = None;
             overview.waiting = None;
         }
         self.lay_out_overview();
-        self.select(self.focused());
+        self.select(if switcher { front } else { self.focused() });
+    }
+
+    fn in_app_switcher(&self) -> bool {
+        let mobile = self.mobile_output();
+        self.shell
+            .overview
+            .as_ref()
+            .zip(mobile)
+            .is_some_and(|(overview, mobile)| overview.switcher(&mobile))
     }
 
     fn drop_on_workspace(

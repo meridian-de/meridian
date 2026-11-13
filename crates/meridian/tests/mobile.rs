@@ -810,6 +810,34 @@ fn close_all_shows_only_past_the_oldest_card() {
 }
 
 #[test]
+fn apps_looked_at_in_the_app_switcher_keep_their_place_in_the_row() {
+    let session = mobile();
+    let (_first_client, first) = session.open_window(Solid::new("first", 0xFF0000));
+    let (_second_client, second) = session.open_window(Solid::new("second", 0x0000FF));
+    let (_third_client, third) = session.open_window(Solid::new("third", 0x00FF00));
+    wait_until(|| workspaces(&session) == (3, 3), "three workspaces");
+    session.request(Request::Overview(Some(Switch::On)));
+    wait_until(|| overview_open(&session), "the overview open");
+    session.settle();
+    let (width, height) = session.size;
+    slow_hold(&session, (width / 5, height / 2), (width * 3 / 5, 0));
+    let_go(&session);
+    wait_until(
+        || workspaces(&session) == (3, 2),
+        "the second card looked at",
+    );
+    session.request(Request::Overview(Some(Switch::Off)));
+    wait_until(|| !overview_open(&session), "the overview closed");
+    wait_until(|| workspaces(&session) == (3, 3), "the third app back");
+    session.settle();
+    let focused = session.windows().into_iter().find(|window| window.focused);
+    assert_eq!(focused.map(|window| window.id), Some(third.id));
+    assert_eq!(session.window(third.id).workspace, 3, "the third moved");
+    assert_eq!(session.window(second.id).workspace, 2, "the second moved");
+    assert_eq!(session.window(first.id).workspace, 1, "the first moved");
+}
+
+#[test]
 fn a_card_close_all_threw_up_whose_window_stays_comes_back() {
     let session = mobile();
     let (_client, window) = session.open_window(Solid::new("kept", 0x00FF00).staying_open());
