@@ -2935,6 +2935,13 @@ name = "meridian-motion"
 version = "0.1.0"
 
 [[package]]
+name = "meridian-pages"
+version = "0.1.0"
+dependencies = [
+ "meridian-i18n",
+]
+
+[[package]]
 name = "meridian-paired"
 version = "0.1.0"
 dependencies = [
@@ -3124,6 +3131,7 @@ dependencies = [
  "meridian-media",
  "meridian-modem",
  "meridian-motion",
+ "meridian-pages",
  "meridian-paired",
  "meridian-protocols",
  "meridian-tailscale",

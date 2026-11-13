@@ -19,6 +19,7 @@ use std::{
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
+use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
     MenuItem, Output, Paint, Sender, Sides, Spring, Surface, View, column, empty, entry, icon,
@@ -31,10 +32,7 @@ use crate::{
     app_grid::Pull,
     apps::{self, AppChoice},
     calculator, motion,
-    search::{
-        SESSION_ACTIONS, SETTINGS_PAGES, Searchable, Usage, find_apps, finds, remember_started,
-        suggested,
-    },
+    search::{SESSION_ACTIONS, Searchable, Usage, find_apps, finds, remember_started, suggested},
     session,
 };
 
@@ -501,9 +499,9 @@ impl Card {
         }
         if finds(settings, "launcher-settings") {
             hits.extend(
-                SETTINGS_PAGES
+                meridian_pages::PAGES
                     .iter()
-                    .filter(|page| page.matches(&text))
+                    .filter(|page| self.lists(page) && page.matches(&text))
                     .take(MAX_PAGES)
                     .map(|page| Hit {
                         title: gettext(page.title),
@@ -645,6 +643,14 @@ impl Card {
         self.display()
             .filter(|display| display.mobile)
             .and_then(|_| crate::mobile::settings())
+    }
+
+    fn lists(&self, page: &Page) -> bool {
+        match page.needs() {
+            Needs::Nothing => true,
+            Needs::MobileDisplay => self.outputs.iter().any(|output| output.mobile),
+            Needs::Modem => self.shell.modem.get(),
+        }
     }
 
     fn display(&self) -> Option<&Output> {

@@ -573,6 +573,43 @@ fn a_page_of_settings_is_found_and_opened() {
 }
 
 #[test]
+fn a_page_of_settings_is_found_by_a_row_on_it() {
+    let searching = Searching::start();
+    let opened = searching.session.directory().join("settings-page");
+    install(
+        &searching.session,
+        "org.meridian.Settings",
+        &format!("echo $1 >> {}", opened.display()),
+        "",
+    );
+    searching.open();
+    searching.typed("tap to wake");
+    searching.session.compositor().key("Return", KeyAction::Tap);
+    wait_until("Settings opened at Power", || {
+        fs::read_to_string(&opened).is_ok_and(|pages| pages == "power\n")
+    });
+}
+
+#[test]
+fn the_mobile_layout_s_page_is_not_found_without_a_mobile_display() {
+    let searching = Searching::start();
+    let opened = searching.session.directory().join("settings-page");
+    install(
+        &searching.session,
+        "org.meridian.Settings",
+        &format!("echo $1 >> {}", opened.display()),
+        "",
+    );
+    searching.open();
+    searching.typed("home grid");
+    let compositor = searching.session.compositor();
+    compositor.key("Return", KeyAction::Tap);
+    compositor.settle();
+    assert!(searching.field_shown(), "a page opened");
+    assert!(!opened.exists());
+}
+
+#[test]
 fn escape_and_a_click_beside_the_card_close_it() {
     let searching = Searching::start();
     let compositor = searching.session.compositor();

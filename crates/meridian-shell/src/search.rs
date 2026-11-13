@@ -1,6 +1,6 @@
 //! What Search and the app grid find, and in which order: apps by their
-//! names and keywords, the pages of Settings, what the session can be asked
-//! to do, and how often and how lately each app was started.
+//! names and keywords, what the session can be asked to do, and how often
+//! and how lately each app was started.
 
 use std::{cmp::Reverse, collections::HashMap};
 
@@ -13,160 +13,6 @@ use crate::motion;
 const RECENT_COUNT: usize = 12;
 /// How many apps have their starts counted.
 const USAGE_KEPT: usize = 200;
-pub(crate) struct SettingsPage {
-    pub name: &'static str,
-    pub title: &'static str,
-    pub icon: &'static str,
-    keywords: &'static str,
-}
-
-pub(crate) const SETTINGS_PAGES: &[SettingsPage] = &[
-    SettingsPage {
-        name: "displays",
-        title: gettext_noop("Displays"),
-        icon: "video-display-symbolic",
-        keywords: "monitors screens resolution scale refresh rate brightness arrangement night light warm",
-    },
-    SettingsPage {
-        name: "wifi",
-        title: gettext_noop("Wi-Fi"),
-        icon: "network-wireless-symbolic",
-        keywords: "wifi wi-fi wireless internet connection password hidden network",
-    },
-    SettingsPage {
-        name: "network",
-        title: gettext_noop("Network"),
-        icon: "network-wired-symbolic",
-        keywords: "ethernet wired internet connection vpn wireguard openvpn tailscale mobile modem tethering",
-    },
-    SettingsPage {
-        name: "bluetooth",
-        title: gettext_noop("Bluetooth"),
-        icon: "bluetooth-active-symbolic",
-        keywords: "bluetooth devices pair headphones speaker keyboard mouse",
-    },
-    SettingsPage {
-        name: "sound",
-        title: gettext_noop("Sound"),
-        icon: "audio-speakers-symbolic",
-        keywords: "volume audio speakers headphones microphone output input apps alerts bell louder balance profile level test recording",
-    },
-    SettingsPage {
-        name: "power",
-        title: gettext_noop("Power"),
-        icon: "power-profile-balanced-symbolic",
-        keywords: "energy mode performance balanced saver battery percentage screen blank idle",
-    },
-    SettingsPage {
-        name: "keyboard",
-        title: gettext_noop("Keyboard"),
-        icon: "input-keyboard-symbolic",
-        keywords: "layouts input sources language repeat compose",
-    },
-    SettingsPage {
-        name: "shortcuts",
-        title: gettext_noop("Keyboard Shortcuts"),
-        icon: "preferences-desktop-keyboard-shortcuts-symbolic",
-        keywords: "keys bindings hotkeys",
-    },
-    SettingsPage {
-        name: "mouse",
-        title: gettext_noop("Mouse & Touchpad"),
-        icon: "input-mouse-symbolic",
-        keywords: "pointer speed scrolling tap click",
-    },
-    SettingsPage {
-        name: "appearance",
-        title: gettext_noop("Appearance"),
-        icon: "preferences-desktop-appearance-symbolic",
-        keywords: "dark light style accent colour color wallpaper background glass titlebar buttons animations",
-    },
-    SettingsPage {
-        name: "themes",
-        title: gettext_noop("Themes"),
-        icon: "applications-graphics-symbolic",
-        keywords: "icons cursor pointer size gtk",
-    },
-    SettingsPage {
-        name: "fonts",
-        title: gettext_noop("Fonts"),
-        icon: "preferences-desktop-font-symbolic",
-        keywords: "text typeface monospace titlebar hinting antialiasing scaling size",
-    },
-    SettingsPage {
-        name: "panel",
-        title: gettext_noop("Panel"),
-        icon: "go-top-symbolic",
-        keywords: "top bar clock date tray",
-    },
-    SettingsPage {
-        name: "dock",
-        title: gettext_noop("Dock"),
-        icon: "user-bookmarks-symbolic",
-        keywords: "icons auto-hide magnification show apps grid downloads trash folders",
-    },
-    SettingsPage {
-        name: "notifications",
-        title: gettext_noop("Notifications"),
-        icon: "preferences-system-notifications-symbolic",
-        keywords: "do not disturb banners alerts sounds apps lock screen",
-    },
-    SettingsPage {
-        name: "behaviour",
-        title: gettext_noop("Behaviour"),
-        icon: "preferences-system-symbolic",
-        keywords: "windows tiling snap layouts overview hot corner screenshots frame rate",
-    },
-    SettingsPage {
-        name: "multitasking",
-        title: gettext_noop("Multitasking"),
-        icon: "preferences-desktop-multitasking-symbolic",
-        keywords: "workspaces switcher alt tab",
-    },
-    SettingsPage {
-        name: "window-rules",
-        title: gettext_noop("Window Rules"),
-        icon: "focus-windows-symbolic",
-        keywords: "apps windows workspace size position opacity always on top",
-    },
-    SettingsPage {
-        name: "search",
-        title: gettext_noop("Search"),
-        icon: "system-search-symbolic",
-        keywords: "find sums calculator windows settings pages",
-    },
-    SettingsPage {
-        name: "default-apps",
-        title: gettext_noop("Default Apps"),
-        icon: "application-x-addon-symbolic",
-        keywords: "browser web mail calendar music video photos files editor terminal open with",
-    },
-    SettingsPage {
-        name: "autostart",
-        title: gettext_noop("Autostart"),
-        icon: "system-run-symbolic",
-        keywords: "startup login start apps programs",
-    },
-    SettingsPage {
-        name: "date-time",
-        title: gettext_noop("Date & Time"),
-        icon: "preferences-system-time-symbolic",
-        keywords: "clock time zone timezone network ntp calendar day",
-    },
-    SettingsPage {
-        name: "screen-time",
-        title: gettext_noop("Screen Time"),
-        icon: "screen-time-symbolic",
-        keywords: "usage apps hours week",
-    },
-    SettingsPage {
-        name: "privacy",
-        title: gettext_noop("Privacy & Security"),
-        icon: "preferences-system-privacy-symbolic",
-        keywords: "screen lock password keyring secrets ssh keys sharing remote control forget",
-    },
-];
-
 pub(crate) struct SessionAction {
     pub name: &'static str,
     pub title: &'static str,
@@ -274,17 +120,6 @@ impl Searchable {
         } else {
             None
         }
-    }
-}
-
-impl SettingsPage {
-    pub(crate) fn matches(&self, text: &str) -> bool {
-        gettext(self.title).to_lowercase().contains(text)
-            || if text.contains(' ') {
-                self.keywords.contains(text)
-            } else {
-                self.keywords.split(' ').any(|word| word.starts_with(text))
-            }
     }
 }
 
@@ -399,7 +234,7 @@ pub(crate) fn suggested<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{SESSION_ACTIONS, SETTINGS_PAGES, Searchable, Usage, find_apps, suggested};
+    use super::{SESSION_ACTIONS, Searchable, Usage, find_apps, suggested};
 
     fn app(name: &str, keywords: &str) -> Searchable {
         Searchable {
@@ -471,23 +306,6 @@ mod tests {
         ];
         let usage = Usage::of(&[("often", 50)], &["often"]);
         assert_eq!(found(&apps, "edit", &usage), ["starts", "often"]);
-    }
-
-    fn pages(text: &str) -> Vec<&'static str> {
-        SETTINGS_PAGES
-            .iter()
-            .filter(|page| page.matches(text))
-            .map(|page| page.name)
-            .collect()
-    }
-
-    #[test]
-    fn a_page_is_found_by_the_start_of_a_word_not_by_letters_inside_one() {
-        assert_eq!(pages("wifi"), ["wifi"]);
-        assert!(pages("night light").contains(&"displays"));
-        // "color" and "clock" hold it, and neither starts with it.
-        assert!(!pages("lo").contains(&"appearance"));
-        assert!(!pages("lo").contains(&"panel"));
     }
 
     fn actions(text: &str) -> Vec<&'static str> {

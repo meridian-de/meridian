@@ -90,6 +90,8 @@ pub struct Shell {
     pub open_card: control_center::open_card::OpenCard,
     /// Home's cells on a Mobile display, once it is laid out.
     pub home_cells: Cell<Option<app_grid::HomeCells>>,
+    /// Whether there is a mobile modem, as the Control Center hears.
+    pub modem: Cell<bool>,
     /// Streams from the PCs paired with.
     pub streams: Rc<streams::Streams>,
 }
@@ -180,6 +182,7 @@ fn main() -> glib::ExitCode {
             notifications,
             open_card: control_center::open_card::OpenCard::default(),
             home_cells: Cell::new(None),
+            modem: Cell::new(false),
         });
         started.replace(Some(Started {
             _dock: Dock::install(&shell, application),

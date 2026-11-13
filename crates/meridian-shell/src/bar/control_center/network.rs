@@ -408,6 +408,7 @@ impl Bars {
             }
             Heard::Changed => self.network_changed(),
             Heard::Modems(modems) => {
+                self.shell.modem.set(!modems.is_empty());
                 self.center.network.modems_told(modems);
                 self.center.network.sort_modem_links();
                 self.center.place_mobile_data();

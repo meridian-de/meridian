@@ -1,0 +1,15 @@
+[package]
+name = "meridian-pages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The pages of Settings and the rows on them, as Search and Settings' own search find them"
+repository.workspace = true
+publish = false
+
+[dependencies]
+meridian-i18n.workspace = true
+
+[lints]
+workspace = true

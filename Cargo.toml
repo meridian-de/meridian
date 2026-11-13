@@ -53,6 +53,7 @@ meridian-media = { path = "crates/meridian-media" }
 meridian-modem = { path = "crates/meridian-modem" }
 meridian-motion = { path = "crates/meridian-motion" }
 meridian-paired = { path = "crates/meridian-paired" }
+meridian-pages = { path = "crates/meridian-pages" }
 meridian-protocols = { path = "crates/meridian-protocols" }
 meridian-realtime = { path = "crates/meridian-realtime" }
 meridian-renderer = { path = "crates/meridian-renderer" }
