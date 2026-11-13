@@ -270,7 +270,7 @@ async fn is_app_icon(path: &Path, entry: &str) -> bool {
         Some(file) => Some(file),
         None => gio::spawn_blocking(move || {
             let theme = meridian_icons::IconTheme::load(&meridian_apps::theme_name());
-            names.iter().find_map(|name| theme.find(name, size, 1))
+            theme.find_first(&names, size, 1).map(|(_, file)| file)
         })
         .await
         .ok()

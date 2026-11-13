@@ -75,7 +75,7 @@ fn icon_file(icon: &gio::Icon) -> Option<PathBuf> {
     }
     let names = icon.downcast_ref::<gio::ThemedIcon>()?.names();
     let theme = meridian_icons::IconTheme::load(&theme_name());
-    names.iter().find_map(|name| theme.find(name, ICON_SIZE, 1))
+    theme.find_first(&names, ICON_SIZE, 1).map(|(_, file)| file)
 }
 
 /// The icon theme the session has.

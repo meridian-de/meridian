@@ -1060,7 +1060,7 @@ impl<'a> Painter<'a> {
         if let Some(icon) = self
             .assets
             .theme_icons
-            .icon(rotation::ICON_NAME, (pixels, pixels))
+            .icon(&[rotation::ICON_NAME], (pixels, pixels))
         {
             let inset = (rotation::SIZE - rotation::ICON) / 2.0;
             let at = area.loc - self.place.origin.to_f64() + Point::from((inset, inset));
@@ -1565,7 +1565,7 @@ impl<'a> Painter<'a> {
         let icon = self
             .assets
             .theme_icons
-            .icon("window-close-symbolic", (pixels, pixels));
+            .icon(&["window-close-symbolic"], (pixels, pixels));
         if let Some(icon) = icon {
             let inset = (overview::CLOSE_SIZE - ICON_SIZE) / 2.0;
             self.icon(
@@ -1733,7 +1733,11 @@ impl<'a> Painter<'a> {
         )]
         // Drawn at its largest throughout, rather than again at each size.
         let pixels = (card.largest_icon() * self.place.scale.x).ceil() as u32;
-        if let Some(icon) = self.assets.theme_icons.icon(&card.icon, (pixels, pixels)) {
+        if let Some(icon) = self
+            .assets
+            .theme_icons
+            .icon(&[&card.icon], (pixels, pixels))
+        {
             if icon.symbolic {
                 let [red, green, blue, _] = card.color;
                 let ink = if 0.299 * red + 0.587 * green + 0.114 * blue > 0.5 {
@@ -1782,7 +1786,11 @@ impl<'a> Painter<'a> {
                 top + (side - text.h) / 2.0,
             ));
             self.text(&label.name, at, (1.0, 1.0), overview::WHITE_INK, alpha);
-            let Some(icon) = self.assets.theme_icons.icon(&label.icon, (pixels, pixels)) else {
+            let Some(icon) = self
+                .assets
+                .theme_icons
+                .icon(&[&label.icon], (pixels, pixels))
+            else {
                 continue;
             };
             let area = Rectangle::new(Point::from((left, top)), (side, side).into());
@@ -2303,7 +2311,7 @@ impl<'a> Painter<'a> {
             let Some(center) = center else {
                 continue;
             };
-            let Some(icon) = self.assets.theme_icons.icon(name, (pixels, pixels)) else {
+            let Some(icon) = self.assets.theme_icons.icon(&[name], (pixels, pixels)) else {
                 *glyph = true;
                 continue;
             };

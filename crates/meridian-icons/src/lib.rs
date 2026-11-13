@@ -73,15 +73,50 @@ impl IconTheme {
 
     /// The file of an icon meant to be `size` pixels at `scale`.
     pub fn find(&self, icon: &str, size: u32, scale: u32) -> Option<PathBuf> {
-        self.themes
+        self.find_first(&[icon], size, scale).map(|(_, file)| file)
+    }
+
+    /// The first of `names` the theme has and its file, before any a theme
+    /// it inherits from has, as the names of a file's type go from its own
+    /// to generic ones. Symbolic names leading the list are looked for
+    /// through every theme first, so that a theme's full-color icon is
+    /// never shown where a symbolic one was asked for.
+    pub fn find_first<'a, N: AsRef<str>>(
+        &self,
+        names: &'a [N],
+        size: u32,
+        scale: u32,
+    ) -> Option<(&'a str, PathBuf)> {
+        let leading = names
             .iter()
-            .find_map(|theme| theme.find(icon, size, scale))
+            .take_while(|name| name.as_ref().ends_with("-symbolic"))
+            .count();
+        let symbolic = &names[..leading];
+        let rounds = if leading == 0 || leading == names.len() {
+            [names, &[]]
+        } else {
+            [symbolic, names]
+        };
+        rounds
+            .into_iter()
+            .find_map(|names| {
+                self.themes.iter().find_map(|theme| {
+                    names.iter().find_map(|name| {
+                        let name = name.as_ref();
+                        Some((name, theme.find(name, size, scale)?))
+                    })
+                })
+            })
             .or_else(|| {
-                self.bases.iter().find_map(|base| {
-                    EXTENSIONS
-                        .iter()
-                        .map(|extension| base.join(format!("{icon}.{extension}")))
-                        .find(|file| file.is_file())
+                names.iter().find_map(|name| {
+                    let name = name.as_ref();
+                    self.bases.iter().find_map(|base| {
+                        EXTENSIONS
+                            .iter()
+                            .map(|extension| base.join(format!("{name}.{extension}")))
+                            .find(|file| file.is_file())
+                            .map(|file| (name, file))
+                    })
                 })
             })
     }
@@ -354,5 +389,76 @@ mod tests {
             Some(base.path().join("pixmaps/four.svg"))
         );
         assert_eq!(theme.find("three", 16, 1), None);
+    }
+
+    #[test]
+    fn of_several_names_the_first_the_theme_has_comes_before_its_parents() {
+        let base = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = base.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "Child/index.theme",
+            "[Icon Theme]\nInherits=Parent\nDirectories=a\n[a]\nSize=16\n",
+        );
+        write(
+            "Parent/index.theme",
+            "[Icon Theme]\nDirectories=b\n[b]\nSize=16\n",
+        );
+        for file in [
+            "Child/a/generic.svg",
+            "Child/a/generic-symbolic.svg",
+            "Child/a/plain.svg",
+            "Parent/b/specific.svg",
+            "Parent/b/specific-symbolic.svg",
+            "Parent/b/plain-symbolic.svg",
+            "pixmaps/loose.png",
+        ] {
+            write(file, "");
+        }
+        let bases = [base.path().to_owned()];
+        let theme = IconTheme {
+            themes: vec![
+                Theme::read(&bases, "Child").unwrap().0,
+                Theme::read(&bases, "Parent").unwrap().0,
+            ],
+            bases: vec![base.path().join("pixmaps")],
+        };
+        let first = |names: &[&str]| {
+            theme
+                .find_first(names, 16, 1)
+                .map(|(name, file)| (name.to_owned(), file))
+        };
+        let at = |path: &str| base.path().join(path);
+        assert_eq!(
+            first(&["specific", "generic"]),
+            Some(("generic".to_owned(), at("Child/a/generic.svg")))
+        );
+        assert_eq!(
+            first(&["specific-symbolic", "generic-symbolic"]),
+            Some((
+                "generic-symbolic".to_owned(),
+                at("Child/a/generic-symbolic.svg")
+            ))
+        );
+        assert_eq!(
+            first(&["specific-symbolic", "generic"]),
+            Some((
+                "specific-symbolic".to_owned(),
+                at("Parent/b/specific-symbolic.svg")
+            )),
+            "a symbolic icon asked for first"
+        );
+        assert_eq!(
+            first(&["plain", "plain-symbolic"]),
+            Some(("plain".to_owned(), at("Child/a/plain.svg")))
+        );
+        assert_eq!(
+            first(&["none", "loose"]),
+            Some(("loose".to_owned(), at("pixmaps/loose.png")))
+        );
+        assert_eq!(first(&["none", "neither"]), None);
     }
 }

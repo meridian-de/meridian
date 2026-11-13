@@ -133,7 +133,7 @@ impl Painter<'_> {
         if let Some(found) = self
             .assets
             .theme_icons
-            .icon("video-display-symbolic", (pixels, pixels))
+            .icon(&["video-display-symbolic"], (pixels, pixels))
         {
             self.icon(
                 stream.ids.chip_icon,
@@ -220,7 +220,7 @@ impl Painter<'_> {
         if let Some(found) = self
             .assets
             .theme_icons
-            .icon("window-close-symbolic", (pixels, pixels))
+            .icon(&["window-close-symbolic"], (pixels, pixels))
         {
             self.icon(
                 stream.ids.close_icon,
