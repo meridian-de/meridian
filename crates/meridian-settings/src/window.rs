@@ -14,12 +14,12 @@ use meridian_modem::Modem;
 use meridian_toolkit::{
     Align, Answer, Axis, ButtonLayout, Component, Context, Display, Keystroke, Keysym, Modifiers,
     Output, Paint, Role, Secret, Sender, Sides, Surface, Timer, View, WindowOptions, WindowState,
-    alert, column, empty, header_bar, icon, label, overlay, paint, row, scroll, secret_entry,
-    shade, sidebar, sidebar_item, sidebar_title, toast, window, window_buttons,
+    WlSurface, alert, column, empty, header_bar, icon, label, overlay, paint, row, scroll,
+    secret_entry, shade, sidebar, sidebar_item, sidebar_title, toast, window, window_buttons,
 };
 
 use crate::{
-    about, appearance, applet_sources, applets, autostart, behaviour, bluetooth,
+    about, appearance, applet_sources, applets, autostart, behaviour, bluetooth, chooser,
     connection_details, control_center, date_time, default_apps, displays, dock, edge_style, fonts,
     keyboard, mobile, mobile_network, mouse, multitasking, network, notifications, panel, power,
     privacy, rows::write, screen_time, search, shortcuts, sound, streaming, themes, users, wifi,
@@ -488,6 +488,8 @@ pub enum Message {
     /// Back from the page to the sidebar, on a narrow window.
     Back,
     Close,
+    /// Its window made, which choosers go over.
+    Made(WlSurface),
     State(WindowState),
     Sized(f32, f32),
     /// Something a page shows changed.
@@ -566,7 +568,7 @@ pub enum Message {
 
 pub struct Settings {
     sender: Sender<Message>,
-    held: Option<gio::ApplicationHoldGuard>,
+    closed: bool,
     pages: Vec<Option<Box<dyn Page>>>,
     shown: usize,
     page_shown: bool,
@@ -602,11 +604,11 @@ impl Settings {
         }
     }
 
-    pub fn new(sender: Sender<Message>, held: gio::ApplicationHoldGuard, display: Display) -> Self {
+    pub fn new(sender: Sender<Message>, display: Display) -> Self {
         let mut settings = Self {
             pages: in_order().map(|_| None).collect(),
             sender,
-            held: Some(held),
+            closed: false,
             shown: 0,
             page_shown: false,
             ui: Ui {
@@ -949,7 +951,12 @@ impl Component for Settings {
                 if let Some(page) = self.pages[self.shown].as_mut() {
                     page.showing(false);
                 }
-                self.held = None;
+                self.closed = true;
+            }
+            Message::Made(surface) => {
+                if let Some(display) = self.ui.display.clone() {
+                    chooser::over(move || display.export(&surface));
+                }
             }
             Message::State(state) => self.state = state,
             Message::Sized(width, height) => {
@@ -1066,7 +1073,7 @@ impl Component for Settings {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<Message>> {
-        if self.held.is_none() {
+        if self.closed {
             return Vec::new();
         }
         let width = self.width;
@@ -1135,6 +1142,7 @@ impl Component for Settings {
         };
         let window = window("settings", options, root)
             .on_close(Message::Close)
+            .on_made(Message::Made)
             .on_window_state(Message::State);
         vec![if keeps_keys {
             window.keeps_shortcuts(Message::ShortcutsTakenBack)
