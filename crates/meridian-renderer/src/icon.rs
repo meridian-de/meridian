@@ -656,6 +656,48 @@ mod tests {
     }
 
     #[test]
+    fn meridians_symbolic_icons_cover_in_one_colour_what_they_cover_drawn_as_they_are() {
+        fn symbolic(directory: &Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(directory).expect("a directory of icons") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    symbolic(&path, found);
+                } else if path.to_string_lossy().ends_with("-symbolic.svg") {
+                    found.push(path);
+                }
+            }
+        }
+        let icons = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/icons"));
+        let mut files = Vec::new();
+        symbolic(icons, &mut files);
+        assert!(files.len() > 150, "{} icons", files.len());
+        for file in files {
+            let data = std::fs::read(&file).expect("an icon");
+            let coverage = |style_sheet: Option<String>| {
+                let options = usvg::Options {
+                    style_sheet,
+                    ..usvg::Options::default()
+                };
+                let tree = usvg::Tree::from_data(&data, &options).expect("an icon read");
+                let mut pixmap = Pixmap::new(32, 32).expect("pixels");
+                resvg::render(&tree, Transform::from_scale(2.0, 2.0), &mut pixmap.as_mut());
+                pixmap
+                    .pixels()
+                    .iter()
+                    .map(|pixel| pixel.alpha())
+                    .collect::<Vec<u8>>()
+            };
+            let (own, coloured) = (coverage(None), coverage(Some(SYMBOLIC.to_owned())));
+            let apart = own
+                .iter()
+                .zip(&coloured)
+                .filter(|(own, coloured)| own.abs_diff(**coloured) > 8)
+                .count();
+            assert_eq!(apart, 0, "{}", file.display());
+        }
+    }
+
+    #[test]
     fn a_full_colour_icon_keeps_its_colours_and_reads_no_other_file() {
         let outside = svg(r##"<rect width="16" height="16" fill="#00ff00"/>"##);
         let file = svg(&format!(
