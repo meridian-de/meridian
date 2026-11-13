@@ -8,7 +8,7 @@ use crate::{
     view::{Align, HEADING_FONT, Look, Sides, View, Widget, icon, label},
 };
 
-const REGULAR: f32 = 34.0;
+pub(crate) const REGULAR: f32 = 34.0;
 const REGULAR_RADIUS: f32 = 9.0;
 const LARGE: f32 = 44.0;
 const LARGE_RADIUS: f32 = 12.0;

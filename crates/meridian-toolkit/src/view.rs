@@ -1051,6 +1051,8 @@ pub const DEFAULT_FONT: &str = "Adwaita Sans 11";
 pub const HEADING_FONT: &str = "Adwaita Sans Bold 11";
 /// A dialog's title.
 pub const TITLE_FONT: &str = "Adwaita Sans ExtraBold 15";
+/// The large title at the top of an app's first page.
+pub const LARGE_TITLE_FONT: &str = "Adwaita Sans ExtraBold 26";
 /// What goes smaller over or under what matters more.
 pub const SMALL_FONT: &str = "Adwaita Sans 9";
 

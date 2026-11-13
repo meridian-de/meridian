@@ -343,11 +343,11 @@ impl<M> Entry<M> {
 macro_rules! __views {
     ($views:ident;) => {};
     ($views:ident; .. $many:expr $(, $($rest:tt)*)?) => {
-        $views.extend(::std::iter::IntoIterator::into_iter($many).map($crate::View::from));
+        $views.extend(::std::iter::IntoIterator::into_iter($many).map(::std::convert::Into::into));
         $crate::__views!($views; $($($rest)*)?);
     };
     ($views:ident; $one:expr $(, $($rest:tt)*)?) => {
-        $views.extend([$crate::View::from($one)]);
+        $views.extend([::std::convert::Into::<$crate::View<_>>::into($one)]);
         $crate::__views!($views; $($($rest)*)?);
     };
 }

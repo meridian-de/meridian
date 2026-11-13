@@ -27,6 +27,7 @@ mod layout;
 mod lock;
 mod menu;
 pub mod meridian;
+mod navigation;
 mod outputs;
 pub mod paint;
 /// What an app built on the toolkit takes in at once: the trait that
@@ -70,6 +71,7 @@ pub use menu::{
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;
+pub use navigation::{SPLIT_WIDTH, capsule, large_title, navigation, split_view, status_page};
 pub use outputs::Output;
 pub use picture::KeptPicture;
 pub use preferences::{
@@ -87,7 +89,7 @@ pub use surface::{
 };
 pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
-    Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting,
+    Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, LARGE_TITLE_FONT, Lifting,
     Modifiers, Paint, Phase, Placed, Pose, Pulled, SMALL_FONT, Secret, Segment, Side, Sides, Swipe,
     TITLE_FONT, Touch, Trace, View, Widget, WindowControl, centred_row, column, columns, empty,
     entry, gio_icon, grid, icon, image, image_part, kept, label, lazy_grid, marquee, overlay,
