@@ -753,6 +753,21 @@ impl Building<'_, '_> {
         }
     }
 
+    fn tiles_origin(&self, children: &[NodeId], placing: Placing) -> Option<Point<i32, Physical>> {
+        let &[id] = children else {
+            return None;
+        };
+        let node = self.canvas.tree.get(id).ok()?;
+        let shown = self
+            .canvas
+            .shown(id, &node.data, self.painting.now, self.painting.drives);
+        let NodeData::Group(group) = &*shown else {
+            return None;
+        };
+        let placed = self.spot.snapped(placing.within(group));
+        Some(self.spot.physical(placed.rect(Rect::default())).loc)
+    }
+
     fn group(
         &mut self,
         id: NodeId,
@@ -777,7 +792,24 @@ impl Building<'_, '_> {
             Some((rest, _)) => (rest, self.surface),
             None => (self.spot.snapped(placing.within(group)), self.bounds),
         };
-        let shown_bounds = std::mem::replace(&mut self.bounds, bounds);
+        let cut = group
+            .clip
+            .map(|clip| (clip, self.spot.physical(placed.rect(clip.rect))));
+        // Pictured in tiles, what is in it may show anywhere the tiles that
+        // show reach, and is drawn that far: else what is at the edge of
+        // what shows would change as it moves, and every tile it is in.
+        let widest = group.clip.map_or([0.0; 4], |clip| {
+            [clip.fade.x, clip.fade.x, clip.fade.y, clip.fade.y]
+        });
+        let tiles = (resize.is_none()
+            && look(group, placed, self.spot, self.painting, widest).cut_only())
+        .then(|| self.tiles_origin(node.children(), placed))
+        .zip(cut)
+        .map(|(origin, (_, cut))| (origin.unwrap_or(cut.loc), cut));
+        let within = tiles
+            .and_then(|(origin, cut)| layer::tiles_cover(origin, cut, bounds))
+            .unwrap_or(bounds);
+        let shown_bounds = std::mem::replace(&mut self.bounds, within);
         let panes_before = self.glass.len();
         // What is in it goes straight into `drawn`, so that an element is
         // not copied again at every group above it.
@@ -792,22 +824,26 @@ impl Building<'_, '_> {
             }
         }
         let mut fade = [0.0; 4];
-        let cut = group
-            .clip
-            .map(|clip| (clip, self.spot.physical(placed.rect(clip.rect))));
         if let Some((clip, cut)) = cut {
             let widths = (
                 f64::from(clip.fade.x) * placed.scale.0 * self.spot.scale.x,
                 f64::from(clip.fade.y) * placed.scale.1 * self.spot.scale.y,
             );
             fade = faded_sides(&drawn[first..], &self.cuts[cuts..], cut, widths);
+        }
+        let look = look(group, placed, self.spot, self.painting, fade);
+        let pictured = resize.is_none() && look.cut_only();
+        if let Some((_, cut)) = cut {
+            // Tiles are cut as they are shown, and hold what is in them
+            // whole; glass under them is cut square with them.
             for element in &mut drawn[first..] {
-                element.clip_to(cut);
+                if !pictured || self.glass.iter().any(|pane| pane.id == element.id) {
+                    element.clip_to(cut);
+                }
             }
         }
         self.cuts.truncate(cuts);
         self.cuts.extend(cut.map(|(_, cut)| cut));
-        let look = look(group, placed, self.spot, self.painting, fade);
         if resize.is_none() && look.plain() && !(group.opacity < 1.0 && drawn.len() - first > 1) {
             if group.opacity < 1.0 {
                 for element in &mut drawn[first..] {
@@ -833,11 +869,9 @@ impl Building<'_, '_> {
         inner.reverse();
         self.rasterize();
         let layer = self.layers.of(id, self.painting.now);
-        let whole = resize.is_some();
-        let elements = if whole || !look.cut_only() {
-            layer.elements(self.renderer, inner, &look, bounds, whole)
-        } else {
-            layer.tiled(self.renderer, &inner, &look, bounds)
+        let elements = match tiles.filter(|_| pictured) {
+            Some((origin, _)) => layer.tiled(self.renderer, &inner, &look, origin, bounds),
+            None => layer.elements(self.renderer, inner, &look, bounds, resize.is_some()),
         };
         match elements {
             Ok(mut elements) => {
@@ -1622,6 +1656,188 @@ mod tests {
                 "the frame shows what the canvas drawn alone at {drawn_alone:?} drew"
             );
         }
+    }
+
+    fn scrolled(scrolled: f32) -> Model {
+        let id = |number| NodeId(std::num::NonZeroU32::new(number).expect("not zero"));
+        let view = Group {
+            translation: At { x: 0.0, y: 50.0 },
+            clip: Some(meridian_canvas::Clip {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 300.0,
+                    height: 400.0,
+                },
+                radii: [0.0; 4],
+                fade: At { x: 0.0, y: 24.0 },
+            }),
+            ..Group::default()
+        };
+        let rows: Vec<NodeId> = (0..30).map(|row| id(3 + row)).collect();
+        let mut edits = vec![
+            meridian_canvas::Edit::Size {
+                width: 300,
+                height: 500,
+            },
+            meridian_canvas::Edit::Node {
+                id: id(1),
+                node: NodeData::Group(view),
+            },
+            meridian_canvas::Edit::Node {
+                id: id(2),
+                node: NodeData::Group(content(scrolled)),
+            },
+            meridian_canvas::Edit::Node {
+                id: id(40),
+                node: NodeData::Group(Group {
+                    clip: Some(meridian_canvas::Clip {
+                        rect: Rect {
+                            x: 10.0,
+                            y: 0.0,
+                            width: 280.0,
+                            height: 1974.0,
+                        },
+                        radii: [12.0; 4],
+                        fade: At { x: 0.0, y: 0.0 },
+                    }),
+                    ..Group::default()
+                }),
+            },
+        ];
+        for (row, &node) in rows.iter().enumerate() {
+            let shade = row as f32 / 30.0;
+            edits.push(meridian_canvas::Edit::Node {
+                id: node,
+                node: NodeData::Rectangle(Filled {
+                    rect: Rect {
+                        x: 10.0,
+                        y: row as f32 * 66.0,
+                        width: 280.0,
+                        height: 60.0,
+                    },
+                    radii: [8.0; 4],
+                    color: [shade, 0.0, 1.0 - shade, 1.0],
+                    bottom: None,
+                    border: None,
+                }),
+            });
+        }
+        edits.extend([
+            meridian_canvas::Edit::Children {
+                group: id(40),
+                children: rows,
+            },
+            meridian_canvas::Edit::Children {
+                group: id(2),
+                children: vec![id(40)],
+            },
+            meridian_canvas::Edit::Children {
+                group: id(1),
+                children: vec![id(2)],
+            },
+            meridian_canvas::Edit::Root(Some(id(1))),
+        ]);
+        let mut model = Model::default();
+        let mut effects = Vec::new();
+        for edit in edits {
+            model.tree.apply(edit, &mut effects).expect("applied");
+        }
+        model
+    }
+
+    fn content(scrolled: f32) -> Group {
+        Group {
+            translation: At {
+                x: 0.0,
+                y: -scrolled,
+            },
+            clip: Some(meridian_canvas::Clip {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 300.0,
+                    height: 1974.0,
+                },
+                radii: [0.0; 4],
+                fade: At { x: 0.0, y: 0.0 },
+            }),
+            ..Group::default()
+        }
+    }
+
+    fn pictures(elements: &[OutputElement]) -> Vec<(*const scene::History, u64)> {
+        elements
+            .iter()
+            .filter_map(|element| match &element.draw {
+                scene::Draw::Texture(sampled)
+                | scene::Draw::Effect {
+                    input: scene::Input::Texture(sampled),
+                    ..
+                } => sampled
+                    .content
+                    .as_ref()
+                    .map(|content| (std::rc::Rc::as_ptr(&content.history), content.count)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_scroll_view_shows_its_content_from_tiles_drawn_before_as_it_scrolls() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let (glyphs, icons, raster) = (Glyphs::default(), Icons::default(), RefCell::default());
+        let painting = Painting {
+            now: Instant::now(),
+            target: &Target::SDR,
+            area: None,
+            glyphs: &glyphs,
+            icons: &icons,
+            raster: &raster,
+            shape: None,
+            stretch: Scale::from(1.0),
+            drives: Drives::default(),
+            display: true,
+        };
+        let spot = Spot {
+            origin: Point::from((0.0, 0.0)),
+            scale: Scale::from(2.0),
+            alpha: 1.0,
+        };
+        let resources = Resources::default();
+        let mut model = scrolled(0.0);
+        let mut seen = Vec::new();
+        let mut last = Vec::new();
+        for step in 0..12 {
+            let moved = meridian_canvas::Edit::Node {
+                id: NodeId(std::num::NonZeroU32::new(2).expect("not zero")),
+                node: NodeData::Group(content(40.0 + step as f32 * 7.5)),
+            };
+            model.tree.apply(moved, &mut Vec::new()).expect("applied");
+            last = elements(&mut model, &resources, &mut gpu.renderer, spot, painting);
+            seen.push(pictures(&last));
+        }
+        // Moved by whole pixels, the tiles drawn are shown again; one is
+        // drawn only as more of the content comes into the view.
+        let drawn_again: usize = seen
+            .windows(2)
+            .map(|pair| {
+                pair[1]
+                    .iter()
+                    .filter(|picture| !pair[0].contains(picture))
+                    .count()
+            })
+            .sum();
+        assert!(
+            drawn_again <= 2,
+            "{drawn_again} pictures drawn again in 11 steps"
+        );
+        let mut fresh = scrolled(40.0 + 11.0 * 7.5);
+        let expected = elements(&mut fresh, &resources, &mut gpu.renderer, spot, painting);
+        assert!(
+            shown(&mut gpu, last) == shown(&mut gpu, expected),
+            "scrolled, it shows what it shows drawn there at once"
+        );
     }
 
     fn within(

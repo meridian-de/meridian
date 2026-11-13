@@ -459,9 +459,11 @@ impl Layer {
 
     /// The group's elements, topmost first, from what is in it, topmost
     /// first, for a group its look only cuts and fades: its picture in
-    /// tiles over its clip, those that show within `bounds` drawn where
-    /// they changed and cut to them. Those near enough to come into sight
-    /// again are kept.
+    /// tiles laid from `origin`, which moves with what is in it, those that
+    /// show within `bounds` drawn where they changed and shown cut to the
+    /// clip. What is in it comes uncut by the clip, so that a tile holds
+    /// the same while it moves past the clip's edges. Those near enough to
+    /// come into sight again are kept.
     ///
     /// # Errors
     /// When the GPU has no memory for what it draws into, or fails.
@@ -470,6 +472,7 @@ impl Layer {
         renderer: &mut Renderer,
         inner: &[OutputElement],
         look: &Look,
+        origin: Point<i32, Physical>,
         bounds: Rectangle<i32, Physical>,
     ) -> Result<Vec<OutputElement>, VulkanError> {
         self.drawn = None;
@@ -479,32 +482,28 @@ impl Layer {
             self.tiles.clear();
             return Ok(Vec::new());
         };
-        let clip = shape.to_i32_up();
+        let cut = whole_pixels(shape);
+        let grid = Grid { origin, cut };
         let near = grown(bounds, TILE);
         self.tiles
-            .retain(|&at, _| tile(clip, at).is_some_and(|rect| rect.overlaps(near)));
-        let Some(seen) = clip.intersection(bounds) else {
+            .retain(|&at, _| grid.tile(at).is_some_and(|rect| rect.overlaps(near)));
+        let Some(seen) = cut.intersection(bounds) else {
             return Ok(Vec::new());
         };
-        let first = (
-            (seen.loc.x - clip.loc.x) / TILE,
-            (seen.loc.y - clip.loc.y) / TILE,
-        );
-        let last = (
-            (seen.loc.x + seen.size.w - 1 - clip.loc.x) / TILE,
-            (seen.loc.y + seen.size.h - 1 - clip.loc.y) / TILE,
-        );
+        let (first, last) = grid.over(seen);
         let mut elements = Vec::new();
         for down in first.1..=last.1 {
             for across in first.0..=last.0 {
-                let Some(rect) = tile(clip, (across, down)) else {
+                let Some(rect) = grid.tile((across, down)) else {
                     continue;
                 };
                 let offset = Point::from((-rect.loc.x, -rect.loc.y));
+                // Each cut by only what of its clip crosses the tile, for
+                // the tile to be the same while edges away from it move.
                 let within: Vec<_> = inner
                     .iter()
                     .filter(|element| element.area().is_some_and(|area| area.overlaps(rect)))
-                    .map(|element| element.clone().moved(offset))
+                    .map(|element| element.clone().clipped(rect).moved(offset))
                     .collect();
                 if within.is_empty() {
                     self.tiles.remove(&(across, down));
@@ -534,7 +533,11 @@ impl Layer {
                     faded(sampled, rect, look.clip, look.fade, None),
                 );
                 element.alpha = look.opacity;
-                elements.push(element.clipped(bounds));
+                // Cut by only what of the clip crosses the tile: a tile is
+                // the same while edges of the clip away from it move.
+                if let Some(shown) = seen.intersection(rect) {
+                    elements.push(element.clipped(shown));
+                }
             }
         }
         Ok(elements)
@@ -595,12 +598,64 @@ impl Layer {
     }
 }
 
-fn tile(
-    clip: Rectangle<i32, Physical>,
-    (across, down): (i32, i32),
+fn whole_pixels(shape: Rectangle<f64, Physical>) -> Rectangle<i32, Physical> {
+    let loc = shape.loc.to_i32_round();
+    let end = (shape.loc + shape.size).to_i32_round();
+    Rectangle::new(loc, (end - loc).to_size())
+}
+
+struct Grid {
+    origin: Point<i32, Physical>,
+    cut: Rectangle<i32, Physical>,
+}
+
+/// What the tiles of a picture laid from `origin` over the clip `cut`
+/// that show within `bounds` cover; none where nothing of it shows.
+pub fn tiles_cover(
+    origin: Point<i32, Physical>,
+    cut: Rectangle<i32, Physical>,
+    bounds: Rectangle<i32, Physical>,
 ) -> Option<Rectangle<i32, Physical>> {
-    let loc = (clip.loc.x + across * TILE, clip.loc.y + down * TILE);
-    Rectangle::new(loc.into(), (TILE, TILE).into()).intersection(clip)
+    let grid = Grid { origin, cut };
+    let (first, last) = grid.over(cut.intersection(bounds)?);
+    Some(grid.tile(first)?.merge(grid.tile(last)?))
+}
+
+impl Grid {
+    fn over(&self, seen: Rectangle<i32, Physical>) -> ((i32, i32), (i32, i32)) {
+        let cell = |x: i32, y: i32| {
+            (
+                (x - self.origin.x).div_euclid(TILE),
+                (y - self.origin.y).div_euclid(TILE),
+            )
+        };
+        (
+            cell(seen.loc.x, seen.loc.y),
+            cell(seen.loc.x + seen.size.w - 1, seen.loc.y + seen.size.h - 1),
+        )
+    }
+
+    fn tile(&self, (across, down): (i32, i32)) -> Option<Rectangle<i32, Physical>> {
+        let (x, width) = span(
+            self.origin.x + across * TILE,
+            self.origin.x == self.cut.loc.x,
+            (self.cut.loc.x, self.cut.size.w),
+        )?;
+        let (y, height) = span(
+            self.origin.y + down * TILE,
+            self.origin.y == self.cut.loc.y,
+            (self.cut.loc.y, self.cut.size.h),
+        )?;
+        Some(Rectangle::new((x, y).into(), (width, height).into()))
+    }
+}
+
+fn span(start: i32, cut: bool, (from, length): (i32, i32)) -> Option<(i32, i32)> {
+    if !cut {
+        return Some((start, TILE));
+    }
+    let (start, end) = (start.max(from), (start + TILE).min(from + length));
+    (end > start).then_some((start, end - start))
 }
 
 fn picture(
@@ -1038,12 +1093,88 @@ mod tests {
         for step in 0..12 {
             let (rows, look) = column(100 - step * 8);
             let elements = layer
-                .tiled(&mut gpu.renderer, &rows, &look, whole)
+                .tiled(
+                    &mut gpu.renderer,
+                    &rows,
+                    &look,
+                    (20, 100 - step * 8).into(),
+                    whole,
+                )
                 .expect("the layer draws");
             pictures.push(counts(&elements));
         }
         // Moved by whole pixels, what was drawn is shown from where it was
         // drawn; a picture is drawn only where more of the column shows.
+        let drawn_again: usize = pictures
+            .windows(2)
+            .map(|pair| {
+                pair[1]
+                    .iter()
+                    .filter(|seen| !pair[0].contains(seen))
+                    .count()
+            })
+            .sum();
+        assert!(
+            drawn_again <= 1,
+            "{drawn_again} pictures drawn again in 11 steps"
+        );
+    }
+
+    #[test]
+    fn content_scrolled_within_a_still_clip_is_shown_from_the_tiles_it_was_drawn_in() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let ids: Vec<Id> = (0..30).map(|_| Id::new()).collect();
+        // Rows 2000 pixels tall scrolled up through a still view, faded at
+        // its top and bottom.
+        let view = Rectangle::<f64, Physical>::new((20.0, 40.0).into(), (280.0, 600.0).into());
+        let look = Look {
+            clip: Some((view, Radii::all(0.0))),
+            blur: (0.0, 0.0),
+            brightness: 1.0,
+            saturation: 1.0,
+            fade: [0.0, 0.0, 24.0, 24.0],
+            shadows: Vec::new(),
+            opacity: 1.0,
+        };
+        let rows = |top: i32| -> Vec<OutputElement> {
+            ids.iter()
+                .enumerate()
+                .map(|(row, &id)| {
+                    let shade = row as f32 / 30.0;
+                    Element::new(
+                        id,
+                        Rectangle::new(
+                            (20, top + i32::try_from(row).unwrap() * 66).into(),
+                            (280, 60).into(),
+                        ),
+                        Draw::Solid([shade, 0.0, 1.0 - shade, 1.0]),
+                    )
+                })
+                .collect()
+        };
+        let whole = Rectangle::from_size(Size::from(SIZE));
+        let mut layer = Layer::default();
+        let mut pictures = Vec::new();
+        for step in 0..12 {
+            let top = 40 - step * 8;
+            let elements = layer
+                .tiled(
+                    &mut gpu.renderer,
+                    &rows(top),
+                    &look,
+                    (20, top).into(),
+                    whole,
+                )
+                .expect("the layer draws");
+            for element in &elements {
+                let area = element.area().expect("a tile shows");
+                assert!(
+                    area.intersection(whole_pixels(view)) == Some(area),
+                    "{area:?} is cut to the view"
+                );
+            }
+            pictures.push(counts(&elements));
+        }
         let drawn_again: usize = pictures
             .windows(2)
             .map(|pair| {
