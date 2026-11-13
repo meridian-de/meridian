@@ -72,9 +72,9 @@ impl Backend {
     }
 
     /// Plays `feel` on the device's vibration motor, where it has one.
-    pub fn feel(&self, feel: crate::haptics::Feel) {
+    pub fn feel(&mut self, feel: crate::haptics::Feel) {
         if let Self::Tty(tty) = self
-            && let Some(motor) = &tty.motor
+            && let Some(motor) = &mut tty.motor
         {
             motor.play(feel);
         }

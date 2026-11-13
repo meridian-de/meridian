@@ -224,6 +224,40 @@ the device sleeps, it wakes the device the same way; whether it can depends
 on its driver. Neither lights the screen while the proximity sensor, where
 iio-sensor-proxy tells of one, reads something near it, as in a pocket.
 
+## Vibration
+
+On a device with a vibration motor, keys, long presses, gestures passing the
+point where they act and switches give a short tick, and notifications buzz;
+each kind and the strength are on the Sound page. The motor is the input
+device that does force feedback and has no keys or axes, so a gamepad that
+rumbles is never taken for it. Meridian opens it itself through logind.
+
+What it plays follows what the driver can do. Most drivers get short pulses
+of a sine, else of a constant force, else of a rumble; a motor that only
+rumbles is usually one that spins, so its ticks are at least 30 ms long to
+give it time to get going. A driver Meridian has a profile for plays clicks
+worked out for its board instead: so far that is `qcom-spmi-haptics`, whose
+clicks are a few cycles at the motor's resonance with a brake at the end, at
+about 3.6 V for a key, 5 V for a switch or a gesture and 6 V for a long press.
+Its buzzes stay at the rated voltage. The kernel caps the voltage and keeps
+the motor within its heat budget whatever Meridian asks.
+
+A board tunes its clicks through udev properties on the motor's input
+device, which its support package can set in a rule:
+
+```
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="qcom-spmi-haptics", \
+  ENV{MERIDIAN_HAPTICS_SOFT_MV}="3800"
+```
+
+`MERIDIAN_HAPTICS_RESONANCE_HZ` is the motor's resonance (165 Hz when
+nothing tells it; the board's device tree, where it gives the motor's
+period, comes first). `MERIDIAN_HAPTICS_SOFT_MV`, `MERIDIAN_HAPTICS_FIRM_MV`
+and `MERIDIAN_HAPTICS_STRONG_MV` are the peak voltages of the key, switch
+and long-press clicks, and `MERIDIAN_HAPTICS_BRAKE` is the brake's share of
+full drive, from 0 to 1 (0.6 by default). A value that cannot be read is
+left out with a warning in the log.
+
 ## The on-screen keyboard
 
 `meridian-keyboard` shows the keys on a plate along the bottom of the built-in

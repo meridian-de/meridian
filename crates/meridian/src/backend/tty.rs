@@ -2231,12 +2231,18 @@ where
 }
 
 fn open_motor(session: &Session, strength: f64) -> Option<motor::Motor> {
-    let (path, wave, gain) = motor::found(Path::new("/sys/class/input"))?;
+    let (path, drive, gain) = motor::found(Path::new("/sys/class/input"), udev_property)?;
     let fd = session
         .open_device(&path)
         .inspect_err(|error| warn!("the motor at {} is not opened: {error}", path.display()))
         .ok()?;
-    motor::Motor::open(fd, path, wave, gain, strength)
+    motor::Motor::open(fd, path, &drive, gain, strength)
         .map_err(|fd| session.close_device(fd))
         .ok()
+}
+
+fn udev_property(syspath: &Path, key: &str) -> Option<String> {
+    let device = udev::Device::from_syspath(&std::fs::canonicalize(syspath).ok()?).ok()?;
+    let value = device.property_value(key)?;
+    Some(value.to_string_lossy().into_owned())
 }
