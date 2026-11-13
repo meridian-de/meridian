@@ -814,6 +814,28 @@ fn apps_found_on_a_mobile_display_are_icons_over_the_field() {
     wait_until("Alpha started", || searching.launches(ALPHA) == 1);
 }
 
+#[test]
+fn an_app_found_on_a_mobile_display_brings_back_its_window() {
+    let searching = mobile();
+    let compositor = searching.session.compositor();
+    let _beta = Window::open(compositor, BETA);
+    let beta = compositor.wait_window(BETA).id;
+    let _other = Window::open(compositor, "Something else");
+    compositor.wait_window("Something");
+    wait_until("the other window in front", || {
+        !compositor.window(beta).focused
+    });
+    compositor.chord(&["Super_L", "x"]);
+    wait_until("the sheet", || sheet(&searching).is_some());
+    compositor.settle();
+    compositor.type_text("beta");
+    compositor.settle();
+    compositor.key("Return", KeyAction::Tap);
+    wait_until("Beta's window in front", || compositor.window(beta).focused);
+    wait_until("the sheet gone", || sheet(&searching).is_none());
+    assert_eq!(searching.launches(BETA), 0);
+}
+
 const FIRST_OF_TWO: (i32, i32) = (503, 690);
 const ONLY_ONE: (i32, i32) = (640, 690);
 

@@ -366,14 +366,22 @@ impl Card {
     }
 
     fn start_suggested(&mut self, index: usize) {
-        let Some(app) = self.suggested.get(index) else {
+        let Some(app) = self.suggested.get(index).cloned() else {
             return;
         };
-        apps::launch(app, false);
+        self.start(&app);
+        self.done();
+    }
+
+    fn start(&self, app: &gio_unix::DesktopAppInfo) {
+        if self.display().is_some_and(|display| display.mobile) {
+            apps::bring_up(&self.shell, app);
+        } else {
+            apps::launch(app, false);
+        }
         if let Some(settings) = &self.settings {
             remember_started(settings, app);
         }
-        self.done();
     }
 
     fn show(&mut self) {
@@ -582,12 +590,7 @@ impl Card {
             return;
         };
         match &hit.opens {
-            Opens::App(app) => {
-                apps::launch(app, false);
-                if let Some(settings) = &self.settings {
-                    remember_started(settings, app);
-                }
-            }
+            Opens::App(app) => self.start(app),
             Opens::Sum(result) => self.shell.wayland.copy(result),
             Opens::Window(id) => self.shell.wayland.activate(*id),
             Opens::Page(page) => apps::open_settings_page(page),
