@@ -8,11 +8,9 @@ use gio::prelude::*;
 use glib::{Variant, VariantDict};
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Paint, Sender, Side, Sides, Steps, View, action_row, boxed_list, column, combo_row,
-    entry, entry_row, expander_row, form_dialog, label, overlay, popover_card, preferences_group,
-    preferences_page, spin_row,
-    style::{DIM, Style},
-    switch_row,
+    Align, Sender, Side, Sides, Steps, View, action_row, boxed_list, column, combo_row, entry,
+    entry_row, expander_row, form_dialog, label, overlay, paint, popover_card, preferences_group,
+    preferences_page, spin_row, style::DIM, switch_row,
 };
 use serde::Deserialize;
 
@@ -429,7 +427,7 @@ impl Page for Rules {
         }
     }
 
-    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let Some(settings) = &self.settings else {
             return preferences_page([]);
         };
@@ -438,7 +436,6 @@ impl Page for Rules {
             .enumerate()
             .map(|(index, rule)| {
                 action_row(
-                    style,
                     rule.title(),
                     rule.describe(),
                     [],
@@ -465,13 +462,13 @@ impl Page for Rules {
                 "Where and how the windows of an app open; a later rule wins over an earlier one",
             ),
             Some(add),
-            (!rows.is_empty()).then(|| boxed_list(style, false, None, rows)),
+            (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
         )
         .key("rules")])
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         let form = self.form.as_ref()?;
         let rule = &form.rule;
         let field = |field: Field, title: String, text: &str, suffix: Option<View<Shown>>| {
@@ -486,7 +483,6 @@ impl Page for Rules {
                 typed
             };
             entry_row(
-                style,
                 title,
                 form.focused == Some(field),
                 text.is_empty(),
@@ -502,7 +498,6 @@ impl Page for Rules {
                 .map_or_else(|| value.to_string(), str::to_owned);
             let edited = id.clone();
             spin_row(
-                style,
                 title,
                 subtitle,
                 &text,
@@ -519,14 +514,8 @@ impl Page for Rules {
             .key(format!("{number:?}"))
         };
         let flag = |flag: Flag, title: String, subtitle: String, on: bool| {
-            switch_row(
-                style,
-                title,
-                subtitle,
-                on,
-                Shown::WindowRules(Message::Flip(flag)),
-            )
-            .key(format!("{flag:?}"))
+            switch_row(title, subtitle, on, Shown::WindowRules(Message::Flip(flag)))
+                .key(format!("{flag:?}"))
         };
         let pair =
             |flag: Flag, title: String, subtitle: String, on: bool, rows: [View<Shown>; 2]| {
@@ -541,7 +530,6 @@ impl Page for Rules {
                     ]))
                 };
                 expander_row(
-                    style,
                     title,
                     subtitle,
                     [],
@@ -563,7 +551,7 @@ impl Page for Rules {
         );
         if ui.is_open(PICKS) {
             pick = pick
-                .popover(Side::Bottom, picks(style, form.windows.as_deref()))
+                .popover(Side::Bottom, picks(form.windows.as_deref()))
                 .on_popover_dismissed(Shown::Dismiss);
         }
         let large = Steps::new(1.0, 16384.0, 10.0);
@@ -574,7 +562,6 @@ impl Page for Rules {
                 gettext("Windows matching all three; leave one empty to match any"),
                 None,
                 [boxed_list(
-                    style,
                     false,
                     None,
                     [
@@ -595,7 +582,6 @@ impl Page for Rules {
                 "",
                 None,
                 [boxed_list(
-                    style,
                     false,
                     None,
                     [
@@ -659,7 +645,6 @@ impl Page for Rules {
                 "",
                 None,
                 [boxed_list(
-                    style,
                     false,
                     None,
                     [
@@ -690,7 +675,6 @@ impl Page for Rules {
                         ),
                         either(
                             ui,
-                            style,
                             "rule:titlebar",
                             gettext("Titlebar"),
                             gettext("Always or never, the desktop draws the window's frame"),
@@ -700,7 +684,6 @@ impl Page for Rules {
                         ),
                         either(
                             ui,
-                            style,
                             "rule:shadow",
                             gettext("Shadow and Corners"),
                             gettext("Always or never, the desktop rounds and shades it"),
@@ -717,7 +700,6 @@ impl Page for Rules {
                 "",
                 None,
                 [boxed_list(
-                    style,
                     false,
                     None,
                     [flag(
@@ -736,7 +718,6 @@ impl Page for Rules {
             (gettext("Add Rule"), gettext("Add"))
         };
         Some(form_dialog(
-            style,
             title,
             DIALOG_WIDTH,
             (gettext("Cancel"), Shown::WindowRules(Message::Cancel)),
@@ -752,7 +733,6 @@ impl Page for Rules {
 #[expect(clippy::too_many_arguments, reason = "what the row shows and tells")]
 fn either(
     ui: &Ui,
-    style: &Style,
     id: &str,
     title: String,
     subtitle: String,
@@ -763,7 +743,6 @@ fn either(
     let values = [None, Some(true), Some(false)];
     let at = values.iter().position(|kept| *kept == value).unwrap_or(0);
     combo_row(
-        style,
         title,
         subtitle,
         &[left, gettext("Always"), gettext("Never")],
@@ -781,7 +760,7 @@ fn either(
     .key(id.to_owned())
 }
 
-fn picks(style: &Style, windows: Option<&[OpenWindow]>) -> View<Shown> {
+fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
     let list = match windows {
         None => overlay([meridian_toolkit::spinner().align(Align::Center, Align::Center)])
             .least(0.0, 48.0),
@@ -823,8 +802,8 @@ fn picks(style: &Style, windows: Option<&[OpenWindow]>) -> View<Shown> {
             })])
             .least(0.0, 50.0)
             .radius(6.0)
-            .hovered_fill(Paint::Current(style.row_hover()))
-            .pressed_fill(Paint::Current(style.list_row().pressed))
+            .hovered_fill(paint::ROW_HOVER)
+            .pressed_fill(paint::LIST_ROW_PRESSED)
             .on_press(Shown::Both(Rc::from([
                 Shown::Dismiss,
                 Shown::WindowRules(Message::Picked(window.clone())),
@@ -833,7 +812,6 @@ fn picks(style: &Style, windows: Option<&[OpenWindow]>) -> View<Shown> {
         .arrows(),
     };
     popover_card(
-        style,
         meridian_toolkit::scroll(meridian_toolkit::Axis::Down, list)
             .grows_to(PICKS_HEIGHT)
             .least(PICKS_WIDTH, 0.0),

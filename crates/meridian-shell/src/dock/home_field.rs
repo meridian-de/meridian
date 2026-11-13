@@ -4,10 +4,7 @@
 //! takes the presses the dock would.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::{
-    Align, Sides, View, icon, label, overlay, row,
-    style::{Style, Tier},
-};
+use meridian_toolkit::{Align, Sides, View, icon, label, overlay, row, style::Tier};
 
 use super::{Message, Row, view::OnSurface};
 use crate::{app_grid::HomeCells, search_card, session};
@@ -30,12 +27,7 @@ impl Row {
         }
     }
 
-    pub(super) fn home_field(
-        &self,
-        style: &Style,
-        height: f32,
-        on: OnSurface,
-    ) -> Option<View<Message>> {
+    pub(super) fn home_field(&self, height: f32, on: OnSurface) -> Option<View<Message>> {
         if self.home_field_room() == 0.0 {
             return None;
         }
@@ -57,7 +49,7 @@ impl Row {
         });
         let pill = overlay([content])
             .radius(FIELD / 2.0)
-            .part(style, Tier::Bar)
+            .part(Tier::Bar)
             .on_press(Message::HomeSearch)
             .solid();
         let left = ((length - width) / 2.0).floor();

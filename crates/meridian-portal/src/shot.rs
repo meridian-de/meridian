@@ -5,8 +5,8 @@
 use futures_channel::oneshot;
 use meridian_toolkit::meridian::OutputPictures;
 use meridian_toolkit::{
-    Align, App, Component, CopyError, Display, Image, Output, Pixels, Surface, copy, image,
-    overlay, style::Style,
+    Align, App, Component, Context, CopyError, Display, Image, Output, Pixels, Surface, copy,
+    image, overlay,
 };
 
 /// Why the desktop could not be pictured.
@@ -79,7 +79,7 @@ impl Component for Desktop {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         if self.told.is_none() || self.pictures.iter().any(Option::is_none) {
             return Vec::new();
         }

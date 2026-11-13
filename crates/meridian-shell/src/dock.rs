@@ -21,10 +21,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
-use meridian_toolkit::{
-    App, Component, Output, Sender, Surface, Timer,
-    style::{Choices, Style},
-};
+use meridian_toolkit::{App, Component, Context, Output, Sender, Surface, Timer, style::Choices};
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use self::{
@@ -1190,7 +1187,8 @@ impl Component for Row {
         self.settle();
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, cx: &Context) -> Vec<Surface<Message>> {
+        let style = cx.style();
         vec![self.surface_view(style)]
     }
 }

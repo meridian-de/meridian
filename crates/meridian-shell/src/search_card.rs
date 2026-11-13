@@ -21,10 +21,10 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
-    MenuItem, Output, Paint, Sender, Sides, Spring, Surface, View, column, empty, entry, icon,
-    label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
-    style::{Choices, Style, Tier},
+    Align, Anchor, App, Axis, Component, Context, KeyboardInteractivity, Keysym, Layer,
+    LayerOptions, MenuItem, Output, Paint, Sender, Sides, Spring, Surface, View, column, empty,
+    entry, icon, label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
+    style::{Choices, Tier},
 };
 
 use crate::{
@@ -698,10 +698,10 @@ impl Card {
         })
     }
 
-    fn parts(&self, style: &Style, width: f32, grows_to: Option<f32>) -> Vec<View<Message>> {
+    fn parts(&self, width: f32, grows_to: Option<f32>) -> Vec<View<Message>> {
         let mut parts = vec![self.field()];
         if self.listed {
-            let results = self.results(style, width, grows_to);
+            let results = self.results(width, grows_to);
             // Emptied, or before the card is drawn, the rows fold away
             // into the field, as the card closes over them.
             let results = if self.drawn && self.finding() {
@@ -718,18 +718,18 @@ impl Card {
         parts
     }
 
-    fn card(&self, style: &Style, width: f32) -> View<Message> {
-        let parts = self.parts(style, width, Some(LIST_HEIGHT));
+    fn card(&self, width: f32) -> View<Message> {
+        let parts = self.parts(width, Some(LIST_HEIGHT));
         // Cut to the card inside it, which would cut off its own shadow.
         let inside = column(parts).radius(RADIUS).clip().animate(Spring::SWIFT);
         overlay([inside])
             .least(width, 0.0)
             .radius(RADIUS)
-            .part(style, Tier::Card)
+            .part(Tier::Card)
             .animate(Spring::SWIFT)
     }
 
-    fn placed_card(&self, style: &Style, overview: bool) -> View<Message> {
+    fn placed_card(&self, overview: bool) -> View<Message> {
         #[expect(
             clippy::cast_precision_loss,
             reason = "sizes of displays are well within f32"
@@ -740,7 +740,7 @@ impl Card {
                 (output.height as f32 * TOP).round(),
             )
         });
-        let card = self.card(style, width);
+        let card = self.card(width);
         let card = if overview {
             card.solid()
         } else {
@@ -752,19 +752,19 @@ impl Card {
         })
     }
 
-    fn results(&self, style: &Style, width: f32, grows_to: Option<f32>) -> View<Message> {
+    fn results(&self, width: f32, grows_to: Option<f32>) -> View<Message> {
         let list = if self.hits.is_empty() {
             label(gettext("Nothing found"))
                 .opacity(NONE_OPACITY)
                 .least(0.0, ROW)
                 .align(Align::Center, Align::Center)
         } else {
-            let (hits, selected, style) = (Rc::clone(&self.hits), self.selected, *style);
+            let (hits, selected) = (Rc::clone(&self.hits), self.selected);
             lazy_grid(
                 1,
                 hits.len(),
                 (width - 2.0 * ROWS_PADDING, ROW),
-                move |at| hit_row(&style, &hits[at], at, at == selected),
+                move |at| hit_row(&hits[at], at, at == selected),
             )
             .brought_into_sight(selected, selected, self.sight)
         };
@@ -776,7 +776,7 @@ impl Card {
         }
     }
 
-    fn menu(&self, style: &Style) -> Option<View<Message>> {
+    fn menu(&self) -> Option<View<Message>> {
         let (at, x, y) = self.menu?;
         let app = self.hits.get(at).and_then(Hit::app)?;
         let mobile = self.mobile_settings();
@@ -793,12 +793,7 @@ impl Card {
             Vec::new(),
             move |choice| Message::AppChose(at, choice),
         );
-        Some(menu_at(
-            (x, y),
-            true,
-            menu(style, sections),
-            Message::MenuClosed,
-        ))
+        Some(menu_at((x, y), true, menu(sections), Message::MenuClosed))
     }
 }
 
@@ -835,17 +830,17 @@ impl Component for Card {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         if !self.shown {
             return Vec::new();
         }
         let overview = self.way == Way::Overview;
         let sheet = self.sheet_on();
         let mut layers = vec![match sheet {
-            Some(_) => self.sheet(style).holds_presses(),
-            None => self.placed_card(style, overview),
+            Some(_) => self.sheet().holds_presses(),
+            None => self.placed_card(overview),
         }];
-        layers.extend(self.menu(style));
+        layers.extend(self.menu());
         let root = overlay(layers);
         let root = if overview {
             root
@@ -889,7 +884,7 @@ fn themed(name: &str) -> gio::Icon {
     gio::ThemedIcon::new(name).upcast()
 }
 
-fn hit_row(style: &Style, hit: &Hit, at: usize, chosen: bool) -> View<Message> {
+fn hit_row(hit: &Hit, at: usize, chosen: bool) -> View<Message> {
     let size = if hit.symbolic() { SYMBOL } else { ICON };
     let mut named = vec![
         label(hit.title.clone())
@@ -920,7 +915,7 @@ fn hit_row(style: &Style, hit: &Hit, at: usize, chosen: bool) -> View<Message> {
     });
     let row = overlay([content])
         .radius(ROW_RADIUS)
-        .list_item(style, chosen)
+        .list_item(chosen)
         .on_press(Message::Chose(at));
     if hit.app().is_some() {
         row.on_secondary_press(move |x, y| Message::Menu(at, x, y))

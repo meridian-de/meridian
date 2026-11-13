@@ -8,8 +8,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, action_row, boxed_list, combo_row, entry, entry_row,
-    form_dialog, icon, preferences_group, preferences_page, row, secret_entry, style::Style,
-    switch,
+    form_dialog, icon, preferences_group, preferences_page, row, secret_entry, switch,
 };
 
 use crate::{
@@ -129,7 +128,7 @@ impl Page for Wifi {
         }
     }
 
-    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let snapshot = self.nm.snapshot.borrow();
         let present = snapshot.wifi_device.is_some();
         let shown = present && snapshot.wifi_on;
@@ -138,7 +137,7 @@ impl Page for Wifi {
             (true, false) => gettext("Wi-Fi is off"),
             (true, true) => String::new(),
         };
-        let header = switch(style, snapshot.wifi_on)
+        let header = switch(snapshot.wifi_on)
             .accessible_name(gettext("Wi-Fi"))
             .sensitive(present)
             .on_press(told(Message::Switch(!snapshot.wifi_on)))
@@ -148,12 +147,12 @@ impl Page for Wifi {
         if shown && !snapshot.points.is_empty() {
             lists.push(
                 boxed_list(
-                    style,
                     false,
                     None,
-                    snapshot.points.iter().map(|point| {
-                        self.point_row(style, point, point.path == snapshot.active_point)
-                    }),
+                    snapshot
+                        .points
+                        .iter()
+                        .map(|point| self.point_row(point, point.path == snapshot.active_point)),
                 )
                 .key("networks"),
             );
@@ -161,11 +160,9 @@ impl Page for Wifi {
         if shown {
             lists.push(
                 boxed_list(
-                    style,
                     false,
                     None,
                     [button_row(
-                        style,
                         None,
                         gettext("Other Network…"),
                         told(Message::Hidden),
@@ -190,12 +187,10 @@ impl Page for Wifi {
                     gettext("Joined again whenever they are in reach"),
                     None,
                     [boxed_list(
-                        style,
                         false,
                         None,
                         snapshot.known.iter().map(|known| {
                             action_row(
-                                style,
                                 known.name.clone(),
                                 "",
                                 [],
@@ -216,16 +211,16 @@ impl Page for Wifi {
         self.shown = shown;
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         if let Some(hidden) = &self.hidden {
-            return Some(Self::hidden_dialog(ui, style, hidden));
+            return Some(Self::hidden_dialog(ui, hidden));
         }
-        self.details.as_ref()?.view(ui, style)
+        self.details.as_ref()?.view(ui)
     }
 }
 
 impl Wifi {
-    fn point_row(&self, style: &Style, point: &AccessPoint, active: bool) -> View<Shown> {
+    fn point_row(&self, point: &AccessPoint, active: bool) -> View<Shown> {
         let mut suffixes = Vec::new();
         if active {
             suffixes.push(icon("object-select-symbolic", 16.0));
@@ -240,7 +235,6 @@ impl Wifi {
             suffixes.push(self.details_button(&known));
         }
         action_row(
-            style,
             point.ssid.clone(),
             if active {
                 gettext("Connected")
@@ -268,7 +262,7 @@ impl Wifi {
         details_button(&known.path, &known.name, in_use)
     }
 
-    fn hidden_dialog(ui: &Ui, style: &Style, hidden: &Hidden) -> View<Shown> {
+    fn hidden_dialog(ui: &Ui, hidden: &Hidden) -> View<Shown> {
         let focused = ui.draft("wifi:ssid").is_some();
         let ssid = entry(&hidden.ssid)
             .on_input(|text| told(Message::HiddenName(text)))
@@ -284,7 +278,6 @@ impl Wifi {
             .align(Align::Fill, Align::Center);
         let mut rows = vec![
             entry_row(
-                style,
                 gettext("Network Name"),
                 focused,
                 hidden.ssid.is_empty(),
@@ -293,7 +286,6 @@ impl Wifi {
             )
             .key("ssid"),
             combo_row(
-                style,
                 gettext("Security"),
                 "",
                 &[
@@ -329,7 +321,6 @@ impl Wifi {
                 .align(Align::Fill, Align::Center);
             rows.push(
                 entry_row(
-                    style,
                     gettext("Password"),
                     focused,
                     hidden.password.is_empty(),
@@ -343,11 +334,10 @@ impl Wifi {
             "",
             gettext("A network that does not show its name"),
             None,
-            [boxed_list(style, false, None, rows)],
+            [boxed_list(false, None, rows)],
         )])
         .grows_to(ui.dialog_room());
         form_dialog(
-            style,
             gettext("Other Network"),
             DIALOG_WIDTH,
             (gettext("Cancel"), told(Message::CloseHidden)),

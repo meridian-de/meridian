@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Paint, View, action_row, color_chooser, color_of, empty, hex, parse_hex, style::Style,
+    Align, Paint, View, action_row, color_chooser, color_of, empty, hex, parse_hex,
 };
 
 use crate::{
@@ -100,13 +100,12 @@ impl EdgeStyle {
     }
 
     /// The Style row, and the Color row while the style is Solid.
-    pub fn rows(&self, ui: &Ui, style: &Style) -> Vec<View<Shown>> {
+    pub fn rows(&self, ui: &Ui) -> Vec<View<Shown>> {
         let Some(settings) = &self.settings else {
             return Vec::new();
         };
         let mut rows = vec![choices(
             ui,
-            style,
             settings,
             self.keys.style,
             gettext("Style"),
@@ -124,7 +123,6 @@ impl EdgeStyle {
                 .align(Align::Center, Align::Center);
             rows.push(
                 action_row(
-                    style,
                     gettext("Color"),
                     "",
                     [],
@@ -138,7 +136,7 @@ impl EdgeStyle {
     }
 
     /// The color chooser, while it is open.
-    pub fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    pub fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         if !self.choosing_color {
             return None;
         }
@@ -149,7 +147,6 @@ impl EdgeStyle {
             .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
         let (draft, told) = (self.draft, self.told);
         Some(color_chooser(
-            style,
             gettext("Choose a Color"),
             current,
             &text,

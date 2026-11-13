@@ -3,9 +3,11 @@
 //! done, and a choice of colors, with the shade dimming the window under
 //! all but the toast.
 
-use meridian_canvas::Point;
 use crate::i18n::gettext;
-use meridian_style::{DISABLED, Scheme, Style};
+use meridian_canvas::Point;
+use meridian_style::{DISABLED, Scheme};
+
+use crate::paint;
 
 use crate::access::Role;
 use crate::view::{
@@ -55,14 +57,15 @@ pub enum Answer {
 
 /// The window shaded under a dialog, which takes presses meant for what
 /// is under it, telling `dismissed` of one.
-pub fn shade<M: Clone>(style: &Style, dismissed: Option<M>) -> View<M> {
-    let alpha = match style.scheme {
-        Scheme::Light => 0.14,
-        Scheme::Dark => 0.5,
-    };
+pub fn shade<M: Clone>(dismissed: Option<M>) -> View<M> {
     let shade = empty()
         .expand(true, true)
-        .fill([0.0, 0.0, 0.024, alpha])
+        .fill(Paint::styled(|style| {
+            Paint::Color(match style.scheme {
+                Scheme::Light => [0.0, 0.0, 0.024, 0.14],
+                Scheme::Dark => [0.0, 0.0, 0.024, 0.5],
+            })
+        }))
         .solid()
         .hidden_from_access();
     match dismissed {
@@ -71,12 +74,12 @@ pub fn shade<M: Clone>(style: &Style, dismissed: Option<M>) -> View<M> {
     }
 }
 
-fn sheet<M>(style: &Style, radius: f32, content: View<M>) -> View<M> {
+fn sheet<M>(radius: f32, content: View<M>) -> View<M> {
     overlay([content])
         .radius(radius)
         .clip()
-        .fill(style.dialog.background)
-        .foreground(style.dialog.foreground)
+        .fill(paint::WINDOW)
+        .foreground(paint::ON_WINDOW)
         .box_shadow(BoxShadow {
             offset: Point::default(),
             blur: 14.0,
@@ -91,7 +94,6 @@ fn sheet<M>(style: &Style, radius: f32, content: View<M>) -> View<M> {
 /// A dialog titled `title` over `content`, `width` wide, a button closing
 /// it telling `close`.
 pub fn dialog<M: Clone>(
-    style: &Style,
     title: impl Into<String>,
     width: f32,
     close: M,
@@ -127,7 +129,6 @@ pub fn dialog<M: Clone>(
     .least(0.0, DIALOG_HEADER)
     .key("header");
     sheet(
-        style,
         SHEET_RADIUS,
         column([header, content.expand(true, true).key("content")])
             .least(width, 0.0)
@@ -143,7 +144,6 @@ pub fn dialog<M: Clone>(
 /// its message, and the suggested `confirm` at the end, pressed only while
 /// it has one.
 pub fn form_dialog<M: Clone>(
-    style: &Style,
     title: impl Into<String>,
     width: f32,
     cancel: (String, M),
@@ -169,9 +169,9 @@ pub fn form_dialog<M: Clone>(
         .on_press(cancel.1)
         .key("cancel");
     let confirm = match confirm.1 {
-        Some(pressed) => button(confirm.0).chosen(style, false).on_press(pressed),
+        Some(pressed) => button(confirm.0).chosen(false).on_press(pressed),
         None => button(confirm.0)
-            .chosen(style, false)
+            .chosen(false)
             .sensitive(false)
             .opacity(DISABLED),
     }
@@ -198,7 +198,6 @@ pub fn form_dialog<M: Clone>(
     .least(0.0, DIALOG_HEADER)
     .key("header");
     sheet(
-        style,
         SHEET_RADIUS,
         column([header, content.expand(true, true).key("content")])
             .least(width, 0.0)
@@ -212,7 +211,6 @@ pub fn form_dialog<M: Clone>(
 /// An alert: `heading` over `body`, then `extra` if there is some, then
 /// its `answers` side by side, each telling its message.
 pub fn alert<M: Clone>(
-    style: &Style,
     heading: impl Into<String>,
     body: impl Into<String>,
     extra: Option<View<M>>,
@@ -263,8 +261,8 @@ pub fn alert<M: Clone>(
             .key(("answer", at));
             let button = match look {
                 Answer::Plain => button,
-                Answer::Suggested => button.chosen(style, false),
-                Answer::Destructive => button.destructive(style, false),
+                Answer::Suggested => button.chosen(false),
+                Answer::Destructive => button.destructive(false),
             };
             if at == 0 {
                 button.take_focus("answer")
@@ -281,7 +279,6 @@ pub fn alert<M: Clone>(
         left: ALERT_SIDES,
     });
     sheet(
-        style,
         ALERT_RADIUS,
         column([message.key("message"), answers.key("answers")])
             .least(ALERT_WIDTH, 0.0)
@@ -397,7 +394,6 @@ pub fn color_of(color: u32) -> [f32; 4] {
 /// `text` as typed so far; the one `chosen` ticked. A color pressed, or
 /// one typed and entered, tells `picked`.
 pub fn color_chooser<M: Clone + 'static>(
-    style: &Style,
     title: impl Into<String>,
     chosen: Option<u32>,
     text: &str,
@@ -476,5 +472,5 @@ pub fn color_chooser<M: Clone + 'static>(
     #[expect(clippy::cast_precision_loss, reason = "nine columns")]
     let columns = PALETTE.len() as f32;
     let width = columns * SWATCH + (columns - 1.0) * SWATCH_SPACING + 2.0 * 18.0;
-    dialog(style, title, width, close, content)
+    dialog(title, width, close, content)
 }

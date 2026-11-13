@@ -123,7 +123,7 @@ impl Bars {
         // over the bar alone, not the header's room under it.
         let mobile = self.mobile_bar(&output.name);
         let root = if mobile {
-            self.with_header(style, output, root)
+            self.with_header(output, root)
         } else {
             root
         };

@@ -8,8 +8,8 @@ use meridian_toolkit::meridian::LayerTold;
 use meridian_toolkit::{
     Align, Anchor, Carried, KeyboardInteractivity, Layer, LayerOptions, Paint, Side, Spring,
     Surface, View,
-    canvas::{Color, Filter},
-    empty, layer, overlay,
+    canvas::Filter,
+    empty, layer, overlay, paint,
     style::{Style, Tier},
 };
 
@@ -157,10 +157,10 @@ impl Row {
             }
             layers.push(self.item_view(style, item, slot, (top, bottom, on), moving));
         }
-        layers.extend(self.home_field(style, height, on));
+        layers.extend(self.home_field(height, on));
         let (dx, dy) = on.shift((0.0, self.sunk));
         let content = overlay(layers).expand(true, true).offset(dx, dy);
-        let content = match foreground(style, look) {
+        let content = match foreground(look) {
             Some(color) => content.foreground(color),
             None if look.plateless() => edge::plateless(content, self.shade),
             None => content,
@@ -201,7 +201,7 @@ impl Row {
             Look::Transparent | Look::AppColor => return Vec::new(),
             Look::Scheme => edge::across(style, on.edge, empty()),
             Look::Solid(color) => edge::solid(empty(), color),
-            Look::FloatingBar => empty().radius(PLATE_RADIUS).part(style, Tier::Bar),
+            Look::FloatingBar => empty().radius(PLATE_RADIUS).part(Tier::Bar),
             Look::Attached => {
                 // Along the whole edge, it flares only as far as the room
                 // left beside it.
@@ -219,7 +219,7 @@ impl Row {
                     .into_iter()
                     .enumerate()
                     .map(|(at, (left, right))| {
-                        let island = empty().radius(PLATE_RADIUS).part(style, Tier::Bar);
+                        let island = empty().radius(PLATE_RADIUS).part(Tier::Bar);
                         placed(island, left, right).key(("plate", at))
                     })
                     .collect();
@@ -315,22 +315,17 @@ impl Row {
         // The name and the menu are on popups of their own, the one fading
         // as the other comes.
         let content = if item.kind == Kind::Applet {
-            item.framed(
-                style,
-                factor,
-                on.edge,
-                self.applet_shown(style, item, image),
-            )
+            item.framed(factor, on.edge, self.applet_shown(item, image))
         } else {
             let notified = self.shell.notifications.has_dot(&item.key);
-            item.content(style, (image, factor), on.edge, notified)
+            item.content((image, factor), on.edge, notified)
         };
         let (shown_width, shown_height) = on.turned((width, height));
         let mut face = overlay([content]).least(shown_width, shown_height);
         let (side, (gap_x, gap_y)) = on.popover_side();
         if self.hovered.as_ref() == Some(&item.key) && !item.name.is_empty() && !self.dragging() {
             face = face
-                .popover(side, items::name_pill(style, &item.name))
+                .popover(side, items::name_pill(&item.name))
                 .popover_offset(gap_x, gap_y)
                 .passive_popover();
         }
@@ -358,7 +353,7 @@ impl Row {
         if self.drop_target.as_ref() == Some(&item.key) {
             inner = inner
                 .radius(DROP_TARGET_RADIUS)
-                .fill(Paint::Current(style.controls(style.glass).pressed));
+                .fill(paint::GLASS_CONTROL_PRESSED);
         }
         // Dropped, it snaps straight to its resting size without fading and
         // growing back out of its place.
@@ -369,7 +364,7 @@ impl Row {
         {
             inner = inner.arrives_scaled(1.0, landing.count);
         }
-        inner = self.carrying(style, item, scale, animated(inner, moving));
+        inner = self.carrying(item, scale, animated(inner, moving));
         if let Some(menu) = self.menu_of(style, item) {
             inner = inner
                 .popover(side, menu)
@@ -483,11 +478,18 @@ impl Row {
     }
 }
 
-fn foreground(style: &Style, look: Look) -> Option<Color> {
+const ON_BAR: Paint = Paint::styled(|style| {
+    Paint::Color(if style.glass {
+        style.glass(Tier::Bar).foreground
+    } else {
+        style.dialog.foreground
+    })
+});
+
+fn foreground(look: Look) -> Option<Paint> {
     match look {
-        Look::Solid(color) => Some(edge::text_on(color)),
-        Look::Scheme | Look::Attached if style.glass => Some(style.glass(Tier::Bar).foreground),
-        Look::Scheme | Look::Attached => Some(style.dialog.foreground),
+        Look::Solid(color) => Some(Paint::Color(edge::text_on(color))),
+        Look::Scheme | Look::Attached => Some(ON_BAR),
         Look::FloatingBar | Look::Floating | Look::Transparent | Look::AppColor => None,
     }
 }

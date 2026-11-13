@@ -83,8 +83,8 @@ impl Grid {
                 notice::menu_head(style, &self.shell, key, self.head_dragged, Message::Notice)
             });
         let menu = match head {
-            Some(head) => headed_menu(style, head, sections),
-            None => menu(style, sections),
+            Some(head) => headed_menu(head, sections),
+            None => menu(sections),
         };
         let menu = menu.on_key(|keystroke| {
             (keystroke.pressed && keystroke.keysym == Keysym::Escape).then_some(Message::MenuClosed)
@@ -103,7 +103,7 @@ impl Grid {
         }
     }
 
-    pub(super) fn pages_menu(&self, style: &Style) -> Option<View<Message>> {
+    pub(super) fn pages_menu(&self) -> Option<View<Message>> {
         let Some(Menu::Pages(x, y)) = self.menu else {
             return None;
         };
@@ -111,7 +111,7 @@ impl Grid {
         Some(menu_at(
             (x, y),
             true,
-            menu(style, [vec![sort]]),
+            menu([vec![sort]]),
             Message::MenuClosed,
         ))
     }

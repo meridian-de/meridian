@@ -9,10 +9,8 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, App, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions, Sender,
-    Spring, Surface, View, column, label, layer, overlay, row,
-    style::{Choices, Style},
-    symbol,
+    Align, Anchor, App, Component, Context, KeyboardInteractivity, Keysym, Layer, LayerOptions,
+    Sender, Spring, Surface, View, column, label, layer, overlay, row, style::Choices, symbol,
 };
 
 use crate::{Shell, session};
@@ -111,11 +109,11 @@ impl Menu {
         }
     }
 
-    fn button(style: &Style, choice: Choice) -> View<Message> {
+    fn button(choice: Choice) -> View<Message> {
         let round = overlay([symbol(choice.icon(), SYMBOL).align(Align::Center, Align::Center)])
             .least(BUTTON, BUTTON)
             .radius(BUTTON / 2.0)
-            .control(style, true)
+            .control(true)
             .on_press(Message::Chosen(choice));
         column([
             round.align(Align::Center, Align::Start),
@@ -154,11 +152,11 @@ impl Component for Menu {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         if !self.open {
             return Vec::new();
         }
-        let [first, second, third, fourth] = Choice::ALL.map(|choice| Self::button(style, choice));
+        let [first, second, third, fourth] = Choice::ALL.map(|choice| Self::button(choice));
         let buttons = column([
             row([first, second]).spacing(SPACING).homogeneous(),
             row([third, fourth]).spacing(SPACING).homogeneous(),

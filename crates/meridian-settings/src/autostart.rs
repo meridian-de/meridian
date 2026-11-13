@@ -13,7 +13,7 @@ use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Keysym, Paint, Sender, Sides, View, action_row, boxed_list, column, dialog,
     gio_icon, icon, label, overlay, preferences_group, preferences_page, row, scroll, search_entry,
-    style::Style, switch,
+    switch,
 };
 
 use crate::{
@@ -184,7 +184,7 @@ impl Page for Autostart {
         self.entries = entries();
     }
 
-    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let (added, system): (Vec<&Entry>, Vec<&Entry>) =
             self.entries.iter().partition(|entry| !entry.system);
         let add = overlay([row([
@@ -213,10 +213,9 @@ impl Page for Autostart {
         let rows = |entries: Vec<&Entry>| {
             (!entries.is_empty()).then(|| {
                 boxed_list(
-                    style,
                     false,
                     None,
-                    entries.into_iter().map(|entry| entry_row(style, entry)),
+                    entries.into_iter().map(|entry| entry_row(entry)),
                 )
             })
         };
@@ -240,7 +239,7 @@ impl Page for Autostart {
         preferences_page(groups)
     }
 
-    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         let (apps, search) = self.adding.as_ref()?;
         let searched = search.trim().to_lowercase();
         let found: Vec<&gio::AppInfo> = apps
@@ -298,7 +297,6 @@ impl Page for Autostart {
                 .map(|app| Shown::Autostart(Message::Add(app)))
         });
         Some(dialog(
-            style,
             gettext("Add an App"),
             ADD_WIDTH,
             Shown::Autostart(Message::Close),
@@ -307,7 +305,7 @@ impl Page for Autostart {
     }
 }
 
-fn entry_row(style: &Style, entry: &Entry) -> View<Shown> {
+fn entry_row(entry: &Entry) -> View<Shown> {
     let info = &entry.info;
     let icon = info.icon().map_or_else(
         || icon("application-x-executable", 32.0),
@@ -323,9 +321,8 @@ fn entry_row(style: &Style, entry: &Entry) -> View<Shown> {
     }
     let shown = !info.is_hidden();
     let hide = Shown::Autostart(Message::Hide(entry.name.clone(), info.filename(), shown));
-    suffixes.push(switch(style, shown).align(Align::Center, Align::Center));
+    suffixes.push(switch(shown).align(Align::Center, Align::Center));
     action_row(
-        style,
         info.display_name().to_string(),
         info.description()
             .map(|comment| comment.to_string())

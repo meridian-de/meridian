@@ -14,8 +14,7 @@ use gio::prelude::*;
 use glib::{Variant, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Sender, View, action_row, boxed_list, label, preferences_group,
-    style::{DIM, Style},
+    Align, Sender, View, action_row, boxed_list, label, preferences_group, style::DIM,
 };
 
 use crate::{privacy::Message, rows::row_button, window::Message as Shown};
@@ -328,7 +327,7 @@ impl Passwords {
 /// The keyrings, the passwords saved in the login keyring and the ssh
 /// keys, as groups of the page.
 #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-pub fn groups(style: &Style, read: &Read) -> Vec<View<Shown>> {
+pub fn groups(read: &Read) -> Vec<View<Shown>> {
     let keyrings: Vec<View<Shown>> = read
         .keyrings
         .iter()
@@ -339,7 +338,6 @@ pub fn groups(style: &Style, read: &Read) -> Vec<View<Shown>> {
                 ("changes-prevent-symbolic", gettext("Lock"))
             };
             action_row(
-                style,
                 keyring.label.clone(),
                 if keyring.locked {
                     gettext("Locked")
@@ -371,7 +369,7 @@ pub fn groups(style: &Style, read: &Read) -> Vec<View<Shown>> {
                 "Each keyring keeps its passwords under a password of its own. The login keyring opens when you log in.",
             ),
             None,
-            (!keyrings.is_empty()).then(|| boxed_list(style, false, None, keyrings)),
+            (!keyrings.is_empty()).then(|| boxed_list(false, None, keyrings)),
         )
         .key("keyrings"),
     ];
@@ -391,14 +389,14 @@ pub fn groups(style: &Style, read: &Read) -> Vec<View<Shown>> {
         .saved
         .iter()
         .flatten()
-        .map(|saved| saved_row(style, saved))
+        .map(|saved| saved_row(saved))
         .collect();
     groups.push(
         preferences_group(
             gettext("Saved Passwords"),
             description,
             None,
-            (!saved.is_empty()).then(|| boxed_list(style, false, None, saved)),
+            (!saved.is_empty()).then(|| boxed_list(false, None, saved)),
         )
         .key("saved"),
     );
@@ -420,15 +418,7 @@ pub fn groups(style: &Style, read: &Read) -> Vec<View<Shown>> {
                     Shown::Privacy(Message::LockKey(key.path.clone())),
                 ));
             }
-            action_row(
-                style,
-                key.name.clone(),
-                key.path.clone(),
-                [],
-                suffixes,
-                None,
-            )
-            .key(key.path.clone())
+            action_row(key.name.clone(), key.path.clone(), [], suffixes, None).key(key.path.clone())
         });
         groups.push(
             preferences_group(
@@ -437,7 +427,7 @@ pub fn groups(style: &Style, read: &Read) -> Vec<View<Shown>> {
                     "The keys in your .ssh folder. Each is unlocked the first time ssh uses it, and stays unlocked until you log out or lock it here.",
                 ),
                 None,
-                [boxed_list(style, false, None, keys)],
+                [boxed_list(false, None, keys)],
             )
             .key("keys"),
         );
@@ -445,7 +435,7 @@ pub fn groups(style: &Style, read: &Read) -> Vec<View<Shown>> {
     groups
 }
 
-fn saved_row(style: &Style, saved: &Saved) -> View<Shown> {
+fn saved_row(saved: &Saved) -> View<Shown> {
     let date = glib::DateTime::from_unix_local(i64::try_from(saved.modified).unwrap_or(0))
         .and_then(|date| date.format("%x"))
         .map(|date| date.to_string())
@@ -465,7 +455,6 @@ fn saved_row(style: &Style, saved: &Saved) -> View<Shown> {
         gettext("The app that saved it will ask for it again.")
     };
     action_row(
-        style,
         saved.label.clone(),
         subtitle,
         [],

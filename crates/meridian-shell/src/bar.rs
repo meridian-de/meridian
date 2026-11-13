@@ -26,9 +26,7 @@ use gio::prelude::*;
 use meridian_applets::{BuiltIn, Lane, Placement};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    App, Component, Output, Placed, Sender, Surface, Timer,
-    canvas::Color,
-    style::{Choices, Style},
+    App, Component, Context, Output, Placed, Sender, Surface, Timer, canvas::Color, style::Choices,
 };
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -948,18 +946,19 @@ impl Component for Bars {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, cx: &Context) -> Vec<Surface<Message>> {
+        let style = cx.style();
         let chips = self
             .outputs
             .iter()
             .filter(|output| self.covered.contains(&output.name))
-            .filter_map(|output| self.privacy_chip(style, output));
+            .filter_map(|output| self.privacy_chip(output));
         self.outputs
             .iter()
             .map(|output| self.strip(style, output))
             .chain(chips)
             .chain(self.whole_center(style))
-            .chain(self.edge_volume(style))
+            .chain(self.edge_volume())
             .chain(self.sound_card(style))
             .collect()
     }

@@ -8,7 +8,6 @@ use meridian_emoji::Group;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Sides, View, column, grid, icon, label, lazy_grid, overlay, row, scroll,
-    style::Style,
 };
 
 use crate::keys::{Message, font};
@@ -64,7 +63,6 @@ impl EmojiPage {
     /// the ends of its bottom row.
     pub fn view(
         &self,
-        style: &Style,
         row_height: f32,
         first: View<Message>,
         last: View<Message>,
@@ -83,7 +81,7 @@ impl EmojiPage {
                 .accessible_name(title.clone())
                 .margin(Sides::all(crate::keys::KEY_MARGIN))
                 .radius(crate::keys::KEY_RADIUS)
-                .control(style, true)
+                .control(true)
                 .on_press(Message::EmojiGroup(start))
         }))
         .homogeneous();

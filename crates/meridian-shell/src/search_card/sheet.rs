@@ -12,7 +12,7 @@ use meridian_i18n::gettext;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
     Align, Axis, Output, Sides, Swipe, View, column, empty, label, overlay, row, scroll,
-    style::{Style, Tier},
+    style::Tier,
 };
 
 use super::{ACTION, Card, Hit, Message, NONE_OPACITY, ROW, ROWS_PADDING, Way, hit_row};
@@ -112,18 +112,18 @@ impl Card {
         });
     }
 
-    pub(super) fn sheet(&self, style: &Style) -> View<Message> {
+    pub(super) fn sheet(&self) -> View<Message> {
         let bar = crate::mobile::bar_height(self.mobile.as_ref());
         let mut parts = Vec::new();
         if self.finding() {
-            parts.push(self.found(style));
+            parts.push(self.found());
         } else if self.text.trim().is_empty() && !self.suggested.is_empty() {
             let suggested = self
                 .suggested
                 .iter()
                 .enumerate()
                 .map(|(at, app)| (app, Message::Suggested(at), false, None));
-            parts.push(self.icons(style, suggested));
+            parts.push(self.icons(suggested));
         }
         parts.push(self.field());
         let content = column(parts)
@@ -136,7 +136,7 @@ impl Card {
         overlay([
             empty()
                 .expand(true, true)
-                .part(style, Tier::Backdrop)
+                .part(Tier::Backdrop)
                 .on_tap(Message::Close),
             content,
         ])
@@ -144,7 +144,7 @@ impl Card {
         .shut_by(Swipe::Down)
     }
 
-    fn found(&self, style: &Style) -> View<Message> {
+    fn found(&self) -> View<Message> {
         if self.hits.is_empty() {
             return label(gettext("Nothing found"))
                 .opacity(NONE_OPACITY)
@@ -160,7 +160,7 @@ impl Card {
         if !others.is_empty() {
             let rows = others
                 .into_iter()
-                .map(|(at, hit)| hit_row(style, hit, at, at == self.selected).least(0.0, ROW));
+                .map(|(at, hit)| hit_row(hit, at, at == self.selected).least(0.0, ROW));
             parts.push(
                 scroll(Axis::Down, column(rows).margin(Sides::all(ROWS_PADDING)))
                     .grows_to(f32::INFINITY),
@@ -176,14 +176,13 @@ impl Card {
                     Some(at),
                 ))
             });
-            parts.push(self.icons(style, icons));
+            parts.push(self.icons(icons));
         }
         column(parts)
     }
 
     fn icons<'a>(
         &self,
-        style: &Style,
         apps: impl Iterator<Item = (&'a gio_unix::DesktopAppInfo, Message, bool, Option<usize>)>,
     ) -> View<Message> {
         let cells = cells(&self.shell);
@@ -203,7 +202,7 @@ impl Card {
             let mut button = overlay([face.align(Align::Center, Align::Center)])
                 .least(cells.width - TILE_INSET, 0.0)
                 .radius(TILE_RADIUS)
-                .icon_control(style, chosen)
+                .icon_control(chosen)
                 .on_press(pressed);
             if let Some(at) = menu {
                 button = button.on_secondary_press(move |x, y| Message::Menu(at, x, y));

@@ -6,9 +6,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Sender, Sides, Steps, View, action_row, boxed_list, entry, entry_row, form_dialog, icon,
-    label, preferences_group, preferences_page, spin_row,
-    style::{DIM, Style},
-    switch_row,
+    label, preferences_group, preferences_page, spin_row, style::DIM, switch_row,
 };
 
 use crate::{
@@ -145,10 +143,9 @@ impl ControlCenter {
 }
 
 impl ControlCenter {
-    fn look(&self, style: &Style, settings: &gio::Settings) -> View<Shown> {
+    fn look(&self, settings: &gio::Settings) -> View<Shown> {
         let flip = |key, title: String, subtitle: String| {
             switch_row(
-                style,
                 title,
                 subtitle,
                 settings.boolean(key),
@@ -159,7 +156,6 @@ impl ControlCenter {
         let rows_on_page = settings.int(ROWS);
         let look = [
             spin_row(
-                style,
                 gettext("Rows of Tiles"),
                 gettext("Tiles that do not fit go on to the next page"),
                 self.rows_typed
@@ -186,7 +182,7 @@ impl ControlCenter {
             gettext("Look"),
             "",
             None,
-            Some(boxed_list(style, false, None, look)),
+            Some(boxed_list(false, None, look)),
         )
         .key("look")
     }
@@ -282,7 +278,7 @@ impl Page for ControlCenter {
         }
     }
 
-    fn view(&self, _ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, _ui: &Ui) -> View<Shown> {
         let description = label(gettext(
             "The Control Center's own pencil button lays its controls out: their order, their \
              sizes and which are on it.",
@@ -299,7 +295,6 @@ impl Page for ControlCenter {
             .map(|tile| {
                 let edit = Shown::ControlCenter(Message::Edit(Some(tile.id.clone())));
                 action_row(
-                    style,
                     tile.title.clone(),
                     tile.command.clone(),
                     [icon(tile.icon(), 16.0)],
@@ -325,7 +320,7 @@ impl Page for ControlCenter {
         .key("add");
         preferences_page([
             description,
-            self.look(style, settings),
+            self.look(settings),
             preferences_group(
                 gettext("Tiles of Your Own"),
                 gettext(
@@ -333,13 +328,13 @@ impl Page for ControlCenter {
                      another to turn off",
                 ),
                 Some(add),
-                (!rows.is_empty()).then(|| boxed_list(style, false, None, rows)),
+                (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
             )
             .key("tiles"),
         ])
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         let editing = self.editing.as_ref()?;
         let tile = &editing.tile;
         let field = |field: Field, title: String, text: &str, suffix: Option<View<Shown>>| {
@@ -354,8 +349,7 @@ impl Page for ControlCenter {
             } else {
                 typed
             };
-            entry_row(style, title, focused, text.is_empty(), typed, suffix)
-                .key(format!("{field:?}"))
+            entry_row(title, focused, text.is_empty(), typed, suffix).key(format!("{field:?}"))
         };
         let mut groups = vec![
             preferences_group(
@@ -363,7 +357,6 @@ impl Page for ControlCenter {
                 "",
                 None,
                 [boxed_list(
-                    style,
                     false,
                     None,
                     [
@@ -382,7 +375,6 @@ impl Page for ControlCenter {
         ];
         let mut toggle = vec![
             switch_row(
-                style,
                 gettext("Switches On and Off"),
                 gettext("The command turns it on"),
                 tile.toggles(),
@@ -404,9 +396,8 @@ impl Page for ControlCenter {
                 None,
             ));
         }
-        groups.push(
-            preferences_group("", "", None, [boxed_list(style, false, None, toggle)]).key("toggle"),
-        );
+        groups
+            .push(preferences_group("", "", None, [boxed_list(false, None, toggle)]).key("toggle"));
         if tile.toggles() {
             groups.push(
                 label(gettext(
@@ -426,7 +417,6 @@ impl Page for ControlCenter {
             (gettext("Edit Tile"), gettext("Save"))
         };
         Some(form_dialog(
-            style,
             heading,
             DIALOG_WIDTH,
             (gettext("Cancel"), Shown::ControlCenter(Message::Cancel)),

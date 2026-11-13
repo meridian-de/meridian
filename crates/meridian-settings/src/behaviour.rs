@@ -7,9 +7,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use std::rc::Rc;
 
-use meridian_toolkit::{
-    Sender, Steps, View, action_row, expander_row, preferences_page, style::Style,
-};
+use meridian_toolkit::{Sender, Steps, View, action_row, expander_row, preferences_page};
 use serde::Deserialize;
 
 use crate::{
@@ -72,7 +70,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     })
 }
 
-fn gaps_row(ui: &Ui, style: &Style, behaviour: &gio::Settings) -> View<Shown> {
+fn gaps_row(ui: &Ui, behaviour: &gio::Settings) -> View<Shown> {
     const GAPS: &str = "window-gaps";
     let on = behaviour.boolean(GAPS);
     let expanded = ui.is_expanded(GAPS);
@@ -84,19 +82,8 @@ fn gaps_row(ui: &Ui, style: &Style, behaviour: &gio::Settings) -> View<Shown> {
             Shown::Expand(GAPS.to_owned(), true),
         ]))
     };
-    let room = |key, title: String| {
-        spin(
-            ui,
-            style,
-            behaviour,
-            key,
-            title,
-            "",
-            Steps::new(1.0, 48.0, 1.0),
-        )
-    };
+    let room = |key, title: String| spin(ui, behaviour, key, title, "", Steps::new(1.0, 48.0, 1.0));
     expander_row(
-        style,
         gettext("Window Gaps"),
         "",
         [],
@@ -146,16 +133,15 @@ impl Page for Behaviour {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(behaviour) = &self.behaviour else {
             return preferences_page([]);
         };
         let switch = |key, title: &str, subtitle: &str| {
-            switch(style, behaviour, key, gettext(title), gettext(subtitle))
+            switch(behaviour, key, gettext(title), gettext(subtitle))
         };
         let mut groups = vec![
             group(
-                style,
                 gettext("Windows"),
                 "",
                 [
@@ -174,7 +160,7 @@ impl Page for Behaviour {
                         "Tile at Screen Edges",
                         "A window dropped at a side covers half the screen, at a corner a quarter, at the top all of it",
                     ),
-                    gaps_row(ui, style, behaviour),
+                    gaps_row(ui,behaviour),
                     switch(
                         "snap-layouts",
                         "Snap Layouts",
@@ -189,7 +175,6 @@ impl Page for Behaviour {
             )
             .key("windows"),
             group(
-                style,
                 gettext("Overview"),
                 "",
                 [
@@ -217,19 +202,16 @@ impl Page for Behaviour {
             )
             .key("overview"),
             group(
-                style,
                 gettext("Screenshots"),
                 "",
                 [
                     folder_row(
-                        style,
                         behaviour,
                         Folder::Screenshots,
                         &gettext("Save to the Pictures Folder"),
                     ),
                     choices(
                         ui,
-                        style,
                         behaviour,
                         "screenshot-compression",
                         gettext("Compression"),
@@ -244,19 +226,16 @@ impl Page for Behaviour {
             )
             .key("screenshots"),
             group(
-                style,
                 gettext("Screen Recordings"),
                 "",
                 [
                     folder_row(
-                        style,
                         behaviour,
                         Folder::Recordings,
                         &gettext("Save to the Videos Folder"),
                     ),
                     choices(
                         ui,
-                        style,
                         behaviour,
                         "recording-quality",
                         gettext("Quality"),
@@ -290,10 +269,9 @@ impl Page for Behaviour {
                 "When VRAM runs out, background apps are moved to system memory first",
             ));
         }
-        groups.push(group(style, gettext("Performance"), "", performance).key("performance"));
+        groups.push(group(gettext("Performance"), "", performance).key("performance"));
         groups.push(
             group(
-                style,
                 gettext("Keyboard"),
                 "",
                 [switch(
@@ -308,12 +286,7 @@ impl Page for Behaviour {
     }
 }
 
-fn folder_row(
-    style: &Style,
-    behaviour: &gio::Settings,
-    folder: Folder,
-    reset: &str,
-) -> View<Shown> {
+fn folder_row(behaviour: &gio::Settings, folder: Folder, reset: &str) -> View<Shown> {
     let chosen = behaviour.string(folder.key());
     let reset = (!chosen.is_empty()).then(|| {
         row_button(
@@ -323,7 +296,6 @@ fn folder_row(
         )
     });
     action_row(
-        style,
         gettext("Save Folder"),
         shown_folder(&chosen, folder),
         [],

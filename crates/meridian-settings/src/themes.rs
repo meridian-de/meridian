@@ -7,8 +7,7 @@ use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, cursor_themes, folders, gtk_themes, icon_themes};
 use meridian_toolkit::{
     Align, Image, Paint, Sender, Sides, View, boxed_list, column, image, label, lazy_grid, overlay,
-    preferences_group, preferences_page, row,
-    style::{DISABLED, Style},
+    paint, preferences_group, preferences_page, row, style::DISABLED,
 };
 
 use crate::{
@@ -184,7 +183,7 @@ impl Page for Themes {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(interface) = &self.interface else {
             return preferences_page([]);
         };
@@ -198,16 +197,7 @@ impl Page for Themes {
         let found = self.found.as_deref();
         let row_of =
             |key: &'static str, title: String, subtitle: String, themes: Option<&Vec<Theme>>| {
-                let row = choices(
-                    ui,
-                    style,
-                    interface,
-                    key,
-                    title,
-                    subtitle,
-                    listed(themes),
-                    None,
-                );
+                let row = choices(ui, interface, key, title, subtitle, listed(themes), None);
                 if found.is_some() {
                     row
                 } else {
@@ -219,7 +209,6 @@ impl Page for Themes {
             "",
             None,
             [boxed_list(
-                style,
                 false,
                 None,
                 [
@@ -247,7 +236,6 @@ impl Page for Themes {
             light
         };
         let tiles = Rc::clone(&self.tiles);
-        let accent = style.accent.background;
         let preview_fill = Paint::Current(0.06);
         let grid = lazy_grid(1, tiles.len(), TILE, move |at| {
             let tile = &tiles[at];
@@ -275,7 +263,7 @@ impl Page for Themes {
             if tile.theme.id == chosen {
                 overlay([tile_view])
                     .radius(10.0)
-                    .border(3.0, accent)
+                    .border(3.0, paint::ACCENT)
                     .margin(Sides::all(-5.0))
             } else {
                 tile_view
@@ -288,7 +276,6 @@ impl Page for Themes {
             gettext("Cursor"),
             "",
             self.dark.styles(
-                style,
                 differ,
                 [
                     gettext("The cursor of the light style"),
@@ -303,13 +290,12 @@ impl Page for Themes {
         if self.appearance.is_some() {
             size_rows.push(
                 self.dark
-                    .row(style, differ, Shown::Themes(Message::Differs))
+                    .row(differ, Shown::Themes(Message::Differs))
                     .key("differs"),
             );
         }
         size_rows.push(choices(
             ui,
-            style,
             interface,
             "cursor-size",
             gettext("Cursor Size"),
@@ -335,8 +321,8 @@ impl Page for Themes {
                 )
             }),
         ));
-        let sizes = preferences_group("", "", None, [boxed_list(style, false, None, size_rows)])
-            .key("size");
+        let sizes =
+            preferences_group("", "", None, [boxed_list(false, None, size_rows)]).key("size");
         preferences_page([themes, cursor, sizes])
     }
 }

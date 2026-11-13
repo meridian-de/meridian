@@ -11,9 +11,8 @@ use gio::prelude::*;
 use meridian_emoji::Group;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Axis, Component, Keysym, Sender, Sides, Surface, View, column, entry, icon, label,
-    lazy_grid, overlay, row, scroll,
-    style::{Choices, Style},
+    Align, App, Axis, Component, Context, Keysym, Sender, Sides, Surface, View, column, entry,
+    icon, label, lazy_grid, overlay, row, scroll, style::Choices,
 };
 
 use crate::{
@@ -356,7 +355,7 @@ impl Component for Card {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         let Some(open) = &self.open else {
             return Vec::new();
         };
@@ -366,7 +365,7 @@ impl Component for Card {
             .is_some_and(|groups| !groups.is_empty());
         let mut content = Vec::new();
         if drawn {
-            content.push(field(style, &open.query));
+            content.push(field(&open.query));
         }
         content.push(if open.lines.is_empty() {
             let none = if drawn {
@@ -386,12 +385,12 @@ impl Component for Card {
                     ..Sides::default()
                 })
         } else {
-            list(style, open)
+            list(open)
         });
         if drawn {
-            content.push(bar(style, open));
+            content.push(bar(open));
         }
-        let card = picker::card(style, WIDTH, column(content));
+        let card = picker::card(WIDTH, column(content));
         vec![
             picker::surface("emoji-picker", self.opened, &open.at, card, Message::Close)
                 .on_gone(Message::Gone),
@@ -399,7 +398,7 @@ impl Component for Card {
     }
 }
 
-fn field(style: &Style, query: &str) -> View<Message> {
+fn field(query: &str) -> View<Message> {
     let text = entry(query)
         .placeholder(gettext("Search Emoji"))
         .ringless()
@@ -434,7 +433,7 @@ fn field(style: &Style, query: &str) -> View<Message> {
     })])
     .least(0.0, FIELD_HEIGHT)
     .radius(FIELD_RADIUS)
-    .held_control(style, true, false)
+    .held_control(true, false)
     .margin(Sides {
         right: FIELD_SIDES,
         bottom: FIELD_GAP,
@@ -443,8 +442,8 @@ fn field(style: &Style, query: &str) -> View<Message> {
     })
 }
 
-fn list(style: &Style, open: &Open) -> View<Message> {
-    let (lines, chosen, style) = (Rc::clone(&open.lines), open.chosen, *style);
+fn list(open: &Open) -> View<Message> {
+    let (lines, chosen) = (Rc::clone(&open.lines), open.chosen);
     let grid = lazy_grid(
         1,
         lines.len(),
@@ -469,9 +468,9 @@ fn list(style: &Style, open: &Open) -> View<Message> {
                 .focusable(false)
                 .on_press(Message::Pick(text.clone()));
                 if chosen == Some((at, column)) {
-                    cell.chosen(&style, true).inset(&style)
+                    cell.chosen(true).inset()
                 } else {
-                    cell.item_control(&style, true)
+                    cell.item_control(true)
                 }
             })),
         },
@@ -488,7 +487,7 @@ fn list(style: &Style, open: &Open) -> View<Message> {
         .on_scrolled(Message::Scrolled)
 }
 
-fn bar(style: &Style, open: &Open) -> View<Message> {
+fn bar(open: &Open) -> View<Message> {
     let in_sight = open.group_in_sight();
     row(open.bar.iter().enumerate().map(|(at, title)| {
         let button = overlay([icon(title.icon, GROUP_ICON).align(Align::Center, Align::Center)])
@@ -498,9 +497,9 @@ fn bar(style: &Style, open: &Open) -> View<Message> {
             .accessible_name(title.name.clone())
             .on_press(Message::Group(title.line));
         if in_sight == Some(at) {
-            button.held_control(style, true, false)
+            button.held_control(true, false)
         } else {
-            button.flat_control(style).opacity(GROUP_OPACITY)
+            button.flat_control().opacity(GROUP_OPACITY)
         }
     }))
     .homogeneous()

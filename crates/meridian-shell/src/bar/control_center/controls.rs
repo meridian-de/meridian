@@ -14,8 +14,7 @@ use std::borrow::Cow;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Axis, Feel, Sides, Spring, View, column, empty, grid, label, overlay, pages, row,
-    style::Style, symbol,
+    Align, Axis, Feel, Sides, Spring, View, column, empty, grid, label, overlay, pages, row, symbol,
 };
 
 use super::{CARD_PADDING, Event, airplane::AIRPLANE_MODE, custom::Made};
@@ -444,9 +443,9 @@ impl Bars {
         }
     }
 
-    pub(super) fn controls_view(&self, style: &Style) -> Option<View<Message>> {
+    pub(super) fn controls_view(&self) -> Option<View<Message>> {
         let shown = self.shown_in(&self.layout_shown());
-        let pills = self.edit_pills(style).map(|pills| pills.key("pills"));
+        let pills = self.edit_pills().map(|pills| pills.key("pills"));
         if shown.is_empty() {
             return pills;
         }
@@ -459,12 +458,7 @@ impl Bars {
             .iter()
             .zip(placed)
             .map(|(&(control, size), cell)| {
-                let mut view = self.laid_out(
-                    style,
-                    control,
-                    self.control_view(style, control, size),
-                    cell.page,
-                );
+                let mut view = self.laid_out(control, self.control_view(control, size), cell.page);
                 if let Some(page) = self
                     .settings_page(control)
                     .filter(|_| !self.center.editing.on)
@@ -508,7 +502,7 @@ impl Bars {
         .showing(showing)
         .on_turned(|page| Message::Center(Event::TilesTurned(page)));
         let mut tiles = vec![turning.key("pages")];
-        tiles.extend(self.carried_tile(style));
+        tiles.extend(self.carried_tile());
         // Out to the card's edges, for a page to turn across all of it.
         let mut parts = vec![
             overlay(tiles)
@@ -562,21 +556,16 @@ impl Bars {
         }
     }
 
-    pub(super) fn control_view(
-        &self,
-        style: &Style,
-        control: &Control,
-        size: Size,
-    ) -> View<Message> {
+    pub(super) fn control_view(&self, control: &Control, size: Size) -> View<Message> {
         let id = control.id.as_ref();
         match id {
-            "media" => self.media_view(style, size),
-            "network" => self.network_view(style, size),
-            "bluetooth" => self.bluetooth_view(style, size),
-            MOBILE_DATA => self.mobile_view(style, size),
-            "stream" => self.stream_view(style, size),
-            "display" => self.display_view(style),
-            "sound" => self.sound_view(style),
+            "media" => self.media_view(size),
+            "network" => self.network_view(size),
+            "bluetooth" => self.bluetooth_view(size),
+            MOBILE_DATA => self.mobile_view(size),
+            "stream" => self.stream_view(size),
+            "display" => self.display_view(),
+            "sound" => self.sound_view(),
             "power-mode" => {
                 let (_, active) = self.center.power_modes();
                 let (mode, icon) = PROFILES
@@ -588,7 +577,6 @@ impl Bars {
                     );
                 let tooltip = gettext_f("Power Mode: {mode}", &[("mode", &mode)]);
                 plain_tile(
-                    style,
                     self.tiles(),
                     (icon, &control.title(), Some(&mode)),
                     size,
@@ -600,7 +588,6 @@ impl Bars {
             _ if control.made.is_some() => {
                 let told = self.center.custom.told(id);
                 plain_tile(
-                    style,
                     self.tiles(),
                     (&control.icon, &control.title(), Some(&told.line)),
                     size,
@@ -613,7 +600,6 @@ impl Bars {
                 let title = short_name(id).unwrap_or_else(|| control.title());
                 let state = if on { gettext("On") } else { gettext("Off") };
                 plain_tile(
-                    style,
                     self.tiles(),
                     (&control.icon, &title, Some(&state)),
                     size,
@@ -732,7 +718,6 @@ impl super::Center {
 }
 
 fn plain_tile(
-    style: &Style,
     tiles: Tiles,
     (icon, title, subtitle): (&str, &str, Option<&str>),
     size: Size,
@@ -741,16 +726,15 @@ fn plain_tile(
 ) -> View<Message> {
     let pressed = Message::Center(Event::Pressed(id.to_owned()));
     if size == Size::Small {
-        return small_tile(style, tiles, icon, on, false)
+        return small_tile(tiles, icon, on, false)
             .tooltip(title.to_owned())
             .on_press(pressed)
             .feels(Feel::Control);
     }
     plate(
-        style,
         tiles,
         overlay([row([
-            round_icon(style, tiles, icon, on, false).align(Align::Start, Align::Center),
+            round_icon(tiles, icon, on, false).align(Align::Start, Align::Center),
             titled(title, subtitle),
         ])
         .spacing(TILE_SPACING)
@@ -763,40 +747,30 @@ fn plain_tile(
     .feels(Feel::Control)
 }
 
-fn small_tile(style: &Style, tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
+fn small_tile(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
     let small = overlay([symbol(icon, tiles.small_symbol)
         .pulses(waiting)
         .align(Align::Center, Align::Center)])
     .least(tiles.height, tiles.height)
     .radius(tiles.height / 2.0);
-    if on {
-        small.lit(style)
-    } else {
-        small.control(style, true)
-    }
-    .sinks()
+    if on { small.lit() } else { small.control(true) }.sinks()
 }
 
-fn round_icon(style: &Style, tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
+fn round_icon(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
     let round = overlay([symbol(icon, tiles.symbol)
         .pulses(waiting)
         .align(Align::Center, Align::Center)])
     .least(tiles.icon, tiles.icon)
     .radius(tiles.icon / 2.0);
-    if on {
-        round.lit(style)
-    } else {
-        round.control(style, true)
-    }
-    .animate(TILE_TURN)
+    if on { round.lit() } else { round.control(true) }.animate(TILE_TURN)
 }
 
-fn plate(style: &Style, tiles: Tiles, tile: View<Message>, tinted: bool) -> View<Message> {
+fn plate(tiles: Tiles, tile: View<Message>, tinted: bool) -> View<Message> {
     let tile = tile.least(0.0, tiles.height).radius(tiles.height / 2.0);
     if tinted {
-        tile.tile_on(style)
+        tile.tile_on()
     } else {
-        tile.control(style, true)
+        tile.control(true)
     }
 }
 
@@ -810,7 +784,6 @@ pub(super) struct Switchable<'a> {
 }
 
 pub(super) fn switch_tile(
-    style: &Style,
     tiles: Tiles,
     shown: &Switchable,
     size: Size,
@@ -818,13 +791,13 @@ pub(super) fn switch_tile(
     opened: Message,
 ) -> View<Message> {
     if size == Size::Small {
-        return small_tile(style, tiles, shown.icon, shown.on, shown.waiting)
+        return small_tile(tiles, shown.icon, shown.on, shown.waiting)
             .tooltip(shown.title.clone())
             .on_press(switched)
             .feels(Feel::Control);
     }
     let inset = tiles.icon_inset();
-    let round = round_icon(style, tiles, shown.icon, shown.on, shown.waiting)
+    let round = round_icon(tiles, shown.icon, shown.on, shown.waiting)
         .sinks()
         .tooltip(shown.title.clone())
         .on_press(switched)
@@ -837,7 +810,6 @@ pub(super) fn switch_tile(
         })
         .align(Align::Start, Align::Center);
     plate(
-        style,
         tiles,
         overlay([row([
             round,

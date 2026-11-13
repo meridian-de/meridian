@@ -341,7 +341,10 @@ impl Drawing<'_> {
         }
         let group = *group;
         let inherited = self.foreground;
-        self.foreground = node.look.foreground.unwrap_or(inherited);
+        self.foreground = node
+            .look
+            .foreground
+            .map_or(inherited, |paint| paint.over(inherited));
         for child in node.children.iter_mut().filter(|child| child.sent.listed) {
             self.node(child, None);
         }
@@ -646,7 +649,10 @@ impl Drawing<'_> {
             self.forget(dropped);
         }
         let inherited = self.foreground;
-        self.foreground = node.look.foreground.unwrap_or(inherited);
+        self.foreground = node
+            .look
+            .foreground
+            .map_or(inherited, |paint| paint.over(inherited));
         let mark = self.edits.len();
         let drawn = node.sent.group.is_some();
         let (look, place) = (&node.look, node.place);
@@ -992,7 +998,8 @@ impl Drawing<'_> {
                 },
                 names: icon.names.clone(),
                 palette: [
-                    icon.color.unwrap_or(self.foreground),
+                    icon.color
+                        .map_or(self.foreground, |paint| paint.over(self.foreground)),
                     self.signals[0],
                     self.signals[1],
                     self.signals[2],
@@ -1203,7 +1210,10 @@ impl Drawing<'_> {
             return Vec::new();
         };
         let origin = Point { x, y };
-        let color = text.label.color.unwrap_or(self.foreground);
+        let color = text
+            .label
+            .color
+            .map_or(self.foreground, |paint| paint.over(self.foreground));
         if text.label.links.is_empty() {
             return self.glyphs(set, origin, color);
         }
@@ -1254,7 +1264,9 @@ impl Drawing<'_> {
 
     fn field(&mut self, field: &mut Field, typing: bool, place: Place) -> Vec<NodeData> {
         let marks = field.marks(self.typesetter);
-        let color = field.color.unwrap_or(self.foreground);
+        let color = field
+            .color
+            .map_or(self.foreground, |paint| paint.over(self.foreground));
         let top = field.top(place.height, self.typesetter);
         let height = field.line(self.typesetter).set.height;
         let left = -field.scroll;
@@ -1401,12 +1413,12 @@ fn background(
 }
 
 #[cfg(test)]
-pub(crate) fn drawn<M>(view: crate::View<M>, width: f32, height: f32) -> Node<M> {
+pub(crate) fn drawn<M: 'static>(view: crate::View<M>, width: f32, height: f32) -> Node<M> {
     sent(view, width, height).0
 }
 
 #[cfg(test)]
-pub(crate) fn drawn_edits<M>(view: crate::View<M>, width: f32, height: f32) -> Vec<Edit> {
+pub(crate) fn drawn_edits<M: 'static>(view: crate::View<M>, width: f32, height: f32) -> Vec<Edit> {
     sent(view, width, height).1
 }
 
@@ -1421,7 +1433,10 @@ impl Pictures for Framed {
 }
 
 #[cfg(test)]
-fn sent<M>(view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>) {
+fn sent<M: 'static>(mut view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>) {
+    view.in_style(&meridian_style::Style::new(
+        meridian_style::Choices::default(),
+    ));
     struct Unnamed;
     impl Fonts for Unnamed {
         fn font(&mut self, _: &mut Typesetter, _: &FontData, _: &[i16]) -> Option<FontId> {
@@ -1463,6 +1478,7 @@ mod tests {
         NodeData, NodeId, PathElement, Point, Rect, Sine, Tree,
     };
     use meridian_motion::Spring;
+    use meridian_style::{Choices, Style};
     use meridian_text::{FontData, Typesetter};
 
     use super::{Drawing, Fonts, Ids};
@@ -1510,7 +1526,7 @@ mod tests {
                 typesetter: Typesetter::default(),
                 fonts: Named(Vec::new()),
                 ids: Ids::default(),
-                root: Node::new(view),
+                root: Node::new(view.styled_in(&Style::new(Choices::default()))),
                 gone: Vec::new(),
             }
         }
@@ -1522,6 +1538,7 @@ mod tests {
         fn draw(&mut self, view: Option<View<()>>) -> Vec<Edit> {
             let mut gone = std::mem::take(&mut self.gone);
             if let Some(view) = view {
+                let view = view.styled_in(&Style::new(Choices::default()));
                 self.root.update(view, &mut gone);
             }
             let place = Place {
@@ -1742,7 +1759,12 @@ mod tests {
                         if rectangle.border.is_some() && rectangle.color == [0.0; 4])
             })
         };
-        let item = || empty().least(100.0, 40.0).item_control(&style, true);
+        let item = || {
+            empty()
+                .least(100.0, 40.0)
+                .item_control(true)
+                .styled_in(&style)
+        };
         let mut canvas = Canvas::new(item());
         assert!(!set_in(&canvas.draw(None)));
         canvas.root.touched.hovered = true;
@@ -1753,7 +1775,10 @@ mod tests {
         let edits = canvas.draw(None);
         assert!(set_in(&edits) && !ringed(&edits), "{edits:?}");
         for item in [
-            empty().least(100.0, 40.0).list_item(&style, false),
+            empty()
+                .least(100.0, 40.0)
+                .list_item(false)
+                .styled_in(&style),
             entry("").least(100.0, 40.0).ringless(),
         ] {
             let mut canvas = Canvas::new(item);

@@ -2,9 +2,11 @@
 //! window's buttons, a sidebar of pages, and pages of groups of rows,
 //! measured as libadwaita measures its own.
 
-use gio::prelude::*;
 use crate::i18n::gettext;
-use meridian_style::{DIM, Style};
+use gio::prelude::*;
+use meridian_style::DIM;
+
+use crate::paint;
 
 use crate::access::Role;
 use crate::surface::WindowState;
@@ -242,13 +244,11 @@ pub fn sidebar_title<M>(title: impl Into<String>) -> View<M> {
 /// A page in a sidebar, by its `icon` and `title`, filled while it is the
 /// one `chosen`, telling `pressed` when pressed.
 pub fn sidebar_item<M>(
-    style: &Style,
     icon_name: impl Into<String>,
     title: impl Into<String>,
     chosen: bool,
     pressed: M,
 ) -> View<M> {
-    let shades = style.list_row();
     let title: String = title.into();
     let item = overlay([row([
         icon(icon_name, SIDEBAR_ICON).align(Align::Center, Align::Center),
@@ -266,8 +266,8 @@ pub fn sidebar_item<M>(
     })])
     .least(0.0, SIDEBAR_ITEM)
     .radius(SIDEBAR_ITEM_RADIUS)
-    .hovered_fill(Paint::Current(shades.hover))
-    .pressed_fill(Paint::Current(shades.pressed))
+    .hovered_fill(paint::LIST_ROW_HOVER)
+    .pressed_fill(paint::LIST_ROW_PRESSED)
     .on_press(pressed)
     .role(Role::Tab)
     .accessible_name(title)

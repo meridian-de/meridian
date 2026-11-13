@@ -9,7 +9,7 @@ use meridian_text::Font;
 use meridian_toolkit::{
     Align, Axis, Keystroke, Keysym, Paint, Sender, Sides, Steps, View, action_row, boxed_list,
     card_button, column, dialog, icon, label, lazy_grid, overlay, preferences_page, row, scroll,
-    search_entry, spin_row, style::Style,
+    search_entry, spin_row,
 };
 
 use crate::{
@@ -163,7 +163,7 @@ impl Page for Fonts {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let mut fonts = Vec::new();
         if let Some(interface) = &self.interface {
             for (key, title) in [
@@ -171,23 +171,21 @@ impl Page for Fonts {
                 ("document-font-name", gettext("Documents")),
                 ("monospace-font-name", gettext("Monospace")),
             ] {
-                fonts.push(font_row(style, interface, key, title));
+                fonts.push(font_row(interface, key, title));
             }
         }
         if let Some(wm) = &self.wm {
-            fonts.push(font_row(style, wm, "titlebar-font", gettext("Titlebars")));
+            fonts.push(font_row(wm, "titlebar-font", gettext("Titlebars")));
         }
-        let mut groups = vec![group(style, "", "", fonts).key("fonts")];
+        let mut groups = vec![group("", "", fonts).key("fonts")];
         if let Some(interface) = &self.interface {
             groups.push(
                 group(
-                    style,
                     "",
                     "",
                     [
                         choices(
                             ui,
-                            style,
                             interface,
                             "font-hinting",
                             gettext("Hinting"),
@@ -202,7 +200,6 @@ impl Page for Fonts {
                         ),
                         choices(
                             ui,
-                            style,
                             interface,
                             "font-antialiasing",
                             gettext("Antialiasing"),
@@ -216,7 +213,6 @@ impl Page for Fonts {
                         ),
                         spin(
                             ui,
-                            style,
                             interface,
                             "text-scaling-factor",
                             gettext("Scaling Factor"),
@@ -231,7 +227,7 @@ impl Page for Fonts {
         preferences_page(groups)
     }
 
-    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         let picking = self.picking.as_ref()?;
         let found = self.found();
         let chosen = picking.family.clone();
@@ -289,11 +285,9 @@ impl Page for Fonts {
             .key("search"),
             list.key("list"),
             boxed_list(
-                style,
                 false,
                 None,
                 [spin_row(
-                    style,
                     gettext("Size"),
                     "",
                     &size_text,
@@ -305,11 +299,11 @@ impl Page for Fonts {
             )
             .key("size"),
             row([
-                card_button(style, gettext("Cancel"), false)
+                card_button(gettext("Cancel"), false)
                     .on_press(Shown::Fonts(Message::Cancel))
                     .key("cancel"),
-                card_button(style, gettext("Select"), false)
-                    .chosen(style, false)
+                card_button(gettext("Select"), false)
+                    .chosen(false)
                     .on_press(Shown::Fonts(Message::Choose))
                     .key("select"),
             ])
@@ -325,7 +319,6 @@ impl Page for Fonts {
             left: 12.0,
         });
         Some(dialog(
-            style,
             picking.title.clone(),
             PICKER_WIDTH,
             Shown::Fonts(Message::Cancel),
@@ -356,12 +349,7 @@ fn picked_by_key(keystroke: &Keystroke, found: &[String], at: Option<usize>) -> 
     Some(Shown::Fonts(message))
 }
 
-fn font_row(
-    style: &Style,
-    settings: &gio::Settings,
-    key: &'static str,
-    title: String,
-) -> View<Shown> {
+fn font_row(settings: &gio::Settings, key: &'static str, title: String) -> View<Shown> {
     let description = settings.string(key).to_string();
     let (family, styles, size) = Font::parts(&description);
     let shown = [family]
@@ -371,7 +359,6 @@ fn font_row(
         .collect::<Vec<_>>()
         .join(" ");
     action_row(
-        style,
         title.clone(),
         "",
         [],

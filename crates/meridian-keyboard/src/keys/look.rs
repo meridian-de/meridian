@@ -3,7 +3,7 @@
 //! buttons along the top.
 
 use meridian_toolkit::{
-    Align, Phase, Sides, View, empty, icon, label, overlay,
+    Align, Phase, Sides, View, empty, icon, label, overlay, paint,
     style::{Style, alpha},
 };
 
@@ -86,19 +86,19 @@ impl Keys {
         let key = overlay(layers)
             .margin(Sides::all(KEY_MARGIN))
             .radius(KEY_RADIUS)
-            .held_control(style, true, pressed);
-        if on { key.chosen(style, true) } else { key }
+            .held_control(true, pressed);
+        if on { key.chosen(true) } else { key }
     }
 }
 
 /// A key off the grid, as the emoji page's, that takes presses itself:
 /// Backspace deleting as it is held, the others doing what they do as they
 /// are let go of.
-pub fn working_key(style: &Style, key: &Key, layout_name: &str) -> View<Message> {
+pub fn working_key(key: &Key, layout_name: &str) -> View<Message> {
     let key_view = overlay([face(&key.action, layout_name).align(Align::Center, Align::Center)])
         .margin(Sides::all(KEY_MARGIN))
         .radius(KEY_RADIUS)
-        .control(style, true);
+        .control(true);
     if key.action == Action::Backspace {
         key_view.on_touch(|touch| match touch.phase {
             Phase::Down => Some(Message::Delete(true)),
@@ -133,15 +133,15 @@ fn function(text: &str) -> View<Message> {
 
 /// A round button of the toolbar showing `name`, its tooltip what it
 /// does as `said`, telling `message`, in the accent while it is `on`.
-pub fn tool(style: &Style, name: &str, said: String, message: Message, on: bool) -> View<Message> {
+pub fn tool(name: &str, said: String, message: Message, on: bool) -> View<Message> {
     let button = overlay([icon(name, ICON).align(Align::Center, Align::Center)])
         .least(TOOL_WIDTH, 32.0)
         .radius(TOOL_RADIUS)
-        .flat_control(style)
+        .flat_control()
         .tooltip(said)
         .on_press(message);
     if on {
-        button.foreground(style.accent.color)
+        button.foreground(paint::ACCENT_TEXT)
     } else {
         button
     }
@@ -151,13 +151,7 @@ pub fn tool(style: &Style, name: &str, said: String, message: Message, on: bool)
 /// accent.
 /// A word on the strip, the one typed in bold, tapped for `picked` and held
 /// for `kept`.
-pub fn strip_word(
-    style: &Style,
-    word: &str,
-    typed: bool,
-    picked: Message,
-    kept: Message,
-) -> View<Message> {
+pub fn strip_word(word: &str, typed: bool, picked: Message, kept: Message) -> View<Message> {
     let font = if typed {
         "Adwaita Sans Bold 16px"
     } else {
@@ -170,12 +164,12 @@ pub fn strip_word(
     .least(0.0, 32.0)
     .expand(true, false)
     .radius(TOOL_RADIUS)
-    .flat_control(style)
+    .flat_control()
     .on_press(picked)
     .on_long_press(kept)
 }
 
-pub fn worded(style: &Style, text: &str, message: Message, suggested: bool) -> View<Message> {
+pub fn worded(text: &str, message: Message, suggested: bool) -> View<Message> {
     let button = overlay([label(text)
         .margin(Sides {
             top: 0.0,
@@ -188,8 +182,8 @@ pub fn worded(style: &Style, text: &str, message: Message, suggested: bool) -> V
     .radius(TOOL_RADIUS)
     .on_press(message);
     if suggested {
-        button.chosen(style, true)
+        button.chosen(true)
     } else {
-        button.flat_control(style)
+        button.flat_control()
     }
 }

@@ -6,9 +6,9 @@ use std::{cell::Cell, rc::Rc};
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, Component, HEADING_FONT, KeyboardInteractivity, Keysym, Layer, LayerOptions,
-    Secret, Sender, Sides, Spring, Surface, TITLE_FONT, View, card_button, entry_row, icon, label,
-    layer, overlay, row, secret_entry, style::Style, suffix,
+    Align, Anchor, Component, Context, HEADING_FONT, KeyboardInteractivity, Keysym, Layer,
+    LayerOptions, Secret, Sender, Sides, Spring, Surface, TITLE_FONT, View, card_button, entry_row,
+    icon, label, layer, overlay, row, secret_entry, suffix,
 };
 
 /// Total card width including padding; long text wraps inside this width.
@@ -66,7 +66,7 @@ pub enum Said {
 pub trait Card {
     /// What it shows, in `style`, its views telling `to`; Caps Lock is on
     /// while `caps_lock`.
-    fn view(&self, style: &Style, to: To, caps_lock: bool) -> View<Message>;
+    fn view(&self, to: To, caps_lock: bool) -> View<Message>;
     /// How often an answer given on it was refused, which it shakes at.
     fn refusals(&self) -> u32;
     fn heard(self: Rc<Self>, said: Said);
@@ -160,18 +160,18 @@ impl Component for Overlay {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         let Some((shown, card)) = &self.card else {
             return Vec::new();
         };
         let to = To(*shown);
         let content = card
-            .view(style, to, self.caps_lock)
+            .view(to, self.caps_lock)
             .margin(Sides::all(CARD_PADDING));
         let card = overlay([content])
             .least(CARD_WIDTH, 0.0)
             .radius(CARD_RADIUS)
-            .dialog(style)
+            .dialog()
             .refused(card.refusals())
             .align(Align::Center, Align::Center);
         let dimmed = overlay([card])
@@ -222,17 +222,16 @@ pub fn heading<M>(text: impl Into<String>) -> View<M> {
 /// A button along the bottom of a card, the one that does what is asked
 /// `suggested`, pressed by `pressed` while `sensitive`.
 pub fn button(
-    style: &Style,
     text: impl Into<String>,
     suggested: bool,
     sensitive: bool,
     pressed: Message,
 ) -> View<Message> {
-    let button = card_button(style, text, true)
+    let button = card_button(text, true)
         .sensitive(sensitive)
         .on_press(pressed);
     if suggested {
-        button.chosen(style, true)
+        button.chosen(true)
     } else {
         button
     }
@@ -262,7 +261,7 @@ pub struct PasswordRow<'a> {
 }
 
 /// The row `password` describes, telling `to` what is typed in it.
-pub fn password_row(style: &Style, to: To, password: &PasswordRow<'_>) -> View<Message> {
+pub fn password_row(to: To, password: &PasswordRow<'_>) -> View<Message> {
     let field = password.field;
     let mut entry = secret_entry(password.text)
         .revealed(password.revealed)
@@ -284,14 +283,13 @@ pub fn password_row(style: &Style, to: To, password: &PasswordRow<'_>) -> View<M
         },
         16.0,
     ))
-    .flat_control(style)
+    .flat_control()
     .accessible_name(gettext("Show Text"))
     .toggled(password.revealed)
     .focusable(false)
     .on_press(to.said(Said::Revealed(field)))
     .key("peek");
     entry_row(
-        style,
         password.title.clone(),
         password.focused,
         password.text.is_empty(),

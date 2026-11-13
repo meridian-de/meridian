@@ -60,7 +60,7 @@ impl Bars {
         }
     }
 
-    pub(super) fn stream_view(&self, style: &Style, size: Size) -> View<Message> {
+    pub(super) fn stream_view(&self, size: Size) -> View<Message> {
         let pcs = self.shell.streams.pcs();
         let started: Vec<_> = pcs.iter().filter(|(_, state)| state.is_some()).collect();
         let subtitle = match started.as_slice() {
@@ -74,7 +74,6 @@ impl Bars {
             ),
         };
         switch_tile(
-            style,
             self.tiles(),
             &Switchable {
                 tinted: self.center.tints(),
@@ -120,7 +119,6 @@ impl Bars {
                 row([
                     pc.expand(true, false),
                     circle(
-                        style,
                         "window-close-symbolic",
                         gettext("Disconnect"),
                         heard(Heard::Disconnect(key)),
@@ -130,12 +128,6 @@ impl Bars {
                 .spacing(ROW_SPACING)
             })
             .collect();
-        page(
-            style,
-            &gettext("Stream"),
-            None,
-            Message::Center(Event::Back),
-            list,
-        )
+        page(&gettext("Stream"), None, Message::Center(Event::Back), list)
     }
 }

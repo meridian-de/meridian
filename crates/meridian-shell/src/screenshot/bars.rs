@@ -42,12 +42,12 @@ pub(super) const PAINT_BAR_SIZE: (i32, i32) = {
     )
 };
 
-fn bar(style: &Style, buttons: Vec<View<Message>>, spacing: f32) -> View<Message> {
+fn bar(buttons: Vec<View<Message>>, spacing: f32) -> View<Message> {
     #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
     let shadow = BAR_SHADOW as f32;
     overlay([row(buttons).spacing(spacing).margin(Sides::all(PADDING))])
         .radius(HEIGHT / 2.0)
-        .part(style, Tier::Bar)
+        .part(Tier::Bar)
         .align(Align::Center, Align::Start)
         .margin(Sides {
             top: 0.0,
@@ -57,13 +57,7 @@ fn bar(style: &Style, buttons: Vec<View<Message>>, spacing: f32) -> View<Message
         })
 }
 
-fn button(
-    style: &Style,
-    content: View<Message>,
-    sides: f32,
-    checked: bool,
-    pressed: Message,
-) -> View<Message> {
+fn button(content: View<Message>, sides: f32, checked: bool, pressed: Message) -> View<Message> {
     overlay([content
         .margin(Sides {
             top: 0.0,
@@ -74,19 +68,13 @@ fn button(
         .align(Align::Center, Align::Center)])
     .least(BUTTON, BUTTON)
     .radius(BUTTON / 2.0)
-    .bar_control(style, true, checked)
+    .bar_control(true, checked)
     .focusable(false)
     .on_press(pressed)
 }
 
-fn symbol_button(
-    style: &Style,
-    name: &str,
-    tooltip: String,
-    checked: bool,
-    pressed: Message,
-) -> View<Message> {
-    button(style, icon(name, SYMBOL), 0.0, checked, pressed).tooltip(tooltip)
+fn symbol_button(name: &str, tooltip: String, checked: bool, pressed: Message) -> View<Message> {
+    button(icon(name, SYMBOL), 0.0, checked, pressed).tooltip(tooltip)
 }
 
 fn separator(sides: f32) -> View<Message> {
@@ -105,14 +93,12 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
     let video = tool.video;
     let mut buttons = vec![
         symbol_button(
-            style,
             "camera-photo-symbolic",
             gettext("Screenshot"),
             !video,
             Message::Video(false),
         ),
         symbol_button(
-            style,
             "camera-video-symbolic",
             gettext("Screen Recording"),
             video,
@@ -127,7 +113,6 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
             Mode::Screen => gettext("Screen"),
         };
         buttons.push(button(
-            style,
             label(name),
             LABEL_SIDES,
             tool.mode == mode,
@@ -136,14 +121,12 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
     }
     if video {
         buttons.push(symbol_button(
-            style,
             "audio-speakers-symbolic",
             gettext("Record System Sound"),
             tool.system_sound,
             Message::SystemSound,
         ));
         buttons.push(symbol_button(
-            style,
             "audio-input-microphone-symbolic",
             gettext("Record the Microphone"),
             tool.microphone,
@@ -151,7 +134,6 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
         ));
     } else {
         buttons.push(symbol_button(
-            style,
             "input-mouse-symbolic",
             gettext("Show Pointer"),
             tool.pointer,
@@ -187,13 +169,12 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
             .on_press(Message::Take(Keep::Both)),
     );
     buttons.push(symbol_button(
-        style,
         "window-close-symbolic",
         gettext("Close"),
         false,
         Message::Close,
     ));
-    bar(style, buttons, TOOL_SPACING)
+    bar(buttons, TOOL_SPACING)
 }
 
 pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
@@ -211,7 +192,6 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
                 Brush::Step => (gettext("Numbered Step"), "N"),
             };
             button(
-                style,
                 marks::icon(brush, foreground),
                 0.0,
                 tool.brush == Some(brush),
@@ -228,14 +208,7 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
             .fill(color)
             .border(1.0, [foreground[0], foreground[1], foreground[2], 0.3]);
         buttons.push(
-            button(
-                style,
-                swatch,
-                0.0,
-                tool.color == index,
-                Message::Color(index),
-            )
-            .tooltip(gettext(name)),
+            button(swatch, 0.0, tool.color == index, Message::Color(index)).tooltip(gettext(name)),
         );
     }
     buttons.push(separator(SEPARATOR_SIDES));
@@ -249,12 +222,12 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
             .least(size.dot(), size.dot())
             .radius(size.dot() / 2.0)
             .fill(Paint::Current(1.0));
-        buttons.push(button(style, dot, 0.0, tool.size == size, Message::Size(size)).tooltip(name));
+        buttons.push(button(dot, 0.0, tool.size == size, Message::Size(size)).tooltip(name));
     }
     buttons.push(separator(SEPARATOR_SIDES));
     let ready = tool.capturable();
     let action = |name: &str, tooltip: String, sensitive: bool, pressed: Message| {
-        let shown = button(style, icon(name, SYMBOL), 0.0, false, pressed)
+        let shown = button(icon(name, SYMBOL), 0.0, false, pressed)
             .tooltip(tooltip)
             .sensitive(sensitive);
         if sensitive { shown } else { shown.opacity(0.4) }
@@ -286,7 +259,7 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
             Message::Take(Keep::Save),
         ),
     ]);
-    bar(style, buttons, PAINT_SPACING).align(Align::Start, Align::Start)
+    bar(buttons, PAINT_SPACING).align(Align::Start, Align::Start)
 }
 
 pub(super) fn text_field(text: &str) -> View<Message> {

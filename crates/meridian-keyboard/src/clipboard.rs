@@ -9,7 +9,7 @@ use std::{
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Sender, Sides, View, column, empty, grid, label, overlay, scroll, style::Style,
+    Align, Axis, Sender, Sides, View, column, empty, grid, label, overlay, scroll,
 };
 
 use crate::keys::{KEY_MARGIN, KEY_RADIUS, Message, font};
@@ -85,7 +85,6 @@ impl ClipboardPage {
     /// the ends of its bottom row.
     pub fn view(
         &self,
-        style: &Style,
         row_height: f32,
         first: View<Message>,
         last: View<Message>,
@@ -107,7 +106,7 @@ impl ClipboardPage {
                 .least(0.0, ENTRY_HEIGHT)
                 .margin(Sides::all(KEY_MARGIN))
                 .radius(KEY_RADIUS)
-                .control(style, true)
+                .control(true)
                 .on_press(Message::Paste(text.clone()))
             });
             scroll(Axis::Down, column(entries)).expand(true, true)
@@ -117,7 +116,7 @@ impl ClipboardPage {
             .align(Align::Center, Align::Center)])
         .margin(Sides::all(KEY_MARGIN))
         .radius(KEY_RADIUS)
-        .control(style, true)
+        .control(true)
         .on_press(Message::ClearClipboard);
         // Its ends as wide as the keys they are, of the 40 the letters are
         // laid out in.

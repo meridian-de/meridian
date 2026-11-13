@@ -12,7 +12,6 @@ use meridian_i18n::gettext;
 use meridian_media::{Players, Playing};
 use meridian_toolkit::{
     Align, Display, KeptPicture, Sender, View, column, icon, label, overlay, picture, row,
-    style::Style,
 };
 
 const COVER_SIZE: f32 = 48.0;
@@ -134,7 +133,7 @@ impl Media {
 
     /// The card, while something plays; its buttons tell the lock as
     /// `wrap` makes messages of what they say.
-    pub fn card<M: Clone + 'static>(&self, style: &Style, wrap: fn(Told) -> M) -> Option<View<M>> {
+    pub fn card<M: Clone + 'static>(&self, wrap: fn(Told) -> M) -> Option<View<M>> {
         let playing = self.playing.as_ref()?;
         let cover = match &self.cover.file {
             Some((path, _)) if self.cover.read => picture(path)
@@ -164,7 +163,7 @@ impl Media {
                 .least(BUTTON, BUTTON)
                 .accessible_name(said)
                 .radius(BUTTON / 2.0)
-                .flat_control(style)
+                .flat_control()
                 .on_press(wrap(Told::Call(method)))
                 // The typing stays with the password.
                 .focusable(false)

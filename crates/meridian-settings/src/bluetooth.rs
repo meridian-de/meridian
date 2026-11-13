@@ -9,7 +9,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Sender, View, action_row, boxed_list, dialog, icon, preferences_group, preferences_page,
-    style::Style, switch, switch_row,
+    switch, switch_row,
 };
 
 use crate::{
@@ -197,7 +197,7 @@ impl Page for Bluetooth {
         self.look_around();
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let snapshot = &self.snapshot;
         let present = snapshot.adapter.is_some();
         let described = match (present, snapshot.powered) {
@@ -208,7 +208,7 @@ impl Page for Bluetooth {
                 &[("name", &snapshot.name)],
             ),
         };
-        let header = switch(style, snapshot.powered)
+        let header = switch(snapshot.powered)
             .accessible_name(gettext("Bluetooth"))
             .sensitive(present)
             .on_press(told(Message::Powered(!snapshot.powered)))
@@ -226,10 +226,9 @@ impl Page for Bluetooth {
                 Some(header),
                 (!paired.is_empty()).then(|| {
                     boxed_list(
-                        style,
                         false,
                         None,
-                        paired.iter().map(|device| self.paired_row(style, device)),
+                        paired.iter().map(|device| self.paired_row(device)),
                     )
                 }),
             )
@@ -238,12 +237,10 @@ impl Page for Bluetooth {
         if present {
             groups.push(
                 group(
-                    style,
                     "",
                     "",
                     [text_row(
                         ui,
-                        style,
                         NAME,
                         gettext("Name"),
                         &snapshot.name,
@@ -256,10 +253,9 @@ impl Page for Bluetooth {
         if !nearby.is_empty() {
             groups.push(
                 group(
-                    style,
                     gettext("Nearby Devices"),
                     gettext("Looked for while this page is open"),
-                    nearby.iter().map(|device| self.nearby_row(style, device)),
+                    nearby.iter().map(|device| self.nearby_row(device)),
                 )
                 .key("nearby"),
             );
@@ -267,7 +263,7 @@ impl Page for Bluetooth {
         preferences_page(groups)
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         let path = self.details.as_ref()?;
         let device = self
             .snapshot
@@ -277,7 +273,6 @@ impl Page for Bluetooth {
         let mut about = vec![
             text_row(
                 ui,
-                style,
                 &format!("bluetooth:device:{path}"),
                 gettext("Name"),
                 &device.name,
@@ -293,14 +288,12 @@ impl Page for Bluetooth {
             about.push(property_row(gettext("Battery"), format!("{level}%")).key("battery"));
         }
         let content = preferences_page([
-            group(style, "", "", about).key("about"),
+            group("", "", about).key("about"),
             group(
-                style,
                 "",
                 "",
                 [
                     switch_row(
-                        style,
                         gettext("Connected"),
                         "",
                         device.connected,
@@ -308,7 +301,6 @@ impl Page for Bluetooth {
                     )
                     .key("connected"),
                     switch_row(
-                        style,
                         gettext("Connect Automatically"),
                         gettext("Without being asked, whenever it is in reach"),
                         device.trusted,
@@ -318,14 +310,13 @@ impl Page for Bluetooth {
                 ],
             )
             .key("joining"),
-            pill(style, gettext("Forget This Device"), Pill::Destructive)
+            pill(gettext("Forget This Device"), Pill::Destructive)
                 .on_press(told(Message::Forget(path.clone())))
                 .align(Align::Center, Align::Center)
                 .key("forget"),
         ])
         .grows_to(ui.dialog_room());
         Some(dialog(
-            style,
             device.name.clone(),
             DIALOG_WIDTH,
             told(Message::CloseDetails),
@@ -413,7 +404,7 @@ impl Bluetooth {
         });
     }
 
-    fn paired_row(&self, style: &Style, device: &Device) -> View<Shown> {
+    fn paired_row(&self, device: &Device) -> View<Shown> {
         let subtitle = self.doing.get(&device.path).cloned().unwrap_or_else(|| {
             match (device.connected, device.battery) {
                 (true, Some(level)) => gettext_f(
@@ -425,7 +416,6 @@ impl Bluetooth {
             }
         });
         action_row(
-            style,
             device.name.clone(),
             subtitle,
             [device_icon(device)],
@@ -442,9 +432,8 @@ impl Bluetooth {
         .key(device.path.clone())
     }
 
-    fn nearby_row(&self, style: &Style, device: &Device) -> View<Shown> {
+    fn nearby_row(&self, device: &Device) -> View<Shown> {
         action_row(
-            style,
             device.name.clone(),
             self.doing.get(&device.path).cloned().unwrap_or_default(),
             [device_icon(device)],

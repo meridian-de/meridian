@@ -20,7 +20,7 @@ use meridian_testing::{
     SessionBuilder, Song, Switch, TouchAction, Window, WindowId, wait_until,
 };
 use meridian_toolkit::{
-    Anchor, App, Component, Display, Layer, LayerOptions, Surface, empty, layer, style::Style,
+    Anchor, App, Component, Context, Display, Layer, LayerOptions, Surface, empty, layer,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -1322,7 +1322,7 @@ impl Component for FileSource {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "file",
             LayerOptions {

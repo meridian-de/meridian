@@ -10,8 +10,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Answer, Sender, View, action_row, alert, boxed_list, gio_icon, icon, preferences_group,
-    preferences_page,
-    style::{DISABLED, Style},
+    preferences_page, style::DISABLED,
 };
 
 use crate::{
@@ -187,13 +186,12 @@ impl Page for Privacy {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         let mut lock = Vec::new();
         if let Some(screensaver) = &self.screensaver {
             let enabled = screensaver.boolean("lock-enabled");
             lock.push(switch(
-                style,
                 screensaver,
                 "lock-enabled",
                 gettext("Automatic Screen Lock"),
@@ -207,7 +205,6 @@ impl Page for Privacy {
             lock.push(
                 choices(
                     ui,
-                    style,
                     screensaver,
                     "lock-delay",
                     gettext("Lock Delay"),
@@ -231,7 +228,6 @@ impl Page for Privacy {
         }
         if let Some(behaviour) = &self.behaviour {
             lock.push(switch(
-                style,
                 behaviour,
                 "lock-on-switch-away",
                 gettext("Lock When Switching Away"),
@@ -239,16 +235,14 @@ impl Page for Privacy {
             ));
         }
         if self.screensaver.is_some() {
-            groups.push(group(style, gettext("Screen Lock"), "", lock).key("lock"));
+            groups.push(group(gettext("Screen Lock"), "", lock).key("lock"));
         }
         if let Some(behaviour) = &self.behaviour {
             groups.push(
                 group(
-                    style,
                     gettext("Clipboard"),
                     "",
                     [switch(
-                        style,
                         behaviour,
                         "clipboard-history",
                         gettext("Clipboard History"),
@@ -267,7 +261,6 @@ impl Page for Privacy {
                     |named| gio_icon(named, 32.0),
                 );
                 action_row(
-                    style,
                     granted.name.clone(),
                     gettext(granted.does),
                     [icon],
@@ -291,15 +284,15 @@ impl Page for Privacy {
                 gettext("Remembered Sharing"),
                 description,
                 None,
-                (!remembered.is_empty()).then(|| boxed_list(style, false, None, remembered)),
+                (!remembered.is_empty()).then(|| boxed_list(false, None, remembered)),
             )
             .key("remembered"),
         );
-        groups.extend(passwords::groups(style, &self.keyrings));
+        groups.extend(passwords::groups(&self.keyrings));
         preferences_page(groups)
     }
 
-    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         let close = || {
             (
                 gettext("Cancel"),
@@ -313,7 +306,6 @@ impl Page for Privacy {
                 label,
                 warning,
             } => Some(alert(
-                style,
                 gettext_f("Delete “{label}”?", &[("label", label)]),
                 warning.clone(),
                 None,
@@ -327,7 +319,6 @@ impl Page for Privacy {
                 ],
             )),
             Asking::Failed(text) => Some(alert(
-                style,
                 gettext("The Keyring Did Not Do It"),
                 text.clone(),
                 None,

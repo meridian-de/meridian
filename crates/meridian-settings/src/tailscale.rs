@@ -8,8 +8,7 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_tailscale::{State, Tailnet, Watch};
 use meridian_toolkit::{
     Align, Sender, View, action_row, boxed_list, combo_row, icon, label, preferences_group,
-    style::{DIM, Style},
-    switch,
+    style::DIM, switch,
 };
 
 use crate::{
@@ -84,10 +83,10 @@ impl Tailscale {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    pub fn group(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    pub fn group(&self, ui: &Ui) -> Option<View<Shown>> {
         let tailnet = self.tailnet.as_ref()?;
         let running = tailnet.running();
-        let header = switch(style, running)
+        let header = switch(running)
             .sensitive(tailnet.operator)
             .on_press(told(Message::Running(!running)))
             .align(Align::Center, Align::Center)
@@ -96,7 +95,6 @@ impl Tailscale {
         if !tailnet.operator {
             rows.push(
                 action_row(
-                    style,
                     gettext("Switching Tailscale Is Not Allowed"),
                     gettext_f(
                         "Allow it once with “sudo tailscale set --operator={user}”",
@@ -112,7 +110,6 @@ impl Tailscale {
         if tailnet.state == State::NeedsLogin {
             rows.push(
                 action_row(
-                    style,
                     gettext("Logged Out"),
                     gettext("Log in with “tailscale up”"),
                     [],
@@ -130,7 +127,6 @@ impl Tailscale {
                 .or(tailnet.addresses.first());
             rows.push(
                 action_row(
-                    style,
                     gettext("This Computer"),
                     address.map_or_else(
                         || tailnet.name.clone(),
@@ -158,7 +154,6 @@ impl Tailscale {
                     .and_then(|id| tailnet.exit_nodes.iter().position(|node| &node.id == id));
                 rows.push(
                     combo_row(
-                        style,
                         gettext("Exit Node"),
                         gettext("Sends all traffic through another device"),
                         &names,
@@ -179,7 +174,6 @@ impl Tailscale {
             }
             rows.push(
                 action_row(
-                    style,
                     gettext("Devices Online"),
                     "",
                     [],
@@ -194,7 +188,7 @@ impl Tailscale {
                 "Tailscale",
                 "",
                 Some(header),
-                (!rows.is_empty()).then(|| boxed_list(style, false, None, rows)),
+                (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
             )
             .key("tailscale"),
         )

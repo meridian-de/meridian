@@ -7,8 +7,8 @@ use glib::Variant;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Align, Paint, Sender, Sides, Steps, View, action_row, boxed_list, column, combo_row, entry,
-    entry_row, icon, label, overlay, preferences_group, row, slider, spin_button, spin_row,
-    style::Style, switch_row,
+    entry_row, icon, label, overlay, paint, preferences_group, row, slider, spin_button, spin_row,
+    switch_row,
 };
 
 use crate::window::{Message, Ui};
@@ -37,7 +37,6 @@ pub fn write(settings: &gio::Settings, key: &str, value: &Variant) {
 
 /// A switch row showing the boolean `key`, flipping it as it is pressed.
 pub fn switch(
-    style: &Style,
     settings: &gio::Settings,
     key: &'static str,
     title: impl Into<String>,
@@ -47,7 +46,6 @@ pub fn switch(
         .get::<bool>()
         .unwrap_or_default();
     switch_row(
-        style,
         title,
         subtitle,
         on,
@@ -59,7 +57,6 @@ pub fn switch(
 /// A switch row for a key with more values than on and off: `off` is one
 /// of them, anything else shows as on, and turning it on writes `on`.
 pub fn switch_between(
-    style: &Style,
     settings: &gio::Settings,
     key: &'static str,
     (on, off): (Variant, Variant),
@@ -68,7 +65,6 @@ pub fn switch_between(
 ) -> View<Message> {
     let shown_on = meridian_device::value(settings, key) != off;
     switch_row(
-        style,
         title,
         subtitle,
         shown_on,
@@ -80,23 +76,16 @@ pub fn switch_between(
 /// A group of `rows` in a boxed list, under its `title` and `description`
 /// where they are not empty.
 pub fn group(
-    style: &Style,
     title: impl Into<String>,
     description: impl Into<String>,
     rows: impl IntoIterator<Item = View<Message>>,
 ) -> View<Message> {
-    preferences_group(
-        title,
-        description,
-        None,
-        [boxed_list(style, false, None, rows)],
-    )
+    preferences_group(title, description, None, [boxed_list(false, None, rows)])
 }
 
 /// A spin row over the number `key` holds, kept within `steps`.
 pub fn spin(
     ui: &Ui,
-    style: &Style,
     settings: &gio::Settings,
     key: &'static str,
     title: impl Into<String>,
@@ -110,7 +99,6 @@ pub fn spin(
         .map_or_else(|| format_number(value), str::to_owned);
     let written = settings.clone();
     spin_row(
-        style,
         title,
         subtitle,
         &text,
@@ -160,7 +148,6 @@ const SCALE: f32 = 200.0;
 /// `lower` to `upper`.
 pub fn scale(
     ui: &Ui,
-    style: &Style,
     settings: &gio::Settings,
     key: &'static str,
     title: impl Into<String>,
@@ -172,11 +159,10 @@ pub fn scale(
     let share = ((value - lower) / (upper - lower)) as f32;
     let written = settings.clone();
     action_row(
-        style,
         title,
         "",
         [],
-        [slider(style, share, ui.is_held(key), move |share, held| {
+        [slider(share, ui.is_held(key), move |share, held| {
             let value = lower + f64::from(share) * (upper - lower);
             Message::Slide(written.clone(), key, number_like(&stored, value), held)
         })
@@ -207,7 +193,6 @@ impl Choice {
 #[expect(clippy::too_many_arguments, reason = "what the row shows and binds")]
 pub fn choices(
     ui: &Ui,
-    style: &Style,
     settings: &gio::Settings,
     key: &'static str,
     title: impl Into<String>,
@@ -229,7 +214,6 @@ pub fn choices(
     let values = Rc::new(values);
     let written = settings.clone();
     combo_row(
-        style,
         title,
         subtitle,
         &labels,
@@ -246,13 +230,7 @@ const BUTTON_ROW: f32 = 50.0;
 
 /// A row that is a button: its icon, if it has one, and `title` in its
 /// middle.
-pub fn button_row(
-    style: &Style,
-    icon_name: Option<&str>,
-    title: String,
-    pressed: Message,
-) -> View<Message> {
-    let shades = style.list_row();
+pub fn button_row(icon_name: Option<&str>, title: String, pressed: Message) -> View<Message> {
     let icon = icon_name.map(|name| icon(name, 16.0).align(Align::Center, Align::Center));
     let title = label(title)
         .font(meridian_toolkit::HEADING_FONT)
@@ -266,8 +244,8 @@ pub fn button_row(
             ..Sides::default()
         })])
     .least(0.0, BUTTON_ROW)
-    .hovered_fill(Paint::Current(shades.hover))
-    .pressed_fill(Paint::Current(shades.pressed))
+    .hovered_fill(paint::LIST_ROW_HOVER)
+    .pressed_fill(paint::LIST_ROW_PRESSED)
     .on_press(pressed)
 }
 
@@ -279,7 +257,6 @@ pub const SUFFIX_SPACING: f32 = 6.0;
 /// is pressed.
 pub fn text_row(
     ui: &Ui,
-    style: &Style,
     id: &str,
     title: impl Into<String>,
     text: &str,
@@ -310,7 +287,7 @@ pub fn text_row(
         .align(Align::Fill, Align::Center);
     let apply =
         (shown != text).then(|| row_button("object-select-symbolic", &gettext("Apply"), applied));
-    entry_row(style, title, ui.editing(id), shown.is_empty(), field, apply).key(id.to_owned())
+    entry_row(title, ui.editing(id), shown.is_empty(), field, apply).key(id.to_owned())
 }
 
 /// A row showing a property: its `title` small and dim over its `value`.
@@ -346,7 +323,7 @@ pub enum Pill {
 }
 
 /// A rounded button with `text`.
-pub fn pill(style: &Style, text: String, kind: Pill) -> View<Message> {
+pub fn pill(text: String, kind: Pill) -> View<Message> {
     let button = overlay([label(text)
         .font(meridian_toolkit::HEADING_FONT)
         .align(Align::Center, Align::Center)
@@ -362,8 +339,8 @@ pub fn pill(style: &Style, text: String, kind: Pill) -> View<Message> {
             .fill(Paint::Current(0.1))
             .hovered_fill(Paint::Current(0.15))
             .pressed_fill(Paint::Current(0.3)),
-        Pill::Suggested => button.chosen(style, false),
-        Pill::Destructive => button.destructive(style, false),
+        Pill::Suggested => button.chosen(false),
+        Pill::Destructive => button.destructive(false),
     }
 }
 

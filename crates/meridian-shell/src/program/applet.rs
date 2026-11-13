@@ -13,9 +13,7 @@ use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, DEFAULT_FONT, Display, HEADING_FONT, KeptPicture, MenuItem, Paint, SMALL_FONT, Segment,
     Sender, Sides, Timer, Trace, View, column, empty, fitted, icon, label, menu, menu_card,
-    overlay, path, picture, progress, row, slider, spinner,
-    style::{DIM, Style},
-    submenu, switch,
+    overlay, paint, path, picture, progress, row, slider, spinner, style::DIM, submenu, switch,
 };
 use serde_json::{Value, json};
 
@@ -271,9 +269,9 @@ impl<M: Clone + 'static> Applet<M> {
     }
 
     /// What is open, on its card.
-    pub fn popup(&self, style: &Style) -> Option<View<M>> {
+    pub fn popup(&self) -> Option<View<M>> {
         match self.open? {
-            Popup::Card => Some(applet_card(style, self.card(style)?)),
+            Popup::Card => Some(applet_card(self.card()?)),
             Popup::Menu => {
                 let wrap = Rc::clone(&self.wrap);
                 let state = self.program.state();
@@ -292,7 +290,6 @@ impl<M: Clone + 'static> Applet<M> {
                     ]
                 });
                 Some(described_menu(
-                    style,
                     broken.as_deref().unwrap_or(&state.menu),
                     &self.submenu,
                     None,
@@ -353,7 +350,7 @@ impl<M: Clone + 'static> Applet<M> {
         }
     }
 
-    fn card(&self, style: &Style) -> Option<View<M>> {
+    fn card(&self) -> Option<View<M>> {
         let state = self.program.state();
         let card = state.card.as_ref()?;
         let mut shown = Vec::new();
@@ -373,11 +370,7 @@ impl<M: Clone + 'static> Applet<M> {
             if busy {
                 heading.push(spinner().align(Align::Center, Align::Center));
             }
-            heading.extend(
-                buttons
-                    .iter()
-                    .map(|button| self.title_button(style, button)),
-            );
+            heading.extend(buttons.iter().map(|button| self.title_button(button)));
             shown.push(row(heading).spacing(BUTTONS_SPACING).key("title"));
         } else if let Some(title) = title {
             shown.push(
@@ -388,7 +381,7 @@ impl<M: Clone + 'static> Applet<M> {
             );
         }
         for (at, part) in parts(card).enumerate() {
-            if let Some(mut part_shown) = self.part(style, part) {
+            if let Some(mut part_shown) = self.part(part) {
                 if let Some(tip) = part.get("tooltip").and_then(Value::as_str) {
                     part_shown = part_shown.tooltip(tip);
                 }
@@ -401,18 +394,16 @@ impl<M: Clone + 'static> Applet<M> {
         Some(column(shown).spacing(CARD_SPACING).least(CARD_LEAST, 0.0))
     }
 
-    fn part(&self, style: &Style, part: &Value) -> Option<View<M>> {
+    fn part(&self, part: &Value) -> Option<View<M>> {
         let id = text(part, "id").to_owned();
         Some(match text(part, "type") {
-            "row" => self.row(style, part),
-            "slider" => self.slider(style, part),
+            "row" => self.row(part),
+            "slider" => self.slider(part),
             "progress" => progress(
-                level(part).map_or(style.accent.background, |level| {
-                    level.signal(style).background
-                }),
+                level(part).map_or(paint::ACCENT, Level::fill),
                 number(part, "value", 0.0) as f32,
             ),
-            "graph" => graph_of(style, part),
+            "graph" => graph_of(part),
             "image" => self.image(Path::new(text(part, "path"))),
             "buttons" => row(part
                 .get("buttons")
@@ -422,7 +413,7 @@ impl<M: Clone + 'static> Applet<M> {
                 .map(|described| {
                     let pressed =
                         self.pressed(described, Event::Pressed(text(described, "id").to_owned()));
-                    button(style, text(described, "label"), pressed)
+                    button(text(described, "label"), pressed)
                 }))
             .spacing(BUTTONS_SPACING)
             .homogeneous(),
@@ -440,7 +431,7 @@ impl<M: Clone + 'static> Applet<M> {
                                 .margin(ITEM_PADDING),
                         ])
                         .radius(ITEM_RADIUS)
-                        .flat_control(style)
+                        .flat_control()
                         .on_press(picked)
                     }),
             )
@@ -450,7 +441,7 @@ impl<M: Clone + 'static> Applet<M> {
                     .wrap()
                     .align(Align::Start, Align::Center);
                 if let Some(level) = level(part) {
-                    shown = shown.foreground(level.signal(style).color);
+                    shown = shown.foreground(level.text());
                 }
                 match text(part, "style") {
                     "title" => shown.font(HEADING_FONT),
@@ -462,7 +453,7 @@ impl<M: Clone + 'static> Applet<M> {
         })
     }
 
-    fn row(&self, style: &Style, part: &Value) -> View<M> {
+    fn row(&self, part: &Value) -> View<M> {
         let id = text(part, "id");
         let heading = part.get("heading").and_then(Value::as_bool) == Some(true);
         let (icon_size, title_font) = if heading {
@@ -490,29 +481,24 @@ impl<M: Clone + 'static> Applet<M> {
                 .font(VALUE_FONT)
                 .align(Align::End, Align::Center);
             if let Some(level) = level(part) {
-                value = value.foreground(level.signal(style).color);
+                value = value.foreground(level.text());
             }
             shown.push(value);
         }
         if let Some(active) = part.get("switch").and_then(Value::as_bool) {
             shown.push(
-                switch(style, active)
-                    .on_press((self.wrap)(Event::Switched(id.to_owned(), !active))),
+                switch(active).on_press((self.wrap)(Event::Switched(id.to_owned(), !active))),
             );
         } else if let Some(words) = part.get("button").and_then(Value::as_str) {
             shown.push(
-                button(
-                    style,
-                    words,
-                    self.pressed(part, Event::Pressed(id.to_owned())),
-                )
-                .align(Align::End, Align::Center),
+                button(words, self.pressed(part, Event::Pressed(id.to_owned())))
+                    .align(Align::End, Align::Center),
             );
         }
         row(shown).spacing(ROW_SPACING)
     }
 
-    fn slider(&self, style: &Style, part: &Value) -> View<M> {
+    fn slider(&self, part: &Value) -> View<M> {
         let id = text(part, "id").to_owned();
         let (least, most) = (number(part, "min", 0.0), number(part, "max", 1.0));
         let step = number(part, "step", 0.01).max(0.0);
@@ -527,7 +513,7 @@ impl<M: Clone + 'static> Applet<M> {
             0.0
         };
         let wrap = Rc::clone(&self.wrap);
-        slider(style, share as f32, held, move |share, held| {
+        slider(share as f32, held, move |share, held| {
             let value = least + f64::from(share) * span;
             let value = if step > 0.0 {
                 (least + ((value - least) / step).round() * step).clamp(least, most)
@@ -549,13 +535,13 @@ impl<M: Clone + 'static> Applet<M> {
             .align(Align::Center, Align::Center)
     }
 
-    fn title_button(&self, style: &Style, button: &Value) -> View<M> {
+    fn title_button(&self, button: &Value) -> View<M> {
         let shown = overlay([
             icon(text(button, "icon"), TITLE_BUTTON_ICON).align(Align::Center, Align::Center)
         ])
         .least(TITLE_BUTTON, TITLE_BUTTON)
         .radius(TITLE_BUTTON / 2.0)
-        .flat_control(style)
+        .flat_control()
         .align(Align::Center, Align::Center)
         .on_press(self.pressed(button, Event::Pressed(text(button, "id").to_owned())));
         match button.get("tooltip").and_then(Value::as_str) {
@@ -572,7 +558,6 @@ impl<M: Clone + 'static> Applet<M> {
 /// The menu `items` describe, or the submenu at `shown` in its place, what
 /// is done with them told as `picked` makes it; `width` wide when given.
 pub fn described_menu<M: Clone + 'static>(
-    style: &Style,
     items: &[Value],
     shown: &[usize],
     width: Option<f32>,
@@ -600,9 +585,9 @@ pub fn described_menu<M: Clone + 'static>(
     let shown = match title {
         Some(title) => {
             let back = picked(Picked::Submenu(path[..path.len() - 1].to_vec()));
-            submenu(style, title, back, sections)
+            submenu(title, back, sections)
         }
-        None => menu(style, sections),
+        None => menu(sections),
     };
     match width {
         Some(width) => shown.least(width, 0.0),
@@ -646,16 +631,14 @@ fn described_sections<M>(
 }
 
 /// `content` on a card as an applet's card is, from a bar or a dock.
-pub fn applet_card<M: 'static>(style: &Style, content: View<M>) -> View<M> {
-    menu_card(style, overlay([content.margin(Sides::all(CARD_PADDING))]))
+pub fn applet_card<M: 'static>(content: View<M>) -> View<M> {
+    menu_card(overlay([content.margin(Sides::all(CARD_PADDING))]))
 }
 
 /// The meter a program draws under its icon, `width` across: how full in
 /// the signal it names, else in the color of the text, over a dim track.
-pub fn gauge<M: 'static>(style: &Style, gauge: super::Gauge, width: f32, height: f32) -> View<M> {
-    let paint = gauge.level.map_or(Paint::Current(1.0), |level| {
-        Paint::Color(level.signal(style).color)
-    });
+pub fn gauge<M: 'static>(gauge: super::Gauge, width: f32, height: f32) -> View<M> {
+    let paint = gauge.level.map_or(Paint::Current(1.0), Level::text);
     let bar = |share: f32| empty().least(width * share, height).radius(height / 2.0);
     overlay([
         bar(1.0).fill(Paint::Current(GAUGE_TRACK)),
@@ -666,7 +649,7 @@ pub fn gauge<M: 'static>(style: &Style, gauge: super::Gauge, width: f32, height:
     .least(width, height)
 }
 
-fn button<M: 'static>(style: &Style, words: &str, pressed: M) -> View<M> {
+fn button<M: 'static>(words: &str, pressed: M) -> View<M> {
     overlay([label(words)
         .font(HEADING_FONT)
         .ellipsize()
@@ -674,11 +657,11 @@ fn button<M: 'static>(style: &Style, words: &str, pressed: M) -> View<M> {
         .margin(BUTTON_PADDING)])
     .least(0.0, BUTTON)
     .radius(BUTTON / 2.0)
-    .control(style, true)
+    .control(true)
     .on_press(pressed)
 }
 
-fn graph_of<M: 'static>(style: &Style, part: &Value) -> View<M> {
+fn graph_of<M: 'static>(part: &Value) -> View<M> {
     let values: Vec<f64> = part
         .get("values")
         .and_then(Value::as_array)
@@ -692,7 +675,7 @@ fn graph_of<M: 'static>(style: &Style, part: &Value) -> View<M> {
         .filter(|most| *most > 0.0)
         .or_else(|| Some(values.iter().copied().fold(0.0, f64::max)).filter(|most| *most > 0.0))
         .unwrap_or(1.0);
-    let color = level(part).map_or(style.accent.color, |level| level.signal(style).color);
+    let color = level(part).map_or(paint::ACCENT_TEXT, Level::text);
     let shown = graph::view(&values, ceiling, values.len(), GRAPH_HEIGHT, color);
     let Some(guide) = part
         .get("guide")

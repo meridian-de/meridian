@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, ngettext_f};
-use meridian_toolkit::{Sender, View, combo_row, preferences_page, style::Style};
+use meridian_toolkit::{Sender, View, combo_row, preferences_page};
 
 use crate::{
     rows::{Choice, choices, group, installed_settings, scale, switch, switch_between},
@@ -33,17 +33,15 @@ pub fn page(sender: &Sender<Message>) -> Box<dyn Page> {
 
 impl Page for Mouse {
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui, style: &Style) -> View<Message> {
+    fn view(&self, ui: &Ui) -> View<Message> {
         let mut groups = Vec::new();
         if let Some(behaviour) = &self.behaviour {
             groups.push(
                 group(
-                    style,
                     gettext("Pointer"),
                     "",
                     [
                         switch(
-                            style,
                             behaviour,
                             "pointer-hides-while-typing",
                             gettext("Hide While Typing"),
@@ -51,7 +49,6 @@ impl Page for Mouse {
                         ),
                         choices(
                             ui,
-                            style,
                             behaviour,
                             "pointer-hides-when-still",
                             gettext("Hide When Still"),
@@ -70,13 +67,11 @@ impl Page for Mouse {
         if let Some(mouse) = &self.mouse {
             groups.push(
                 group(
-                    style,
                     gettext("Mouse"),
                     "",
                     [
                         choices(
                             ui,
-                            style,
                             mouse,
                             "left-handed",
                             gettext("Primary Button"),
@@ -87,9 +82,8 @@ impl Page for Mouse {
                             ],
                             None,
                         ),
-                        scale(ui, style, mouse, "speed", gettext("Pointer Speed"), SPEEDS),
+                        scale(ui, mouse, "speed", gettext("Pointer Speed"), SPEEDS),
                         switch_between(
-                            style,
                             mouse,
                             "accel-profile",
                             ("default".to_variant(), "flat".to_variant()),
@@ -97,7 +91,6 @@ impl Page for Mouse {
                             gettext("The pointer goes further the faster the mouse moves"),
                         ),
                         switch(
-                            style,
                             mouse,
                             "natural-scroll",
                             gettext("Natural Scrolling"),
@@ -111,12 +104,10 @@ impl Page for Mouse {
         if let Some(touchpad) = &self.touchpad {
             groups.push(
                 group(
-                    style,
                     gettext("Touchpad"),
                     "",
                     [
                         switch_between(
-                            style,
                             touchpad,
                             "send-events",
                             ("enabled".to_variant(), "disabled".to_variant()),
@@ -124,32 +115,22 @@ impl Page for Mouse {
                             "",
                         ),
                         switch(
-                            style,
                             touchpad,
                             "disable-while-typing",
                             gettext("Disable While Typing"),
                             "",
                         ),
-                        scale(
-                            ui,
-                            style,
-                            touchpad,
-                            "speed",
-                            gettext("Pointer Speed"),
-                            SPEEDS,
-                        ),
-                        switch(style, touchpad, "tap-to-click", gettext("Tap to Click"), ""),
+                        scale(ui, touchpad, "speed", gettext("Pointer Speed"), SPEEDS),
+                        switch(touchpad, "tap-to-click", gettext("Tap to Click"), ""),
                         switch(
-                            style,
                             touchpad,
                             "natural-scroll",
                             gettext("Natural Scrolling"),
                             gettext("The content moves the way the fingers do"),
                         ),
-                        scrolling(ui, style, touchpad),
+                        scrolling(ui, touchpad),
                         choices(
                             ui,
-                            style,
                             touchpad,
                             "click-method",
                             gettext("Secondary Click"),
@@ -187,7 +168,7 @@ fn still_for(seconds: u32) -> String {
     )
 }
 
-fn scrolling(ui: &Ui, style: &Style, touchpad: &gio::Settings) -> View<Message> {
+fn scrolling(ui: &Ui, touchpad: &gio::Settings) -> View<Message> {
     const KEY: &str = "scrolling";
     let chosen = if touchpad.boolean("two-finger-scrolling-enabled") {
         0
@@ -203,7 +184,6 @@ fn scrolling(ui: &Ui, style: &Style, touchpad: &gio::Settings) -> View<Message> 
     ];
     let touchpad = Rc::new(touchpad.clone());
     combo_row(
-        style,
         gettext("Scrolling"),
         "",
         &labels,

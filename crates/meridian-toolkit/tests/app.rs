@@ -10,13 +10,14 @@ use meridian_testing::{
 };
 use meridian_toolkit::meridian::{LayerTold, OutputPictures};
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, BoxShadow, Carried, Component, CopyError, Display, Drag, DragPhase,
-    Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels, Placed,
-    Secret, Sender, SessionLock, Side, Spring, Surface, Timer, WindowControl, WindowOptions,
-    WindowState,
+    Align, Anchor, App, Axis, BoxShadow, Carried, Component, Context, CopyError, Display, Drag,
+    DragPhase, Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels,
+    Placed, Secret, Sender, SessionLock, Side, Spring, Surface, Timer, WindowControl,
+    WindowOptions, WindowState,
     canvas::Point,
     column, copy, empty, entry, grid, icon, image, image_part, label, layer, layer as layer_of,
-    lazy_grid, lock_surface, overlay, pages, picture, row, scroll, secret_entry, slider, stack,
+    lazy_grid, lock_surface, overlay, pages, paint, picture, row, scroll, secret_entry, slider,
+    stack,
     style::{self, Scheme, Style},
     switch_row, window,
 };
@@ -47,7 +48,7 @@ impl Component for Counter {
         self.presses += 1;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "counter",
             LayerOptions {
@@ -136,7 +137,7 @@ impl Component for Slid {
         self.told.push((value, held));
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<(f32, bool)>> {
+    fn view(&self, _: &Context) -> Vec<Surface<(f32, bool)>> {
         vec![layer(
             "slider",
             LayerOptions {
@@ -145,7 +146,7 @@ impl Component for Slid {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            slider(style, self.value, self.held, |value, held| (value, held))
+            slider(self.value, self.held, |value, held| (value, held))
                 .least(228.0, 0.0)
                 .foreground([0.0, 0.0, 0.0, 1.0]),
         )]
@@ -196,7 +197,7 @@ impl Component for Rows {
         self.pressed = Some(row);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<usize>> {
+    fn view(&self, _: &Context) -> Vec<Surface<usize>> {
         vec![layer(
             "rows",
             LayerOptions {
@@ -264,7 +265,7 @@ impl Component for Reds {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "reds",
             LayerOptions {
@@ -314,7 +315,7 @@ impl Component for Shades {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "shades",
             LayerOptions {
@@ -386,7 +387,7 @@ impl Component for Pages {
         self.turned += 1;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<u8>> {
+    fn view(&self, _: &Context) -> Vec<Surface<u8>> {
         vec![layer(
             "pages",
             LayerOptions {
@@ -450,7 +451,7 @@ impl Component for Fading {
         self.pressed += 1;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         let mut top = vec![empty().key(1u8).least(50.0, 50.0).fill(WHITE).on_press(())];
         if self.pressed == 0 {
             top.push(
@@ -542,7 +543,7 @@ impl Component for Gestures {
         self.told.push(told);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Gesture>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Gesture>> {
         vec![layer(
             "gestures",
             LayerOptions {
@@ -647,7 +648,7 @@ impl Component for Flipped {
         self.on = !self.on;
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "switch",
             LayerOptions {
@@ -656,7 +657,7 @@ impl Component for Flipped {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            switch_row(style, "Flip", "", self.on, ()).least(300.0, 0.0),
+            switch_row("Flip", "", self.on, ()).least(300.0, 0.0),
         )]
     }
 }
@@ -738,7 +739,7 @@ impl Component for Popovers {
         self.open = false;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         let mut anchor = empty().least(100.0, 40.0).fill(RED);
         if self.open {
             let card = empty()
@@ -798,7 +799,7 @@ impl Component for OnOutput {
         self.went.push(went);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<String>> {
+    fn view(&self, _: &Context) -> Vec<Surface<String>> {
         vec![
             layer(
                 "square",
@@ -886,7 +887,7 @@ impl Component for Through {
         self.told.push(shown);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Shown>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Shown>> {
         vec![layer(
             "through",
             LayerOptions {
@@ -947,7 +948,7 @@ impl Component for Named {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "named",
             LayerOptions {
@@ -1048,7 +1049,7 @@ impl Component for Menus {
         self.told.push(told);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Menu>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Menu>> {
         let mut anchor = empty().least(100.0, 40.0).fill(RED).on_press(Menu::Open);
         if self.open {
             anchor = anchor
@@ -1103,7 +1104,7 @@ impl Component for Beside {
         self.presses += 1;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "beside",
             LayerOptions {
@@ -1168,7 +1169,7 @@ impl Component for KeyedMenus {
         self.0.update(told);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Menu>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Menu>> {
         let mut anchor = empty()
             .least(100.0, 40.0)
             .fill(RED)
@@ -1240,7 +1241,7 @@ impl Component for AskedFocus {
         self.told.push(told);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Focusing>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Focusing>> {
         let mut anchor = empty()
             .least(100.0, 40.0)
             .fill(RED)
@@ -1338,7 +1339,7 @@ impl Component for TwoMenus {
         self.told.push(told);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Opened>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Opened>> {
         let opening = |which: u8| {
             let view = empty()
                 .least(100.0, 40.0)
@@ -1422,7 +1423,7 @@ impl Component for BarMenus {
         self.told.push(told);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Opened>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Opened>> {
         let opening = |which: u8| {
             let view = empty()
                 .least(100.0, 40.0)
@@ -1597,7 +1598,7 @@ impl Component for Shadowed {
         self.told.push(placed);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Placed>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Placed>> {
         let card = empty().least(60.0, 30.0).fill(GREEN).box_shadow(BoxShadow {
             offset: Point { x: 0.0, y: 4.0 },
             blur: 12.0,
@@ -1666,7 +1667,7 @@ impl Component for Halved {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "halved",
             LayerOptions {
@@ -1728,7 +1729,7 @@ impl Component for Alarm {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Timed>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Timed>> {
         Vec::new()
     }
 }
@@ -1773,7 +1774,7 @@ impl Component for Moved {
         self.left = left;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<i32>> {
+    fn view(&self, _: &Context) -> Vec<Surface<i32>> {
         vec![layer(
             "moved",
             LayerOptions {
@@ -1845,7 +1846,7 @@ impl Component for Locked {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Locker>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Locker>> {
         let Some(lock) = &self.lock else {
             return Vec::new();
         };
@@ -1975,7 +1976,7 @@ impl Component for Pictured {
         self.path = path;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<std::path::PathBuf>> {
+    fn view(&self, _: &Context) -> Vec<Surface<std::path::PathBuf>> {
         vec![layer(
             "pictured",
             LayerOptions {
@@ -2084,7 +2085,7 @@ impl Component for Layered {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Raising>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Raising>> {
         let square = |key: &str, layer, color| {
             layer_of(
                 key,
@@ -2158,7 +2159,7 @@ impl Component for Imaged {
         self.image = image;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Option<Image>>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Option<Image>>> {
         vec![layer(
             "imaged",
             LayerOptions {
@@ -2248,7 +2249,7 @@ impl Component for Outputted {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Picturing>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Picturing>> {
         let mut surfaces = vec![layer(
             "halves",
             LayerOptions {
@@ -2448,7 +2449,7 @@ impl Component for Dark {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, style: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "dark",
             LayerOptions {
@@ -2457,7 +2458,7 @@ impl Component for Dark {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            empty().least(40.0, 40.0).fill(style.card.background),
+            empty().least(40.0, 40.0).fill(paint::CARD),
         )]
     }
 
@@ -2507,7 +2508,7 @@ impl Component for Choices {
         self.picked.push(picked);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<usize>> {
+    fn view(&self, _: &Context) -> Vec<Surface<usize>> {
         let choices = (0..3).map(|index| {
             empty()
                 .least(50.0, 30.0)
@@ -2607,7 +2608,7 @@ impl Component for Keyed {
         self.told.push(told);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<String>> {
+    fn view(&self, _: &Context) -> Vec<Surface<String>> {
         let button = |name: &str| {
             empty()
                 .least(60.0, 40.0)
@@ -2655,7 +2656,7 @@ impl Component for Thrown {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Throw>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Throw>> {
         let button = empty()
             .least(60.0, 40.0)
             .fill(GREEN)
@@ -2718,7 +2719,7 @@ impl Component for Answering {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Answer>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Answer>> {
         let mut parts = vec![
             empty()
                 .least(100.0, 40.0)
@@ -2880,7 +2881,7 @@ impl Component for Typed {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Typing>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Typing>> {
         let field = |view: meridian_toolkit::View<Typing>| {
             view.least(200.0, 30.0)
                 .fill(WHITE)
@@ -3104,7 +3105,7 @@ impl Component for Over {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "over",
             LayerOptions {
@@ -3156,7 +3157,7 @@ impl Component for Halves {
         self.presses += 1;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "halves",
             LayerOptions {
@@ -3222,7 +3223,7 @@ impl Component for Buttons {
         self.told.push(button);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Button>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Button>> {
         vec![layer(
             "buttons",
             LayerOptions {
@@ -3298,7 +3299,7 @@ impl Component for Unfolding {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Unfold>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Unfold>> {
         let width = if self.shown > 0 { 100.0 } else { 50.0 };
         vec![
             layer(
@@ -3370,7 +3371,7 @@ impl Component for Coming {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Comes>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Comes>> {
         if !self.up {
             return Vec::new();
         }
@@ -3465,7 +3466,7 @@ impl Component for Kept {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Comes>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Comes>> {
         vec![
             layer(
                 "kept",
@@ -3666,7 +3667,7 @@ impl Component for Fields {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Onward>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Onward>> {
         vec![layer(
             "fields",
             LayerOptions {
@@ -3728,7 +3729,7 @@ impl Component for Carriers {
         self.told.push(told);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<String>> {
+    fn view(&self, _: &Context) -> Vec<Surface<String>> {
         let at = |key: &str, left: i32, view| {
             layer(
                 key.to_owned(),
@@ -3864,7 +3865,7 @@ impl Component for FileCarriers {
         self.told.push(told);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<String>> {
+    fn view(&self, _: &Context) -> Vec<Surface<String>> {
         let at = |key: &str, left: i32, view| {
             layer(
                 key.to_owned(),
@@ -3936,7 +3937,7 @@ impl Component for Keeper {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![layer(
             "keeper",
             LayerOptions {
@@ -3995,7 +3996,7 @@ impl Component for Zooming {
         self.up = up;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<bool>> {
+    fn view(&self, _: &Context) -> Vec<Surface<bool>> {
         if !self.up {
             return Vec::new();
         }
@@ -4076,7 +4077,7 @@ impl Component for Paging {
         self.turned.push(page);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<usize>> {
+    fn view(&self, _: &Context) -> Vec<Surface<usize>> {
         vec![layer(
             "paging",
             LayerOptions {
@@ -4168,7 +4169,7 @@ impl Component for Windowed {
         }
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Asked>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Asked>> {
         if !self.open {
             return Vec::new();
         }
@@ -4305,7 +4306,7 @@ impl Component for Rounded {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         let options = WindowOptions {
             title: "Round".to_owned(),
             size: (300, 200),
@@ -4375,7 +4376,7 @@ impl Component for Plateless {
         self.told.push(light);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<f32>> {
+    fn view(&self, _: &Context) -> Vec<Surface<f32>> {
         vec![
             layer(
                 "plateless",
@@ -4424,7 +4425,7 @@ impl Component for Tinted {
         self.told.push(tint);
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<Self::Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Self::Message>> {
         let tinted = layer(
             "tinted",
             LayerOptions {
@@ -4525,7 +4526,7 @@ impl Component for Sample {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         let options = WindowOptions {
             title: "Sample".to_owned(),
             app_id: self.app_id.to_owned(),
@@ -4693,7 +4694,7 @@ impl Component for GlassPane {
 
     fn update(&mut self, (): ()) {}
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         let options = WindowOptions {
             title: "Glass".to_owned(),
             app_id: "org.example.Glass".to_owned(),
@@ -4761,7 +4762,7 @@ impl Component for Stepping {
         self.step += 1;
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         let options = WindowOptions {
             title: "Stepping".to_owned(),
             app_id: self.app_id.to_owned(),

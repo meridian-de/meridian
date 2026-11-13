@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Carried, MenuItem, Paint, Side, Sides, Spring, View, menu, overlay, row, style::Style,
+    Align, Carried, MenuItem, Paint, Side, Sides, Spring, View, menu, overlay, paint, row,
 };
 
 use super::{
@@ -76,12 +76,7 @@ struct Resident {
 }
 
 impl Bars {
-    pub(super) fn switcher_view(
-        &self,
-        style: &Style,
-        on_glass: bool,
-        spot: &Spot,
-    ) -> Option<View<Message>> {
+    pub(super) fn switcher_view(&self, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
         if !self.shell.wayland.has_workspaces() {
             return None;
         }
@@ -127,10 +122,10 @@ impl Bars {
                         None => workspace.active,
                     };
                 let body = if workspace.stream {
-                    stream_dot(style, workspace)
+                    stream_dot(workspace)
                 } else if opened {
                     let least = if workspace.active { 0.0 } else { shown_width };
-                    self.capsule(style, on_glass, spot, workspace, residents, least)
+                    self.capsule(on_glass, spot, workspace, residents, least)
                 } else {
                     let pointed = self
                         .switcher
@@ -138,7 +133,7 @@ impl Bars {
                         .as_ref()
                         .is_some_and(|(on, name)| on == output && *name == workspace.name);
                     let long = residents.is_empty() && (workspace.active || pointed);
-                    dot(style, workspace, !residents.is_empty(), long)
+                    dot(workspace, !residents.is_empty(), long)
                 };
                 // Pointing at an empty one leaves open what is open.
                 let opens = !workspace.stream && (workspace.active || !residents.is_empty());
@@ -174,7 +169,6 @@ impl Bars {
 
     fn capsule(
         &self,
-        style: &Style,
         on_glass: bool,
         spot: &Spot,
         workspace: &Workspace,
@@ -184,7 +178,7 @@ impl Bars {
         let output = &spot.output;
         let content = row(residents
             .iter()
-            .map(|resident| self.resident_icon(style, spot, workspace, resident)))
+            .map(|resident| self.resident_icon(spot, workspace, resident)))
         .spacing(ICON_SPACING)
         .align(Align::Center, Align::Center);
         let width = capsule_width(residents.len()).max(least);
@@ -194,14 +188,18 @@ impl Bars {
             .clip()
             .animate(SPRING);
         if workspace.active {
-            return capsule.chosen(style, on_glass);
+            return capsule.chosen(on_glass);
         }
         let (on, name) = (output.clone(), workspace.name.clone());
         let going = Message::Switcher(Event::Go(on, name));
         let secondary = going.clone();
         capsule
-            .fill(Paint::Current(style.controls(on_glass).pressed))
-            .border(1.0, style.inset().rim)
+            .fill(if on_glass {
+                paint::GLASS_CONTROL_PRESSED
+            } else {
+                paint::CONTROL_PRESSED
+            })
+            .border(1.0, paint::INSET_RIM)
             .on_press(going)
             .on_finger_press(OVERVIEW)
             .on_secondary_press(move |_, _| secondary.clone())
@@ -209,7 +207,6 @@ impl Bars {
 
     fn resident_icon(
         &self,
-        style: &Style,
         spot: &Spot,
         workspace: &Workspace,
         resident: &Resident,
@@ -224,14 +221,14 @@ impl Bars {
         let icon = overlay([face.align(Align::Center, Align::Center)])
             .least(ICON_ROOM, ICON_ROOM)
             .radius(ICON_ROOM / 4.0)
-            .flat_control(style)
+            .flat_control()
             .on_press(focus)
             .on_finger_press(OVERVIEW)
             .accessible_name(name)
             .animate(SPRING)
             .key(&resident.key);
         let icon = if resident.windows.iter().any(|window| window.attention) {
-            icon.foreground(style.accent.color)
+            icon.foreground(paint::ACCENT_TEXT)
         } else {
             icon
         };
@@ -246,7 +243,7 @@ impl Bars {
         if self.open.as_ref() != Some(spot) || self.switcher.menu.as_ref() != Some(&resident.key) {
             return icon;
         }
-        icon.popover(Side::Bottom, menu(style, app_menu(resident)))
+        icon.popover(Side::Bottom, menu(app_menu(resident)))
             .popover_offset(0.0, MENU_GAP)
             .on_popover_dismissed(Message::MenuClosed)
     }
@@ -391,9 +388,9 @@ fn segment(
         .key(&workspace.name)
 }
 
-fn dot(style: &Style, workspace: &Workspace, holding: bool, long: bool) -> View<Message> {
+fn dot(workspace: &Workspace, holding: bool, long: bool) -> View<Message> {
     let fill = if workspace.active || workspace.urgent {
-        Paint::Color(style.accent.color)
+        paint::ACCENT_TEXT
     } else if holding {
         Paint::Current(HOLDING)
     } else {
@@ -413,8 +410,8 @@ fn dot(style: &Style, workspace: &Workspace, holding: bool, long: bool) -> View<
         ))
 }
 
-fn stream_dot(style: &Style, workspace: &Workspace) -> View<Message> {
-    let accent = Paint::Color(style.accent.color);
+fn stream_dot(workspace: &Workspace) -> View<Message> {
+    let accent = paint::ACCENT_TEXT;
     let (width, fill) = if workspace.active {
         (STREAM_PILL, accent)
     } else {

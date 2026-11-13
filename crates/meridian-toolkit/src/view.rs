@@ -12,6 +12,7 @@ use std::{
 
 use meridian_canvas::{Color, Contrast, Driver, DropShadow, Filter, Point, Sine};
 use meridian_motion::Spring;
+use meridian_style::Style;
 pub use xkbcommon::xkb::Keysym;
 
 pub use crate::entry::Secret;
@@ -178,13 +179,37 @@ impl Default for Cell {
     }
 }
 
-/// What a view's fill or border is painted in: a color, or the
-/// foreground it is drawn in at an opacity of its own, as CSS's
-/// `alpha(currentColor, …)`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// What a view is painted in: a color; the foreground it is drawn in at
+/// an opacity of its own, as CSS's `alpha(currentColor, …)`; or a paint
+/// of the style, worked out from the style of the surface it shows on, so
+/// that it follows light and dark and the accent. [`crate::paint`] names
+/// the style's paints.
+#[derive(Debug, Clone, Copy)]
 pub enum Paint {
     Color(Color),
     Current(f32),
+    /// The paint `of` makes of the style, at `opacity`.
+    Styled {
+        of: fn(&Style) -> Paint,
+        opacity: f32,
+    },
+}
+
+impl PartialEq for Paint {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Color(one), Self::Color(other)) => one == other,
+            (Self::Current(one), Self::Current(other)) => one == other,
+            (
+                Self::Styled { of, opacity },
+                Self::Styled {
+                    of: other,
+                    opacity: other_opacity,
+                },
+            ) => std::ptr::fn_addr_eq(*of, *other) && opacity == other_opacity,
+            _ => false,
+        }
+    }
 }
 
 impl From<Color> for Paint {
@@ -194,10 +219,38 @@ impl From<Color> for Paint {
 }
 
 impl Paint {
+    /// The paint `of` makes of the style of the surface it shows on.
+    pub const fn styled(of: fn(&Style) -> Paint) -> Self {
+        Self::Styled { of, opacity: 1.0 }
+    }
+
+    /// It at `opacity` of its own.
+    #[must_use]
+    pub const fn opacity(self, opacity: f32) -> Self {
+        match self {
+            Self::Color(color) => Self::Color(meridian_style::alpha(color, opacity)),
+            Self::Current(alpha) => Self::Current(alpha * opacity),
+            Self::Styled { of, opacity: own } => Self::Styled {
+                of,
+                opacity: own * opacity,
+            },
+        }
+    }
+
+    pub(crate) fn in_style(self, style: &Style) -> Self {
+        match self {
+            Self::Styled { of, opacity } => of(style).in_style(style).opacity(opacity),
+            paint => paint,
+        }
+    }
+
     pub(crate) fn over(self, foreground: Color) -> Color {
         match self {
             Self::Color(color) => color,
             Self::Current(alpha) => meridian_style::alpha(foreground, alpha),
+            Self::Styled { .. } => {
+                unreachable!("a view's paints are worked out before it is laid out")
+            }
         }
     }
 }
@@ -224,6 +277,13 @@ impl From<Color> for Fill {
 }
 
 impl Fill {
+    fn in_style(self, style: &Style) -> Self {
+        match self {
+            Self::Paint(paint) => Self::Paint(paint.in_style(style)),
+            gradient @ Self::Gradient { .. } => gradient,
+        }
+    }
+
     pub(crate) fn over(self, foreground: Color) -> (Color, Option<Color>) {
         match self {
             Self::Paint(paint) => (paint.over(foreground), None),
@@ -253,7 +313,7 @@ pub struct BoxShadow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Look {
-    pub(crate) foreground: Option<Color>,
+    pub(crate) foreground: Option<Paint>,
     pub(crate) fill: Option<Fill>,
     pub(crate) hovered: Option<Fill>,
     pub(crate) pressed: Option<Fill>,
@@ -386,7 +446,7 @@ impl Slide {
 pub(crate) struct Label {
     pub(crate) text: String,
     pub(crate) font: String,
-    pub(crate) color: Option<Color>,
+    pub(crate) color: Option<Paint>,
     pub(crate) ellipsize: bool,
     pub(crate) in_middle: bool,
     pub(crate) wrap: bool,
@@ -409,7 +469,7 @@ pub(crate) struct Boxed<M> {
 pub(crate) struct Icon {
     pub(crate) names: Vec<String>,
     pub(crate) size: f32,
-    pub(crate) color: Option<Color>,
+    pub(crate) color: Option<Paint>,
 }
 
 pub(crate) struct Grid<M> {
@@ -464,6 +524,7 @@ pub(crate) enum Kind<M> {
     Entry(Entry),
     Empty,
     Kept(Box<dyn Making<M>>),
+    Styled(Box<dyn FnOnce(&Style) -> View<M>>),
 }
 
 pub(crate) trait Making<M> {
@@ -485,6 +546,118 @@ impl<D: PartialEq + 'static, M: 'static> Making<M> for Kept<D, M> {
 
     fn make(self: Box<Self>) -> (View<M>, Box<dyn Any>) {
         ((self.build)(&self.of), self)
+    }
+}
+
+struct InStyle<M> {
+    making: Box<dyn Making<M>>,
+    style: Style,
+}
+
+impl<M: 'static> Making<M> for InStyle<M> {
+    fn same(&self, kept: &dyn Any) -> bool {
+        self.making.same(kept)
+    }
+
+    fn make(self: Box<Self>) -> (View<M>, Box<dyn Any>) {
+        let (mut made, kept) = self.making.make();
+        made.in_style(&self.style);
+        (made, kept)
+    }
+}
+
+impl Look {
+    fn in_style(&mut self, style: &Style) {
+        self.foreground = self.foreground.map(|paint| paint.in_style(style));
+        for fill in [
+            &mut self.fill,
+            &mut self.hovered,
+            &mut self.pressed,
+            &mut self.focused,
+        ] {
+            *fill = fill.map(|fill| fill.in_style(style));
+        }
+        self.border = self
+            .border
+            .map(|(width, paint)| (width, paint.in_style(style)));
+    }
+}
+
+impl<M: 'static> View<M> {
+    #[cfg(test)]
+    pub(crate) fn styled_in(mut self, style: &Style) -> Self {
+        self.in_style(style);
+        self
+    }
+
+    pub(crate) fn in_style(&mut self, style: &Style) {
+        if let Kind::Styled(_) = self.kind
+            && let Kind::Styled(make) = std::mem::replace(&mut self.kind, Kind::Empty)
+        {
+            self.kind = Kind::Overlay(vec![make(style)]);
+        }
+        for styling in std::mem::take(&mut self.styling) {
+            styling(&mut self.look, style);
+        }
+        self.look.in_style(style);
+        let style = *style;
+        let paint = |paint: &mut Option<Paint>| *paint = paint.map(|paint| paint.in_style(&style));
+        match &mut self.kind {
+            Kind::Boxed(Boxed { children, .. })
+            | Kind::Overlay(children)
+            | Kind::Centred(children)
+            | Kind::Grid(Grid { children, .. })
+            | Kind::Columns(Columns { children, .. })
+            | Kind::Stack(Stack { children, .. }) => {
+                for child in children {
+                    child.in_style(&style);
+                }
+            }
+            Kind::Scroll(_, content, ..) | Kind::Marquee(content, _) => content.in_style(&style),
+            Kind::LazyGrid(grid) => {
+                let build = Rc::clone(&grid.build);
+                grid.build = Rc::new(move |at| {
+                    let mut cell = build(at);
+                    cell.in_style(&style);
+                    cell
+                });
+            }
+            Kind::Kept(making) => {
+                let unstyled = std::mem::replace(
+                    making,
+                    Box::new(Kept {
+                        of: (),
+                        build: |()| empty(),
+                    }),
+                );
+                *making = Box::new(InStyle {
+                    making: unstyled,
+                    style,
+                });
+            }
+            Kind::Label(label) => paint(&mut label.color),
+            Kind::Icon(icon) => paint(&mut icon.color),
+            Kind::Entry(entry) => paint(&mut entry.color),
+            Kind::Path(path) => {
+                path.trace = match path.trace {
+                    Trace::Fill(fill) => Trace::Fill(fill.in_style(&style)),
+                    Trace::Line(width, line) => Trace::Line(width, line.in_style(&style)),
+                };
+            }
+            Kind::Picture(_) | Kind::Spinner | Kind::Empty => {}
+            Kind::Styled(_) => unreachable!("a view made in the style is made first"),
+        }
+        if let Some(popover) = &mut self.popover {
+            popover.root.in_style(&style);
+        }
+        if let Some(carries) = &mut self.handlers.carries {
+            let icon = Rc::clone(&carries.icon);
+            carries.icon = Rc::new(move |lifting| {
+                let mut made = icon(lifting);
+                made.in_style(&style);
+                made
+            });
+        }
     }
 }
 
@@ -528,7 +701,7 @@ pub(crate) struct Entry {
     pub(crate) placeholder: String,
     pub(crate) digits: bool,
     pub(crate) font: String,
-    pub(crate) color: Option<Color>,
+    pub(crate) color: Option<Paint>,
     pub(crate) centred: bool,
 }
 
@@ -855,6 +1028,7 @@ impl<M> Handlers<M> {
 /// the component is told of when it is used.
 pub struct View<M> {
     pub(crate) key: Option<Key>,
+    pub(crate) styling: Vec<Styling>,
     pub(crate) kind: Kind<M>,
     pub(crate) layout: Layout,
     pub(crate) look: Look,
@@ -862,6 +1036,8 @@ pub struct View<M> {
     pub(crate) popover: Option<Popover<M>>,
     pub(crate) popover_options: PopoverOptions<M>,
 }
+
+pub(crate) type Styling = Box<dyn FnOnce(&mut Look, &Style)>;
 
 /// The font views' text is set in when none is given.
 pub const DEFAULT_FONT: &str = "Adwaita Sans 11";
@@ -875,6 +1051,7 @@ pub const SMALL_FONT: &str = "Adwaita Sans 9";
 fn view<M>(kind: Kind<M>) -> View<M> {
     View {
         key: None,
+        styling: Vec::new(),
         kind,
         layout: Layout::default(),
         look: Look::default(),
@@ -988,6 +1165,14 @@ pub fn columns<M>(count: usize, children: impl IntoIterator<Item = View<M>>) -> 
 /// nothing but `of` can change what it makes.
 pub fn kept<M: 'static, D: PartialEq + 'static>(of: D, build: fn(&D) -> View<M>) -> View<M> {
     view(Kind::Kept(Box::new(Kept { of, build })))
+}
+
+/// The view `make` makes in the style of the surface it shows on, for
+/// what a paint cannot follow: a symbol or a shape that differ between
+/// light and dark, or with glass and without. It shows as an overlay of
+/// that view.
+pub fn with_style<M>(make: impl FnOnce(&Style) -> View<M> + 'static) -> View<M> {
+    view(Kind::Styled(Box::new(make)))
 }
 
 /// The one of `children` keyed `shown`.
@@ -1126,6 +1311,22 @@ impl<M> View<M> {
     #[must_use]
     pub fn key(mut self, key: impl Hash) -> Self {
         self.key = Some(Key::of(key));
+        self
+    }
+
+    /// Its look set as `set` sets it: at once, or after the styling it
+    /// waits on, so that what is said of it later still wins.
+    fn looks(mut self, set: impl FnOnce(&mut Look) + 'static) -> Self {
+        if self.styling.is_empty() {
+            set(&mut self.look);
+        } else {
+            self.styling.push(Box::new(move |look, _| set(look)));
+        }
+        self
+    }
+
+    pub(crate) fn styled(mut self, styling: impl FnOnce(&mut Look, &Style) + 'static) -> Self {
+        self.styling.push(Box::new(styling));
         self
     }
 
@@ -1352,36 +1553,36 @@ impl<M> View<M> {
     /// What its labels and symbolic icons are drawn in, and what is in it
     /// that says none of its own.
     #[must_use]
-    pub fn foreground(mut self, color: Color) -> Self {
-        self.look.foreground = Some(color);
-        self
+    pub fn foreground(self, paint: impl Into<Paint>) -> Self {
+        let paint = paint.into();
+        self.looks(move |look| look.foreground = Some(paint))
     }
 
     #[must_use]
-    pub fn fill(mut self, fill: impl Into<Fill>) -> Self {
-        self.look.fill = Some(fill.into());
-        self
+    pub fn fill(self, fill: impl Into<Fill>) -> Self {
+        let fill = fill.into();
+        self.looks(move |look| look.fill = Some(fill))
     }
 
     /// Its fill while the pointer is over it.
     #[must_use]
-    pub fn hovered_fill(mut self, fill: impl Into<Fill>) -> Self {
-        self.look.hovered = Some(fill.into());
-        self
+    pub fn hovered_fill(self, fill: impl Into<Fill>) -> Self {
+        let fill = fill.into();
+        self.looks(move |look| look.hovered = Some(fill))
     }
 
     /// Its fill while it is pressed.
     #[must_use]
-    pub fn pressed_fill(mut self, fill: impl Into<Fill>) -> Self {
-        self.look.pressed = Some(fill.into());
-        self
+    pub fn pressed_fill(self, fill: impl Into<Fill>) -> Self {
+        let fill = fill.into();
+        self.looks(move |look| look.pressed = Some(fill))
     }
 
     /// Its fill while it shows the focus.
     #[must_use]
-    pub fn focused_fill(mut self, fill: impl Into<Fill>) -> Self {
-        self.look.focused = Some(fill.into());
-        self
+    pub fn focused_fill(self, fill: impl Into<Fill>) -> Self {
+        let fill = fill.into();
+        self.looks(move |look| look.focused = Some(fill))
     }
 
     /// Shows the focus, its ring and its focused fill, while what has the
@@ -1396,9 +1597,8 @@ impl<M> View<M> {
     /// Shows the focus by its focused fill alone, or not at all: a text
     /// field set in a box with nothing to show it, as a search field.
     #[must_use]
-    pub fn ringless(mut self) -> Self {
-        self.look.ringless = true;
-        self
+    pub fn ringless(self) -> Self {
+        self.looks(|look| look.ringless = true)
     }
 
     /// Has Up and Down move the keyboard's focus to the view after or
@@ -2063,9 +2263,9 @@ impl<M> View<M> {
 
     /// Drawn inside its edge, over its fill.
     #[must_use]
-    pub fn border(mut self, width: f32, paint: impl Into<Paint>) -> Self {
-        self.look.border = Some((width, paint.into()));
-        self
+    pub fn border(self, width: f32, paint: impl Into<Paint>) -> Self {
+        let paint = paint.into();
+        self.looks(move |look| look.border = Some((width, paint)))
     }
 
     #[must_use]
@@ -2076,16 +2276,14 @@ impl<M> View<M> {
 
     /// Glass under its fill.
     #[must_use]
-    pub fn glass(mut self, glass: Glass) -> Self {
-        self.look.glass = Some(glass);
-        self
+    pub fn glass(self, glass: Glass) -> Self {
+        self.looks(move |look| look.glass = Some(glass))
     }
 
     /// A shadow of its rounded rectangle, under all it draws.
     #[must_use]
-    pub fn box_shadow(mut self, shadow: BoxShadow) -> Self {
-        self.look.box_shadow = Some(shadow);
-        self
+    pub fn box_shadow(self, shadow: BoxShadow) -> Self {
+        self.looks(move |look| look.box_shadow = Some(shadow))
     }
 
     /// A shadow of the shape of all it draws, under it.
@@ -2312,11 +2510,12 @@ impl<M> View<M> {
     /// A label's color, or a symbolic icon's, in place of the foreground
     /// it is in.
     #[must_use]
-    pub fn color(mut self, color: Color) -> Self {
+    pub fn color(mut self, paint: impl Into<Paint>) -> Self {
+        let paint = Some(paint.into());
         match &mut self.kind {
-            Kind::Label(label) => label.color = Some(color),
-            Kind::Icon(icon) => icon.color = Some(color),
-            Kind::Entry(entry) => entry.color = Some(color),
+            Kind::Label(label) => label.color = paint,
+            Kind::Icon(icon) => icon.color = paint,
+            Kind::Entry(entry) => entry.color = paint,
             _ => {}
         }
         self

@@ -8,10 +8,9 @@
 //! larger or smaller there, and further in it moves them.
 
 use meridian_toolkit::{
-    Align, Anchor, Finger, Glass, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Phase,
-    Sides, Touch, View, column, empty, overlay,
+    Align, Anchor, Finger, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Phase, Sides,
+    Touch, View, column, empty, overlay,
     style::{Style, Tier, alpha},
-    tier_glass,
 };
 
 use super::{
@@ -282,7 +281,7 @@ impl Keys {
     pub(super) fn plate(&self, style: &Style, display: &Output) -> View<Message> {
         let row = self.row_height(display) as f32;
         let floating = self.mode == Mode::Floating;
-        let mut content = vec![self.toolbar_view(style), self.body(style, display, row)];
+        let mut content = vec![self.toolbar_view(), self.body(style, display, row)];
         if floating {
             content.push(handle());
         }
@@ -297,12 +296,12 @@ impl Keys {
             ..PADDING
         })]);
         if floating {
-            return frosted(plate, style, Tier::Card)
+            return frosted(plate, Tier::Card)
                 .radius(CARD_RADIUS)
                 .margin(FLOATING_MARGIN);
         }
         let gap = self.docked_gap(display) as f32;
-        let plate = frosted(plate, style, Tier::Bar);
+        let plate = frosted(plate, Tier::Bar);
         if gap > 0.0 {
             plate.radius(CARD_RADIUS).margin(Sides {
                 top: 0.0,
@@ -576,15 +575,8 @@ fn on_display(display: &Output, at: (f32, f32), frame: Frame) -> (f32, f32) {
     )
 }
 
-fn frosted(plate: View<Message>, style: &Style, tier: Tier) -> View<Message> {
-    let plate = plate.part(style, tier);
-    if !style.glass {
-        return plate;
-    }
-    plate.glass(Glass {
-        frost: style.glass(Tier::Backdrop).frost,
-        ..tier_glass(style, tier)
-    })
+fn frosted(plate: View<Message>, tier: Tier) -> View<Message> {
+    plate.part(tier).frost_of(Tier::Backdrop)
 }
 
 fn handle() -> View<Message> {

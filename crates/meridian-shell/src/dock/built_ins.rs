@@ -97,7 +97,7 @@ impl Row {
         }
     }
 
-    pub(super) fn applet_shown(&self, style: &Style, item: &Item, size: f32) -> View<Message> {
+    pub(super) fn applet_shown(&self, item: &Item, size: f32) -> View<Message> {
         let instance = instance_of(&item.key);
         if let Some(choice) = self.monitors.get(instance) {
             return system_monitor::tile(choice, &self.shell.monitor.history(), size);
@@ -106,7 +106,7 @@ impl Row {
             (Some(playback), Some(look)) => {
                 let key = item.key.clone();
                 playback
-                    .pill(style, *look, Size::Dock, size)
+                    .pill(*look, Size::Dock, size)
                     .on_sized(move |width, _| Message::AppletSized(key.clone(), width))
             }
             _ => empty().least(size, size),
@@ -184,10 +184,10 @@ impl Row {
         let card = if self.monitors.contains_key(instance) {
             system_monitor::card(style, &self.shell.monitor.history())
         } else if self.looks.contains_key(instance) {
-            self.playback.as_ref()?.card(style)
+            self.playback.as_ref()?.card()
         } else {
             return None;
         };
-        Some(applet_card(style, card))
+        Some(applet_card(card))
     }
 }

@@ -11,8 +11,7 @@ use meridian_dm::pin;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, action_row, alert, avatar, boxed_list, entry, entry_row,
-    form_dialog, preferences_group, preferences_page, secret_entry, style::Style, switch,
-    switch_row,
+    form_dialog, preferences_group, preferences_page, secret_entry, switch, switch_row,
 };
 use zeroize::Zeroizing;
 
@@ -552,13 +551,12 @@ impl Users {
         }
     }
 
-    fn pin_rows(&self, style: &Style) -> Vec<View<Shown>> {
+    fn pin_rows(&self) -> Vec<View<Shown>> {
         let (length, left) = match self.kept {
             Kept::Reading => return Vec::new(),
             Kept::Unkept => {
                 return vec![
                     action_row(
-                        style,
                         gettext("PIN"),
                         gettext("Meridian's login manager keeps PINs, and it is not running"),
                         [],
@@ -572,13 +570,8 @@ impl Users {
         };
         let Some(length) = length else {
             return vec![
-                button_row(
-                    style,
-                    None,
-                    gettext("Set Up PIN…"),
-                    told(Message::Ask(Asked::Set)),
-                )
-                .key("set-up"),
+                button_row(None, gettext("Set Up PIN…"), told(Message::Ask(Asked::Set)))
+                    .key("set-up"),
             ];
         };
         let about = if left == 0 {
@@ -593,7 +586,6 @@ impl Users {
         };
         vec![
             action_row(
-                style,
                 gettext("PIN"),
                 about,
                 [],
@@ -615,7 +607,7 @@ impl Users {
         ]
     }
 
-    fn own_rows(&self, ui: &Ui, style: &Style) -> Vec<View<Shown>> {
+    fn own_rows(&self, ui: &Ui) -> Vec<View<Shown>> {
         let fallback;
         let (name, login, picture) = if let Some(own) = self.own() {
             (
@@ -651,7 +643,6 @@ impl Users {
         }
         let mut rows = vec![
             action_row(
-                style,
                 name.to_owned(),
                 shown_login.to_owned(),
                 [avatar(AVATAR, name, picture.map(PathBuf::as_path))],
@@ -661,18 +652,12 @@ impl Users {
             .key("account"),
         ];
         if let Some(own) = self.own() {
-            rows.push(text_row(
-                ui,
-                style,
-                NAME,
-                gettext("Name"),
-                &own.name,
-                |name| told(Message::Rename(name)),
-            ));
+            rows.push(text_row(ui, NAME, gettext("Name"), &own.name, |name| {
+                told(Message::Rename(name))
+            }));
         }
         rows.push(
             button_row(
-                style,
                 None,
                 gettext("Change Password…"),
                 told(Message::ChangePassword),
@@ -682,7 +667,7 @@ impl Users {
         rows
     }
 
-    fn others(&self, style: &Style) -> View<Shown> {
+    fn others(&self) -> View<Shown> {
         let mut rows: Vec<View<Shown>> = self
             .accounts
             .iter()
@@ -698,7 +683,7 @@ impl Users {
                 } else {
                     format!("{} · {kind}", account.login)
                 };
-                let administrator = switch(style, account.administrator)
+                let administrator = switch(account.administrator)
                     .accessible_name(gettext("Administrator"))
                     .tooltip(gettext("Administrator"))
                     .on_press(told(Message::Administrator(
@@ -707,7 +692,6 @@ impl Users {
                     )))
                     .key("administrator");
                 action_row(
-                    style,
                     account.name.clone(),
                     subtitle,
                     [avatar(
@@ -730,7 +714,6 @@ impl Users {
             .collect();
         rows.push(
             button_row(
-                style,
                 Some("list-add-symbolic"),
                 gettext("Add Account…"),
                 told(Message::AddAccount),
@@ -741,15 +724,14 @@ impl Users {
             gettext("Other Accounts"),
             "",
             None,
-            [boxed_list(style, false, None, rows)],
+            [boxed_list(false, None, rows)],
         )
         .key("others")
     }
 
-    fn pin_form(ui: &Ui, style: &Style, form: &PinForm, changing: bool) -> View<Shown> {
+    fn pin_form(ui: &Ui, form: &PinForm, changing: bool) -> View<Shown> {
         let mut rows = vec![secret_field(
             ui,
-            style,
             ("password", gettext("Password")),
             &form.password,
             Message::Password,
@@ -758,7 +740,6 @@ impl Users {
         if form.asked == Asked::Set {
             rows.push(secret_field(
                 ui,
-                style,
                 ("pin", gettext("New PIN")),
                 &form.pin,
                 Message::Pin,
@@ -766,7 +747,6 @@ impl Users {
             ));
             rows.push(secret_field(
                 ui,
-                style,
                 ("again", gettext("New PIN Again")),
                 &form.again,
                 Message::Again,
@@ -786,15 +766,14 @@ impl Users {
             Asked::Set => (gettext("Set Up PIN"), gettext("Set Up")),
             Asked::Remove => (gettext("Remove PIN"), gettext("Remove")),
         };
-        form_view(ui, style, (title, confirm), about, rows, form.ready())
+        form_view(ui, (title, confirm), about, rows, form.ready())
     }
 
-    fn password_form(ui: &Ui, style: &Style, form: &PasswordForm) -> View<Shown> {
+    fn password_form(ui: &Ui, form: &PasswordForm) -> View<Shown> {
         let waiting = form.asking.waiting;
         let rows = vec![
             secret_field(
                 ui,
-                style,
                 ("current", gettext("Current Password")),
                 &form.current,
                 Message::Current,
@@ -802,7 +781,6 @@ impl Users {
             ),
             secret_field(
                 ui,
-                style,
                 ("new", gettext("New Password")),
                 &form.new,
                 Message::New,
@@ -810,7 +788,6 @@ impl Users {
             ),
             secret_field(
                 ui,
-                style,
                 ("new-again", gettext("New Password Again")),
                 &form.again,
                 Message::NewAgain,
@@ -826,7 +803,6 @@ impl Users {
         });
         form_view(
             ui,
-            style,
             (gettext("Change Password"), gettext("Change")),
             about,
             rows,
@@ -834,7 +810,7 @@ impl Users {
         )
     }
 
-    fn account_form(&self, ui: &Ui, style: &Style, form: &AccountForm) -> View<Shown> {
+    fn account_form(&self, ui: &Ui, form: &AccountForm) -> View<Shown> {
         let waiting = form.asking.waiting;
         let field =
             |id: &'static str, title: String, text: String, edited: fn(String) -> Message| {
@@ -853,7 +829,7 @@ impl Users {
                     })
                     .sensitive(!waiting)
                     .align(Align::Fill, Align::Center);
-                entry_row(style, title, focused, empty, entry, []).key(id)
+                entry_row(title, focused, empty, entry, []).key(id)
             };
         let rows = vec![
             field(
@@ -864,7 +840,6 @@ impl Users {
             ),
             field("login", gettext("Login"), form.login(), Message::Login),
             switch_row(
-                style,
                 gettext("Administrator"),
                 gettext("Can add and remove accounts, and change the system"),
                 form.administrator,
@@ -873,7 +848,6 @@ impl Users {
             .key("administrator"),
             secret_field(
                 ui,
-                style,
                 ("account-password", gettext("Password")),
                 &form.password,
                 Message::AccountPassword,
@@ -881,7 +855,6 @@ impl Users {
             ),
             secret_field(
                 ui,
-                style,
                 ("account-again", gettext("Password Again")),
                 &form.again,
                 Message::AccountAgain,
@@ -896,7 +869,6 @@ impl Users {
         };
         form_view(
             ui,
-            style,
             (gettext("Add Account"), gettext("Add")),
             about,
             rows,
@@ -907,7 +879,6 @@ impl Users {
 
 fn secret_field(
     ui: &Ui,
-    style: &Style,
     (id, title): (&'static str, String),
     typed: &Secret,
     edited: fn(Secret) -> Message,
@@ -932,12 +903,11 @@ fn secret_field(
         Some(wrong) => entry.take_focus(wrong),
         None => entry,
     };
-    entry_row(style, title, focused, typed.is_empty(), entry, []).key(id)
+    entry_row(title, focused, typed.is_empty(), entry, []).key(id)
 }
 
 fn form_view(
     ui: &Ui,
-    style: &Style,
     (title, confirm): (String, String),
     about: String,
     rows: Vec<View<Shown>>,
@@ -947,11 +917,10 @@ fn form_view(
         "",
         about,
         None,
-        [boxed_list(style, false, None, rows)],
+        [boxed_list(false, None, rows)],
     )])
     .grows_to(ui.dialog_room());
     form_dialog(
-        style,
         title,
         DIALOG_WIDTH,
         (gettext("Cancel"), told(Message::Close)),
@@ -1039,35 +1008,35 @@ impl Page for Users {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups = vec![
             preferences_group(
                 gettext("Your Account"),
                 "",
                 None,
-                [boxed_list(style, false, None, self.own_rows(ui, style))],
+                [boxed_list(false, None, self.own_rows(ui))],
             )
             .key("account"),
         ];
-        let pins = self.pin_rows(style);
+        let pins = self.pin_rows();
         if !pins.is_empty() {
             groups.push(
                 preferences_group(
                     gettext("PIN"),
                     gettext("Unlocks the screen in place of the password"),
                     None,
-                    [boxed_list(style, false, None, pins)],
+                    [boxed_list(false, None, pins)],
                 )
                 .key("pin"),
             );
         }
         if self.administrator() {
-            groups.push(self.others(style));
+            groups.push(self.others());
         }
         preferences_page(groups)
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         Some(match self.open.as_ref()? {
             Open::Pin(form) => {
                 let changing = matches!(
@@ -1077,12 +1046,11 @@ impl Page for Users {
                         ..
                     }
                 );
-                Self::pin_form(ui, style, form, changing)
+                Self::pin_form(ui, form, changing)
             }
-            Open::Password(form) => Self::password_form(ui, style, form),
-            Open::Account(form) => self.account_form(ui, style, form),
+            Open::Password(form) => Self::password_form(ui, form),
+            Open::Account(form) => self.account_form(ui, form),
             Open::Removing(account) => alert(
-                style,
                 gettext_f("Remove {name}?", &[("name", &account.name)]),
                 gettext("Their files can be kept, or removed with the account."),
                 None,

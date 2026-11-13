@@ -11,11 +11,11 @@ use meridian_dm::pin;
 use meridian_face::{Face, Line, Parts, Power, Said};
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
-    Component, Display, KeptPicture, Locking, Output, Secret, Sender, SessionLock, Spring, Surface,
-    Timer, View,
+    Component, Context, Display, KeptPicture, Locking, Output, Secret, Sender, SessionLock, Spring,
+    Surface, Timer, View,
     canvas::Filter,
     lock_surface, picture,
-    style::{Choices, Scheme, Style},
+    style::{Choices, Scheme},
 };
 use zeroize::Zeroizing;
 
@@ -587,7 +587,7 @@ impl Component for Screen {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         let (Some(lock), Some(face)) = (&self.lock, &self.face) else {
             return Vec::new();
         };
@@ -597,7 +597,7 @@ impl Component for Screen {
                 let cards = self
                     .media
                     .as_ref()
-                    .and_then(|media| media.card(style, Message::Media))
+                    .and_then(|media| media.card(Message::Media))
                     .into_iter()
                     .chain(notifications::card_of(&self.apps))
                     .collect();
@@ -606,11 +606,7 @@ impl Component for Screen {
                     cards,
                     ..Parts::default()
                 };
-                lock_surface(
-                    lock,
-                    &output.name,
-                    face.view(style, output, Message::Face, parts),
-                )
+                lock_surface(lock, &output.name, face.view(output, Message::Face, parts))
             })
             .collect()
     }

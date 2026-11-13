@@ -2,10 +2,7 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::{
-    Sender, Steps, View, preferences_page,
-    style::{DISABLED, Style},
-};
+use meridian_toolkit::{Sender, Steps, View, preferences_page, style::DISABLED};
 
 use crate::{
     rows::{group, installed_settings, spin, switch},
@@ -25,17 +22,14 @@ pub fn page(sender: &Sender<Message>) -> Box<dyn Page> {
 }
 
 impl Page for Multitasking {
-    fn view(&self, ui: &Ui, style: &Style) -> View<Message> {
+    fn view(&self, ui: &Ui) -> View<Message> {
         let groups = self.settings.iter().map(|(workspaces, wm)| {
             let dynamic = workspaces.boolean("dynamic");
             group(
-                style,
                 gettext("Workspaces"),
                 "",
                 [
-                    switch(
-                        style,
-                        workspaces,
+                    switch(workspaces,
                         "dynamic",
                         gettext("Dynamic Workspaces"),
                         gettext(
@@ -44,7 +38,6 @@ impl Page for Multitasking {
                     ),
                     spin(
                         ui,
-                        style,
                         wm,
                         "num-workspaces",
                         gettext("Number of Workspaces"),

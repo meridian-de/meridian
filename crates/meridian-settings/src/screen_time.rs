@@ -11,9 +11,8 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Paint, Sender, Sides, View, action_row, alert, boxed_list, column, empty,
-    gio_icon, icon, label, level, overlay, preferences_group, preferences_page, row,
-    style::{DIM, Style},
-    switch_row,
+    gio_icon, icon, label, level, overlay, paint, preferences_group, preferences_page, row,
+    style::DIM, switch_row,
 };
 
 use crate::{
@@ -106,7 +105,7 @@ impl Page for ScreenTime {
         }
     }
 
-    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let Some(behaviour) = &self.behaviour else {
             return preferences_page([]);
         };
@@ -116,13 +115,9 @@ impl Page for ScreenTime {
                 "",
                 "",
                 None,
-                [boxed_list(
-                    style,
-                    false,
+                [boxed_list(false,
                     None,
-                    [switch_row(
-                        style,
-                        gettext("Keep Screen Time"),
+                    [switch_row(gettext("Keep Screen Time"),
                         gettext(
                             "How long the screen is on each day and each app is in front, kept on this computer for four weeks, and forgotten when turned off",
                         ),
@@ -135,19 +130,16 @@ impl Page for ScreenTime {
         ];
         if kept {
             groups.push(
-                preferences_group(gettext("Last Seven Days"), "", None, [self.week(style)])
-                    .key("week"),
+                preferences_group(gettext("Last Seven Days"), "", None, [self.week()]).key("week"),
             );
-            groups.push(self.day(style).key("day"));
+            groups.push(self.day().key("day"));
         }
         preferences_page(groups)
     }
 
-    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         self.asking.then(|| {
-            alert(
-                style,
-                gettext("Turn Off Screen Time?"),
+            alert(gettext("Turn Off Screen Time?"),
                 gettext(
                     "The screen time kept on this computer is forgotten, and cannot be brought back.",
                 ),
@@ -170,7 +162,7 @@ impl Page for ScreenTime {
 }
 
 impl ScreenTime {
-    fn week(&self, style: &Style) -> View<Shown> {
+    fn week(&self) -> View<Shown> {
         let today = today();
         let shown: Vec<String> = (0..DAYS_SHOWN)
             .rev()
@@ -190,10 +182,9 @@ impl ScreenTime {
             let share = seconds as f32 / longest as f32;
             let chosen = *day == self.chosen;
             let fill = if chosen {
-                style.accent.background
+                paint::ACCENT
             } else {
-                let [red, green, blue, _] = style.accent.background;
-                [red, green, blue, 0.45]
+                paint::ACCENT.opacity(0.45)
             };
             let bar = empty()
                 .least(BAR, (share * TALLEST).round().max(4.0))
@@ -222,7 +213,6 @@ impl ScreenTime {
             .key(day.clone())
         });
         boxed_list(
-            style,
             false,
             None,
             [row(bars)
@@ -232,7 +222,7 @@ impl ScreenTime {
         )
     }
 
-    fn day(&self, style: &Style) -> View<Shown> {
+    fn day(&self) -> View<Shown> {
         let today = today();
         let day = &self.chosen;
         let date = glib::DateTime::from_iso8601(
@@ -272,15 +262,15 @@ impl ScreenTime {
             .map(|(app, seconds)| {
                 #[expect(clippy::cast_precision_loss, reason = "a share of a bar")]
                 let share = seconds as f32 / longest as f32;
-                app_row(style, app, seconds, share)
+                app_row(app, seconds, share)
             })
             .collect();
-        let content = (!rows.is_empty()).then(|| boxed_list(style, false, None, rows));
+        let content = (!rows.is_empty()).then(|| boxed_list(false, None, rows));
         preferences_group(title, description, None, content)
     }
 }
 
-fn app_row(style: &Style, app: &str, seconds: u64, share: f32) -> View<Shown> {
+fn app_row(app: &str, seconds: u64, share: f32) -> View<Shown> {
     let entry = gio_unix::DesktopAppInfo::new(&format!("{app}.desktop"));
     let (name, named) = app_name_and_icon(app, entry.as_ref());
     let icon = named.map_or_else(
@@ -288,9 +278,8 @@ fn app_row(style: &Style, app: &str, seconds: u64, share: f32) -> View<Shown> {
         |named| gio_icon(&named, 32.0),
     );
     // Uses one neutral color at any duration because bars compare apps, with no alarm meaning.
-    let bar = level(style, share, 1.0).least(APP_BAR, 0.0);
+    let bar = level(share, 1.0).least(APP_BAR, 0.0);
     action_row(
-        style,
         name.unwrap_or_else(|| app.to_owned()),
         "",
         [icon],

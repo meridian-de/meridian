@@ -8,8 +8,7 @@ use std::collections::HashMap;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Sender, View, action_row, boxed_list, preferences_group, preferences_page, radio, style::Style,
-    switch_row,
+    Sender, View, action_row, boxed_list, preferences_group, preferences_page, radio, switch_row,
 };
 
 use crate::{
@@ -151,7 +150,7 @@ impl Page for Power {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         if !self.offered.is_empty() {
             let rows = MODES
@@ -159,10 +158,9 @@ impl Page for Power {
                 .filter(|(mode, ..)| self.offered.iter().any(|offered| offered == mode))
                 .map(|&(mode, title, subtitle)| {
                     action_row(
-                        style,
                         gettext(title),
                         gettext(subtitle),
-                        [radio(style, self.active.as_deref() == Some(mode))],
+                        [radio(self.active.as_deref() == Some(mode))],
                         [],
                         Some(Shown::Power(Message::SetMode(mode))),
                     )
@@ -173,7 +171,7 @@ impl Page for Power {
                     gettext("Power Mode"),
                     "",
                     None,
-                    [boxed_list(style, false, None, rows)],
+                    [boxed_list(false, None, rows)],
                 )
                 .key("mode"),
             );
@@ -184,12 +182,7 @@ impl Page for Power {
                     gettext("Battery"),
                     "",
                     None,
-                    [boxed_list(
-                        style,
-                        false,
-                        None,
-                        self.battery_rows(ui, style, charge),
-                    )],
+                    [boxed_list(false, None, self.battery_rows(ui, charge))],
                 )
                 .key("battery"),
             );
@@ -200,13 +193,11 @@ impl Page for Power {
                         gettext("While the computer runs on its battery"),
                         None,
                         [boxed_list(
-                            style,
                             false,
                             None,
                             [
                                 choices(
                                     ui,
-                                    style,
                                     behaviour,
                                     "low-battery-level",
                                     gettext("Low At"),
@@ -215,7 +206,6 @@ impl Page for Power {
                                     Some(describe_percentage),
                                 ),
                                 switch(
-                                    style,
                                     behaviour,
                                     "low-battery-power-saver",
                                     gettext("Power Saver When Low"),
@@ -223,7 +213,6 @@ impl Page for Power {
                                 ),
                                 choices(
                                     ui,
-                                    style,
                                     behaviour,
                                     "critical-battery-level",
                                     gettext("Critical At"),
@@ -250,12 +239,10 @@ impl Page for Power {
                     "",
                     None,
                     [boxed_list(
-                        style,
                         false,
                         None,
                         [choices(
                             ui,
-                            style,
                             session,
                             "idle-delay",
                             gettext("Blank Screen Delay"),
@@ -274,7 +261,6 @@ impl Page for Power {
             if self.battery.is_some() {
                 rows.push(choices(
                     ui,
-                    style,
                     behaviour,
                     "idle-suspend-on-battery",
                     gettext("On Battery"),
@@ -285,7 +271,6 @@ impl Page for Power {
             }
             rows.push(choices(
                 ui,
-                style,
                 behaviour,
                 "idle-suspend-plugged-in",
                 gettext("Plugged In"),
@@ -298,7 +283,7 @@ impl Page for Power {
                     gettext("Automatic Suspend"),
                     gettext("How long without input before the computer suspends"),
                     None,
-                    [boxed_list(style, false, None, rows)],
+                    [boxed_list(false, None, rows)],
                 )
                 .key("suspend"),
             );
@@ -310,11 +295,9 @@ impl Page for Power {
                         "",
                         None,
                         [boxed_list(
-                            style,
                             false,
                             None,
                             [switch(
-                                style,
                                 behaviour,
                                 "double-tap-to-wake",
                                 gettext("Double Tap to Wake"),
@@ -331,12 +314,10 @@ impl Page for Power {
                         "",
                         None,
                         [boxed_list(
-                            style,
                             false,
                             None,
                             [choices(
                                 ui,
-                                style,
                                 behaviour,
                                 "power-button",
                                 gettext("Power Button"),
@@ -358,7 +339,7 @@ impl Page for Power {
 }
 
 impl Power {
-    fn battery_rows(&self, ui: &Ui, style: &Style, charge: &Charge) -> Vec<View<Shown>> {
+    fn battery_rows(&self, ui: &Ui, charge: &Charge) -> Vec<View<Shown>> {
         let mut rows = vec![
             property_row(gettext("Charge"), describe_charge(charge, self.on_battery)).key("charge"),
         ];
@@ -382,9 +363,7 @@ impl Power {
             }
             if let Some((on, start, end)) = health.limit {
                 rows.push(
-                    switch_row(
-                        style,
-                        gettext("Limit Charging"),
+                    switch_row(gettext("Limit Charging"),
                         gettext_f(
                             "Stops at {end} and starts again below {start}, for the battery to last longer",
                             &[
@@ -401,7 +380,6 @@ impl Power {
         }
         if let Some(interface) = &self.interface {
             rows.push(switch(
-                style,
                 interface,
                 "show-battery-percentage",
                 gettext("Show Battery Percentage"),
@@ -412,7 +390,6 @@ impl Power {
             {
                 rows.push(choices(
                     ui,
-                    style,
                     panel,
                     "battery-percentage-place",
                     gettext("Percentage"),

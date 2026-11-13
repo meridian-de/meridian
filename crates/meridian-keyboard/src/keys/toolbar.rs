@@ -8,8 +8,7 @@
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Drag, DragPhase, Finger, Side as PopoverSide, Sides, Spring, View, column, empty,
-    icon, label, overlay, row, stack,
-    style::{Style, Tier},
+    icon, label, overlay, paint, row, stack, style::Tier,
 };
 
 use super::{
@@ -59,9 +58,8 @@ impl Keys {
         }
     }
 
-    pub(super) fn toolbar_view(&self, style: &Style) -> View<Message> {
+    pub(super) fn toolbar_view(&self) -> View<Message> {
         let mut modes = tool(
-            style,
             "input-keyboard-symbolic",
             gettext("Keyboard Mode"),
             Message::Tool(Tool::Modes),
@@ -69,7 +67,7 @@ impl Keys {
         );
         if self.modes_open {
             modes = modes
-                .popover(PopoverSide::Top, self.modes_menu(style))
+                .popover(PopoverSide::Top, self.modes_menu())
                 .on_popover_dismissed(Message::ModesDismissed);
         }
         // The login screen's keep along the bottom at the size that suits.
@@ -77,7 +75,6 @@ impl Keys {
             [
                 modes,
                 tool(
-                    style,
                     "zoom-fit-best-symbolic",
                     gettext("Resize"),
                     Message::Resize(Resize::Start),
@@ -87,21 +84,18 @@ impl Keys {
         });
         let tools = row(shaped.into_iter().flatten().chain([
             tool(
-                style,
                 "face-smile-symbolic",
                 gettext("Emoji"),
                 Message::Tool(Tool::Emoji),
                 false,
             ),
             tool(
-                style,
                 "edit-paste-symbolic",
                 gettext("Clipboard History"),
                 Message::Tool(Tool::Clipboard),
                 false,
             ),
             tool(
-                style,
                 "utilities-terminal-symbolic",
                 gettext("Extra Keys"),
                 Message::Tool(Tool::ExtraKeys),
@@ -109,14 +103,12 @@ impl Keys {
             ),
             empty().expand(true, false),
             tool(
-                style,
                 "view-pin-symbolic",
                 gettext("Keep Up"),
                 Message::Tool(Tool::Pin),
                 self.kept.pinned(),
             ),
             tool(
-                style,
                 "go-down-symbolic",
                 gettext("Hide"),
                 Message::Tool(Tool::Hide),
@@ -126,21 +118,16 @@ impl Keys {
         .spacing(TOOL_SPACING)
         .key(Bar::Tools);
         let resizing = row([
-            worded(
-                style,
-                &gettext("Reset"),
-                Message::Resize(Resize::Reset),
-                false,
-            ),
+            worded(&gettext("Reset"), Message::Resize(Resize::Reset), false),
             empty().expand(true, false),
-            worded(style, &gettext("Done"), Message::Resize(Resize::Done), true),
+            worded(&gettext("Done"), Message::Resize(Resize::Done), true),
         ])
         .spacing(TOOL_SPACING)
         .key(Bar::Resizing);
         let strip = self
             .strip
             .as_ref()
-            .map(|strip| strip.view(style).key(Bar::Words));
+            .map(|strip| strip.view().key(Bar::Words));
         let shown = match &self.strip {
             _ if self.resizing => Bar::Resizing,
             Some(_) => Bar::Words,
@@ -158,7 +145,7 @@ impl Keys {
             })
     }
 
-    fn modes_menu(&self, style: &Style) -> View<Message> {
+    fn modes_menu(&self) -> View<Message> {
         let mobile = self.output().is_some_and(|display| display.mobile);
         let offered = Mode::ALL
             .into_iter()
@@ -182,39 +169,32 @@ impl Keys {
                 .align(Align::Start, Align::Center)])
             .least(0.0, MODE_HEIGHT)
             .radius(look::CARD_RADIUS)
-            .flat_control(style)
+            .flat_control()
             .on_press(Message::Mode(mode));
             if mode == self.mode {
-                item.foreground(style.accent.color)
+                item.foreground(paint::ACCENT_TEXT)
             } else {
                 item
             }
         });
         column([column(items).margin(Sides::all(MENU_PADDING))])
-            .part(style, Tier::Menu)
+            .part(Tier::Menu)
             .radius(look::CARD_RADIUS)
     }
 
-    pub(super) fn side_view(&self, style: &Style) -> View<Message> {
+    pub(super) fn side_view(&self) -> View<Message> {
         let swap = match self.one_handed_side {
             Side::Right => "go-previous-symbolic",
             Side::Left => "go-next-symbolic",
         };
         column([
             tool(
-                style,
                 "view-fullscreen-symbolic",
                 gettext("Full Width"),
                 Message::Mode(Mode::Docked),
                 false,
             ),
-            tool(
-                style,
-                swap,
-                gettext("Other Side"),
-                Message::SwapSides,
-                false,
-            ),
+            tool(swap, gettext("Other Side"), Message::SwapSides, false),
         ])
         .spacing(12.0)
         .align(Align::Center, Align::Center)

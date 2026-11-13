@@ -59,15 +59,11 @@ impl Bars {
         let (volume, silent) = self.center.volume()?;
         let audio = self.center.services.audio.as_ref();
         let tile = |controls: Vec<View<Message>>| {
-            slider_tile(
-                style,
-                self.tiles(),
-                vec![row(controls).spacing(ROW_SPACING)],
-            )
+            slider_tile(self.tiles(), vec![row(controls).spacing(ROW_SPACING)])
         };
         let mut list = vec![
             heading(&gettext("Output"), None),
-            tile(self.output_controls(style, volume, silent)),
+            tile(self.output_controls(volume, silent)),
         ];
         let outputs = self.device_choices(style, false);
         if outputs.len() > 1 {
@@ -75,13 +71,13 @@ impl Bars {
         }
         if bus::flag(audio, "HasInput") {
             list.push(heading(&gettext("Input"), None));
-            list.push(tile(self.input_controls(style)));
+            list.push(tile(self.input_controls()));
             let inputs = self.device_choices(style, true);
             if inputs.len() > 1 {
                 list.extend(inputs);
             }
         }
-        list.extend(self.app_levels(style));
+        list.extend(self.app_levels());
         let shown = self.outputs.iter().find(|shown| shown.name == output);
         #[expect(clippy::cast_precision_loss, reason = "heights of a display")]
         let height = shown.map_or(0.0, |shown| shown.height as f32);
@@ -100,7 +96,7 @@ impl Bars {
         .least(width, 0.0)
         .most_across(width)
         .radius(CARD_RADIUS)
-        .part(style, Tier::Card)
+        .part(Tier::Card)
         .holds_presses()
         .align(Align::Center, Align::Center);
         let close = Message::Center(Event::CloseSoundCard);

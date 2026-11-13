@@ -4,7 +4,7 @@
 //! the one in use to begin with.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::{View, label, style::Style, switch_row, toggle_group};
+use meridian_toolkit::{View, label, switch_row, toggle_group};
 
 use crate::window::Message;
 
@@ -46,9 +46,8 @@ impl DarkChoice {
     }
 
     /// The switch, telling `flipped`.
-    pub fn row(&self, style: &Style, differ: bool, flipped: Message) -> View<Message> {
+    pub fn row(&self, differ: bool, flipped: Message) -> View<Message> {
         switch_row(
-            style,
             gettext("Different in Dark Style"),
             "",
             self.on(differ),
@@ -61,14 +60,12 @@ impl DarkChoice {
     /// dark one.
     pub fn styles(
         &self,
-        style: &Style,
         differ: bool,
         [light, night]: [String; 2],
         shown: fn(bool) -> Message,
     ) -> Option<View<Message>> {
         let dark = self.editing_dark(differ)?;
         Some(toggle_group(
-            style,
             [
                 (
                     label(gettext("Light")).font(meridian_toolkit::HEADING_FONT),

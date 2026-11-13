@@ -10,7 +10,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
     Sender, View, action_row, boxed_list, expander_row, gio_icon, preferences_group,
-    preferences_page, style::Style, switch_row,
+    preferences_page, switch_row,
 };
 
 use crate::{
@@ -107,7 +107,7 @@ impl Page for Notifications {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Message> {
+    fn view(&self, ui: &Ui) -> View<Message> {
         let Some(notifications) = &self.notifications else {
             return preferences_page([]);
         };
@@ -117,7 +117,6 @@ impl Page for Notifications {
             .iter()
             .map(|own| {
                 switch(
-                    style,
                     own,
                     DOTS,
                     gettext("Notification Dots"),
@@ -127,7 +126,6 @@ impl Page for Notifications {
             .collect();
         rows.push(
             switch_row(
-                style,
                 gettext("Do Not Disturb"),
                 gettext("Only critical notifications show as banners, and none make a sound"),
                 !quiet,
@@ -156,7 +154,6 @@ impl Page for Notifications {
             let expanded = ui.is_expanded(SCHEDULE);
             rows.push(
                 expander_row(
-                    style,
                     gettext("Do Not Disturb on a Schedule"),
                     "",
                     [],
@@ -165,7 +162,6 @@ impl Page for Notifications {
                     Some((scheduled, enable)),
                     [
                         action_row(
-                            style,
                             gettext("From"),
                             "",
                             [],
@@ -173,7 +169,6 @@ impl Page for Notifications {
                             None,
                         ),
                         action_row(
-                            style,
                             gettext("Until"),
                             "",
                             [],
@@ -186,22 +181,21 @@ impl Page for Notifications {
             );
         }
         rows.push(switch(
-            style,
             notifications,
             "show-in-lock-screen",
             gettext("On the Lock Screen"),
             "",
         ));
-        let mut groups = vec![group(style, "", "", rows).key("general")];
+        let mut groups = vec![group("", "", rows).key("general")];
         if !self.apps.is_empty() {
             let own = self.own.as_ref();
-            let apps = self.apps.iter().map(|app| app_row(ui, style, app, own));
+            let apps = self.apps.iter().map(|app| app_row(ui, app, own));
             groups.push(
                 preferences_group(
                     gettext("Apps"),
                     gettext("Each app that has sent a notification"),
                     None,
-                    [boxed_list(style, false, None, apps)],
+                    [boxed_list(false, None, apps)],
                 )
                 .key("apps"),
             );
@@ -210,7 +204,7 @@ impl Page for Notifications {
     }
 }
 
-fn app_row(ui: &Ui, style: &Style, app: &App, own: Option<&gio::Settings>) -> View<Message> {
+fn app_row(ui: &Ui, app: &App, own: Option<&gio::Settings>) -> View<Message> {
     let id = format!("app:{}", app.child);
     let expanded = ui.is_expanded(&id);
     let icon = app.icon.as_ref().map_or_else(
@@ -224,20 +218,17 @@ fn app_row(ui: &Ui, style: &Style, app: &App, own: Option<&gio::Settings>) -> Vi
     };
     let mut switches: Vec<View<Message>> = APP_SWITCHES
         .iter()
-        .map(|&(key, title)| switch(style, &app.settings, key, gettext(title), ""))
+        .map(|&(key, title)| switch(&app.settings, key, gettext(title), ""))
         .collect();
     if let Some(own) = own.filter(|_| ui.motor()) {
-        let vibrate = unlisted_switch(style, own, NO_VIBRATION, gettext("Vibrate"), &app.child);
+        let vibrate = unlisted_switch(own, NO_VIBRATION, gettext("Vibrate"), &app.child);
         // Beside Sound, which it goes with.
         switches.insert(3, vibrate);
     }
     switches.extend(
-        own.map(|own| {
-            unlisted_switch(style, own, NO_DOTS, gettext("Notification Dot"), &app.child)
-        }),
+        own.map(|own| unlisted_switch(own, NO_DOTS, gettext("Notification Dot"), &app.child)),
     );
     expander_row(
-        style,
         app.name.clone(),
         subtitle,
         [icon],
@@ -250,7 +241,6 @@ fn app_row(ui: &Ui, style: &Style, app: &App, own: Option<&gio::Settings>) -> Vi
 }
 
 fn unlisted_switch(
-    style: &Style,
     own: &gio::Settings,
     key: &'static str,
     title: String,
@@ -264,7 +254,6 @@ fn unlisted_switch(
         without.retain(|app| app != child);
     }
     switch_row(
-        style,
         title,
         "",
         on,

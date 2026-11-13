@@ -12,7 +12,7 @@ use meridian_i18n::gettext;
 use meridian_modem::Gsm;
 use meridian_toolkit::{
     Align, Sender, View, action_row, boxed_list, icon, preferences_group, preferences_page, row,
-    style::Style, switch,
+    switch,
 };
 
 use crate::{
@@ -282,7 +282,7 @@ impl Page for Network {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let snapshot = self.nm.snapshot.borrow();
         // A modem `ModemManager` tells of has the Mobile Network page.
         let links: Vec<&Link> = (snapshot.links.iter())
@@ -299,11 +299,9 @@ impl Page for Network {
                     "",
                     None,
                     [boxed_list(
-                        style,
                         false,
                         None,
                         [rows::switch(
-                            style,
                             behaviour,
                             "airplane-mode",
                             gettext("Airplane Mode"),
@@ -321,10 +319,9 @@ impl Page for Network {
                     "",
                     None,
                     [boxed_list(
-                        style,
                         false,
                         None,
-                        links.into_iter().map(|link| link_row(style, link)),
+                        links.into_iter().map(|link| link_row(link)),
                     )],
                 )
                 .key("links"),
@@ -346,25 +343,20 @@ impl Page for Network {
                     "",
                     import,
                     (!snapshot.vpns.is_empty()).then(|| {
-                        boxed_list(
-                            style,
-                            false,
-                            None,
-                            snapshot.vpns.iter().map(|vpn| vpn_row(style, vpn)),
-                        )
+                        boxed_list(false, None, snapshot.vpns.iter().map(|vpn| vpn_row(vpn)))
                     }),
                 )
                 .key("vpn"),
             );
         }
-        groups.extend(self.tailscale.group(ui, style));
-        groups.extend(self.proxy.as_ref().map(|proxy| proxy.group(ui, style)));
-        groups.extend(self.virtual_networks.group(ui, style));
+        groups.extend(self.tailscale.group(ui));
+        groups.extend(self.proxy.as_ref().map(|proxy| proxy.group(ui)));
+        groups.extend(self.virtual_networks.group(ui));
         preferences_page(groups)
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
-        self.details.as_ref()?.view(ui, style)
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
+        self.details.as_ref()?.view(ui)
     }
 }
 
@@ -429,7 +421,7 @@ pub fn details_button(path: &str, title: &str, in_use: Option<InUse>) -> View<Sh
     .key("details")
 }
 
-fn link_row(style: &Style, link: &Link) -> View<Shown> {
+fn link_row(link: &Link) -> View<Shown> {
     // A port with no cable in it has nothing to bring up.
     let sensitive = link.on() || link.state > UNAVAILABLE;
     let mut suffixes = Vec::new();
@@ -440,13 +432,12 @@ fn link_row(style: &Style, link: &Link) -> View<Shown> {
         suffixes.push(details_button(saved, &link.title(), Some(in_use)));
     }
     suffixes.push(
-        switch(style, link.on())
+        switch(link.on())
             .sensitive(sensitive)
             .align(Align::Center, Align::Center)
             .key("switch"),
     );
     action_row(
-        style,
         link.title(),
         link.status(),
         [icon(link.icon(), 16.0)],
@@ -456,16 +447,15 @@ fn link_row(style: &Style, link: &Link) -> View<Shown> {
     .key(link.path.clone())
 }
 
-fn vpn_row(style: &Style, vpn: &Vpn) -> View<Shown> {
+fn vpn_row(vpn: &Vpn) -> View<Shown> {
     let in_use = (vpn.active.clone()).map(|active| InUse::Vpn { active });
     action_row(
-        style,
         vpn.name.clone(),
         "",
         [icon("network-vpn-symbolic", 16.0)],
         [row([
             details_button(&vpn.path, &vpn.name, in_use),
-            switch(style, vpn.active.is_some())
+            switch(vpn.active.is_some())
                 .align(Align::Center, Align::Center)
                 .key("switch"),
         ])

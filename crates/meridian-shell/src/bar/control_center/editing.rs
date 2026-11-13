@@ -13,7 +13,7 @@ use std::{collections::HashMap, time::Duration};
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Drag, DragPhase, Paint, Placed, Sides, Spring, Timer, View, empty, label, overlay, row,
+    Align, Drag, DragPhase, Placed, Sides, Spring, Timer, View, empty, label, overlay, paint, row,
     style::Style, symbol,
 };
 
@@ -83,7 +83,7 @@ struct Moving {
 }
 
 impl Bars {
-    pub(super) fn edit_button(&self, style: &Style) -> Option<View<Message>> {
+    pub(super) fn edit_button(&self) -> Option<View<Message>> {
         self.center.settings.layout.as_ref()?;
         let (name, tooltip) = if self.center.editing.on {
             ("object-select-symbolic", gettext("Done"))
@@ -91,7 +91,6 @@ impl Bars {
             ("document-edit-symbolic", gettext("Edit Controls"))
         };
         Some(top_button(
-            style,
             self.center.top_row_backed(),
             name,
             tooltip,
@@ -109,7 +108,6 @@ impl Bars {
 
     pub(super) fn laid_out(
         &self,
-        style: &Style,
         control: &Control,
         view: View<Message>,
         page: u32,
@@ -125,7 +123,7 @@ impl Bars {
                     .on_drag(move |drag| Message::Center(Event::Dragged(dragged.clone(), drag))),
             );
         }
-        layers.extend(self.badges(style, control));
+        layers.extend(self.badges(control));
         let moving = center
             .editing
             .moving
@@ -148,25 +146,25 @@ impl Bars {
         }
     }
 
-    fn badges(&self, style: &Style, control: &Control) -> Vec<View<Message>> {
+    fn badges(&self, control: &Control) -> Vec<View<Message>> {
         let center = &self.center;
         let id = control.id.as_ref();
         let mut badges = Vec::new();
         if center.settings.layout.is_some() {
-            badges.push(badge(style, id, center.editing.on).key("badge"));
+            badges.push(badge(id, center.editing.on).key("badge"));
             if control.sizes.len() > 1 {
-                badges.push(size_badge(style, id, center.editing.on).key("size badge"));
+                badges.push(size_badge(id, center.editing.on).key("size badge"));
             }
         }
         badges
     }
 
-    pub(super) fn carried_tile(&self, style: &Style) -> Option<View<Message>> {
+    pub(super) fn carried_tile(&self) -> Option<View<Message>> {
         let moving = self.center.editing.moving.as_ref()?;
         let shown = self.shown_in(&moving.layout);
         let &(control, size) = shown.iter().find(|(control, _)| control.id == moving.id)?;
-        let mut layers = vec![self.control_view(style, control, size)];
-        layers.extend(self.badges(style, control));
+        let mut layers = vec![self.control_view(control, size)];
+        layers.extend(self.badges(control));
         let carried = overlay(layers)
             .least(moving.from.width, moving.from.height)
             .most_across(moving.from.width)
@@ -200,7 +198,7 @@ impl Bars {
         layout::pack(&sizes, self.tile_rows())
     }
 
-    pub(super) fn edit_pills(&self, style: &Style) -> Option<View<Message>> {
+    pub(super) fn edit_pills(&self) -> Option<View<Message>> {
         let center = &self.center;
         center.settings.layout.as_ref()?;
         let editing = center.editing.on;
@@ -228,14 +226,14 @@ impl Bars {
                 .animate(ARMING)
         };
         let add = filled(overlay([words(gettext("Add Controls"))]))
-            .control(style, true)
+            .control(true)
             .on_press(Message::Center(Event::Open(Page::Gallery)))
             .on_placed(|placed| Message::Center(Event::AddPlaced(placed)));
         let reset = filled(overlay([words(gettext("Reset")).animate(ARMING)]));
         let reset = if armed {
-            reset.destructive(style, true)
+            reset.destructive(true)
         } else {
-            reset.control(style, true)
+            reset.control(true)
         }
         .on_press(Message::Center(Event::Reset))
         .on_placed(|placed| Message::Center(Event::ResetPlaced(placed)));
@@ -288,7 +286,6 @@ impl Bars {
             })
             .collect();
         page(
-            style,
             &gettext("Add Controls"),
             None,
             Message::Center(Event::Back),
@@ -574,9 +571,8 @@ impl super::Center {
     }
 }
 
-fn badge(style: &Style, id: &str, shown: bool) -> View<Message> {
+fn badge(id: &str, shown: bool) -> View<Message> {
     badged(
-        style,
         "list-remove-symbolic",
         gettext("Remove"),
         Event::TakeOff(id.to_owned()),
@@ -585,9 +581,8 @@ fn badge(style: &Style, id: &str, shown: bool) -> View<Message> {
     .align(Align::Start, Align::Start)
 }
 
-fn size_badge(style: &Style, id: &str, shown: bool) -> View<Message> {
+fn size_badge(id: &str, shown: bool) -> View<Message> {
     badged(
-        style,
         "view-fullscreen-symbolic",
         gettext("Change Size"),
         Event::Step(id.to_owned()),
@@ -596,18 +591,12 @@ fn size_badge(style: &Style, id: &str, shown: bool) -> View<Message> {
     .align(Align::End, Align::End)
 }
 
-fn badged(
-    style: &Style,
-    name: &str,
-    tooltip: String,
-    pressed: Event,
-    shown: bool,
-) -> View<Message> {
+fn badged(name: &str, tooltip: String, pressed: Event, shown: bool) -> View<Message> {
     let badge = overlay([symbol(name, SYMBOL).align(Align::Center, Align::Center)])
         .least(BADGE, BADGE)
         .radius(BADGE / 2.0)
-        .fill(Paint::Current(style.controls(style.glass).hover))
-        .inset(style)
+        .fill(paint::GLASS_CONTROL_HOVER)
+        .inset()
         .tooltip(tooltip)
         .on_press(Message::Center(pressed))
         .sensitive(shown);

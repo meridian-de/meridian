@@ -7,8 +7,8 @@
 use std::{rc::Rc, time::Duration};
 
 use meridian_toolkit::{
-    Anchor, App, Component, DragPhase, KeyboardInteractivity, Layer, LayerOptions, Sender, Sides,
-    Spring, Surface, Timer, column, layer, style::Style,
+    Anchor, App, Component, Context, DragPhase, KeyboardInteractivity, Layer, LayerOptions, Sender,
+    Sides, Spring, Surface, Timer, column, layer,
 };
 
 use crate::{
@@ -221,7 +221,8 @@ impl Component for Showing {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, cx: &Context) -> Vec<Surface<Message>> {
+        let style = cx.style();
         if self.hidden || self.shown.is_empty() {
             return Vec::new();
         }

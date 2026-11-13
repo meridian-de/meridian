@@ -21,9 +21,8 @@ use meridian_face::{
 };
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Component, Display, Locking, Output, Secret, Sender, SessionLock, Surface, View,
-    avatar, label, lock_surface, row,
-    style::{Choices, Style},
+    Align, App, Component, Context, Display, Locking, Output, Secret, Sender, SessionLock, Surface,
+    View, avatar, label, lock_surface, row, style::Choices,
 };
 
 const DM: &str = "the display manager";
@@ -512,7 +511,7 @@ impl Greeter {
         }
     }
 
-    fn people(&self, style: &Style) -> View<Message> {
+    fn people(&self) -> View<Message> {
         let rows = self.users.iter().enumerate().map(|(index, user)| {
             let shown = user.real_name.as_deref().unwrap_or(&user.name);
             menu_row(
@@ -522,7 +521,7 @@ impl Greeter {
                 ])
                 .spacing(12.0),
             )
-            .flat_control(style)
+            .flat_control()
             .on_press(Message::Pick(index))
         });
         menu(rows.collect())
@@ -557,7 +556,7 @@ impl Component for Greeter {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         let Some(lock) = &self.lock else {
             return Vec::new();
         };
@@ -565,7 +564,7 @@ impl Component for Greeter {
             .iter()
             .map(|output| {
                 let parts = Parts {
-                    people: (self.users.len() > 1).then(|| self.people(style)),
+                    people: (self.users.len() > 1).then(|| self.people()),
                     showing_people: self.showing_people,
                     curtain: Some(self.curtained),
                     ..Parts::default()
@@ -573,7 +572,7 @@ impl Component for Greeter {
                 lock_surface(
                     lock,
                     &output.name,
-                    self.face.view(style, output, Message::Face, parts),
+                    self.face.view(output, Message::Face, parts),
                 )
             })
             .collect()

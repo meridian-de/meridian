@@ -18,10 +18,8 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Axis, Component, HEADING_FONT, Keysym, Sender, Sides, Surface, View, column, label,
-    overlay, row, scroll,
-    style::{Choices, Style},
-    swatch,
+    Align, App, Axis, Component, Context, HEADING_FONT, Keysym, Sender, Sides, Surface, View,
+    column, label, overlay, row, scroll, style::Choices, swatch,
 };
 
 use crate::{
@@ -299,7 +297,7 @@ impl Card {
         }
     }
 
-    fn header(style: &Style) -> View<Message> {
+    fn header() -> View<Message> {
         let title = label(gettext("Clipboard"))
             .font(HEADING_FONT)
             .expand(true, false)
@@ -320,7 +318,7 @@ impl Card {
             })])
         .least(0.0, CLEAR_HEIGHT)
         .radius(CLEAR_RADIUS)
-        .control(style, true)
+        .control(true)
         .focusable(false)
         .on_press(Message::Clear)
         .margin(Sides {
@@ -330,7 +328,7 @@ impl Card {
         row([title, clear])
     }
 
-    fn entry(style: &Style, index: usize, text: &str, chosen: bool) -> View<Message> {
+    fn entry(index: usize, text: &str, chosen: bool) -> View<Message> {
         let shown: String = text.trim().chars().take(SHOWN_CHARS).collect();
         let mut content = vec![
             label(shown)
@@ -351,7 +349,7 @@ impl Card {
                     }),
             );
         }
-        let entry = picker::row(style, row(content), chosen)
+        let entry = picker::row(row(content), chosen)
             .on_press(Message::Copy(index))
             .on_focus(move |focused| Message::Focused(index, focused));
         if chosen { entry.autofocus() } else { entry }
@@ -403,7 +401,7 @@ impl Component for Card {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         let Some(open) = &self.open else {
             return Vec::new();
         };
@@ -421,14 +419,14 @@ impl Component for Card {
             let rows = entries
                 .iter()
                 .enumerate()
-                .map(|(index, text)| Card::entry(style, index, text, index == open.chosen));
+                .map(|(index, text)| Card::entry(index, text, index == open.chosen));
             scroll(Axis::Down, column(rows).arrows()).grows_to(LIST_HEIGHT)
         };
-        let content = column([Card::header(style), list]).on_key(|keystroke| {
+        let content = column([Card::header(), list]).on_key(|keystroke| {
             (keystroke.pressed && matches!(keystroke.keysym, Keysym::Delete | Keysym::KP_Delete))
                 .then_some(Message::Forget)
         });
-        let card = picker::card(style, WIDTH, content);
+        let card = picker::card(WIDTH, content);
         vec![picker::surface(
             "clipboard-history",
             self.opened,

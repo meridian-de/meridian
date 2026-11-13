@@ -132,14 +132,10 @@ impl Row {
                     .map(|card| card.on_key(escaped));
             }
             Kind::Program => {
-                return self
-                    .program_popup(style, item)
-                    .map(|popup| popup.on_key(escaped));
+                return self.program_popup(item).map(|popup| popup.on_key(escaped));
             }
             Kind::Stack if self.grid_open => {
-                return self
-                    .folder_grid(style, item)
-                    .map(|grid| grid.on_key(escaped));
+                return self.folder_grid(item).map(|grid| grid.on_key(escaped));
             }
             _ => {}
         }
@@ -188,8 +184,8 @@ impl Row {
             })
             .flatten();
         let menu = match head {
-            Some(head) => headed_menu(style, head, sections),
-            None => menu(style, sections),
+            Some(head) => headed_menu(head, sections),
+            None => menu(sections),
         };
         Some(menu.on_key(escaped))
     }

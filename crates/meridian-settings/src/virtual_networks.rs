@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
-use meridian_toolkit::{Sender, View, action_row, expander_row, icon, style::Style};
+use meridian_toolkit::{Sender, View, action_row, expander_row, icon};
 
 use crate::{
     network::Message as Network,
@@ -62,7 +62,7 @@ impl VirtualNetworks {
         }
     }
 
-    pub fn group(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    pub fn group(&self, ui: &Ui) -> Option<View<Shown>> {
         if self.networks.is_empty() {
             return None;
         }
@@ -86,13 +86,12 @@ impl VirtualNetworks {
             };
             let prefix = icon("network-workgroup-symbolic", 16.0);
             if network.machines.is_empty() {
-                return action_row(style, network.name.clone(), subtitle, [prefix], [], None)
+                return action_row(network.name.clone(), subtitle, [prefix], [], None)
                     .key(network.name.clone());
             }
             let id = format!("virtual-network:{}", network.name);
             let expanded = ui.is_expanded(&id);
             expander_row(
-                style,
                 network.name.clone(),
                 subtitle,
                 [prefix],
@@ -101,7 +100,6 @@ impl VirtualNetworks {
                 None,
                 network.machines.iter().map(|machine| {
                     action_row(
-                        style,
                         machine.clone(),
                         "",
                         [icon("computer-symbolic", 16.0)],
@@ -115,7 +113,6 @@ impl VirtualNetworks {
         });
         Some(
             group(
-                style,
                 gettext("Virtual Networks"),
                 gettext("Kept by libvirt for virtual machines"),
                 rows,

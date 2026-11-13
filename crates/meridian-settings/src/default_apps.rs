@@ -7,7 +7,7 @@ use std::{io, path::PathBuf, rc::Rc};
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
-use meridian_toolkit::{Choice, Sender, View, preferences_page, search_combo_row, style::Style};
+use meridian_toolkit::{Choice, Sender, View, preferences_page, search_combo_row};
 
 use crate::{
     rows::group,
@@ -133,7 +133,7 @@ impl Page for DefaultApps {
         self.read();
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let mut rows = Vec::new();
         let mut add = |list: List, title: String, apps: &Apps| {
             let id = match list {
@@ -155,7 +155,6 @@ impl Page for DefaultApps {
             let searched = search_id.clone();
             rows.push(
                 search_combo_row(
-                    style,
                     title,
                     &choices,
                     apps.chosen,
@@ -188,7 +187,6 @@ impl Page for DefaultApps {
             }
         }
         preferences_page([group(
-            style,
             gettext("Default Apps"),
             gettext("The apps links, files and media open in"),
             rows,

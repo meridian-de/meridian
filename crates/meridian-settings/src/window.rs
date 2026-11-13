@@ -11,10 +11,10 @@ use glib::Variant;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_modem::Modem;
 use meridian_toolkit::{
-    Align, Answer, Axis, ButtonLayout, Component, Display, Keystroke, Keysym, Modifiers, Output,
-    Paint, Role, Secret, Sender, Sides, Surface, Timer, View, WindowOptions, WindowState, alert,
-    column, empty, header_bar, icon, label, overlay, row, scroll, secret_entry, shade, sidebar,
-    sidebar_item, sidebar_title, style::Style, toast, window, window_buttons,
+    Align, Answer, Axis, ButtonLayout, Component, Context, Display, Keystroke, Keysym, Modifiers,
+    Output, Paint, Role, Secret, Sender, Sides, Surface, Timer, View, WindowOptions, WindowState,
+    alert, column, empty, header_bar, icon, label, overlay, paint, row, scroll, secret_entry,
+    shade, sidebar, sidebar_item, sidebar_title, toast, window, window_buttons,
 };
 
 use crate::{
@@ -31,15 +31,15 @@ pub trait Page {
     /// those that are its own.
     fn update(&mut self, _ui: &Ui, _message: &Message) {}
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Message>;
+    fn view(&self, ui: &Ui) -> View<Message>;
 
     /// What it shows over the window, with the window shaded under it.
-    fn dialog(&self, _ui: &Ui, _style: &Style) -> Option<View<Message>> {
+    fn dialog(&self, _ui: &Ui) -> Option<View<Message>> {
         None
     }
 
     /// What is lifted off it and dragged about, where it is on the window.
-    fn lifted(&self, _style: &Style) -> Option<View<Message>> {
+    fn lifted(&self) -> Option<View<Message>> {
         None
     }
 
@@ -662,11 +662,11 @@ impl Settings {
         self.width > 0.0 && self.width < NARROW
     }
 
-    fn sidebar(&self, style: &Style, width: f32) -> View<Message> {
+    fn sidebar(&self, width: f32) -> View<Message> {
         let list = if self.search.trim().is_empty() {
-            self.pages_list(style).key("pages")
+            self.pages_list().key("pages")
         } else {
-            self.found_list(style).key("found")
+            self.found_list().key("found")
         };
         let start = (!self.buttons.start.is_empty())
             .then(|| window_buttons(&self.buttons.start, self.state, &Message::Close));
@@ -679,8 +679,8 @@ impl Settings {
         ])
         .least(width, 0.0)
         .expand(false, true)
-        .fill(style.sidebar.background)
-        .foreground(style.sidebar.foreground)
+        .fill(paint::SIDEBAR)
+        .foreground(paint::ON_SIDEBAR)
     }
 
     fn search_field(&self) -> View<Message> {
@@ -715,7 +715,7 @@ impl Settings {
         })
     }
 
-    fn pages_list(&self, style: &Style) -> View<Message> {
+    fn pages_list(&self) -> View<Message> {
         let mut at = 0;
         let sections = SECTIONS.iter().map(|(title, entries)| {
             let items = entries
@@ -725,7 +725,6 @@ impl Settings {
                     at += 1;
                     self.lists(entry, place).then(|| {
                         sidebar_item(
-                            style,
                             entry.icon,
                             gettext(entry.title),
                             place == self.shown && !self.narrow(),
@@ -740,7 +739,7 @@ impl Settings {
         sidebar(sections.collect::<Vec<_>>())
     }
 
-    fn found_list(&self, style: &Style) -> View<Message> {
+    fn found_list(&self) -> View<Message> {
         let text = self.search.trim().to_lowercase();
         let mut items = Vec::new();
         for (place, entry) in in_order().enumerate() {
@@ -757,7 +756,6 @@ impl Settings {
             }
             items.push(
                 sidebar_item(
-                    style,
                     entry.icon,
                     gettext(entry.title),
                     false,
@@ -766,7 +764,7 @@ impl Settings {
                 .key(entry.name),
             );
             let rows = indexed.into_iter().flat_map(|page| page.rows_found(&text));
-            items.extend(rows.map(|row| found_row(style, entry.name, row)));
+            items.extend(rows.map(|row| found_row(entry.name, row)));
         }
         if items.is_empty() {
             items.push(
@@ -783,7 +781,7 @@ impl Settings {
         sidebar([(empty(), items)])
     }
 
-    fn page(&self, style: &Style) -> View<Message> {
+    fn page(&self) -> View<Message> {
         let entry = in_order().nth(self.shown).expect("a page shown");
         let back = self.narrow().then(|| {
             overlay([icon("go-previous-symbolic", 16.0).align(Align::Center, Align::Center)])
@@ -806,7 +804,7 @@ impl Settings {
         let end = (!self.buttons.end.is_empty())
             .then(|| window_buttons(&self.buttons.end, self.state, &Message::Close));
         let content = match &self.pages[self.shown] {
-            Some(page) => page.view(&self.ui, style),
+            Some(page) => page.view(&self.ui),
             None => empty(),
         };
         let content = match self.found {
@@ -818,13 +816,13 @@ impl Settings {
             content.expand(true, true).key(entry.name),
         ])
         .expand(true, true)
-        .fill(style.dialog.background)
-        .foreground(style.dialog.foreground)
+        .fill(paint::WINDOW)
+        .foreground(paint::ON_WINDOW)
     }
 }
 
 impl Settings {
-    fn question(&self, style: &Style, asked: &Asked) -> View<Message> {
+    fn question(&self, asked: &Asked) -> View<Message> {
         let text = self.ui.draft(ASKED_FIELD).unwrap_or_default();
         let mut extra = Vec::new();
         if let Some(listing) = &asked.listing {
@@ -884,21 +882,14 @@ impl Settings {
             .enumerate()
             .map(|(at, reply)| (reply.label.clone(), reply.look, Message::Answer(at)))
             .collect();
-        alert(
-            style,
-            asked.heading.clone(),
-            asked.body.clone(),
-            extra,
-            answers,
-        )
+        alert(asked.heading.clone(), asked.body.clone(), extra, answers)
     }
 }
 
 /// How tall what a question lists is at most before it scrolls.
 const LISTING_HEIGHT: f32 = 240.0;
 
-fn found_row(style: &Style, page: &'static str, found: &meridian_pages::Row) -> View<Message> {
-    let shades = style.list_row();
+fn found_row(page: &'static str, found: &meridian_pages::Row) -> View<Message> {
     let title = gettext(found.title);
     overlay([label(title.clone())
         .ellipsize()
@@ -911,8 +902,8 @@ fn found_row(style: &Style, page: &'static str, found: &meridian_pages::Row) -> 
         })])
     .least(0.0, FOUND_HEIGHT)
     .radius(FOUND_RADIUS)
-    .hovered_fill(Paint::Current(shades.hover))
-    .pressed_fill(Paint::Current(shades.pressed))
+    .hovered_fill(paint::LIST_ROW_HOVER)
+    .pressed_fill(paint::LIST_ROW_PRESSED)
     .on_press(Message::Found(page, found.key))
     .role(Role::Tab)
     .accessible_name(title)
@@ -1065,42 +1056,42 @@ impl Component for Settings {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         if self.held.is_none() {
             return Vec::new();
         }
         let width = self.width;
         let content = if self.narrow() {
             if self.page_shown {
-                self.page(style)
+                self.page()
             } else {
-                self.sidebar(style, width).expand(true, true)
+                self.sidebar(width).expand(true, true)
             }
         } else {
             let sidebar = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST);
             row([
-                self.sidebar(style, sidebar - 1.0).key("sidebar"),
-                empty().least(1.0, 0.0).fill(style.sidebar.rim).key("line"),
-                self.page(style).key("page"),
+                self.sidebar(sidebar - 1.0).key("sidebar"),
+                empty().least(1.0, 0.0).fill(paint::SIDEBAR_RIM).key("line"),
+                self.page().key("page"),
             ])
         };
         let mut layers = vec![content.key("content")];
         if let Some(lifted) = self.pages[self.shown]
             .as_ref()
-            .and_then(|page| page.lifted(style))
+            .and_then(|page| page.lifted())
         {
             layers.push(lifted);
         }
         if let Some(dialog) = self.pages[self.shown]
             .as_ref()
-            .and_then(|page| page.dialog(&self.ui, style))
+            .and_then(|page| page.dialog(&self.ui))
         {
-            layers.push(shade(style, None).key("shade"));
+            layers.push(shade(None).key("shade"));
             layers.push(dialog.key("dialog"));
         }
         if let Some(asked) = &self.asked {
-            layers.push(shade(style, None).key("asked shade"));
-            layers.push(self.question(style, asked).key("asked"));
+            layers.push(shade(None).key("asked shade"));
+            layers.push(self.question(asked).key("asked"));
         }
         if let Some((count, shown)) = &self.toast {
             let action = (shown.action.as_ref())
@@ -1122,8 +1113,7 @@ impl Component for Settings {
                     (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                         .then_some(Message::Escape)
                 }
-            })
-            .fill(style.dialog.background);
+            });
         let options = WindowOptions {
             title: gettext("Settings"),
             app_id: "org.meridian.Settings".to_owned(),

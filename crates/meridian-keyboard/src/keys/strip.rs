@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use meridian_toolkit::{View, empty, row, style::Style};
+use meridian_toolkit::{View, empty, row};
 
 use super::{Keys, Message, glide::spaced, look};
 
@@ -61,14 +61,13 @@ impl Strip {
         self.words[self.bold].clone()
     }
 
-    pub fn view(&self, style: &Style) -> View<Message> {
+    pub fn view(&self) -> View<Message> {
         row(self
             .words
             .iter()
             .enumerate()
             .map(|(index, word)| match word {
                 Some(word) => look::strip_word(
-                    style,
                     word,
                     index == self.bold,
                     Message::Pick(index),

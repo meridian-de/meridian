@@ -18,11 +18,9 @@ use gio::prelude::*;
 use meridian_control::{Follower, Keys, Layouts};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Display, Keysym, Output, Paint, Secret, Sender, Sides, Spring, Timer, View, avatar,
-    battery,
+    Align, Display, Keysym, Output, Secret, Sender, Sides, Spring, Timer, View, avatar, battery,
     canvas::{DropShadow, Point},
-    column, empty, grid, icon, label, overlay, radio, row, secret_entry, spinner, stack,
-    style::Style,
+    column, empty, grid, icon, label, overlay, paint, radio, row, secret_entry, spinner, stack,
 };
 
 pub use crate::battery::Level;
@@ -400,7 +398,6 @@ impl Face {
     /// going to the component as `wrap` makes messages of it.
     pub fn view<M: Clone + 'static>(
         &self,
-        style: &Style,
         output: &Output,
         wrap: fn(Said) -> M,
         parts: Parts<M>,
@@ -415,7 +412,7 @@ impl Face {
             .as_ref()
             .filter(|(on, _)| *on == output.name)
             .map(|(_, menu)| *menu);
-        let prompt = self.prompt(style, output, open, wrap);
+        let prompt = self.prompt(output, open, wrap);
         let bottom = match parts.people {
             Some(people) => stack(parts.showing_people, [prompt.key(false), people.key(true)])
                 .crossfade(Spring::QUICK),
@@ -466,15 +463,12 @@ impl Face {
             .key(Part::Content),
         );
         if open == Some(Menu::Layouts) {
-            layers.push(self.layouts_menu(style, wrap, lift).key(Part::Layouts));
+            layers.push(self.layouts_menu(wrap, lift).key(Part::Layouts));
         }
-        if let Some(menu) = self.corner_menu(style, open, wrap, lift) {
+        if let Some(menu) = self.corner_menu(open, wrap, lift) {
             layers.push(menu.key(Part::Menu));
         }
-        layers.push(
-            self.corner(style, output, open, wrap, lift)
-                .key(Part::Corner),
-        );
+        layers.push(self.corner(output, open, wrap, lift).key(Part::Corner));
         if let Some(drawn) = parts.curtain {
             layers.push(
                 empty()
@@ -517,7 +511,6 @@ impl Face {
 
     fn prompt<M: Clone + 'static>(
         &self,
-        style: &Style,
         output: &Output,
         open: Option<Menu>,
         wrap: fn(Said) -> M,
@@ -539,7 +532,7 @@ impl Face {
             ..Sides::default()
         });
         let name = if self.pickable {
-            name.flat_control(style)
+            name.flat_control()
                 .on_press(wrap(Said::Person))
                 .focusable(false)
         } else {
@@ -602,7 +595,7 @@ impl Face {
                 spinner().key(1),
                 label(status)
                     .wrap()
-                    .color(style.error.color)
+                    .color(paint::ERROR_TEXT)
                     .align(Align::Center, Align::Center)
                     .key(2),
             ],
@@ -621,15 +614,11 @@ impl Face {
         if self.pin.is_some() && self.touchscreen {
             prompt.push(self.number_pad(wrap));
         }
-        prompt.extend(self.switch_entry(style, wrap));
+        prompt.extend(self.switch_entry(wrap));
         column(prompt).spacing(SPACING)
     }
 
-    fn switch_entry<M: Clone + 'static>(
-        &self,
-        style: &Style,
-        wrap: fn(Said) -> M,
-    ) -> Option<View<M>> {
+    fn switch_entry<M: Clone + 'static>(&self, wrap: fn(Said) -> M) -> Option<View<M>> {
         if !self.pin_offered {
             return None;
         }
@@ -649,7 +638,7 @@ impl Face {
                 })])
             .least(0.0, SWITCH)
             .radius(SWITCH / 2.0)
-            .flat_control(style)
+            .flat_control()
             .on_press(wrap(Said::SwitchEntry))
             .focusable(false)
             .align(Align::Center, Align::Start),
@@ -793,22 +782,17 @@ impl Face {
             .sensitive(!self.waiting)
     }
 
-    fn layouts_menu<M: Clone + 'static>(
-        &self,
-        style: &Style,
-        wrap: fn(Said) -> M,
-        lift: f32,
-    ) -> View<M> {
+    fn layouts_menu<M: Clone + 'static>(&self, wrap: fn(Said) -> M, lift: f32) -> View<M> {
         let shown = self.layouts.active.saturating_sub(1);
         let rows = self.layouts.names.iter().enumerate().map(|(index, name)| {
             menu_row(
                 row([
-                    radio(style, index == shown),
+                    radio(index == shown),
                     label(name).align(Align::Start, Align::Center),
                 ])
                 .spacing(4.0),
             )
-            .flat_control(style)
+            .flat_control()
             .on_press(wrap(Said::Layout(index)))
         });
         // Centered on the layout's button, which is beside the password,
@@ -835,7 +819,6 @@ impl Face {
 
     fn corner<M: Clone + 'static>(
         &self,
-        style: &Style,
         output: &Output,
         open: Option<Menu>,
         wrap: fn(Said) -> M,
@@ -849,7 +832,7 @@ impl Face {
         };
         let checked = |view: View<M>, menu: Menu| {
             if open == Some(menu) {
-                view.fill(Paint::Current(style.controls(false).fill))
+                view.fill(paint::CONTROL)
             } else {
                 view
             }
@@ -858,7 +841,7 @@ impl Face {
         if let Some(level) = &self.battery {
             buttons.push(
                 row([
-                    battery(style, &level.charge, ICON).align(Align::Center, Align::Center),
+                    battery(&level.charge, ICON).align(Align::Center, Align::Center),
                     label(format!("{} %", level.percentage.round()))
                         .font(BATTERY_FONT)
                         .align(Align::Start, Align::Center),
@@ -885,17 +868,17 @@ impl Face {
             })])
             .least(0.0, 32.0)
             .radius(16.0)
-            .flat_control(style)
+            .flat_control()
             .on_press(toggle(Menu::Desktops))
             .focusable(false)
             .align(Align::Start, Align::Center);
             buttons.push(checked(desktop, Menu::Desktops));
         }
         if self.keys.available {
-            buttons.push(round(style, "input-keyboard-symbolic").on_press(wrap(Said::Keys)));
+            buttons.push(round("input-keyboard-symbolic").on_press(wrap(Said::Keys)));
         }
         buttons.push(checked(
-            round(style, "system-shutdown-symbolic").on_press(toggle(Menu::Power)),
+            round("system-shutdown-symbolic").on_press(toggle(Menu::Power)),
             Menu::Power,
         ));
         row(buttons)
@@ -910,7 +893,6 @@ impl Face {
 
     fn corner_menu<M: Clone + 'static>(
         &self,
-        style: &Style,
         open: Option<Menu>,
         wrap: fn(Said) -> M,
         lift: f32,
@@ -923,12 +905,12 @@ impl Face {
                     .map(|(index, name)| {
                         menu_row(
                             row([
-                                radio(style, index == self.desktop),
+                                radio(index == self.desktop),
                                 label(name).align(Align::Start, Align::Center),
                             ])
                             .spacing(4.0),
                         )
-                        .flat_control(style)
+                        .flat_control()
                         .on_press(wrap(Said::Desktop(index)))
                     })
                     .collect(),
@@ -944,7 +926,7 @@ impl Face {
                         .map(|leave| {
                             menu_row(label(leave.label()).align(Align::Center, Align::Center))
                                 .least(0.0, 36.0)
-                                .flat_control(style)
+                                .flat_control()
                                 .on_press(wrap(Said::Leave(leave)))
                         })
                         .collect(),
@@ -962,11 +944,11 @@ impl Face {
     }
 }
 
-fn round<M>(style: &Style, name: &str) -> View<M> {
+fn round<M>(name: &str) -> View<M> {
     overlay([icon(name, ICON).align(Align::Center, Align::Center)])
         .least(ROUND, ROUND)
         .radius(ROUND / 2.0)
-        .flat_control(style)
+        .flat_control()
         .focusable(false)
         .align(Align::Start, Align::Center)
 }

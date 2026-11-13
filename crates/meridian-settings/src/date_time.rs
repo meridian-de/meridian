@@ -7,8 +7,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Keysym, Paint, Sender, Sides, Steps, Timer, View, action_row, card_button, column,
-    dialog, grid, icon, label, overlay, preferences_group, preferences_page, row, scroll,
-    search_entry, spin_button, style::Style, switch_row,
+    dialog, grid, icon, label, overlay, paint, preferences_group, preferences_page, row, scroll,
+    search_entry, spin_button, switch_row,
 };
 
 use crate::{
@@ -243,7 +243,7 @@ impl Page for DateTime {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         if let Some(proxy) = self.running() {
             let ntp = flag(proxy, "NTP");
@@ -251,7 +251,6 @@ impl Page for DateTime {
             if flag(proxy, "CanNTP") {
                 rows.push(
                     switch_row(
-                        style,
                         gettext("Set Automatically"),
                         gettext("From time servers on the network"),
                         ntp,
@@ -263,7 +262,6 @@ impl Page for DateTime {
             let next = || icon("go-next-symbolic", 16.0);
             rows.push(
                 action_row(
-                    style,
                     gettext("Date & Time"),
                     now(self.interface.as_ref()),
                     [],
@@ -283,7 +281,6 @@ impl Page for DateTime {
                 .and_then(|zone| zone.get());
             rows.push(
                 action_row(
-                    style,
                     gettext("Time Zone"),
                     zone.as_deref().map(describe_zone).unwrap_or_default(),
                     [],
@@ -292,7 +289,7 @@ impl Page for DateTime {
                 )
                 .key("zone"),
             );
-            groups.push(group(style, "", "", rows).key("time"));
+            groups.push(group("", "", rows).key("time"));
         }
         if let Some(panel) = &self.panel {
             let clocks: Vec<View<Shown>> = panel
@@ -306,7 +303,6 @@ impl Page for DateTime {
                         .map(ToString::to_string)
                         .collect();
                     action_row(
-                        style,
                         describe_zone(zone),
                         "",
                         [],
@@ -327,8 +323,8 @@ impl Page for DateTime {
                 Shown::DateTime(Message::Zones(For::Clock)),
             )
             .sensitive(running);
-            let content = (!clocks.is_empty())
-                .then(|| meridian_toolkit::boxed_list(style, false, None, clocks));
+            let content =
+                (!clocks.is_empty()).then(|| meridian_toolkit::boxed_list(false, None, clocks));
             groups.push(
                 preferences_group(
                     gettext("World Clocks"),
@@ -351,7 +347,7 @@ impl Page for DateTime {
         preferences_page(groups)
     }
 
-    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         match self.open.as_ref()? {
             Open::Zones { purpose, search } => {
                 let title = match purpose {
@@ -359,7 +355,6 @@ impl Page for DateTime {
                     For::Clock => gettext("Add City"),
                 };
                 Some(zones_dialog(
-                    style,
                     title,
                     self.zones.as_deref(),
                     search,
@@ -368,7 +363,7 @@ impl Page for DateTime {
                     Shown::DateTime(Message::Close),
                 ))
             }
-            Open::Time(chosen) => Some(time_dialog(style, chosen)),
+            Open::Time(chosen) => Some(time_dialog(chosen)),
         }
     }
 }
@@ -401,7 +396,6 @@ pub async fn time_zones() -> Option<Rc<[String]>> {
 /// them, spaces as their underscores, a spinner while they are not read;
 /// a zone pressed, or the first found as Enter is pressed, tells `picked`.
 pub fn zones_dialog(
-    style: &Style,
     title: String,
     zones: Option<&[String]>,
     search: &str,
@@ -453,10 +447,10 @@ pub fn zones_dialog(
             keystroke.pressed && matches!(keystroke.keysym, Keysym::Return | Keysym::KP_Enter);
         entered.then(|| first.clone()).flatten().map(&picked)
     });
-    dialog(style, title, ZONES_WIDTH, close, content)
+    dialog(title, ZONES_WIDTH, close, content)
 }
 
-fn time_dialog(style: &Style, chosen: &Chosen) -> View<Shown> {
+fn time_dialog(chosen: &Chosen) -> View<Shown> {
     let title = glib::DateTime::from_local(chosen.year, chosen.month, 1, 0, 0, 0.0)
         .ok()
         .and_then(|first| first.format("%B %Y").ok())
@@ -508,8 +502,7 @@ fn time_dialog(style: &Style, chosen: &Chosen) -> View<Shown> {
             .cell(at % 7, at / 7 + 1, 1, 1)
             .key(("day", day));
         cells.push(if picked {
-            cell.fill(style.accent.background)
-                .foreground(style.accent.foreground)
+            cell.fill(paint::ACCENT).foreground(paint::ON_ACCENT)
         } else {
             cell
         });
@@ -539,15 +532,14 @@ fn time_dialog(style: &Style, chosen: &Chosen) -> View<Shown> {
         heading.key("heading"),
         grid(cells).key("days"),
         time.key("time"),
-        card_button(style, gettext("Set"), false)
-            .chosen(style, false)
+        card_button(gettext("Set"), false)
+            .chosen(false)
             .on_press(Shown::DateTime(Message::Set))
             .key("set"),
     ])
     .spacing(18.0)
     .margin(Sides::all(18.0));
     dialog(
-        style,
         gettext("Date & Time"),
         0.0,
         Shown::DateTime(Message::Close),

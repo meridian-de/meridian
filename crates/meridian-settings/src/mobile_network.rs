@@ -14,8 +14,7 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{AccessPoint, Generation, Gsm, Modem, Network, State};
 use meridian_toolkit::{
     Align, Secret, Sender, View, action_row, boxed_list, combo_row, dialog, entry, entry_row, icon,
-    label, preferences_group, preferences_page, row, secret_entry, spinner, style::Style,
-    switch_row,
+    label, preferences_group, preferences_page, row, secret_entry, spinner, switch_row,
 };
 
 use self::{access_points::AccessPoints, pin::Pins};
@@ -124,7 +123,6 @@ fn focus_told(id: &'static str) -> impl Fn(bool) -> Shown {
 #[expect(clippy::too_many_arguments, reason = "what the field shows and tells")]
 fn text_field(
     ui: &Ui,
-    style: &Style,
     id: &'static str,
     title: String,
     text: &str,
@@ -138,21 +136,12 @@ fn text_field(
         .on_focus(focus_told(id))
         .align(Align::Fill, Align::Center);
     let field = if first { field.take_focus(id) } else { field };
-    entry_row(
-        style,
-        title,
-        ui.draft(id).is_some(),
-        text.is_empty(),
-        field,
-        [],
-    )
-    .key(id)
+    entry_row(title, ui.draft(id).is_some(), text.is_empty(), field, []).key(id)
 }
 
 #[expect(clippy::too_many_arguments, reason = "what the field shows and tells")]
 fn secret_field(
     ui: &Ui,
-    style: &Style,
     id: &'static str,
     title: String,
     secret: &Secret,
@@ -168,15 +157,7 @@ fn secret_field(
         .align(Align::Fill, Align::Center);
     let field = if digits { field.digits() } else { field };
     let field = if first { field.take_focus(id) } else { field };
-    entry_row(
-        style,
-        title,
-        ui.draft(id).is_some(),
-        secret.is_empty(),
-        field,
-        [],
-    )
-    .key(id)
+    entry_row(title, ui.draft(id).is_some(), secret.is_empty(), field, []).key(id)
 }
 
 fn status(modem: &Modem) -> String {
@@ -214,9 +195,8 @@ fn generation_name(generation: Option<Generation>) -> String {
     }
 }
 
-fn opening_row(style: &Style, title: String, value: String, opened: Shown) -> View<Shown> {
+fn opening_row(title: String, value: String, opened: Shown) -> View<Shown> {
     action_row(
-        style,
         title,
         "",
         [],
@@ -492,7 +472,7 @@ impl MobileNetwork {
         }
     }
 
-    fn data_group(style: &Style, modem: &Modem, gsm: Option<&Gsm>) -> View<Shown> {
+    fn data_group(modem: &Modem, gsm: Option<&Gsm>) -> View<Shown> {
         let usable = gsm.is_some() && modem.sim.is_some();
         let on = usable && gsm.is_some_and(Gsm::comes_up);
         let said = if gsm.is_none() && modem.sim.is_some() {
@@ -501,21 +481,13 @@ impl MobileNetwork {
             status(modem)
         };
         rows::group(
-            style,
             "",
             "",
             [
+                switch_row(gettext("Mobile Data"), said, on, told(Message::Data(!on)))
+                    .sensitive(usable)
+                    .key("data"),
                 switch_row(
-                    style,
-                    gettext("Mobile Data"),
-                    said,
-                    on,
-                    told(Message::Data(!on)),
-                )
-                .sensitive(usable)
-                .key("data"),
-                switch_row(
-                    style,
                     gettext("Data While Roaming"),
                     gettext("Other operators' networks can cost more"),
                     usable && gsm.is_some_and(Gsm::roams),
@@ -527,7 +499,7 @@ impl MobileNetwork {
         )
     }
 
-    fn network_group(ui: &Ui, style: &Style, modem: &Modem, gsm: Option<&Gsm>) -> View<Shown> {
+    fn network_group(ui: &Ui, modem: &Modem, gsm: Option<&Gsm>) -> View<Shown> {
         let mut rows = Vec::new();
         if modem.modes.len() > 1 {
             let names: Vec<String> = (modem.modes.iter())
@@ -539,7 +511,6 @@ impl MobileNetwork {
                 .unwrap_or(0);
             rows.push(
                 combo_row(
-                    style,
                     gettext("Network Type"),
                     gettext("The newest kind of network the modem uses"),
                     &names,
@@ -559,14 +530,9 @@ impl MobileNetwork {
             None => gettext("Automatic"),
         };
         rows.push(
-            opening_row(
-                style,
-                gettext("Operator"),
-                operator,
-                told(Message::Operators),
-            )
-            .sensitive(matches!(modem.state, State::Searching | State::Registered))
-            .key("operator"),
+            opening_row(gettext("Operator"), operator, told(Message::Operators))
+                .sensitive(matches!(modem.state, State::Searching | State::Registered))
+                .key("operator"),
         );
         let point = gsm
             .map(Gsm::apn)
@@ -574,7 +540,6 @@ impl MobileNetwork {
             .unwrap_or_else(|| gettext("None"));
         rows.push(
             opening_row(
-                style,
                 gettext("Access Point"),
                 point,
                 told(Message::Points(access_points::Message::Open)),
@@ -582,10 +547,10 @@ impl MobileNetwork {
             .sensitive(modem.sim.is_some())
             .key("point"),
         );
-        rows::group(style, gettext("Network"), "", rows)
+        rows::group(gettext("Network"), "", rows)
     }
 
-    fn sim_group(ui: &Ui, style: &Style, modem: &Modem) -> Option<View<Shown>> {
+    fn sim_group(ui: &Ui, modem: &Modem) -> Option<View<Shown>> {
         let mut rows = Vec::new();
         if modem.slots.len() > 1 {
             let held: Vec<(usize, String)> = (modem.slots.iter().enumerate())
@@ -606,7 +571,6 @@ impl MobileNetwork {
             if !held.is_empty() {
                 rows.push(
                     combo_row(
-                        style,
                         gettext("SIM"),
                         gettext("The modem starts again to change"),
                         &names,
@@ -625,7 +589,6 @@ impl MobileNetwork {
         if modem.sim.is_some() && modem.lock == meridian_modem::Lock::None {
             rows.push(
                 switch_row(
-                    style,
                     gettext("Lock SIM with a PIN"),
                     gettext("Asked for each time the modem starts"),
                     modem.pin_lock,
@@ -636,7 +599,6 @@ impl MobileNetwork {
             if modem.pin_lock {
                 rows.push(
                     button_row(
-                        style,
                         None,
                         gettext("Change PIN…"),
                         told(Message::Pin(pin::Message::OpenChange)),
@@ -645,10 +607,10 @@ impl MobileNetwork {
                 );
             }
         }
-        (!rows.is_empty()).then(|| rows::group(style, gettext("SIM"), "", rows))
+        (!rows.is_empty()).then(|| rows::group(gettext("SIM"), "", rows))
     }
 
-    fn details_group(style: &Style, modem: &Modem) -> Option<View<Shown>> {
+    fn details_group(modem: &Modem) -> Option<View<Shown>> {
         let mut rows = Vec::new();
         if !modem.numbers.is_empty() {
             rows.push(property_row(
@@ -674,14 +636,13 @@ impl MobileNetwork {
         if !modem.imei.is_empty() {
             rows.push(property_row(gettext("IMEI"), modem.imei.clone()));
         }
-        (!rows.is_empty()).then(|| rows::group(style, gettext("Details"), "", rows))
+        (!rows.is_empty()).then(|| rows::group(gettext("Details"), "", rows))
     }
 
-    fn operators_dialog(ui: &Ui, style: &Style, scan: &Scan, kept_to: Option<&str>) -> View<Shown> {
+    fn operators_dialog(ui: &Ui, scan: &Scan, kept_to: Option<&str>) -> View<Shown> {
         let tick = || icon("object-select-symbolic", 16.0);
         let mut rows = vec![
             action_row(
-                style,
                 gettext("Automatic"),
                 gettext("The modem chooses the network"),
                 [],
@@ -693,7 +654,6 @@ impl MobileNetwork {
         match scan {
             Scan::Looking => rows.push(
                 action_row(
-                    style,
                     gettext("Looking for Networks…"),
                     gettext("This can take a few minutes"),
                     [],
@@ -704,7 +664,6 @@ impl MobileNetwork {
             ),
             Scan::Failed => rows.push(
                 action_row(
-                    style,
                     gettext("The Modem Could Not Look for Networks"),
                     gettext("Many cannot while they carry data"),
                     [],
@@ -722,7 +681,6 @@ impl MobileNetwork {
                         .unwrap_or_default()
                 };
                 action_row(
-                    style,
                     network.name.clone(),
                     said,
                     [],
@@ -739,11 +697,10 @@ impl MobileNetwork {
             "",
             "",
             None,
-            [boxed_list(style, false, None, rows)],
+            [boxed_list(false, None, rows)],
         )])
         .grows_to(ui.dialog_room());
         dialog(
-            style,
             gettext("Operator"),
             DIALOG_WIDTH,
             told(Message::Close),
@@ -767,7 +724,7 @@ impl Page for MobileNetwork {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(modem) = self.modem(ui) else {
             return preferences_page([preferences_group(
                 gettext("Mobile Network"),
@@ -779,26 +736,26 @@ impl Page for MobileNetwork {
         };
         let gsm = self.gsm(modem);
         let mut groups = Vec::new();
-        groups.extend(pin::locked_group(style, modem).map(|group| group.key("locked")));
-        groups.push(Self::data_group(style, modem, gsm.as_ref()).key("data"));
-        groups.push(Self::network_group(ui, style, modem, gsm.as_ref()).key("network"));
-        groups.extend(Self::sim_group(ui, style, modem).map(|group| group.key("sim")));
-        groups.extend(Self::details_group(style, modem).map(|group| group.key("details")));
+        groups.extend(pin::locked_group(modem).map(|group| group.key("locked")));
+        groups.push(Self::data_group(modem, gsm.as_ref()).key("data"));
+        groups.push(Self::network_group(ui, modem, gsm.as_ref()).key("network"));
+        groups.extend(Self::sim_group(ui, modem).map(|group| group.key("sim")));
+        groups.extend(Self::details_group(modem).map(|group| group.key("details")));
         preferences_page(groups)
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         let modem = self.modem(ui)?;
         let gsm = self.gsm(modem);
         if let Some(scan) = &self.operators {
             let kept_to = gsm.as_ref().and_then(Gsm::network);
-            return Some(Self::operators_dialog(ui, style, scan, kept_to.as_deref()));
+            return Some(Self::operators_dialog(ui, scan, kept_to.as_deref()));
         }
-        if let Some(dialog) = self.pins.dialog(ui, style) {
+        if let Some(dialog) = self.pins.dialog(ui) {
             return Some(dialog);
         }
         let in_use = Self::in_use(gsm.as_ref());
-        (self.points).dialog(ui, style, modem.sim.as_ref(), in_use.as_ref())
+        (self.points).dialog(ui, modem.sim.as_ref(), in_use.as_ref())
     }
 }
 

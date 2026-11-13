@@ -20,7 +20,7 @@ use meridian_applets::{
     settings::Kind as SettingKind,
 };
 use meridian_i18n::gettext_f;
-use meridian_toolkit::style::{Signal, Style};
+use meridian_toolkit::{Paint, paint};
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
@@ -341,12 +341,21 @@ impl Level {
         }
     }
 
-    /// The colors `style` draws it in.
-    pub fn signal(self, style: &Style) -> &Signal {
+    /// What it fills.
+    pub fn fill(self) -> Paint {
         match self {
-            Self::Success => &style.success,
-            Self::Warning => &style.warning,
-            Self::Error => &style.error,
+            Self::Success => paint::SUCCESS,
+            Self::Warning => paint::WARNING,
+            Self::Error => paint::ERROR,
+        }
+    }
+
+    /// Text and symbols in it.
+    pub fn text(self) -> Paint {
+        match self {
+            Self::Success => paint::SUCCESS_TEXT,
+            Self::Warning => paint::WARNING_TEXT,
+            Self::Error => paint::ERROR_TEXT,
         }
     }
 }

@@ -760,7 +760,7 @@ impl Bars {
         }
     }
 
-    pub(super) fn network_view(&self, style: &Style, size: Size) -> View<Message> {
+    pub(super) fn network_view(&self, size: Size) -> View<Message> {
         let network = &self.center.network;
         let snapshot = &network.snapshot;
         let link_shown = link_shown(snapshot);
@@ -788,7 +788,6 @@ impl Bars {
             "network-wireless-disabled-symbolic"
         };
         switch_tile(
-            style,
             self.tiles(),
             &Switchable {
                 tinted: self.center.tints(),
@@ -833,7 +832,7 @@ impl Bars {
         self.vpn_choices(style, &mut list);
         if snapshot.wifi_device.is_some() {
             let switch = link_shown(snapshot).is_some().then(|| {
-                switch(style, snapshot.wifi_on)
+                switch(snapshot.wifi_on)
                     .tooltip(gettext("Wi-Fi"))
                     .on_press(heard(Heard::WifiSwitch))
                     .align(Align::End, Align::Center)
@@ -852,10 +851,9 @@ impl Bars {
             }
         }
         page(
-            style,
             &gettext("Network"),
             Some(
-                switch(style, network.on())
+                switch(network.on())
                     .on_press(heard(Heard::Switch))
                     .align(Align::End, Align::Center),
             ),

@@ -16,9 +16,7 @@ use std::{
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::{
-    Align, MENU_PADDING, Sender, Side, View, icon, menu_card, row, style::Style,
-};
+use meridian_toolkit::{Align, MENU_PADDING, Sender, Side, View, icon, menu_card, row};
 use serde_json::{Value, json};
 
 use super::{
@@ -649,12 +647,7 @@ impl Bars {
         self.menu_closed();
     }
 
-    pub(super) fn tray_view(
-        &self,
-        style: &Style,
-        on_glass: bool,
-        spot: &Spot,
-    ) -> Option<View<Message>> {
+    pub(super) fn tray_view(&self, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
         let tray = &self.tray;
         let (behind, shown): (Vec<&Item>, Vec<&Item>) = tray
             .items
@@ -669,7 +662,6 @@ impl Bars {
         if !behind.is_empty() {
             let showing = open && tray.behind_shown;
             let mut chevron = bar_button(
-                style,
                 on_glass,
                 icon("pan-down-symbolic", ICON).align(Align::Center, Align::Center),
                 SIDES,
@@ -682,12 +674,9 @@ impl Bars {
             if showing {
                 let icons = behind
                     .iter()
-                    .map(|item| self.icon_button(style, true, spot, item, true));
+                    .map(|item| self.icon_button(true, spot, item, true));
                 chevron = chevron
-                    .popover(
-                        Side::Bottom,
-                        menu_card(style, row(icons).spacing(BEHIND_SPACING)),
-                    )
+                    .popover(Side::Bottom, menu_card(row(icons).spacing(BEHIND_SPACING)))
                     .popover_offset(0.0, self.menu_gap(spot))
                     .on_popover_dismissed(Message::MenuClosed);
             }
@@ -696,19 +685,12 @@ impl Bars {
         buttons.extend(
             shown
                 .iter()
-                .map(|item| self.icon_button(style, on_glass, spot, item, false)),
+                .map(|item| self.icon_button(on_glass, spot, item, false)),
         );
         Some(row(buttons))
     }
 
-    fn icon_button(
-        &self,
-        style: &Style,
-        on_glass: bool,
-        spot: &Spot,
-        item: &Item,
-        behind: bool,
-    ) -> View<Message> {
+    fn icon_button(&self, on_glass: bool, spot: &Spot, item: &Item, behind: bool) -> View<Message> {
         let key = item.key();
         let menu = self
             .tray
@@ -728,7 +710,7 @@ impl Bars {
         } else {
             self.button_height(&spot.output)
         };
-        let mut button = bar_button(style, on_glass, face, SIDES, menu.is_some(), tall)
+        let mut button = bar_button(on_glass, face, SIDES, menu.is_some(), tall)
             .on_press(pressed(1))
             .on_middle_press(pressed(2))
             .on_finger_held(pressed(3))
@@ -747,13 +729,9 @@ impl Bars {
         let Some(menu) = menu else {
             return button;
         };
-        let card = described_menu(
-            style,
-            &menu.items,
-            &menu.shown,
-            Some(MENU_WIDTH),
-            &|picked| Message::Tray(Event::Menu(picked)),
-        );
+        let card = described_menu(&menu.items, &menu.shown, Some(MENU_WIDTH), &|picked| {
+            Message::Tray(Event::Menu(picked))
+        });
         let below = if behind || self.is_left_out(spot) {
             MENU_PADDING + MENU_GAP
         } else {

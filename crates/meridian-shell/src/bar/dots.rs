@@ -4,9 +4,7 @@
 //! through the workspaces, a click opens the overview, and something
 //! dragged from elsewhere held on a dot goes to its workspace.
 
-use meridian_toolkit::{
-    Align, Carried, Paint, Sides, Spring, View, empty, overlay, row, style::Style,
-};
+use meridian_toolkit::{Align, Carried, Paint, Sides, Spring, View, empty, overlay, paint, row};
 
 use crate::wayland::{Wayland, Workspace};
 
@@ -24,7 +22,6 @@ pub(crate) fn long_length(dots: usize) -> f32 {
 }
 
 pub(super) fn view<M: Clone + 'static>(
-    style: &Style,
     workspaces: &[Workspace],
     tall: f32,
     rested: impl Fn(&str) -> M,
@@ -32,7 +29,7 @@ pub(super) fn view<M: Clone + 'static>(
     let length = long_length(workspaces.len());
     row(workspaces.iter().map(|workspace| {
         let fill = if workspace.urgent {
-            Paint::Color(style.accent.color)
+            paint::ACCENT_TEXT
         } else if workspace.active {
             Paint::Current(1.0)
         } else {

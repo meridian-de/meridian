@@ -32,8 +32,8 @@ use std::{
 
 use meridian_control::{Follower, Layouts};
 use meridian_toolkit::{
-    Component, Display, Drag, Feel, Output, Phase, Placed as PopoverPlaced, Sender, Spring,
-    Surface, Timer, Touch, View, grid, layer, overlay, row, stack,
+    Component, Context, Display, Drag, Feel, Output, Phase, Placed as PopoverPlaced, Sender,
+    Spring, Surface, Timer, Touch, View, grid, layer, overlay, row, stack,
     style::{Choices, Style},
 };
 use meridian_typing::{Key as Pressed, Modifiers, Named};
@@ -614,7 +614,8 @@ impl Component for Keys {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, cx: &Context) -> Vec<Surface<Message>> {
+        let style = cx.style();
         let Some(output) = self.output() else {
             return Vec::new();
         };
@@ -631,18 +632,17 @@ impl Keys {
     fn pages(&self, style: &Style, row_height: f32) -> View<Message> {
         let mut pages = vec![self.grid_view(style).key(Shown::Keys)];
         let (_, _, short) = self.group();
-        let letters =
-            || look::working_key(style, &Key::new(Action::Page(Page::Letters), 0), &short);
-        let backspace = || look::working_key(style, &Key::new(Action::Backspace, 0), &short);
+        let letters = || look::working_key(&Key::new(Action::Page(Page::Letters), 0), &short);
+        let backspace = || look::working_key(&Key::new(Action::Backspace, 0), &short);
         if let Some(page) = &self.emoji {
             pages.push(
-                page.view(style, row_height, letters(), backspace())
+                page.view(row_height, letters(), backspace())
                     .key(Shown::Emoji),
             );
         }
         if let Some(page) = &self.clipboard {
             pages.push(
-                page.view(style, row_height, letters(), backspace())
+                page.view(row_height, letters(), backspace())
                     .key(Shown::Clipboard),
             );
         }
@@ -670,11 +670,11 @@ impl Keys {
             if let Some(text) =
                 press::previewed(&placed.key, upper).filter(|_| self.previewed == Some(index))
             {
-                key = self.previewing(style, index, key, text);
+                key = self.previewing(index, key, text);
             } else if let Some(offered) =
                 self.offered.as_ref().filter(|offered| offered.key == index)
             {
-                key = press::offering(style, key, offered);
+                key = press::offering(key, offered);
             }
             key
         });
@@ -701,7 +701,7 @@ impl Keys {
             .least(width, row_height * rows)
             .expand(expand, false);
         let keys = if self.mode == Mode::OneHanded {
-            let side = self.side_view(style);
+            let side = self.side_view();
             match self.one_handed_side {
                 Side::Right => row([side, pages]),
                 Side::Left => row([pages, side]),

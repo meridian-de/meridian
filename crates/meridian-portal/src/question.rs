@@ -10,9 +10,9 @@ use futures_channel::oneshot;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Axis, Component, DEFAULT_FONT, Display, HEADING_FONT, Keysym, Sides, Surface,
-    TITLE_FONT, View, WindowOptions, action_row, boxed_list, card_button, check, column, combo_row,
-    icon, label, overlay, radio, row, scroll,
+    Align, App, Axis, Component, Context, DEFAULT_FONT, Display, HEADING_FONT, Keysym, Sides,
+    Surface, TITLE_FONT, View, WindowOptions, action_row, boxed_list, card_button, check, column,
+    combo_row, icon, label, overlay, radio, row, scroll,
     style::{DIM, Style},
     switch, switch_row, window,
 };
@@ -342,7 +342,8 @@ impl Component for Asking {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, cx: &Context) -> Vec<Surface<Message>> {
+        let style = cx.style();
         self.cards
             .iter()
             .filter(|card| card.answered.is_some())
@@ -363,7 +364,7 @@ impl Card {
             content.push(label(self.body.clone()).font(DEFAULT_FONT).centred());
         }
         if !self.choices.is_empty() {
-            content.push(boxed_list(style, true, None, self.choice_rows(style)));
+            content.push(boxed_list(true, None, self.choice_rows()));
         }
         match &self.extra {
             Extra::Nothing => {}
@@ -372,21 +373,21 @@ impl Card {
                     let keys = keys
                         .clone()
                         .map_or_else(|| label(gettext("No shortcut")).opacity(DIM), label);
-                    action_row(style, description.clone(), "", [], [keys], None)
+                    action_row(description.clone(), "", [], [keys], None)
                 });
-                content.push(boxed_list(style, true, None, rows));
+                content.push(boxed_list(true, None, rows));
             }
-            Extra::Sources(sources) => content.extend(self.sources(style, sources)),
+            Extra::Sources(sources) => content.extend(self.sources(sources)),
         }
-        let deny = card_button(style, self.deny.clone(), true)
+        let deny = card_button(self.deny.clone(), true)
             .on_press(Message::Answer(id, false))
             // A question about what an app may do opens on the answer that
             // gives it nothing, so a stray key never grants anything.
             .autofocus()
             .key("deny");
         let grantable = self.grantable();
-        let grant = card_button(style, self.grant.clone(), true)
-            .chosen(style, true)
+        let grant = card_button(self.grant.clone(), true)
+            .chosen(true)
             .sensitive(grantable)
             .opacity(if grantable { 1.0 } else { 0.5 })
             .on_press(Message::Answer(id, true))
@@ -406,7 +407,7 @@ impl Card {
         let radius = if style.glass { RADIUS as f32 } else { 0.0 };
         let root = overlay([column(content).spacing(SPACING).margin(Sides::all(PADDING))])
             .radius(radius)
-            .dialog(style)
+            .dialog()
             .moves_window()
             .on_key(move |keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape)
@@ -425,7 +426,7 @@ impl Card {
         window(id, options, root).on_close(Message::Answer(id, false))
     }
 
-    fn choice_rows(&self, style: &Style) -> Vec<View<Message>> {
+    fn choice_rows(&self) -> Vec<View<Message>> {
         let id = self.id;
         self.choices
             .iter()
@@ -433,13 +434,7 @@ impl Card {
             .enumerate()
             .map(|(at, (choice, &value))| {
                 if choice.options.is_empty() {
-                    switch_row(
-                        style,
-                        choice.label.clone(),
-                        "",
-                        value == 1,
-                        Message::Flip(id, at),
-                    )
+                    switch_row(choice.label.clone(), "", value == 1, Message::Flip(id, at))
                 } else {
                     let labels: Vec<String> = choice
                         .options
@@ -447,7 +442,6 @@ impl Card {
                         .map(|(_, label)| label.clone())
                         .collect();
                     combo_row(
-                        style,
                         choice.label.clone(),
                         "",
                         &labels,
@@ -463,18 +457,17 @@ impl Card {
             .collect()
     }
 
-    fn sources(&self, style: &Style, sources: &Sources) -> Vec<View<Message>> {
+    fn sources(&self, sources: &Sources) -> Vec<View<Message>> {
         let id = self.id;
         let mut groups: Vec<(String, Vec<View<Message>>)> = Vec::new();
         for (at, source) in sources.offered.iter().enumerate() {
             let picked = self.picked.get(at).copied().unwrap_or(false);
             let mark = if sources.multiple {
-                check(style, picked)
+                check(picked)
             } else {
-                radio(style, picked)
+                radio(picked)
             };
             let line = action_row(
-                style,
                 source.title.clone(),
                 source.subtitle.clone(),
                 [mark],
@@ -494,7 +487,7 @@ impl Card {
                     label(group)
                         .font(HEADING_FONT)
                         .align(Align::Start, Align::Center),
-                    boxed_list(style, true, None, lines),
+                    boxed_list(true, None, lines),
                 ])
                 .spacing(6.0)
             });
@@ -507,15 +500,13 @@ impl Card {
         if let Some(meaning) = &sources.remember {
             shown.push(
                 boxed_list(
-                    style,
                     true,
                     None,
                     [action_row(
-                        style,
                         gettext("Remember this selection"),
                         meaning.clone(),
                         [],
-                        [switch(style, self.remembered)],
+                        [switch(self.remembered)],
                         Some(Message::Remember(id)),
                     )],
                 )

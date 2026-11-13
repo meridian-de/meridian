@@ -9,7 +9,6 @@ use meridian_toolkit::{
     canvas::{Color, Point},
     empty, overlay, path, stack,
     style::{Style, Tier},
-    tier_glass,
 };
 
 /// How far an attached part's free corners round, and flare into the edge.
@@ -132,7 +131,7 @@ impl Look {
 /// glass, a line along its free side where it is not glass.
 pub fn across<M>(style: &Style, edge: Edge, part: View<M>) -> View<M> {
     if style.glass {
-        return part.part(style, Tier::Bar).radius(0.0);
+        return part.part(Tier::Bar).radius(0.0);
     }
     let window = style.dialog;
     part.fill(alpha(window.background, SCHEME_FILL))
@@ -163,7 +162,7 @@ pub fn plateless<M>(part: View<M>, shade: Shade) -> View<M> {
 /// in the session's window color, or glass where the session has it.
 pub fn plain_or_glass<M>(style: &Style, part: View<M>) -> View<M> {
     if style.glass {
-        return part.part(style, Tier::Bar);
+        return part.part(Tier::Bar);
     }
     let window = style.dialog;
     part.fill(alpha(window.background, ISLAND_FILL))
@@ -201,7 +200,7 @@ pub fn attached<M: 'static>(
     if style.glass {
         body.push(
             empty()
-                .glass(tier_glass(style, Tier::Bar))
+                .tier_glass(Tier::Bar)
                 .radii(at_edge.map(|at| if at { -flare } else { ATTACHED_RADIUS })),
         );
     }

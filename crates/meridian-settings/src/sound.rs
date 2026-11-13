@@ -19,7 +19,7 @@ use meridian_toolkit::{
     Align, Paint, Sender, Side, Sides, Steps, Timer, View, action_row, balance_slider, boxed_list,
     column, combo_row, dialog, empty, gio_icon, icon, label, overlay, popover_menu,
     preferences_group, preferences_page, row, slider,
-    style::{DIM, DISABLED, Style},
+    style::{DIM, DISABLED},
     volume_slider,
 };
 
@@ -312,7 +312,7 @@ impl Sound {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn endpoint(&self, ui: &Ui, style: &Style, kind: &'static Kind) -> Option<View<Shown>> {
+    fn endpoint(&self, ui: &Ui, kind: &'static Kind) -> Option<View<Shown>> {
         if !self.there() || !self.cached::<bool>(kind.there).unwrap_or(false) {
             return None;
         }
@@ -326,7 +326,6 @@ impl Sound {
             .collect();
         let mut rows = vec![
             combo_row(
-                style,
                 gettext(kind.device),
                 "",
                 &labels,
@@ -353,7 +352,6 @@ impl Sound {
                 .collect();
             rows.push(
                 combo_row(
-                    style,
                     gettext("Profile"),
                     "",
                     &labels,
@@ -389,7 +387,6 @@ impl Sound {
         };
         #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
         let slider = volume_slider(
-            style,
             volume as f32,
             top as f32,
             level as f32,
@@ -401,7 +398,6 @@ impl Sound {
         .least(VOLUME, 0.0);
         rows.push(
             action_row(
-                style,
                 gettext("Volume"),
                 "",
                 [],
@@ -419,10 +415,9 @@ impl Sound {
             .key(kind.volume),
         );
         if output {
-            rows.extend(self.balance_and_test(style));
+            rows.extend(self.balance_and_test());
             if let Some(sound) = &self.sound {
                 rows.push(switch(
-                    style,
                     sound,
                     "louder",
                     gettext("Louder Than 100%"),
@@ -435,13 +430,13 @@ impl Sound {
                 gettext(kind.title),
                 "",
                 None,
-                [boxed_list(style, false, None, rows)],
+                [boxed_list(false, None, rows)],
             )
             .key(kind.title),
         )
     }
 
-    fn balance_and_test(&self, style: &Style) -> Vec<View<Shown>> {
+    fn balance_and_test(&self) -> Vec<View<Shown>> {
         let channels: Vec<String> = self.cached("Channels").unwrap_or_default();
         let sided = |sides: [&str; 3]| channels.iter().any(|channel| sides.contains(&&**channel));
         let mut rows = Vec::new();
@@ -457,24 +452,18 @@ impl Sound {
             let share = f64::midpoint(balance, 1.0) as f32;
             rows.push(
                 action_row(
-                    style,
                     gettext("Balance"),
                     "",
                     [],
                     [row([
                         side(gettext("Left")),
-                        balance_slider(
-                            style,
-                            share,
-                            self.held == Some(Slid::Balance),
-                            |share, held| {
-                                Shown::Sound(Message::Slide(
-                                    Slid::Balance,
-                                    f64::from(share) * 2.0 - 1.0,
-                                    held,
-                                ))
-                            },
-                        )
+                        balance_slider(share, self.held == Some(Slid::Balance), |share, held| {
+                            Shown::Sound(Message::Slide(
+                                Slid::Balance,
+                                f64::from(share) * 2.0 - 1.0,
+                                held,
+                            ))
+                        })
                         .least(BALANCE, 0.0),
                         side(gettext("Right")),
                     ])
@@ -490,7 +479,6 @@ impl Sound {
         {
             rows.push(
                 action_row(
-                    style,
                     gettext("Test Speakers"),
                     gettext("Hear each speaker say where it is"),
                     [],
@@ -503,7 +491,7 @@ impl Sound {
         rows
     }
 
-    fn apps_group(&self, style: &Style) -> Option<View<Shown>> {
+    fn apps_group(&self) -> Option<View<Shown>> {
         if !self.there() {
             return None;
         }
@@ -536,11 +524,9 @@ impl Sound {
         };
         Some(
             group(
-                style,
                 "",
                 "",
                 [action_row(
-                    style,
                     gettext("Apps"),
                     subtitle,
                     [],
@@ -553,50 +539,45 @@ impl Sound {
         )
     }
 
-    fn vibration_group(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn vibration_group(&self, ui: &Ui) -> Option<View<Shown>> {
         let sound = self.sound.as_ref().filter(|_| ui.motor())?;
         let rows = [
             scale(
                 ui,
-                style,
                 sound,
                 "vibration-strength",
                 gettext("Strength"),
                 (0.2, 1.0),
             ),
             switch(
-                style,
                 sound,
                 "vibrate-long-press",
                 gettext("Long Press"),
                 gettext("A tick as a held icon, tile or banner opens its menu"),
             ),
             switch(
-                style,
                 sound,
                 "vibrate-edges",
                 gettext("Gestures"),
                 gettext("A tick as a swipe from an edge passes where it acts"),
             ),
             switch(
-                style,
                 sound,
                 "vibrate-keys",
                 gettext("Keyboard"),
                 gettext("A short tick for every on-screen key"),
             ),
             switch(
-                style,
                 sound,
                 "vibrate-controls",
                 gettext("Switches and Sliders"),
                 gettext("A tick as a switch or tile turns, and as a slider reaches its end"),
             ),
         ];
-        Some(group(style, gettext("Vibration"), "", rows).key("vibration"))
+        Some(group(gettext("Vibration"), "", rows).key("vibration"))
     }
 
-    fn alerts_group(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn alerts_group(&self, ui: &Ui) -> Option<View<Shown>> {
         let mut rows = Vec::new();
         let on = self
             .alerts
@@ -611,7 +592,6 @@ impl Sound {
         };
         if let Some(alerts) = &self.alerts {
             rows.push(switch(
-                style,
                 alerts,
                 "event-sounds",
                 gettext("Alert Sounds"),
@@ -624,7 +604,6 @@ impl Sound {
                 .collect();
             rows.push(dimmed(choices(
                 ui,
-                style,
                 alerts,
                 "theme-name",
                 gettext("Sound Theme"),
@@ -638,17 +617,15 @@ impl Sound {
             let volume = sound.double("alert-volume") as f32;
             rows.push(dimmed(
                 action_row(
-                    style,
                     gettext("Alert Volume"),
                     "",
                     [],
-                    [slider(
-                        style,
-                        volume,
-                        self.held == Some(Slid::Alert),
-                        |share, held| Shown::Sound(Message::AlertVolume(f64::from(share), held)),
-                    )
-                    .least(VOLUME, 0.0)],
+                    [
+                        slider(volume, self.held == Some(Slid::Alert), |share, held| {
+                            Shown::Sound(Message::AlertVolume(f64::from(share), held))
+                        })
+                        .least(VOLUME, 0.0),
+                    ],
                     None,
                 )
                 .key("alert-volume"),
@@ -656,7 +633,6 @@ impl Sound {
         }
         if let Some(bell) = &self.bell {
             rows.push(switch(
-                style,
                 bell,
                 "audible-bell",
                 gettext("App Bells"),
@@ -664,13 +640,8 @@ impl Sound {
             ));
         }
         (!rows.is_empty()).then(|| {
-            preferences_group(
-                gettext("Alerts"),
-                "",
-                None,
-                [boxed_list(style, false, None, rows)],
-            )
-            .key("alerts")
+            preferences_group(gettext("Alerts"), "", None, [boxed_list(false, None, rows)])
+                .key("alerts")
         })
     }
 
@@ -685,7 +656,6 @@ impl Sound {
     fn app_row(
         &self,
         ui: &Ui,
-        style: &Style,
         kind: &'static Kind,
         playing: &Playing,
         app_icon: &gio::Icon,
@@ -741,12 +711,11 @@ impl Sound {
                     )
                 });
             chooser = chooser
-                .popover(Side::Bottom, popover_menu(style, items))
+                .popover(Side::Bottom, popover_menu(items))
                 .on_popover_dismissed(Shown::Dismiss);
         }
         #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
         let slider = volume_slider(
-            style,
             volume as f32,
             top as f32,
             0.0,
@@ -755,7 +724,6 @@ impl Sound {
         )
         .least(APP_VOLUME, 0.0);
         action_row(
-            style,
             name.clone(),
             "",
             [gio_icon(app_icon, 32.0)],
@@ -774,7 +742,7 @@ impl Sound {
         .key(("app", id))
     }
 
-    fn apps_dialog(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn apps_dialog(&self, ui: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         for (kind, title) in [
             (&OUTPUT, gettext("Playing")),
@@ -792,10 +760,10 @@ impl Sound {
             let rows: Vec<View<Shown>> = playing
                 .iter()
                 .zip(&icons)
-                .map(|(playing, icon)| self.app_row(ui, style, kind, playing, icon, &devices))
+                .map(|(playing, icon)| self.app_row(ui, kind, playing, icon, &devices))
                 .collect();
             groups.push(
-                preferences_group(title, "", None, [boxed_list(style, false, None, rows)])
+                preferences_group(title, "", None, [boxed_list(false, None, rows)])
                     .key(kind.streams),
             );
         }
@@ -818,7 +786,6 @@ impl Sound {
                 .grows_to(APPS_HEIGHT)
         };
         dialog(
-            style,
             gettext("Apps"),
             APPS_WIDTH,
             Shown::Sound(Message::Apps(false)),
@@ -826,7 +793,7 @@ impl Sound {
         )
     }
 
-    fn test_dialog(&self, style: &Style) -> View<Shown> {
+    fn test_dialog(&self) -> View<Shown> {
         let channels: Vec<String> = self.cached("Channels").unwrap_or_default();
         let present: Vec<(&'static str, usize, usize)> = SPEAKERS
             .iter()
@@ -846,7 +813,7 @@ impl Sound {
                     .iter()
                     .find(|(_, column, row)| (*column, *row) == (at_column, at_row))
                     .map_or_else(empty, |&(speaker, ..)| {
-                        pill(style, speaker_name(speaker), Pill::Plain)
+                        pill(speaker_name(speaker), Pill::Plain)
                             .on_press(Shown::Sound(Message::TestChannel(speaker)))
                             .key(speaker)
                     })
@@ -862,7 +829,6 @@ impl Sound {
             left: 24.0,
         });
         dialog(
-            style,
             gettext("Test Speakers"),
             TEST_WIDTH,
             Shown::Sound(Message::Testing(false)),
@@ -965,18 +931,17 @@ impl Page for Sound {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups: Vec<View<Shown>> = [&OUTPUT, &INPUT]
             .into_iter()
-            .filter_map(|kind| self.endpoint(ui, style, kind))
+            .filter_map(|kind| self.endpoint(ui, kind))
             .collect();
-        groups.extend(self.apps_group(style));
-        groups.extend(self.alerts_group(ui, style));
-        groups.extend(self.vibration_group(ui, style));
+        groups.extend(self.apps_group());
+        groups.extend(self.alerts_group(ui));
+        groups.extend(self.vibration_group(ui));
         if let Some(sound) = &self.sound {
             let mut rows = vec![spin(
                 ui,
-                style,
                 sound,
                 "volume-step",
                 gettext("Volume Step"),
@@ -987,7 +952,6 @@ impl Page for Sound {
             if ui.outputs().iter().any(|output| output.mobile) {
                 rows.push(choices(
                     ui,
-                    style,
                     sound,
                     "volume-slider-side",
                     gettext("Volume Slider"),
@@ -999,16 +963,16 @@ impl Page for Sound {
                     None,
                 ));
             }
-            groups.push(group(style, gettext("Volume Keys"), "", rows).key("keys"));
+            groups.push(group(gettext("Volume Keys"), "", rows).key("keys"));
         }
         preferences_page(groups)
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         if self.testing {
-            return Some(self.test_dialog(style));
+            return Some(self.test_dialog());
         }
-        self.apps.then(|| self.apps_dialog(ui, style))
+        self.apps.then(|| self.apps_dialog(ui))
     }
 
     fn showing(&mut self, shown: bool) {

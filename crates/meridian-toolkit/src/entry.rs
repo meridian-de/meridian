@@ -5,7 +5,6 @@
 
 use std::{borrow::Cow, fmt, ops::Range};
 
-use meridian_canvas::Color;
 use meridian_text::{Editable, Font, Typesetter};
 use zeroize::Zeroizing;
 
@@ -98,7 +97,7 @@ pub(crate) struct Field {
     pub(crate) placeholder: String,
     pub(crate) digits: bool,
     pub(crate) font: Font,
-    pub(crate) color: Option<Color>,
+    pub(crate) color: Option<crate::view::Paint>,
     pub(crate) centred: bool,
     anchor: usize,
     caret: usize,

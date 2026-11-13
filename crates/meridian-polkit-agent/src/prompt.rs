@@ -7,7 +7,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use glib::Variant;
 use meridian_i18n::gettext;
 use meridian_keyring::sys::Locked;
-use meridian_toolkit::{Secret, Sides, View, boxed_list, column, style::Style, switch_row};
+use meridian_toolkit::{Secret, Sides, View, boxed_list, column, paint, switch_row};
 
 use crate::overlay::{
     Asking, Button, Card, Field, LIST_RADIUS, Message, PasswordRow, SPACING, Said, To, button,
@@ -194,12 +194,11 @@ impl Dialog {
         (self.on_answer)(answer);
     }
 
-    fn lists(&self, style: &Style, to: To, caps_lock: bool) -> Vec<View<Message>> {
+    fn lists(&self, to: To, caps_lock: bool) -> Vec<View<Message>> {
         let form = self.form.borrow();
         let sensitive = !form.answered;
         let row = |field: Field, title: String, text: &Secret| {
             password_row(
-                style,
                 to,
                 &PasswordRow {
                     field,
@@ -228,18 +227,15 @@ impl Dialog {
                     confirmation,
                 ));
             }
-            lists.push(boxed_list(style, true, Some(LIST_RADIUS), rows).key("passwords"));
+            lists.push(boxed_list(true, Some(LIST_RADIUS), rows).key("passwords"));
         }
         if let Some((choice, on)) = &form.choice {
             lists.push(
                 boxed_list(
-                    style,
                     true,
                     Some(LIST_RADIUS),
-                    [
-                        switch_row(style, choice.clone(), "", *on, to.said(Said::Flipped))
-                            .sensitive(sensitive),
-                    ],
+                    [switch_row(choice.clone(), "", *on, to.said(Said::Flipped))
+                        .sensitive(sensitive)],
                 )
                 .key("choice"),
             );
@@ -256,8 +252,8 @@ impl Dialog {
 }
 
 impl Card for Dialog {
-    fn view(&self, style: &Style, to: To, caps_lock: bool) -> View<Message> {
-        let lists = self.lists(style, to, caps_lock);
+    fn view(&self, to: To, caps_lock: bool) -> View<Message> {
+        let lists = self.lists(to, caps_lock);
         let form = self.form.borrow();
         let sensitive = !form.answered;
         let password = form.kind == Some(Kind::Password);
@@ -279,13 +275,12 @@ impl Card for Dialog {
         if !form.warning.is_empty() {
             card.push(
                 text(form.warning.clone())
-                    .color(style.error.color)
+                    .color(paint::ERROR_TEXT)
                     .key("warning"),
             );
         }
         let pressed = |which| to.said(Said::Pressed(which));
         let mut proceed = button(
-            style,
             form.proceed.clone(),
             true,
             sensitive && form.matching(),
@@ -297,7 +292,6 @@ impl Card for Dialog {
         card.push(
             buttons(
                 [Some(button(
-                    style,
                     form.cancel.clone(),
                     false,
                     sensitive,
@@ -307,7 +301,7 @@ impl Card for Dialog {
                 .chain([form
                     .other
                     .clone()
-                    .map(|other| button(style, other, false, sensitive, pressed(Button::Other)))])
+                    .map(|other| button(other, false, sensitive, pressed(Button::Other)))])
                 .chain([Some(proceed)])
                 .flatten(),
             )

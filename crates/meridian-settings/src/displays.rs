@@ -19,7 +19,7 @@ use meridian_displays::{
 use meridian_i18n::{gettext, gettext_f, gettext_noop, ngettext_f};
 use meridian_toolkit::{
     Answer, Sender, Steps, Timer, View, action_row, alert, combo_row, preferences_group,
-    preferences_page, slider, spin_row, style::Style, switch_row,
+    preferences_page, slider, spin_row, switch_row,
 };
 
 use crate::{
@@ -220,7 +220,7 @@ impl Page for Displays {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(outputs) = &self.outputs else {
             return preferences_page([preferences_group(
                 "",
@@ -245,7 +245,7 @@ impl Page for Displays {
                     None,
                     [self
                         .arrangement
-                        .view(style, |message| told(Message::Arrangement(message)))],
+                        .view(|message| told(Message::Arrangement(message)))],
                 )
                 .key("arrangement"),
             );
@@ -269,7 +269,6 @@ impl Page for Displays {
             let choices = Rc::new(choices);
             groups.push(
                 group(
-                    style,
                     if same {
                         gettext("Arrangement")
                     } else {
@@ -278,7 +277,6 @@ impl Page for Displays {
                     "",
                     [
                         switch_row(
-                            style,
                             gettext("Mirror"),
                             gettext("Every display shows the same"),
                             same,
@@ -286,7 +284,6 @@ impl Page for Displays {
                         )
                         .key("mirror"),
                         combo_row(
-                            style,
                             gettext("Primary Display"),
                             gettext("Where panels and notifications open"),
                             &labels,
@@ -308,19 +305,18 @@ impl Page for Displays {
             );
         }
         for head in &heads {
-            groups.push(self.head_group(ui, style, head, head.enabled && enabled == 1));
+            groups.push(self.head_group(ui, head, head.enabled && enabled == 1));
         }
         if let Some(settings) = &self.settings {
-            groups.push(brightness_group(ui, style, settings));
-            groups.push(night_light_group(ui, style, settings));
+            groups.push(brightness_group(ui, settings));
+            groups.push(night_light_group(ui, settings));
         }
         preferences_page(groups)
     }
 
-    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         let keeping = self.keeping.as_ref()?;
         Some(alert(
-            style,
             gettext("Keep These Display Settings?"),
             ngettext_f(
                 "The previous settings come back in {seconds} second",
@@ -382,7 +378,7 @@ impl Displays {
         clippy::too_many_lines,
         reason = "a row for each of a display's settings"
     )]
-    fn head_group(&self, ui: &Ui, style: &Style, head: &Head, only_enabled: bool) -> View<Shown> {
+    fn head_group(&self, ui: &Ui, head: &Head, only_enabled: bool) -> View<Shown> {
         let name = head.name.clone();
         let change = {
             let name = name.clone();
@@ -392,7 +388,6 @@ impl Displays {
         // Turning off the last one would leave nothing to turn it on from.
         let mut rows = vec![
             switch_row(
-                style,
                 gettext("Turned On"),
                 "",
                 head.enabled,
@@ -408,7 +403,6 @@ impl Displays {
                      picked: Rc<dyn Fn(usize) -> Shown>| {
             let id = format!("display:{name}:{id}");
             combo_row(
-                style,
                 title,
                 "",
                 labels,
@@ -472,7 +466,6 @@ impl Displays {
         if head.enabled && self.can_vary_refresh.get(&head.name) == Some(&true) {
             rows.push(
                 switch_row(
-                    style,
                     gettext("Variable Refresh Rate"),
                     gettext("Refreshes as fast as the picture changes"),
                     head.variable_refresh_rate,
@@ -487,7 +480,6 @@ impl Displays {
         {
             rows.push(choices(
                 ui,
-                style,
                 settings,
                 VARIABLE_REFRESH_RATE,
                 gettext("Variable Refresh Rate For"),
@@ -499,7 +491,6 @@ impl Displays {
                 None,
             ));
             rows.push(switch(
-                style,
                 settings,
                 FULL_RATE_POINTER,
                 gettext("Full Rate Pointer in Games"),
@@ -509,7 +500,6 @@ impl Displays {
         if head.enabled && (head.hdr_capable || head.hdr) {
             rows.push(
                 switch_row(
-                    style,
                     gettext("HDR"),
                     gettext("Brighter highlights and deeper colors"),
                     head.hdr,
@@ -524,7 +514,6 @@ impl Displays {
         {
             rows.push(crate::rows::spin(
                 ui,
-                style,
                 settings,
                 SDR_BRIGHTNESS,
                 gettext("SDR Brightness"),
@@ -539,7 +528,6 @@ impl Displays {
                 let (typed, set) = (id.clone(), name.clone());
                 rows.push(
                     spin_row(
-                        style,
                         gettext("Peak Brightness"),
                         if peak.from_edid {
                             gettext_f(
@@ -568,7 +556,6 @@ impl Displays {
             // HDR holds it to 10 bits.
             rows.push(
                 switch_row(
-                    style,
                     gettext("10-Bit Color"),
                     gettext("Smoother gradients; off can help a display that flickers"),
                     head.ten_bit,
@@ -581,9 +568,7 @@ impl Displays {
         if let Some(settings) = &self.settings
             && head.enabled
         {
-            rows.push(switch(
-                style,
-                settings,
+            rows.push(switch(settings,
                 OVERLAY_PLANES,
                 gettext("Overlay Planes"),
                 gettext(
@@ -637,7 +622,6 @@ impl Displays {
             let on = !self.brightness_off(&head.name);
             rows.push(
                 switch_row(
-                    style,
                     gettext("Brightness Control"),
                     gettext("Sliders and keys set its brightness"),
                     on,
@@ -646,7 +630,7 @@ impl Displays {
                 .key("brightness"),
             );
         }
-        group(style, title_of(head), "", rows).key(("display", head.name.clone()))
+        group(title_of(head), "", rows).key(("display", head.name.clone()))
     }
 
     fn brightness_off(&self, head: &str) -> bool {
@@ -804,7 +788,7 @@ impl Displays {
     }
 }
 
-fn brightness_group(ui: &Ui, style: &Style, settings: &gio::Settings) -> View<Shown> {
+fn brightness_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
     // Kept from 0 to 1, shown in percent.
     let lowest = settings.double(LOWEST_BRIGHTNESS) * 100.0;
     let text = ui
@@ -812,26 +796,22 @@ fn brightness_group(ui: &Ui, style: &Style, settings: &gio::Settings) -> View<Sh
         .map_or_else(|| format!("{lowest:.0}"), str::to_owned);
     let written = settings.clone();
     group(
-        style,
         gettext("Brightness"),
         "",
         [
             switch(
-                style,
                 settings,
                 "external-brightness",
                 gettext("Displays Plugged In by Cable"),
                 gettext("Set their brightness too, for those that take it"),
             ),
             switch(
-                style,
                 settings,
                 "same-brightness",
                 gettext("Same Brightness Everywhere"),
                 gettext("Setting one display sets every other"),
             ),
             spin_row(
-                style,
                 gettext("Lowest Brightness"),
                 gettext("In percent; sliders and keys stop there"),
                 &text,
@@ -852,18 +832,16 @@ fn brightness_group(ui: &Ui, style: &Style, settings: &gio::Settings) -> View<Sh
     .key("brightness")
 }
 
-fn night_light_group(ui: &Ui, style: &Style, settings: &gio::Settings) -> View<Shown> {
+fn night_light_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
     let on = settings.boolean(NIGHT_LIGHT);
     let mut rows = vec![
         switch(
-            style,
             settings,
             NIGHT_LIGHT,
             gettext("Night Light"),
             gettext("Warmer colours, with less blue, easier on the eyes at night"),
         ),
         switch(
-            style,
             settings,
             NIGHT_LIGHT_SCHEDULED,
             gettext("Only at Night"),
@@ -883,7 +861,6 @@ fn night_light_group(ui: &Ui, style: &Style, settings: &gio::Settings) -> View<S
             rows.push(
                 crate::rows::spin(
                     ui,
-                    style,
                     settings,
                     key,
                     title,
@@ -901,12 +878,10 @@ fn night_light_group(ui: &Ui, style: &Style, settings: &gio::Settings) -> View<S
     let written = settings.clone();
     rows.push(
         action_row(
-            style,
             gettext("Warmth"),
             "",
             [],
             [slider(
-                style,
                 share,
                 ui.is_held(NIGHT_LIGHT_TEMPERATURE),
                 move |share, held| {
@@ -931,7 +906,7 @@ fn night_light_group(ui: &Ui, style: &Style, settings: &gio::Settings) -> View<S
         .sensitive(on)
         .key(NIGHT_LIGHT_TEMPERATURE),
     );
-    group(style, gettext("Night Light"), "", rows).key("night-light")
+    group(gettext("Night Light"), "", rows).key("night-light")
 }
 
 fn orientations(head: &Head) -> &'static [(u32, &'static str); 4] {

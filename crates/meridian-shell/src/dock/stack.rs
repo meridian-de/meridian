@@ -8,8 +8,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, HEADING_FONT, SMALL_FONT, Sides, Timer, View, column, grid, label, menu_card,
-    overlay, scroll,
-    style::{DIM, Style},
+    overlay, scroll, style::DIM,
 };
 
 use super::{Message, Row, STACK_KEY, items::Item, menus::Choice};
@@ -205,7 +204,7 @@ impl Row {
         self.grid_open = true;
     }
 
-    pub(super) fn folder_grid(&self, style: &Style, item: &Item) -> Option<View<Message>> {
+    pub(super) fn folder_grid(&self, item: &Item) -> Option<View<Message>> {
         let folder = self.folders.get(&item.key)?;
         let title = label(item.name.clone())
             .font(HEADING_FONT)
@@ -225,7 +224,7 @@ impl Row {
             let columns = newest.len().min(GRID_COLUMNS);
             let cells = newest.iter().enumerate().map(|(at, info)| {
                 let uri = folder.file.child(info.name()).uri().to_string();
-                Self::file_cell(style, &item.key, uri, info).cell(at % columns, at / columns, 1, 1)
+                Self::file_cell(&item.key, uri, info).cell(at % columns, at / columns, 1, 1)
             });
             scroll(Axis::Down, grid(cells).homogeneous()).grows_to(GRID_HEIGHT)
         };
@@ -234,16 +233,16 @@ impl Row {
             .align(Align::Center, Align::Center)])
         .least(0.0, OPEN_BUTTON)
         .radius(OPEN_BUTTON / 2.0)
-        .control(style, true)
+        .control(true)
         .on_press(Message::Chose(item.key.clone(), Choice::Open))
         .margin(Sides {
             top: OPEN_ABOVE,
             ..Sides::default()
         });
-        Some(menu_card(style, column([title, files, open])))
+        Some(menu_card(column([title, files, open])))
     }
 
-    fn file_cell(style: &Style, key: &str, uri: String, info: &gio::FileInfo) -> View<Message> {
+    fn file_cell(key: &str, uri: String, info: &gio::FileInfo) -> View<Message> {
         let icon = info
             .attribute_byte_string(gio::FILE_ATTRIBUTE_THUMBNAIL_PATH)
             .map(|thumbnail| {
@@ -266,7 +265,7 @@ impl Row {
             .spacing(CELL_SPACING)
             .margin(Sides::all(CELL_PADDING))])
         .radius(CELL_RADIUS)
-        .item_control(style, true)
+        .item_control(true)
         .on_press(Message::Chose(
             key.to_owned(),
             Choice::OpenFile(uri.clone()),

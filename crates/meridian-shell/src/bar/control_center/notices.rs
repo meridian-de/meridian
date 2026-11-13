@@ -204,7 +204,7 @@ impl Bars {
                         &[("count", &more.to_string()), ("app", app)],
                     )
                 };
-                let more = pill(style, &text, PILL, heard(Heard::More(app.clone())))
+                let more = pill(&text, PILL, heard(Heard::More(app.clone())))
                     .align(Align::Center, Align::Start)
                     .animate(GLIDE);
                 rows.push(element(more, format!("more {app}"), above, false));
@@ -216,7 +216,7 @@ impl Bars {
                 .font(HEADING_FONT)
                 .expand(true, false)
                 .align(Align::Start, Align::Center),
-            pill(style, &gettext("Clear All"), PILL, heard(Heard::Clear)),
+            pill(&gettext("Clear All"), PILL, heard(Heard::Clear)),
         ])
         .spacing(ROW_SPACING);
         // The list's own clip and scroll glide with the rows, for those

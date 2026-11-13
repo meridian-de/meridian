@@ -5,8 +5,7 @@
 
 use meridian_toolkit::{
     Align, Anchor, KeyboardInteractivity, Keysym, Layer, LayerOptions, Sides, Spring, Surface,
-    View, layer, overlay,
-    style::{Style, Tier},
+    View, layer, overlay, style::Tier,
 };
 
 use crate::session;
@@ -40,18 +39,18 @@ pub async fn pointer() -> At {
 
 /// `content` on a card `width` wide with the room around it for its
 /// shadow, wider only where what is on it cannot take less.
-pub fn card<M>(style: &Style, width: f32, content: View<M>) -> View<M> {
+pub fn card<M>(width: f32, content: View<M>) -> View<M> {
     overlay([content.margin(Sides::all(PADDING))])
         .least(width - 2.0 * MARGIN, 0.0)
         .most_across(width - 2.0 * MARGIN)
         .radius(RADIUS)
-        .part(style, Tier::Card)
+        .part(Tier::Card)
         .holds_presses()
         .margin(Sides::all(MARGIN))
 }
 
 /// A row of a list on a card, in the accent while `chosen`.
-pub fn row<M>(style: &Style, content: View<M>, chosen: bool) -> View<M> {
+pub fn row<M>(content: View<M>, chosen: bool) -> View<M> {
     overlay([content.margin(Sides {
         top: ROW_ENDS,
         right: ROW_SIDES,
@@ -59,7 +58,7 @@ pub fn row<M>(style: &Style, content: View<M>, chosen: bool) -> View<M> {
         left: ROW_SIDES,
     })])
     .radius(ROW_RADIUS)
-    .list_item(style, chosen)
+    .list_item(chosen)
     .margin(Sides {
         bottom: ROW_GAP,
         ..Sides::default()

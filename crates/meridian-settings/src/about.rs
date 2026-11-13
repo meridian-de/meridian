@@ -11,8 +11,7 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Sender, View, column, icon, label, preferences_page,
-    style::{Scheme, Style},
+    Align, Sender, View, column, icon, label, preferences_page, style::Scheme, with_style,
 };
 use serde::Deserialize;
 
@@ -220,15 +219,18 @@ impl Page for About {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         // Other programs read the one `meridian` icon, the dark tile, which
         // the light style shows its own paper tile in place of.
-        let mark = match style.scheme {
-            Scheme::Light => "meridian-light",
-            Scheme::Dark => "meridian",
-        };
         let head = column([
-            icon(mark, MARK).align(Align::Center, Align::Center),
+            with_style(|style| {
+                let mark = match style.scheme {
+                    Scheme::Light => "meridian-light",
+                    Scheme::Dark => "meridian",
+                };
+                icon(mark, MARK)
+            })
+            .align(Align::Center, Align::Center),
             label("Meridian")
                 .font(meridian_toolkit::TITLE_FONT)
                 .align(Align::Center, Align::Center),
@@ -238,14 +240,9 @@ impl Page for About {
         ])
         .spacing(6.0);
         let name = if self.running().is_some() {
-            text_row(
-                ui,
-                style,
-                NAME,
-                gettext("Device Name"),
-                &self.name(),
-                |name| Shown::About(Message::Rename(name)),
-            )
+            text_row(ui, NAME, gettext("Device Name"), &self.name(), |name| {
+                Shown::About(Message::Rename(name))
+            })
         } else {
             property_row(gettext("Device Name"), self.name()).key(NAME)
         };
@@ -260,10 +257,10 @@ impl Page for About {
         };
         preferences_page([
             head.key("head"),
-            group(style, "", "", [name]).key("name"),
-            group(style, gettext("Software"), "", rows(self.software())).key("software"),
-            group(style, gettext("Hardware"), "", rows(self.hardware())).key("hardware"),
-            pill(style, gettext("Copy Details"), Pill::Plain)
+            group("", "", [name]).key("name"),
+            group(gettext("Software"), "", rows(self.software())).key("software"),
+            group(gettext("Hardware"), "", rows(self.hardware())).key("hardware"),
+            pill(gettext("Copy Details"), Pill::Plain)
                 .on_press(Shown::About(Message::Copy))
                 .align(Align::Center, Align::Center)
                 .key("copy"),

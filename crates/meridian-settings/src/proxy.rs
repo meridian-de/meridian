@@ -3,7 +3,7 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::{Sender, View, style::Style};
+use meridian_toolkit::{Sender, View};
 
 use crate::{
     network::Message as Network,
@@ -65,11 +65,10 @@ impl Proxy {
         }
     }
 
-    pub fn group(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    pub fn group(&self, ui: &Ui) -> View<Shown> {
         let told = |message: Message| Shown::Network(Network::Proxy(message));
         let mut rows = vec![choices(
             ui,
-            style,
             &self.settings,
             "mode",
             gettext("Mode"),
@@ -84,7 +83,6 @@ impl Proxy {
         match self.settings.string("mode").as_str() {
             "auto" => rows.push(text_row(
                 ui,
-                style,
                 "proxy:url",
                 gettext("Configuration URL"),
                 &self.settings.string("autoconfig-url"),
@@ -105,7 +103,6 @@ impl Proxy {
                     };
                     rows.push(text_row(
                         ui,
-                        style,
                         &format!("proxy:{}", MANUAL[at]),
                         title,
                         &text,
@@ -119,7 +116,6 @@ impl Proxy {
                     .unwrap_or_default();
                 rows.push(text_row(
                     ui,
-                    style,
                     "proxy:ignored",
                     gettext("Not Through the Proxy"),
                     &ignored.join(", "),
@@ -128,7 +124,7 @@ impl Proxy {
             }
             _ => {}
         }
-        group(style, gettext("Proxy"), "", rows).key("proxy")
+        group(gettext("Proxy"), "", rows).key("proxy")
     }
 }
 

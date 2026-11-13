@@ -12,11 +12,8 @@ use meridian_i18n::gettext;
 use meridian_media::{Listed, Players, Playing};
 use meridian_toolkit::{
     Align, Axis, Display, HEADING_FONT, KeptPicture, Paint, SMALL_FONT, Sender, Sides, Spring,
-    Timer, View,
-    canvas::Sine,
-    column, empty, icon, label, marquee, overlay, picture, row, scroll, slider, stack,
-    style::{Color, Style},
-    symbol,
+    Timer, View, canvas::Sine, column, empty, icon, label, marquee, overlay, paint, picture, row,
+    scroll, slider, stack, style::Color, symbol,
 };
 
 use super::{Look, Size, time};
@@ -428,7 +425,7 @@ impl<M: Clone + 'static> Playback<M> {
 
     /// The cover `size` across, as round as `radius`, or the icon for none
     /// `blank` across.
-    pub fn cover_view(&self, style: &Style, size: f32, radius: f32, blank: f32) -> View<M> {
+    pub fn cover_view(&self, size: f32, radius: f32, blank: f32) -> View<M> {
         let path = self.cover.as_ref().map(|cover| &cover.path);
         let shown = match path {
             Some(path) => picture(path.clone()),
@@ -439,13 +436,13 @@ impl<M: Clone + 'static> Playback<M> {
             .least(size, size)
             .radius(radius)
             .clip()
-            .fill(Paint::Current(style.controls(style.glass).fill))
+            .fill(paint::GLASS_CONTROL)
     }
 
     /// The pill, `height` tall, as `look` and where it is say: the cover,
     /// the song and the artist sliding when too long, and the bars, on the
     /// cover's color.
-    pub fn pill(&self, style: &Style, look: Look, size: Size, height: f32) -> View<M> {
+    pub fn pill(&self, look: Look, size: Size, height: f32) -> View<M> {
         let playing = self.playing.as_ref();
         let title = playing.map_or_else(|| gettext("Not Playing"), |playing| playing.title.clone());
         let artist = playing.map_or("", |playing| playing.artist.as_str());
@@ -458,7 +455,7 @@ impl<M: Clone + 'static> Playback<M> {
             Size::Bar => side / 2.0,
             Size::Dock => side * 0.22,
         };
-        let cover = self.cover_view(style, cover_size, rounding(cover_size), cover_size / 2.0);
+        let cover = self.cover_view(cover_size, rounding(cover_size), cover_size / 2.0);
         let words = match size {
             Size::Bar => {
                 let mut line = vec![label(title).font(HEADING_FONT)];
@@ -504,14 +501,14 @@ impl<M: Clone + 'static> Playback<M> {
 
     /// The card: the cover large, the song, where in it the player is, the
     /// buttons, and the players to choose from.
-    pub fn card(&self, style: &Style) -> View<M> {
+    pub fn card(&self) -> View<M> {
         let shown = self.playing.clone().unwrap_or_default();
         let title = self
             .playing
             .as_ref()
             .map_or_else(|| gettext("Not Playing"), |playing| playing.title.clone());
         let cover = self
-            .cover_view(style, CARD_COVER, CARD_COVER_RADIUS, CARD_COVER / 3.0)
+            .cover_view(CARD_COVER, CARD_COVER_RADIUS, CARD_COVER / 3.0)
             .align(Align::Center, Align::Start)
             .on_press(self.act_on(Action::Raise));
         column([
@@ -526,15 +523,15 @@ impl<M: Clone + 'static> Playback<M> {
                 .at_most(CARD_COVER)
                 .opacity(DIM)
                 .align(Align::Start, Align::Center),
-            self.seek_part(style, &shown),
-            self.buttons(style, &shown),
-            self.choices(style),
+            self.seek_part(&shown),
+            self.buttons(&shown),
+            self.choices(),
         ])
         .spacing(CARD_SPACING)
         .least(CARD_COVER, 0.0)
     }
 
-    fn seek_part(&self, style: &Style, shown: &Playing) -> View<M> {
+    fn seek_part(&self, shown: &Playing) -> View<M> {
         let (now, length) = self.now();
         #[expect(clippy::cast_precision_loss, reason = "microseconds into a song")]
         let share = if length > 0 {
@@ -544,7 +541,6 @@ impl<M: Clone + 'static> Playback<M> {
         };
         let wrap = self.wrap;
         let seek = slider(
-            style,
             self.seeking.unwrap_or(share),
             self.seeking.is_some(),
             move |share, held| wrap(Event::Act(Action::Seek(share, held))),
@@ -568,7 +564,7 @@ impl<M: Clone + 'static> Playback<M> {
         column([seek, times])
     }
 
-    fn buttons(&self, style: &Style, shown: &Playing) -> View<M> {
+    fn buttons(&self, shown: &Playing) -> View<M> {
         let button = |name: &str, said: String, size: f32, action: Action| {
             overlay([symbol(name, BUTTON_ICON).align(Align::Center, Align::Center)])
                 .least(size, size)
@@ -588,10 +584,10 @@ impl<M: Clone + 'static> Playback<M> {
                 BUTTON,
                 Action::Previous,
             )
-            .item_control(style, true)
+            .item_control(true)
             .sensitive(shown.can_go_previous),
             button(play, said, PLAY_BUTTON, Action::PlayPause)
-                .control(style, true)
+                .control(true)
                 .sensitive(shown.can_play_pause),
             button(
                 "media-skip-forward-symbolic",
@@ -599,17 +595,17 @@ impl<M: Clone + 'static> Playback<M> {
                 BUTTON,
                 Action::Next,
             )
-            .item_control(style, true)
+            .item_control(true)
             .sensitive(shown.can_go_next),
         ])
         .spacing(BUTTONS_SPACING)
         .align(Align::Center, Align::Center);
         let toggle = |name: &str, said: String, on: bool, action: Action| {
             let toggle = button(name, said, BUTTON, action)
-                .item_control(style, true)
+                .item_control(true)
                 .toggled(on);
             if on {
-                toggle.foreground(style.accent.color)
+                toggle.foreground(paint::ACCENT_TEXT)
             } else {
                 toggle
             }
@@ -641,7 +637,7 @@ impl<M: Clone + 'static> Playback<M> {
         overlay(layers)
     }
 
-    fn choices(&self, style: &Style) -> View<M> {
+    fn choices(&self) -> View<M> {
         let chip = |name: &str| overlay([label(name).margin(PLAYER_PADDING)]).radius(PLAYER_RADIUS);
         let chips: Vec<View<M>> = if self.listed.is_empty() {
             vec![chip(" ").opacity(0.0)]
@@ -653,7 +649,7 @@ impl<M: Clone + 'static> Playback<M> {
                     let choice = chip(&player.identity)
                         .on_press(self.act_on(Action::Choose(player.player.clone())));
                     if at == 0 {
-                        choice.held_control(style, true, false)
+                        choice.held_control(true, false)
                     } else {
                         choice
                     }

@@ -3,9 +3,7 @@
 use std::process::Output;
 
 use meridian_testing::{Session, wait_until};
-use meridian_toolkit::{
-    App, Component, Display, Surface, WindowOptions, label, style::Style, window,
-};
+use meridian_toolkit::{App, Component, Context, Display, Surface, WindowOptions, label, window};
 
 struct Pressable;
 
@@ -16,7 +14,7 @@ impl Component for Pressable {
         println!("pressed");
     }
 
-    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
         vec![window(
             "main",
             WindowOptions::default(),

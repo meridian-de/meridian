@@ -9,7 +9,7 @@ use meridian_i18n::gettext;
 use meridian_modem::{AccessPoint, Sim};
 use meridian_toolkit::{
     Secret, Sender, View, action_row, boxed_list, column, dialog, form_dialog, icon,
-    preferences_group, preferences_page, row, style::Style,
+    preferences_group, preferences_page, row,
 };
 
 use super::{DIALOG_WIDTH, secret_field, text_field};
@@ -254,23 +254,16 @@ impl AccessPoints {
     pub fn dialog(
         &self,
         ui: &Ui,
-        style: &Style,
         sim: Option<&Sim>,
         in_use: Option<&AccessPoint>,
     ) -> Option<View<Shown>> {
         Some(match self.open.as_ref()? {
-            Open::List => self.list(ui, style, sim, in_use),
-            Open::Form(form) => Self::form(ui, style, form),
+            Open::List => self.list(ui, sim, in_use),
+            Open::Form(form) => Self::form(ui, form),
         })
     }
 
-    fn list(
-        &self,
-        ui: &Ui,
-        style: &Style,
-        sim: Option<&Sim>,
-        in_use: Option<&AccessPoint>,
-    ) -> View<Shown> {
+    fn list(&self, ui: &Ui, sim: Option<&Sim>, in_use: Option<&AccessPoint>) -> View<Shown> {
         let listed = (self.listed.as_ref())
             .filter(|(iccid, _)| sim.is_some_and(|sim| sim.iccid == *iccid))
             .map(|(_, listed)| Rc::clone(listed))
@@ -278,29 +271,27 @@ impl AccessPoints {
         let own = self.own(sim.map_or("", |sim| sim.operator_code.as_str()));
         let ticked = |point: &AccessPoint| in_use.is_some_and(|in_use| same(point, in_use));
         let mut rows: Vec<View<Shown>> = (listed.iter().enumerate())
-            .map(|(at, point)| point_row(style, point, ticked(point), None).key(("listed", at)))
+            .map(|(at, point)| point_row(point, ticked(point), None).key(("listed", at)))
             .collect();
         rows.extend(own.iter().enumerate().map(|(place, point)| {
-            point_row(style, point, ticked(point), Some(place)).key(("own", place))
+            point_row(point, ticked(point), Some(place)).key(("own", place))
         }));
         // One set elsewhere is listed by its APN, as it is the one in use.
         if let Some(in_use) = in_use
             && !in_use.apn.is_empty()
             && !listed.iter().chain(&own).any(ticked)
         {
-            rows.push(point_row(style, in_use, true, None).key("in use"));
+            rows.push(point_row(in_use, true, None).key("in use"));
         }
         let mut lists = Vec::new();
         if !rows.is_empty() {
-            lists.push(boxed_list(style, false, None, rows).key("points"));
+            lists.push(boxed_list(false, None, rows).key("points"));
         }
         lists.push(
             boxed_list(
-                style,
                 false,
                 None,
                 [button_row(
-                    style,
                     None,
                     gettext("Add Access Point…"),
                     told(Message::Add),
@@ -316,7 +307,6 @@ impl AccessPoints {
         )])
         .grows_to(ui.dialog_room());
         dialog(
-            style,
             gettext("Access Points"),
             DIALOG_WIDTH,
             told(Message::Close),
@@ -324,12 +314,11 @@ impl AccessPoints {
         )
     }
 
-    fn form(ui: &Ui, style: &Style, form: &Form) -> View<Shown> {
+    fn form(ui: &Ui, form: &Form) -> View<Shown> {
         let save = told(Message::Save);
         let rows = [
             text_field(
                 ui,
-                style,
                 "mobile:point-name",
                 gettext("Name"),
                 &form.name,
@@ -339,7 +328,6 @@ impl AccessPoints {
             ),
             text_field(
                 ui,
-                style,
                 "mobile:point-apn",
                 gettext("APN"),
                 &form.apn,
@@ -349,7 +337,6 @@ impl AccessPoints {
             ),
             text_field(
                 ui,
-                style,
                 "mobile:point-username",
                 gettext("User Name"),
                 &form.username,
@@ -359,7 +346,6 @@ impl AccessPoints {
             ),
             secret_field(
                 ui,
-                style,
                 "mobile:point-password",
                 gettext("Password"),
                 &form.password,
@@ -373,7 +359,7 @@ impl AccessPoints {
             "",
             gettext("As the operator gives them; most need the APN alone"),
             None,
-            [boxed_list(style, false, None, rows)],
+            [boxed_list(false, None, rows)],
         )])
         .grows_to(ui.dialog_room());
         let title = if form.editing.is_some() {
@@ -382,7 +368,6 @@ impl AccessPoints {
             gettext("Add Access Point")
         };
         form_dialog(
-            style,
             title,
             DIALOG_WIDTH,
             (gettext("Cancel"), told(Message::Back)),
@@ -396,12 +381,7 @@ fn same(a: &AccessPoint, b: &AccessPoint) -> bool {
     a.apn == b.apn && a.username == b.username
 }
 
-fn point_row(
-    style: &Style,
-    point: &AccessPoint,
-    ticked: bool,
-    place: Option<usize>,
-) -> View<Shown> {
+fn point_row(point: &AccessPoint, ticked: bool, place: Option<usize>) -> View<Shown> {
     let name = [&point.name, &point.operator]
         .into_iter()
         .find(|name| !name.is_empty());
@@ -426,7 +406,6 @@ fn point_row(
         ));
     }
     action_row(
-        style,
         title,
         subtitle,
         [],

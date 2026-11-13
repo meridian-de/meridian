@@ -7,11 +7,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::*;
 use meridian_toolkit::{
-    Align, App, Component, DEFAULT_FONT, Sender, Sides, Surface, View,
-    canvas::Color,
-    column, label, row,
-    style::{Choices, Style},
-    swatch,
+    Align, App, Component, Context, DEFAULT_FONT, Sender, Sides, Surface, View, canvas::Color,
+    column, label, row, style::Choices, swatch,
 };
 
 use crate::{
@@ -165,7 +162,7 @@ impl Component for Card {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         let Some(open) = &self.open else {
             return Vec::new();
         };
@@ -188,7 +185,7 @@ impl Component for Card {
                         .expand(true, false)
                         .align(Align::Start, Align::Center),
                 ]);
-                let line = picker::row(style, shown, index == open.chosen)
+                let line = picker::row(shown, index == open.chosen)
                     .on_press(Message::Copy(index))
                     .on_focus(move |focused| Message::Focused(index, focused));
                 if index == open.chosen {
@@ -205,7 +202,7 @@ impl Component for Card {
                 bottom: SWATCH_GAP,
                 ..Sides::default()
             });
-        let card = picker::card(style, WIDTH, column([patch, column(rows).arrows()]));
+        let card = picker::card(WIDTH, column([patch, column(rows).arrows()]));
         vec![picker::surface(
             "color-picker",
             self.opened,

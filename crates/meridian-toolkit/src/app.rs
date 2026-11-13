@@ -51,13 +51,27 @@ pub trait Component {
 
     fn update(&mut self, message: Self::Message);
 
-    /// Its surfaces, each with what it shows, in the session's `style`.
-    fn view(&self, style: &Style) -> Vec<Surface<Self::Message>>;
+    /// Its surfaces, each with what it shows. Their views are painted in
+    /// the style's paints and parts, which follow the style without being
+    /// described again; `cx` tells the style for what else depends on it.
+    fn view(&self, cx: &Context) -> Vec<Surface<Self::Message>>;
 
     /// The choices its style is made of, from the `session`'s: those, but
     /// for one that keeps a look of its own, as a screen always dark.
     fn choices(&self, session: Choices) -> Choices {
         session
+    }
+}
+
+/// What a component's views are described in.
+pub struct Context {
+    style: Style,
+}
+
+impl Context {
+    /// The style its surfaces are drawn in.
+    pub fn style(&self) -> &Style {
+        &self.style
     }
 }
 
@@ -283,9 +297,24 @@ pub fn copy<M>(
     }
 }
 
+impl<M: 'static> Surface<M> {
+    fn in_style(&mut self, style: &Style) {
+        self.root.in_style(style);
+        if let Role::Window(_) = self.role {
+            let look = &mut self.root.look;
+            if look.fill.is_none() && look.glass.is_none() {
+                look.fill = Some(style.dialog.background.into());
+            }
+            look.foreground
+                .get_or_insert(style.dialog.foreground.into());
+        }
+    }
+}
+
 /// A window as `options` say, known among the component's others by
 /// `key`. Meridian frames it, draws its shadow and rounds its corners; its
-/// view draws the rest, a title bar moving it among that.
+/// view draws the rest, a title bar moving it among that. It is filled in
+/// the window's color unless its view has a fill or glass of its own.
 pub fn window<M>(key: impl Hash, options: WindowOptions, root: View<M>) -> Surface<M> {
     Surface {
         key: Key::of(key),
@@ -531,7 +560,7 @@ struct Carrying<M> {
     surface: IconSurface,
 }
 
-impl<M> Carrying<M> {
+impl<M: 'static> Carrying<M> {
     /// Drags `lift` off `origin`, its icon held by its middle unless it
     /// says otherwise: what to tell at once when the drag cannot begin.
     fn lift(
@@ -990,7 +1019,10 @@ impl<C: Component + 'static> Running<C> {
         let mut told = Vec::new();
         if !state.described {
             state.described = true;
-            let surfaces = state.component.view(&style);
+            let mut surfaces = state.component.view(&Context { style });
+            for surface in &mut surfaces {
+                surface.in_style(&style);
+            }
             describe(
                 &self.display,
                 &self.asked,
@@ -1124,7 +1156,7 @@ impl<C: Component + 'static> Running<C> {
     clippy::too_many_lines,
     reason = "a surface shown starts with a field for all it is told"
 )]
-fn describe<M>(
+fn describe<M: 'static>(
     display: &Display,
     asked: &async_channel::Sender<(Key, Request)>,
     shown: &mut Vec<Shown<M>>,
@@ -1248,7 +1280,7 @@ fn describe<M>(
     }
 }
 
-fn leave<M>(shown: &mut Vec<Shown<M>>, told: &mut Vec<M>) -> bool {
+fn leave<M: 'static>(shown: &mut Vec<Shown<M>>, told: &mut Vec<M>) -> bool {
     let mut hid = false;
     for hiding in shown.iter_mut().filter(|shown| shown.left && shown.hidden) {
         hiding.leaving = None;
@@ -1357,7 +1389,7 @@ fn whole(size: f32) -> u32 {
     (size.ceil() as u32).max(1)
 }
 
-impl<M> Shown<M> {
+impl<M: 'static> Shown<M> {
     fn tell_access(&mut self) {
         let Some(window) = &mut self.access else {
             return;
@@ -2075,7 +2107,7 @@ impl Drawn {
         clippy::too_many_arguments,
         reason = "what is drawn, where, and with what"
     )]
-    fn draw<M>(
+    fn draw<M: 'static>(
         &mut self,
         on: On<'_>,
         root: &mut Node<M>,
@@ -2145,7 +2177,7 @@ impl Drawn {
         faded
     }
 
-    fn popovers<M>(
+    fn popovers<M: 'static>(
         &mut self,
         parent: Option<Parent<'_>>,
         origin: (f32, f32),
@@ -2298,7 +2330,12 @@ fn popover<M>(node: &mut Node<M>, anchor: NodeId) -> Option<&mut Popover<M>> {
         .find_map(|child| popover(child, anchor))
 }
 
-fn tooltips<M>(node: &mut Node<M>, style: &Style) {
+fn tooltips<M: 'static>(node: &mut Node<M>, style: &Style) {
+    let tip = |text: &str| {
+        let mut tip = controls::tooltip(text);
+        tip.in_style(style);
+        tip
+    };
     let text = node
         .handlers
         .tooltip
@@ -2306,12 +2343,10 @@ fn tooltips<M>(node: &mut Node<M>, style: &Style) {
         .filter(|_| node.rest == Some(Rest::Long) && node.popover.is_none());
     match (text, &mut node.tooltip) {
         (Some(text), Some(tooltip)) => {
-            tooltip
-                .root
-                .update(controls::tooltip(style, text), &mut tooltip.gone);
+            tooltip.root.update(tip(text), &mut tooltip.gone);
         }
         (Some(text), tooltip) => {
-            *tooltip = Some(Popover::tooltip(controls::tooltip(style, text)));
+            *tooltip = Some(Popover::tooltip(tip(text)));
         }
         (None, tooltip) => *tooltip = None,
     }

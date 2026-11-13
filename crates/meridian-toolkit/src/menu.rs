@@ -1,7 +1,7 @@
 //! Menus: a card of items in sections with a line between each, the items
 //! filled under the pointer and gone through by Up and Down.
 
-use meridian_style::{Style, Tier};
+use meridian_style::Tier;
 use xkbcommon::xkb::Keysym;
 
 use crate::access::Role;
@@ -103,46 +103,30 @@ pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuIte
 /// A menu of `sections`, those with no items left out, on a card of the
 /// menu's tier; the first item has the focus as it opens, shown once the
 /// keyboard is used.
-pub fn menu<M: Clone + 'static>(
-    style: &Style,
-    sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
-) -> View<M> {
-    menu_card(
-        style,
-        column(rows(style, None, sections))
-            .arrows()
-            .role(Role::Menu),
-    )
+pub fn menu<M: Clone + 'static>(sections: impl IntoIterator<Item = Vec<MenuItem<M>>>) -> View<M> {
+    menu_card(column(rows(None, sections)).arrows().role(Role::Menu))
 }
 
 /// A menu as [`menu`] is, `head` over its `sections` in a section of its
 /// own, as what an app has to show heads its icon's menu.
 pub fn headed_menu<M: Clone + 'static>(
-    style: &Style,
     head: View<M>,
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
 ) -> View<M> {
-    menu_card(
-        style,
-        column(rows(style, Some(head), sections))
-            .arrows()
-            .role(Role::Menu),
-    )
+    menu_card(column(rows(Some(head), sections)).arrows().role(Role::Menu))
 }
 
 /// A menu shown in the place of the one an item of which opened it, as
 /// [`menu`] is: `title` over its `sections`, on an item going back that
 /// tells `back` as it is pressed, or as Left is struck in the submenu.
 pub fn submenu<M: Clone + 'static>(
-    style: &Style,
     title: impl Into<String>,
     back: M,
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
 ) -> View<M> {
     let left = back.clone();
-    let rows = rows(style, Some(title_row(style, title.into(), back)), sections);
+    let rows = rows(Some(title_row(title.into(), back)), sections);
     menu_card(
-        style,
         column(rows)
             .arrows()
             .role(Role::Menu)
@@ -153,7 +137,6 @@ pub fn submenu<M: Clone + 'static>(
 }
 
 fn rows<M: Clone + 'static>(
-    style: &Style,
     first: Option<View<M>>,
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
 ) -> Vec<View<M>> {
@@ -182,7 +165,7 @@ fn rows<M: Clone + 'static>(
             rows.push(line(at));
         }
         for item in items {
-            rows.push(item_row(style, item, indented));
+            rows.push(item_row(item, indented));
         }
     }
     if let Some(first) = rows.first_mut() {
@@ -193,10 +176,10 @@ fn rows<M: Clone + 'static>(
 
 /// `content` on a card of the menu's tier, as menus are, for what opens
 /// from a bar or a dock as they do.
-pub fn menu_card<M: 'static>(style: &Style, content: View<M>) -> View<M> {
+pub fn menu_card<M: 'static>(content: View<M>) -> View<M> {
     overlay([content.margin(Sides::all(PADDING))])
         .radius(RADIUS)
-        .part(style, Tier::Menu)
+        .part(Tier::Menu)
 }
 
 /// A point `at` on its surface with `menu` beside it, below it or above as
@@ -231,7 +214,7 @@ pub fn menu_at<M: Clone + 'static>(
         .on_popover_dismissed(dismissed)
 }
 
-fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool) -> View<M> {
+fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
     let check = indented.then(|| {
         icon("object-select-symbolic", CHECK)
             .opacity(if item.check == Some(true) { 1.0 } else { 0.0 })
@@ -251,7 +234,6 @@ fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool
             .expand(true, false)
     });
     let row = item_control(
-        style,
         row(check
             .into_iter()
             .chain([text.align(Align::Start, Align::Center)])
@@ -275,31 +257,28 @@ fn item_row<M: Clone + 'static>(style: &Style, item: MenuItem<M>, indented: bool
     })
 }
 
-fn title_row<M: Clone + 'static>(style: &Style, title: String, back: M) -> View<M> {
+fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
     let key = ("title", title.clone());
-    item_control(
-        style,
-        overlay([
-            icon("go-previous-symbolic", CHECK)
-                .opacity(ARROW_OPACITY)
-                .align(Align::Start, Align::Center),
-            label(title)
-                .font(HEADING_FONT)
-                .ellipsize()
-                .align(Align::Center, Align::Center)
-                .margin(Sides {
-                    left: CHECK + SPACING,
-                    right: CHECK + SPACING,
-                    ..Sides::default()
-                }),
-        ]),
-    )
+    item_control(overlay([
+        icon("go-previous-symbolic", CHECK)
+            .opacity(ARROW_OPACITY)
+            .align(Align::Start, Align::Center),
+        label(title)
+            .font(HEADING_FONT)
+            .ellipsize()
+            .align(Align::Center, Align::Center)
+            .margin(Sides {
+                left: CHECK + SPACING,
+                right: CHECK + SPACING,
+                ..Sides::default()
+            }),
+    ]))
     .on_press(back)
     .role(Role::MenuItem)
     .key(key)
 }
 
-fn item_control<M: 'static>(style: &Style, content: View<M>) -> View<M> {
+fn item_control<M: 'static>(content: View<M>) -> View<M> {
     overlay([content.least(0.0, ITEM).margin(Sides {
         top: ITEM_ENDS,
         right: ITEM_SIDES,
@@ -307,23 +286,20 @@ fn item_control<M: 'static>(style: &Style, content: View<M>) -> View<M> {
         left: ITEM_SIDES,
     })])
     .radius(ITEM / 2.0 + ITEM_ENDS)
-    .item_control(style, true)
+    .item_control(true)
 }
 
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "sizes laid out from whole numbers")]
 mod tests {
-    use meridian_style::{Choices, Style};
-
     use super::{CHECK, ITEM_SIDES, MenuItem, PADDING, fitted, menu, submenu};
     use crate::{draw::drawn, view::Align};
 
     #[test]
     fn a_menu_fitted_to_a_width_is_no_wider_whatever_its_items() {
-        let style = Style::new(Choices::default());
         let long = "An item whose label goes on much further than a menu is wide";
         let width = |sections: Vec<Vec<MenuItem<i32>>>| {
-            let menu = menu(&style, fitted(260.0, sections)).align(Align::Start, Align::Start);
+            let menu = menu(fitted(260.0, sections)).align(Align::Start, Align::Start);
             drawn(menu, 1000.0, 200.0).place.width
         };
         assert_eq!(width(vec![vec![MenuItem::new(long, 0)]]), 260.0);
@@ -338,10 +314,9 @@ mod tests {
 
     #[test]
     fn an_item_cut_short_keeps_its_label_to_its_width() {
-        let style = Style::new(Choices::default());
         let long = "A window whose title goes on and on, much further than a menu is wide";
         let width = |item: MenuItem<i32>| {
-            let menu = menu(&style, [vec![item]]).align(Align::Start, Align::Start);
+            let menu = menu([vec![item]]).align(Align::Start, Align::Start);
             drawn(menu, 1000.0, 200.0).place.width
         };
         let whole = width(MenuItem::new(long, 0));
@@ -352,16 +327,12 @@ mod tests {
 
     #[test]
     fn sections_are_parted_by_lines_and_every_label_makes_room_for_a_check() {
-        let style = Style::new(Choices::default());
         let node = drawn(
-            menu(
-                &style,
-                [
-                    vec![MenuItem::new("Minimize", 0)],
-                    Vec::new(),
-                    vec![MenuItem::new("Always on Top", 1).checked(true)],
-                ],
-            ),
+            menu([
+                vec![MenuItem::new("Minimize", 0)],
+                Vec::new(),
+                vec![MenuItem::new("Always on Top", 1).checked(true)],
+            ]),
             200.0,
             200.0,
         );
@@ -378,10 +349,8 @@ mod tests {
 
     #[test]
     fn a_submenu_heads_its_items_with_a_way_back_and_marks_those_opening_more() {
-        let style = Style::new(Choices::default());
         let node = drawn(
             submenu(
-                &style,
                 "More",
                 0,
                 [vec![

@@ -14,11 +14,9 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
     Align, BoxShadow, CarryPhase, Dropped, HEADING_FONT, Paint, Placed, Sender, Sides, Steps, View,
-    action_row, boxed_list,
-    canvas::Point,
-    color_chooser, color_of, column, combo_row, empty, expander_row, hex, icon, label, overlay,
-    parse_hex, picture, preferences_group, preferences_page, row, slider, spin_button,
-    style::{DISABLED, Style},
+    action_row, boxed_list, canvas::Point, color_chooser, color_of, column, combo_row, empty,
+    expander_row, hex, icon, label, overlay, paint, parse_hex, picture, preferences_group,
+    preferences_page, row, slider, spin_button, style::DISABLED,
 };
 
 use crate::{
@@ -425,7 +423,7 @@ impl Appearance {
         overlay(layers).clip()
     }
 
-    fn style_group(&self, style: &Style, interface: &gio::Settings) -> View<Shown> {
+    fn style_group(&self, interface: &gio::Settings) -> View<Shown> {
         let dark_in_use = interface.string("color-scheme") == "prefer-dark";
         let (light, dark) = self.set();
         let fill = self
@@ -461,7 +459,7 @@ impl Appearance {
                 .least(0.0, card_height)
                 .radius(10.0)
                 .clip();
-            let preview = outlined(style, preview, 10.0, 0.0, is_dark == dark_in_use);
+            let preview = outlined(preview, 10.0, 0.0, is_dark == dark_in_use);
             column([preview, label(title).align(Align::Center, Align::Center)])
                 .spacing(8.0)
                 .on_press(Shown::Appearance(Message::Style(is_dark)))
@@ -477,12 +475,7 @@ impl Appearance {
         preferences_group(gettext("Style"), "", None, [cards]).key("style")
     }
 
-    fn schedule_and_accent(
-        &self,
-        ui: &Ui,
-        style: &Style,
-        interface: &gio::Settings,
-    ) -> View<Shown> {
+    fn schedule_and_accent(&self, ui: &Ui, interface: &gio::Settings) -> View<Shown> {
         let mut rows = Vec::new();
         if let Some(appearance) = self
             .appearance
@@ -524,7 +517,6 @@ impl Appearance {
             };
             rows.push(
                 expander_row(
-                    style,
                     gettext("Dark Style on a Schedule"),
                     subtitle,
                     [],
@@ -533,7 +525,6 @@ impl Appearance {
                     Some((scheduled, enable)),
                     [
                         action_row(
-                            style,
                             gettext("From"),
                             "",
                             [],
@@ -541,7 +532,6 @@ impl Appearance {
                             None,
                         ),
                         action_row(
-                            style,
                             gettext("Until"),
                             "",
                             [],
@@ -554,12 +544,12 @@ impl Appearance {
             );
         }
         if has_key(interface, "accent-color") {
-            rows.push(self.accent_row(style, interface));
+            rows.push(self.accent_row(interface));
         }
-        preferences_group("", "", None, [boxed_list(style, false, None, rows)]).key("schedule")
+        preferences_group("", "", None, [boxed_list(false, None, rows)]).key("schedule")
     }
 
-    fn accent_row(&self, style: &Style, interface: &gio::Settings) -> View<Shown> {
+    fn accent_row(&self, interface: &gio::Settings) -> View<Shown> {
         let wallpaper = self
             .appearance
             .as_ref()
@@ -567,13 +557,13 @@ impl Appearance {
         let from_wallpaper =
             wallpaper.is_some_and(|appearance| appearance.boolean("accent-from-wallpaper"));
         let chosen = usize::try_from(interface.enum_("accent-color")).ok();
-        let tick = |on: bool, foreground: [f32; 4]| {
+        let tick = |on: bool, foreground: Paint| {
             icon("object-select-symbolic", 16.0)
                 .foreground(foreground)
                 .opacity(if on { 1.0 } else { 0.0 })
                 .align(Align::Center, Align::Center)
         };
-        let white = [1.0, 1.0, 1.0, 1.0];
+        let white = Paint::Color([1.0, 1.0, 1.0, 1.0]);
         let mut swatches: Vec<View<Shown>> = ACCENTS
             .iter()
             .enumerate()
@@ -599,8 +589,8 @@ impl Appearance {
                 }
                 None => empty().fill(Paint::Current(0.1)),
             };
-            let foreground = colors.map_or(style.dialog.foreground, |(light, _)| {
-                meridian_accent::foreground_rgba(light)
+            let foreground = colors.map_or(paint::ON_WINDOW, |(light, _)| {
+                Paint::Color(meridian_accent::foreground_rgba(light))
             });
             let marked = if from_wallpaper {
                 tick(true, foreground)
@@ -636,7 +626,7 @@ impl Appearance {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn background_groups(&self, ui: &Ui, style: &Style, background: &gio::Settings) -> View<Shown> {
+    fn background_groups(&self, ui: &Ui, background: &gio::Settings) -> View<Shown> {
         let (light, dark) = self.set();
         let differ = self.differ();
         let editing_dark = self.dark.editing_dark(differ);
@@ -699,8 +689,7 @@ impl Appearance {
                 .clip()
                 .tooltip(wallpaper.name.clone())
                 .on_press(Shown::Appearance(Message::Wallpaper(wallpaper.clone())));
-            outlined(style, tile, 8.0, OUTLINE_OFFSET, chosen)
-                .key((wallpaper.light, wallpaper.dark))
+            outlined(tile, 8.0, OUTLINE_OFFSET, chosen).key((wallpaper.light, wallpaper.dark))
         }));
         // Lines of as many tiles as fit, the last filled out with room, so
         // that each tile is as wide.
@@ -741,14 +730,13 @@ impl Appearance {
         let pictures = preferences_group(
             gettext("Background"),
             "",
-            self.styles(style, differ),
+            self.styles(differ),
             std::iter::once(tiles).chain(all),
         )
         .on_placed(|placed| Shown::Appearance(Message::BackgroundPlaced(placed)))
         .key("background");
         let position = choices(
             ui,
-            style,
             background,
             "picture-options",
             gettext("Picture Position"),
@@ -778,11 +766,10 @@ impl Appearance {
             .align(Align::Center, Align::Center);
         let rows = vec![
             self.dark
-                .row(style, differ, Shown::Appearance(Message::Differs))
+                .row(differ, Shown::Appearance(Message::Differs))
                 .key("differs"),
             position,
             action_row(
-                style,
                 gettext("Color"),
                 gettext("Around a picture that does not fill the display, or without one"),
                 [],
@@ -793,16 +780,14 @@ impl Appearance {
         ];
         column([
             pictures,
-            preferences_group("", "", None, [boxed_list(style, false, None, rows)])
-                .key("placement"),
+            preferences_group("", "", None, [boxed_list(false, None, rows)]).key("placement"),
         ])
         .spacing(12.0)
         .key("background-section")
     }
 
-    fn styles(&self, style: &Style, differ: bool) -> Option<View<Shown>> {
+    fn styles(&self, differ: bool) -> Option<View<Shown>> {
         self.dark.styles(
-            style,
             differ,
             [
                 gettext("The picture of the light style"),
@@ -815,12 +800,12 @@ impl Appearance {
     /// The Background group's header kept at the top of the page while
     /// its own is scrolled away and its tiles are still in sight, so that
     /// which style they change stays in sight too.
-    fn pinned_header(&self, style: &Style) -> Option<View<Shown>> {
+    fn pinned_header(&self) -> Option<View<Shown>> {
         let (page, group) = (self.page_at?, self.background_at?);
         if group.y >= page.y || group.y + group.height <= page.y + PINNED_HEIGHT {
             return None;
         }
-        let toggle = self.styles(style, self.differ())?;
+        let toggle = self.styles(self.differ())?;
         let header = row([
             label(gettext("Background"))
                 .font(HEADING_FONT)
@@ -836,12 +821,12 @@ impl Appearance {
         .least(0.0, PINNED_HEIGHT - 1.0);
         Some(
             column([header, empty().least(0.0, 1.0).fill(Paint::Current(0.1))])
-                .fill(style.dialog.background)
+                .fill(paint::WINDOW)
                 .align(Align::Fill, Align::Start),
         )
     }
 
-    fn shell_group(ui: &Ui, style: &Style, appearance: &gio::Settings) -> View<Shown> {
+    fn shell_group(ui: &Ui, appearance: &gio::Settings) -> View<Shown> {
         let glass = appearance.boolean("glass");
         let dimmed = |row: View<Shown>, on: bool| {
             if on {
@@ -852,7 +837,6 @@ impl Appearance {
         };
         let mut rows = vec![
             switch(
-                style,
                 appearance,
                 "glass",
                 gettext("Glass"),
@@ -863,7 +847,6 @@ impl Appearance {
             dimmed(
                 share(
                     ui,
-                    style,
                     appearance,
                     "glass-clarity",
                     gettext("Clarity"),
@@ -876,7 +859,6 @@ impl Appearance {
             let tint = appearance.boolean("glass-tint");
             rows.push(dimmed(
                 switch(
-                    style,
                     appearance,
                     "glass-tint",
                     gettext("Tint with Accent"),
@@ -887,7 +869,6 @@ impl Appearance {
             rows.push(dimmed(
                 share(
                     ui,
-                    style,
                     appearance,
                     "glass-tint-strength",
                     gettext("Tint Strength"),
@@ -897,19 +878,12 @@ impl Appearance {
             ));
         }
         rows.push(switch(
-            style,
             appearance,
             "shell-dark",
             gettext("Always Dark"),
             gettext("The dock, the top bar and its menus stay dark in the light style too"),
         ));
-        preferences_group(
-            gettext("Shell"),
-            "",
-            None,
-            [boxed_list(style, false, None, rows)],
-        )
-        .key("shell")
+        preferences_group(gettext("Shell"), "", None, [boxed_list(false, None, rows)]).key("shell")
     }
 
     fn kept_aside(&self) -> Option<&gio::Settings> {
@@ -918,7 +892,7 @@ impl Appearance {
         })
     }
 
-    fn windows_group(&self, ui: &Ui, style: &Style, wm: &gio::Settings) -> View<Shown> {
+    fn windows_group(&self, ui: &Ui, wm: &gio::Settings) -> View<Shown> {
         // The rows offer three sets of buttons on either side. A layout
         // written elsewhere shows as the set it comes closest to, and is
         // only rewritten when one of the rows is changed.
@@ -938,7 +912,6 @@ impl Appearance {
         };
         let mut rows = vec![
             combo_row(
-                style,
                 gettext("Titlebar Buttons"),
                 "",
                 &[
@@ -959,7 +932,6 @@ impl Appearance {
             )
             .key("button-set"),
             combo_row(
-                style,
                 gettext("Button Placement"),
                 "",
                 &[gettext("Right"), gettext("Left")],
@@ -976,17 +948,17 @@ impl Appearance {
             )
             .key("button-side"),
         ];
-        rows.extend(self.borders_row(ui, style));
+        rows.extend(self.borders_row(ui));
         preferences_group(
             gettext("Windows"),
             "",
             None,
-            [boxed_list(style, false, None, rows)],
+            [boxed_list(false, None, rows)],
         )
         .key("windows")
     }
 
-    fn borders_row(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn borders_row(&self, ui: &Ui) -> Option<View<Shown>> {
         const BORDERS: &str = "window-borders";
         let appearance = self
             .appearance
@@ -1004,7 +976,7 @@ impl Appearance {
         };
         let own = !appearance.boolean("window-border-default");
         let colors = |key, title: String| {
-            let row = gradient_row(ui, style, appearance, key, title);
+            let row = gradient_row(ui, appearance, key, title);
             if own {
                 row
             } else {
@@ -1013,7 +985,6 @@ impl Appearance {
         };
         Some(
             expander_row(
-                style,
                 gettext("Window Borders"),
                 "",
                 [],
@@ -1022,7 +993,6 @@ impl Appearance {
                 Some((on, enable)),
                 [
                     switch(
-                        style,
                         appearance,
                         "window-border-default",
                         gettext("Default Colors"),
@@ -1030,7 +1000,6 @@ impl Appearance {
                     ),
                     spin(
                         ui,
-                        style,
                         appearance,
                         "window-border-width",
                         gettext("Width"),
@@ -1045,10 +1014,9 @@ impl Appearance {
         )
     }
 
-    fn motion_group(&self, ui: &Ui, style: &Style, interface: &gio::Settings) -> View<Shown> {
+    fn motion_group(&self, ui: &Ui, interface: &gio::Settings) -> View<Shown> {
         let animated = interface.boolean("enable-animations");
         let mut rows = vec![switch(
-            style,
             interface,
             "enable-animations",
             gettext("Animations"),
@@ -1070,11 +1038,10 @@ impl Appearance {
             let written = appearance.clone();
             rows.push(dimmed(
                 action_row(
-                    style,
                     gettext("Animation Speed"),
                     gettext("From half as fast to twice as fast"),
                     [],
-                    [slider(style, share, ui.is_held(SPEED), move |share, held| {
+                    [slider(share, ui.is_held(SPEED), move |share, held| {
                         let speed = 2_f64.powf(f64::from(share) * 2.0 - 1.0);
                         let speed = (speed * 100.0).round() / 100.0;
                         Shown::Slide(written.clone(), SPEED, speed.to_variant(), held)
@@ -1086,7 +1053,6 @@ impl Appearance {
             ));
             rows.push(dimmed(choices(
                 ui,
-                style,
                 appearance,
                 "minimize-effect",
                 gettext("Minimize Effect"),
@@ -1102,7 +1068,7 @@ impl Appearance {
             gettext("Animations"),
             "",
             None,
-            [boxed_list(style, false, None, rows)],
+            [boxed_list(false, None, rows)],
         )
         .key("motion")
     }
@@ -1259,37 +1225,35 @@ impl Page for Appearance {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let mut sections = Vec::new();
         if let Some(interface) = &self.interface {
             sections.push(
                 column([
-                    self.style_group(style, interface),
-                    self.schedule_and_accent(ui, style, interface),
+                    self.style_group(interface),
+                    self.schedule_and_accent(ui, interface),
                 ])
                 .spacing(12.0)
                 .key("style-section"),
             );
         }
         if let Some(background) = &self.background {
-            sections.push(self.background_groups(ui, style, background));
+            sections.push(self.background_groups(ui, background));
         }
         if let Some(appearance) = &self.appearance {
-            sections.push(Self::shell_group(ui, style, appearance));
+            sections.push(Self::shell_group(ui, appearance));
         }
         if let Some(wm) = &self.wm {
-            sections.push(self.windows_group(ui, style, wm));
+            sections.push(self.windows_group(ui, wm));
         }
         if let Some(interface) = &self.interface {
-            sections.push(self.motion_group(ui, style, interface));
+            sections.push(self.motion_group(ui, interface));
         }
         let page = preferences_page(sections)
             .on_placed(|placed| Shown::Appearance(Message::PagePlaced(placed)));
         overlay([
             page.key("page"),
-            self.pinned_header(style)
-                .unwrap_or_else(empty)
-                .key("pinned"),
+            self.pinned_header().unwrap_or_else(empty).key("pinned"),
         ])
     }
 
@@ -1299,7 +1263,7 @@ impl Page for Appearance {
         }
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         let current = match self.choosing_color? {
             Chosen::Background => self
                 .background
@@ -1314,7 +1278,6 @@ impl Page for Appearance {
             .draft(DRAFT)
             .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
         Some(color_chooser(
-            style,
             gettext("Choose a Color"),
             current,
             &text,
@@ -1332,7 +1295,6 @@ impl Page for Appearance {
 
 fn gradient_row(
     ui: &Ui,
-    style: &Style,
     settings: &gio::Settings,
     key: &'static str,
     title: String,
@@ -1384,7 +1346,6 @@ fn gradient_row(
     .align(Align::Center, Align::Center)
     .key("angle");
     action_row(
-        style,
         title,
         "",
         [],
@@ -1394,18 +1355,10 @@ fn gradient_row(
     .key(key)
 }
 
-fn outlined(
-    style: &Style,
-    view: View<Shown>,
-    radius: f32,
-    offset: f32,
-    chosen: bool,
-) -> View<Shown> {
+fn outlined(view: View<Shown>, radius: f32, offset: f32, chosen: bool) -> View<Shown> {
     let out = OUTLINE + offset;
     let ring = if chosen {
-        empty()
-            .radius(radius + out)
-            .border(OUTLINE, style.accent.background)
+        empty().radius(radius + out).border(OUTLINE, paint::ACCENT)
     } else {
         empty()
     };
@@ -1414,7 +1367,6 @@ fn outlined(
 
 fn share(
     ui: &Ui,
-    style: &Style,
     settings: &gio::Settings,
     key: &'static str,
     title: String,
@@ -1424,11 +1376,10 @@ fn share(
     let share = settings.double(key).clamp(0.0, 1.0) as f32;
     let written = settings.clone();
     action_row(
-        style,
         title,
         subtitle,
         [],
-        [slider(style, share, ui.is_held(key), move |share, held| {
+        [slider(share, ui.is_held(key), move |share, held| {
             Shown::Slide(written.clone(), key, f64::from(share).to_variant(), held)
         })
         .least(SCALE, 0.0)],

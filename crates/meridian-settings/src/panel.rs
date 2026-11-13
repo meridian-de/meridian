@@ -3,9 +3,7 @@
 
 use meridian_applets::Lane;
 use meridian_i18n::gettext;
-use meridian_toolkit::{
-    Sender, View, boxed_list, preferences_group, preferences_page, style::Style,
-};
+use meridian_toolkit::{Sender, View, boxed_list, preferences_group, preferences_page};
 
 use crate::{
     applet_sources::Sources,
@@ -57,36 +55,21 @@ impl Page for Panel {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         if let Some(panel) = &self.panel {
             let shown = self.style.shown();
-            let mut rows = self.style.rows(ui, style);
-            rows.push(scale(
-                ui,
-                style,
-                panel,
-                "height",
-                gettext("Height"),
-                (32.0, 64.0),
-            ));
+            let mut rows = self.style.rows(ui);
+            rows.push(scale(ui, panel, "height", gettext("Height"), (32.0, 64.0)));
             if !["scheme", "solid"].contains(&shown.as_str()) {
-                rows.push(scale(
-                    ui,
-                    style,
-                    panel,
-                    "width",
-                    gettext("Width"),
-                    (30.0, 100.0),
-                ));
+                rows.push(scale(ui, panel, "width", gettext("Width"), (30.0, 100.0)));
             }
-            groups.push(group(style, gettext("Panel"), "", rows).key("bar"));
+            groups.push(group(gettext("Panel"), "", rows).key("bar"));
         }
         if let Some(interface) = &self.interface {
             let mut rows = vec![
                 choices(
                     ui,
-                    style,
                     interface,
                     "clock-format",
                     gettext("Time Format"),
@@ -97,38 +80,24 @@ impl Page for Panel {
                     ],
                     None,
                 ),
+                switch(interface, "clock-show-date", gettext("Show the Date"), ""),
                 switch(
-                    style,
-                    interface,
-                    "clock-show-date",
-                    gettext("Show the Date"),
-                    "",
-                ),
-                switch(
-                    style,
                     interface,
                     "clock-show-weekday",
                     gettext("Show the Weekday"),
                     "",
                 ),
-                switch(
-                    style,
-                    interface,
-                    "clock-show-seconds",
-                    gettext("Show Seconds"),
-                    "",
-                ),
+                switch(interface, "clock-show-seconds", gettext("Show Seconds"), ""),
             ];
             if let Some(calendar) = &self.calendar {
                 rows.push(switch(
-                    style,
                     calendar,
                     "show-weekdate",
                     gettext("Week Numbers in the Calendar"),
                     "",
                 ));
             }
-            groups.push(group(style, gettext("Clock"), "", rows).key("clock"));
+            groups.push(group(gettext("Clock"), "", rows).key("clock"));
         }
         if self.panel.is_some() {
             groups.push(
@@ -140,15 +109,15 @@ impl Page for Panel {
                 )
                 .key("applets"),
             );
-            groups.extend(self.applets.display_group(ui, style));
+            groups.extend(self.applets.display_group(ui));
             let mut lanes = Vec::new();
             let titles = [gettext("Left"), gettext("Center"), gettext("Right")];
             for ((lane, rows), title) in Lane::ALL
                 .into_iter()
-                .zip(self.applets.groups(ui, style))
+                .zip(self.applets.groups(ui))
                 .zip(titles)
             {
-                let content = (!rows.is_empty()).then(|| boxed_list(style, false, None, rows));
+                let content = (!rows.is_empty()).then(|| boxed_list(false, None, rows));
                 let lane_group = preferences_group(
                     title,
                     "",
@@ -164,19 +133,17 @@ impl Page for Panel {
             groups.push(self.applets.area(lanes));
         }
         if let Some(sources) = &self.sources {
-            groups.push(sources.group(ui, style));
+            groups.push(sources.group(ui));
         }
-        groups.extend(self.applets.approved_group(style));
+        groups.extend(self.applets.approved_group());
         preferences_page(groups)
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
-        self.style
-            .dialog(ui, style)
-            .or_else(|| self.applets.dialog(ui, style))
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
+        self.style.dialog(ui).or_else(|| self.applets.dialog(ui))
     }
 
-    fn lifted(&self, style: &Style) -> Option<View<Shown>> {
-        self.applets.lifted(style)
+    fn lifted(&self) -> Option<View<Shown>> {
+        self.applets.lifted()
     }
 }

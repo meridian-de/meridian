@@ -4,7 +4,7 @@
 //! to shows on the OSD while the card is closed.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::{Align, Paint, Sides, View, column, overlay, row, style::Style, symbol};
+use meridian_toolkit::{Align, Sides, View, column, overlay, paint, row, symbol};
 
 use super::{Event, controls::titled};
 use crate::{
@@ -33,7 +33,7 @@ const BUTTON: f32 = 28.0;
 const SHORT_BUTTON: f32 = 30.0;
 
 impl Bars {
-    pub(super) fn media_view(&self, style: &Style, size: Size) -> View<Message> {
+    pub(super) fn media_view(&self, size: Size) -> View<Message> {
         let playback = &self.playback;
         let shown = playback.playing().cloned().unwrap_or_default();
         let title = playback
@@ -44,11 +44,11 @@ impl Bars {
         let tiles = self.tiles();
         let short_cover = tiles.height - 2.0 * SHORT_PADDING;
         let cover = if tall {
-            playback.cover_view(style, COVER, COVER_RADIUS, NO_COVER)
+            playback.cover_view(COVER, COVER_RADIUS, NO_COVER)
         } else {
-            playback.cover_view(style, short_cover, short_cover / 2.0, SHORT_NO_COVER)
+            playback.cover_view(short_cover, short_cover / 2.0, SHORT_NO_COVER)
         }
-        .inset(style)
+        .inset()
         .align(Align::Start, Align::Center);
         let mut about = row([cover, song]).spacing(if tall { SPACING } else { SHORT_SPACING });
         if shown.can_raise {
@@ -62,7 +62,7 @@ impl Bars {
         let button = |((name, tooltip), action, can): ((&str, String), Action, bool)| {
             let button = overlay([symbol(name, tiles.symbol).align(Align::Center, Align::Center)])
                 .radius(BUTTON / 2.0)
-                .item_control(style, true)
+                .item_control(true)
                 .tooltip(tooltip)
                 .on_press(Message::NowPlaying(crate::now_playing::Event::Act(action)))
                 .sensitive(can);
@@ -106,8 +106,8 @@ impl Bars {
         overlay([parts])
             .least(0.0, tiles.height)
             .radius(RADIUS)
-            .fill(Paint::Current(style.controls(style.glass).fill))
-            .inset(style)
+            .fill(paint::GLASS_CONTROL)
+            .inset()
     }
 
     pub(super) fn media_raised(&mut self) {

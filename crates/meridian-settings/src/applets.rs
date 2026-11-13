@@ -16,10 +16,8 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Drag, DragPhase, MenuItem, Paint, Placed, Secret, Sender, Side, Sides, Spring,
     Steps, Timer, View, action_row, boxed_list, color_chooser, column, combo_row, dialog, empty,
-    entry, entry_row, hex, icon, label, menu, overlay, parse_hex, picture, preferences_group,
-    preferences_page, row, spin_row,
-    style::{DISABLED, Style},
-    switch_row, toggle_group,
+    entry, entry_row, hex, icon, label, menu, overlay, paint, parse_hex, picture,
+    preferences_group, preferences_page, row, spin_row, style::DISABLED, switch_row, toggle_group,
 };
 
 use crate::{
@@ -999,7 +997,7 @@ impl Applets {
 
     /// The rows of the applets in each group, the one dragged lifted out
     /// and room opened where it would go.
-    pub fn groups(&self, ui: &Ui, style: &Style) -> Vec<Vec<View<Shown>>> {
+    pub fn groups(&self, ui: &Ui) -> Vec<Vec<View<Shown>>> {
         let connector = self.connector(ui);
         let editable = self.owner == Owner::Dock
             || connector.is_empty()
@@ -1018,8 +1016,8 @@ impl Applets {
             if let Some(rows) = groups.get_mut(group) {
                 let menu = ui
                     .is_open(&menu_id(&instance))
-                    .then(|| self.row_menu(ui, style, &instance));
-                rows.push(self.row(style, &instance, editable, menu));
+                    .then(|| self.row_menu(ui, &instance));
+                rows.push(self.row(&instance, editable, menu));
             }
         }
         if let (Some(dragging), Some((group, at))) = (dragging, slot)
@@ -1034,11 +1032,11 @@ impl Applets {
     }
 
     /// The row dragged, where it is on the window.
-    pub fn lifted(&self, style: &Style) -> Option<View<Shown>> {
+    pub fn lifted(&self) -> Option<View<Shown>> {
         let dragging = self.dragging.as_ref()?;
-        let row = self.row(style, &dragging.instance, true, None);
+        let row = self.row(&dragging.instance, true, None);
         Some(
-            boxed_list(style, false, None, [row])
+            boxed_list(false, None, [row])
                 .least(dragging.place.width, dragging.place.height)
                 .align(Align::Start, Align::Start)
                 .drawn_at(
@@ -1049,7 +1047,7 @@ impl Applets {
         )
     }
 
-    fn row_menu(&self, ui: &Ui, style: &Style, instance: &str) -> View<Shown> {
+    fn row_menu(&self, ui: &Ui, instance: &str) -> View<Shown> {
         let item = |label: String, message: Message| {
             MenuItem::new(
                 label,
@@ -1095,7 +1093,7 @@ impl Applets {
         if self.fits_in(other, instance) {
             sections.push(vec![item(label, Message::MoveOver(instance.to_owned()))]);
         }
-        menu(style, sections)
+        menu(sections)
     }
 
     fn fits_in(&self, place: Place, instance: &str) -> bool {
@@ -1123,13 +1121,7 @@ impl Applets {
         !(offered.once && there)
     }
 
-    fn row(
-        &self,
-        style: &Style,
-        instance: &str,
-        editable: bool,
-        menu: Option<View<Shown>>,
-    ) -> View<Shown> {
+    fn row(&self, instance: &str, editable: bool, menu: Option<View<Shown>>) -> View<Shown> {
         let kind = meridian_applets::kind(instance);
         let offered = self.offered_as(kind);
         let title = offered
@@ -1173,7 +1165,7 @@ impl Applets {
             &gettext("Remove"),
             self.told(Message::Remove(instance.to_owned())),
         ));
-        let row = action_row(style, title, subtitle, prefixes, suffixes, None);
+        let row = action_row(title, subtitle, prefixes, suffixes, None);
         let (owner, placed) = (self.owner, instance.to_owned());
         let row = if editable {
             row.on_placed(move |spot| Shown::Applets(owner, Message::Row(placed.clone(), spot)))
@@ -1186,7 +1178,7 @@ impl Applets {
 
     /// The programs approved to run, each with Revoke; none while there
     /// are none.
-    pub fn approved_group(&self, style: &Style) -> Option<View<Shown>> {
+    pub fn approved_group(&self) -> Option<View<Shown>> {
         let panel = self.panel.as_ref()?;
         let mut approved: Vec<(String, String, String, String)> = program::enabled(panel)
             .into_iter()
@@ -1225,7 +1217,7 @@ impl Applets {
                 &revoke,
                 self.told(Message::Revoke(id.clone())),
             );
-            action_row(style, name, from, [applet_icon(&icon_name)], [button], None).key(id)
+            action_row(name, from, [applet_icon(&icon_name)], [button], None).key(id)
         });
         Some(
             preferences_group(
@@ -1234,7 +1226,7 @@ impl Applets {
                     "Programs you allowed to run; placing one again after it is revoked asks again",
                 ),
                 None,
-                Some(boxed_list(style, false, None, rows)),
+                Some(boxed_list(false, None, rows)),
             )
             .key("approved"),
         )
@@ -1257,7 +1249,7 @@ impl Applets {
 
     /// The display row and whether it has applets of its own, while there
     /// is more than one display.
-    pub fn display_group(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    pub fn display_group(&self, ui: &Ui) -> Option<View<Shown>> {
         let panel = self.panel.as_ref()?;
         let displays = Self::displays(ui);
         if displays.len() <= 2 {
@@ -1267,7 +1259,6 @@ impl Applets {
         let owner = self.owner;
         let mut rows = vec![
             combo_row(
-                style,
                 gettext("Display"),
                 "",
                 &labels,
@@ -1289,7 +1280,6 @@ impl Applets {
             let own = Self::has_own_layout(panel, &connector);
             rows.push(
                 switch_row(
-                    style,
                     gettext("Applets of Its Own"),
                     gettext("Otherwise it has those of every display"),
                     own,
@@ -1299,8 +1289,7 @@ impl Applets {
             );
         }
         Some(
-            preferences_group("", "", None, [boxed_list(style, false, None, rows)])
-                .key("applets-display"),
+            preferences_group("", "", None, [boxed_list(false, None, rows)]).key("applets-display"),
         )
     }
 
@@ -1326,10 +1315,10 @@ impl Applets {
         .key(("add", lane.map(Lane::index)))
     }
 
-    pub fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    pub fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         match self.open.as_ref()? {
-            Open::Picker => Some(self.picker(ui, style)),
-            Open::Settings(instance) => self.settings_dialog(ui, style, instance),
+            Open::Picker => Some(self.picker(ui)),
+            Open::Settings(instance) => self.settings_dialog(ui, instance),
             Open::Color { instance, key } => {
                 let panel = self.panel.as_ref()?;
                 let current = applet_value(panel, instance, key)
@@ -1340,7 +1329,6 @@ impl Applets {
                     .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
                 let (instance, key, owner) = (instance.clone(), key.clone(), self.owner);
                 Some(color_chooser(
-                    style,
                     gettext("Choose a Color"),
                     current,
                     &text,
@@ -1361,7 +1349,6 @@ impl Applets {
             } => {
                 let (instance, key, owner) = (instance.clone(), key.clone(), self.owner);
                 Some(zones_dialog(
-                    style,
                     gettext("Time Zone"),
                     self.zones.as_deref(),
                     search,
@@ -1378,7 +1365,7 @@ impl Applets {
         }
     }
 
-    fn picker(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn picker(&self, ui: &Ui) -> View<Shown> {
         let placed: Vec<String> = self
             .placed(&self.connector(ui))
             .into_iter()
@@ -1399,7 +1386,6 @@ impl Applets {
             };
             let picked = Message::Picked(offered.id.clone(), offered.source().map(str::to_owned));
             let row = action_row(
-                style,
                 offered.name.clone(),
                 subtitle,
                 [applet_icon(&offered.icon)],
@@ -1415,22 +1401,13 @@ impl Applets {
                 || folder.display().to_string(),
                 |name| name.to_string_lossy().into_owned(),
             );
-            let warning = icon("dialog-warning-symbolic", 16.0).foreground(style.warning.color);
-            action_row(
-                style,
-                name,
-                unread_because(&unreadable.error),
-                [warning],
-                [],
-                None,
-            )
-            .key(("unreadable", folder.display().to_string()))
+            let warning = icon("dialog-warning-symbolic", 16.0).foreground(paint::WARNING_TEXT);
+            action_row(name, unread_because(&unreadable.error), [warning], [], None)
+                .key(("unreadable", folder.display().to_string()))
         });
         let rows: Vec<View<Shown>> = rows.chain(unreadable).collect();
-        let content =
-            preferences_page([boxed_list(style, false, None, rows)]).grows_to(ui.dialog_room());
+        let content = preferences_page([boxed_list(false, None, rows)]).grows_to(ui.dialog_room());
         dialog(
-            style,
             gettext("Add Applet"),
             DIALOG_WIDTH,
             self.told(Message::Close),
@@ -1438,22 +1415,15 @@ impl Applets {
         )
     }
 
-    fn settings_dialog(&self, ui: &Ui, style: &Style, instance: &str) -> Option<View<Shown>> {
+    fn settings_dialog(&self, ui: &Ui, instance: &str) -> Option<View<Shown>> {
         let panel = self.panel.as_ref()?;
         let offered = self.offered_as(meridian_applets::kind(instance))?;
         let mut rows = Vec::new();
         match offered.id.as_str() {
             "window" => {
-                rows.push(switch(
-                    style,
-                    panel,
-                    "window-icon",
-                    gettext("Show the Icon"),
-                    "",
-                ));
+                rows.push(switch(panel, "window-icon", gettext("Show the Icon"), ""));
                 rows.push(choices(
                     ui,
-                    style,
                     panel,
                     "window-label",
                     gettext("Name It By"),
@@ -1468,13 +1438,12 @@ impl Applets {
             }
             "show-apps" => {
                 if let Some(dock) = &self.dock {
-                    rows.push(launcher_icon_row(style, dock));
+                    rows.push(launcher_icon_row(dock));
                 }
             }
             "apps" => {
                 if let Some(dock) = &self.dock {
                     rows.push(switch(
-                        style,
                         dock,
                         "show-running-apps",
                         gettext("Show Running Apps"),
@@ -1485,7 +1454,6 @@ impl Applets {
             "minimized" => {
                 if let Some(dock) = &self.dock {
                     rows.push(switch(
-                        style,
                         dock,
                         "hide-minimized-apps",
                         gettext("Hide Their Apps"),
@@ -1500,12 +1468,10 @@ impl Applets {
         }
         let values = applet_settings::values(panel, instance, &offered.settings);
         for (setting, (_, value)) in offered.settings.iter().zip(values) {
-            rows.push(self.setting_row(ui, style, instance, setting, &value));
+            rows.push(self.setting_row(ui, instance, setting, &value));
         }
-        let content =
-            preferences_page([boxed_list(style, false, None, rows)]).grows_to(ui.dialog_room());
+        let content = preferences_page([boxed_list(false, None, rows)]).grows_to(ui.dialog_room());
         Some(dialog(
-            style,
             offered.name,
             DIALOG_WIDTH,
             self.told(Message::Close),
@@ -1517,7 +1483,6 @@ impl Applets {
     fn setting_row(
         &self,
         ui: &Ui,
-        style: &Style,
         instance: &str,
         setting: &Setting,
         value: &Variant,
@@ -1547,7 +1512,6 @@ impl Applets {
                 let apply = (shown != text)
                     .then(|| row_button("object-select-symbolic", &gettext("Apply"), applied));
                 entry_row(
-                    style,
                     setting.name.clone(),
                     ui.draft(&id).is_some(),
                     shown.is_empty(),
@@ -1557,7 +1521,7 @@ impl Applets {
             }
             SettingKind::Switch => {
                 let on = value.get::<bool>().unwrap_or(false);
-                switch_row(style, setting.name.clone(), "", on, set((!on).to_variant()))
+                switch_row(setting.name.clone(), "", on, set((!on).to_variant()))
             }
             SettingKind::Number(least, most) => {
                 let number = value.get::<i32>().unwrap_or(*least);
@@ -1566,7 +1530,6 @@ impl Applets {
                     .map_or_else(|| number.to_string(), str::to_owned);
                 let edited = id.clone();
                 spin_row(
-                    style,
                     setting.name.clone(),
                     "",
                     &shown,
@@ -1592,7 +1555,6 @@ impl Applets {
                 let values: Vec<String> =
                     choices.iter().map(|(choice, _)| choice.clone()).collect();
                 combo_row(
-                    style,
                     setting.name.clone(),
                     "",
                     &names,
@@ -1612,7 +1574,6 @@ impl Applets {
                     .border(1.0, Paint::Current(0.15))
                     .align(Align::Center, Align::Center);
                 action_row(
-                    style,
                     setting.name.clone(),
                     "",
                     [],
@@ -1653,7 +1614,7 @@ impl Applets {
                         }
                     });
                 }));
-                action_row(style, setting.name.clone(), text, [], clear, Some(pressed))
+                action_row(setting.name.clone(), text, [], clear, Some(pressed))
             }
             SettingKind::Secret => {
                 let described = if text.is_empty() {
@@ -1670,7 +1631,6 @@ impl Applets {
                 });
                 let asked = Message::AskSecret(instance.clone(), key.clone(), setting.name.clone());
                 action_row(
-                    style,
                     setting.name.clone(),
                     described,
                     [],
@@ -1692,7 +1652,6 @@ impl Applets {
                     )
                 });
                 action_row(
-                    style,
                     setting.name.clone(),
                     described,
                     [],
@@ -1877,7 +1836,7 @@ pub fn flat_button(
 
 /// A row choosing the icon of Show Apps in `dock`: one of a few, the
 /// distribution's logo, or an image.
-pub fn launcher_icon_row(style: &Style, dock: &gio::Settings) -> View<Shown> {
+pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
     let mut presets = vec![
         ("view-app-grid-symbolic".to_owned(), gettext("Grid")),
         ("view-grid-symbolic".to_owned(), gettext("Squares")),
@@ -1949,11 +1908,10 @@ pub fn launcher_icon_row(style: &Style, dock: &gio::Settings) -> View<Shown> {
         .align(Align::Center, Align::Center)
         .key("choose");
     action_row(
-        style,
         gettext("Icon"),
         "",
         [],
-        [toggle_group(style, toggles, chosen).key("icons"), choose],
+        [toggle_group(toggles, chosen).key("icons"), choose],
         None,
     )
     .key("launcher-icon")

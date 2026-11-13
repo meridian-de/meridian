@@ -23,9 +23,9 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions,
-    Output, Paint, Sender, Sides, Spring, Surface, Timer, View, column, empty, entry, icon, layer,
-    overlay, pages, row, stack,
+    Align, Anchor, App, Axis, Component, Context, KeyboardInteractivity, Keysym, Layer,
+    LayerOptions, Output, Paint, Sender, Sides, Spring, Surface, Timer, View, column, empty, entry,
+    icon, layer, overlay, pages, paint, row, stack,
     style::{Choices, Style, Tier},
 };
 
@@ -931,7 +931,8 @@ impl Component for Grid {
         self.tell_icon_places();
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, cx: &Context) -> Vec<Surface<Message>> {
+        let style = cx.style();
         if self.home.is_some() {
             return self.home_view(style);
         }
@@ -1021,9 +1022,12 @@ impl Grid {
         // Home has the bar over it rather than the search, and its icons
         // stand on the wallpaper.
         let (top, foreground) = if self.home.is_some() {
-            (empty().least(0.0, self.pages_top()), home::ON_WALLPAPER)
+            (
+                empty().least(0.0, self.pages_top()),
+                Paint::Color(home::ON_WALLPAPER),
+            )
         } else {
-            (self.search(style), style.card.foreground)
+            (self.search(), paint::ON_CARD)
         };
         let content = column([top, shown, dots])
             .foreground(foreground)
@@ -1032,10 +1036,10 @@ impl Grid {
             .animate(Spring::SWIFT);
         let mut layers = Vec::new();
         if self.home.is_none() {
-            layers.push(empty().expand(true, true).part(style, Tier::Backdrop));
+            layers.push(empty().expand(true, true).part(Tier::Backdrop));
         }
         layers.push(content);
-        layers.extend(self.pages_menu(style));
+        layers.extend(self.pages_menu());
         let takes = self.carried.is_some();
         // The field keeps the focus, reading the keys first.
         overlay(layers)
@@ -1046,7 +1050,7 @@ impl Grid {
             .on_carried(move |carry| carried(takes, Board::Pages, &carry))
     }
 
-    fn search(&self, style: &Style) -> View<Message> {
+    fn search(&self) -> View<Message> {
         let mut parts = vec![
             icon("system-search-symbolic", SEARCH_SYMBOL)
                 .opacity(SEARCH_SYMBOL_OPACITY)
@@ -1068,7 +1072,6 @@ impl Grid {
                     .on_press(Message::Typed(String::new())),
             );
         }
-        let shades = style.controls(style.glass);
         overlay([row(parts).spacing(SEARCH_SPACING).margin(Sides {
             left: SEARCH_SIDES,
             right: SEARCH_SIDES,
@@ -1076,8 +1079,8 @@ impl Grid {
         })])
         .least(SEARCH_WIDTH + 2.0 * SEARCH_SIDES, SEARCH_HEIGHT)
         .radius(SEARCH_HEIGHT / 2.0)
-        .fill(Paint::Current(shades.hover))
-        .inset(style)
+        .fill(paint::GLASS_CONTROL_HOVER)
+        .inset()
         .holds_presses()
         .align(Align::Center, Align::Start)
         .margin(Sides {
@@ -1159,7 +1162,7 @@ impl Grid {
         )
         .align(Align::Center, Align::Start);
         let mut parts = vec![
-            overlay([self.folder_title(style).align(Align::Center, Align::Center)])
+            overlay([self.folder_title().align(Align::Center, Align::Center)])
                 .least(0.0, FOLDER_TITLE)
                 .margin(Sides {
                     bottom: FOLDER_TITLE_BELOW,
@@ -1175,7 +1178,7 @@ impl Grid {
         }
         overlay([column(parts).margin(FOLDER_PADDING)])
             .radius(FOLDER_RADIUS)
-            .part(style, Tier::Card)
+            .part(Tier::Card)
     }
 }
 

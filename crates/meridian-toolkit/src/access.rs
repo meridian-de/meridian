@@ -693,13 +693,8 @@ mod tests {
 
     #[test]
     fn a_switch_row_is_a_switch_named_by_its_title_that_flips_when_clicked() {
-        let row = switch_row(
-            &style(),
-            "Wi-Fi",
-            "Connect to networks",
-            true,
-            Told::Flipped,
-        );
+        let row =
+            switch_row("Wi-Fi", "Connect to networks", true, Told::Flipped).styled_in(&style());
         let (root, nodes) = described(row);
         let switches = with(&nodes, Kind::Switch);
         assert_eq!(switches.len(), 1);
@@ -715,14 +710,8 @@ mod tests {
 
     #[test]
     fn a_check_drawn_in_a_row_pressed_makes_the_row_a_check_box() {
-        let row = action_row(
-            &style(),
-            "Bold",
-            "",
-            [],
-            [check(&style(), false)],
-            Some(Told::Flipped),
-        );
+        let row =
+            action_row("Bold", "", [], [check(false)], Some(Told::Flipped)).styled_in(&style());
         let (_, nodes) = described(row);
         let boxes = with(&nodes, Kind::CheckBox);
         assert_eq!(boxes.len(), 1);
@@ -744,7 +733,8 @@ mod tests {
 
     #[test]
     fn a_slider_tells_its_value_and_is_set_and_stepped() {
-        let (root, nodes) = described(slider(&style(), 0.5, false, |value, _| Told::Slid(value)));
+        let (root, nodes) =
+            described(slider(0.5, false, |value, _| Told::Slid(value)).styled_in(&style()));
         let sliders = with(&nodes, Kind::Slider);
         assert_eq!(sliders.len(), 1);
         assert_eq!(sliders[0].numeric_value(), Some(50.0));
@@ -780,7 +770,6 @@ mod tests {
     fn an_open_combo_row_is_expanded_and_tells_its_choice() {
         let choices = ["Left".to_owned(), "Right".to_owned()];
         let row = combo_row(
-            &style(),
             "Hand",
             "",
             &choices,
@@ -789,7 +778,8 @@ mod tests {
             Told::Opened,
             Told::Picked,
             Told::Closed,
-        );
+        )
+        .styled_in(&style());
         let (root, nodes) = described(row);
         let combos = with(&nodes, Kind::ComboBox);
         assert_eq!(combos.len(), 1);
@@ -805,13 +795,11 @@ mod tests {
 
     #[test]
     fn a_menu_is_told_with_its_items() {
-        let menu = popover_menu(
-            &style(),
-            [
-                ("Rename".to_owned(), Told::Opened),
-                ("Forget".to_owned(), Told::Closed),
-            ],
-        );
+        let menu = popover_menu([
+            ("Rename".to_owned(), Told::Opened),
+            ("Forget".to_owned(), Told::Closed),
+        ])
+        .styled_in(&style());
         let (root, nodes) = described(menu);
         assert_eq!(with(&nodes, Kind::Menu).len(), 1);
         let items = with(&nodes, Kind::MenuItem);
@@ -876,13 +864,16 @@ mod tests {
         let secret = Secret::from("hunter2");
         let field = secret_entry::<Told>(&secret).accessible_name("Password");
         let dialog = alert(
-            &style(),
             "Join",
             "",
             Some(field),
             vec![("Cancel".to_owned(), Answer::Plain, Told::Closed)],
-        );
-        let (_, nodes) = described(overlay([shade(&style(), Some(Told::Closed)), dialog]));
+        )
+        .styled_in(&style());
+        let (_, nodes) = described(overlay([
+            shade(Some(Told::Closed)).styled_in(&style()),
+            dialog,
+        ]));
         let passwords = with(&nodes, Kind::PasswordInput);
         assert_eq!(passwords.len(), 1);
         assert_eq!(passwords[0].label(), Some("Password"));

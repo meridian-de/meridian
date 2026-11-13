@@ -14,8 +14,7 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine, Quality, Size};
 use meridian_toolkit::{
     Align, Sender, TITLE_FONT, View, action_row, boxed_list, column, combo_row, dialog, entry,
-    entry_row, form_dialog, icon, label, preferences_group, preferences_page,
-    style::{DIM, Style},
+    entry_row, form_dialog, icon, label, preferences_group, preferences_page, style::DIM,
 };
 
 use crate::{
@@ -509,11 +508,10 @@ impl Streaming {
         }
     }
 
-    fn this_pc_group(&self, style: &Style) -> View<Shown> {
+    fn this_pc_group(&self) -> View<Shown> {
         let mut allowing = Vec::new();
         if let Some(allowed) = self.allowed {
             allowing.push(meridian_toolkit::switch_row(
-                style,
                 gettext("Allow Connections"),
                 gettext("Asks for your password each time"),
                 allowed,
@@ -521,7 +519,6 @@ impl Streaming {
             ));
         } else {
             allowing.push(action_row(
-                style,
                 gettext("Allow Connections"),
                 gettext("Not available in this session"),
                 [],
@@ -531,7 +528,6 @@ impl Streaming {
         }
         if let Some(settings) = &self.settings {
             allowing.push(switch(
-                style,
                 settings,
                 "confirm-connections",
                 gettext("Ask Here Each Time"),
@@ -543,7 +539,6 @@ impl Streaming {
             .iter()
             .map(|device| {
                 action_row(
-                    style,
                     device.name.clone(),
                     String::new(),
                     [],
@@ -559,7 +554,6 @@ impl Streaming {
             .collect();
         paired.push(
             button_row(
-                style,
                 Some("list-add-symbolic"),
                 gettext("Pair a Device"),
                 Shown::Streaming(Message::Pair),
@@ -571,20 +565,19 @@ impl Streaming {
             gettext("Paired devices can show and control this PC."),
             None,
             [
-                boxed_list(style, false, None, allowing).key("allowing"),
-                boxed_list(style, false, None, paired).key("devices"),
+                boxed_list(false, None, allowing).key("allowing"),
+                boxed_list(false, None, paired).key("devices"),
             ],
         )
         .key("this-pc")
     }
 
-    fn pcs_group(&self, style: &Style) -> View<Shown> {
+    fn pcs_group(&self) -> View<Shown> {
         let mut pcs: Vec<View<Shown>> = self
             .pcs
             .iter()
             .map(|pc| {
                 action_row(
-                    style,
                     pc.name.clone(),
                     pc.address.clone(),
                     [icon("computer-symbolic", 24.0)],
@@ -601,22 +594,19 @@ impl Streaming {
             .collect();
         pcs.push(
             button_row(
-                style,
                 Some("list-add-symbolic"),
                 gettext("Add a PC"),
                 Shown::Streaming(Message::PairPc),
             )
             .key("pair-pc"),
         );
-        let mut lists = vec![boxed_list(style, false, None, pcs).key("pcs")];
+        let mut lists = vec![boxed_list(false, None, pcs).key("pcs")];
         if let Some(settings) = &self.settings {
             lists.push(
                 boxed_list(
-                    style,
                     false,
                     None,
                     [switch(
-                        style,
                         settings,
                         "live-previews",
                         gettext("Live Previews"),
@@ -635,11 +625,11 @@ impl Streaming {
         .key("from-a-pc")
     }
 
-    fn code_dialog(style: &Style, pairing: &Pairing) -> View<Shown> {
+    fn code_dialog(pairing: &Pairing) -> View<Shown> {
         let content = match pairing {
             Pairing::Waiting { code, here, .. } => {
                 let value = |title: String, value: String| {
-                    action_row(style, title, "", [], [label(value).opacity(DIM)], None)
+                    action_row(title, "", [], [label(value).opacity(DIM)], None)
                 };
                 let mut rows = vec![value(gettext("Name"), here.name.clone()).key("name")];
                 rows.extend(here.local.iter().map(|address| {
@@ -657,7 +647,7 @@ impl Streaming {
                     ))
                     .wrap()
                     .align(Align::Center, Align::Center),
-                    boxed_list(style, false, None, rows),
+                    boxed_list(false, None, rows),
                 ])
             }
             Pairing::Failed => column([label(gettext(
@@ -668,7 +658,6 @@ impl Streaming {
             .align(Align::Center, Align::Center)]),
         };
         dialog(
-            style,
             gettext("Pair a Device"),
             DIALOG_WIDTH,
             Shown::Streaming(Message::Close),
@@ -678,7 +667,7 @@ impl Streaming {
         )
     }
 
-    fn field(ui: &Ui, style: &Style, id: &str, title: String, text: &str) -> View<Shown> {
+    fn field(ui: &Ui, id: &str, title: String, text: &str) -> View<Shown> {
         let edited = id.to_owned();
         let field = entry(text)
             .on_input(move |text| {
@@ -705,18 +694,10 @@ impl Streaming {
         } else {
             field
         };
-        entry_row(
-            style,
-            title,
-            ui.draft(id).is_some(),
-            text.is_empty(),
-            field,
-            [],
-        )
-        .key(id.to_owned())
+        entry_row(title, ui.draft(id).is_some(), text.is_empty(), field, []).key(id.to_owned())
     }
 
-    fn pc_pairing_dialog(ui: &Ui, style: &Style, pairing: &PcPairing) -> View<Shown> {
+    fn pc_pairing_dialog(ui: &Ui, pairing: &PcPairing) -> View<Shown> {
         let description = if pairing.trying {
             gettext("Pairing")
         } else if pairing.wrong {
@@ -727,22 +708,20 @@ impl Streaming {
         let rows = [
             Self::field(
                 ui,
-                style,
                 ADDRESS_FIELD,
                 gettext("Name or Address"),
                 &pairing.address,
             ),
-            Self::field(ui, style, CODE_FIELD, gettext("Code"), &pairing.code),
+            Self::field(ui, CODE_FIELD, gettext("Code"), &pairing.code),
         ];
         let content = preferences_page([preferences_group(
             "",
             description,
             None,
-            [boxed_list(style, false, None, rows)],
+            [boxed_list(false, None, rows)],
         )])
         .grows_to(ui.dialog_room());
         form_dialog(
-            style,
             gettext("Add a PC"),
             DIALOG_WIDTH,
             (gettext("Cancel"), Shown::Streaming(Message::Close)),
@@ -756,7 +735,7 @@ impl Streaming {
         )
     }
 
-    fn options(&self, ui: &Ui, style: &Style, pc: &Machine) -> [View<Shown>; 3] {
+    fn options(&self, ui: &Ui, pc: &Machine) -> [View<Shown>; 3] {
         let key = pc.key().to_owned();
         let panel = self.panel.as_ref();
         let menu = |id: &str,
@@ -766,7 +745,6 @@ impl Streaming {
                     picked: fn(String, usize) -> Message| {
             let key = key.clone();
             combo_row(
-                style,
                 title,
                 "",
                 names,
@@ -806,9 +784,7 @@ impl Streaming {
                     .unwrap_or(0);
                 menu(QUALITY_MENU, gettext("Quality"), &names, chosen, Message::Quality)
             }
-            offered => action_row(
-                style,
-                gettext("Quality"),
+            offered => action_row(gettext("Quality"),
                 if offered.is_some() {
                     gettext("The PC's encoder has one quality")
                 } else {
@@ -833,21 +809,21 @@ impl Streaming {
         ]
     }
 
-    fn details_dialog(&self, ui: &Ui, style: &Style, pc: &Machine) -> View<Shown> {
+    fn details_dialog(&self, ui: &Ui, pc: &Machine) -> View<Shown> {
         let key = pc.key().to_owned();
         let content = preferences_page([
             preferences_group(
                 "",
                 pc.address.clone(),
                 None,
-                [boxed_list(style, false, None, self.options(ui, style, pc))],
+                [boxed_list(false, None, self.options(ui, pc))],
             )
             .key("shown-at"),
             column([
-                pill(style, gettext("Connect"), Pill::Suggested)
+                pill(gettext("Connect"), Pill::Suggested)
                     .on_press(Shown::Streaming(Message::Connect(key.clone())))
                     .key("connect"),
-                pill(style, gettext("Forget This PC"), Pill::Destructive)
+                pill(gettext("Forget This PC"), Pill::Destructive)
                     .on_press(Shown::Streaming(Message::ForgetPc(key.clone())))
                     .key("forget"),
             ])
@@ -857,7 +833,6 @@ impl Streaming {
         ])
         .grows_to(ui.dialog_room());
         dialog(
-            style,
             pc.name.clone(),
             DIALOG_WIDTH,
             Shown::Streaming(Message::Close),
@@ -946,19 +921,19 @@ impl Page for Streaming {
         }
     }
 
-    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
-        preferences_page([self.this_pc_group(style), self.pcs_group(style)])
+    fn view(&self, _: &Ui) -> View<Shown> {
+        preferences_page([self.this_pc_group(), self.pcs_group()])
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         if let Some(pairing) = &self.pairing {
-            return Some(Self::code_dialog(style, pairing));
+            return Some(Self::code_dialog(pairing));
         }
         if let Some(pairing) = &self.pc_pairing {
-            return Some(Self::pc_pairing_dialog(ui, style, pairing));
+            return Some(Self::pc_pairing_dialog(ui, pairing));
         }
         let pc = self.pc(self.details.as_deref()?)?;
-        Some(self.details_dialog(ui, style, pc))
+        Some(self.details_dialog(ui, pc))
     }
 
     fn showing(&mut self, shown: bool) {

@@ -389,8 +389,9 @@ pub(crate) struct Node<M> {
 fn sort<M>(kind: &Kind<M>) -> u8 {
     match kind {
         Kind::Boxed(_) => 0,
-        // A kept view is kept as the overlay of what it makes.
-        Kind::Overlay(_) | Kind::Kept(_) => 1,
+        // A kept view is kept as the overlay of what it makes, as a view
+        // made in the style shows.
+        Kind::Overlay(_) | Kind::Kept(_) | Kind::Styled(_) => 1,
         Kind::Label(_) => 2,
         Kind::Empty => 3,
         Kind::Grid(_) => 4,
@@ -925,5 +926,6 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         }
         Kind::Empty => (Shown::Empty, Vec::new()),
         Kind::Kept(making) => (Shown::Overlay, vec![making.make().0]),
+        Kind::Styled(_) => unreachable!("a view made in the style is made before it is shown"),
     }
 }

@@ -7,9 +7,8 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Anchor, App, Component, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem, Surface,
-    layer, menu, menu_at, overlay,
-    style::{Choices, Style},
+    Anchor, App, Component, Context, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem,
+    Surface, layer, menu, menu_at, overlay, style::Choices,
 };
 
 use crate::{Shell, session};
@@ -114,7 +113,7 @@ impl Component for Shown {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
         let Some((asked, downward)) = &self.open else {
             return Vec::new();
         };
@@ -125,7 +124,7 @@ impl Component for Shown {
         let point = menu_at(
             (asked.x as f32, asked.y as f32),
             *downward,
-            menu(style, sections(asked)),
+            menu(sections(asked)),
             Message::Close,
         );
         let under = overlay([point])

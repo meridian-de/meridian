@@ -11,10 +11,10 @@ use std::{
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, App, Component, DEFAULT_FONT, Display, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, Secret, Sender, Sides, Spring, Surface, View, card_button, column, entry, icon,
-    label, layer, overlay, row, secret_entry,
-    style::{Choices, Style, Tier},
+    Align, Anchor, App, Component, Context, DEFAULT_FONT, Display, KeyboardInteractivity, Keysym,
+    Layer, LayerOptions, Secret, Sender, Sides, Spring, Surface, View, card_button, column, entry,
+    icon, label, layer, overlay, row, secret_entry,
+    style::{Choices, Tier},
 };
 
 use crate::session;
@@ -226,23 +226,18 @@ impl Component for Cards {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
-        self.shown.iter().map(|card| card.view(style)).collect()
+    fn view(&self, _: &Context) -> Vec<Surface<Message>> {
+        self.shown.iter().map(|card| card.view()).collect()
     }
 }
 
 /// `content` on a card in the middle of the screen, which is dimmed around
 /// it: a press on the card does `kept`, and one beside it `left`.
-pub fn dimmed_card<M: Clone + 'static>(
-    style: &Style,
-    content: View<M>,
-    kept: M,
-    left: M,
-) -> View<M> {
+pub fn dimmed_card<M: Clone + 'static>(content: View<M>, kept: M, left: M) -> View<M> {
     let widest = WIDTH + 2.0 * PADDING;
     let card = overlay([content.margin(Sides::all(PADDING))])
         .radius(RADIUS)
-        .part(style, Tier::Dialog)
+        .part(Tier::Dialog)
         .on_press(kept)
         .clamp(widest, widest)
         .align(Align::Fill, Align::Center)
@@ -271,21 +266,21 @@ fn mnemonic(label: &str) -> (String, Option<char>) {
 }
 
 impl Card {
-    fn view(&self, style: &Style) -> Surface<Message> {
+    fn view(&self) -> Surface<Message> {
         let question = &self.question;
         let (id, asked) = (self.asked.0.id, &self.asked);
         let (cancel_text, cancel_key) = mnemonic(&gettext("_Cancel"));
         let (answer_text, answer_key) = mnemonic(&question.answer);
         let typing = question.typed != Typed::Nothing;
-        let cancel = card_button(style, cancel_text, true)
+        let cancel = card_button(cancel_text, true)
             .on_press(Message::Leave(asked.clone()))
             .key("cancel");
-        let answer = card_button(style, answer_text, true)
+        let answer = card_button(answer_text, true)
             .on_press(Message::Answer(asked.clone()))
             .key("answer");
         let answer = match question.kind {
-            Answer::Suggested => answer.chosen(style, true),
-            Answer::Destructive => answer.destructive(style, true),
+            Answer::Suggested => answer.chosen(true),
+            Answer::Destructive => answer.destructive(true),
         };
         let (cancel, answer) = match (typing, question.answer_by_default) {
             (false, true) => (cancel, answer.autofocus()),
@@ -315,7 +310,7 @@ impl Card {
                 .key("body"),
         ];
         if typing {
-            content.push(self.field(style, by_default).key("field"));
+            content.push(self.field(by_default).key("field"));
         }
         content.push(
             row([cancel, answer])
@@ -325,7 +320,6 @@ impl Card {
         );
         let (leave, answer) = (asked.clone(), asked.clone());
         let dimmed = dimmed_card(
-            style,
             column(content),
             Message::Kept,
             Message::Leave(asked.clone()),
@@ -365,7 +359,7 @@ impl Card {
         .fading_out(Spring::SWIFT)
     }
 
-    fn field(&self, style: &Style, entered: Message) -> View<Message> {
+    fn field(&self, entered: Message) -> View<Message> {
         let id = self.asked.0.id;
         let typed = match self.question.typed {
             Typed::Password => secret_entry(&self.text).revealed(self.revealed),
@@ -406,7 +400,7 @@ impl Card {
             })])
         .least(0.0, FIELD_HEIGHT)
         .radius(FIELD_HEIGHT / 2.0)
-        .held_control(style, true, false)
+        .held_control(true, false)
         .focus_within()
         .margin(Sides {
             bottom: 20.0,

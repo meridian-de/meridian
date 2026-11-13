@@ -5,8 +5,7 @@ use gio::prelude::*;
 use meridian_applets::Lane;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
-    Sender, View, action_row, boxed_list, preferences_group, preferences_page,
-    style::{DISABLED, Style},
+    Sender, View, action_row, boxed_list, preferences_group, preferences_page, style::DISABLED,
 };
 
 use crate::{
@@ -107,7 +106,7 @@ impl Page for Dock {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(dock) = &self.dock else {
             return preferences_page(Vec::new());
         };
@@ -121,7 +120,6 @@ impl Page for Dock {
         let magnified = dock.boolean("magnification");
         let magnification_size = scale(
             ui,
-            style,
             dock,
             "magnification-scale",
             gettext("Magnification Size"),
@@ -142,7 +140,6 @@ impl Page for Dock {
         let mut rows = vec![
             choices(
                 ui,
-                style,
                 dock,
                 "edge-landscape",
                 gettext("Position in Landscape"),
@@ -152,7 +149,6 @@ impl Page for Dock {
             ),
             choices(
                 ui,
-                style,
                 dock,
                 "edge-portrait",
                 gettext("Position in Portrait"),
@@ -161,10 +157,9 @@ impl Page for Dock {
                 None,
             ),
         ];
-        rows.extend(self.style.rows(ui, style));
+        rows.extend(self.style.rows(ui));
         if !["scheme", "solid"].contains(&self.style.shown().as_str()) {
             rows.push(switch(
-                style,
                 dock,
                 "whole-edge",
                 gettext("Along the Whole Edge"),
@@ -174,7 +169,6 @@ impl Page for Dock {
         rows.extend([
             choices(
                 ui,
-                style,
                 dock,
                 "visibility",
                 gettext("Auto-Hide"),
@@ -185,16 +179,8 @@ impl Page for Dock {
                     .collect(),
                 None,
             ),
-            scale(
-                ui,
-                style,
-                dock,
-                "icon-size",
-                gettext("Icon Size"),
-                (16.0, 128.0),
-            ),
+            scale(ui, dock, "icon-size", gettext("Icon Size"), (16.0, 128.0)),
             switch(
-                style,
                 dock,
                 "magnification",
                 gettext("Magnification"),
@@ -202,14 +188,12 @@ impl Page for Dock {
             ),
             magnification_size,
             switch(
-                style,
                 dock,
                 "current-workspace-only",
                 gettext("Only Apps on the Workspace Shown"),
                 gettext("Pinned apps stay"),
             ),
             switch(
-                style,
                 dock,
                 "live-previews",
                 gettext("Live Previews"),
@@ -218,7 +202,6 @@ impl Page for Dock {
         ]);
         let mut groups = vec![
             group(
-                style,
                 gettext("Dock"),
                 gettext("Apps are pinned and unpinned from their icon's menu in the dock"),
                 rows,
@@ -237,10 +220,10 @@ impl Page for Dock {
         let titles = [gettext("Start"), gettext("Center"), gettext("End")];
         let lanes = Lane::ALL
             .into_iter()
-            .zip(self.applets.groups(ui, style))
+            .zip(self.applets.groups(ui))
             .zip(titles)
             .map(|((lane, rows), title)| {
-                let content = (!rows.is_empty()).then(|| boxed_list(style, false, None, rows));
+                let content = (!rows.is_empty()).then(|| boxed_list(false, None, rows));
                 let lane_group = preferences_group(
                     title,
                     "",
@@ -257,13 +240,7 @@ impl Page for Dock {
             .iter()
             .any(|applet| applet == "folders");
         if has_folders {
-            let mut rows = vec![switch(
-                style,
-                dock,
-                "show-downloads",
-                gettext("Downloads"),
-                "",
-            )];
+            let mut rows = vec![switch(dock, "show-downloads", gettext("Downloads"), "")];
             let folders: Vec<String> = dock
                 .strv("folders")
                 .iter()
@@ -278,7 +255,6 @@ impl Page for Dock {
                     .collect();
                 rows.push(
                     action_row(
-                        style,
                         folder
                             .basename()
                             .map(|name| name.display().to_string())
@@ -297,7 +273,6 @@ impl Page for Dock {
             }
             rows.push(
                 button_row(
-                    style,
                     Some("list-add-symbolic"),
                     gettext("Add Folder…"),
                     self.choose_folder(),
@@ -309,7 +284,7 @@ impl Page for Dock {
                     gettext("Folders"),
                     gettext("Folders dropped on the dock are listed here too"),
                     None,
-                    [boxed_list(style, false, None, rows)],
+                    [boxed_list(false, None, rows)],
                 )
                 .key("folders"),
             );
@@ -317,13 +292,11 @@ impl Page for Dock {
         preferences_page(groups)
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
-        self.style
-            .dialog(ui, style)
-            .or_else(|| self.applets.dialog(ui, style))
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
+        self.style.dialog(ui).or_else(|| self.applets.dialog(ui))
     }
 
-    fn lifted(&self, style: &Style) -> Option<View<Shown>> {
-        self.applets.lifted(style)
+    fn lifted(&self) -> Option<View<Shown>> {
+        self.applets.lifted()
     }
 }

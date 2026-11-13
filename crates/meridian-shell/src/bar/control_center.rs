@@ -31,8 +31,8 @@ use gio::prelude::*;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Charge, Drag, Keysym, Paint, Placed, Sender, Side, Sides, Spring, Timer, Tint, View,
-    battery, column, empty, icon, label, overlay, row,
+    Align, Charge, Drag, Keysym, Placed, Sender, Side, Sides, Spring, Timer, Tint, View, battery,
+    column, empty, icon, label, overlay, paint, row,
     style::{Style, Tier},
     symbol,
 };
@@ -808,7 +808,7 @@ impl Bars {
         if !placed.iter().any(|placement| placement.kind() == "privacy") {
             let streamed = is_streamed(&spot.output);
             indicators.extend(
-                self.privacy_pill(style, streamed, self.stop_recording(placed))
+                self.privacy_pill(streamed, self.stop_recording(placed))
                     .map(|pill| pill.align(Align::Start, Align::Center)),
             );
         }
@@ -846,7 +846,7 @@ impl Bars {
                 panel.has_key(PERCENTAGE_PLACE) && panel.string(PERCENTAGE_PLACE) == "inside"
             });
         if let Some((level, charge)) = self.charge(inside) {
-            let mut shown = vec![battery(style, &charge, ICON).align(Align::Center, Align::Center)];
+            let mut shown = vec![battery(&charge, ICON).align(Align::Center, Align::Center)];
             if written && !inside {
                 shown.push(
                     label(percent(level))
@@ -863,7 +863,6 @@ impl Bars {
         let output = spot.output.clone();
         let button = self
             .button(
-                style,
                 on_glass,
                 spot,
                 row(indicators).spacing(INDICATOR_SPACING),
@@ -912,7 +911,7 @@ impl Bars {
             .least(width, 0.0)
             .most_across(width)
             .radius(CARD_RADIUS)
-            .part(style, Tier::Card)
+            .part(Tier::Card)
             .animate(GLIDE)
             .holds_presses()
             .on_press_within(|x, y| Message::Center(Event::PressedAt(x, y)))
@@ -986,8 +985,8 @@ impl Bars {
         match shown {
             Page::Card if let Some(output) = self.whole_on() => self.whole_card(style, output),
             Page::Card => {
-                let mut parts = vec![self.top_row(style)];
-                parts.extend(self.controls_view(style));
+                let mut parts = vec![self.top_row()];
+                parts.extend(self.controls_view());
                 parts.extend(self.notices_view(style));
                 column(parts).spacing(SPACING)
             }
@@ -997,11 +996,10 @@ impl Bars {
             Page::Bluetooth => self.bluetooth_page(style),
             Page::Stream => self.stream_page(style),
             Page::Hdr => self.hdr_page(style),
-            Page::Tray => self.tray_page(style),
+            Page::Tray => self.tray_page(),
             Page::Outputs => self.devices_page(style, false),
             Page::Inputs => self.devices_page(style, true),
             Page::Power => page(
-                style,
                 &gettext("Power"),
                 None,
                 Message::Center(Event::Back),
@@ -1026,10 +1024,10 @@ impl Bars {
         }
     }
 
-    fn top_row(&self, style: &Style) -> View<Message> {
+    fn top_row(&self) -> View<Message> {
         let backed = self.center.top_row_backed();
         let button = |name: &str, tooltip: String, pressed: Event| {
-            top_button(style, backed, name, tooltip, Message::Center(pressed))
+            top_button(backed, name, tooltip, Message::Center(pressed))
         };
         let screenshot = button(
             "camera-photo-symbolic",
@@ -1038,7 +1036,7 @@ impl Bars {
         );
         let mut top = Vec::new();
         let mut after = Vec::new();
-        if let Some(level) = self.battery_level(style) {
+        if let Some(level) = self.battery_level() {
             top.extend(level);
             after.push(screenshot);
         } else {
@@ -1046,7 +1044,7 @@ impl Bars {
         }
         top.push(empty().expand(true, false));
         top.extend(after);
-        top.extend(self.edit_button(style));
+        top.extend(self.edit_button());
         top.push(button(
             "emblem-system-symbolic",
             gettext("Settings"),
@@ -1065,10 +1063,10 @@ impl Bars {
         row(top).spacing(TOP_SPACING)
     }
 
-    fn battery_level(&self, style: &Style) -> Option<Vec<View<Message>>> {
+    fn battery_level(&self) -> Option<Vec<View<Message>>> {
         let (level, charge) = self.charge(false)?;
         let shown = vec![
-            battery(style, &charge, TOP_SYMBOL).align(Align::Center, Align::Center),
+            battery(&charge, TOP_SYMBOL).align(Align::Center, Align::Center),
             label(
                 std::iter::once(percent(level))
                     .chain(self.center.time_left())
@@ -1082,7 +1080,6 @@ impl Bars {
         if !self.center.top_row_backed() {
             return Some(shown);
         }
-        let shades = style.controls(style.glass);
         Some(vec![
             overlay([row(shown).spacing(TOP_SPACING).margin(Sides {
                 top: 0.0,
@@ -1092,8 +1089,8 @@ impl Bars {
             })])
             .least(0.0, TOP_BUTTON)
             .radius(TOP_BUTTON / 2.0)
-            .fill(Paint::Current(shades.fill))
-            .inset(style),
+            .fill(paint::GLASS_CONTROL)
+            .inset(),
         ])
     }
 }

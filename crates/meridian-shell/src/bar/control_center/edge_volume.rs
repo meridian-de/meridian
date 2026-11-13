@@ -9,9 +9,7 @@ use std::time::Duration;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, Feel, KeyboardInteractivity, Layer, LayerOptions, Paint, Phase, Sides, Spring,
-    Surface, Timer, Touch, View, column, empty, layer, overlay,
-    style::{Style, Tier},
-    symbol,
+    Surface, Timer, Touch, View, column, empty, layer, overlay, paint, style::Tier, symbol,
 };
 
 use super::{Event, Slider, sound::volume_icon};
@@ -110,7 +108,7 @@ impl Bars {
         })
     }
 
-    pub(in crate::bar) fn edge_volume(&self, style: &Style) -> Option<Surface<Message>> {
+    pub(in crate::bar) fn edge_volume(&self) -> Option<Surface<Message>> {
         let output = self.center.edge.output.clone()?;
         let (volume, silent) = self.center.volume()?;
         let muted = bus::flag(self.center.services.audio.as_ref(), "Muted");
@@ -118,13 +116,11 @@ impl Bars {
         let shown = self.slid(&Slider::Volume, if silent { 0.0 } else { volume });
         #[expect(clippy::cast_possible_truncation, reason = "levels are near 0 and 1")]
         let slider = slider(
-            style,
             (shown / top) as f32,
             (1.0 / top) as f32,
             volume_icon(volume, silent),
         );
         let mute = round_button(
-            style,
             "audio-volume-muted-symbolic",
             if muted {
                 gettext("Unmute")
@@ -135,7 +131,6 @@ impl Bars {
             Asked::Mute,
         );
         let more = round_button(
-            style,
             "view-more-horizontal-symbolic",
             gettext("Sound"),
             false,
@@ -145,7 +140,7 @@ impl Bars {
             .spacing(SPACING)
             .margin(Sides::all(PADDING))])
         .radius(ACROSS / 2.0 + PADDING)
-        .part(style, Tier::Bar)
+        .part(Tier::Bar)
         .margin(Sides::all(MARGIN));
         let side = if self.edge_on_left() {
             Anchor::Left
@@ -180,7 +175,7 @@ impl Bars {
     }
 }
 
-fn slider(style: &Style, value: f32, normal: f32, icon: &str) -> View<Message> {
+fn slider(value: f32, normal: f32, icon: &str) -> View<Message> {
     let value = value.clamp(0.0, 1.0);
     let filled = |share: f32| ACROSS + (DOWN - ACROSS) * share;
     let mut parts = Vec::new();
@@ -189,7 +184,7 @@ fn slider(style: &Style, value: f32, normal: f32, icon: &str) -> View<Message> {
             empty()
                 .least(ACROSS, filled(value))
                 .radius(ACROSS / 2.0)
-                .fill(style.destructive.background)
+                .fill(paint::DESTRUCTIVE)
                 .align(Align::Fill, Align::End),
         );
     }
@@ -197,12 +192,12 @@ fn slider(style: &Style, value: f32, normal: f32, icon: &str) -> View<Message> {
         empty()
             .least(ACROSS, filled(value.min(normal)))
             .radius(ACROSS / 2.0)
-            .fill(style.accent.background)
+            .fill(paint::ACCENT)
             .align(Align::Fill, Align::End),
     );
     parts.push(
         overlay([symbol(icon, SYMBOL)
-            .foreground(style.accent.foreground)
+            .foreground(paint::ON_ACCENT)
             .align(Align::Center, Align::Center)])
         .least(ACROSS, ACROSS)
         .align(Align::Fill, Align::End),
@@ -229,22 +224,14 @@ fn share_at(touch: &Touch) -> f32 {
     ((touch.height - touch.y - ACROSS / 2.0) / along).clamp(0.0, 1.0)
 }
 
-fn round_button(
-    style: &Style,
-    icon: &str,
-    tooltip: String,
-    on: bool,
-    asked: Asked,
-) -> View<Message> {
+fn round_button(icon: &str, tooltip: String, on: bool, asked: Asked) -> View<Message> {
     let button = overlay([symbol(icon, SYMBOL).align(Align::Center, Align::Center)])
         .least(ACROSS, ACROSS)
         .radius(ACROSS / 2.0);
     let button = if on {
-        button
-            .fill(style.accent.background)
-            .foreground(style.accent.foreground)
+        button.fill(paint::ACCENT).foreground(paint::ON_ACCENT)
     } else {
-        button.control(style, true)
+        button.control(true)
     };
     button
         .tooltip(tooltip)

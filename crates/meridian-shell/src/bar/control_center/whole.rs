@@ -88,14 +88,14 @@ impl Bars {
         // on its side the tiles take the rest of their half, which tells how
         // many rows of them fit.
         let sideways = Self::sideways(output);
-        let tray = self.tray_corner(style);
+        let tray = self.tray_corner();
         // Where the last of the tiles ends is how far Meridian has the sheet
         // come before letting go leaves it open.
         let ends_tiles = |view: View<Message>| {
             view.on_placed(|placed| Message::Center(Event::TilesEnd(placed.y + placed.height)))
         };
-        let controls = self.controls_view(style);
-        let top_row = self.top_row(style);
+        let controls = self.controls_view();
+        let top_row = self.top_row();
         let mut tiles = vec![if controls.is_some() {
             top_row
         } else {
@@ -150,12 +150,12 @@ impl Bars {
         }
     }
 
-    fn tray_corner(&self, style: &Style) -> Option<View<Message>> {
+    fn tray_corner(&self) -> Option<View<Message>> {
         let spot = self.open.clone()?;
         let backed = self.center.top_row_backed();
         let face = |(key, face, tooltip): (String, View<Message>, String)| {
             let pressed = Message::Tray(tray::Event::Pressed(spot.clone(), key.clone(), 3));
-            top_face(style, backed, face, tooltip, pressed).key(key)
+            top_face(backed, face, tooltip, pressed).key(key)
         };
         let behind = self.tray.faces(TOP_SYMBOL, true);
         let mut icons = Vec::new();
@@ -167,7 +167,7 @@ impl Bars {
                 "pan-end-symbolic"
             };
             let pressed = Message::Tray(tray::Event::Chevron(spot.clone()));
-            icons.push(top_button(style, backed, name, gettext("More Icons"), pressed).key(name));
+            icons.push(top_button(backed, name, gettext("More Icons"), pressed).key(name));
             if shown {
                 icons.extend(behind.into_iter().map(&face));
             }
@@ -198,15 +198,15 @@ impl Bars {
         self.turn_to(Page::Card);
     }
 
-    pub(super) fn tray_page(&self, style: &Style) -> View<Message> {
+    pub(super) fn tray_page(&self) -> View<Message> {
         let back = Message::Center(Event::Back);
         let Some((title, items, shown)) = self.tray.open_menu() else {
-            return page(style, "", None, back, Vec::new());
+            return page("", None, back, Vec::new());
         };
-        let menu = crate::program::described_menu(style, items, shown, None, &|picked| {
+        let menu = crate::program::described_menu(items, shown, None, &|picked| {
             Message::Tray(super::super::tray::Event::Menu(picked))
         });
-        page(style, &title, None, back, vec![menu])
+        page(&title, None, back, vec![menu])
     }
 
     pub(in crate::bar) fn whole_center(&self, style: &Style) -> Option<Surface<Message>> {
@@ -243,10 +243,7 @@ impl Bars {
         let editing = self.center.editing.on;
         let round = [0.0, 0.0, CARD_RADIUS, CARD_RADIUS];
         let root = overlay([
-            empty()
-                .expand(true, true)
-                .radii(round)
-                .part(style, Tier::Backdrop),
+            empty().expand(true, true).radii(round).part(Tier::Backdrop),
             content,
         ])
         .radii(round)

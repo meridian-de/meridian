@@ -3,7 +3,7 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::{Sender, View, preferences_page, style::Style, switch_row};
+use meridian_toolkit::{Sender, View, preferences_page, switch_row};
 
 use crate::{
     edge_style::{self, EdgeStyle, Keys},
@@ -80,7 +80,7 @@ impl Page for Mobile {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(mobile) = &self.mobile else {
             return preferences_page(Vec::new());
         };
@@ -88,7 +88,6 @@ impl Page for Mobile {
         let written = if twenty_four { "12h" } else { "24h" };
         let bar = [
             switch_row(
-                style,
                 gettext("24-Hour Clock"),
                 "",
                 twenty_four,
@@ -96,16 +95,14 @@ impl Page for Mobile {
             )
             .key(CLOCK_FORMAT),
             switch(
-                style,
                 mobile,
                 "battery-percentage",
                 gettext("Battery Percentage"),
                 "",
             ),
-            scale(ui, style, mobile, "bar-height", gettext("Height"), HEIGHTS),
+            scale(ui, mobile, "bar-height", gettext("Height"), HEIGHTS),
             scale(
                 ui,
-                style,
                 mobile,
                 "side-room",
                 gettext("Side Room"),
@@ -114,7 +111,6 @@ impl Page for Mobile {
         ];
         let home = choices(
             ui,
-            style,
             mobile,
             "home-grid",
             gettext("Home Grid"),
@@ -127,7 +123,6 @@ impl Page for Mobile {
         );
         let icon_size = choices(
             ui,
-            style,
             mobile,
             "home-icon-size",
             gettext("Icon Size"),
@@ -139,10 +134,9 @@ impl Page for Mobile {
             ],
             None,
         );
-        let dock = self.dock_style.rows(ui, style);
+        let dock = self.dock_style.rows(ui);
         preferences_page([
             group(
-                style,
                 gettext("Bar"),
                 gettext(
                     "Side Room keeps the time and the status icons clear of the screen's \
@@ -152,21 +146,20 @@ impl Page for Mobile {
             )
             .key("bar"),
             group(
-                style,
                 gettext("Home"),
                 "",
                 [
-                    switch(style, mobile, "home-search", gettext("Search Field"), ""),
+                    switch(mobile, "home-search", gettext("Search Field"), ""),
                     home,
                     icon_size,
                 ],
             )
             .key("home"),
-            group(style, gettext("Dock"), "", dock).key("dock"),
+            group(gettext("Dock"), "", dock).key("dock"),
         ])
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
-        self.dock_style.dialog(ui, style)
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
+        self.dock_style.dialog(ui)
     }
 }

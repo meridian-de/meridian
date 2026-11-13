@@ -9,7 +9,7 @@ use std::{
 
 use gio::DBusMethodInvocation;
 use meridian_i18n::{gettext, gettext_f};
-use meridian_toolkit::{Secret, Sides, View, avatar, boxed_list, column, combo_row, style::Style};
+use meridian_toolkit::{Secret, Sides, View, avatar, boxed_list, column, combo_row, paint};
 use nix::unistd::{Uid, User};
 
 use crate::{
@@ -258,7 +258,7 @@ impl Authentication {
 }
 
 impl Card for Authentication {
-    fn view(&self, style: &Style, to: To, caps_lock: bool) -> View<Message> {
+    fn view(&self, to: To, caps_lock: bool) -> View<Message> {
         let form = self.form.borrow();
         let prompted = form.prompt.is_some();
         let mut card = vec![
@@ -279,7 +279,6 @@ impl Card for Authentication {
         } else {
             rows.push(
                 combo_row(
-                    style,
                     gettext("Authenticate As"),
                     "",
                     &self.names,
@@ -293,7 +292,6 @@ impl Card for Authentication {
             );
         }
         rows.push(password_row(
-            style,
             to,
             &PasswordRow {
                 field: Field::Password,
@@ -308,7 +306,7 @@ impl Card for Authentication {
             },
         ));
         card.push(
-            boxed_list(style, true, Some(LIST_RADIUS), rows)
+            boxed_list(true, Some(LIST_RADIUS), rows)
                 .margin(Sides {
                     top: SPACING,
                     ..Sides::default()
@@ -318,7 +316,7 @@ impl Card for Authentication {
         if let Some((status, error)) = &form.status {
             let status = text(status.clone()).key("status");
             card.push(if *error {
-                status.color(style.error.color)
+                status.color(paint::ERROR_TEXT)
             } else {
                 status
             });
@@ -326,15 +324,8 @@ impl Card for Authentication {
         let pressed = |which| to.said(overlay::Said::Pressed(which));
         card.push(
             buttons([
+                button(gettext("Cancel"), false, true, pressed(Button::Cancel)),
                 button(
-                    style,
-                    gettext("Cancel"),
-                    false,
-                    true,
-                    pressed(Button::Cancel),
-                ),
-                button(
-                    style,
                     gettext("Authenticate"),
                     true,
                     prompted,

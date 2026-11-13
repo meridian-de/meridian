@@ -6,8 +6,8 @@
 use std::time::Instant;
 
 use meridian_toolkit::{
-    Align, Image, Paint, Sides, Spring, View, column, empty, image, label, overlay, row,
-    style::{Style, Tier},
+    Align, Image, Paint, Sides, Spring, View, column, empty, image, label, overlay, paint, row,
+    style::Tier,
 };
 
 use meridian_applets::Lane;
@@ -143,18 +143,17 @@ impl Item {
 
     pub(super) fn content<M: 'static>(
         &self,
-        style: &Style,
         (image_size, factor): (f32, f32),
         edge: Edge,
         notified: bool,
     ) -> View<M> {
-        let shown = self.shown(style, image_size);
+        let shown = self.shown(image_size);
         let shown = if self.kind == Kind::App {
-            crate::apps::with_dot(style, shown, image_size, notified)
+            crate::apps::with_dot(shown, image_size, notified)
         } else {
             shown
         };
-        self.framed(style, factor, edge, shown)
+        self.framed(factor, edge, shown)
     }
 
     /// `view` as screen readers are told of it: by what they call it, its
@@ -174,15 +173,9 @@ impl Item {
     /// `edge`, `factor` times its size at rest: on a side, the place along
     /// the bottom turned a quarter, so that what is in it is as far from
     /// the edge as there.
-    pub(super) fn framed<M: 'static>(
-        &self,
-        style: &Style,
-        factor: f32,
-        edge: Edge,
-        shown: View<M>,
-    ) -> View<M> {
+    pub(super) fn framed<M: 'static>(&self, factor: f32, edge: Edge, shown: View<M>) -> View<M> {
         let (away, beside, toward) = (ABOVE * factor, BESIDE * factor, BELOW * factor);
-        let dot = self.dot(style, factor, edge);
+        let dot = self.dot(factor, edge);
         match edge {
             Edge::Left => row([dot, shown]).margin(Sides {
                 top: beside,
@@ -224,7 +217,7 @@ impl Item {
         }
     }
 
-    fn shown<M: 'static>(&self, style: &Style, size: f32) -> View<M> {
+    fn shown<M: 'static>(&self, size: f32) -> View<M> {
         let badge = |face: &Face| face.view(size * BADGE_SIZE).align(Align::End, Align::End);
         match (&self.picture, self.kind) {
             (Some(picture), Kind::Minimized) => {
@@ -250,7 +243,7 @@ impl Item {
                 let mut layers = vec![self.face.view(size)];
                 layers.extend(self.badge.as_ref().map(badge));
                 layers.extend(self.gauge.map(|gauge| {
-                    program::gauge(style, gauge, size * GAUGE_WIDTH, size * GAUGE_HEIGHT)
+                    program::gauge(gauge, size * GAUGE_WIDTH, size * GAUGE_HEIGHT)
                         .align(Align::Center, Align::End)
                 }));
                 overlay(layers).least(size, size)
@@ -260,7 +253,7 @@ impl Item {
 
     /// Short while its app runs, long while it is in use, in the accent
     /// while a window of it asks to be raised; not there otherwise.
-    fn dot<M: 'static>(&self, style: &Style, factor: f32, edge: Edge) -> View<M> {
+    fn dot<M: 'static>(&self, factor: f32, edge: Edge) -> View<M> {
         let running = self.running && self.kind != Kind::Minimized;
         let long = running && self.focused;
         let opacity = if self.attention || long {
@@ -271,7 +264,7 @@ impl Item {
             0.0
         };
         let paint = if self.attention {
-            Paint::Color(style.accent.color)
+            paint::ACCENT_TEXT
         } else {
             Paint::Current(1.0)
         };
@@ -350,8 +343,8 @@ pub(super) fn line<M: 'static>(across: f32, edge: Edge) -> View<M> {
     }
 }
 
-pub(super) fn name_pill<M: 'static>(style: &Style, name: &str) -> View<M> {
+pub(super) fn name_pill<M: 'static>(name: &str) -> View<M> {
     overlay([label(name).margin(NAME_PADDING)])
         .radius(NAME_RADIUS)
-        .part(style, Tier::Bar)
+        .part(Tier::Bar)
 }

@@ -6,10 +6,10 @@
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Output, Placed, Pose, Sides, View,
+    Align, Output, Paint, Placed, Pose, Sides, View,
     canvas::{Driver, Point},
     label, overlay,
-    style::{Style, Tier},
+    style::Tier,
 };
 
 use super::{Bars, Message};
@@ -19,6 +19,13 @@ const GROWN: f32 = 2.0;
 const GAP: f32 = 2.0;
 const DATE_FONT: &str = "Adwaita Sans 11";
 const DATE_RISE: f32 = 8.0;
+const ON_BACKDROP: Paint = Paint::styled(|style| {
+    Paint::Color(if style.glass {
+        style.glass(Tier::Backdrop).foreground
+    } else {
+        style.card.foreground
+    })
+});
 
 const SHOWN: Pose = Pose {
     offset: Point { x: 0.0, y: 0.0 },
@@ -117,12 +124,7 @@ impl Bars {
         }
     }
 
-    pub(super) fn with_header(
-        &self,
-        style: &Style,
-        output: &Output,
-        bar: View<Message>,
-    ) -> View<Message> {
+    pub(super) fn with_header(&self, output: &Output, bar: View<Message>) -> View<Message> {
         let placed = self.clocks.get(&output.name).copied();
         let below =
             self.bar_bottom() + GAP + placed.map_or(0.0, |placed| placed.height * GROWN) + GAP;
@@ -149,12 +151,7 @@ impl Bars {
             .key("date");
         let time = placed.and_then(|placed| self.grown_time(&output.name, placed));
         // In the backdrop's colors, as the Control Center under it is.
-        let foreground = if style.glass {
-            style.glass(Tier::Backdrop).foreground
-        } else {
-            style.card.foreground
-        };
-        let header = overlay(time.into_iter().chain([date])).foreground(foreground);
+        let header = overlay(time.into_iter().chain([date])).foreground(ON_BACKDROP);
         let layers = vec![
             bar.inert().align(Align::Fill, Align::Start).key("bar"),
             header.key("header"),

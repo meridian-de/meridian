@@ -5,7 +5,7 @@ use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, BoxShadow, Keystroke, Keysym, Modifiers, Paint, Sender, Sides, View, accelerator,
     action_row, boxed_list, canvas::Point, column, dialog, entry, entry_row, form_dialog, icon,
-    label, overlay, preferences_group, preferences_page, row, style::Style,
+    label, overlay, preferences_group, preferences_page, row,
 };
 
 use crate::{
@@ -533,10 +533,9 @@ impl Shortcuts {
         }
     }
 
-    fn action_row(&self, style: &Style, index: usize, action: &Action) -> View<Shown> {
+    fn action_row(&self, index: usize, action: &Action) -> View<Shown> {
         let subtitle = action.subtitle.map(gettext).unwrap_or_default();
         action_row(
-            style,
             gettext(action.title),
             subtitle,
             [],
@@ -546,7 +545,7 @@ impl Shortcuts {
         .key(action.key)
     }
 
-    fn custom_group(&self, style: &Style) -> View<Shown> {
+    fn custom_group(&self) -> View<Shown> {
         let rows: Vec<View<Shown>> = self
             .custom_shortcuts()
             .into_iter()
@@ -558,7 +557,6 @@ impl Shortcuts {
                     shortcut.command.clone()
                 };
                 action_row(
-                    style,
                     shortcut.title(),
                     subtitle,
                     [],
@@ -591,19 +589,18 @@ impl Shortcuts {
             gettext("Custom Shortcuts"),
             gettext("Run a command of your own"),
             Some(add),
-            (!rows.is_empty()).then(|| boxed_list(style, false, None, rows)),
+            (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
         )
         .key("custom")
     }
 
-    fn apps_group(&self, style: &Style) -> Option<View<Shown>> {
+    fn apps_group(&self) -> Option<View<Shown>> {
         let rows: Vec<View<Shown>> = self
             .app_shortcuts()
             .into_iter()
             .enumerate()
             .map(|(index, shortcut)| {
                 action_row(
-                    style,
                     shortcut.description.clone(),
                     app_name(&shortcut.app_id),
                     [],
@@ -625,13 +622,13 @@ impl Shortcuts {
                 gettext("Apps"),
                 gettext("Shortcuts apps were allowed to have in every app"),
                 None,
-                [boxed_list(style, false, None, rows)],
+                [boxed_list(false, None, rows)],
             )
             .key("apps")
         })
     }
 
-    fn recording_dialog(&self, style: &Style, recording: &Recording) -> View<Shown> {
+    fn recording_dialog(&self, recording: &Recording) -> View<Shown> {
         // A custom or an app's shortcut has no default to go back to.
         let customized = match recording.target {
             Holder::Action(index) => {
@@ -651,7 +648,7 @@ impl Shortcuts {
                 ],
             ),
         };
-        let reset = pill(style, gettext("Reset"), Pill::Plain);
+        let reset = pill(gettext("Reset"), Pill::Plain);
         let reset = if customized {
             reset.on_press(Shown::Shortcuts(Message::Reset))
         } else {
@@ -662,7 +659,7 @@ impl Shortcuts {
         let mut buttons = vec![reset.key("reset")];
         if recording.taken.is_some() {
             buttons.push(
-                pill(style, gettext("Replace"), Pill::Suggested)
+                pill(gettext("Replace"), Pill::Suggested)
                     .on_press(Shown::Shortcuts(Message::Replace))
                     .key("replace"),
             );
@@ -701,7 +698,6 @@ impl Shortcuts {
             left: 18.0,
         });
         dialog(
-            style,
             "",
             DIALOG_WIDTH,
             Shown::Shortcuts(Message::CloseRecording),
@@ -709,7 +705,7 @@ impl Shortcuts {
         )
     }
 
-    fn editing_dialog(ui: &Ui, style: &Style, editing: &Editing) -> View<Shown> {
+    fn editing_dialog(ui: &Ui, editing: &Editing) -> View<Shown> {
         let field = |id: &'static str, title: String, text: &str, typed: fn(String) -> Message| {
             let draft = format!("shortcut:{id}");
             let focused = ui.draft(&draft).is_some();
@@ -729,7 +725,7 @@ impl Shortcuts {
             } else {
                 field
             };
-            entry_row(style, title, focused, text.is_empty(), field, []).key(id)
+            entry_row(title, focused, text.is_empty(), field, []).key(id)
         };
         let (title, confirm) = if editing.index.is_some() {
             (gettext("Edit Shortcut"), gettext("Save"))
@@ -741,7 +737,6 @@ impl Shortcuts {
             "",
             None,
             [boxed_list(
-                style,
                 false,
                 None,
                 [
@@ -757,7 +752,6 @@ impl Shortcuts {
         )])
         .grows_to(ui.dialog_room());
         form_dialog(
-            style,
             title,
             DIALOG_WIDTH,
             (gettext("Cancel"), Shown::Shortcuts(Message::CloseEditing)),
@@ -907,39 +901,34 @@ impl Page for Shortcuts {
         }
     }
 
-    fn view(&self, _: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let mut groups: Vec<View<Shown>> = GROUPS
             .iter()
             .filter_map(|&(id, title)| {
                 let rows: Vec<View<Shown>> = self
                     .actions()
                     .filter(|(_, action)| action.group == id)
-                    .map(|(index, action)| self.action_row(style, index, action))
+                    .map(|(index, action)| self.action_row(index, action))
                     .collect();
                 (!rows.is_empty()).then(|| {
-                    preferences_group(
-                        gettext(title),
-                        "",
-                        None,
-                        [boxed_list(style, false, None, rows)],
-                    )
-                    .key(id)
+                    preferences_group(gettext(title), "", None, [boxed_list(false, None, rows)])
+                        .key(id)
                 })
             })
             .collect();
         if self.meridian.is_some() {
-            groups.push(self.custom_group(style));
-            groups.extend(self.apps_group(style));
+            groups.push(self.custom_group());
+            groups.extend(self.apps_group());
         }
         preferences_page(groups)
     }
 
-    fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         if let Some(recording) = &self.recording {
-            return Some(self.recording_dialog(style, recording));
+            return Some(self.recording_dialog(recording));
         }
         let editing = self.editing.as_ref()?;
-        Some(Self::editing_dialog(ui, style, editing))
+        Some(Self::editing_dialog(ui, editing))
     }
 
     fn keeps_keys(&self) -> bool {

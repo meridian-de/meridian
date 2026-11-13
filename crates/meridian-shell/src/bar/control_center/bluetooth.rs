@@ -204,7 +204,7 @@ impl Bars {
         }
     }
 
-    pub(super) fn bluetooth_view(&self, style: &Style, size: Size) -> View<Message> {
+    pub(super) fn bluetooth_view(&self, size: Size) -> View<Message> {
         let Some(shown) = self.center.bluetooth.shown() else {
             return meridian_toolkit::empty();
         };
@@ -221,7 +221,6 @@ impl Bars {
             ),
         };
         switch_tile(
-            style,
             self.tiles(),
             &Switchable {
                 tinted: self.center.tints(),
@@ -266,10 +265,9 @@ impl Bars {
             })
             .collect();
         page(
-            style,
             &gettext("Bluetooth"),
             Some(
-                switch(style, powered)
+                switch(powered)
                     .on_press(heard(Heard::Switch))
                     .align(Align::End, Align::Center),
             ),

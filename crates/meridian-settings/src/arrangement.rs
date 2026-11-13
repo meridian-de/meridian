@@ -3,7 +3,7 @@
 
 use meridian_displays::arrangement::Setup;
 use meridian_toolkit::{
-    Align, Drag, DragPhase, Placed, Sides, View, boxed_list, empty, label, overlay, style::Style,
+    Align, Drag, DragPhase, Placed, Sides, View, boxed_list, empty, label, overlay, paint,
 };
 
 use crate::window::Message as Shown;
@@ -160,7 +160,7 @@ impl Arrangement {
         })
     }
 
-    pub fn view(&self, style: &Style, told: fn(Message) -> Shown) -> View<Shown> {
+    pub fn view(&self, told: fn(Message) -> Shown) -> View<Shown> {
         let fit = self
             .dragging
             .map(|dragging| dragging.fit)
@@ -203,14 +203,12 @@ impl Arrangement {
                     .key("name"),
             );
             let opacity = if Some(index) == dragged { 0.6 } else { 0.9 };
-            let mut color = style.accent.background;
-            color[3] *= opacity;
             displays.push(
                 overlay(parts)
                     .least(width, height)
                     .most_across(width)
                     .clip()
-                    .fill(color)
+                    .fill(paint::ACCENT.opacity(opacity))
                     .on_drag(move |drag| told(Message::Dragged(index, drag)))
                     .align(Align::Start, Align::Start)
                     .margin(Sides {
@@ -222,7 +220,6 @@ impl Arrangement {
             );
         }
         boxed_list(
-            style,
             false,
             None,
             [overlay(displays)

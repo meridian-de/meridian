@@ -1,10 +1,7 @@
 //! Readings over time as a line, filled under it, drawn by the GPU: the
 //! newest on the right, the oldest leaving on the left.
 
-use meridian_toolkit::{
-    Paint, Segment, Trace, View, overlay, path,
-    style::{Color, alpha},
-};
+use meridian_toolkit::{Paint, Segment, Trace, View, overlay, path};
 
 const LINE_WIDTH: f32 = 1.5;
 const FILL_ALPHA: f32 = 0.25;
@@ -19,17 +16,18 @@ pub fn view<M: 'static>(
     ceiling: f64,
     slots: usize,
     height: f32,
-    color: Color,
+    color: impl Into<Paint>,
 ) -> View<M> {
+    let color = color.into();
     let traced = traced(values, ceiling, slots, height).map(|(line, fill)| {
         [
-            path(fill, Trace::Fill(Paint::Color(alpha(color, FILL_ALPHA)))),
-            path(line, Trace::Line(LINE_WIDTH, Paint::Color(color))),
+            path(fill, Trace::Fill(color.opacity(FILL_ALPHA))),
+            path(line, Trace::Line(LINE_WIDTH, color)),
         ]
     });
     overlay(traced.into_iter().flatten())
         .least(0.0, height)
-        .fill(alpha(color, TRACK_ALPHA))
+        .fill(color.opacity(TRACK_ALPHA))
         .radius(TRACK_RADIUS)
         .clip()
 }

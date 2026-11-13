@@ -8,7 +8,7 @@ use meridian_i18n::{gettext, ngettext_f};
 use meridian_modem::{Lock, Modem};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, action_row, boxed_list, form_dialog, preferences_group,
-    preferences_page, style::Style,
+    preferences_page,
 };
 
 use super::{DIALOG_WIDTH, ask_modem, secret_field};
@@ -189,7 +189,7 @@ impl Pins {
         }
     }
 
-    pub fn dialog(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    pub fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         let form = self.form.as_ref()?;
         let apply = told(Message::Apply);
         let (title, first, description, applied) = match form.kind {
@@ -211,7 +211,6 @@ impl Pins {
         let rows = [
             secret_field(
                 ui,
-                style,
                 "mobile:pin-first",
                 first,
                 &form.first,
@@ -222,7 +221,6 @@ impl Pins {
             ),
             secret_field(
                 ui,
-                style,
                 "mobile:pin-new",
                 gettext("New PIN"),
                 &form.new,
@@ -233,7 +231,6 @@ impl Pins {
             ),
             secret_field(
                 ui,
-                style,
                 "mobile:pin-again",
                 gettext("New PIN Again"),
                 &form.again,
@@ -247,11 +244,10 @@ impl Pins {
             "",
             description,
             None,
-            [boxed_list(style, false, None, rows)],
+            [boxed_list(false, None, rows)],
         )])
         .grows_to(ui.dialog_room());
         Some(form_dialog(
-            style,
             title,
             DIALOG_WIDTH,
             (gettext("Cancel"), told(Message::Close)),
@@ -274,7 +270,7 @@ fn tries_left(tries: Option<u32>) -> String {
 
 /// A group offering to unlock the SIM of `modem`, while it waits for its
 /// PIN or its PUK.
-pub fn locked_group(style: &Style, modem: &Modem) -> Option<View<Shown>> {
+pub fn locked_group(modem: &Modem) -> Option<View<Shown>> {
     let (title, subtitle, unlocked) = match modem.lock {
         Lock::None => return None,
         Lock::Pin => (
@@ -304,10 +300,9 @@ pub fn locked_group(style: &Style, modem: &Modem) -> Option<View<Shown>> {
         "",
         None,
         [boxed_list(
-            style,
             false,
             None,
-            [action_row(style, title, subtitle, [], unlock, None)],
+            [action_row(title, subtitle, [], unlock, None)],
         )],
     ))
 }

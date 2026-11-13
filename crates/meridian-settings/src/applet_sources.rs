@@ -13,7 +13,7 @@ use meridian_applets::{
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
     Answer, Sender, Side, View, action_row, boxed_list, icon, popover_menu, preferences_group,
-    spinner, style::Style,
+    spinner,
 };
 
 use crate::{
@@ -261,7 +261,7 @@ impl Sources {
         });
     }
 
-    pub fn group(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    pub fn group(&self, ui: &Ui) -> View<Shown> {
         let rows: Vec<View<Shown>> = sources::sources(&self.panel)
             .into_iter()
             .map(|source| {
@@ -291,7 +291,6 @@ impl Sources {
                     source.location.clone()
                 };
                 action_row(
-                    style,
                     source.name.clone(),
                     subtitle,
                     [icon(kind, 16.0)],
@@ -311,25 +310,22 @@ impl Sources {
             add = add
                 .popover(
                     Side::Bottom,
-                    popover_menu(
-                        style,
-                        [
-                            (
-                                gettext("Add Git Repository…"),
-                                Shown::Both(Rc::from([
-                                    Shown::Dismiss,
-                                    Shown::Sources(Message::AddRepository),
-                                ])),
-                            ),
-                            (
-                                gettext("Add Folder…"),
-                                Shown::Both(Rc::from([
-                                    Shown::Dismiss,
-                                    Shown::Sources(Message::AddFolder),
-                                ])),
-                            ),
-                        ],
-                    ),
+                    popover_menu([
+                        (
+                            gettext("Add Git Repository…"),
+                            Shown::Both(Rc::from([
+                                Shown::Dismiss,
+                                Shown::Sources(Message::AddRepository),
+                            ])),
+                        ),
+                        (
+                            gettext("Add Folder…"),
+                            Shown::Both(Rc::from([
+                                Shown::Dismiss,
+                                Shown::Sources(Message::AddFolder),
+                            ])),
+                        ),
+                    ]),
                 )
                 .on_popover_dismissed(Shown::Dismiss);
         }
@@ -337,7 +333,7 @@ impl Sources {
             gettext("Sources"),
             gettext("Where applets are found besides the applets folder in your data folder"),
             Some(add.key("add-source")),
-            (!rows.is_empty()).then(|| boxed_list(style, false, None, rows)),
+            (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
         )
         .key("sources")
     }

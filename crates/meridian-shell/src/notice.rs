@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Align, Axis, Drag, DragPhase, Paint, Sides, View, column, entry, icon, label, overlay, picture,
+    Align, Axis, Drag, DragPhase, Sides, View, column, entry, icon, label, overlay, paint, picture,
     row,
     style::{Style, Tier},
 };
@@ -180,7 +180,7 @@ pub fn thrown(dx: f32, width: f32) -> bool {
 /// `notice` drawn `width` wide as `shown` says, what is done with it
 /// told through `heard`.
 pub fn view<M: 'static>(
-    style: &Style,
+    _style: &Style,
     notice: &Notice,
     shown: Shown<'_>,
     width: f32,
@@ -218,7 +218,7 @@ pub fn view<M: 'static>(
                 .align(Align::Start, Align::Start),
         );
     }
-    let buttons = buttons(style, notice, shown, heard);
+    let buttons = buttons(notice, shown, heard);
     if !buttons.is_empty() {
         lines.push(
             row(buttons)
@@ -233,10 +233,10 @@ pub fn view<M: 'static>(
     if let (true, Some(answer), Some((_, placeholder))) =
         (shown.banner, shown.answer, &notice.reply)
     {
-        lines.push(answer_field(style, notice.id, answer, placeholder, heard));
+        lines.push(answer_field(notice.id, answer, placeholder, heard));
     }
-    let dismiss = close(style, gettext("Dismiss"), heard(Heard::Dismiss(notice.id)))
-        .align(Align::End, Align::Start);
+    let dismiss =
+        close(gettext("Dismiss"), heard(Heard::Dismiss(notice.id))).align(Align::End, Align::Start);
     let id = notice.id;
     let dragging = Rc::clone(heard);
     let mut card = overlay([row([
@@ -254,10 +254,9 @@ pub fn view<M: 'static>(
     .margin(PADDING)])
     .radius(RADIUS);
     card = if shown.banner {
-        card.part(style, Tier::Card)
+        card.part(Tier::Card)
     } else {
-        card.fill(Paint::Current(style.controls(style.glass).fill))
-            .inset(style)
+        card.fill(paint::GLASS_CONTROL).inset()
     };
     let dragged = move |drag| dragging(Heard::Dragged(id, drag));
     card = if shown.sideways {
@@ -269,11 +268,11 @@ pub fn view<M: 'static>(
     moved(card, shown, width)
 }
 
-fn close<M: 'static>(style: &Style, tooltip: String, pressed: M) -> View<M> {
+fn close<M: 'static>(tooltip: String, pressed: M) -> View<M> {
     overlay([icon("window-close-symbolic", SYMBOL).align(Align::Center, Align::Center)])
         .least(DISMISS, DISMISS)
         .radius(DISMISS / 2.0)
-        .item_control(style, false)
+        .item_control(false)
         .tooltip(tooltip)
         .on_press(pressed)
 }
@@ -291,7 +290,6 @@ fn moved<M>(card: View<M>, shown: Shown<'_>, width: f32) -> View<M> {
 }
 
 fn buttons<M: 'static>(
-    style: &Style,
     notice: &Notice,
     shown: Shown<'_>,
     heard: &Rc<dyn Fn(Heard) -> M>,
@@ -304,7 +302,6 @@ fn buttons<M: 'static>(
             gettext_f("Copy {code}", &[("code", code)])
         };
         buttons.push(pill(
-            style,
             &text,
             ACTION,
             heard(Heard::Copy(notice.id, code.clone())),
@@ -318,7 +315,6 @@ fn buttons<M: 'static>(
         };
         buttons.push(
             pill(
-                style,
                 &text,
                 ACTION,
                 heard(Heard::OpenLink(notice.id, link.clone())),
@@ -326,22 +322,19 @@ fn buttons<M: 'static>(
             .tooltip(link.clone()),
         );
     }
-    buttons.extend(notice.actions.iter().map(|(key, text)| {
-        pill(
-            style,
-            text,
-            ACTION,
-            heard(Heard::Activate(notice.id, key.clone())),
-        )
-    }));
+    buttons.extend(
+        notice
+            .actions
+            .iter()
+            .map(|(key, text)| pill(text, ACTION, heard(Heard::Activate(notice.id, key.clone())))),
+    );
     if let (true, Some((text, _))) = (shown.banner, &notice.reply) {
-        buttons.push(pill(style, text, ACTION, heard(Heard::Reply(notice.id))));
+        buttons.push(pill(text, ACTION, heard(Heard::Reply(notice.id))));
     }
     buttons
 }
 
 fn answer_field<M: 'static>(
-    style: &Style,
     id: u32,
     answer: &str,
     placeholder: &str,
@@ -356,7 +349,7 @@ fn answer_field<M: 'static>(
             .on_submit(heard(Heard::Send(id)))
             .expand(true, false)
             .align(Align::Fill, Align::Center),
-        pill(style, &gettext("Send"), ACTION, heard(Heard::Send(id))),
+        pill(&gettext("Send"), ACTION, heard(Heard::Send(id))),
     ])
     .spacing(BUTTON_SPACING)
     .margin(Sides {
@@ -367,7 +360,7 @@ fn answer_field<M: 'static>(
 
 /// A pill `height` tall of `text` doing `pressed`, cut short where it is
 /// too long.
-pub fn pill<M: 'static>(style: &Style, text: &str, height: f32, pressed: M) -> View<M> {
+pub fn pill<M: 'static>(text: &str, height: f32, pressed: M) -> View<M> {
     overlay([label(text)
         .font(PILL_FONT)
         .ellipsize()
@@ -380,7 +373,7 @@ pub fn pill<M: 'static>(style: &Style, text: &str, height: f32, pressed: M) -> V
         .align(Align::Center, Align::Center)])
     .least(0.0, height)
     .radius(height / 2.0)
-    .control(style, true)
+    .control(true)
     .on_press(pressed)
 }
 

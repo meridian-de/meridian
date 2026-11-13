@@ -158,13 +158,7 @@ impl Bars {
                 )
             })
             .collect();
-        page(
-            style,
-            &gettext("HDR"),
-            None,
-            Message::Center(Event::Back),
-            list,
-        )
+        page(&gettext("HDR"), None, Message::Center(Event::Back), list)
     }
 
     pub(super) fn peak_title(&self, name: &str, of: usize) -> String {

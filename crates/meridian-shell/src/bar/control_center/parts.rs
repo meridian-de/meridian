@@ -31,33 +31,26 @@ const CHOICE_SPACING: f32 = 9.0;
 const CHOICE_FONT: &str = "Adwaita Sans Semi-Bold 11";
 const CHOICES_SPACING: f32 = 4.0;
 const CHOSEN: Spring = Spring::SWIFT;
-pub(super) fn circle<M: Clone + 'static>(
-    style: &Style,
-    name: &str,
-    tooltip: String,
-    pressed: M,
-) -> View<M> {
+pub(super) fn circle<M: Clone + 'static>(name: &str, tooltip: String, pressed: M) -> View<M> {
     overlay([icon(name, CIRCLE_SYMBOL).align(Align::Center, Align::Center)])
         .least(CIRCLE, CIRCLE)
         .radius(CIRCLE / 2.0)
-        .control(style, true)
+        .control(true)
         .tooltip(tooltip)
         .on_press(pressed)
         .align(Align::Start, Align::Center)
 }
 
 pub(super) fn top_button<M: Clone + 'static>(
-    style: &Style,
     backed: bool,
     name: &str,
     tooltip: String,
     pressed: M,
 ) -> View<M> {
-    top_face(style, backed, icon(name, TOP_SYMBOL), tooltip, pressed)
+    top_face(backed, icon(name, TOP_SYMBOL), tooltip, pressed)
 }
 
 pub(super) fn top_face<M: Clone + 'static>(
-    style: &Style,
     backed: bool,
     face: View<M>,
     tooltip: String,
@@ -67,9 +60,9 @@ pub(super) fn top_face<M: Clone + 'static>(
         .least(TOP_BUTTON, TOP_BUTTON)
         .radius(TOP_BUTTON / 2.0);
     if backed {
-        button.control(style, true)
+        button.control(true)
     } else {
-        button.item_control(style, true)
+        button.item_control(true)
     }
     .tooltip(tooltip)
     .on_press(pressed)
@@ -77,14 +70,13 @@ pub(super) fn top_face<M: Clone + 'static>(
 }
 
 pub(super) fn page<M: Clone + 'static>(
-    style: &Style,
     title: &str,
     end: Option<View<M>>,
     back: M,
     list: Vec<View<M>>,
 ) -> View<M> {
     let mut heading = vec![
-        circle(style, "go-previous-symbolic", gettext("Back"), back),
+        circle("go-previous-symbolic", gettext("Back"), back),
         label(title)
             .font(PAGE_TITLE_FONT)
             .ellipsize()
@@ -139,11 +131,11 @@ pub(super) fn choice<M: Clone + 'static>(
     .least(0.0, CHOICE)
     .radius(CHOICE / 2.0);
     if checked && style.glass {
-        choice.tile_on(style)
+        choice.tile_on()
     } else if checked {
-        choice.chosen(style, false)
+        choice.chosen(false)
     } else {
-        choice.item_control(style, true)
+        choice.item_control(true)
     }
     .on_press(pressed)
     .animate(CHOSEN)

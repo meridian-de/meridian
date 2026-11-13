@@ -9,7 +9,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Image, Sides, View, action_row, boxed_list, column, combo_row, dialog, image, label,
-    preferences_group, preferences_page, style::Style, switch_row,
+    preferences_group, preferences_page, switch_row,
 };
 
 use crate::{
@@ -334,7 +334,7 @@ impl Details {
 
     /// The dialog, once the details are read.
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    pub fn view(&self, ui: &Ui, style: &Style) -> Option<View<Shown>> {
+    pub fn view(&self, ui: &Ui) -> Option<View<Shown>> {
         self.settings.as_ref()?;
         let path = self.path.clone();
         let told = |message: fn(String) -> Message| Shown::Details(message(path.clone()));
@@ -354,13 +354,7 @@ impl Details {
                 bottom: 24.0,
                 left: 24.0,
             });
-            return Some(dialog(
-                style,
-                self.ssid(),
-                0.0,
-                told(Message::CloseShare),
-                content,
-            ));
+            return Some(dialog(self.ssid(), 0.0, told(Message::CloseShare), content));
         }
         let wifi = self.wifi();
         let mut groups = Vec::new();
@@ -395,8 +389,7 @@ impl Details {
             }
             if !rows.is_empty() {
                 groups.push(
-                    preferences_group("", "", None, [boxed_list(style, false, None, rows)])
-                        .key("joined"),
+                    preferences_group("", "", None, [boxed_list(false, None, rows)]).key("joined"),
                 );
             }
         }
@@ -409,7 +402,6 @@ impl Details {
             == Some(1);
         let mut rows = vec![
             switch_row(
-                style,
                 if wifi {
                     gettext("Join Automatically")
                 } else {
@@ -421,7 +413,6 @@ impl Details {
             )
             .key("autoconnect"),
             switch_row(
-                style,
                 gettext("Metered"),
                 gettext("Apps hold back on large downloads"),
                 metered,
@@ -441,7 +432,6 @@ impl Details {
             let picked_path = path.clone();
             rows.push(
                 combo_row(
-                    style,
                     gettext("Private Address"),
                     gettext("What this computer is known as on the network"),
                     &[gettext("Off"), gettext("Fixed"), gettext("Rotating")],
@@ -459,9 +449,8 @@ impl Details {
                 .key("private-address"),
             );
         }
-        groups.push(
-            preferences_group("", "", None, [boxed_list(style, false, None, rows)]).key("joining"),
-        );
+        groups
+            .push(preferences_group("", "", None, [boxed_list(false, None, rows)]).key("joining"));
         let key_management = self
             .value(SECURITY, "key-mgmt")
             .and_then(|key| key.get::<String>());
@@ -484,19 +473,13 @@ impl Details {
                     "",
                     None,
                     [boxed_list(
-                        style,
                         false,
                         None,
                         [
-                            action_row(style, gettext("Password"), shown, [], suffixes, None)
+                            action_row(gettext("Password"), shown, [], suffixes, None)
                                 .key("password"),
-                            button_row(
-                                style,
-                                None,
-                                gettext("Share with a Phone…"),
-                                told(Message::Share),
-                            )
-                            .key("share"),
+                            button_row(None, gettext("Share with a Phone…"), told(Message::Share))
+                                .key("share"),
                         ],
                     )],
                 )
@@ -509,13 +492,12 @@ impl Details {
             gettext("Remove This Connection")
         };
         groups.push(
-            pill(style, forget, Pill::Destructive)
+            pill(forget, Pill::Destructive)
                 .on_press(told(Message::Forget))
                 .align(Align::Center, Align::Center)
                 .key("forget"),
         );
         Some(dialog(
-            style,
             self.title.clone(),
             WIDTH,
             told(Message::Close),

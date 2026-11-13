@@ -2,7 +2,7 @@
 //! menu and the card the program describes.
 
 use meridian_applets::BuiltIn;
-use meridian_toolkit::{View, style::Style};
+use meridian_toolkit::View;
 
 use super::{Message, PROGRAM_KEY, Row, items::Item};
 use crate::{
@@ -129,7 +129,7 @@ impl Row {
         }
     }
 
-    pub(super) fn program_popup(&self, style: &Style, item: &Item) -> Option<View<Message>> {
-        self.programs.get(instance_of(&item.key))?.popup(style)
+    pub(super) fn program_popup(&self, item: &Item) -> Option<View<Message>> {
+        self.programs.get(instance_of(&item.key))?.popup()
     }
 }

@@ -299,18 +299,13 @@ impl Bars {
         }
     }
 
-    pub(in crate::bar::control_center) fn mobile_view(
-        &self,
-        style: &Style,
-        size: Size,
-    ) -> View<Message> {
+    pub(in crate::bar::control_center) fn mobile_view(&self, size: Size) -> View<Message> {
         let network = &self.center.network;
         let Some(modem) = network.tile_modem() else {
             return empty();
         };
         let on = network.data_on();
         switch_tile(
-            style,
             self.tiles(),
             &Switchable {
                 tinted: self.center.tints(),
@@ -354,10 +349,9 @@ impl Bars {
             )
         }));
         page(
-            style,
             &gettext("Mobile Data"),
             Some(
-                switch(style, network.data_on())
+                switch(network.data_on())
                     .on_press(heard(Heard::Switch))
                     .align(Align::End, Align::Center),
             ),

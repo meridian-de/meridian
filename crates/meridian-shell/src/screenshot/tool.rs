@@ -11,7 +11,7 @@ use std::{
 
 use meridian_toolkit::meridian::OutputPictures;
 use meridian_toolkit::{
-    Align, Anchor, Component, CopyError, Cursor, Display as Connection, Image,
+    Align, Anchor, Component, Context, CopyError, Cursor, Display as Connection, Image,
     KeyboardInteractivity, Keystroke, Keysym, Layer, LayerOptions, Output, Phase, Pixels, Sender,
     Side, Sides, Surface, Touch, View, canvas::Color, copy, empty, image, image_part, label, layer,
     overlay, style::Style,
@@ -610,7 +610,8 @@ impl Component for Shots {
         }
     }
 
-    fn view(&self, style: &Style) -> Vec<Surface<Message>> {
+    fn view(&self, cx: &Context) -> Vec<Surface<Message>> {
+        let style = cx.style();
         let mut surfaces: Vec<Surface<Message>> = self
             .tool
             .as_ref()

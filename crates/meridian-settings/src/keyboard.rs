@@ -13,7 +13,7 @@ use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Keysym, Paint, Sender, Sides, View, action_row, boxed_list, column, dialog,
     expander_row, label, overlay, preferences_group, preferences_page, scroll, search_entry,
-    slider, style::Style,
+    slider,
 };
 use serde::Deserialize;
 
@@ -100,14 +100,13 @@ impl Keyboard {
         offered
     }
 
-    fn sources_group(&self, style: &Style) -> View<Shown> {
+    fn sources_group(&self) -> View<Shown> {
         let sources = self.sources();
         let shown = sources.len();
         let change = |change: Edit| Shown::Keyboard(Message::Change(shown, change));
         let mut rows: Vec<View<Shown>> = if sources.is_empty() {
             vec![
                 action_row(
-                    style,
                     gettext("System Default"),
                     gettext("The layout the session was started with"),
                     [],
@@ -136,14 +135,12 @@ impl Keyboard {
                             sources.remove(index);
                         })),
                     ));
-                    action_row(style, self.describe(source), "", [], suffixes, None)
-                        .key(source.clone())
+                    action_row(self.describe(source), "", [], suffixes, None).key(source.clone())
                 })
                 .collect()
         };
         rows.push(
             button_row(
-                style,
                 Some("list-add-symbolic"),
                 gettext("Add Input Source…"),
                 Shown::Keyboard(Message::Adding),
@@ -157,12 +154,12 @@ impl Keyboard {
                  Shift+Super+Space back.",
             ),
             None,
-            [boxed_list(style, false, None, rows)],
+            [boxed_list(false, None, rows)],
         )
         .key("sources")
     }
 
-    fn typing_group(ui: &Ui, style: &Style, keys: &gio::Settings) -> View<Shown> {
+    fn typing_group(ui: &Ui, keys: &gio::Settings) -> View<Shown> {
         let repeat = keys.boolean("repeat");
         let expanded = ui.is_expanded(REPEAT);
         let enable = if repeat {
@@ -174,7 +171,6 @@ impl Keyboard {
             ]))
         };
         let row = expander_row(
-            style,
             gettext("Repeat Keys"),
             gettext("A held key types again and again"),
             [],
@@ -182,12 +178,11 @@ impl Keyboard {
             Shown::Expand(REPEAT.to_owned(), !expanded),
             Some((repeat, enable)),
             [
-                milliseconds(ui, style, keys, "delay", gettext("Delay"), DELAY, false),
+                milliseconds(ui, keys, "delay", gettext("Delay"), DELAY, false),
                 // The key holds the time between repeats; faster is to the
                 // right.
                 milliseconds(
                     ui,
-                    style,
                     keys,
                     "repeat-interval",
                     gettext("Speed"),
@@ -201,7 +196,7 @@ impl Keyboard {
             gettext("Typing"),
             "",
             None,
-            [boxed_list(style, false, None, [row])],
+            [boxed_list(false, None, [row])],
         )
         .key("typing")
     }
@@ -252,18 +247,17 @@ impl Page for Keyboard {
         }
     }
 
-    fn view(&self, ui: &Ui, style: &Style) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         if self.sources.is_some() {
-            groups.push(self.sources_group(style));
+            groups.push(self.sources_group());
         }
         if let Some(keys) = &self.keys {
-            groups.push(Self::typing_group(ui, style, keys));
+            groups.push(Self::typing_group(ui, keys));
         }
         let mut on_screen = Vec::new();
         if let Some(behaviour) = &self.behaviour {
             on_screen.push(switch(
-                style,
                 behaviour,
                 "on-screen-keyboard-opens",
                 gettext("Open Automatically"),
@@ -272,7 +266,6 @@ impl Page for Keyboard {
         }
         if let Some(keyboard) = &self.on_screen {
             on_screen.push(switch(
-                style,
                 keyboard,
                 "number-row",
                 gettext("Number Row"),
@@ -283,28 +276,24 @@ impl Page for Keyboard {
             ));
             on_screen.extend([
                 switch(
-                    style,
                     keyboard,
                     "glide",
                     gettext("Glide Typing"),
                     gettext("A finger moving across the letters types a word"),
                 ),
                 switch(
-                    style,
                     keyboard,
                     "glide-trail",
                     gettext("Glide Trail"),
                     gettext("A line follows the gliding finger"),
                 ),
                 switch(
-                    style,
                     keyboard,
                     "completions",
                     gettext("Word Suggestions"),
                     gettext("Words a typed one may become, over the keys"),
                 ),
                 switch(
-                    style,
                     keyboard,
                     "autocorrect",
                     gettext("Autocorrect"),
@@ -313,16 +302,15 @@ impl Page for Keyboard {
             ]);
         }
         if !on_screen.is_empty() {
-            groups
-                .push(group(style, gettext("On-Screen Keyboard"), "", on_screen).key("on-screen"));
+            groups.push(group(gettext("On-Screen Keyboard"), "", on_screen).key("on-screen"));
         }
         if let Some(keyboard) = &self.on_screen {
-            groups.extend(own_words_group(style, keyboard));
+            groups.extend(own_words_group(keyboard));
         }
         preferences_page(groups)
     }
 
-    fn dialog(&self, _: &Ui, style: &Style) -> Option<View<Shown>> {
+    fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         let search = self.adding.as_ref()?;
         let offered = self.offered(search);
         let first = offered.first().map(|(_, id)| (*id).to_owned());
@@ -363,7 +351,6 @@ impl Page for Keyboard {
                 .map(|id| Shown::Keyboard(Message::Add(id)))
         });
         Some(dialog(
-            style,
             gettext("Add Input Source"),
             ADD_WIDTH,
             Shown::Keyboard(Message::Close),
@@ -372,14 +359,13 @@ impl Page for Keyboard {
     }
 }
 
-fn own_words_group(style: &Style, keyboard: &gio::Settings) -> Option<View<Shown>> {
+fn own_words_group(keyboard: &gio::Settings) -> Option<View<Shown>> {
     let words = own_words(keyboard);
     if words.is_empty() {
         return None;
     }
     let rows = words.into_iter().map(|word| {
         action_row(
-            style,
             word.clone(),
             "",
             [],
@@ -394,7 +380,6 @@ fn own_words_group(style: &Style, keyboard: &gio::Settings) -> Option<View<Shown
     });
     Some(
         group(
-            style,
             gettext("Your Words"),
             gettext(
                 "Held on the words over the on-screen keys to keep them. They are glided, \
@@ -416,7 +401,6 @@ fn own_words(keyboard: &gio::Settings) -> Vec<String> {
 
 fn milliseconds(
     ui: &Ui,
-    style: &Style,
     settings: &gio::Settings,
     key: &'static str,
     title: String,
@@ -429,11 +413,10 @@ fn milliseconds(
     let share = share.clamp(0.0, 1.0) as f32;
     let written = settings.clone();
     action_row(
-        style,
         title,
         "",
         [],
-        [slider(style, share, ui.is_held(key), move |share, held| {
+        [slider(share, ui.is_held(key), move |share, held| {
             let share = f64::from(share);
             let share = if inverted { 1.0 - share } else { share };
             #[expect(

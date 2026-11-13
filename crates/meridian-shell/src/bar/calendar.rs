@@ -7,9 +7,8 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Paint, Sides, View, column, empty, grid, icon, label, menu_card, overlay, row,
-    style::{DIM, Style},
-    swatch,
+    Align, Paint, Sides, View, column, empty, grid, icon, label, menu_card, overlay, paint, row,
+    style::DIM, swatch,
 };
 
 use super::{
@@ -200,7 +199,7 @@ impl Bars {
         })
     }
 
-    pub(super) fn calendar_card(&self, style: &Style) -> View<Message> {
+    pub(super) fn calendar_card(&self) -> View<Message> {
         let Some(now) = &self.now else {
             return empty();
         };
@@ -227,13 +226,13 @@ impl Bars {
             bottom: DATE_BELOW,
             ..beside
         });
-        let mut parts = vec![weekday, date, self.heading(style), self.month_grid(style)];
-        parts.extend(self.agenda(style));
-        parts.extend(self.cities(style, now));
-        menu_card(style, column(parts).margin(CARD_PADDING))
+        let mut parts = vec![weekday, date, self.heading(), self.month_grid()];
+        parts.extend(self.agenda());
+        parts.extend(self.cities(now));
+        menu_card(column(parts).margin(CARD_PADDING))
     }
 
-    fn heading(&self, style: &Style) -> View<Message> {
+    fn heading(&self) -> View<Message> {
         // Translators: a month and its year, as strftime writes them.
         let title = self
             .calendar
@@ -253,7 +252,7 @@ impl Bars {
                 .align(Align::Center, Align::Center)])
             .least(CONTROL, CONTROL)
             .radius(CONTROL / 2.0)
-            .control(style, true)
+            .control(true)
             .focusable(false)
             .on_press(pressed)
             .align(Align::Start, Align::Center)
@@ -283,7 +282,7 @@ impl Bars {
         })
     }
 
-    fn month_grid(&self, style: &Style) -> View<Message> {
+    fn month_grid(&self) -> View<Message> {
         let calendar = &self.calendar;
         let Some(first) = calendar.first.clone() else {
             return empty();
@@ -343,7 +342,6 @@ impl Bars {
                     .is_some_and(|next| calendar.read.iter().any(|event| event.on(&date, &next)));
                 cells.push(
                     day(
-                        style,
                         date.day_of_month(),
                         DayIs {
                             today: ymd == today,
@@ -360,7 +358,7 @@ impl Bars {
         grid(cells).align(Align::Center, Align::Start)
     }
 
-    fn agenda(&self, style: &Style) -> Option<View<Message>> {
+    fn agenda(&self) -> Option<View<Message>> {
         let calendar = &self.calendar;
         let chosen = calendar.chosen.as_ref()?;
         let next = chosen.add_days(1).ok()?;
@@ -402,10 +400,10 @@ impl Bars {
                 .margin(ROW_PADDING)
             })
             .collect();
-        (!rows.is_empty()).then(|| block(style, rows))
+        (!rows.is_empty()).then(|| block(rows))
     }
 
-    fn cities(&self, style: &Style, now: &glib::DateTime) -> Option<View<Message>> {
+    fn cities(&self, now: &glib::DateTime) -> Option<View<Message>> {
         let zones = self
             .settings
             .as_ref()
@@ -459,7 +457,7 @@ impl Bars {
                 )
             })
             .collect();
-        (!rows.is_empty()).then(|| block(style, rows))
+        (!rows.is_empty()).then(|| block(rows))
     }
 }
 
@@ -471,7 +469,7 @@ struct DayIs {
     busy: bool,
 }
 
-fn day(style: &Style, number: i32, is: DayIs, index: i32) -> View<Message> {
+fn day(number: i32, is: DayIs, index: i32) -> View<Message> {
     let mut content = vec![
         label(number.to_string())
             .font(if is.today { TODAY_FONT } else { DAY_FONT })
@@ -497,15 +495,14 @@ fn day(style: &Style, number: i32, is: DayIs, index: i32) -> View<Message> {
         .on_press(Message::Choose(index))
         .margin(Sides::all(DAY_MARGIN));
     let day = if is.today {
-        day.chosen(style, true).inset(style)
+        day.chosen(true).inset()
     } else if is.chosen {
-        let shades = style.controls(false);
-        day.fill(Paint::Current(shades.hover))
-            .hovered_fill(Paint::Current(shades.hover))
-            .pressed_fill(Paint::Current(shades.pressed))
-            .inset(style)
+        day.fill(paint::CONTROL_HOVER)
+            .hovered_fill(paint::CONTROL_HOVER)
+            .pressed_fill(paint::CONTROL_PRESSED)
+            .inset()
     } else {
-        day.item_control(style, true)
+        day.item_control(true)
     };
     if is.other_month && !is.today {
         day.opacity(OTHER_MONTH)
@@ -514,7 +511,7 @@ fn day(style: &Style, number: i32, is: DayIs, index: i32) -> View<Message> {
     }
 }
 
-fn block(style: &Style, rows: Vec<View<Message>>) -> View<Message> {
+fn block(rows: Vec<View<Message>>) -> View<Message> {
     column(rows)
         .margin(Sides {
             top: BLOCK_INSIDE,
@@ -522,19 +519,19 @@ fn block(style: &Style, rows: Vec<View<Message>>) -> View<Message> {
             bottom: BLOCK_INSIDE,
             left: 0.0,
         })
-        .wrap_block(style)
+        .wrap_block()
 }
 
 trait Block {
-    fn wrap_block(self, style: &Style) -> Self;
+    fn wrap_block(self) -> Self;
 }
 
 impl Block for View<Message> {
-    fn wrap_block(self, style: &Style) -> Self {
+    fn wrap_block(self) -> Self {
         overlay([self])
             .radius(BLOCK_RADIUS)
-            .fill(Paint::Current(style.controls(style.glass).fill))
-            .inset(style)
+            .fill(paint::GLASS_CONTROL)
+            .inset()
             .margin(Sides {
                 top: BLOCK_ABOVE,
                 ..Sides::default()

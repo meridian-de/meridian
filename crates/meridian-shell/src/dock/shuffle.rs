@@ -8,7 +8,6 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Carried, Carry, CarryPhase, DragPhase, Dropped, Lifting, Spring, View, overlay,
-    style::Style,
 };
 
 use super::{
@@ -443,7 +442,6 @@ impl Row {
 
     pub(super) fn drag_icon(
         &self,
-        style: &Style,
         item: &Item,
         grown: f32,
     ) -> impl Fn(&Lifting) -> View<Message> + 'static {
@@ -453,7 +451,7 @@ impl Row {
         let room = (size * (grown - 1.0)).ceil().max(0.0);
         let above = REMOVE_ROOM.max(room);
         let width = (size + 2.0 * room).max(REMOVE_WIDTH);
-        let (face, pinned, style) = (item.face.clone(), item.pinned, *style);
+        let (face, pinned) = (item.face.clone(), item.pinned);
         let (along, across) = item.size(image, factor);
         let middle = (along / 2.0, items::icon_middle(image, factor));
         let edge = self.edge();
@@ -483,7 +481,7 @@ impl Row {
             ];
             if pinned {
                 layers.push(
-                    items::name_pill(&style, &gettext("Remove"))
+                    items::name_pill(&gettext("Remove"))
                         .opacity(if lifting.taken { 0.0 } else { 1.0 })
                         .animate(Spring::QUICK)
                         .align(Align::Center, Align::Start)
@@ -501,13 +499,7 @@ impl Row {
 
     /// `view`, the icon of `item` drawn `scale` times as large as it is
     /// laid out, carried off by a drag while it is a pinned or running app.
-    pub(super) fn carrying(
-        &self,
-        style: &Style,
-        item: &Item,
-        scale: f32,
-        view: View<Message>,
-    ) -> View<Message> {
+    pub(super) fn carrying(&self, item: &Item, scale: f32, view: View<Message>) -> View<Message> {
         if item.kind != Kind::App || item.app.is_none() {
             return view;
         }
@@ -515,7 +507,7 @@ impl Row {
         let grown = (scale / rest).max(1.0);
         let key = item.key.clone();
         let carried = view
-            .carries(item.key.clone(), self.drag_icon(style, item, grown))
+            .carries(item.key.clone(), self.drag_icon(item, grown))
             .on_drag(move |drag| match drag.phase {
                 DragPhase::Began | DragPhase::Moved => {
                     Message::Lifted(key.clone(), drag.x - drag.dx, drag.y - drag.dy)

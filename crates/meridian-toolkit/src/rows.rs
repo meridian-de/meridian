@@ -1,9 +1,11 @@
 //! The rows a boxed list is made of: a field under its title, a switch,
 //! a choice among a few.
 
-use meridian_canvas::Point;
 use crate::i18n::gettext;
-use meridian_style::{DIM, DISABLED, Scheme, Style, Tier};
+use meridian_canvas::Point;
+use meridian_style::{DIM, DISABLED, Scheme, Tier};
+
+use crate::paint;
 
 use crate::{
     access::Role,
@@ -44,7 +46,7 @@ const MENU_ROW: f32 = 37.0;
 const MENU_ROW_SIDES: f32 = 12.0;
 const MENU_ROW_RADIUS: f32 = 6.0;
 
-fn line<M>(style: &Style, content: View<M>, pressed: Option<M>) -> View<M> {
+fn line<M>(content: View<M>, pressed: Option<M>) -> View<M> {
     let line = overlay([content.least(0.0, ROW).margin(Sides {
         top: ROW_ENDS,
         right: ROW_SIDES,
@@ -54,9 +56,8 @@ fn line<M>(style: &Style, content: View<M>, pressed: Option<M>) -> View<M> {
     let Some(pressed) = pressed else {
         return line;
     };
-    let shades = style.list_row();
-    line.hovered_fill(Paint::Current(shades.hover))
-        .pressed_fill(Paint::Current(shades.pressed))
+    line.hovered_fill(paint::LIST_ROW_HOVER)
+        .pressed_fill(paint::LIST_ROW_PRESSED)
         .on_press(pressed)
 }
 
@@ -64,7 +65,6 @@ fn line<M>(style: &Style, content: View<M>, pressed: Option<M>) -> View<M> {
 /// empty, `prefixes` before them and `suffixes` after; pressed, it tells
 /// `pressed`. The title and subtitle are what they say, never markup.
 pub fn action_row<M>(
-    style: &Style,
     title: impl Into<String>,
     subtitle: impl Into<String>,
     prefixes: impl IntoIterator<Item = View<M>>,
@@ -83,7 +83,7 @@ pub fn action_row<M>(
             .map(|suffix| suffix.align(Align::Center, Align::Center)),
     );
     let pressed_row = pressed.is_some();
-    let line = line(style, row(parts).spacing(ROW_SPACING), pressed);
+    let line = line(row(parts).spacing(ROW_SPACING), pressed);
     // A row pressed is a button; one that is not holds what is pressed in
     // it under its title.
     let line = if pressed_row {
@@ -125,7 +125,6 @@ pub fn suffix<M>(content: View<M>) -> View<M> {
 /// over it, smaller, otherwise. A pencil marks it while it has not the
 /// focus, which shows round the row.
 pub fn entry_row<M>(
-    style: &Style,
     title: impl Into<String>,
     focused: bool,
     empty: bool,
@@ -159,7 +158,6 @@ pub fn entry_row<M>(
     let pencil =
         (!focused).then(|| suffix(icon("document-edit-symbolic", SUFFIX_ICON)).key("pencil"));
     line(
-        style,
         row([editable].into_iter().chain(pencil).chain(suffixes)).spacing(6.0),
         None,
     )
@@ -169,7 +167,6 @@ pub fn entry_row<M>(
 /// A row with its `title`, its `subtitle` unless empty, and a switch,
 /// `on` or off, which pressing the row flips, telling `flipped`.
 pub fn switch_row<M: Clone>(
-    style: &Style,
     title: impl Into<String>,
     subtitle: impl Into<String>,
     on: bool,
@@ -177,8 +174,7 @@ pub fn switch_row<M: Clone>(
 ) -> View<M> {
     let (title, subtitle) = (title.into(), subtitle.into());
     line(
-        style,
-        row([titles(title.clone(), subtitle.clone()), switch(style, on)]).spacing(ROW_SPACING),
+        row([titles(title.clone(), subtitle.clone()), switch(on)]).spacing(ROW_SPACING),
         Some(flipped),
     )
     .feels(Feel::Control)
@@ -196,7 +192,6 @@ pub fn switch_row<M: Clone>(
     reason = "what the row shows and what it tells"
 )]
 pub fn combo_row<M: Clone + 'static>(
-    style: &Style,
     title: impl Into<String>,
     subtitle: impl Into<String>,
     choices: &[String],
@@ -233,8 +228,8 @@ pub fn combo_row<M: Clone + 'static>(
             })])
             .least(0.0, MENU_ROW)
             .radius(MENU_ROW_RADIUS)
-            .hovered_fill(Paint::Current(style.row_hover()))
-            .pressed_fill(Paint::Current(style.list_row().pressed))
+            .hovered_fill(paint::ROW_HOVER)
+            .pressed_fill(paint::LIST_ROW_PRESSED)
             .on_press(picked(at))
             .role(Role::MenuItemRadio)
             .toggled(at == chosen);
@@ -244,12 +239,12 @@ pub fn combo_row<M: Clone + 'static>(
         .arrows()
         .role(Role::Menu);
         value = value
-            .popover(Side::Bottom, popover_card(style, menu))
+            .popover(Side::Bottom, popover_card(menu))
             .on_popover_dismissed(dismissed);
     }
     let (title, subtitle) = (title.into(), subtitle.into());
     let content = row([titles(title.clone(), subtitle.clone()), value]).spacing(ROW_SPACING);
-    line(style, content, Some(opened))
+    line(content, Some(opened))
         .role(Role::ComboBox)
         .accessible_name(title)
         .accessible_description(subtitle)
@@ -258,19 +253,16 @@ pub fn combo_row<M: Clone + 'static>(
 }
 
 /// `list` on the card of a menu popped over what opened it.
-pub fn popover_card<M>(style: &Style, list: View<M>) -> View<M> {
+pub fn popover_card<M>(list: View<M>) -> View<M> {
     overlay([list.margin(Sides::all(MENU_PADDING))])
         .least(MENU_WIDTH, 0.0)
         .radius(MENU_RADIUS)
-        .part(style, Tier::Menu)
+        .part(Tier::Menu)
 }
 
 /// A menu of `items` to pop over what opened it, each telling its message
 /// as it is pressed.
-pub fn popover_menu<M: 'static>(
-    style: &Style,
-    items: impl IntoIterator<Item = (String, M)>,
-) -> View<M> {
+pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) -> View<M> {
     let list = column(items.into_iter().map(|(text, pressed)| {
         overlay([label(text)
             .align(Align::Start, Align::Center)
@@ -282,14 +274,14 @@ pub fn popover_menu<M: 'static>(
             })])
         .least(0.0, MENU_ROW)
         .radius(MENU_ROW_RADIUS)
-        .hovered_fill(Paint::Current(style.row_hover()))
-        .pressed_fill(Paint::Current(style.list_row().pressed))
+        .hovered_fill(paint::ROW_HOVER)
+        .pressed_fill(paint::LIST_ROW_PRESSED)
         .on_press(pressed)
         .role(Role::MenuItem)
     }))
     .arrows()
     .role(Role::Menu);
-    popover_card(style, list)
+    popover_card(list)
 }
 
 /// How tall the list of a combo row with a search is at most.
@@ -313,7 +305,6 @@ const CHOICE_ICON: f32 = 24.0;
     reason = "what the row shows and what it tells"
 )]
 pub fn search_combo_row<M: Clone + 'static>(
-    style: &Style,
     title: impl Into<String>,
     choices: &[Choice],
     chosen: Option<usize>,
@@ -365,8 +356,8 @@ pub fn search_combo_row<M: Clone + 'static>(
                 })])
                 .least(0.0, MENU_ROW)
                 .radius(MENU_ROW_RADIUS)
-                .hovered_fill(Paint::Current(style.row_hover()))
-                .pressed_fill(Paint::Current(style.list_row().pressed))
+                .hovered_fill(paint::ROW_HOVER)
+                .pressed_fill(paint::LIST_ROW_PRESSED)
                 .on_press(picked(at))
                 .role(Role::MenuItemRadio)
                 .toggled(Some(at) == chosen)
@@ -384,7 +375,7 @@ pub fn search_combo_row<M: Clone + 'static>(
         let card = overlay([menu])
             .least(SEARCHED_MENU_WIDTH, 0.0)
             .radius(MENU_RADIUS)
-            .part(style, Tier::Menu);
+            .part(Tier::Menu);
         arrow = arrow
             .popover(Side::Bottom, card)
             .on_popover_dismissed(dismissed);
@@ -399,7 +390,7 @@ pub fn search_combo_row<M: Clone + 'static>(
     .align(Align::End, Align::Center);
     let title: String = title.into();
     let content = row([titles(title.clone(), String::new()), value]).spacing(ROW_SPACING);
-    let line = line(style, content, several.then_some(opened))
+    let line = line(content, several.then_some(opened))
         .accessible_name(title)
         .accessible_value(shown.map(|shown| shown.name.clone()).unwrap_or_default());
     if several {
@@ -472,7 +463,6 @@ impl Steps {
     reason = "what the row shows and what it tells"
 )]
 pub fn spin_row<M: Clone + 'static>(
-    style: &Style,
     title: impl Into<String>,
     subtitle: impl Into<String>,
     text: &str,
@@ -524,7 +514,7 @@ pub fn spin_row<M: Clone + 'static>(
         button("list-add-symbolic", value + steps.step, value < steps.upper),
     ])
     .spacing(SPIN_SPACING);
-    line(style, content, None).focus_within()
+    line(content, None).focus_within()
 }
 
 fn step_name(icon: &str) -> String {
@@ -618,7 +608,6 @@ pub fn spin_button<M: Clone + 'static>(
     reason = "what the row shows and what it tells"
 )]
 pub fn expander_row<M: Clone>(
-    style: &Style,
     title: impl Into<String>,
     subtitle: impl Into<String>,
     prefixes: impl IntoIterator<Item = View<M>>,
@@ -633,7 +622,7 @@ pub fn expander_row<M: Clone>(
     let mut suffixes = Vec::new();
     if let Some((on, flipped)) = enable {
         suffixes.push(
-            switch(style, on)
+            switch(on)
                 .on_press(flipped)
                 .accessible_name(title.clone())
                 .key("enable"),
@@ -649,12 +638,11 @@ pub fn expander_row<M: Clone>(
     )
     .key("arrow");
     suffixes.push(if expanded {
-        arrow.foreground(style.accent.color)
+        arrow.foreground(paint::ACCENT_TEXT)
     } else {
         arrow
     });
     let header = action_row(
-        style,
         title,
         subtitle,
         prefixes,
@@ -671,7 +659,7 @@ pub fn expander_row<M: Clone>(
         parts.push(
             empty()
                 .least(0.0, 1.0)
-                .fill(style.list.separator)
+                .fill(paint::LIST_SEPARATOR)
                 .key(("line", at)),
         );
         parts.push(row.fill(Paint::Current(NESTED)).key(("row", at)));
@@ -717,14 +705,15 @@ pub fn search_entry<M: 'static>(
 /// A toggle group: a few `toggles` side by side in a faint pill, the
 /// one `chosen` raised on a card; each tells its message as it is pressed.
 pub fn toggle_group<M: Clone>(
-    style: &Style,
     toggles: impl IntoIterator<Item = (View<M>, String, M)>,
     chosen: Option<usize>,
 ) -> View<M> {
-    let raised = match style.scheme {
-        Scheme::Light => [1.0, 1.0, 1.0, 1.0],
-        Scheme::Dark => [1.0, 1.0, 1.0, 0.2],
-    };
+    let raised = Paint::styled(|style| {
+        Paint::Color(match style.scheme {
+            Scheme::Light => [1.0, 1.0, 1.0, 1.0],
+            Scheme::Dark => [1.0, 1.0, 1.0, 0.2],
+        })
+    });
     row(toggles
         .into_iter()
         .enumerate()
@@ -769,8 +758,6 @@ pub fn toggle_group<M: Clone>(
 
 #[cfg(test)]
 mod tests {
-    use meridian_style::{Choices, Style};
-
     use super::{SPIN_BUTTON, Steps, spin_row};
     use crate::{draw::drawn, tree::Node, view::Key};
 
@@ -783,9 +770,7 @@ mod tests {
 
     #[test]
     fn a_spin_rows_buttons_are_round_in_a_row_of_two_lines() {
-        let style = Style::new(Choices::default());
         let row = spin_row(
-            &style,
             "Room Between Tiled Windows",
             "In pixels",
             "8",
