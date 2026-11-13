@@ -56,6 +56,10 @@ The Themes page sets the icon theme, the theme of GTK 3 apps, and the cursor:
 its theme, shown as tiles of each theme's pointer, hand and text cursor, and its
 size. "Different in Dark Style" gives each style a cursor theme of its own.
 
+Meridian has an icon theme of its own, called Meridian, which a Meridian
+session uses until another is picked. For an icon it has none of, apps take
+the one the other installed themes have.
+
 ## Fonts
 
 The Fonts page sets the interface, document, monospace and titlebar fonts, each

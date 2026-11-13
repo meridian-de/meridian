@@ -174,6 +174,8 @@ install:
     # The desktop's own icons, found by name as the compositor draws its
     # components' views.
     for icon in data/icons/*.svg; do install -Dm644 $icon {{datadir}}/icons/hicolor/scalable/actions/$(basename $icon); done
+    # Meridian's icon theme, the session's default.
+    (cd data/icons/Meridian && find . -type f) | while read -r file; do install -Dm644 data/icons/Meridian/$file {{datadir}}/icons/Meridian/$file; done
     # Spiral's menu of a picture offers to set it as the wallpaper.
     mkdir -p {{datadir}}/spiral/item-menu
     {{translated}} data/item-menu/meridian-wallpaper.desktop.in | {{paths}} > {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
@@ -187,6 +189,7 @@ install:
     [ -n "{{destdir}}" ] || glib-compile-schemas {{datadir}}/glib-2.0/schemas
     [ -n "{{destdir}}" ] || update-desktop-database -q {{datadir}}/applications || true
     [ -n "{{destdir}}" ] || gtk-update-icon-cache -qtf {{datadir}}/icons/hicolor || true
+    [ -n "{{destdir}}" ] || gtk-update-icon-cache -qtf {{datadir}}/icons/Meridian || true
     [ -n "{{destdir}}" ] || { systemd-sysusers meridian-dm.conf && systemd-tmpfiles --create meridian-dm.conf && systemctl daemon-reload; } || true
     # Root's part of prioritizing VRAM for the focused app, restarted onto the
     # build just installed; on a kernel without the dmem controller it is
@@ -211,6 +214,7 @@ uninstall:
     rm -f {{datadir}}/wayland-sessions/meridian.desktop {{datadir}}/applications/org.meridian.Settings.desktop {{datadir}}/applications/org.meridian.Stream.desktop {{datadir}}/applications/meridian-mimeapps.list
     rm -f {{datadir}}/spiral/item-menu/meridian-wallpaper.desktop
     rm -f {{datadir}}/icons/hicolor/scalable/apps/screen-time-symbolic.svg
+    rm -rf {{datadir}}/icons/Meridian
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
     rm -f '{{userunitdir}}/session-meridian\x2dapplets.slice'
     for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal meridian-stream; do rm -f {{userunitdir}}/$part.service; done
