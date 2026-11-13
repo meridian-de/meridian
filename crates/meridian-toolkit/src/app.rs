@@ -478,6 +478,53 @@ impl<M: 'static> Sender<M> {
     }
 }
 
+impl<M: 'static> Sender<M> {
+    /// Runs `work` on the thread's main context and tells the component
+    /// what it comes to, unless the task is dropped first.
+    pub fn spawn(&self, work: impl Future<Output = M> + 'static) -> Task {
+        let sender = self.clone();
+        Task(Some(glib::spawn_future_local(async move {
+            sender.send(work.await);
+        })))
+    }
+
+    /// Runs `work`, which blocks, on a thread of the pool and tells the
+    /// component what it comes to, unless the task is dropped first: the
+    /// thread still runs it to its end. A panic there goes on here.
+    pub fn spawn_blocking(&self, work: impl FnOnce() -> M + Send + 'static) -> Task
+    where
+        M: Send,
+    {
+        let done = gio::spawn_blocking(work);
+        self.spawn(async move {
+            match done.await {
+                Ok(message) => message,
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        })
+    }
+}
+
+/// Work telling its component what it comes to, stopped once dropped
+/// unless let go of with [`Task::detach`].
+#[must_use = "dropped, the task is stopped"]
+pub struct Task(Option<glib::JoinHandle<()>>);
+
+impl Task {
+    /// Lets it run to its end, kept or not.
+    pub fn detach(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        if let Some(running) = self.0.take() {
+            running.abort();
+        }
+    }
+}
+
 fn arm_for_next_minute(clock: &OwnedFd) -> rustix::io::Result<()> {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
     let next = rustix::time::Timespec {

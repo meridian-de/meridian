@@ -45,7 +45,9 @@ mod view;
 mod widgets;
 
 pub use access::Role;
-pub use app::{App, Component, Context, Sender, Surface, Timer, copy, layer, lock_surface, window};
+pub use app::{
+    App, Component, Context, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
+};
 pub use avatar::avatar;
 pub use controls::{
     Charge, Tint, balance_slider, battery, boxed_list, card_button, card_slider, check, level,

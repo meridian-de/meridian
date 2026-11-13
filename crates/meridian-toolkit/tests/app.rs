@@ -13,7 +13,7 @@ use meridian_toolkit::meridian::{LayerTold, OutputPictures};
 use meridian_toolkit::{
     Align, Anchor, App, Axis, BoxShadow, Carried, Component, Context, CopyError, Display, Drag,
     DragPhase, Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels,
-    Placed, Secret, Sender, SessionLock, Side, Spring, Surface, Timer, WindowControl,
+    Placed, Secret, Sender, SessionLock, Side, Spring, Surface, Task, Timer, WindowControl,
     WindowOptions, WindowState,
     canvas::Point,
     column, copy, empty, entry, grid, icon, image, image_part, label, layer, layer as layer_of,
@@ -188,6 +188,60 @@ fn a_part_mapped_into_its_parent_tells_the_parent_its_messages() {
             compositor.release();
             run_until("told down", || app.with(|steps| steps.0.len()) == 2);
             assert_eq!(app.with(|steps| steps.0.clone()), [Step::Up, Step::Down]);
+        })
+        .unwrap();
+}
+
+struct Spawned {
+    told: Vec<&'static str>,
+    _kept: Task,
+}
+
+impl Component for Spawned {
+    type Message = &'static str;
+
+    fn update(&mut self, told: &'static str) {
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<&'static str>> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn spawned_work_tells_what_it_comes_to_unless_its_task_is_dropped() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |sender| {
+                let after = |ms, told| async move {
+                    glib::timeout_future(Duration::from_millis(ms)).await;
+                    told
+                };
+                drop(sender.spawn(after(10, "dropped")));
+                sender.spawn(after(60, "late")).detach();
+                sender
+                    .spawn_blocking(|| {
+                        std::thread::sleep(Duration::from_millis(20));
+                        "blocking"
+                    })
+                    .detach();
+                Spawned {
+                    told: Vec::new(),
+                    _kept: sender.spawn(after(0, "kept")),
+                }
+            });
+            run_until("the late one told", || {
+                app.with(|spawned| spawned.told.contains(&"late"))
+            });
+            assert_eq!(
+                app.with(|spawned| spawned.told.clone()),
+                ["kept", "blocking", "late"]
+            );
         })
         .unwrap();
 }
