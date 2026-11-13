@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions, Surface,
-    Widget, empty, layer, navigation, split_view, tab_bar, view_switcher,
+    Anchor, App, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
+    Surface, Widget, empty, layer, navigation, path_bar, split_view, tab_bar, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -223,6 +223,59 @@ fn a_tab_is_shown_and_closed() {
             assert_eq!(told(2), Tabbed::Close(1));
             compositor.middle_click(30, 20);
             assert_eq!(told(3), Tabbed::Close(0));
+        })
+        .unwrap();
+}
+
+#[derive(Default)]
+struct Located {
+    opened: Vec<usize>,
+}
+
+impl Component for Located {
+    type Message = usize;
+
+    fn update(&mut self, at: usize) {
+        self.opened.push(at);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<usize>> {
+        let crumbs = [
+            (Some("folder-symbolic"), "Home"),
+            (None, "Documents"),
+            (None, "Notes"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(at, (icon, name))| Crumb {
+            icon: icon.map(str::to_owned),
+            name: name.to_owned(),
+            open: at,
+        })
+        .collect();
+        vec![layer("path", options(), path_bar(crumbs))]
+    }
+}
+
+#[test]
+fn a_step_of_the_path_is_opened() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let bare = compositor.screenshot().pixel(200, 150);
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Located::default());
+            run_until("the path", || {
+                compositor.screenshot().pixel(200, 150) != bare
+            });
+            for key in ["Tab", "Return", "Tab", "Return"] {
+                compositor.tap(key);
+            }
+            run_until("two steps opened", || {
+                app.with(|located| located.opened.clone()) == [0, 1]
+            });
         })
         .unwrap();
 }

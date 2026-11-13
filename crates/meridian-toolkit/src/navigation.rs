@@ -31,6 +31,7 @@ const TAB_HEIGHT: f32 = crate::button::REGULAR;
 const TAB_LEAST: f32 = 120.0;
 const TAB_MOST: f32 = 220.0;
 const TAB_CLOSE: f32 = 26.0;
+const CRUMB_ARROW: f32 = 12.0;
 
 /// `stacked` pages shown one over another, the last on top. Each one
 /// pushed has a back button at its top left; it, a finger or the pointer
@@ -228,4 +229,47 @@ pub fn tab_bar<M: Clone + 'static>(
     .part(Tier::Bar)
     .role(Role::TabList)
     .align(Align::Fill, Align::Start)
+}
+
+/// A step of a path bar: its name, shown with its icon when it has one,
+/// and what a press on it tells.
+pub struct Crumb<M> {
+    pub icon: Option<String>,
+    pub name: String,
+    pub open: M,
+}
+
+/// Where a page is, as the steps leading to it on a capsule, the last
+/// the page itself; scrolled across to its end when they do not fit.
+pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
+    let last = crumbs.len().saturating_sub(1);
+    let path: Vec<&str> = crumbs.iter().map(|crumb| crumb.name.as_str()).collect();
+    let generation = path.join("/");
+    let mut steps: Vec<View<M>> = Vec::new();
+    for (at, crumb) in crumbs.into_iter().enumerate() {
+        if at > 0 {
+            steps.push(
+                icon("go-next-symbolic", CRUMB_ARROW)
+                    .opacity(meridian_style::DIM)
+                    .align(Align::Center, Align::Center)
+                    .into(),
+            );
+        }
+        let step = match &crumb.icon {
+            Some(name) if at < last => icon_button(name, crumb.name.clone()),
+            _ => button(crumb.name.clone()),
+        };
+        let step = if at == last { step } else { step.flat() };
+        steps.push(step.pill().on_press(crumb.open).key(at).into());
+    }
+    crate::overlay![
+        scroll(
+            Axis::Across,
+            crate::row(steps).spacing(2.0).reveals(last, generation)
+        )
+        .margin(Sides::all(CAPSULE_ROOM))
+    ]
+    .radius(CAPSULE_RADIUS)
+    .part(Tier::Bar)
+    .accessible_name(gettext("Location"))
 }
