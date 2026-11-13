@@ -3,7 +3,7 @@
 
 use std::{
     borrow::Cow,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -11,7 +11,7 @@ use std::{
 use foldhash::{HashMap, HashMapExt, HashSet};
 use meridian_canvas::{
     Animation, Channel, Curve, Decoder, Drives, Edit, Effect, FontId, ImageId, Invalid, Malformed,
-    Motion, NodeData, NodeId, Tree,
+    Motion, NodeData, NodeId, Rect, Tree,
 };
 use meridian_vulkan::Texture;
 
@@ -123,6 +123,9 @@ pub struct Drawn {
     pub ids: [Id; 2],
     /// Of a text's elements, one for each run of glyphs it is drawn in.
     pub runs: RefCell<Vec<Id>>,
+    /// What it may draw over, as worked out when the tree had taken that
+    /// many edits.
+    pub reach: Cell<Option<(u64, Option<Rect>)>>,
 }
 
 /// A canvas' tree, the animations running on it, and what is kept from
@@ -267,6 +270,11 @@ impl Model {
             }
         }
         shown
+    }
+
+    /// The nodes on their way somewhere.
+    pub fn moving(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.motions.keys().map(|&(id, _)| id)
     }
 
     /// Where a node's `channel` on its way somewhere started from.

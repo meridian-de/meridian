@@ -54,6 +54,7 @@ pub struct Node<A> {
     pub data: NodeData,
     parent: Option<NodeId>,
     children: Vec<NodeId>,
+    changed: u64,
     pub attached: A,
 }
 
@@ -66,6 +67,12 @@ impl<A> Node<A> {
     pub fn parent(&self) -> Option<NodeId> {
         self.parent
     }
+
+    /// How many edits the tree had taken when this node, or anything in
+    /// it, last changed: what is worked out from it holds while this stays.
+    pub fn changed(&self) -> u64 {
+        self.changed
+    }
 }
 
 #[derive(Debug)]
@@ -73,6 +80,7 @@ pub struct Tree<A = ()> {
     nodes: HashMap<NodeId, Node<A>>,
     root: Option<NodeId>,
     size: (u32, u32),
+    edits: u64,
 }
 
 impl<A> Default for Tree<A> {
@@ -81,6 +89,7 @@ impl<A> Default for Tree<A> {
             nodes: HashMap::new(),
             root: None,
             size: (0, 0),
+            edits: 0,
         }
     }
 }
@@ -91,6 +100,13 @@ impl<A: Default> Tree<A> {
     /// # Errors
     /// When the edit would break the tree; it then changes nothing.
     pub fn apply(&mut self, edit: Edit, effects: &mut Vec<Effect>) -> Result<(), Invalid> {
+        let changed = match &edit {
+            Edit::Node { id, .. } => Some(*id),
+            Edit::Animate(animation) => Some(animation.node),
+            Edit::Children { group, .. } => Some(*group),
+            Edit::Destroy(id) => self.nodes.get(id).and_then(|node| node.parent),
+            Edit::Size { .. } | Edit::Root(_) => None,
+        };
         match edit {
             Edit::Size { width, height } => self.size = (width, height),
             Edit::Root(root) => {
@@ -105,6 +121,12 @@ impl<A: Default> Tree<A> {
             Edit::Children { group, children } => self.set_children(group, children)?,
             Edit::Destroy(id) => self.destroy(id, effects)?,
             Edit::Animate(animation) => self.animate(animation, effects)?,
+        }
+        self.edits += 1;
+        let mut at = changed;
+        while let Some(node) = at.and_then(|id| self.nodes.get_mut(&id)) {
+            node.changed = self.edits;
+            at = node.parent;
         }
         Ok(())
     }
@@ -141,6 +163,7 @@ impl<A: Default> Tree<A> {
                     data,
                     parent: None,
                     children: Vec::new(),
+                    changed: 0,
                     attached: A::default(),
                 });
             }

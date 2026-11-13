@@ -906,6 +906,48 @@ fn a_destroyed_group_leaves_its_children_out_of_any_group() {
     );
 }
 
+fn marked_by(tree: &mut Tree, edit: Edit) -> Vec<u32> {
+    let changed = |tree: &Tree, n| tree.get(id(n)).ok().map(meridian_canvas::Node::changed);
+    let before: Vec<_> = (1..=5).map(|n| changed(tree, n)).collect();
+    apply(tree, vec![edit]).expect("applied");
+    (1..=5)
+        .filter(|&n| changed(tree, n).is_some_and(|now| Some(now) != before[n as usize - 1]))
+        .collect()
+}
+
+#[test]
+fn an_edit_marks_its_node_and_the_groups_it_is_in_as_changed() {
+    let mut tree = Tree::default();
+    apply(
+        &mut tree,
+        vec![
+            node(1, group()),
+            node(2, group()),
+            node(3, rectangle()),
+            node(4, group()),
+            node(5, rectangle()),
+            children(2, &[3]),
+            children(4, &[5]),
+            children(1, &[2, 4]),
+            Edit::Root(Some(id(1))),
+        ],
+    )
+    .expect("a whole tree");
+    assert_eq!(marked_by(&mut tree, node(3, rectangle())), [1, 2, 3]);
+    assert_eq!(marked_by(&mut tree, children(4, &[])), [1, 4]);
+    assert_eq!(marked_by(&mut tree, Edit::Destroy(id(3))), [1, 2]);
+    assert_eq!(
+        marked_by(
+            &mut tree,
+            Edit::Size {
+                width: 10,
+                height: 10
+            }
+        ),
+        [0_u32; 0]
+    );
+}
+
 #[test]
 fn groups_nested_too_deep_are_given_no_children() {
     let mut tree = Tree::default();

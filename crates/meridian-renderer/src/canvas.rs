@@ -3,6 +3,7 @@
 
 mod layer;
 pub mod model;
+mod reach;
 mod shapes;
 mod spinner;
 
@@ -19,6 +20,7 @@ use tiny_skia_path::{LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, S
 use self::{
     layer::{Cast, Look},
     model::{Model, PICTURES_KEPT_FOR, Resources, Sight},
+    reach::Reach,
     shapes::{Outlined, Shape},
 };
 pub use self::{
@@ -333,6 +335,7 @@ fn built(
         surface,
         spinning: false,
         cuts: Vec::new(),
+        reach: Reach::new(canvas, painting.now, painting.drives),
     };
     let whole = Placing {
         offset: (0.0, 0.0),
@@ -508,6 +511,7 @@ struct Building<'a, 'b> {
     surface: Rectangle<i32, Physical>,
     spinning: bool,
     cuts: Vec<Rectangle<i32, Physical>>,
+    reach: Reach<'a>,
 }
 
 impl Building<'_, '_> {
@@ -753,6 +757,16 @@ impl Building<'_, '_> {
         }
     }
 
+    fn within_bounds(&self, id: NodeId, placing: Placing) -> bool {
+        if placing.scale.0 <= 0.0 || placing.scale.1 <= 0.0 {
+            return true;
+        }
+        self.reach.of(id).is_some_and(|reach| {
+            let shown = self.spot.exact(placing.rect(reach)).to_i32_up();
+            layer::grown(shown, 1).overlaps(self.bounds)
+        })
+    }
+
     fn tiles_origin(&self, children: &[NodeId], placing: Placing) -> Option<Point<i32, Physical>> {
         let &[id] = children else {
             return None;
@@ -801,21 +815,24 @@ impl Building<'_, '_> {
         let widest = group.clip.map_or([0.0; 4], |clip| {
             [clip.fade.x, clip.fade.x, clip.fade.y, clip.fade.y]
         });
-        let tiles = (resize.is_none()
-            && look(group, placed, self.spot, self.painting, widest).cut_only())
-        .then(|| self.tiles_origin(node.children(), placed))
-        .zip(cut)
-        .map(|(origin, (_, cut))| (origin.unwrap_or(cut.loc), cut));
+        let widest = look(group, placed, self.spot, self.painting, widest);
+        let tiles = (resize.is_none() && widest.cut_only())
+            .then(|| self.tiles_origin(node.children(), placed))
+            .zip(cut)
+            .map(|(origin, (_, cut))| (origin.unwrap_or(cut.loc), cut));
+        // What its blur and shadows spread into sight is drawn too.
         let within = tiles
             .and_then(|(origin, cut)| layer::tiles_cover(origin, cut, bounds))
-            .unwrap_or(bounds);
+            .unwrap_or_else(|| layer::grown(bounds, widest.spill()));
         let shown_bounds = std::mem::replace(&mut self.bounds, within);
         let panes_before = self.glass.len();
         // What is in it goes straight into `drawn`, so that an element is
         // not copied again at every group above it.
         let (first, cuts) = (drawn.len(), self.cuts.len());
         for &child in node.children() {
-            self.node(child, placed, depth + 1, drawn);
+            if self.within_bounds(child, placed) {
+                self.node(child, placed, depth + 1, drawn);
+            }
         }
         self.bounds = shown_bounds;
         if let Some((_, resize)) = resize {
@@ -1945,5 +1962,341 @@ mod tests {
         // Below the spread, the corner grows by less, smoothly from none.
         let small = spread_radius(2.0, 8.0);
         assert!(small > 2.0 && small < 10.0, "{small}");
+    }
+
+    fn node_id(number: u32) -> NodeId {
+        NodeId(std::num::NonZeroU32::new(number).expect("not zero"))
+    }
+
+    fn tree(edits: Vec<meridian_canvas::Edit>, children: Vec<NodeId>) -> Model {
+        let mut model = Model::default();
+        let whole = [
+            meridian_canvas::Edit::Size {
+                width: 300,
+                height: 400,
+            },
+            meridian_canvas::Edit::Node {
+                id: node_id(1),
+                node: NodeData::Group(Group::default()),
+            },
+        ];
+        let top = [
+            meridian_canvas::Edit::Children {
+                group: node_id(1),
+                children,
+            },
+            meridian_canvas::Edit::Root(Some(node_id(1))),
+        ];
+        for edit in whole.into_iter().chain(edits).chain(top) {
+            model.tree.apply(edit, &mut Vec::new()).expect("applied");
+        }
+        model
+    }
+
+    fn listed(rows: std::ops::Range<u32>, scrolled: f32) -> Model {
+        let mut edits = vec![meridian_canvas::Edit::Node {
+            id: node_id(2),
+            node: NodeData::Group(Group {
+                translation: At {
+                    x: 0.0,
+                    y: -scrolled,
+                },
+                ..Group::default()
+            }),
+        }];
+        for row in rows.clone() {
+            let shade = (row % 7) as f32 / 7.0;
+            edits.push(meridian_canvas::Edit::Node {
+                id: node_id(10 + row),
+                node: NodeData::Rectangle(Filled {
+                    rect: Rect {
+                        x: 10.0,
+                        y: row as f32 * 66.0,
+                        width: 280.0,
+                        height: 60.0,
+                    },
+                    radii: [8.0; 4],
+                    color: [shade, 0.5, 1.0 - shade, 1.0],
+                    bottom: None,
+                    border: None,
+                }),
+            });
+        }
+        edits.push(meridian_canvas::Edit::Children {
+            group: node_id(2),
+            children: rows.map(|row| node_id(10 + row)).collect(),
+        });
+        tree(edits, vec![node_id(2)])
+    }
+
+    fn painting_at(
+        now: Instant,
+        (glyphs, icons, raster): &(Glyphs, Icons, RefCell<Rasterizer>),
+    ) -> Painting<'_> {
+        Painting {
+            now,
+            target: &Target::SDR,
+            area: None,
+            glyphs,
+            icons,
+            raster,
+            shape: None,
+            stretch: Scale::from(1.0),
+            drives: Drives::default(),
+            display: true,
+        }
+    }
+
+    fn at_one() -> Spot {
+        Spot {
+            origin: Point::from((0.0, 0.0)),
+            scale: Scale::from(1.0),
+            alpha: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_long_list_builds_only_the_rows_in_sight_wherever_it_is_moved() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let resources = Resources::default();
+        let now = Instant::now();
+        let mut model = listed(0..200, 0.0);
+        let drawn = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+        assert!(drawn.len() <= 7, "{} rows built", drawn.len());
+
+        let moved = meridian_canvas::Edit::Node {
+            id: node_id(2),
+            node: NodeData::Group(Group {
+                translation: At { x: 0.0, y: -3000.0 },
+                ..Group::default()
+            }),
+        };
+        model.tree.apply(moved, &mut Vec::new()).expect("moved");
+        let drawn = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+        let expected = elements(
+            &mut listed(45..53, 3000.0),
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(now, &drawing),
+        );
+        assert!(
+            shown(&mut gpu, drawn) == shown(&mut gpu, expected),
+            "moved by an edit, it shows the rows moved into sight"
+        );
+
+        let mut bytes = Vec::new();
+        meridian_canvas::Edit::Animate(meridian_canvas::Animation {
+            node: node_id(2),
+            channel: Channel::Translation,
+            target: [0.0, -1000.0, 0.0, 0.0],
+            velocity: None,
+            curve: meridian_canvas::Curve::Spring { response: 1.0 },
+            cookie: 0,
+        })
+        .write(&mut bytes);
+        model.apply(&bytes, now, model::Pace::default());
+        let later = now + std::time::Duration::from_millis(150);
+        let drawn = elements(
+            &mut model,
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(later, &drawing),
+        );
+        let content = &model.tree.get(node_id(2)).expect("the list").data;
+        let NodeData::Group(group) = &*model.shown(node_id(2), content, later, Drives::default())
+        else {
+            panic!("the list is a group");
+        };
+        let scrolled = -group.translation.y;
+        assert!(scrolled > 1000.0 && scrolled < 3000.0, "{scrolled}");
+        let first = (scrolled / 66.0) as u32;
+        let expected = elements(
+            &mut listed(first..first + 8, scrolled),
+            &resources,
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(later, &drawing),
+        );
+        assert!(
+            shown(&mut gpu, drawn) == shown(&mut gpu, expected),
+            "on its way, it shows the rows it moves into sight"
+        );
+    }
+
+    fn below(down: f32, row: f32) -> Vec<meridian_canvas::Edit> {
+        vec![
+            meridian_canvas::Edit::Node {
+                id: node_id(2),
+                node: NodeData::Group(Group {
+                    translation: At { x: 0.0, y: down },
+                    ..Group::default()
+                }),
+            },
+            meridian_canvas::Edit::Node {
+                id: node_id(3),
+                node: NodeData::Rectangle(Filled {
+                    rect: Rect {
+                        x: 10.0,
+                        y: row,
+                        width: 100.0,
+                        height: 60.0,
+                    },
+                    radii: [0.0; 4],
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    bottom: None,
+                    border: None,
+                }),
+            },
+        ]
+    }
+
+    #[test]
+    fn a_group_out_of_sight_shows_what_comes_into_sight_in_it() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let resources = Resources::default();
+        let now = Instant::now();
+        // In a group of its own, which is not drawn but for what is in it.
+        let held = |down, row| {
+            let mut edits = below(down, row);
+            edits.extend([
+                meridian_canvas::Edit::Node {
+                    id: node_id(4),
+                    node: NodeData::Group(Group::default()),
+                },
+                meridian_canvas::Edit::Children {
+                    group: node_id(2),
+                    children: vec![node_id(3)],
+                },
+                meridian_canvas::Edit::Children {
+                    group: node_id(4),
+                    children: vec![node_id(2)],
+                },
+            ]);
+            tree(edits, vec![node_id(4)])
+        };
+        let mut drawn_at = |model: &mut Model, at| {
+            elements(
+                model,
+                &resources,
+                &mut gpu.renderer,
+                at_one(),
+                painting_at(at, &drawing),
+            )
+            .len()
+        };
+
+        let mut model = held(0.0, 1000.0);
+        assert_eq!(drawn_at(&mut model, now), 0);
+        let [_, row] = below(0.0, 100.0).try_into().expect("a group and a row");
+        model.tree.apply(row, &mut Vec::new()).expect("moved");
+        assert_eq!(drawn_at(&mut model, now), 1, "a row moved up into sight");
+
+        let mut model = held(1000.0, 0.0);
+        let mut bytes = Vec::new();
+        meridian_canvas::Edit::Animate(meridian_canvas::Animation {
+            node: node_id(2),
+            channel: Channel::Translation,
+            target: [0.0, 0.0, 0.0, 0.0],
+            velocity: None,
+            curve: meridian_canvas::Curve::Spring { response: 1.0 },
+            cookie: 0,
+        })
+        .write(&mut bytes);
+        model.apply(&bytes, now, model::Pace::default());
+        assert_eq!(drawn_at(&mut model, now), 0);
+        let later = now + std::time::Duration::from_millis(700);
+        let group = &model.tree.get(node_id(2)).expect("the group").data;
+        let NodeData::Group(group) = &*model.shown(node_id(2), group, later, Drives::default())
+        else {
+            panic!("a group");
+        };
+        assert!(group.translation.y < 340.0, "{}", group.translation.y);
+        assert_eq!(
+            drawn_at(&mut model, later),
+            1,
+            "a group on its way into sight"
+        );
+    }
+
+    #[test]
+    fn shadows_cast_into_sight_from_outside_it_are_drawn() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let black = [0.0, 0.0, 0.0, 1.0];
+        let above = |x, height| Rect {
+            x,
+            y: -10.0 - height,
+            width: 100.0,
+            height,
+        };
+        let mut model = tree(
+            vec![
+                meridian_canvas::Edit::Node {
+                    id: node_id(2),
+                    node: NodeData::Shadow(Shadow {
+                        rect: above(20.0, 100.0),
+                        radii: [0.0; 4],
+                        offset: At { x: 0.0, y: 0.0 },
+                        blur: 160.0,
+                        spread: 0.0,
+                        color: black,
+                        inset: false,
+                    }),
+                },
+                meridian_canvas::Edit::Node {
+                    id: node_id(3),
+                    node: NodeData::Group(Group {
+                        shadows: vec![meridian_canvas::DropShadow {
+                            offset: At { x: 0.0, y: 60.0 },
+                            blur: 0.0,
+                            color: black,
+                        }],
+                        ..Group::default()
+                    }),
+                },
+                meridian_canvas::Edit::Node {
+                    id: node_id(4),
+                    node: NodeData::Rectangle(Filled {
+                        rect: above(160.0, 40.0),
+                        radii: [0.0; 4],
+                        color: [1.0, 1.0, 1.0, 1.0],
+                        bottom: None,
+                        border: None,
+                    }),
+                },
+                meridian_canvas::Edit::Children {
+                    group: node_id(3),
+                    children: vec![node_id(4)],
+                },
+            ],
+            vec![node_id(2), node_id(3)],
+        );
+        let drawn = elements(
+            &mut model,
+            &Resources::default(),
+            &mut gpu.renderer,
+            at_one(),
+            painting_at(Instant::now(), &drawing),
+        );
+        let pixels = shown(&mut gpu, drawn);
+        let alpha = |x: usize, y: usize| pixels[(y * DISPLAY.0 as usize + x) * 4 + 3];
+        assert!(alpha(70, 10) > 0, "the blur of a shadow above reaches down");
+        assert!(alpha(210, 30) > 200, "a group above casts its shadow down");
     }
 }

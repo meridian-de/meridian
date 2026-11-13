@@ -75,6 +75,12 @@ impl Look {
         self.blur.0 > 0.0 || self.blur.1 > 0.0
     }
 
+    /// How far past what is drawn its blur and shadows may show, in whole
+    /// pixels.
+    pub fn spill(&self) -> i32 {
+        self.reach().ceil() as i32 + self.moved().ceil() as i32
+    }
+
     fn reach(&self) -> f64 {
         self.shadows
             .iter()
@@ -380,7 +386,7 @@ fn sampled(texture: &Texture, history: &Rc<History>, shift: (f64, f64)) -> Sampl
     }
 }
 
-fn grown(rect: Rectangle<i32, Physical>, by: i32) -> Rectangle<i32, Physical> {
+pub fn grown(rect: Rectangle<i32, Physical>, by: i32) -> Rectangle<i32, Physical> {
     Rectangle::new(
         (rect.loc.x - by, rect.loc.y - by).into(),
         (rect.size.w + 2 * by, rect.size.h + 2 * by).into(),
@@ -768,7 +774,7 @@ fn area(
     bounds: Rectangle<i32, Physical>,
 ) -> Option<Rectangle<i32, Physical>> {
     let reach = look.reach().ceil() as i32;
-    let seen = grown(bounds, reach + look.moved().ceil() as i32);
+    let seen = grown(bounds, look.spill());
     let mut extent = inner
         .iter()
         .filter_map(OutputElement::area)
