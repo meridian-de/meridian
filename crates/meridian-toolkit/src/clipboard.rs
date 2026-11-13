@@ -191,13 +191,16 @@ impl Display {
         self.tell();
     }
 
-    pub(crate) fn copy(&self, text: String) {
+    /// Puts `text` on the clipboard, as the press or key last struck asks.
+    pub fn copy(&self, text: String) {
+        let Some((_, serial)) = self.last_input() else {
+            return;
+        };
         let shared = self.shared();
         let mut heard = shared.heard.borrow_mut();
-        let (Some(manager), Some(device), Some(serial)) = (
+        let (Some(manager), Some(device)) = (
             heard.clipboard.manager.clone(),
             heard.clipboard.device.clone(),
-            heard.keys.serial,
         ) else {
             return;
         };
