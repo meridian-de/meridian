@@ -669,8 +669,27 @@ impl OwnCanvas {
             .as_ref()
             .filter(|(_, blurs)| blurs.load(Ordering::Relaxed));
         let mut bases = self.bases.borrow_mut();
+        bases.retain(|pane, _| panes.iter().any(|shown| shown.id == *pane));
+        let mut under = |pane: &canvas::GlassPane, color: [f32; 4]| {
+            let id = *bases.entry(pane.id).or_default();
+            let rect = pane.shape.rect.to_f64();
+            let [top_left, top_right, bottom_right, bottom_left] =
+                pane.shape.radii.map(|radius| f64::from(radius.max(0)));
+            RoundedRect::new(
+                id,
+                rect,
+                color,
+                Radii {
+                    top_left,
+                    top_right,
+                    bottom_right,
+                    bottom_left,
+                },
+                pane.shape.opacity,
+            )
+            .element(scale)
+        };
         if let Some((manager, _)) = blurs {
-            bases.clear();
             let region: Vec<Bounds> = panes.iter().flat_map(|pane| strips(&pane.shape)).collect();
             if *self.blurred.borrow() != region {
                 let mut effect = self.effect.borrow_mut();
@@ -689,36 +708,17 @@ impl OwnCanvas {
                 }
                 self.blurred.replace(region);
             }
-            return Vec::new();
+            return panes
+                .iter()
+                .filter_map(|pane| Some(under(pane, pane.contrast.veil()?)))
+                .collect();
         }
         if let Some(effect) = self.effect.borrow_mut().take() {
             effect.destroy();
             self.blurred.borrow_mut().clear();
         }
-        bases.retain(|pane, _| panes.iter().any(|shown| shown.id == *pane));
         let look = drawing.look.borrow();
-        panes
-            .iter()
-            .map(|pane| {
-                let id = *bases.entry(pane.id).or_default();
-                let rect = pane.shape.rect.to_f64();
-                let [top_left, top_right, bottom_right, bottom_left] =
-                    pane.shape.radii.map(|radius| f64::from(radius.max(0)));
-                RoundedRect::new(
-                    id,
-                    rect,
-                    look.glass,
-                    Radii {
-                        top_left,
-                        top_right,
-                        bottom_right,
-                        bottom_left,
-                    },
-                    pane.shape.opacity,
-                )
-                .element(scale)
-            })
-            .collect()
+        panes.iter().map(|pane| under(pane, look.glass)).collect()
     }
 
     fn shadow(

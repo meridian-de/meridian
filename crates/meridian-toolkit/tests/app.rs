@@ -10,8 +10,9 @@ use meridian_testing::{
 };
 use meridian_toolkit::{
     Align, Anchor, App, Axis, BoxShadow, Carried, Component, CopyError, Display, Drag, DragPhase,
-    Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels, Placed, Secret,
-    Sender, SessionLock, Side, Spring, Surface, Timer, WindowControl, WindowOptions, WindowState,
+    Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels, Placed,
+    Secret, Sender, SessionLock, Side, Spring, Surface, Timer, WindowControl, WindowOptions,
+    WindowState,
     canvas::Point,
     column, copy, empty, entry, grid, icon, image, image_part, label, layer, layer as layer_of,
     lazy_grid, lock_surface, overlay, pages, picture, row, scroll, secret_entry, slider, stack,
@@ -4543,6 +4544,69 @@ fn a_sandboxed_app_draws_its_window_itself_as_meridian_draws_it() {
                 drawn(plain_id) && drawn(boxed_id)
             });
             assert_drawn_alike(compositor, plain_id, boxed_id);
+        })
+        .unwrap();
+}
+
+struct GlassPane;
+
+impl Component for GlassPane {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Style) -> Vec<Surface<()>> {
+        let options = WindowOptions {
+            title: "Glass".to_owned(),
+            app_id: "org.example.Glass".to_owned(),
+            size: (240, 160),
+            ..WindowOptions::default()
+        };
+        let content = empty().glass(Glass {
+            frost: 4,
+            contrast: meridian_toolkit::canvas::Contrast::Light,
+            opacity: 1.0,
+        });
+        vec![window("main", options, content)]
+    }
+}
+
+#[test]
+fn a_sandboxed_app_veils_the_blur_meridian_draws_behind_its_glass() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let directory = tempfile::tempdir().unwrap();
+    let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let boxed = Display::from_socket(sandbox.connect()).unwrap();
+            let _app = App::new(&boxed, |_| GlassPane);
+            let mut id = None;
+            run_until("the window", || {
+                id = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == "org.example.Glass")
+                    .map(|window| window.id);
+                id.is_some()
+            });
+            let id = id.unwrap();
+            compositor.move_window(id, 300, 200);
+            // The session's backdrop is #d0d0d0: veiled white at 0.6 it
+            // comes out at 236; the opaque base where nothing blurs is the
+            // card's fill, near white, and glass with no veil 208.
+            let veiled =
+                |pixel: [u8; 3]| pixel.iter().all(|&channel| (228..=244).contains(&channel));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let context = glib::MainContext::ref_thread_default();
+            let mut pixel = [0; 3];
+            while !veiled(pixel) && Instant::now() < deadline {
+                while context.iteration(false) {}
+                let at = compositor.window(id);
+                pixel = compositor.screenshot().pixel(at.x + 120, at.y + 80);
+            }
+            assert!(veiled(pixel), "{pixel:?}");
         })
         .unwrap();
 }

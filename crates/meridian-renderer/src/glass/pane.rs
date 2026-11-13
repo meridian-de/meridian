@@ -23,6 +23,23 @@ pub enum Contrast {
     Light,
 }
 
+impl Contrast {
+    /// What keeps a blur drawn with no contrast within the bounds glass
+    /// keeps, over any backdrop: black or white, premultiplied, laid over
+    /// it. Dark glass shows white at most 0.4 as bright, light
+    /// glass black at least 0.6 (glass.frag's `BRIGHTEST_UNDER_DARK` and
+    /// `DARKEST_UNDER_LIGHT`, encoded), which a veil of 0.6 keeps however
+    /// light or dark what is behind; heavier than glass over most
+    /// backdrops, which measures what it darkens or lightens.
+    pub fn veil(self) -> Option<[f32; 4]> {
+        match self {
+            Self::None => None,
+            Self::Dark => Some([0.0, 0.0, 0.0, 0.6]),
+            Self::Light => Some([0.6, 0.6, 0.6, 0.6]),
+        }
+    }
+}
+
 /// A rounded rectangle of glass, in the surface's coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape {
