@@ -23,7 +23,11 @@ const RESTING: f64 = 0.0285;
 const SLOWED: f64 = 0.285;
 const SLOWING: f64 = 0.6;
 const MOVING_ON: f64 = 1.4;
-const UNMOVED: Duration = Duration::from_millis(300);
+/// Unmoved this long, a finger rests. A touchscreen tells nothing while a
+/// finger stays put, so this stands for the two speeds under `RESTING` a
+/// still finger told over and over gives: its speed is taken over the last
+/// 1/24 s, and a report of a 120 Hz screen after that.
+const UNMOVED: Duration = Duration::from_millis(50);
 /// Let go going up at least this fast, a finger that is not resting goes
 /// home.
 pub(crate) const FLUNG: f64 = 0.5;
@@ -197,8 +201,8 @@ mod tests {
         let start = Instant::now();
         let mut homing = Homing::new(start, 600.0);
         homing.moved(2.0, start + 8 * MS);
-        assert!(!homing.unmoved(start + 200 * MS));
-        assert!(homing.unmoved(start + 308 * MS));
+        assert!(!homing.unmoved(start + 7 * MS + UNMOVED));
+        assert!(homing.unmoved(start + 8 * MS + UNMOVED));
         assert!(homing.rests);
     }
 }

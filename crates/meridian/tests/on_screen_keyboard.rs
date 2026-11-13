@@ -522,7 +522,7 @@ fn on_a_mobile_display_a_finger_up_from_under_the_keys_opens_the_overview() {
         x,
         y: bottom,
     }));
-    for step in 1..=10 {
+    for step in 1..=6 {
         let y = bottom - 45.0 * f64::from(step);
         session.request(Request::Touch(TouchAction::Move { finger: 1, x, y }));
         std::thread::sleep(Duration::from_millis(10));

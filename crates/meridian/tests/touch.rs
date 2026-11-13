@@ -1745,6 +1745,20 @@ fn the_motor_ticks_as_the_switcher_comes_in_under_a_resting_finger() {
 }
 
 #[test]
+fn on_a_mobile_display_a_finger_stopping_a_moment_on_its_way_up_opens_the_switcher() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    rise(probe, 300.0);
+    std::thread::sleep(Duration::from_millis(150));
+    probe.up(1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(overview_active(&probe.session), "no switcher");
+}
+
+#[test]
 fn on_a_mobile_display_a_finger_far_up_goes_home_though_it_rests() {
     let with = WithShell::configured(|config| {
         mobile(config);
@@ -1833,7 +1847,7 @@ fn on_a_mobile_display_an_app_flung_home_shrinks_on_from_under_the_finger() {
         config.desktop.animations.speed = 0.2;
     });
     let probe = &with.probe;
-    rise(probe, 300.0);
+    rise(probe, 450.0);
     std::thread::sleep(Duration::from_millis(100));
     let held = window_area(&probe.session);
     assert!(held > 0, "the app not shown under the finger");
@@ -1856,7 +1870,9 @@ fn window_bottom(session: &Session) -> Option<i32> {
     (0..height).rev().step_by(2).find(|&y| {
         (0..width)
             .step_by(4)
-            .any(|x| close_to(shot.pixel(x, y), [red, green, blue]))
+            .filter(|&x| close_to(shot.pixel(x, y), [red, green, blue]))
+            .count()
+            > 16
     })
 }
 
@@ -1969,7 +1985,7 @@ fn on_a_mobile_display_home_comes_forward_as_an_app_flung_home_shrinks() {
     let probe = &with.probe;
     let session = &probe.session;
     let beside = (10, session.size.1 / 2);
-    rise(probe, 300.0);
+    rise(probe, 450.0);
     std::thread::sleep(Duration::from_millis(100));
     probe.up(1);
     let let_go = session.screenshot().pixel(beside.0, beside.1);
@@ -2161,6 +2177,10 @@ fn on_a_mobile_display_a_finger_up_from_home_shows_no_app_until_it_rests() {
     assert!(
         shown.iter().zip(home).all(|(shown, home)| *shown <= home) && !close_to(shown, home),
         "home not receding with the finger: {shown:?}, {home:?}"
+    );
+    probe.slide(
+        &HashMap::from([(1, (480.0, BOTTOM - 100.0))]),
+        (0.0, -160.0),
     );
     probe.up(1);
     std::thread::sleep(Duration::from_millis(300));
