@@ -1686,7 +1686,7 @@ fn on_a_mobile_display_a_finger_up_from_the_bottom_brings_no_dock_out() {
         standing_in(config);
     });
     let probe = &with.probe;
-    rise(probe, 450.0);
+    rise(probe, 300.0);
     std::thread::sleep(Duration::from_millis(400));
     probe.up(1);
     wait_until(|| overview_active(&probe.session), "the overview open");
@@ -1707,7 +1707,7 @@ fn on_a_mobile_display_the_switcher_comes_in_once_a_finger_up_from_the_bottom_re
     let (_green, _) = session.open_window(Solid::new("green", 0x00FF00));
     session.settle();
     let beside = || close_to(session.screenshot().pixel(40, 320), rgb(COLOR));
-    rise(probe, 450.0);
+    rise(probe, 300.0);
     assert!(!beside(), "the card beside came in while the finger moved");
     wait_until(beside, "the card beside come in as the finger rests");
     probe.up(1);
@@ -1736,12 +1736,34 @@ fn the_motor_ticks_as_the_switcher_comes_in_under_a_resting_finger() {
         let (_green, _) = session.open_window(Solid::new("green", 0x00FF00));
         session.settle();
         let beside = || close_to(session.screenshot().pixel(40, 320), rgb(COLOR));
-        rise(probe, 450.0);
+        rise(probe, 300.0);
         wait_until(beside, "the card beside come in as the finger rests");
         probe.up(1);
         let expected: &[&str] = if edges { &["edge"] } else { &[] };
         assert_eq!(felt(session), expected, "with ticks for gestures {edges}");
     }
+}
+
+#[test]
+fn on_a_mobile_display_a_finger_far_up_goes_home_though_it_rests() {
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    let session = &probe.session;
+    session.request(Request::Fake(Fake::Motor(true)));
+    let (_green, _) = session.open_window(Solid::new("green", 0x00FF00));
+    session.settle();
+    let beside = || close_to(session.screenshot().pixel(40, 320), rgb(COLOR));
+    rise(probe, 450.0);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!beside(), "the card beside came in");
+    probe.up(1);
+    wait_until(|| !probe.shows_window(), "the app gone home");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!overview_active(session), "the switcher open");
+    assert_eq!(felt(session), [] as [&str; 0], "the motor ticked");
 }
 
 #[test]

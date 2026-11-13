@@ -1,9 +1,10 @@
 //! A finger taking a Mobile display's app switcher open: while it moves on,
 //! the app under it shrinks with it alone, on its way home; once it rests,
-//! the rest of the switcher comes in. Let go resting, the switcher stays
-//! open; let go moving up, or past halfway without going back down, home
-//! shows; else the app comes back. Whether it rests is told by its speed,
-//! as both phone systems tell it.
+//! the rest of the switcher comes in. Let go far up the display, home
+//! shows, rested or not; let go resting, the switcher stays open; let go
+//! moving up, or past halfway without going back down, home shows; else
+//! the app comes back. Whether it rests is told by its speed, as both
+//! phone systems tell it.
 
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,7 @@ use tracing::warn;
 
 use crate::{
     geometry::{Logical, Point},
+    shell::output_area,
     state::State,
 };
 
@@ -25,6 +27,7 @@ const UNMOVED: Duration = Duration::from_millis(300);
 /// Let go going up at least this fast, a finger that is not resting goes
 /// home.
 pub(crate) const FLUNG: f64 = 0.5;
+const HOME_LINE: f64 = 0.6;
 
 #[derive(Debug)]
 pub(crate) struct Homing {
@@ -33,17 +36,25 @@ pub(crate) struct Homing {
     speed: Option<f64>,
     pub(crate) rests: bool,
     rested: bool,
+    line: f64,
+    pub(crate) past: bool,
 }
 
 impl Homing {
-    fn new(now: Instant) -> Self {
+    fn new(now: Instant, line: f64) -> Self {
         Self {
             started: now,
             moved: now,
             speed: None,
             rests: false,
             rested: false,
+            line,
+            past: false,
         }
+    }
+
+    fn shows(&self) -> bool {
+        self.rests && !self.past
     }
 
     fn moved(&mut self, speed: f64, now: Instant) -> bool {
@@ -76,16 +87,19 @@ impl Homing {
 
 impl State {
     pub(crate) fn start_homing(&mut self, now: Instant) {
-        let switcher = self.current_output().is_some_and(|output| {
+        let Some(output) = self.current_output().filter(|output| {
             self.shell
                 .overview
                 .as_ref()
-                .is_some_and(|overview| overview.switcher(&output))
-        });
-        let Some(swipe) = self.swipe.as_mut().filter(|_| switcher) else {
+                .is_some_and(|overview| overview.switcher(output))
+        }) else {
             return;
         };
-        swipe.homing = Some(Homing::new(now));
+        let line = HOME_LINE * f64::from(output_area(&output).size.h);
+        let Some(swipe) = self.swipe.as_mut() else {
+            return;
+        };
+        swipe.homing = Some(Homing::new(now, line));
         self.overview_others(false, None);
         let timer = self.loop_handle.insert_source(
             Timer::from_deadline(now + UNMOVED),
@@ -102,6 +116,7 @@ impl State {
     pub(crate) fn homing_moved(
         &mut self,
         by: Point<f64, Logical>,
+        rise: f64,
         travel: f64,
         speed: f64,
         seen: Instant,
@@ -110,14 +125,16 @@ impl State {
         let Some(homing) = self.swipe.as_mut().and_then(|swipe| swipe.homing.as_mut()) else {
             return;
         };
-        let rested = homing.rests;
-        let rests = homing.moved(speed, seen);
+        let before = homing.shows();
+        homing.moved(speed, seen);
+        homing.past = rise >= homing.line;
+        let shows = homing.shows();
         self.overview_carry(
             Point::from((by.x, (by.y + travel).min(0.0))),
             (-by.y - travel).max(0.0),
         );
-        if rests != rested {
-            self.overview_others(rests, Some(now));
+        if shows != before {
+            self.overview_others(shows, Some(now));
         }
     }
 
@@ -133,7 +150,7 @@ impl State {
             .filter(|homing| homing.started == started)?;
         let due = homing.moved + UNMOVED;
         let next = if due > now { due } else { now + UNMOVED };
-        if homing.unmoved(now) {
+        if homing.unmoved(now) && homing.shows() {
             self.overview_others(true, Some(now));
         }
         Some(next)
@@ -149,7 +166,7 @@ mod tests {
     #[test]
     fn a_finger_slowing_down_rests_and_only_moving_fast_again_moves_on() {
         let start = Instant::now();
-        let mut homing = Homing::new(start);
+        let mut homing = Homing::new(start, 600.0);
         assert!(!homing.moved(2.0, start + 8 * MS));
         assert!(!homing.moved(1.5, start + 16 * MS), "still fast");
         assert!(homing.moved(0.2, start + 24 * MS), "slowed down sharply");
@@ -170,7 +187,7 @@ mod tests {
     #[test]
     fn a_finger_turning_back_does_not_rest_by_it() {
         let start = Instant::now();
-        let mut homing = Homing::new(start);
+        let mut homing = Homing::new(start, 600.0);
         homing.moved(0.02, start + 8 * MS);
         assert!(!homing.moved(-0.01, start + 16 * MS));
     }
@@ -178,7 +195,7 @@ mod tests {
     #[test]
     fn a_finger_unmoved_a_while_rests() {
         let start = Instant::now();
-        let mut homing = Homing::new(start);
+        let mut homing = Homing::new(start, 600.0);
         homing.moved(2.0, start + 8 * MS);
         assert!(!homing.unmoved(start + 200 * MS));
         assert!(homing.unmoved(start + 308 * MS));

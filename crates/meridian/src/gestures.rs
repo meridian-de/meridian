@@ -366,7 +366,7 @@ impl State {
         let Some(swipe) = self.swipe.as_mut() else {
             return;
         };
-        let travel = swipe.travel;
+        let (travel, rise) = (swipe.travel, -swipe.total.y);
         let progress = if along == Along::Opening {
             -total.y / travel
         } else {
@@ -377,7 +377,7 @@ impl State {
         swipe.progress.seen(progress, seen);
         let up = swipe.progress.speed(seen) * travel / 1000.0;
         self.overview_hold(progress.clamp(0.0, 1.0));
-        self.homing_moved(total, travel, up, seen);
+        self.homing_moved(total, rise, travel, up, seen);
     }
 
     fn swipe_desktop_row(&mut self, by: f64, seen: Instant) {
@@ -451,15 +451,16 @@ impl State {
                     .map_or(0.0, |overview| overview.progress(now));
                 match swipe.homing {
                     Some(homing) => {
+                        use crate::mobile::homing::FLUNG;
                         let up = speed * swipe.travel / 1000.0;
-                        if homing.rests {
-                            self.overview_let_go(true, speed);
-                        } else if !cancelled
-                            && (up >= crate::mobile::homing::FLUNG
-                                || (at >= 0.5 && up > -crate::mobile::homing::FLUNG))
-                        {
+                        let home = !cancelled
+                            && up > -FLUNG
+                            && (homing.past || (!homing.rests && (up >= FLUNG || at >= 0.5)));
+                        if home {
                             self.overview_let_go(false, 0.0);
                             self.go_home();
+                        } else if homing.rests {
+                            self.overview_let_go(true, speed);
                         } else {
                             self.overview_let_go(false, speed);
                         }
