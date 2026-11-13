@@ -1,8 +1,8 @@
 //! The menus of Show Apps: a secondary click or a long press on a tile opens
 //! the tile's own, with its app's newest notification while it has a dot,
-//! what its app's desktop entry offers, pinning to the dock, and leaving
-//! the folder it is in; one on nothing, a menu to sort the tiles by name
-//! again.
+//! what its app's desktop entry offers, pinning to the dock, leaving the
+//! folder it is in, and its app's page in the software manager where one
+//! can show it; one on nothing, a menu to sort the tiles by name again.
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{Keysym, MenuItem, View, headed_menu, menu, menu_at, style::Style};
@@ -59,20 +59,25 @@ impl Grid {
         let sections = match self.tile_by_key(key)? {
             Tile::Folder(_) => vec![vec![open]],
             Tile::App(app) => {
-                let leaving = if board == Some(Board::Folder) {
-                    vec![MenuItem::new(
+                let mut last = Vec::new();
+                if board == Some(Board::Folder) {
+                    last.push(MenuItem::new(
                         gettext("Remove from Folder"),
                         Message::TakeOut(key.to_owned()),
-                    )]
-                } else {
-                    Vec::new()
-                };
+                    ));
+                }
+                if apps::page_shown_by(&app).is_some() {
+                    last.push(MenuItem::new(
+                        gettext("App Details"),
+                        Message::Details(key.to_owned()),
+                    ));
+                }
                 let pinned = self
                     .settings
                     .as_ref()
                     .map(|_| self.pinned().iter().any(|pinned| pinned == key));
                 let chosen = key.to_owned();
-                apps::app_menu_items(&app, vec![open], pinned, leaving, move |choice| {
+                apps::app_menu_items(&app, vec![open], pinned, last, move |choice| {
                     Message::AppChose(chosen.clone(), choice)
                 })
             }
@@ -131,6 +136,14 @@ impl Grid {
                 apps::run_action(&app, action);
                 self.started(&app);
             }
+        }
+    }
+
+    pub(super) fn show_details(&mut self, key: &str) {
+        self.menu = None;
+        if let Some(Tile::App(app)) = self.tile_by_key(key) {
+            apps::show_page(&app);
+            self.close();
         }
     }
 

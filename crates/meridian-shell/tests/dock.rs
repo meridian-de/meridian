@@ -4372,6 +4372,62 @@ fn a_tile_s_menu_has_what_its_app_s_entry_offers() {
     wait_until("the apps gone", || !grid_shown(&dock));
 }
 
+fn with_a_store(store_sandboxed: bool) -> (Dock, PathBuf) {
+    let mut asked = PathBuf::new();
+    let dock = Dock::start_running(
+        tall().setting("org/gnome/desktop/app-folders", "folder-children", "@as []"),
+        |session| {
+            asked = session.directory().join("store.asked");
+            install(session, "00notes", "true", "");
+            let sandbox = if store_sandboxed {
+                "X-Flatpak=zzstore\n"
+            } else {
+                ""
+            };
+            install(
+                session,
+                "zzstore",
+                &format!("echo $1 >> {}", asked.display()),
+                &format!("MimeType=x-scheme-handler/appstream;\n{sandbox}"),
+            );
+            handle(session, "x-scheme-handler/appstream", "zzstore");
+            session.command(SHELL)
+        },
+    );
+    open_grid(&dock);
+    (dock, asked)
+}
+
+#[test]
+fn a_tile_s_menu_opens_its_app_s_page_in_the_software_manager() {
+    let (dock, asked) = with_a_store(false);
+    dock.session.compositor().right_click(TOOLS.0, TOOLS.1);
+    dock.settle();
+    // Past Open and New Window, and Pin to Dock.
+    dock.click((
+        TOOLS.0,
+        TOOLS.1 + MENU_FIRST + 3 * MENU_NEXT + 2 * MENU_RULE,
+    ));
+    wait_until("the app's page asked for", || {
+        fs::read_to_string(&asked).is_ok_and(|asked| asked.trim() == "appstream://00notes")
+    });
+}
+
+/// A sandboxed software manager cannot show an app of the system's own, so
+/// the menu has no App Details for one.
+#[test]
+fn a_sandboxed_software_manager_offers_no_page_of_an_app_of_the_system() {
+    let (dock, asked) = with_a_store(true);
+    dock.session.compositor().right_click(TOOLS.0, TOOLS.1);
+    dock.settle();
+    dock.click((
+        TOOLS.0,
+        TOOLS.1 + MENU_FIRST + 3 * MENU_NEXT + 2 * MENU_RULE,
+    ));
+    pause(1000);
+    assert!(!asked.exists(), "the software manager asked");
+}
+
 #[test]
 fn an_app_leaves_its_folder_from_its_menu_for_the_place_after_it() {
     let dock = Dock::start_with(in_a_folder(tall()).setting(

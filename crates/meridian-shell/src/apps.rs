@@ -660,6 +660,31 @@ pub fn launch(app: &gio_unix::DesktopAppInfo, new_window: bool) {
     }
 }
 
+/// The software manager that can show `app`'s page, where one is
+/// installed: the one opening appstream links, which a sandboxed one does
+/// only for an app as sandboxed as it, the system's own apps being out of
+/// its sight.
+pub fn page_shown_by(app: &gio_unix::DesktopAppInfo) -> Option<gio_unix::DesktopAppInfo> {
+    let manager = gio::AppInfo::default_for_uri_scheme("appstream")?
+        .downcast::<gio_unix::DesktopAppInfo>()
+        .ok()?;
+    (sandboxed(app) || !sandboxed(&manager)).then_some(manager)
+}
+
+/// Opens `app`'s page in the software manager that can show it.
+pub fn show_page(app: &gio_unix::DesktopAppInfo) {
+    let (Some(manager), Some(id)) = (page_shown_by(app), app.id()) else {
+        return;
+    };
+    let uri = format!("appstream://{}", id.trim_end_matches(".desktop"));
+    let Some(context) = app_context(&manager) else {
+        return;
+    };
+    if let Err(error) = manager.launch_uris(&[&uri], Some(&context)) {
+        tracing::warn!("could not open {uri}: {error}");
+    }
+}
+
 /// Brings back the window of `app` used last, dialogs aside, or starts it
 /// while it has none.
 pub fn bring_up(shell: &crate::Shell, app: &gio_unix::DesktopAppInfo) {

@@ -286,6 +286,7 @@ enum Message {
     MenuClosed,
     Opened(String),
     AppChose(String, AppChoice),
+    Details(String),
     Notice(crate::notice::Heard),
     TakeOut(String),
     SortByName,
@@ -875,6 +876,7 @@ impl Component for Grid {
             }
             Message::AppChose(key, choice) => self.app_chose(&key, &choice),
             Message::TakeOut(key) => self.take_out(&key),
+            Message::Details(key) => self.show_details(&key),
             Message::SortByName => self.sort_by_name(),
             Message::Rename(by_finger) => {
                 if let Some(folder) = &self.folder {
