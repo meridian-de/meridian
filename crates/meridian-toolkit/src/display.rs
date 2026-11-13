@@ -246,7 +246,7 @@ impl Display {
         let wm_base = globals
             .bind(&handle, 3..=7, ())
             .map_err(|_| Error::Missing("xdg_wm_base"))?;
-        let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=7, ()).ok();
+        let manager: Option<MeridianCanvasManagerV1> = globals.bind(&handle, 1..=8, ()).ok();
         let shm: Option<WlShm> = globals.bind(&handle, 1..=1, ()).ok();
         let dmabuf: Option<ZwpLinuxDmabufV1> = globals.bind(&handle, 3..=5, ()).ok();
         let mut heard = Heard::default();

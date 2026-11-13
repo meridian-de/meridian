@@ -89,8 +89,20 @@ impl Bars {
         // many rows of them fit.
         let sideways = Self::sideways(output);
         let tray = self.tray_corner(style);
-        let mut tiles = vec![self.top_row(style)];
-        tiles.extend(self.controls_view(style).map(|controls| {
+        // Where the last of the tiles ends is how far Meridian has the sheet
+        // come before letting go leaves it open.
+        let ends_tiles = |view: View<Message>| {
+            view.on_placed(|placed| Message::Center(Event::TilesEnd(placed.y + placed.height)))
+        };
+        let controls = self.controls_view(style);
+        let top_row = self.top_row(style);
+        let mut tiles = vec![if controls.is_some() {
+            top_row
+        } else {
+            ends_tiles(top_row)
+        }];
+        tiles.extend(controls.map(|controls| {
+            let controls = ends_tiles(controls);
             if sideways {
                 overlay([controls.align(Align::Fill, Align::Start)])
                     .expand(true, true)
@@ -251,6 +263,15 @@ impl Bars {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                     .then_some(Message::Center(Event::Close))
             });
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a place on a display"
+        )]
+        let pull_extent = self
+            .center
+            .tiles_end
+            .map_or(0, |end| end.ceil().max(0.0) as u32);
         let surface = layer(
             NAMESPACE,
             // From the top edge, under the bar, down to the bottom edge, over
@@ -263,6 +284,7 @@ impl Bars {
                 keyboard: KeyboardInteractivity::Exclusive,
                 output: Some(output.name.clone()),
                 namespace: NAMESPACE.to_owned(),
+                pull_extent,
                 ..LayerOptions::default()
             },
             root,

@@ -140,6 +140,25 @@ impl LayerPull {
     pub fn under_way(&self) -> bool {
         self.phase != Phase::Leaving
     }
+
+    fn opens(&self) -> f64 {
+        if self.from >= OPENS {
+            return OPENS;
+        }
+        let Some(layer) = pulled_layer(&self.output, self.pulled) else {
+            return OPENS;
+        };
+        let extent = crate::compositor::with_states(layer.wl_surface(), |states| {
+            crate::canvas::with_canvas(states, |canvas| canvas.pull_extent).flatten()
+        });
+        let height = layer_geometry(&layer)
+            .map(|place| place.size.h)
+            .filter(|&height| height > 0);
+        match extent.zip(height) {
+            Some((extent, height)) => OPENS * (f64::from(extent) / f64::from(height)).min(1.0),
+            None => OPENS,
+        }
+    }
 }
 
 impl Shell {
@@ -474,12 +493,13 @@ impl State {
         else {
             return;
         };
+        let opens = pull.opens();
         let before = pull.pull.held.unwrap_or(pull.from);
         let shown = (pull.from + by).clamp(0.0, 1.0);
         pull.pull.held = Some(shown);
         pull.tracker.seen(shown, seen);
         self.grid_pull_follows();
-        if before < OPENS && shown >= OPENS {
+        if before < opens && shown >= opens {
             self.feel(crate::haptics::Feel::Edge);
         }
     }
@@ -525,7 +545,7 @@ impl State {
         let open = if cancelled {
             pull.from > OPENS
         } else {
-            at + velocity * crate::gestures::COAST.as_secs_f64() > OPENS
+            at + velocity * crate::gestures::COAST.as_secs_f64() > pull.opens()
         };
         let to = if open { 1.0 } else { 0.0 };
         pull.pull.held = None;

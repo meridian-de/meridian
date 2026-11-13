@@ -143,6 +143,7 @@ pub(super) enum Event {
     ControlPlaced(String, Placed),
     GridPlaced(Placed),
     TilesRoom(f32),
+    TilesEnd(f32),
     AddPlaced(Placed),
     ResetPlaced(Placed),
     Reset,
@@ -226,6 +227,7 @@ pub(super) struct Center {
     notices: notices::Notices,
     pulled: bool,
     tiles_room: Option<f32>,
+    tiles_end: Option<f32>,
     torch: Option<torch::Torch>,
 }
 
@@ -291,6 +293,7 @@ impl Center {
             notices: notices::Notices::default(),
             pulled: false,
             tiles_room: None,
+            tiles_end: None,
             torch: torch::Torch::find(),
         }
     }
@@ -669,6 +672,7 @@ impl Bars {
             Event::ControlPlaced(id, placed) => self.center.editing.placed(id, placed),
             Event::GridPlaced(placed) => self.center.editing.grid = Some(placed),
             Event::TilesRoom(height) => self.center.tiles_room = Some(height),
+            Event::TilesEnd(end) => self.center.tiles_end = Some(end),
             Event::AddPlaced(placed) => self.center.editing.add = Some(placed),
             Event::ResetPlaced(placed) => self.center.editing.reset = Some(placed),
             Event::Reset => self.reset_pressed(),

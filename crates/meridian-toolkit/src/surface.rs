@@ -94,6 +94,10 @@ pub struct LayerOptions {
     pub namespace: String,
     /// The pointer and fingers go through it to what is under it.
     pub passive: bool,
+    /// For a layer the compositor pulls open with a finger, how far in from
+    /// the edge it comes from what it shows ends, in logical pixels: let go
+    /// past half of that, it stays open. 0 for all of it.
+    pub pull_extent: u32,
 }
 
 impl Default for LayerOptions {
@@ -108,6 +112,7 @@ impl Default for LayerOptions {
             output: None,
             namespace: String::new(),
             passive: false,
+            pull_extent: 0,
         }
     }
 }
@@ -268,6 +273,12 @@ impl Painted {
                 Pulled::ControlCenter => meridian_canvas_v1::Pulled::ControlCenter,
             };
             canvas.pull_open(seat, serial, pulled);
+        }
+    }
+
+    fn pull_extent(&self, extent: u32) {
+        if let Some(canvas) = self.compositor(8) {
+            canvas.pull_extent(extent);
         }
     }
 
@@ -518,6 +529,10 @@ impl LayerSurface {
             surface.reach(Some(Vec::new()));
         }
         surface.painted.show();
+        if options.pull_extent > 0 {
+            surface.painted.pull_extent(options.pull_extent);
+            surface.painted.told().uncommitted = true;
+        }
         surface
     }
 
@@ -561,6 +576,9 @@ impl LayerSurface {
         }
         if was.passive != now.passive {
             self.reach(now.passive.then(Vec::new));
+        }
+        if was.pull_extent != now.pull_extent {
+            self.painted.pull_extent(now.pull_extent);
         }
         self.painted.told().uncommitted = true;
     }

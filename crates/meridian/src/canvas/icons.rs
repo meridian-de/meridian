@@ -80,7 +80,7 @@ fn asking(states: &SurfaceData, likeliest: Option<f64>) -> Option<Asking> {
                 (root, size) = (Some(None), Some((0, 0)));
             }
             Step::End => ended = true,
-            Step::Round(_) | Step::Gauge(_) | Step::Tint(_) => {}
+            Step::Round(_) | Step::Gauge(_) | Step::Tint(_) | Step::PullExtent(_) => {}
             Step::Bytes(bytes) => {
                 // One that cannot be read ends the client as it is applied.
                 for edit in Decoder::new(bytes).map_while(Result::ok) {

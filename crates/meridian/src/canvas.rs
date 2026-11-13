@@ -54,7 +54,7 @@ use crate::render::{
     },
 };
 
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 
 pub fn create_global(display: &DisplayHandle) {
     display.create_global::<State, MeridianCanvasManagerV1, _>(VERSION, ManagerGlobal);
@@ -76,6 +76,7 @@ enum Step {
     /// What is behind this rectangle of it measured, or nothing.
     Gauge(Option<Rectangle<f64, Logical>>),
     Tint(Option<Rectangle<f64, Logical>>),
+    PullExtent(u32),
     End,
 }
 
@@ -183,6 +184,9 @@ pub struct Canvas {
     pub model: Model,
     /// How round the window it shows is, in logical pixels, when it said.
     pub round: Option<i32>,
+    /// How far in from the edge its layer is pulled in from what it shows
+    /// open ends, in logical pixels, when it said.
+    pub pull_extent: Option<u32>,
     covered: bool,
     untinted: bool,
 }
@@ -242,6 +246,7 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
                     resources,
                     model: Model::default(),
                     round: None,
+                    pull_extent: None,
                     covered: false,
                     untinted: false,
                 });
@@ -259,6 +264,11 @@ pub fn committed(states: &SurfaceData, now: Instant, animations: Animations) -> 
             Step::Gauge(rect) => {
                 if let Some(canvas) = canvas.as_mut() {
                     canvas.model.gauge = rect.map(Marked::new);
+                }
+            }
+            Step::PullExtent(extent) => {
+                if let Some(canvas) = canvas.as_mut() {
+                    canvas.pull_extent = (extent > 0).then_some(extent);
                 }
             }
             Step::Tint(rect) => {
@@ -331,7 +341,11 @@ pub fn pending_content(states: &SurfaceData) -> Option<bool> {
         .fold(None, |was, step| match step {
             Step::Bytes(_) => Some(true),
             Step::End => Some(false),
-            Step::Start { .. } | Step::Round(_) | Step::Gauge(_) | Step::Tint(_) => was,
+            Step::Start { .. }
+            | Step::Round(_)
+            | Step::Gauge(_)
+            | Step::Tint(_)
+            | Step::PullExtent(_) => was,
         })
 }
 
@@ -786,6 +800,9 @@ impl Requests<MeridianCanvasV1> for Object {
                     _ => return,
                 };
                 state.pull_open_asked(&self.0, Serial::from(serial), pulled);
+            }
+            meridian_canvas_v1::Request::PullExtent { extent } => {
+                pending(&self.0, |pending| pending.0.push(Step::PullExtent(extent)));
             }
             meridian_canvas_v1::Request::Gauge {
                 x,

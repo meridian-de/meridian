@@ -172,6 +172,14 @@ impl Painted {
         self.roundtrip();
     }
 
+    /// Tells the compositor what its layer shows open ends `extent`
+    /// logical pixels in from the edge it is pulled in from.
+    pub fn pull_extent(&mut self, extent: u32) {
+        self.canvas.pull_extent(extent);
+        self.surface.commit();
+        self.roundtrip();
+    }
+
     /// Tells the compositor the finger last down on it was let go on
     /// `icon`, and asks for an activation token with that press: the
     /// token.
@@ -212,7 +220,7 @@ impl Painted {
         let handle = queue.handle();
         let compositor: WlCompositor = globals.bind(&handle, 4..=6, ()).expect("wl_compositor");
         let manager: MeridianCanvasManagerV1 = globals
-            .bind(&handle, 1..=7, ())
+            .bind(&handle, 1..=8, ())
             .expect("meridian_canvas_manager_v1");
         let shm: WlShm = globals.bind(&handle, 1..=1, ()).expect("wl_shm");
         let output: WlOutput = globals.bind(&handle, 1..=4, ()).expect("an output");

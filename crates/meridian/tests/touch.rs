@@ -1519,6 +1519,85 @@ fn a_finger_handed_over_by_the_control_center_takes_it_shut() {
     assert!(center.told().cancelled, "the shell still has the finger");
 }
 
+fn center_ending_halfway(with: &WithShell) -> (u32, Painted) {
+    let probe = &with.probe;
+    let shot = probe.session.screenshot();
+    probe.down(1, (480.0, 2.0));
+    probe.slide(&HashMap::from([(1, (480.0, 2.0))]), (0.0, 40.0));
+    wait_until(
+        || !with.center_told().is_empty(),
+        "the shell told to show it",
+    );
+    let mut center = Painted::over_all(
+        probe.session.connect(),
+        "control-center",
+        zwlr_layer_shell_v1::Layer::Top,
+    );
+    let root = NodeId(std::num::NonZeroU32::new(1).expect("not zero"));
+    center.edit(&[
+        Edit::Size {
+            width: shot.width,
+            height: shot.height,
+        },
+        Edit::Node {
+            id: root,
+            node: NodeData::Group(Group::default()),
+        },
+        Edit::Root(Some(root)),
+    ]);
+    center.pull_extent(shot.height / 2);
+    probe.session.settle();
+    (shot.height, center)
+}
+
+#[test]
+fn on_a_mobile_display_the_control_center_stays_open_once_half_of_what_it_shows_is_out() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    let (height, _center) = center_ending_halfway(&with);
+    let down = f64::from(height) * 0.4;
+    probe.slide(&HashMap::from([(1, (480.0, 42.0))]), (0.0, down - 40.0));
+    std::thread::sleep(Duration::from_millis(150));
+    probe.up(1);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "kept"),
+        "the Control Center kept open",
+    );
+}
+
+#[test]
+fn on_a_mobile_display_the_control_center_taken_shut_goes_by_its_whole_sheet() {
+    let with = WithShell::configured(mobile);
+    let probe = &with.probe;
+    let (height, mut center) = center_ending_halfway(&with);
+    probe.slide(
+        &HashMap::from([(1, (480.0, 42.0))]),
+        (0.0, f64::from(height) * 0.8),
+    );
+    probe.up(1);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "kept"),
+        "the Control Center kept open",
+    );
+    let bottom = f64::from(height) - 60.0;
+    probe.down(1, (480.0, bottom));
+    wait_until(
+        || center.told().touched.is_some(),
+        "the finger down on the Control Center",
+    );
+    center.pull_shut();
+    probe.slide(
+        &HashMap::from([(1, (480.0, bottom))]),
+        (0.0, -f64::from(height) * 0.6),
+    );
+    std::thread::sleep(Duration::from_millis(150));
+    probe.up(1);
+    wait_until(
+        || with.center_told().last().is_some_and(|told| told == "shut"),
+        "the Control Center taken shut",
+    );
+}
+
 fn home_touched(with: &WithShell, layer: zwlr_layer_shell_v1::Layer, at: (f64, f64)) -> Painted {
     let probe = &with.probe;
     probe.session.request(Request::Home);
