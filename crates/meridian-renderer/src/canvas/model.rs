@@ -303,6 +303,16 @@ impl Model {
         });
     }
 
+    /// When the first animation the client asked to hear of comes to rest;
+    /// none while none will by itself.
+    pub fn settles_at(&self) -> Option<Instant> {
+        self.motions
+            .values()
+            .filter(|motion| motion.cookie() != 0)
+            .filter_map(Motion::ends)
+            .min()
+    }
+
     /// Applies encoded edits at `now`, their animations playing at `pace`:
     /// whether they started one, and the first that cannot be applied, the
     /// rest left as they are.
@@ -432,9 +442,53 @@ fn speed(animation: &Animation, pace: Pace) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use meridian_canvas::{Animation, Channel, Curve, NodeId};
+    use std::time::{Duration, Instant};
 
-    use super::{Pace, speed};
+    use meridian_canvas::{Animation, Channel, Curve, Edit, Group, NodeData, NodeId};
+
+    use super::{Model, Pace, speed};
+
+    #[test]
+    fn an_animation_asked_of_comes_to_rest_when_it_ends_and_only_it_is_waited_for() {
+        let node = NodeId(std::num::NonZeroU32::MIN);
+        let fade = |target, cookie| {
+            Edit::Animate(Animation {
+                node,
+                channel: Channel::Opacity,
+                target: [target, 0.0, 0.0, 0.0],
+                velocity: None,
+                curve: Curve::Spring { response: 0.3 },
+                cookie,
+            })
+        };
+        let mut bytes = Vec::new();
+        Edit::Node {
+            id: node,
+            node: NodeData::Group(Group::default()),
+        }
+        .write(&mut bytes);
+        fade(0.5, 0).write(&mut bytes);
+        let now = Instant::now();
+        let mut model = Model::default();
+        let (started, refused) = model.apply(&bytes, now, Pace::default());
+        assert!(started && refused.is_none());
+        assert_eq!(model.settles_at(), None, "nothing asked to hear of it");
+
+        let mut bytes = Vec::new();
+        fade(0.0, 7).write(&mut bytes);
+        model.apply(&bytes, now, Pace::default());
+        let rests = model.settles_at().expect("the fade asked of");
+        assert!(rests > now);
+        let mut told = Vec::new();
+        let before = rests
+            .checked_sub(Duration::from_millis(1))
+            .expect("it rests after it started");
+        model.settle(before, |cookie| told.push(cookie));
+        assert!(told.is_empty(), "still on its way");
+        model.settle(rests, |cookie| told.push(cookie));
+        assert_eq!(told, [7]);
+        assert_eq!(model.settles_at(), None);
+    }
 
     #[test]
     fn asked_for_less_motion_a_fade_plays_and_a_pulse_or_a_move_rests() {

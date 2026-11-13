@@ -16,6 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     task::Poll,
+    time::{Duration, Instant},
 };
 
 use meridian_canvas::{FontId, ImageId};
@@ -111,6 +112,7 @@ pub(crate) struct Shared {
     lost: Cell<bool>,
     lost_told: RefCell<Vec<Box<dyn Fn()>>>,
     repeat: RefCell<Option<glib::Source>>,
+    resting: RefCell<Option<glib::Source>>,
 }
 
 pub(crate) struct Globals {
@@ -320,6 +322,7 @@ impl Display {
             lost: Cell::new(false),
             lost_told: RefCell::default(),
             repeat: RefCell::default(),
+            resting: RefCell::default(),
         }));
         if let Canvases::Own(drawing) = &display.0.globals.canvases {
             let weak = Rc::downgrade(&display.0);
@@ -640,11 +643,40 @@ impl Display {
     }
 
     fn redraw_own(&self, drawing: &OwnDrawing) {
-        let settled = drawing.redraw(std::time::Instant::now());
+        let settled = drawing.redraw(Instant::now());
         self.flush();
         if settled {
             self.0.heard.borrow_mut().changed = true;
         }
+        self.wake_at_rest(drawing.rests_at());
+    }
+
+    fn wake_at_rest(&self, at: Option<Instant>) {
+        if let Some(source) = self.0.resting.take() {
+            source.destroy();
+        }
+        let Some(at) = at else {
+            return;
+        };
+        // Whole milliseconds, rounded up, so that it never wakes before.
+        let wait = at.saturating_duration_since(Instant::now());
+        let wait = Duration::from_millis(
+            u64::try_from(wait.as_micros().div_ceil(1000)).unwrap_or(u64::MAX),
+        );
+        let weak = glib::thread_guard::ThreadGuard::new(Rc::downgrade(&self.0));
+        let source = glib::timeout_source_new(
+            wait,
+            Some("animation at rest"),
+            glib::Priority::DEFAULT,
+            move || {
+                if let Some(shared) = weak.get_ref().upgrade() {
+                    Self(shared).tell();
+                }
+                glib::ControlFlow::Break
+            },
+        );
+        source.attach(Some(&glib::MainContext::ref_thread_default()));
+        self.0.resting.replace(Some(source));
     }
 
     pub(crate) fn tell(&self) {

@@ -167,6 +167,7 @@ pub(crate) struct Told {
     pub(crate) input: Vec<(Input, Instant)>,
     pub(crate) settled: Vec<u32>,
     covered: bool,
+    suspended: bool,
     behind: Option<u32>,
     tinted: Option<Tint>,
     placed: Option<Bounds>,
@@ -190,6 +191,10 @@ impl Told {
     /// its role's state set since it last committed.
     pub(crate) fn awaits_commit(&self) -> bool {
         self.configure.is_some() || self.uncommitted
+    }
+
+    pub(crate) fn suspended(&self) -> bool {
+        self.suspended
     }
 }
 
@@ -1517,6 +1522,7 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
                     ..WindowState::default()
                 };
                 told.tiled = false;
+                told.suspended = false;
                 for named in states
                     .chunks_exact(4)
                     .filter_map(|bytes| bytes.try_into().ok())
@@ -1531,6 +1537,7 @@ impl Dispatch<XdgToplevel, Shared> for Heard {
                         | xdg_toplevel::State::TiledRight
                         | xdg_toplevel::State::TiledTop
                         | xdg_toplevel::State::TiledBottom => told.tiled = true,
+                        xdg_toplevel::State::Suspended => told.suspended = true,
                         _ => {}
                     }
                 }

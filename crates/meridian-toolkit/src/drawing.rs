@@ -393,6 +393,16 @@ impl OwnDrawing {
         settled
     }
 
+    pub(crate) fn rests_at(&self) -> Option<Instant> {
+        self.canvases
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|canvas| canvas.shown && canvas.told().suspended())
+            .filter_map(|canvas| canvas.model.borrow().settles_at())
+            .min()
+    }
+
     fn prepare(&self, renderer: &mut Renderer) {
         let look = self.look.borrow();
         self.glyphs.prepare(look.hinting);
@@ -499,6 +509,9 @@ impl OwnCanvas {
     }
 
     fn redraw(&self, now: Instant) -> bool {
+        if self.shown && self.told().suspended() {
+            return self.settle_unseen(now);
+        }
         if !self.shown || !self.framed() || self.told().awaits_commit() {
             return false;
         }
@@ -512,6 +525,14 @@ impl OwnCanvas {
         self.draw(now);
         self.surface.commit();
         self.told().settled.len() > before
+    }
+
+    fn settle_unseen(&self, now: Instant) -> bool {
+        self.due.set(true);
+        let settled = self.settle(now);
+        let any = !settled.is_empty();
+        self.told().settled.extend(settled);
+        any
     }
 
     fn settle(&self, now: Instant) -> Vec<u32> {
