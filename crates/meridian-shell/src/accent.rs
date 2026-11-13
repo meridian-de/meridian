@@ -1,5 +1,5 @@
 //! The accent taken from the wallpaper while it follows the wallpaper, and
-//! `accent-color` kept at the nearest of libadwaita's meanwhile.
+//! `accent-color` kept at the nearest named accent meanwhile.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -67,8 +67,7 @@ impl Accent {
         if self.appearance.boolean("accent-from-wallpaper")
             && motion::has_key(&self.interface, "accent-color")
         {
-            let nearest =
-                meridian_accent::LIBADWAITA[meridian_accent::nearest_libadwaita(color)].name;
+            let nearest = meridian_accent::NAMED[meridian_accent::nearest_named(color)].name;
             if self.interface.string("accent-color") != nearest {
                 let _ = self.interface.set_string("accent-color", nearest);
             }

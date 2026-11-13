@@ -29,7 +29,7 @@ use super::{Failed, Handled, Heard, atoms::Atoms, properties::answer};
 
 /// The most of a selection put in one property; larger ones go in chunks
 /// of it (ICCCM 2.7.2). Servers take far larger requests, but say nothing
-/// of how large, so this follows what wlroots found to work.
+/// of how large, so this stays at a size known to be taken.
 const CHUNK: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

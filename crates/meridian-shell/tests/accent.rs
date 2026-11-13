@@ -70,7 +70,7 @@ fn the_accent_is_taken_from_the_wallpaper() {
     shell.set("org.gnome.desktop.background", "picture-uri", &green);
     let named = |hex: &str| {
         let color = meridian_accent::parse(hex).unwrap();
-        meridian_accent::LIBADWAITA[meridian_accent::nearest_libadwaita(color)].name
+        meridian_accent::NAMED[meridian_accent::nearest_named(color)].name
     };
     wait_until("the wallpaper's accents", || {
         let held = shell.get("org.meridian.appearance", "wallpaper-accent");

@@ -1,6 +1,6 @@
 use gio::prelude::*;
 
-use crate::{libadwaita, resolve};
+use crate::{named, resolve};
 
 /// The accent `org.gnome.desktop.interface` and `org.meridian.appearance`
 /// hold, either of which may be missing or lack the keys.
@@ -16,7 +16,7 @@ pub fn from_settings(interface: Option<&gio::Settings>, appearance: Option<&gio:
         .unwrap_or_default();
     let Some(appearance) = appearance.filter(|appearance| has_key(appearance, "wallpaper-accent"))
     else {
-        return libadwaita(&name);
+        return named(&name);
     };
     let dark = interface.is_some_and(|interface| interface.string("color-scheme") == "prefer-dark");
     let (light_accent, dark_accent): (String, String) = appearance

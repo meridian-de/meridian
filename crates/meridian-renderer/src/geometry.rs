@@ -1230,7 +1230,7 @@ mod tests {
     fn a_flipped_transform_turns_then_flips() {
         let area = Size::<i32, Logical>::new(4, 3);
         let quarter = |point| Transform::_90.transform_point_in(point, &area);
-        // As wlroots has it: the top left corner goes to the top right.
+        // The top left corner goes to the top right.
         assert_eq!(quarter(Point::new(0, 0)), Point::new(3, 0));
         let turns = [
             Transform::Normal,

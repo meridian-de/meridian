@@ -26,7 +26,7 @@ use crate::{
     xwayland::{X11Window, wm::States},
 };
 
-/// Frames are rounded to what libadwaita windows use.
+/// Frames are rounded as clients drawing their own frames round theirs.
 pub const CORNER_RADIUS: i32 = 15;
 const SMALLEST: i32 = 32;
 
@@ -716,7 +716,7 @@ impl Window {
     }
 
     /// How round its frame's corners are, at rest: as its canvas says, or
-    /// as libadwaita rounds windows.
+    /// as clients drawing their own frames round theirs.
     pub fn corner_radius(&self) -> i32 {
         crate::compositor::with_states(self.wl_surface(), crate::canvas::round)
             .unwrap_or(CORNER_RADIUS)

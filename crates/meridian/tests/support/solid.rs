@@ -99,7 +99,7 @@ use super::{
     turns::Turns,
 };
 
-/// Clients drawing their own frame round it this much, as libadwaita does.
+/// Clients drawing their own frame round it this much.
 const RADIUS: i32 = 15;
 
 /// How the window is framed.

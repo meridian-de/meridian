@@ -1,6 +1,6 @@
 //! What an app's window of settings is made of: header bars with the
 //! window's buttons, a sidebar of pages, and pages of groups of rows,
-//! measured as libadwaita measures its own.
+//! measured as apps' own windows of settings are.
 
 use crate::Widget;
 use crate::i18n::gettext;

@@ -33,7 +33,8 @@ const TOOLTIP_BROWSING: Duration = Duration::from_millis(500);
 pub(crate) const NEAR: f32 = 8.0;
 
 /// How soon after a click on what moves a window another makes a double
-/// click, as GTK's double click time; and after a tap, another tap.
+/// click, as the default of the `gtk-double-click-time` setting; and
+/// after a tap, another tap.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const DOUBLE_TAP_REACH: f32 = 48.0;
 
@@ -47,8 +48,7 @@ pub(crate) enum WindowAsk {
     LaunchFrom([f32; 4]),
 }
 
-/// How fast a flung scroll view slows, per second, as GTK's kinetic
-/// scrolling.
+/// How fast a flung scroll view slows, per second.
 const DECELERATION: f32 = 4.0;
 
 /// How fast pages are let go of at least, in pages a second, to turn on
@@ -2227,7 +2227,7 @@ mod tests {
         surface.now += std::time::Duration::from_millis(50);
         surface.take(&moved(50.0, 30.0));
         surface.take(&UP);
-        // 50 pixels in 50 ms, slowing by GTK's 4 a second: 250 pixels on.
+        // 50 pixels in 50 ms, slowing by 4 a second: 250 pixels on.
         let (flown, gliding) = offset(&surface);
         assert!(gliding);
         assert!((flown - 300.0).abs() < 0.01, "{flown}");

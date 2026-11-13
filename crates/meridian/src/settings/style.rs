@@ -2,7 +2,7 @@
 //! set on the settings thread, as listing themes reads many files.
 
 use gio::prelude::*;
-use meridian_accent::LIBADWAITA;
+use meridian_accent::NAMED;
 use meridian_themes::{
     Theme, Wallpaper, cursor_themes, folders, gtk_themes, icon_themes, sound_themes,
 };
@@ -159,7 +159,7 @@ impl Keys {
             ),
             StyleKind::Accent => {
                 let in_use = self.accent()?;
-                LIBADWAITA
+                NAMED
                     .iter()
                     .map(|preset| preset.name)
                     .chain([WALLPAPER_ACCENT])
@@ -212,7 +212,7 @@ impl Keys {
                 .set_boolean(ACCENT_FROM_WALLPAPER, true)
                 .map_err(|error| format!("cannot take the accent from the wallpaper: {error}"));
         }
-        if !LIBADWAITA.iter().any(|preset| preset.name == name) {
+        if !NAMED.iter().any(|preset| preset.name == name) {
             return Err(format!(
                 "no accent called {name}: `meridian style accent` lists them"
             ));

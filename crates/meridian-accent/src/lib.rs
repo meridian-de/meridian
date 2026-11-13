@@ -1,8 +1,8 @@
-//! The accent color: one of libadwaita's, or one taken from the
+//! The accent color: one of the named accents, or one taken from the
 //! wallpaper. Colors are 0xRRGGBB.
 //!
-//! `org.gnome.desktop.interface accent-color` names one of libadwaita's,
-//! which libadwaita apps read. `org.meridian.appearance
+//! `org.gnome.desktop.interface accent-color` names one of the named
+//! accents, which apps read. `org.meridian.appearance
 //! accent-from-wallpaper` overrides it with the colors the shell keeps in
 //! `wallpaper-accent`.
 
@@ -23,8 +23,8 @@ const fn preset(name: &'static str, color: u32) -> Preset {
     Preset { name, color }
 }
 
-/// libadwaita's, in the order of the schema's enum.
-pub const LIBADWAITA: [Preset; 9] = [
+/// The named accents, in the order of the schema's enum.
+pub const NAMED: [Preset; 9] = [
     preset("blue", 0x3584e4),
     preset("teal", 0x2190a4),
     preset("green", 0x3a944a),
@@ -36,38 +36,33 @@ pub const LIBADWAITA: [Preset; 9] = [
     preset("slate", 0x6f8396),
 ];
 
-/// libadwaita's accent of that name; blue for one it does not have.
-pub fn libadwaita(name: &str) -> u32 {
-    LIBADWAITA
+/// The named accent of that name; blue for a name there is none of.
+pub fn named(name: &str) -> u32 {
+    NAMED
         .iter()
         .find(|preset| preset.name == name)
-        .unwrap_or(&LIBADWAITA[0])
+        .unwrap_or(&NAMED[0])
         .color
 }
 
 /// The accent there is: the wallpaper's for the style while it is followed
-/// and has one, libadwaita's of that name otherwise.
-pub fn resolve(
-    from_wallpaper: bool,
-    libadwaita_name: &str,
-    wallpaper: (&str, &str),
-    dark: bool,
-) -> u32 {
+/// and has one, the named accent of that name otherwise.
+pub fn resolve(from_wallpaper: bool, name: &str, wallpaper: (&str, &str), dark: bool) -> u32 {
     from_wallpaper
         .then(|| parse(if dark { wallpaper.1 } else { wallpaper.0 }))
         .flatten()
-        .unwrap_or_else(|| libadwaita(libadwaita_name))
+        .unwrap_or_else(|| named(name))
 }
 
-/// Index into [`LIBADWAITA`] of the accent closest in hue, slate for a
+/// Index into [`NAMED`] of the accent closest in hue, slate for a
 /// color close to gray.
-pub fn nearest_libadwaita(color: u32) -> usize {
+pub fn nearest_named(color: u32) -> usize {
     let (_, chroma, hue) = Oklab::of(color).lch();
-    let slate = LIBADWAITA.len() - 1;
+    let slate = NAMED.len() - 1;
     if chroma < 0.04 {
         return slate;
     }
-    LIBADWAITA[..slate]
+    NAMED[..slate]
         .iter()
         .enumerate()
         .min_by(|(_, a), (_, b)| {
@@ -115,7 +110,7 @@ fn white_reads_on(color: u32) -> bool {
     1.05 / (luminance(channels(color)) + 0.05) >= 3.0
 }
 
-/// The color libadwaita has stand on its own for a background color, as
+/// The color that stands on its own for a background color, as
 /// `--accent-color` for `--accent-bg-color`: no lighter than half in the
 /// light style, no darker than 0.85 in the dark one, in Oklab.
 pub fn standalone(color: u32, dark: bool) -> u32 {
@@ -343,25 +338,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn libadwaita_s_own_are_nearest_to_themselves() {
-        for (index, preset) in LIBADWAITA.iter().enumerate() {
-            assert_eq!(nearest_libadwaita(preset.color), index, "{}", preset.name);
+    fn the_named_accents_are_nearest_to_themselves() {
+        for (index, preset) in NAMED.iter().enumerate() {
+            assert_eq!(nearest_named(preset.color), index, "{}", preset.name);
         }
-        assert_eq!(nearest_libadwaita(0x808080), 8);
-        assert_eq!(LIBADWAITA[nearest_libadwaita(0x5865d8)].name, "blue");
-        assert_eq!(LIBADWAITA[nearest_libadwaita(0xe0664f)].name, "orange");
+        assert_eq!(nearest_named(0x808080), 8);
+        assert_eq!(NAMED[nearest_named(0x5865d8)].name, "blue");
+        assert_eq!(NAMED[nearest_named(0xe0664f)].name, "orange");
     }
 
     #[test]
-    fn white_text_reads_on_libadwaita_s_accents() {
-        for preset in &LIBADWAITA {
+    fn white_text_reads_on_the_named_accents() {
+        for preset in &NAMED {
             assert_eq!(foreground(preset.color), "#ffffff", "{}", preset.name);
         }
         assert_eq!(foreground(0xffee00), "rgba(0, 0, 0, 0.8)");
     }
 
     #[test]
-    fn standalone_colours_are_libadwaita_s() {
+    fn standalone_colours_are_those_published_for_the_named_accents() {
         let near = |first: u32, second: u32| {
             first
                 .to_be_bytes()
@@ -369,7 +364,7 @@ mod tests {
                 .zip(second.to_be_bytes())
                 .all(|(first, second)| first.abs_diff(second) <= 2)
         };
-        // As libadwaita's documentation lists blue's and teal's.
+        // As published for blue and teal.
         for (background, light, dark) in [
             (0x3584e4, 0x0461be, 0x81d0ff),
             (0x2190a4, 0x007184, 0x7bdff4),
@@ -382,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn resolving_falls_back_on_libadwaita_s() {
+    fn resolving_falls_back_on_the_named_accent() {
         let wallpaper = ("#112233", "#445566");
         assert_eq!(resolve(false, "teal", wallpaper, false), 0x2190a4);
         assert_eq!(resolve(true, "teal", wallpaper, false), 0x112233);
@@ -393,7 +388,7 @@ mod tests {
 
     #[test]
     fn oklab_goes_there_and_back() {
-        for preset in &LIBADWAITA {
+        for preset in &NAMED {
             assert_eq!(
                 Oklab::of(preset.color).color(),
                 preset.color,
@@ -411,7 +406,7 @@ mod tests {
         pixels.extend([grey; 1100]);
         for dark in [false, true] {
             let accent = from_pixels(&pixels, 40, dark).unwrap();
-            assert_eq!(LIBADWAITA[nearest_libadwaita(accent)].name, "green");
+            assert_eq!(NAMED[nearest_named(accent)].name, "green");
             assert!(text_contrast(accent) >= 4.5);
             for [red, green, blue] in [green, red, grey] {
                 let part = Oklab::of(u32::from_be_bytes([0, red, green, blue]));

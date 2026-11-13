@@ -1,4 +1,4 @@
-//! The header bar Meridian draws over windows it decorates, after libadwaita's:
+//! The header bar Meridian draws over windows it decorates:
 //! how it is laid out and painted, and where its buttons are.
 
 use crate::{
@@ -9,8 +9,8 @@ use crate::{
 
 pub const HEIGHT: i32 = 40;
 
-// Lower than libadwaita's header bar: its 24 px round buttons, 8 px from the
-// edges and from each other, in 28 px slots 4 px apart.
+// Round buttons of 24 px, 8 px from the edges and from each other, in 28 px
+// slots 4 px apart.
 const PADDING: f64 = 6.0;
 const SLOT_WIDTH: f64 = 28.0;
 const SLOT_SPACING: f64 = 4.0;

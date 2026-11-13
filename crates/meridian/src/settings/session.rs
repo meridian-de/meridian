@@ -713,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn the_accent_is_libadwaita_s_one_or_the_wallpaper_s() {
+    fn the_accent_is_a_named_one_or_the_wallpaper_s() {
         let accent = |keyfile: &str| read(keyfile).look.accent;
         assert_eq!(accent(""), 0x3584e4);
         assert_eq!(

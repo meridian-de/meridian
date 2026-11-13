@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// How long a finger stays still to hold the button, and how far it goes
-/// before it scrolls instead, as GTK has them.
+/// before it scrolls instead.
 const LONG_PRESS: Duration = Duration::from_millis(500);
 pub(crate) const NEAR: f64 = 8.0;
 

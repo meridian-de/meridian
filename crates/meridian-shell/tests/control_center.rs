@@ -1841,7 +1841,7 @@ fn a_page_comes_in_once_the_card_is_gone() {
 }
 
 #[test]
-fn a_switch_on_takes_an_accent_beyond_libadwaita_s() {
+fn a_switch_on_takes_an_accent_beyond_the_named_ones() {
     use gio::prelude::FileExt;
 
     let center =

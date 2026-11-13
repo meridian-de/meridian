@@ -286,7 +286,7 @@ impl Default for Look {
             buttons: ButtonLayout::default(),
             title_font: "Adwaita Sans Bold 11".to_owned(),
             icon_theme: "Adwaita".to_owned(),
-            accent: meridian_accent::LIBADWAITA[0].color,
+            accent: meridian_accent::NAMED[0].color,
             glass_tint: 0.0,
             cursor_theme: String::new(),
             cursor_size: 0,

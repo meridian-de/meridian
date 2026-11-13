@@ -1,5 +1,5 @@
 //! Meridian's look as typed values, one set for each style: the cards,
-//! controls, shadows and glass, and the colors of libadwaita's that parts
+//! controls, shadows and glass, and the named colors that parts
 //! are drawn in, in the session's accent. The compositor and every
 //! component take theirs from here.
 //!
@@ -139,7 +139,7 @@ impl Default for Choices {
     fn default() -> Self {
         Self {
             scheme: Scheme::Light,
-            accent: meridian_accent::LIBADWAITA[0].color,
+            accent: meridian_accent::NAMED[0].color,
             glass: true,
             glass_tint: 0.0,
             shell_dark: false,
@@ -228,8 +228,9 @@ pub struct ShadowLayer {
 }
 
 impl WindowShadow {
-    /// The focused window's: libadwaita's own window shadow, measured and
-    /// fitted, so that frames drawn by Meridian and by clients look alike
+    /// The focused window's: the shadow clients drawing their own frames
+    /// draw, measured and fitted, so that frames drawn by Meridian and by
+    /// clients look alike
     /// side by side.
     pub const ACTIVE: Self = Self {
         layers: [
@@ -268,7 +269,7 @@ impl WindowShadow {
     }
 }
 
-/// One of libadwaita's colors: a fill, what goes on it, and the color as
+/// One of the named colors: a fill, what goes on it, and the color as
 /// it stands on its own, for text and symbols.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Signal {
@@ -586,7 +587,7 @@ impl Style {
     }
 
     /// The ring inside the edge of the view with the keyboard's focus, as
-    /// libadwaita's focus ring: its color and width.
+    /// clients draw theirs: its color and width.
     pub fn focus_ring(&self) -> (Color, f32) {
         (alpha(self.accent.color, 0.5), 2.0)
     }
@@ -661,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn libadwaita_s_signals_stand_on_their_own_in_either_style() {
+    fn the_signal_colours_stand_on_their_own_in_either_style() {
         let light = Style::new(Choices::default());
         assert_eq!(light.accent.background, rgb(0x3584e4, 1.0));
         assert_eq!(light.accent.foreground, WHITE);

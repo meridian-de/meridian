@@ -407,7 +407,7 @@ mod appearance {
     const ACCENT_Y: i32 = 429;
     const ACCENT_X: i32 = 348;
     const ACCENT_STEP: i32 = 30;
-    // After libadwaita's nine.
+    // After the nine named accents.
     const WALLPAPER_ACCENT: i32 = ACCENT_X + 9 * ACCENT_STEP;
     const INTERFACE: &str = "org.gnome.desktop.interface";
     const BACKGROUND: &str = "org.gnome.desktop.background";
