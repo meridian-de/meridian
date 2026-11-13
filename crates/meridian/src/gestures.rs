@@ -197,7 +197,7 @@ pub(crate) struct Pinch {
 }
 
 impl State {
-    fn swiped(&mut self, gesture: Gesture) -> bool {
+    fn swiped(&mut self, gesture: Gesture, time: InputTime) -> bool {
         match gesture {
             Gesture::PinchBegin { fingers: 3 }
                 if !self.locked() && !self.desktop_out_of_reach() =>
@@ -216,8 +216,12 @@ impl State {
                 self.slide_search_shut();
                 self.swipe = Some(Swipe::default());
             }
-            Gesture::SwipeUpdate { delta } if self.swipe.is_some() => self.swipe_moved(delta),
-            Gesture::SwipeEnd { cancelled } if self.swipe.is_some() => self.swipe_ended(cancelled),
+            Gesture::SwipeUpdate { delta } if self.swipe.is_some() => {
+                self.swipe_moved(delta, time.instant());
+            }
+            Gesture::SwipeEnd { cancelled } if self.swipe.is_some() => {
+                self.swipe_ended(cancelled, time.instant());
+            }
             _ => return false,
         }
         true
@@ -246,8 +250,7 @@ impl State {
         }
     }
 
-    fn swipe_moved(&mut self, delta: Point<f64, Logical>) {
-        let now = Instant::now();
+    fn swipe_moved(&mut self, delta: Point<f64, Logical>, seen: Instant) {
         let overview = self.overview_active();
         let grid = self.grid_open();
         let center = self.center_open();
@@ -332,11 +335,11 @@ impl State {
         let total = total - decided;
         match along {
             Along::Workspaces if overview => self.overview_row_move(-by),
-            Along::Workspaces => self.swipe_desktop_row(-by, now),
-            Along::Opening | Along::Closing => self.swipe_overview(along, total, on_screen, now),
-            Along::Grid | Along::Center if on_screen => self.layer_pull_follow(total.y, now),
-            Along::Grid => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, now),
-            Along::Center => self.layer_pull_hold(total.y / layer_pull::TRAVEL, now),
+            Along::Workspaces => self.swipe_desktop_row(-by, seen),
+            Along::Opening | Along::Closing => self.swipe_overview(along, total, on_screen, seen),
+            Along::Grid | Along::Center if on_screen => self.layer_pull_follow(total.y, seen),
+            Along::Grid => self.layer_pull_hold(-total.y / layer_pull::TRAVEL, seen),
+            Along::Center => self.layer_pull_hold(total.y / layer_pull::TRAVEL, seen),
             Along::Home | Along::Launch | Along::Nothing => {}
         }
     }
@@ -346,12 +349,12 @@ impl State {
         along: Along,
         total: Point<f64, Logical>,
         on_screen: bool,
-        now: Instant,
+        seen: Instant,
     ) {
         if along == Along::Opening && !self.overview_active() {
             self.open_overview_held();
             if on_screen {
-                self.start_homing(now);
+                self.start_homing(seen);
             }
             // The app under the finger goes as far as the finger
             // does, up to its card in the switcher.
@@ -371,13 +374,14 @@ impl State {
         };
         // Followed past the ends too, so that fingers still moving
         // there are seen to be.
-        swipe.progress.seen(progress, now);
-        let up = swipe.progress.speed(now) * travel / 1000.0;
+        swipe.progress.seen(progress, seen);
+        let up = swipe.progress.speed(seen) * travel / 1000.0;
         self.overview_hold(progress.clamp(0.0, 1.0));
-        self.homing_moved(total, travel, up);
+        self.homing_moved(total, travel, up, seen);
     }
 
-    fn swipe_desktop_row(&mut self, by: f64, now: Instant) {
+    fn swipe_desktop_row(&mut self, by: f64, seen: Instant) {
+        let now = Instant::now();
         let reduced = self.shell.desktop.animations.reduced;
         let Some(output) = self.current_output() else {
             return;
@@ -393,12 +397,11 @@ impl State {
         let hold = swipe.hold.get_or_insert_with(|| {
             Hold::new(output, row.position(now).unwrap_or(active as f64), active)
         });
-        hold.moved(by / width, now);
+        hold.moved(by / width, seen);
         row.hold(rubber(hold.raw, last), reduced);
     }
 
-    pub(crate) fn swipe_home(&mut self) -> bool {
-        let now = Instant::now();
+    pub(crate) fn swipe_home(&mut self, seen: Instant) -> bool {
         // On a Mobile display, where its let go says.
         if self
             .swipe
@@ -408,7 +411,7 @@ impl State {
             return false;
         }
         let moving = self.swipe.as_ref().is_some_and(|swipe| {
-            let speed = swipe.progress.speed(now) * swipe.travel;
+            let speed = swipe.progress.speed(seen) * swipe.travel;
             swipe.along == Some(Along::Opening) && speed * LATELY.as_secs_f64() > crate::touch::NEAR
         });
         if !moving {
@@ -420,7 +423,7 @@ impl State {
         true
     }
 
-    fn swipe_ended(&mut self, cancelled: bool) {
+    fn swipe_ended(&mut self, cancelled: bool, seen: Instant) {
         let now = Instant::now();
         let Some(swipe) = self.swipe.take() else {
             return;
@@ -431,15 +434,15 @@ impl State {
             }
             Some(Along::Workspaces) => {
                 if let Some(hold) = swipe.hold {
-                    self.swipe_desktop_let_go(&hold, cancelled, now);
+                    self.swipe_desktop_let_go(&hold, cancelled, seen);
                 }
             }
-            Some(Along::Grid | Along::Center) => self.layer_pull_let_go(cancelled, now),
+            Some(Along::Grid | Along::Center) => self.layer_pull_let_go(cancelled, seen),
             Some(Along::Opening | Along::Closing) => {
                 let speed = if cancelled {
                     0.0
                 } else {
-                    swipe.progress.speed(now)
+                    swipe.progress.speed(seen)
                 };
                 let at = self
                     .shell
@@ -470,13 +473,14 @@ impl State {
         }
     }
 
-    fn swipe_desktop_let_go(&mut self, hold: &Hold, cancelled: bool, now: Instant) {
+    fn swipe_desktop_let_go(&mut self, hold: &Hold, cancelled: bool, seen: Instant) {
+        let now = Instant::now();
         let speed = self.shell.desktop.animations.pace();
         let name = hold.output.name();
         let Some(row) = self.shell.workspaces.row_mut(&name) else {
             return;
         };
-        let velocity = if cancelled { 0.0 } else { hold.speed(now) };
+        let velocity = if cancelled { 0.0 } else { hold.speed(seen) };
         let target = snap(
             hold.raw,
             velocity,
@@ -504,7 +508,7 @@ impl State {
 
     pub(crate) fn gesture(&mut self, gesture: Gesture, time: InputTime) {
         self.seat_used();
-        if self.swiped(gesture) {
+        if self.swiped(gesture, time) {
             return;
         }
         self.send_gesture(gesture, time);

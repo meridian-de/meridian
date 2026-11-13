@@ -454,7 +454,7 @@ impl State {
             }
             Some(TouchGesture::Pulling { start, .. }) => {
                 let down = at.y - start.y;
-                self.layer_pull_follow(down, Instant::now());
+                self.layer_pull_follow(down, time.instant());
             }
             Some(TouchGesture::Standing { at: last, .. }) => {
                 let delta = at - *last;
@@ -597,9 +597,9 @@ impl State {
                 self.shell_actions.activate("reveal-dock");
             }
             Some(TouchGesture::Lowering { .. }) => self.let_go_of_bar(),
-            Some(TouchGesture::Pulling { .. }) => self.layer_pull_let_go(false, Instant::now()),
+            Some(TouchGesture::Pulling { .. }) => self.layer_pull_let_go(false, time.instant()),
             Some(TouchGesture::Standing { .. }) => {
-                if !self.swipe_home() {
+                if !self.swipe_home(time.instant()) {
                     self.gesture(Gesture::SwipeEnd { cancelled: false }, time);
                 }
             }

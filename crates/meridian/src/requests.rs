@@ -154,7 +154,8 @@ impl State {
                 Response::Done
             }
             Request::Pen(action) => self.inject_pen(action),
-            Request::Touch(action) => self.inject_touch(action),
+            Request::Touch(action) => self.inject_touch(action, Duration::ZERO),
+            Request::LateTouch(action, ago) => self.inject_touch(action, ago),
             Request::Priority => self.priority_request(),
             Request::Performance => self.performance_request(),
             Request::GpuMemory => self.gpu_memory_request(),

@@ -99,13 +99,19 @@ impl State {
         }
     }
 
-    pub(crate) fn homing_moved(&mut self, by: Point<f64, Logical>, travel: f64, speed: f64) {
+    pub(crate) fn homing_moved(
+        &mut self,
+        by: Point<f64, Logical>,
+        travel: f64,
+        speed: f64,
+        seen: Instant,
+    ) {
         let now = Instant::now();
         let Some(homing) = self.swipe.as_mut().and_then(|swipe| swipe.homing.as_mut()) else {
             return;
         };
         let rested = homing.rests;
-        let rests = homing.moved(speed, now);
+        let rests = homing.moved(speed, seen);
         self.overview_carry(
             Point::from((by.x, (by.y + travel).min(0.0))),
             (-by.y - travel).max(0.0),

@@ -1744,6 +1744,53 @@ fn the_motor_ticks_as_the_switcher_comes_in_under_a_resting_finger() {
     }
 }
 
+#[test]
+fn on_a_mobile_display_a_flick_read_late_goes_home() {
+    const REPORTS: u32 = 6;
+    let with = WithShell::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    let probe = &with.probe;
+    let session = &probe.session;
+    session.request(Request::Fake(Fake::Motor(true)));
+    let late = |report: u32| Duration::from_millis(8) * (REPORTS - report);
+    let down = TouchAction::Down {
+        finger: 1,
+        x: 480.0,
+        y: BOTTOM,
+    };
+    let mut reports = vec![Request::LateTouch(down, late(0))];
+    reports.extend((1..=REPORTS).map(|report| {
+        let y = BOTTOM - 40.0 * f64::from(report);
+        Request::LateTouch(
+            TouchAction::Move {
+                finger: 1,
+                x: 480.0,
+                y,
+            },
+            late(report),
+        )
+    }));
+    reports.push(Request::Touch(TouchAction::Up { finger: 1 }));
+    // Asked behind a screenshot, they wait while it is drawn, and are read
+    // together after it.
+    let busy = session.ask(Request::Screenshot(meridian::control::Shot::Screen));
+    let answers: Vec<_> = reports
+        .into_iter()
+        .map(|report| session.ask(report))
+        .collect();
+    busy.recv().expect("the screenshot");
+    for answer in answers {
+        let answer = answer.recv().expect("an answer");
+        assert!(!matches!(answer, Response::Error(_)), "{answer:?}");
+    }
+    wait_until(|| !probe.shows_window(), "the app gone home");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!overview_active(session), "the switcher open");
+    assert_eq!(felt(session), [] as [&str; 0], "the switcher came in");
+}
+
 fn window_area(session: &Session) -> usize {
     let [_, red, green, blue] = COLOR.to_be_bytes();
     let shot = session.screenshot();

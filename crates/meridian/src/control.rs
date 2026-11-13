@@ -59,6 +59,9 @@ pub enum Request {
     Pen(PenAction),
     /// A finger on the touchscreen.
     Touch(TouchAction),
+    /// A finger as a touchscreen read late tells of it: seen this long
+    /// before it is taken, for tests.
+    LateTouch(TouchAction, Duration),
     /// Which app is prioritized for CPU time and for graphics memory.
     Priority,
     /// How frames came over the last second, as the performance overlay

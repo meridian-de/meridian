@@ -138,6 +138,7 @@ pub fn parse(
         ("test", ["touchscreen", word]) => single(Request::Fake(Fake::Touchscreen(plugged(word)?))),
         ("test", ["motor", word]) => single(Request::Fake(Fake::Motor(plugged(word)?))),
         ("test", ["felt"]) => single(Request::Felt),
+        ("test", ["late", millis, "touch", rest @ ..]) => late_touch(millis, rest),
         ("on-screen-keyboard", []) => single(Request::OnScreenKeyboard(None)),
         ("on-screen-keyboard", [word]) => single(Request::OnScreenKeyboard(Some(switch(word)?))),
         ("on-screen-keyboard", _) => Err("on-screen-keyboard takes on, off or toggle".into()),
@@ -638,6 +639,22 @@ fn pointer(arguments: &[&str]) -> Result<Line, ParseError> {
 }
 
 fn touch(arguments: &[&str]) -> Result<Line, ParseError> {
+    Ok(Line::of(Request::Touch(touch_action(arguments)?)))
+}
+
+fn late_touch(millis: &str, arguments: &[&str]) -> Result<Line, ParseError> {
+    let ago = millis
+        .parse::<f64>()
+        .ok()
+        .filter(|millis| millis.is_finite() && *millis >= 0.0)
+        .ok_or_else(|| format!("{millis} is no number of milliseconds"))?;
+    Ok(Line::of(Request::LateTouch(
+        touch_action(arguments)?,
+        Duration::from_secs_f64(ago / 1000.0),
+    )))
+}
+
+fn touch_action(arguments: &[&str]) -> Result<TouchAction, ParseError> {
     let finger = |word: &str| {
         word.parse::<u32>()
             .map_err(|_| format!("{word} is no finger"))
@@ -672,7 +689,7 @@ fn touch(arguments: &[&str]) -> Result<Line, ParseError> {
             );
         }
     };
-    Ok(Line::of(Request::Touch(action)))
+    Ok(action)
 }
 
 pub fn encode(response: &Response) -> Value {
@@ -845,6 +862,13 @@ mod tests {
             [Request::Touch(TouchAction::Up { finger: 1 })]
         );
         assert_eq!(mistake("input touch down x 1 2"), "x is no finger");
+        assert_eq!(
+            requests("test late 12.5 touch up 1"),
+            [Request::LateTouch(
+                TouchAction::Up { finger: 1 },
+                Duration::from_micros(12_500)
+            )]
+        );
     }
 
     #[test]

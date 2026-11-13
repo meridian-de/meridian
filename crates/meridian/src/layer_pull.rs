@@ -465,7 +465,7 @@ impl State {
         });
     }
 
-    pub(crate) fn layer_pull_hold(&mut self, by: f64, now: Instant) {
+    pub(crate) fn layer_pull_hold(&mut self, by: f64, seen: Instant) {
         let Some(pull) = self
             .shell
             .layer_pull
@@ -477,14 +477,14 @@ impl State {
         let before = pull.pull.held.unwrap_or(pull.from);
         let shown = (pull.from + by).clamp(0.0, 1.0);
         pull.pull.held = Some(shown);
-        pull.tracker.seen(shown, now);
+        pull.tracker.seen(shown, seen);
         self.grid_pull_follows();
         if before < OPENS && shown >= OPENS {
             self.feel(crate::haptics::Feel::Edge);
         }
     }
 
-    pub(crate) fn layer_pull_follow(&mut self, down: f64, now: Instant) {
+    pub(crate) fn layer_pull_follow(&mut self, down: f64, seen: Instant) {
         let Some(pull) = self.shell.layer_pull.as_ref() else {
             return;
         };
@@ -495,10 +495,11 @@ impl State {
             .map_or_else(|| output_area(&pull.output).size.h, |place| place.size.h);
         let edge = caught_up(-pull.pulled.away() * down, pull.gap);
         let by = edge / f64::from(height.max(1));
-        self.layer_pull_hold(by, now);
+        self.layer_pull_hold(by, seen);
     }
 
-    pub(crate) fn layer_pull_let_go(&mut self, cancelled: bool, now: Instant) {
+    pub(crate) fn layer_pull_let_go(&mut self, cancelled: bool, seen: Instant) {
+        let now = Instant::now();
         let Some(speed) = self
             .shell
             .layer_pull
@@ -519,7 +520,7 @@ impl State {
         let velocity = if cancelled {
             0.0
         } else {
-            pull.tracker.speed(now)
+            pull.tracker.speed(seen)
         };
         let open = if cancelled {
             pull.from > OPENS

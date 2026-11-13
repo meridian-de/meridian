@@ -287,11 +287,12 @@ impl State {
         self.touch_frame_end();
     }
 
-    pub(crate) fn inject_touch(&mut self, action: TouchAction) -> Response {
+    pub(crate) fn inject_touch(&mut self, action: TouchAction, ago: Duration) -> Response {
         if self.touchscreens == 0 {
             return Response::error("there is no touchscreen");
         }
-        let time = InputTime::now();
+        let micros = u64::try_from(ago.as_micros()).unwrap_or(u64::MAX);
+        let time = InputTime::from_micros(InputTime::now().micros().saturating_sub(micros));
         match action {
             TouchAction::Down { finger, x, y } => self.touch_down(finger, (x, y).into(), time),
             TouchAction::Move { finger, x, y } => self.touch_moved(finger, (x, y).into(), time),
