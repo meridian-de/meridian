@@ -797,6 +797,7 @@ struct Popup {
     shaped: Option<(Room, (u32, u32), bool)>,
     told: Option<Bounds>,
     dismissed: bool,
+    grabs: bool,
     // Before the surface: the popups open from it, in here, are destroyed
     // first, as xdg-shell asks.
     drawn: Drawn,
@@ -1910,6 +1911,29 @@ impl Drawn {
         Some(closed)
     }
 
+    fn keys_to_menu(&self, inputs: Vec<(Input, Instant)>) -> Vec<(Input, Instant)> {
+        let Some(menu) = self
+            .popups
+            .iter()
+            .rev()
+            .find(|popup| popup.grabs && !popup.dismissed && !popup.surface.closed())
+        else {
+            return inputs;
+        };
+        let (keys, rest): (Vec<_>, Vec<_>) = inputs
+            .into_iter()
+            .partition(|(input, _)| matches!(input, Input::Key(_)));
+        let mut handed = Vec::new();
+        if self.focus.has_keyboard() && !menu.drawn.focus.has_keyboard() {
+            handed.push((Input::Focused(true), Instant::now()));
+        }
+        handed.extend(keys);
+        if !handed.is_empty() {
+            menu.surface.put_back(handed);
+        }
+        rest
+    }
+
     fn take<M: Clone>(
         &mut self,
         surface: &dyn Showing,
@@ -1930,7 +1954,7 @@ impl Drawn {
                 }
             }
         }
-        let mut inputs = surface.take_input().into_iter();
+        let mut inputs = self.keys_to_menu(surface.take_input()).into_iter();
         while let Some((input, at)) = inputs.next() {
             let telling = heard.told.len();
             let Some(closed) = self.menu_bar(root, &input, heard.told) else {
@@ -2165,6 +2189,7 @@ impl Drawn {
                     .dismissed
                     .as_ref()
                     .and_then(|_| display.last_input());
+                let grabs = grabbing.is_some();
                 let surface = PopupSurface::new(display, parent, placement, grabbing);
                 self.popups.push(Popup {
                     anchor,
@@ -2172,6 +2197,7 @@ impl Drawn {
                     shaped: None,
                     told: None,
                     dismissed: false,
+                    grabs,
                     drawn: Drawn::default(),
                     surface,
                 });
