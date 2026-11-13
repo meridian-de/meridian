@@ -18,7 +18,7 @@ use crate::{
     tree::{Glide, Node, Place, Rest, Scrolled, Shown},
     view::{
         Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Dropped, Finger, Lifting,
-        MakesIcon, Phase, Pulled, Swipe, Touch, WindowControl,
+        MakesIcon, Modifiers, Phase, Pulled, Swipe, Touch, WindowControl,
     },
 };
 
@@ -88,6 +88,7 @@ struct Press {
     held: Held,
     since: Instant,
     felt: Option<Feel>,
+    keys: Modifiers,
 }
 
 #[derive(Debug)]
@@ -238,7 +239,7 @@ impl Fingers {
                 self.let_go_of_pages(root, at, now);
             }
             Input::ScrollEnded => self.let_go_of_pages(root, at, now),
-            Input::Down { by, x, y } => {
+            Input::Down { by, x, y, keys } => {
                 if by == Finger::Pointer {
                     self.pointer = Some((x, y));
                 }
@@ -267,6 +268,7 @@ impl Fingers {
                     held,
                     since: at,
                     felt: None,
+                    keys,
                 };
                 if press.held == Held::Touch {
                     touched(root, &press, Phase::Down, told);
@@ -1445,9 +1447,17 @@ fn ended<M: Clone>(
                 .finger_press
                 .as_ref()
                 .filter(|_| matches!(press.by, Finger::Touch(_)));
+            let with_keys = node
+                .handlers
+                .press_with
+                .as_ref()
+                .filter(|_| by_finger.is_none());
             match (&node.handlers.link, link_under(node, frame, press.at)) {
                 (Some(pressed), Some(link)) => told.push(pressed(link)),
-                _ => told.extend(by_finger.or(node.handlers.press.as_ref()).cloned()),
+                _ => match with_keys {
+                    Some(pressed) => told.push(pressed(press.keys)),
+                    None => told.extend(by_finger.or(node.handlers.press.as_ref()).cloned()),
+                },
             }
             if told.len() > telling {
                 felt.extend(node.handlers.feel);
@@ -1556,6 +1566,7 @@ mod tests {
     use std::time::Instant;
 
     use super::{Fingers, LONG_PRESS, SPRING_LOADING, TOOLTIP_WAIT, WindowAsk};
+    use crate::view::Modifiers;
     use crate::{
         draw::drawn,
         meridian::Pulls,
@@ -1581,7 +1592,12 @@ mod tests {
     const FINGER: Finger = Finger::Touch(3);
 
     fn down(x: f32, y: f32) -> Input {
-        Input::Down { by: FINGER, x, y }
+        Input::Down {
+            by: FINGER,
+            x,
+            y,
+            keys: Modifiers::default(),
+        }
     }
 
     fn moved(x: f32, y: f32) -> Input {
@@ -1670,6 +1686,32 @@ mod tests {
             by: Finger::Pointer,
             x,
             y,
+            keys: Modifiers::default(),
+        }
+    }
+
+    #[test]
+    fn a_press_tells_the_modifiers_held_as_it_came_down() {
+        let mut surface = Surface::new(
+            empty()
+                .least(200.0, 100.0)
+                .on_press_with(|keys| Told::Pressed(u8::from(keys.control))),
+        );
+        let control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        for (keys, pressed) in [(control, 1), (Modifiers::default(), 0)] {
+            surface.take(&Input::Down {
+                by: Finger::Pointer,
+                x: 50.0,
+                y: 50.0,
+                keys,
+            });
+            let told = surface.take(&Input::Up {
+                by: Finger::Pointer,
+            });
+            assert_eq!(told, [Told::Pressed(pressed)]);
         }
     }
 
@@ -1683,6 +1725,7 @@ mod tests {
             by: Finger::Pointer,
             x,
             y,
+            keys: Modifiers::default(),
         });
         surface.take(&Input::Up {
             by: Finger::Pointer,
@@ -1873,6 +1916,7 @@ mod tests {
             by: Finger::Touch(1),
             x: 120.0,
             y: 50.0,
+            keys: Modifiers::default(),
         });
         assert_eq!(told.len(), 1, "{told:?}");
     }
@@ -1907,6 +1951,7 @@ mod tests {
             by: Finger::Pointer,
             x: 20.0,
             y: 50.0,
+            keys: Modifiers::default(),
         });
         surface.take(&Input::Moved {
             by: Finger::Pointer,
@@ -1952,6 +1997,7 @@ mod tests {
             by: Finger::Pointer,
             x: 60.0,
             y: 50.0,
+            keys: Modifiers::default(),
         });
         assert_eq!(
             at(&mut surface, 10.0),
@@ -2209,6 +2255,7 @@ mod tests {
             by,
             x: 50.0,
             y: 50.0,
+            keys: Modifiers::default(),
         });
         surface.take(&Input::Moved {
             by,
@@ -2441,6 +2488,7 @@ mod tests {
             by,
             x: 10.0,
             y: 10.0,
+            keys: Modifiers::default(),
         });
         assert_eq!(surface.wait(LONG_PRESS), []);
         assert_eq!(surface.take(&Input::Up { by }), [Told::Pressed(1)]);
@@ -2486,6 +2534,7 @@ mod tests {
             by,
             x: 10.0,
             y: 10.0,
+            keys: Modifiers::default(),
         });
         assert_eq!(surface.take(&Input::Up { by }), [Told::Pressed(1)]);
     }
@@ -2546,6 +2595,7 @@ mod tests {
             by: other,
             x: 20.0,
             y: 10.0,
+            keys: Modifiers::default(),
         });
         surface.take(&UP);
         assert_eq!(surface.take(&Input::Up { by: other }), []);
@@ -2715,6 +2765,7 @@ mod tests {
             by,
             x: 150.0,
             y: 50.0,
+            keys: Modifiers::default(),
         });
         surface.take(&Input::Moved {
             by,
@@ -2732,6 +2783,7 @@ mod tests {
             by,
             x: 150.0,
             y: 50.0,
+            keys: Modifiers::default(),
         });
         assert_eq!(surface.take(&Input::Up { by }), [Told::Pressed(2)]);
     }
@@ -2812,6 +2864,7 @@ mod tests {
             by: Finger::Pointer,
             x: 150.0,
             y: 50.0,
+            keys: Modifiers::default(),
         });
         let (_, lifted) = surface.lifting(&Input::Moved {
             by: Finger::Pointer,
@@ -2835,6 +2888,7 @@ mod tests {
                 by: Finger::Pointer,
                 x: 50.0,
                 y: 50.0,
+                keys: Modifiers::default(),
             });
             let (mut told, mut lifts) = (Vec::new(), Vec::new());
             surface.fingers.take(

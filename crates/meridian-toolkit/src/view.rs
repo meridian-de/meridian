@@ -918,6 +918,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) held_by_fingers: bool,
     pub(crate) secondary: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) middle: Option<M>,
+    pub(crate) press_with: Option<Rc<dyn Fn(Modifiers) -> M>>,
     pub(crate) wheel: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) drag: Option<Rc<dyn Fn(Drag) -> M>>,
     pub(crate) drag_along: Option<Axis>,
@@ -973,6 +974,7 @@ impl<M> Default for Handlers<M> {
             held_by_fingers: false,
             secondary: None,
             middle: None,
+            press_with: None,
             wheel: None,
             drag: None,
             drag_along: None,
@@ -1976,6 +1978,19 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     fn on_press(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
             view.handlers.press = Some(message);
+            view
+        })
+    }
+
+    /// Has the component told what `pressed` makes of the modifiers held
+    /// as the pointer's first button or a finger pressed it and was let go
+    /// of over it, as Ctrl and Shift choose more than one item of a list;
+    /// pressed by keys or assistive technologies, of none held.
+    #[must_use]
+    fn on_press_with(self, pressed: impl Fn(Modifiers) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.press = Some(pressed(Modifiers::default()));
+            view.handlers.press_with = Some(Rc::new(pressed));
             view
         })
     }

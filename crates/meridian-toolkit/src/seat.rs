@@ -57,6 +57,7 @@ pub(crate) enum Input {
         by: Finger,
         x: f32,
         y: f32,
+        keys: Modifiers,
     },
     Up {
         by: Finger,
@@ -379,7 +380,7 @@ impl Dispatch<WlPointer, Mutex<Pointing>> for Heard {
                 if closes_menus(heard, &mut pointing, button, state) {
                     return;
                 }
-                match pressed(button, state, pointing.at) {
+                match pressed(button, state, pointing.at, heard.keys.modifiers()) {
                     Some(input) => input,
                     None => return,
                 }
@@ -445,10 +446,10 @@ fn shape_of(cursor: Cursor) -> Shape {
     }
 }
 
-fn pressed(button: u32, state: ButtonState, (x, y): (f32, f32)) -> Option<Input> {
+fn pressed(button: u32, state: ButtonState, (x, y): (f32, f32), keys: Modifiers) -> Option<Input> {
     let by = Finger::Pointer;
     Some(match (state, button) {
-        (ButtonState::Pressed, BTN_LEFT) => Input::Down { by, x, y },
+        (ButtonState::Pressed, BTN_LEFT) => Input::Down { by, x, y, keys },
         (ButtonState::Pressed, BTN_RIGHT) => Input::Secondary { x, y },
         (ButtonState::Pressed, BTN_MIDDLE) => Input::Middle { x, y },
         (ButtonState::Released, BTN_LEFT) => Input::Up { by },
@@ -596,7 +597,8 @@ impl Dispatch<WlTouch, Mutex<Touching>> for Heard {
                 }
                 let by = Finger::Touch(id);
                 let (x, y) = (x as f32, y as f32);
-                queue_at(heard, &surface, Input::Down { by, x, y }, at);
+                let keys = heard.keys.modifiers();
+                queue_at(heard, &surface, Input::Down { by, x, y, keys }, at);
                 surfaces.insert(id, surface);
             }
             wl_touch::Event::Motion { time, id, x, y } => {

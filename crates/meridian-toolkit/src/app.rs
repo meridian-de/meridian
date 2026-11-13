@@ -1952,7 +1952,7 @@ impl Drawn {
                 self.text_input.composed(*current);
                 self.focus.compose(root, composed.clone(), heard.told);
             }
-            &Input::Down { by, x, y } => {
+            &Input::Down { by, x, y, .. } => {
                 if self
                     .focus
                     .pressed(root, (x, y), by == Finger::Pointer, typesetter)
@@ -2134,6 +2134,7 @@ impl Drawn {
                     by: Finger::Pointer,
                     x,
                     y,
+                    ..
                 } = input
                 {
                     heard.told.extend(

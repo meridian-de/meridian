@@ -43,6 +43,7 @@ mod program;
 mod protocol;
 mod rows;
 mod seat;
+mod selection;
 mod shortcuts;
 mod surface;
 mod text_input;
@@ -91,6 +92,7 @@ pub use rows::{
     Choice, Steps, action_row, combo_row, entry_row, expander_row, popover_card, popover_menu,
     search_combo_row, search_entry, spin_button, spin_row, suffix, switch_row, toggle_group,
 };
+pub use selection::Selection;
 pub use shortcuts::{ShortcutSection, keycaps, shortcuts_dialog};
 pub use surface::{
     Anchor, CopyError, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions,
