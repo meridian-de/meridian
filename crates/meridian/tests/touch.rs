@@ -761,6 +761,39 @@ fn on_a_mobile_display_a_finger_down_from_the_top_takes_the_control_center_open(
     );
 }
 
+/// A finger down from the top edge closes a menu holding the input, which
+/// would otherwise stay over what the finger brings.
+#[test]
+fn a_finger_down_from_the_top_closes_a_menu_on_its_way() {
+    let session = Session::configured(mobile);
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let (client, window) = session.open_window(Solid::new("app", COLOR).with_menu());
+    session.settle();
+    let (x, y) = window.center();
+    session.click(x, y);
+    client
+        .heard()
+        .wait_for("the menu", |heard| *heard == Heard::PopupShown);
+    let touch = |action| session.request(Request::Touch(action));
+    touch(TouchAction::Down {
+        finger: 1,
+        x: 480.0,
+        y: 2.0,
+    });
+    for step in 1..=8 {
+        touch(TouchAction::Move {
+            finger: 1,
+            x: 480.0,
+            y: 2.0 + 30.0 * f64::from(step),
+        });
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    touch(TouchAction::Up { finger: 1 });
+    client.heard().wait_for("the menu dismissed", |heard| {
+        *heard == Heard::PopupDismissed
+    });
+}
+
 #[test]
 fn the_motor_ticks_as_a_pull_passes_where_it_opens() {
     for (down, ticks) in [(100.0, 0), (400.0, 1)] {
@@ -2277,6 +2310,42 @@ fn on_a_mobile_display_a_finger_up_from_home_shows_no_app_until_it_rests() {
     wait_until(|| !overview_active(&probe.session), "the switcher closed");
     probe.session.settle();
     assert!(!probe.shows_window(), "the app back with no card chosen");
+}
+
+#[test]
+fn on_a_mobile_display_a_finger_up_from_the_bottom_closes_a_menu_on_its_way() {
+    let session = Session::configured(|config| {
+        mobile(config);
+        standing_in(config);
+    });
+    session.request(Request::Fake(Fake::Touchscreen(true)));
+    let (client, window) = session.open_window(Solid::new("app", COLOR).with_menu());
+    session.settle();
+    let (x, y) = window.center();
+    session.click(x, y);
+    client
+        .heard()
+        .wait_for("the menu", |heard| *heard == Heard::PopupShown);
+    let touch = |action| session.request(Request::Touch(action));
+    touch(TouchAction::Down {
+        finger: 1,
+        x: 480.0,
+        y: BOTTOM,
+    });
+    for step in 1..=8 {
+        touch(TouchAction::Move {
+            finger: 1,
+            x: 480.0,
+            y: BOTTOM - 40.0 * f64::from(step),
+        });
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    touch(TouchAction::Up { finger: 1 });
+    client.heard().wait_for("the menu dismissed", |heard| {
+        *heard == Heard::PopupDismissed
+    });
+    wait_until(|| overview_active(&session), "the switcher open");
 }
 
 #[test]

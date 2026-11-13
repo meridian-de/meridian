@@ -265,9 +265,11 @@ impl State {
 
     fn bottom_stands_in_at(&self, at: Point<f64, Logical>) -> bool {
         let over = self.over_desktop();
+        let out_of_reach =
+            self.exclusive_layer().is_some() || self.shell.workspaces.scratchpad().is_some();
         if !self.shell.desktop.behaviour.bottom_edge_gestures
             || self.locked()
-            || (self.desktop_out_of_reach() && !over && !self.search_over_mobile())
+            || (out_of_reach && !over && !self.search_over_mobile())
         {
             return false;
         }
@@ -339,6 +341,7 @@ impl State {
         at: Point<f64, Logical>,
         time: InputTime,
     ) {
+        self.release_menus(time);
         self.touch_gesture = Some(TouchGesture::Standing { finger, at });
         self.swipe_begin_on_screen(time);
         self.gesture(Gesture::SwipeUpdate { delta: at - from }, time);
@@ -432,6 +435,7 @@ impl State {
                         self.stand_in(finger, start, at, time);
                         return true;
                     }
+                    self.release_menus(time);
                     self.touch_gesture = Some(match edge {
                         Edge::Top => self.swiped_down(finger, start),
                         Edge::Bottom | Edge::Left | Edge::Right => TouchGesture::Rising {
