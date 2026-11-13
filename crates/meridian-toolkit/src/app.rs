@@ -913,13 +913,15 @@ fn schedule<C: Component + 'static>(running: &Rc<Running<C>>) {
 
 impl<C: Component + 'static> Running<C> {
     fn restyle(&self, state: &mut State<C>) {
-        let style = Style::new(state.component.choices(self.session.choices()));
+        let choices = state.component.choices(self.session.choices());
+        let style = Style::new(choices);
         if self.style.replace(style) != style {
             state.described = false;
         }
         self.display.follow_rendering(
             &self.session.rendering(),
             style.glass(meridian_style::Tier::Card).fill,
+            choices.accent,
         );
         let (interface, scale) = self.session.text();
         if state.typesetter.follow_session(&interface, scale) {

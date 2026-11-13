@@ -1016,6 +1016,11 @@ impl State {
         Ok(())
     }
 
+    fn follow_accent(&mut self) {
+        let accent = self.shell.desktop.look.accent;
+        self.backend.gpu().assets.theme_icons.set_accent(accent);
+    }
+
     /// Follows settings that changed.
     pub fn apply_desktop(&mut self, mut desktop: Desktop) {
         if let Some(wallpaper) = &self.own_wallpaper {
@@ -1030,6 +1035,7 @@ impl State {
         self.fade_restyle(&desktop.look);
         let previous = std::mem::replace(&mut self.shell.desktop, desktop);
         self.load_wallpaper();
+        self.follow_accent();
         let look = &self.shell.desktop.look;
         self.shell
             .cursor

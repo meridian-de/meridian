@@ -6,6 +6,8 @@
 //! error parts pure red, green and blue: drawing is linear in color, so
 //! the GPU takes each part's share of a pixel back out and paints it in
 //! the colors asked for, which change without the icon being drawn again.
+//! A full-color icon's parts marked as the accent's are drawn in the
+//! session's accent, and drawn again when it changes.
 //! The widgets' own icons are drawn for Meridian: found before the theme's,
 //! their strokes worked out at once and drawn on the GPU as the rest.
 
@@ -65,6 +67,19 @@ rect[width], circle[r], ellipse[rx], path[d], polygon[points], polyline[points] 
 }
 "#;
 
+/// How the parts of a full-color icon marked as the accent's are drawn,
+/// over the color the file gives them.
+pub fn accent_sheet(accent: u32) -> String {
+    format!(
+        ".accent {{ fill: #{accent:06x} !important; }}\n.accent-stroke {{ stroke: #{accent:06x} !important; }}\n"
+    )
+}
+
+fn marks_accent(data: &[u8]) -> bool {
+    const MARK: &[u8] = b"class=\"accent";
+    data.windows(MARK.len()).any(|window| window == MARK)
+}
+
 /// An icon on the GPU, premultiplied.
 #[derive(Debug, Clone)]
 pub struct Icon {
@@ -78,6 +93,7 @@ struct Drawn {
     theme: String,
     key: Key,
     pixels: Option<(Picture, bool)>,
+    accent: Option<u32>,
 }
 
 enum Picture {
@@ -95,6 +111,7 @@ struct Wanted {
 #[derive(Default)]
 struct Asked {
     sizes: HashMap<(String, String), (u32, u32)>,
+    accent: u32,
     closed: bool,
 }
 
@@ -106,6 +123,7 @@ pub struct Icons(RefCell<Kept>);
 
 struct Kept {
     theme: String,
+    accent: u32,
     generation: u64,
     loaded: HashMap<Key, Loaded>,
     coming: HashMap<String, (u32, u32)>,
@@ -121,6 +139,7 @@ struct Kept {
 struct Loaded {
     icon: Option<Icon>,
     used: u64,
+    accented: bool,
 }
 
 impl std::fmt::Debug for Kept {
@@ -138,6 +157,7 @@ impl Default for Icons {
         let (sender, drawn) = mpsc::channel();
         Self(RefCell::new(Kept {
             theme: String::new(),
+            accent: 0,
             generation: 0,
             loaded: HashMap::new(),
             coming: HashMap::new(),
@@ -168,6 +188,22 @@ impl Icons {
     /// drawn.
     pub fn wake_with(&self, wake: Wake) {
         self.0.borrow_mut().wake = Some(wake);
+    }
+
+    /// Draws the parts of icons marked as the accent's in `accent`,
+    /// `0xRRGGBB`, from now on: those drawn in another are drawn again.
+    pub fn set_accent(&self, accent: u32) {
+        let kept = &mut *self.0.borrow_mut();
+        if kept.accent == accent {
+            return;
+        }
+        kept.accent = accent;
+        kept.loaded.retain(|_, loaded| !loaded.accented);
+        kept.wanted
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .accent = accent;
     }
 
     /// Starts an output's frame, icons from `theme`: what was not drawn
@@ -262,6 +298,14 @@ impl Icons {
             if drawn.theme != kept.theme {
                 continue;
             }
+            if drawn.accent.is_some_and(|accent| accent != kept.accent) {
+                // Asked for again in the accent there is now.
+                let (name, pixels) = &drawn.key;
+                if kept.coming.get(name) == Some(pixels) {
+                    kept.coming.remove(name);
+                }
+                continue;
+            }
             kept.taken += 1;
             taken += 1;
             let (name, pixels) = &drawn.key;
@@ -299,7 +343,15 @@ impl Icons {
                 None => None,
             };
             let used = kept.generation;
-            kept.loaded.insert(drawn.key, Loaded { icon, used });
+            let accented = drawn.accent.is_some();
+            kept.loaded.insert(
+                drawn.key,
+                Loaded {
+                    icon,
+                    used,
+                    accented,
+                },
+            );
         }
         let jobs: Vec<Job<'_>> = painting
             .iter()
@@ -355,6 +407,7 @@ impl Kept {
                 key: (name.to_owned(), pixels),
                 pixels: svg::stroked(strokes, pixels)
                     .map(|painted| (Picture::Painted(painted), true)),
+                accent: None,
             };
             // The receiver is kept beside the sender.
             let _ = self.sender.send(drawn);
@@ -402,7 +455,7 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Wake
         warn!("an icon thread keeps its priority: {error}");
     }
     loop {
-        let ((theme, name), pixels) = {
+        let ((theme, name), pixels, accent) = {
             let mut asked = wanted.asked.lock().unwrap_or_else(PoisonError::into_inner);
             loop {
                 if asked.closed {
@@ -411,7 +464,7 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Wake
                 if let Some(key) = asked.sizes.keys().next().cloned()
                     && let Some(pixels) = asked.sizes.remove(&key)
                 {
-                    break (key, pixels);
+                    break (key, pixels, asked.accent);
                 }
                 asked = wanted
                     .changed
@@ -429,13 +482,15 @@ fn draw_wanted(wanted: &Wanted, sender: &mpsc::Sender<Drawn>, wake: Option<&Wake
         );
         let found = icons.find(&name, pixels.0.max(pixels.1), 1);
         let symbolic = name.ends_with("-symbolic");
+        let made = found.and_then(|file| {
+            drawn(&file, pixels, symbolic, accent)
+                .inspect_err(|error| warn!("icon {}: {error}", file.display()))
+                .ok()
+        });
+        let accented = made.as_ref().is_some_and(|(_, accented)| *accented);
         let drawn = Drawn {
-            pixels: found.and_then(|file| {
-                drawn(&file, pixels, symbolic)
-                    .inspect_err(|error| warn!("icon {}: {error}", file.display()))
-                    .ok()
-                    .map(|pixmap| (pixmap, symbolic))
-            }),
+            pixels: made.map(|(picture, _)| (picture, symbolic)),
+            accent: accented.then_some(accent),
             theme,
             key: (name, pixels),
         };
@@ -460,12 +515,23 @@ enum DrawError {
     Png(#[from] png::DecodingError),
 }
 
-fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Picture, DrawError> {
+fn drawn(
+    file: &Path,
+    (width, height): (u32, u32),
+    symbolic: bool,
+    accent: u32,
+) -> Result<(Picture, bool), DrawError> {
     let data = std::fs::read(file)?;
     let mut pixmap = Pixmap::new(width, height).ok_or(DrawError::NoPixels(width, height))?;
     if file.extension().is_some_and(|extension| extension == "svg") {
+        let accented = !symbolic && marks_accent(&data);
+        let style_sheet = if symbolic {
+            Some(SYMBOLIC.to_owned())
+        } else {
+            accented.then(|| accent_sheet(accent))
+        };
         let options = usvg::Options {
-            style_sheet: symbolic.then(|| SYMBOLIC.to_owned()),
+            style_sheet,
             // An icon is drawn from itself alone, never from other files.
             image_href_resolver: usvg::ImageHrefResolver {
                 resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
@@ -475,13 +541,13 @@ fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Pic
         };
         let tree = usvg::Tree::from_data(&data, &options)?;
         if let Ok(painted) = svg::painted(&tree, (width, height)) {
-            return Ok(Picture::Painted(painted));
+            return Ok((Picture::Painted(painted), accented));
         }
         let size = tree.size();
         let scale =
             Transform::from_scale(width as f32 / size.width(), height as f32 / size.height());
         resvg::render(&tree, scale, &mut pixmap.as_mut());
-        return Ok(Picture::Pixels(pixmap));
+        return Ok((Picture::Pixels(pixmap), accented));
     }
     let image = Pixmap::decode_png(&data)?;
     pixmap.draw_pixmap(
@@ -504,7 +570,7 @@ fn drawn(file: &Path, (width, height): (u32, u32), symbolic: bool) -> Result<Pic
             pixel[..3].fill(0);
         }
     }
-    Ok(Picture::Pixels(pixmap))
+    Ok((Picture::Pixels(pixmap), false))
 }
 
 /// The pixels an icon `size` large is drawn in.
@@ -570,7 +636,7 @@ mod tests {
             r##"<path d="M0 12h16" fill="none" stroke="#2e3436" stroke-width="2"/>"##,
             r##"<path d="M0 14h8v2h-8z" fill="none" stroke="none"/>"##,
         ));
-        let pixels = pixels(drawn(&file, (16, 16), true).expect("drawn"));
+        let pixels = pixels(drawn(&file, (16, 16), true, 0).expect("drawn").0);
         std::fs::remove_file(&file).expect("the icon removed");
         let pixel = |x: u32, y: u32| {
             let at = (y * 16 + x) as usize * 4;
@@ -595,12 +661,79 @@ mod tests {
             r##"<rect width="16" height="8" fill="#ff0000"/><image y="8" width="16" height="8" href="{}"/>"##,
             outside.display()
         ));
-        let pixels = pixels(drawn(&file, (32, 32), false).expect("drawn"));
+        let pixels = pixels(drawn(&file, (32, 32), false, 0).expect("drawn").0);
         std::fs::remove_file(&file).expect("the icon removed");
         std::fs::remove_file(&outside).expect("the other removed");
         assert_eq!(&pixels[..4], [255, 0, 0, 255]);
         let below = (24 * 32 + 16) * 4;
         assert_eq!(&pixels[below..below + 4], [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_full_colour_icons_accent_parts_are_drawn_in_the_accent() {
+        let file = svg(concat!(
+            r##"<rect class="accent" width="16" height="8" fill="#3584e4"/>"##,
+            r##"<rect y="8" width="16" height="8" fill="#ff0000"/>"##,
+        ));
+        let (picture, accented) = drawn(&file, (16, 16), false, 0x00ff00).expect("drawn");
+        let colours = pixels(picture);
+        assert!(accented);
+        assert_eq!(&colours[..4], [0, 255, 0, 255], "in the accent");
+        let below = (12 * 16 + 8) * 4;
+        assert_eq!(
+            &colours[below..below + 4],
+            [255, 0, 0, 255],
+            "its own colour"
+        );
+        let plain = svg(r##"<rect width="16" height="16" fill="#3584e4"/>"##);
+        let (picture, accented) = drawn(&plain, (16, 16), false, 0x00ff00).expect("drawn");
+        assert!(!accented);
+        assert_eq!(
+            &pixels(picture)[..4],
+            [0x35, 0x84, 0xe4, 255],
+            "as the file has it"
+        );
+        std::fs::remove_file(&file).expect("the icon removed");
+        std::fs::remove_file(&plain).expect("the other removed");
+    }
+
+    #[test]
+    fn icons_in_another_accent_go_and_the_rest_stay() {
+        let mut gpu = crate::gpu::testing::Gpu::any().expect("a GPU");
+        let icons = Icons::default();
+        icons.prepare("Meridian");
+        icons.set_accent(0x3584e4);
+        for (name, accented) in [("folder", true), ("text-x-generic", false)] {
+            let texture =
+                crate::gpu::texture(&mut gpu.renderer, "test", (8, 8)).expect("a texture");
+            icons.0.borrow_mut().loaded.insert(
+                (name.to_owned(), (8, 8)),
+                Loaded {
+                    icon: Some(Icon {
+                        texture,
+                        symbolic: false,
+                    }),
+                    used: 0,
+                    accented,
+                },
+            );
+        }
+        icons.set_accent(0x3584e4);
+        assert_eq!(
+            icons.0.borrow().loaded.len(),
+            2,
+            "the same accent keeps both"
+        );
+        icons.set_accent(0xe62d42);
+        let kept = |name: &str| {
+            icons
+                .0
+                .borrow()
+                .loaded
+                .contains_key(&(name.to_owned(), (8, 8)))
+        };
+        assert!(!kept("folder"), "drawn again in the new accent");
+        assert!(kept("text-x-generic"), "no part in the accent");
     }
 
     #[test]
@@ -663,6 +796,7 @@ mod tests {
                         symbolic: false,
                     }),
                     used,
+                    accented: false,
                 },
             );
         }
@@ -708,6 +842,7 @@ mod tests {
                         symbolic: false,
                     }),
                     used: 1,
+                    accented: false,
                 },
             );
         }

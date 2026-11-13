@@ -89,12 +89,13 @@ const MOST_BUFFERS: usize = 3;
 pub(crate) struct Look {
     pub(crate) hinting: Hinting,
     pub(crate) icon_theme: String,
+    pub(crate) accent: u32,
     pub(crate) pace: Pace,
     pub(crate) glass: [f32; 4],
 }
 
 impl Look {
-    pub(crate) fn of(rendering: &meridian_style::Rendering, glass: [f32; 4]) -> Self {
+    pub(crate) fn of(rendering: &meridian_style::Rendering, glass: [f32; 4], accent: u32) -> Self {
         let icon_theme = if rendering.icon_theme.is_empty() {
             Self::default().icon_theme
         } else {
@@ -103,6 +104,7 @@ impl Look {
         Self {
             hinting: Hinting::parse(&rendering.hinting),
             icon_theme,
+            accent,
             pace: Pace {
                 // Animations off are there at once.
                 speed: if rendering.animations {
@@ -122,6 +124,7 @@ impl Default for Look {
         Self {
             hinting: Hinting::default(),
             icon_theme: String::from("hicolor"),
+            accent: meridian_style::Choices::default().accent,
             pace: Pace::default(),
             glass: [1.0; 4],
         }
@@ -393,6 +396,7 @@ impl OwnDrawing {
     fn prepare(&self, renderer: &mut Renderer) {
         let look = self.look.borrow();
         self.glyphs.prepare(look.hinting);
+        self.icons.set_accent(look.accent);
         self.icons.prepare(&look.icon_theme);
         self.icons.take_up(renderer, &mut self.raster.borrow_mut());
     }

@@ -346,9 +346,14 @@ impl Display {
         matches!(self.0.globals.canvases, Canvases::Own(_))
     }
 
-    pub(crate) fn follow_rendering(&self, rendering: &meridian_style::Rendering, glass: [f32; 4]) {
+    pub(crate) fn follow_rendering(
+        &self,
+        rendering: &meridian_style::Rendering,
+        glass: [f32; 4],
+        accent: u32,
+    ) {
         if let Canvases::Own(drawing) = &self.0.globals.canvases
-            && drawing.set_look(drawing::Look::of(rendering, glass))
+            && drawing.set_look(drawing::Look::of(rendering, glass, accent))
         {
             self.redraw_own(drawing);
         }
