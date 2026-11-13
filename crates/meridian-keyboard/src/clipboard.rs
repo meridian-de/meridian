@@ -2,6 +2,7 @@
 //! each entry typed as it is tapped; along the bottom a key back to the
 //! letters, a button forgetting them all and Backspace.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{OnceCell, RefCell},
     rc::Rc,
@@ -89,31 +90,38 @@ impl ClipboardPage {
         first: View<Message>,
         last: View<Message>,
     ) -> View<Message> {
-        let place = if self.entries.is_empty() {
+        let place: View<Message> = if self.entries.is_empty() {
             label(gettext("Nothing copied yet"))
                 .opacity(0.6)
                 .align(Align::Center, Align::Center)
                 .expand(true, true)
+                .into()
         } else {
             let entries = self.entries.iter().map(|text| {
                 let shown: String = text.trim().chars().take(SHOWN_CHARS).collect();
-                overlay([label(shown)
-                    .font(font(15))
-                    .lines(SHOWN_LINES)
-                    .ellipsize()
-                    .margin(ENTRY_PADDING)
-                    .align(Align::Fill, Align::Center)])
+                overlay![
+                    label(shown)
+                        .font(font(15))
+                        .lines(SHOWN_LINES)
+                        .ellipsize()
+                        .margin(ENTRY_PADDING)
+                        .align(Align::Fill, Align::Center)
+                ]
                 .least(0.0, ENTRY_HEIGHT)
                 .margin(Sides::all(KEY_MARGIN))
                 .radius(KEY_RADIUS)
                 .control(true)
                 .on_press(Message::Paste(text.clone()))
             });
-            scroll(Axis::Down, column(entries)).expand(true, true)
+            scroll(Axis::Down, column(entries))
+                .expand(true, true)
+                .into()
         };
-        let clear = overlay([label(gettext("Clear All"))
-            .font(font(15))
-            .align(Align::Center, Align::Center)])
+        let clear = overlay![
+            label(gettext("Clear All"))
+                .font(font(15))
+                .align(Align::Center, Align::Center)
+        ]
         .margin(Sides::all(KEY_MARGIN))
         .radius(KEY_RADIUS)
         .control(true)
@@ -128,7 +136,7 @@ impl ClipboardPage {
         ])
         .grid_homogeneous(true, true)
         .least(0.0, row_height);
-        column([place, bar])
+        column![place, bar].into()
     }
 }
 

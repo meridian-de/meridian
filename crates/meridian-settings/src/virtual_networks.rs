@@ -4,6 +4,7 @@
 //! read-only connection, which asks for no password, each time the page is
 //! shown.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
@@ -86,7 +87,7 @@ impl VirtualNetworks {
             };
             let prefix = icon("network-workgroup-symbolic", 16.0);
             if network.machines.is_empty() {
-                return action_row(network.name.clone(), subtitle, [prefix], [], None)
+                return action_row(network.name.clone(), subtitle, [prefix.into()], [], None)
                     .key(network.name.clone());
             }
             let id = format!("virtual-network:{}", network.name);
@@ -94,7 +95,7 @@ impl VirtualNetworks {
             expander_row(
                 network.name.clone(),
                 subtitle,
-                [prefix],
+                [prefix.into()],
                 expanded,
                 Shown::Expand(id, !expanded),
                 None,
@@ -102,7 +103,7 @@ impl VirtualNetworks {
                     action_row(
                         machine.clone(),
                         "",
-                        [icon("computer-symbolic", 16.0)],
+                        [icon("computer-symbolic", 16.0).into()],
                         [],
                         None,
                     )

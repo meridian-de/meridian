@@ -3,6 +3,7 @@
 //! are painted on.
 
 use meridian_i18n::gettext_noop;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Image, Paint, Segment, Trace, View, canvas::Color, empty, image_part, label, overlay,
     path,
@@ -312,10 +313,12 @@ impl Mark {
             } => {
                 let (x, y) = at(*middle);
                 placed(
-                    overlay([label(number.to_string())
-                        .font(format!("Sans Bold {radius}px"))
-                        .color(on(*color))
-                        .align(Align::Center, Align::Center)])
+                    overlay![
+                        label(number.to_string())
+                            .font(format!("Sans Bold {radius}px"))
+                            .color(on(*color))
+                            .align(Align::Center, Align::Center)
+                    ]
                     .least(radius * 2.0, radius * 2.0)
                     .radius(*radius)
                     .fill(*color),
@@ -340,8 +343,8 @@ fn shares(segments: Vec<Segment>, (width, height): (f32, f32)) -> Vec<Segment> {
 }
 
 /// `view` with its corner at `x`, `y` of what it is in.
-pub fn placed<M>(view: View<M>, x: f32, y: f32) -> View<M> {
-    view.align(Align::Start, Align::Start).drawn_at(x, y)
+pub fn placed<M>(view: impl Into<View<M>>, x: f32, y: f32) -> View<M> {
+    view.into().align(Align::Start, Align::Start).drawn_at(x, y)
 }
 
 fn blocks<M>(area: [f32; 4], beneath: Option<&Beneath>, origin: (f32, f32)) -> View<M> {
@@ -419,10 +422,12 @@ pub fn icon<M>(brush: Brush, color: Color) -> View<M> {
             width: 1.5,
         },
         Brush::Text => {
-            return overlay([label("A")
-                .font("Sans Bold 14px")
-                .color(color)
-                .align(Align::Center, Align::Center)])
+            return overlay![
+                label("A")
+                    .font("Sans Bold 14px")
+                    .color(color)
+                    .align(Align::Center, Align::Center)
+            ]
             .least(ICON_SIZE, ICON_SIZE);
         }
         Brush::Redact => {
@@ -455,5 +460,5 @@ pub fn icon<M>(brush: Brush, color: Color) -> View<M> {
             radius: 7.5,
         },
     };
-    overlay([mark.view(None, (0.0, 0.0), (ICON_SIZE, ICON_SIZE))]).least(ICON_SIZE, ICON_SIZE)
+    overlay![mark.view(None, (0.0, 0.0), (ICON_SIZE, ICON_SIZE))].least(ICON_SIZE, ICON_SIZE)
 }

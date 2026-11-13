@@ -9,6 +9,7 @@
 //! digit, which is offered first and typed. Held on shift or a modifier, it
 //! holds that for the keys other fingers type.
 
+use meridian_toolkit::Widget;
 use std::time::Duration;
 
 use meridian_toolkit::{
@@ -451,7 +452,7 @@ pub(super) fn offering(key: View<Message>, offered: &Offered) -> View<Message> {
         };
         choice.on_press(Message::Accent(index))
     });
-    let card = row([row(choices).margin(Sides::all(CARD_PADDING))])
+    let card = row![row(choices).margin(Sides::all(CARD_PADDING))]
         .part(Tier::Menu)
         .radius(look::CARD_RADIUS);
     key.popover(Side::Top, card)

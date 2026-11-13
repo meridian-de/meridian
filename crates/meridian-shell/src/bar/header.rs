@@ -5,6 +5,7 @@
 //! back as it goes, all drawn by Meridian with the sheet's own motion.
 
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Output, Paint, Placed, Pose, Sides, View,
     canvas::{Driver, Point},
@@ -74,7 +75,7 @@ impl Bars {
         let name = output.to_owned();
         let time = time.on_placed(move |placed| Message::ClockPlaced(name.clone(), placed));
         match self.clocks.get(output) {
-            Some(&placed) => overlay([self.fading(output, time)])
+            Some(&placed) => overlay![self.fading(output, time)]
                 .driven(Driver::ControlCenter, self.grown(placed)),
             None => time,
         }
@@ -93,7 +94,7 @@ impl Bars {
             .opacity(0.0)
             .driven_until(Driver::ControlCenter, self.passed(output, false), SHOWN)
             .align(Align::Start, Align::Start);
-        let time = overlay([time])
+        let time = overlay![time]
             .driven(Driver::ControlCenter, self.grown(placed))
             .align(Align::Start, Align::Start)
             .margin(Sides {
@@ -151,7 +152,7 @@ impl Bars {
             .key("date");
         let time = placed.and_then(|placed| self.grown_time(&output.name, placed));
         // In the backdrop's colors, as the Control Center under it is.
-        let header = overlay(time.into_iter().chain([date])).foreground(ON_BACKDROP);
+        let header = overlay(time.into_iter().chain([date.into()])).foreground(ON_BACKDROP);
         let layers = vec![
             bar.inert().align(Align::Fill, Align::Start).key("bar"),
             header.key("header"),

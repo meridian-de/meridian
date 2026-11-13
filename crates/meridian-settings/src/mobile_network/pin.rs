@@ -2,6 +2,7 @@
 //! for another, and typed, or the PUK after too many wrong tries, to unlock
 //! a SIM that waits for it.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_i18n::{gettext, ngettext_f};

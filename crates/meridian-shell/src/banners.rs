@@ -4,6 +4,7 @@
 //! pointer is on it, and slides back out; dragged aside it is thrown out,
 //! and stays listed. None show while the Control Center lists them.
 
+use meridian_toolkit::Widget;
 use std::{rc::Rc, time::Duration};
 
 use meridian_toolkit::{

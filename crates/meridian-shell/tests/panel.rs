@@ -2,6 +2,7 @@
 //! a system bus of the session's own; its menus' actions are run over
 //! D-Bus, as the shell exports them.
 
+use meridian_toolkit::Widget;
 use std::{
     collections::HashMap,
     fs,

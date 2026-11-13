@@ -4,6 +4,7 @@
 //! a whole bar floating clear of the edge, or hung from the edge with its
 //! ends flaring into it.
 
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, BoxShadow, Paint, Segment, Sides, Spring, Trace, View,
     canvas::{Color, Point},
@@ -155,7 +156,9 @@ pub fn tinted<M>(part: View<M>, color: Color) -> View<M> {
 /// `part` with no plate, what is on it drawn for `shade` behind it, going
 /// over to the other with a short cross-fade.
 pub fn plateless<M>(part: View<M>, shade: Shade) -> View<M> {
-    stack(shade, [part.foreground(shade.foreground()).key(shade)]).crossfade(Spring::SWIFT)
+    stack(shade, [part.foreground(shade.foreground()).key(shade)])
+        .crossfade(Spring::SWIFT)
+        .into()
 }
 
 /// An island, or a floating bar, rimmed and casting the bar tier's shadow
@@ -239,11 +242,11 @@ pub fn attached<M: 'static>(
         Edge::Left => ((Align::Start, Align::Start), (Align::Start, Align::End)),
         Edge::Right => ((Align::End, Align::Start), (Align::End, Align::End)),
     };
-    overlay([
+    overlay![
         flare_view(flare, fill, edge, true).align(start.0, start.1),
         body,
         flare_view(flare, fill, edge, false).align(end.0, end.1),
-    ])
+    ]
     .foreground(foreground)
 }
 

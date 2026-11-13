@@ -7,6 +7,7 @@
 //! wider or narrower; floating, near an edge or a corner it makes them
 //! larger or smaller there, and further in it moves them.
 
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Anchor, Finger, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Phase, Sides,
     Touch, View, column, empty, overlay,
@@ -291,17 +292,17 @@ impl Keys {
                 .least(self.centred_now(display) as f32, 0.0)
                 .align(Align::Center, Align::Fill);
         }
-        let plate = column([content.margin(Sides {
+        let plate = column![content.margin(Sides {
             bottom: PADDING.bottom + self.strip(display),
             ..PADDING
-        })]);
+        })];
         if floating {
-            return frosted(plate, Tier::Card)
+            return frosted(plate.into(), Tier::Card)
                 .radius(CARD_RADIUS)
                 .margin(FLOATING_MARGIN);
         }
         let gap = self.docked_gap(display) as f32;
-        let plate = frosted(plate, Tier::Bar);
+        let plate = frosted(plate.into(), Tier::Bar);
         if gap > 0.0 {
             plate.radius(CARD_RADIUS).margin(Sides {
                 top: 0.0,
@@ -580,11 +581,13 @@ fn frosted(plate: View<Message>, tier: Tier) -> View<Message> {
 }
 
 fn handle() -> View<Message> {
-    overlay([empty()
-        .least(48.0, 5.0)
-        .radius(3.0)
-        .fill(Paint::Current(0.3))
-        .align(Align::Center, Align::Center)])
+    overlay![
+        empty()
+            .least(48.0, 5.0)
+            .radius(3.0)
+            .fill(Paint::Current(0.3))
+            .align(Align::Center, Align::Center)
+    ]
     .least(0.0, HANDLE)
     .on_touch(|touch| Some(Message::Grip(Grip::Handle, touch)))
 }

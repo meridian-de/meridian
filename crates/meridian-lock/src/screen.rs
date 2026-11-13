@@ -4,6 +4,7 @@
 //! the compositor gives the keyboard to takes the typing. Where the person
 //! has a PIN, mdm keeping it, the lock asks for that first.
 
+use meridian_toolkit::Widget;
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use gio::prelude::*;

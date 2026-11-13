@@ -7,6 +7,7 @@
 use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Anchor, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING, MenuItem, Output,
     Side, Sides, Spring, Surface, View, empty, icon, label, layer, menu, menu_card, overlay, paint,
@@ -163,7 +164,7 @@ impl Bars {
             };
             // Each glides to where it goes as one beside it grows or
             // shrinks, the workspaces as they change.
-            let mut applet = overlay([applet])
+            let mut applet = overlay![applet]
                 .animate(Spring::SWIFT)
                 .key(&placement.instance);
             // On a Mobile display only the clock stays as the bar becomes
@@ -246,9 +247,9 @@ impl Bars {
                     })
                     .align(Align::Start, Align::Center);
                 shown.push(if islands {
-                    self.island(style, &output.name, row).collapses()
+                    self.island(style, &output.name, row.into()).collapses()
                 } else {
-                    row
+                    row.into()
                 });
             };
         for piece in pieces {
@@ -264,7 +265,7 @@ impl Bars {
             }
         }
         end_run(&mut shown, &mut run);
-        row(shown).align(Align::Start, Align::Center)
+        row(shown).align(Align::Start, Align::Center).into()
     }
 
     fn space_width(&self, output: &Output, instance: &str) -> f32 {
@@ -302,7 +303,9 @@ impl Bars {
         });
         let button = bar_button(
             on_glass,
-            icon("view-more-horizontal-symbolic", ICON).align(Align::Center, Align::Center),
+            icon("view-more-horizontal-symbolic", ICON)
+                .align(Align::Center, Align::Center)
+                .into(),
             ICON_SIDES,
             open,
             self.button_height(&output.name),
@@ -371,10 +374,10 @@ impl Bars {
         };
         let symbol = |name: &str| icon(name, ICON);
         let shown = match placement.kind() {
-            "search" => button(symbol("system-search-symbolic"), ICON_SIDES)
+            "search" => button(symbol("system-search-symbolic").into(), ICON_SIDES)
                 .opens_menu()
                 .tooltip(gettext("Search")),
-            "clipboard" => button(symbol("edit-paste-symbolic"), PROGRAM_SIDES)
+            "clipboard" => button(symbol("edit-paste-symbolic").into(), PROGRAM_SIDES)
                 .opens_menu()
                 .tooltip(gettext("Clipboard")),
             "workspaces" => self.switcher_view(on_glass, spot)?,
@@ -397,9 +400,11 @@ impl Bars {
             "window" => self.window_view(on_glass, spot)?,
             "clock" => {
                 let time = if self.mobile_bar(&spot.output) {
-                    self.growing(&spot.output, label(self.mobile_time()).font(FONT))
+                    self.growing(&spot.output, label(self.mobile_time()).font(FONT).into())
                 } else {
-                    label(self.clock_text(&placement.instance)).font(FONT)
+                    label(self.clock_text(&placement.instance))
+                        .font(FONT)
+                        .into()
                 };
                 self.opening(spot, button(time, SIDES), || self.calendar_card())
             }
@@ -410,7 +415,7 @@ impl Bars {
                 if !available {
                     return None;
                 }
-                toggle(symbol("input-keyboard-symbolic"), shown)
+                toggle(symbol("input-keyboard-symbolic").into(), shown)
                     .tooltip(gettext("On-Screen Keyboard"))
             }
             "keep-awake" => {
@@ -418,7 +423,7 @@ impl Bars {
                     return None;
                 }
                 toggle(
-                    symbol("keep-awake-symbolic"),
+                    symbol("keep-awake-symbolic").into(),
                     self.shell.wayland.kept_awake(),
                 )
                 .tooltip(gettext("Keep the Screen On"))
@@ -430,7 +435,7 @@ impl Bars {
                 } else {
                     "preferences-system-notifications-symbolic"
                 };
-                toggle(symbol(name), quiet).tooltip(gettext("Do Not Disturb"))
+                toggle(symbol(name).into(), quiet).tooltip(gettext("Do Not Disturb"))
             }
             "record" => self.record_view(on_glass, spot),
             "system-monitor" => self.monitor_view(style, on_glass, spot, &placement.instance)?,
@@ -531,10 +536,16 @@ impl Bars {
                     .font(FONT)
                     .ellipsize()
                     .at_most(WINDOW_NAME_WIDEST)
-                    .align(Align::Start, Align::Center),
+                    .align(Align::Start, Align::Center)
+                    .into(),
             );
         }
-        let button = self.button(on_glass, spot, row(content).spacing(WINDOW_SPACING), SIDES);
+        let button = self.button(
+            on_glass,
+            spot,
+            row(content).spacing(WINDOW_SPACING).into(),
+            SIDES,
+        );
         Some(self.opening(spot, button, || {
             let (app, name) = self
                 .window_menu
@@ -589,7 +600,7 @@ impl Bars {
             })
             .collect();
         let content = label(short).font(FONT).centred().least(LAYOUT_WIDTH, 0.0);
-        let button = self.button(on_glass, spot, content, LAYOUT_SIDES);
+        let button = self.button(on_glass, spot, content.into(), LAYOUT_SIDES);
         Some(self.opening(spot, button, || menu([items])).tooltip(name))
     }
 
@@ -659,7 +670,7 @@ impl Bars {
             return None;
         }
         Some(
-            overlay([row(icons).spacing(PRIVACY_SPACING).margin(PRIVACY_PADDING)])
+            overlay![row(icons).spacing(PRIVACY_SPACING).margin(PRIVACY_PADDING)]
                 .radius(f32::from(u8::MAX))
                 .fill(paint::WARNING)
                 .foreground(paint::ON_WARNING)
@@ -696,10 +707,10 @@ impl Bars {
 
     fn record_view(&self, on_glass: bool, spot: &Spot) -> View<Message> {
         let record = icon("media-record-symbolic", ICON).align(Align::Center, Align::Center);
-        let mut content = vec![if self.recording {
-            record.foreground(paint::ERROR)
+        let mut content: Vec<View<_>> = vec![if self.recording {
+            record.foreground(paint::ERROR).into()
         } else {
-            record
+            record.into()
         }];
         if self.recording {
             content.push(
@@ -707,7 +718,8 @@ impl Bars {
                     self.shell.screenshots.recorded_for().unwrap_or(0),
                 ))
                 .font(FONT)
-                .align(Align::Start, Align::Center),
+                .align(Align::Start, Align::Center)
+                .into(),
             );
         }
         let tooltip = if self.recording {
@@ -718,7 +730,7 @@ impl Bars {
         self.button(
             on_glass,
             spot,
-            row(content).spacing(WINDOW_SPACING),
+            row(content).spacing(WINDOW_SPACING).into(),
             PROGRAM_SIDES,
         )
         .tooltip(tooltip)
@@ -734,7 +746,7 @@ impl Bars {
         // it.
         let face = match (program.state().urgent, named) {
             (false, _) => face,
-            (true, apps::Face::Picture(_)) => overlay([
+            (true, apps::Face::Picture(_)) => overlay![
                 face,
                 empty()
                     .least(URGENT_DOT, URGENT_DOT)
@@ -742,16 +754,16 @@ impl Bars {
                     .fill(paint::ACCENT_TEXT)
                     .align(Align::Center, Align::Center)
                     .offset(0.0, f32::midpoint(ICON, URGENT_DOT) + URGENT_DOT_GAP),
-            ]),
+            ],
             (true, _) => face.foreground(paint::ACCENT_TEXT),
         };
         let face = match program.gauge() {
-            Some(gauge) => overlay([
+            Some(gauge) => overlay![
                 face,
                 program::gauge(gauge, ICON, GAUGE)
                     .align(Align::Center, Align::Center)
                     .offset(0.0, f32::midpoint(ICON, GAUGE) + URGENT_DOT_GAP),
-            ]),
+            ],
             None => face,
         };
         let mut content = vec![face];
@@ -759,9 +771,9 @@ impl Bars {
         if !state.label.is_empty() {
             let shown = |text: &str| label(text).font(FONT).align(Align::Start, Align::Center);
             content.push(if state.label_room.is_empty() {
-                shown(&state.label)
+                shown(&state.label).into()
             } else {
-                overlay([shown(&state.label_room).opacity(0.0), shown(&state.label)])
+                overlay![shown(&state.label_room).opacity(0.0), shown(&state.label)]
             });
         }
         drop(state);
@@ -771,7 +783,7 @@ impl Bars {
             .button(
                 on_glass,
                 spot,
-                row(content).spacing(WINDOW_SPACING),
+                row(content).spacing(WINDOW_SPACING).into(),
                 PROGRAM_SIDES,
             )
             .on_secondary_press(move |_, _| Message::Secondary(output.clone(), instance.clone()))
@@ -913,14 +925,16 @@ fn pressable(spot: &Spot, button: View<Message>) -> View<Message> {
 }
 
 fn bar_pill(content: View<Message>, sides: f32, tall: f32) -> View<Message> {
-    overlay([content
-        .margin(Sides {
-            top: 0.0,
-            right: sides,
-            bottom: 0.0,
-            left: sides,
-        })
-        .align(Align::Center, Align::Center)])
+    overlay![
+        content
+            .margin(Sides {
+                top: 0.0,
+                right: sides,
+                bottom: 0.0,
+                left: sides,
+            })
+            .align(Align::Center, Align::Center)
+    ]
     .least(0.0, tall)
     .radius(tall / 2.0)
 }
@@ -948,4 +962,5 @@ fn privacy_icon(name: &str, tooltip: String) -> View<Message> {
     icon(name, PRIVACY_ICON)
         .align(Align::Center, Align::Center)
         .tooltip(tooltip)
+        .into()
 }

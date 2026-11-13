@@ -4,6 +4,7 @@
 //! finger along it. Under it a mute button and one opening the Sound card.
 //! It goes a moment after the last key or touch.
 
+use meridian_toolkit::Widget;
 use std::time::Duration;
 
 use meridian_i18n::gettext;
@@ -136,9 +137,11 @@ impl Bars {
             false,
             Asked::More,
         );
-        let panel = overlay([column([slider, mute, more])
-            .spacing(SPACING)
-            .margin(Sides::all(PADDING))])
+        let panel = overlay![
+            column![slider, mute, more]
+                .spacing(SPACING)
+                .margin(Sides::all(PADDING))
+        ]
         .radius(ACROSS / 2.0 + PADDING)
         .part(Tier::Bar)
         .margin(Sides::all(MARGIN));
@@ -196,9 +199,11 @@ fn slider(value: f32, normal: f32, icon: &str) -> View<Message> {
             .align(Align::Fill, Align::End),
     );
     parts.push(
-        overlay([symbol(icon, SYMBOL)
-            .foreground(paint::ON_ACCENT)
-            .align(Align::Center, Align::Center)])
+        overlay![
+            symbol(icon, SYMBOL)
+                .foreground(paint::ON_ACCENT)
+                .align(Align::Center, Align::Center)
+        ]
         .least(ACROSS, ACROSS)
         .align(Align::Fill, Align::End),
     );
@@ -225,7 +230,7 @@ fn share_at(touch: &Touch) -> f32 {
 }
 
 fn round_button(icon: &str, tooltip: String, on: bool, asked: Asked) -> View<Message> {
-    let button = overlay([symbol(icon, SYMBOL).align(Align::Center, Align::Center)])
+    let button = overlay![symbol(icon, SYMBOL).align(Align::Center, Align::Center)]
         .least(ACROSS, ACROSS)
         .radius(ACROSS / 2.0);
     let button = if on {

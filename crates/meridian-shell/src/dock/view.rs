@@ -4,6 +4,7 @@
 //! icons of windows are. All of it is worked out as along the bottom edge
 //! and turned a quarter onto a side.
 
+use meridian_toolkit::Widget;
 use meridian_toolkit::meridian::LayerTold;
 use meridian_toolkit::{
     Align, Anchor, Carried, KeyboardInteractivity, Layer, LayerOptions, Paint, Side, Spring,
@@ -174,7 +175,7 @@ impl Row {
         let area = on.place(empty(), (x, y), (width, area_height)).solid();
         let length = self.length();
         let apps = self.has_applet("apps");
-        overlay([area, content])
+        overlay![area, content]
             .expand(true, true)
             .on_sized(Message::Sized)
             .on_pointer(move |at| Message::Pointer(at.map(|at| on.along(at).min(length))))
@@ -321,7 +322,7 @@ impl Row {
             item.content((image, factor), on.edge, notified)
         };
         let (shown_width, shown_height) = on.turned((width, height));
-        let mut face = overlay([content]).least(shown_width, shown_height);
+        let mut face = overlay![content].least(shown_width, shown_height);
         let (side, (gap_x, gap_y)) = on.popover_side();
         if self.hovered.as_ref() == Some(&item.key) && !item.name.is_empty() && !self.dragging() {
             face = face
@@ -329,7 +330,7 @@ impl Row {
                 .popover_offset(gap_x, gap_y)
                 .passive_popover();
         }
-        let mut inner = overlay([face])
+        let mut inner = overlay![face]
             .scale(scale)
             .opacity(opacity)
             .pressed_filter(PRESSED)
@@ -372,14 +373,14 @@ impl Row {
                 .on_popover_dismissed(Message::MenuClosed);
         }
         let leaping = match item.launched {
-            Some(launched) => overlay([inner]).leaping_toward(
+            Some(launched) => overlay![inner].leaping_toward(
                 on.shift((0.0, -self.bounce_height())),
                 BOUNCE.as_secs_f32(),
                 launched.leaps.unwrap_or(0),
             ),
-            None => overlay([inner]),
+            None => overlay![inner],
         };
-        let outer = on.place_scaled(overlay([leaping]), (slot.x, y), (width, height), scale);
+        let outer = on.place_scaled(overlay![leaping], (slot.x, y), (width, height), scale);
         let outer = self.arriving(item, on, outer);
         animated(outer, moving).key(&item.key)
     }

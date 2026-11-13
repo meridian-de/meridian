@@ -4,6 +4,7 @@
 //! through the workspaces, a click opens the overview, and something
 //! dragged from elsewhere held on a dot goes to its workspace.
 
+use meridian_toolkit::Widget;
 use meridian_toolkit::{Align, Carried, Paint, Sides, Spring, View, empty, overlay, paint, row};
 
 use crate::wayland::{Wayland, Workspace};
@@ -35,7 +36,7 @@ pub(super) fn view<M: Clone + 'static>(
         } else {
             Paint::Current(FAINT)
         };
-        overlay([dot(workspace.active, length, fill)])
+        overlay![dot(workspace.active, length, fill)]
             .least(0.0, tall)
             .animate(Spring::SWIFT)
             .spring_loaded({
@@ -45,6 +46,7 @@ pub(super) fn view<M: Clone + 'static>(
             .key(&workspace.name)
     }))
     .align(Align::Center, Align::Center)
+    .into()
 }
 
 pub(crate) fn dot<M>(shown: bool, length: f32, fill: Paint) -> View<M> {

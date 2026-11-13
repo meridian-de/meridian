@@ -3,6 +3,7 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{Sender, View};
 
 use crate::{

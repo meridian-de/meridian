@@ -8,6 +8,7 @@
 //! chevron by its app, found from the process that owns it, as some apps
 //! give their icon another id each time they run.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -663,7 +664,9 @@ impl Bars {
             let showing = open && tray.behind_shown;
             let mut chevron = bar_button(
                 on_glass,
-                icon("pan-down-symbolic", ICON).align(Align::Center, Align::Center),
+                icon("pan-down-symbolic", ICON)
+                    .align(Align::Center, Align::Center)
+                    .into(),
                 SIDES,
                 showing,
                 self.button_height(&spot.output),
@@ -687,7 +690,7 @@ impl Bars {
                 .iter()
                 .map(|item| self.icon_button(on_glass, spot, item, false)),
         );
-        Some(row(buttons))
+        Some(row(buttons).into())
     }
 
     fn icon_button(&self, on_glass: bool, spot: &Spot, item: &Item, behind: bool) -> View<Message> {

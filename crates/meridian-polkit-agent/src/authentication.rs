@@ -2,6 +2,7 @@
 //! its own. polkitd gets exactly one answer: the password was accepted, the
 //! user gave up, or polkitd withdrew the request itself.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -263,7 +264,7 @@ impl Card for Authentication {
         let prompted = form.prompt.is_some();
         let mut card = vec![
             title(gettext("Authentication Required")).key("title"),
-            text(self.message.clone()).key("message"),
+            text(self.message.clone()).key("message").into(),
         ];
         let mut rows = Vec::new();
         if let [name] = &self.names[..] {
@@ -316,9 +317,9 @@ impl Card for Authentication {
         if let Some((status, error)) = &form.status {
             let status = text(status.clone()).key("status");
             card.push(if *error {
-                status.color(paint::ERROR_TEXT)
+                status.color(paint::ERROR_TEXT).into()
             } else {
-                status
+                status.into()
             });
         }
         let pressed = |which| to.said(overlay::Said::Pressed(which));
@@ -334,7 +335,7 @@ impl Card for Authentication {
             ])
             .key("buttons"),
         );
-        column(card).spacing(SPACING)
+        column(card).spacing(SPACING).into()
     }
 
     fn refusals(&self) -> u32 {

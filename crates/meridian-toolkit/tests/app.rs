@@ -1,3 +1,4 @@
+use meridian_toolkit::Widget;
 use std::{
     cell::Cell,
     rc::Rc,
@@ -57,7 +58,7 @@ impl Component for Counter {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            row([
+            row![
                 label("Press")
                     .least(100.0, 40.0)
                     .fill(RED)
@@ -67,7 +68,7 @@ impl Component for Counter {
                 label(format!("{} presses", self.presses))
                     .least(100.0, 40.0)
                     .fill(if self.presses > 0 { GREEN } else { WHITE }),
-            ])
+            ]
             // Not the session's, which the test is not to depend on.
             .foreground([0.0, 0.0, 0.0, 1.0]),
         )]
@@ -404,7 +405,8 @@ impl Component for Pages {
                         empty().key(2u8).least(100.0, 40.0).fill(BLUE),
                     ],
                 )
-                .cell(0, 0, 2, 1),
+                .cell(0, 0, 2, 1)
+                .into(),
                 empty().least(50.0, 50.0).fill(WHITE).cell(0, 1, 1, 1),
                 empty().least(50.0, 50.0).fill(GREEN).cell(1, 1, 1, 1),
             ]),
@@ -472,7 +474,7 @@ impl Component for Fading {
                 ..LayerOptions::default()
             },
             grid([
-                row(top).cell(0, 0, 1, 1),
+                meridian_toolkit::View::from(row(top).cell(0, 0, 1, 1)),
                 stack(
                     self.pressed.min(1),
                     [
@@ -481,7 +483,8 @@ impl Component for Fading {
                     ],
                 )
                 .crossfade(Spring::QUICK)
-                .cell(0, 1, 1, 1),
+                .cell(0, 1, 1, 1)
+                .into(),
             ])
             .fill([0.0, 0.0, 0.0, 1.0]),
         )]
@@ -552,7 +555,7 @@ impl Component for Gestures {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            row([
+            row![
                 empty()
                     .least(100.0, 100.0)
                     .fill(RED)
@@ -562,7 +565,7 @@ impl Component for Gestures {
                     .least(100.0, 100.0)
                     .fill(BLUE)
                     .on_drag(Gesture::Dragged),
-            ]),
+            ],
         )]
     }
 }
@@ -957,7 +960,7 @@ impl Component for Named {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            row([
+            row![
                 empty()
                     .least(100.0, 40.0)
                     .fill(RED)
@@ -968,7 +971,7 @@ impl Component for Named {
                     .fill(BLUE)
                     .on_press(())
                     .tooltip("Second"),
-            ]),
+            ],
         )]
     }
 }
@@ -1248,7 +1251,7 @@ impl Component for AskedFocus {
             .on_press(Focusing::Open)
             .autofocus();
         if self.open {
-            let fields = column([
+            let fields = column![
                 entry("")
                     .autofocus()
                     .on_input(|text| Focusing::Typed(0, text))
@@ -1257,7 +1260,7 @@ impl Component for AskedFocus {
                     .take_focus("asked")
                     .on_input(|text| Focusing::Typed(1, text))
                     .least(80.0, 20.0),
-            ])
+            ]
             .fill(GREEN);
             anchor = anchor
                 .popover(Side::Bottom, fields)
@@ -1361,7 +1364,7 @@ impl Component for TwoMenus {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            row([opening(1), opening(2)]),
+            row![opening(1), opening(2)],
         )]
     }
 }
@@ -1450,7 +1453,7 @@ impl Component for BarMenus {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            row([opening(1), opening(2), pressed]),
+            row![opening(1), opening(2), pressed],
         )]
     }
 }
@@ -1985,10 +1988,10 @@ impl Component for Pictured {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            overlay([
+            overlay![
                 empty().least(100.0, 100.0).fill(WHITE),
                 picture(&self.path).radius(50.0),
-            ]),
+            ],
         )]
     }
 }
@@ -2168,10 +2171,10 @@ impl Component for Imaged {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            overlay([
+            overlay![
                 empty().least(100.0, 100.0).fill(WHITE),
                 self.image.as_ref().map_or_else(empty, image),
-            ]),
+            ],
         )]
     }
 }
@@ -2258,10 +2261,10 @@ impl Component for Outputted {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            row([
+            row![
                 empty().least(50.0, 50.0).fill(RED),
                 empty().least(50.0, 50.0).fill(BLUE),
-            ]),
+            ],
         )];
         let Some(picture) = &self.picture else {
             return surfaces;
@@ -2516,7 +2519,7 @@ impl Component for Choices {
                 .margin(meridian_toolkit::Sides::all(3.0))
                 .on_press(index)
         });
-        let card = row([row(choices).margin(meridian_toolkit::Sides::all(4.0))])
+        let card = row![row(choices).margin(meridian_toolkit::Sides::all(4.0))]
             .fill(GREEN)
             .box_shadow(BoxShadow {
                 offset: Point { x: 0.0, y: 2.0 },
@@ -2626,7 +2629,7 @@ impl Component for Keyed {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            row([button("first"), button("second")]).on_key(|keystroke| {
+            row![button("first"), button("second")].on_key(|keystroke| {
                 (keystroke.pressed && !keystroke.text.is_empty())
                     .then(|| format!("typed {}", keystroke.text))
             }),
@@ -2669,7 +2672,7 @@ impl Component for Thrown {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            overlay([button.margin(meridian_toolkit::Sides::all(20.0))])
+            overlay![button.margin(meridian_toolkit::Sides::all(20.0))]
                 .fill(RED)
                 .on_drag(|drag| Throw::Dragged(drag.dx)),
         )]
@@ -2727,7 +2730,12 @@ impl Component for Answering {
                 .on_press(Answer::Asked),
         ];
         if self.answering {
-            parts.push(entry(&self.typed).take_focus(0).on_input(Answer::Typed));
+            parts.push(
+                entry(&self.typed)
+                    .take_focus(0)
+                    .on_input(Answer::Typed)
+                    .into(),
+            );
         }
         vec![layer(
             "answering",
@@ -2896,16 +2904,21 @@ impl Component for Typed {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            column([
+            column![
                 field(
                     entry(&self.name)
                         .autofocus()
                         .on_input(Typing::Name)
-                        .on_submit(Typing::Submitted),
+                        .on_submit(Typing::Submitted)
+                        .into(),
                 ),
-                field(secret_entry(&self.password).on_secret_input(Typing::Password)),
-                field(entry(&self.code).digits().on_input(Typing::Code)),
-            ])
+                field(
+                    secret_entry(&self.password)
+                        .on_secret_input(Typing::Password)
+                        .into()
+                ),
+                field(entry(&self.code).digits().on_input(Typing::Code).into()),
+            ]
             .fill(BLUE),
         )]
     }
@@ -3168,10 +3181,10 @@ impl Component for Halves {
                 passive: true,
                 ..LayerOptions::default()
             },
-            row([
+            row![
                 empty().least(50.0, 40.0).fill(GREEN).on_press(()),
                 empty().least(50.0, 40.0).fill(GREEN).solid().on_press(()),
-            ]),
+            ],
         )]
     }
 }
@@ -3233,7 +3246,7 @@ impl Component for Buttons {
                 namespace: "buttons".to_owned(),
                 ..LayerOptions::default()
             },
-            row([
+            row![
                 empty()
                     .least(50.0, 40.0)
                     .fill(GREEN)
@@ -3242,7 +3255,7 @@ impl Component for Buttons {
                     .least(50.0, 40.0)
                     .fill(GREEN)
                     .on_secondary_press(Button::Secondary),
-            ]),
+            ],
         )]
     }
 }
@@ -3311,10 +3324,12 @@ impl Component for Unfolding {
                     namespace: "unfolding".to_owned(),
                     ..LayerOptions::default()
                 },
-                overlay([empty()
-                    .least(width, 40.0)
-                    .fill(GREEN)
-                    .align(Align::Start, Align::Fill)])
+                overlay![
+                    empty()
+                        .least(width, 40.0)
+                        .fill(GREEN)
+                        .align(Align::Start, Align::Fill)
+                ]
                 .fill(RED),
             )
             .on_shown(Unfold::Shown),
@@ -3677,7 +3692,7 @@ impl Component for Fields {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            column([
+            column![
                 entry(&self.first)
                     .autofocus()
                     .on_input(Onward::First)
@@ -3687,7 +3702,7 @@ impl Component for Fields {
                     .take_focus(self.entered)
                     .on_input(Onward::Second)
                     .least(200.0, 30.0),
-            ])
+            ]
             .fill(WHITE)
             .foreground([0.0, 0.0, 0.0, 1.0]),
         )]
@@ -4173,14 +4188,14 @@ impl Component for Windowed {
         if !self.open {
             return Vec::new();
         }
-        let title_bar = overlay([
+        let title_bar = overlay![
             empty().fill(RED).moves_window(),
             empty()
                 .least(40.0, 40.0)
                 .fill(BLUE)
                 .on_press_window(WindowControl::Maximize)
                 .align(Align::End, Align::Start),
-        ])
+        ]
         .least(0.0, 40.0);
         let options = WindowOptions {
             title: "Kit".to_owned(),
@@ -4193,7 +4208,7 @@ impl Component for Windowed {
             window(
                 "main",
                 options,
-                column([title_bar, empty().fill(GREEN).least(0.0, 60.0)]),
+                column![title_bar, empty().fill(GREEN).least(0.0, 60.0)],
             )
             .on_close(Asked::Close)
             .on_window_state(Asked::State),
@@ -4316,7 +4331,7 @@ impl Component for Rounded {
         vec![window(
             "main",
             options,
-            overlay([empty().fill(RED), empty().fill(GREEN)]),
+            overlay![empty().fill(RED), empty().fill(GREEN)],
         )]
     }
 }
@@ -4533,14 +4548,14 @@ impl Component for Sample {
             size: (240, 160),
             ..WindowOptions::default()
         };
-        let content = column([
+        let content = column![
             label("Drawn the same").font("Adwaita Sans Bold 11"),
-            row([
+            row![
                 icon("window-close-symbolic", 16.0),
                 empty().fill(BLUE).radius(8.0).least(80.0, 60.0),
-            ])
+            ]
             .spacing(12.0),
-        ])
+        ]
         .spacing(12.0)
         .margin(meridian_toolkit::Sides::all(24.0))
         .fill(WHITE);
@@ -4769,10 +4784,10 @@ impl Component for Stepping {
             size: (240, 160),
             ..WindowOptions::default()
         };
-        let content = row([
+        let content = row![
             empty().least(f32::from(self.step % 4) * 30.0, 10.0),
             empty().fill(BLUE).least(40.0, 40.0),
-        ])
+        ]
         .margin(meridian_toolkit::Sides::all(24.0))
         .fill(WHITE);
         vec![window("main", options, content)]

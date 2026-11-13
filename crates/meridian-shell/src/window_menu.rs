@@ -2,6 +2,7 @@
 //! asks, over everything on that display, until one is chosen or the menu is
 //! clicked away.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -127,7 +128,7 @@ impl Component for Shown {
             menu(sections(asked)),
             Message::Close,
         );
-        let under = overlay([point])
+        let under = overlay![point]
             .on_press(Message::Close)
             .on_key(|keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape).then_some(Message::Close)

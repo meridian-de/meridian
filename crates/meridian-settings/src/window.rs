@@ -1,6 +1,7 @@
 //! A sidebar of pages beside the one that is open; on a narrow window the
 //! sidebar and the page take turns.
 
+use meridian_toolkit::Widget;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -672,42 +673,45 @@ impl Settings {
             .then(|| window_buttons(&self.buttons.start, self.state, &Message::Close));
         let end = (self.narrow() && !self.buttons.end.is_empty())
             .then(|| window_buttons(&self.buttons.end, self.state, &Message::Close));
-        column([
+        column![
             header_bar(gettext("Settings"), start, end).key("header"),
             self.search_field().key("search"),
             list.expand(true, true),
-        ])
+        ]
         .least(width, 0.0)
         .expand(false, true)
         .fill(paint::SIDEBAR)
         .foreground(paint::ON_SIDEBAR)
+        .into()
     }
 
     fn search_field(&self) -> View<Message> {
-        let field = overlay([row([
-            icon("system-search-symbolic", 16.0)
-                .opacity(SEARCH_SYMBOL_OPACITY)
-                .align(Align::Center, Align::Center),
-            meridian_toolkit::entry(&self.search)
-                .placeholder(gettext("Search Settings"))
-                .role(Role::SearchInput)
-                .on_input(Message::Search)
-                .expand(true, false)
-                .align(Align::Fill, Align::Center)
-                .key("field"),
-        ])
-        .spacing(6.0)
-        .margin(Sides {
-            top: 0.0,
-            right: SEARCH_SIDES,
-            bottom: 0.0,
-            left: SEARCH_SIDES,
-        })])
+        let field = overlay![
+            row![
+                icon("system-search-symbolic", 16.0)
+                    .opacity(SEARCH_SYMBOL_OPACITY)
+                    .align(Align::Center, Align::Center),
+                meridian_toolkit::entry(&self.search)
+                    .placeholder(gettext("Search Settings"))
+                    .role(Role::SearchInput)
+                    .on_input(Message::Search)
+                    .expand(true, false)
+                    .align(Align::Fill, Align::Center)
+                    .key("field"),
+            ]
+            .spacing(6.0)
+            .margin(Sides {
+                top: 0.0,
+                right: SEARCH_SIDES,
+                bottom: 0.0,
+                left: SEARCH_SIDES,
+            })
+        ]
         .least(0.0, SEARCH_HEIGHT)
         .radius(SEARCH_RADIUS)
         .fill(Paint::Current(0.1))
         .focus_within();
-        overlay([field]).margin(Sides {
+        overlay![field].margin(Sides {
             top: 0.0,
             right: SIDEBAR_SIDES,
             bottom: SIDEBAR_SIDES,
@@ -775,7 +779,8 @@ impl Settings {
                         top: SIDEBAR_SIDES * 2.0,
                         ..Sides::default()
                     })
-                    .key("none"),
+                    .key("none")
+                    .into(),
             );
         }
         sidebar([(empty(), items)])
@@ -784,7 +789,7 @@ impl Settings {
     fn page(&self) -> View<Message> {
         let entry = in_order().nth(self.shown).expect("a page shown");
         let back = self.narrow().then(|| {
-            overlay([icon("go-previous-symbolic", 16.0).align(Align::Center, Align::Center)])
+            overlay![icon("go-previous-symbolic", 16.0).align(Align::Center, Align::Center)]
                 .least(34.0, 34.0)
                 .radius(8.0)
                 .hovered_fill(meridian_toolkit::Paint::Current(0.07))
@@ -811,20 +816,21 @@ impl Settings {
             Some((name, key)) if name == entry.name => content.reveals(key, self.found_count),
             _ => content,
         };
-        column([
+        column![
             header_bar(gettext(entry.title), start.into_iter().chain(back), end).key("header"),
             content.expand(true, true).key(entry.name),
-        ])
+        ]
         .expand(true, true)
         .fill(paint::WINDOW)
         .foreground(paint::ON_WINDOW)
+        .into()
     }
 }
 
 impl Settings {
     fn question(&self, asked: &Asked) -> View<Message> {
         let text = self.ui.draft(ASKED_FIELD).unwrap_or_default();
-        let mut extra = Vec::new();
+        let mut extra: Vec<View<_>> = Vec::new();
         if let Some(listing) = &asked.listing {
             extra.push(
                 scroll(
@@ -835,7 +841,8 @@ impl Settings {
                         .align(Align::Start, Align::Start),
                 )
                 .grows_to(LISTING_HEIGHT)
-                .key("listing"),
+                .key("listing")
+                .into(),
             );
         }
         if let Some((text, told)) = &asked.aside {
@@ -867,7 +874,7 @@ impl Settings {
                 None => field,
             };
             extra.push(
-                overlay([field])
+                overlay![field]
                     .least(0.0, 34.0)
                     .radius(9.0)
                     .fill(meridian_toolkit::Paint::Current(0.1))
@@ -875,7 +882,7 @@ impl Settings {
                     .key("field"),
             );
         }
-        let extra = (!extra.is_empty()).then(|| column(extra).spacing(12.0));
+        let extra = (!extra.is_empty()).then(|| column(extra).spacing(12.0).into());
         let answers = asked
             .answers
             .iter()
@@ -891,15 +898,17 @@ const LISTING_HEIGHT: f32 = 240.0;
 
 fn found_row(page: &'static str, found: &meridian_pages::Row) -> View<Message> {
     let title = gettext(found.title);
-    overlay([label(title.clone())
-        .ellipsize()
-        .align(Align::Start, Align::Center)
-        .margin(Sides {
-            top: 0.0,
-            right: SEARCH_SIDES,
-            bottom: 0.0,
-            left: FOUND_INDENT,
-        })])
+    overlay![
+        label(title.clone())
+            .ellipsize()
+            .align(Align::Start, Align::Center)
+            .margin(Sides {
+                top: 0.0,
+                right: SEARCH_SIDES,
+                bottom: 0.0,
+                left: FOUND_INDENT,
+            })
+    ]
     .least(0.0, FOUND_HEIGHT)
     .radius(FOUND_RADIUS)
     .hovered_fill(paint::LIST_ROW_HOVER)
@@ -1069,11 +1078,12 @@ impl Component for Settings {
             }
         } else {
             let sidebar = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST);
-            row([
+            row![
                 self.sidebar(sidebar - 1.0).key("sidebar"),
                 empty().least(1.0, 0.0).fill(paint::SIDEBAR_RIM).key("line"),
                 self.page().key("page"),
-            ])
+            ]
+            .into()
         };
         let mut layers = vec![content.key("content")];
         if let Some(lifted) = self.pages[self.shown]

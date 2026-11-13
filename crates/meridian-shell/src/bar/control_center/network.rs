@@ -15,6 +15,7 @@
 mod mobile;
 mod sim_lock;
 
+use meridian_toolkit::Widget;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -976,9 +977,10 @@ impl Bars {
                 .align(Align::Start, Align::Start)
         });
         Some(
-            row(letters.into_iter().chain([bars]))
+            row![..letters, bars]
                 .spacing(LETTERS_SPACING)
-                .align(Align::Center, Align::Center),
+                .align(Align::Center, Align::Center)
+                .into(),
         )
     }
 }

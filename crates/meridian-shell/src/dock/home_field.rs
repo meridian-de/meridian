@@ -4,6 +4,7 @@
 //! takes the presses the dock would.
 
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{Align, Sides, View, icon, label, overlay, row, style::Tier};
 
 use super::{Message, Row, view::OnSurface};
@@ -36,10 +37,10 @@ impl Row {
             .map_or(length - 2.0 * BESIDE, HomeCells::reach)
             .min(length);
         let bottom = height - crate::mobile::EDGE_BAND - BELOW;
-        let content = row([
+        let content = row![
             icon("system-search-symbolic", SYMBOL).align(Align::Center, Align::Center),
             label(gettext("Search")).align(Align::Start, Align::Center),
-        ])
+        ]
         .spacing(SPACING)
         .opacity(OPACITY)
         .margin(Sides {
@@ -47,7 +48,7 @@ impl Row {
             right: SIDES,
             ..Sides::default()
         });
-        let pill = overlay([content])
+        let pill = overlay![content]
             .radius(FIELD / 2.0)
             .part(Tier::Bar)
             .on_press(Message::HomeSearch)

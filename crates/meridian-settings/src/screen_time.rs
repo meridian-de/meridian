@@ -2,6 +2,7 @@
 //! days, and for the day chosen, each app with its time in front, as the
 //! compositor writes them down in a keyfile, a group to a day.
 
+use meridian_toolkit::Widget;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -107,7 +108,7 @@ impl Page for ScreenTime {
 
     fn view(&self, _: &Ui) -> View<Shown> {
         let Some(behaviour) = &self.behaviour else {
-            return preferences_page([]);
+            return preferences_page([]).into();
         };
         let kept = behaviour.boolean("screen-time");
         let mut groups = vec![
@@ -134,7 +135,7 @@ impl Page for ScreenTime {
             );
             groups.push(self.day().key("day"));
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
@@ -191,19 +192,21 @@ impl ScreenTime {
                 .radius(BAR_RADIUS)
                 .fill(fill)
                 .align(Align::Center, Align::End);
-            overlay([column([
-                overlay([bar]).least(0.0, TALLEST),
-                label(weekday(&today, back))
-                    .font(meridian_toolkit::SMALL_FONT)
-                    .opacity(DIM)
-                    .align(Align::Center, Align::Center),
-            ])
-            .spacing(6.0)
-            .margin(Sides {
-                top: 6.0,
-                bottom: 4.0,
-                ..Sides::default()
-            })])
+            overlay![
+                column![
+                    overlay![bar].least(0.0, TALLEST),
+                    label(weekday(&today, back))
+                        .font(meridian_toolkit::SMALL_FONT)
+                        .opacity(DIM)
+                        .align(Align::Center, Align::Center),
+                ]
+                .spacing(6.0)
+                .margin(Sides {
+                    top: 6.0,
+                    bottom: 4.0,
+                    ..Sides::default()
+                })
+            ]
             .radius(9.0)
             .hovered_fill(Paint::Current(0.07))
             .pressed_fill(Paint::Current(0.16))
@@ -218,7 +221,8 @@ impl ScreenTime {
             [row(bars)
                 .homogeneous()
                 .spacing(6.0)
-                .margin(Sides::all(WEEK_PADDING))],
+                .margin(Sides::all(WEEK_PADDING))
+                .into()],
         )
     }
 
@@ -274,7 +278,7 @@ fn app_row(app: &str, seconds: u64, share: f32) -> View<Shown> {
     let entry = gio_unix::DesktopAppInfo::new(&format!("{app}.desktop"));
     let (name, named) = app_name_and_icon(app, entry.as_ref());
     let icon = named.map_or_else(
-        || icon("application-x-executable", 32.0),
+        || icon("application-x-executable", 32.0).into(),
         |named| gio_icon(&named, 32.0),
     );
     // Uses one neutral color at any duration because bars compare apps, with no alarm meaning.
@@ -287,7 +291,8 @@ fn app_row(app: &str, seconds: u64, share: f32) -> View<Shown> {
             bar,
             label(describe(seconds))
                 .align(Align::End, Align::Center)
-                .least(90.0, 0.0),
+                .least(90.0, 0.0)
+                .into(),
         ],
         None,
     )

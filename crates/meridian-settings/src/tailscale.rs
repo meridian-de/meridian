@@ -2,6 +2,7 @@
 //! tailnet, the exit node the traffic leaves through, and the devices
 //! online; and, for a user not its operator, how to become it.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_i18n::{gettext, gettext_f};
@@ -100,7 +101,7 @@ impl Tailscale {
                         "Allow it once with “sudo tailscale set --operator={user}”",
                         &[("user", &glib::user_name().to_string_lossy())],
                     ),
-                    [icon("dialog-information-symbolic", 16.0)],
+                    [icon("dialog-information-symbolic", 16.0).into()],
                     [],
                     None,
                 )
@@ -177,7 +178,7 @@ impl Tailscale {
                     gettext("Devices Online"),
                     "",
                     [],
-                    [label(tailnet.peers_online.to_string()).opacity(DIM)],
+                    [label(tailnet.peers_online.to_string()).opacity(DIM).into()],
                     None,
                 )
                 .key("peers"),

@@ -3,6 +3,7 @@
 //! opens with a corner at the pointer and closes on a press anywhere else.
 //! The card is there at once, and fades out as one with what is on it.
 
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Anchor, KeyboardInteractivity, Keysym, Layer, LayerOptions, Sides, Spring, Surface,
     View, layer, overlay, style::Tier,
@@ -40,7 +41,7 @@ pub async fn pointer() -> At {
 /// `content` on a card `width` wide with the room around it for its
 /// shadow, wider only where what is on it cannot take less.
 pub fn card<M>(width: f32, content: View<M>) -> View<M> {
-    overlay([content.margin(Sides::all(PADDING))])
+    overlay![content.margin(Sides::all(PADDING))]
         .least(width - 2.0 * MARGIN, 0.0)
         .most_across(width - 2.0 * MARGIN)
         .radius(RADIUS)
@@ -51,12 +52,12 @@ pub fn card<M>(width: f32, content: View<M>) -> View<M> {
 
 /// A row of a list on a card, in the accent while `chosen`.
 pub fn row<M>(content: View<M>, chosen: bool) -> View<M> {
-    overlay([content.margin(Sides {
+    overlay![content.margin(Sides {
         top: ROW_ENDS,
         right: ROW_SIDES,
         bottom: ROW_ENDS,
         left: ROW_SIDES,
-    })])
+    })]
     .radius(ROW_RADIUS)
     .list_item(chosen)
     .margin(Sides {
@@ -84,7 +85,7 @@ pub fn surface<M: Clone + 'static>(
         None => card.align(Align::Center, Align::Center),
     };
     let escape = close.clone();
-    let under = overlay([card]).on_press(close).on_key(move |keystroke| {
+    let under = overlay![card].on_press(close).on_key(move |keystroke| {
         (keystroke.pressed && keystroke.keysym == Keysym::Escape).then(|| escape.clone())
     });
     layer(

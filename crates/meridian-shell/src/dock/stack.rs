@@ -2,6 +2,7 @@
 //! corner, and a click shows the newest things in a grid to open or drag
 //! out. It is read away from the dock, again soon after it changes.
 
+use meridian_toolkit::Widget;
 use std::{rc::Rc, time::Duration};
 
 use gio::prelude::*;
@@ -211,7 +212,7 @@ impl Row {
             .align(Align::Start, Align::Center)
             .margin(TITLE_MARGIN);
         let newest = &folder.read.newest;
-        let files = if newest.is_empty() {
+        let files: View<Message> = if newest.is_empty() {
             label(gettext("Nothing here"))
                 .opacity(DIM)
                 .align(Align::Center, Align::Center)
@@ -220,17 +221,22 @@ impl Row {
                     bottom: EMPTY_MARGIN,
                     ..Sides::default()
                 })
+                .into()
         } else {
             let columns = newest.len().min(GRID_COLUMNS);
             let cells = newest.iter().enumerate().map(|(at, info)| {
                 let uri = folder.file.child(info.name()).uri().to_string();
                 Self::file_cell(&item.key, uri, info).cell(at % columns, at / columns, 1, 1)
             });
-            scroll(Axis::Down, grid(cells).homogeneous()).grows_to(GRID_HEIGHT)
+            scroll(Axis::Down, grid(cells).homogeneous())
+                .grows_to(GRID_HEIGHT)
+                .into()
         };
-        let open = overlay([label(gettext("Open Folder"))
-            .font(HEADING_FONT)
-            .align(Align::Center, Align::Center)])
+        let open = overlay![
+            label(gettext("Open Folder"))
+                .font(HEADING_FONT)
+                .align(Align::Center, Align::Center)
+        ]
         .least(0.0, OPEN_BUTTON)
         .radius(OPEN_BUTTON / 2.0)
         .control(true)
@@ -239,7 +245,7 @@ impl Row {
             top: OPEN_ABOVE,
             ..Sides::default()
         });
-        Some(menu_card(column([title, files, open])))
+        Some(menu_card(column![title, files, open]))
     }
 
     fn file_cell(key: &str, uri: String, info: &gio::FileInfo) -> View<Message> {
@@ -251,7 +257,7 @@ impl Row {
             .or_else(|| info.icon());
         let shown = move || {
             icon.as_ref().map_or_else(
-                || meridian_toolkit::icon("text-x-generic", FILE_ICON),
+                || meridian_toolkit::icon("text-x-generic", FILE_ICON).into(),
                 |icon| apps::icon_view(icon, FILE_ICON),
             )
         };
@@ -261,9 +267,11 @@ impl Row {
             .at_most(NAME_WIDTH)
             .align(Align::Center, Align::Center)
             .least(NAME_WIDTH, 0.0);
-        overlay([column([shown().align(Align::Center, Align::Center), name])
-            .spacing(CELL_SPACING)
-            .margin(Sides::all(CELL_PADDING))])
+        overlay![
+            column![shown().align(Align::Center, Align::Center), name]
+                .spacing(CELL_SPACING)
+                .margin(Sides::all(CELL_PADDING))
+        ]
         .radius(CELL_RADIUS)
         .item_control(true)
         .on_press(Message::Chose(

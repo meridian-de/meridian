@@ -236,7 +236,8 @@ enum Role {
 /// A layer surface placed as `options` say, known among the component's
 /// others by `key`. A size of 0 along an axis it is not stretched along
 /// takes the room its view takes.
-pub fn layer<M>(key: impl Hash, options: LayerOptions, root: View<M>) -> Surface<M> {
+pub fn layer<M>(key: impl Hash, options: LayerOptions, root: impl Into<View<M>>) -> Surface<M> {
+    let root = root.into();
     Surface {
         key: Key::of(key),
         role: Role::Layer(options),
@@ -267,9 +268,10 @@ pub fn copy<M>(
     key: impl Hash,
     size: (u32, u32),
     scale: f64,
-    root: View<M>,
+    root: impl Into<View<M>>,
     copied: impl Fn(Result<Pixels, CopyError>) -> M + 'static,
 ) -> Surface<M> {
+    let root = root.into();
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -315,7 +317,8 @@ impl<M: 'static> Surface<M> {
 /// `key`. Meridian frames it, draws its shadow and rounds its corners; its
 /// view draws the rest, a title bar moving it among that. It is filled in
 /// the window's color unless its view has a fill or glass of its own.
-pub fn window<M>(key: impl Hash, options: WindowOptions, root: View<M>) -> Surface<M> {
+pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl Into<View<M>>) -> Surface<M> {
+    let root = root.into();
     Surface {
         key: Key::of(key),
         role: Role::Window(options),
@@ -340,7 +343,12 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: View<M>) -> Surfa
 /// The surface of `lock` on the output named `output`, covering it: shown
 /// once the lock holds, and gone once it is let go of. Views on it show no
 /// popovers, as nothing can be shown over a lock.
-pub fn lock_surface<M>(lock: &SessionLock, output: impl Into<String>, root: View<M>) -> Surface<M> {
+pub fn lock_surface<M>(
+    lock: &SessionLock,
+    output: impl Into<String>,
+    root: impl Into<View<M>>,
+) -> Surface<M> {
+    let root = root.into();
     let output = output.into();
     Surface {
         key: Key::of(&output),

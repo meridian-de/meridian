@@ -6,6 +6,7 @@
 //! come and go folding, so that none is drawn over another as the list
 //! makes room or closes up.
 
+use meridian_toolkit::Widget;
 use std::{
     collections::{HashMap, HashSet},
     hash::Hash,
@@ -211,24 +212,26 @@ impl Bars {
                 above = ROW_SPACING;
             }
         }
-        let heading = row([
+        let heading = row![
             label(gettext("Notifications"))
                 .font(HEADING_FONT)
                 .expand(true, false)
                 .align(Align::Start, Align::Center),
             pill(&gettext("Clear All"), PILL, heard(Heard::Clear)),
-        ])
+        ]
         .spacing(ROW_SPACING);
         // The list's own clip and scroll glide with the rows, for those
         // folding away not to be cut off at once.
-        let list = overlay([scroll(Axis::Down, column(rows))
-            .grows_to(f32::INFINITY)
-            .animate(GLIDE)])
+        let list = overlay![
+            scroll(Axis::Down, column(rows))
+                .grows_to(f32::INFINITY)
+                .animate(GLIDE)
+        ]
         .radius(notice::RADIUS)
         .clip()
         .animate(GLIDE);
         Some(
-            column([heading, list])
+            column![heading, list]
                 .spacing(ROW_SPACING)
                 .margin(Sides {
                     top: HEADING_ABOVE,
@@ -237,7 +240,8 @@ impl Bars {
                 .key("notices")
                 .clip()
                 .folds()
-                .animate(GLIDE),
+                .animate(GLIDE)
+                .into(),
         )
     }
 }
@@ -252,5 +256,5 @@ fn element(content: View<Message>, key: impl Hash, above: f32, going: bool) -> V
     } else {
         content
     };
-    overlay([content]).clip().folds().key(key).animate(GLIDE)
+    overlay![content].clip().folds().key(key).animate(GLIDE)
 }

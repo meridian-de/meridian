@@ -3,6 +3,7 @@
 //! forgotten; and, while the page is shown, the computer visible to others
 //! and the devices nearby, looked for and paired.
 
+use meridian_toolkit::Widget;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
@@ -260,7 +261,7 @@ impl Page for Bluetooth {
                 .key("nearby"),
             );
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
@@ -449,7 +450,7 @@ fn device_icon(device: &Device) -> View<Shown> {
         || "bluetooth-symbolic".to_owned(),
         |icon| format!("{icon}-symbolic"),
     );
-    icon(&name, 16.0)
+    icon(&name, 16.0).into()
 }
 
 async fn snapshot(connection: &gio::DBusConnection) -> Snapshot {

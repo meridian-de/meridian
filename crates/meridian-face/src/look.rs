@@ -1,6 +1,7 @@
 //! How the lock screen and the login screen look: white on the backdrop,
 //! and the cards and menus on it, frosted lighter.
 
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, BoxShadow, Sides, Spring, View,
     canvas::{Color, Point},
@@ -46,7 +47,7 @@ pub fn highlight<M>(radius: f32, alpha: f32) -> View<M> {
 /// `content` on a frosted card, as what is playing and the notifications
 /// waiting show under the date.
 pub fn card<M>(content: View<M>) -> View<M> {
-    overlay([
+    overlay![
         highlight(CARD_RADIUS, 0.18),
         content.margin(Sides {
             top: 10.0,
@@ -54,7 +55,7 @@ pub fn card<M>(content: View<M>) -> View<M> {
             bottom: 10.0,
             left: 12.0,
         }),
-    ])
+    ]
     .least(CARD_WIDTH + 24.0, 0.0)
     .radius(CARD_RADIUS)
     .fill(white(0.12))
@@ -69,10 +70,10 @@ pub fn card<M>(content: View<M>) -> View<M> {
 /// `rows` in a menu on the screen, there at once and fading out as it
 /// closes, as the desktop's are.
 pub fn menu<M>(rows: Vec<View<M>>) -> View<M> {
-    overlay([
+    overlay![
         highlight(CARD_RADIUS, 0.18),
         column(rows).margin(Sides::all(6.0)),
-    ])
+    ]
     .radius(CARD_RADIUS)
     .fill(white(0.12))
     .box_shadow(shadow(8.0, 24.0, 0.16))
@@ -81,11 +82,11 @@ pub fn menu<M>(rows: Vec<View<M>>) -> View<M> {
 
 /// `content` as a row of a menu, to fill as a flat control.
 pub fn menu_row<M>(content: View<M>) -> View<M> {
-    overlay([content.margin(Sides {
+    overlay![content.margin(Sides {
         top: 6.0,
         right: 12.0,
         bottom: 6.0,
         left: 12.0,
-    })])
+    })]
     .radius(ROW_RADIUS)
 }

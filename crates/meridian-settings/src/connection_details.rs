@@ -3,6 +3,7 @@
 //! Wi-Fi, the private address, written back to it; a Wi-Fi network's
 //! password, and a QR code a phone joins it from; and forgetting it.
 
+use meridian_toolkit::Widget;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
@@ -339,14 +340,14 @@ impl Details {
         let path = self.path.clone();
         let told = |message: fn(String) -> Message| Shown::Details(message(path.clone()));
         if let Some((code, side)) = &self.shared {
-            let content = column([
+            let content = column![
                 image(code)
                     .least(*side, *side)
                     .align(Align::Center, Align::Center),
                 label(gettext("Scan with a phone's camera to join"))
                     .opacity(meridian_toolkit::style::DIM)
                     .centred(),
-            ])
+            ]
             .spacing(12.0)
             .margin(Sides {
                 top: 12.0,

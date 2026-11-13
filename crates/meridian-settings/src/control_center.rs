@@ -4,6 +4,7 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Sender, Sides, Steps, View, action_row, boxed_list, entry, entry_row, form_dialog, icon,
     label, preferences_group, preferences_page, spin_row, style::DIM, switch_row,
@@ -288,7 +289,7 @@ impl Page for ControlCenter {
         .opacity(DIM)
         .key("description");
         let Some(settings) = &self.settings else {
-            return preferences_page([description]);
+            return preferences_page([description.into()]).into();
         };
         let rows: Vec<View<Shown>> = Self::tiles(settings)
             .into_iter()
@@ -297,7 +298,7 @@ impl Page for ControlCenter {
                 action_row(
                     tile.title.clone(),
                     tile.command.clone(),
-                    [icon(tile.icon(), 16.0)],
+                    [icon(tile.icon(), 16.0).into()],
                     [
                         row_button("document-edit-symbolic", &gettext("Edit"), edit.clone()),
                         row_button(
@@ -319,7 +320,7 @@ impl Page for ControlCenter {
         )
         .key("add");
         preferences_page([
-            description,
+            description.into(),
             self.look(settings),
             preferences_group(
                 gettext("Tiles of Your Own"),
@@ -332,6 +333,7 @@ impl Page for ControlCenter {
             )
             .key("tiles"),
         ])
+        .into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
@@ -366,7 +368,11 @@ impl Page for ControlCenter {
                             Field::Icon,
                             gettext("Icon Name"),
                             &tile.icon,
-                            Some(icon(tile.icon(), 16.0).align(Align::Center, Align::Center)),
+                            Some(
+                                icon(tile.icon(), 16.0)
+                                    .align(Align::Center, Align::Center)
+                                    .into(),
+                            ),
                         ),
                     ],
                 )],
@@ -408,7 +414,8 @@ impl Page for ControlCenter {
                 .wrap()
                 .opacity(DIM)
                 .align(Align::Start, Align::Start)
-                .key("note"),
+                .key("note")
+                .into(),
             );
         }
         let (heading, confirm) = if editing.new {

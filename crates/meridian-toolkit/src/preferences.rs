@@ -2,6 +2,7 @@
 //! window's buttons, a sidebar of pages, and pages of groups of rows,
 //! measured as libadwaita measures its own.
 
+use crate::Widget;
 use crate::i18n::gettext;
 use gio::prelude::*;
 use meridian_style::DIM;
@@ -11,8 +12,8 @@ use crate::paint;
 use crate::access::Role;
 use crate::surface::WindowState;
 use crate::view::{
-    Align, Axis, HEADING_FONT, Paint, Sides, View, WindowControl, column, empty, icon, label,
-    overlay, row, scroll,
+    Align, Axis, HEADING_FONT, Paint, Sides, View, WindowControl, column, empty, icon, label, row,
+    scroll,
 };
 
 const WM_PREFERENCES: &str = "org.gnome.desktop.wm.preferences";
@@ -178,15 +179,16 @@ pub fn window_buttons<M: Clone>(
                 Some(close.clone()),
             ),
         };
-        let shown = overlay([icon(name, WINDOW_BUTTON_ICON).align(Align::Center, Align::Center)])
-            .accessible_name(called)
-            .least(WINDOW_BUTTON, WINDOW_BUTTON)
-            .radius(WINDOW_BUTTON / 2.0)
-            .fill(Paint::Current(0.1))
-            .hovered_fill(Paint::Current(0.15))
-            .pressed_fill(Paint::Current(0.3))
-            .align(Align::Center, Align::Center)
-            .key(name);
+        let shown =
+            crate::overlay![icon(name, WINDOW_BUTTON_ICON).align(Align::Center, Align::Center)]
+                .accessible_name(called)
+                .least(WINDOW_BUTTON, WINDOW_BUTTON)
+                .radius(WINDOW_BUTTON / 2.0)
+                .fill(Paint::Current(0.1))
+                .hovered_fill(Paint::Current(0.15))
+                .pressed_fill(Paint::Current(0.3))
+                .align(Align::Center, Align::Center)
+                .key(name);
         match (button, pressed) {
             (_, Some(pressed)) => shown.on_press(pressed),
             (WindowButton::Minimize, None) => shown.on_press_window(WindowControl::Minimize),
@@ -194,6 +196,7 @@ pub fn window_buttons<M: Clone>(
         }
     }))
     .spacing(WINDOW_BUTTONS_SPACING)
+    .into()
 }
 
 /// A bar across the top of a pane that moves the window: `title` in its
@@ -218,26 +221,28 @@ pub fn header_bar<M>(
         bottom: 0.0,
         left: HEADER_SIDES,
     });
-    overlay([
+    crate::overlay![
         ends,
         label(title)
             .font(HEADING_FONT)
             .ellipsize()
             .align(Align::Center, Align::Center),
-    ])
+    ]
     .least(0.0, HEADER_BAR)
     .moves_window()
 }
 
 /// A section's `title` among a sidebar's pages.
 pub fn sidebar_title<M>(title: impl Into<String>) -> View<M> {
-    overlay([label(title)
-        .font(HEADING_FONT)
-        .align(Align::Start, Align::Center)
-        .margin(Sides {
-            left: SIDEBAR_SIDES,
-            ..Sides::default()
-        })])
+    crate::overlay![
+        label(title)
+            .font(HEADING_FONT)
+            .align(Align::Start, Align::Center)
+            .margin(Sides {
+                left: SIDEBAR_SIDES,
+                ..Sides::default()
+            })
+    ]
     .least(0.0, SIDEBAR_TITLE)
 }
 
@@ -250,20 +255,22 @@ pub fn sidebar_item<M>(
     pressed: M,
 ) -> View<M> {
     let title: String = title.into();
-    let item = overlay([row([
-        icon(icon_name, SIDEBAR_ICON).align(Align::Center, Align::Center),
-        label(title.clone())
-            .ellipsize()
-            .align(Align::Start, Align::Center)
-            .expand(true, false),
-    ])
-    .spacing(SIDEBAR_ICON_SPACING)
-    .margin(Sides {
-        top: 0.0,
-        right: SIDEBAR_ITEM_SIDES,
-        bottom: 0.0,
-        left: SIDEBAR_ITEM_SIDES,
-    })])
+    let item = crate::overlay![
+        crate::row![
+            icon(icon_name, SIDEBAR_ICON).align(Align::Center, Align::Center),
+            label(title.clone())
+                .ellipsize()
+                .align(Align::Start, Align::Center)
+                .expand(true, false),
+        ]
+        .spacing(SIDEBAR_ICON_SPACING)
+        .margin(Sides {
+            top: 0.0,
+            right: SIDEBAR_ITEM_SIDES,
+            bottom: 0.0,
+            left: SIDEBAR_ITEM_SIDES,
+        })
+    ]
     .least(0.0, SIDEBAR_ITEM)
     .radius(SIDEBAR_ITEM_RADIUS)
     .hovered_fill(paint::LIST_ROW_HOVER)
@@ -295,19 +302,20 @@ pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -
         }),
     )
     .role(Role::TabList)
+    .into()
 }
 
 /// A page of `groups` one under another, scrolled when they do not fit,
 /// in a column a wide window does not stretch.
-pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> View<M> {
+pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> crate::Scroll<M> {
     scroll(
         Axis::Down,
-        overlay([column(groups).spacing(PAGE_SPACING).margin(Sides {
+        crate::overlay![column(groups).spacing(PAGE_SPACING).margin(Sides {
             top: PAGE_ENDS,
             right: PAGE_SIDES,
             bottom: PAGE_ENDS,
             left: PAGE_SIDES,
-        })])
+        })]
         .clamp(PAGE_MOST, PAGE_TIGHTENING),
     )
 }
@@ -322,7 +330,7 @@ pub fn preferences_group<M>(
 ) -> View<M> {
     let (title, description) = (title.into(), description.into());
     let said = (title.clone(), description.clone());
-    let mut parts = Vec::new();
+    let mut parts: Vec<View<M>> = Vec::new();
     if !title.is_empty() || !description.is_empty() || suffix.is_some() {
         let mut titles = Vec::new();
         if !title.is_empty() {
@@ -346,17 +354,20 @@ pub fn preferences_group<M>(
             .spacing(GROUP_SPACING)
             .align(Align::Fill, Align::Center)
             .expand(true, false);
-        let header = row([titles]
-            .into_iter()
-            .chain(suffix.map(|suffix| suffix.align(Align::End, Align::Center))))
+        let header = crate::row![
+            titles,
+            ..suffix.map(|suffix| suffix.align(Align::End, Align::Center)),
+        ]
         .spacing(GROUP_SPACING);
         parts.push(if single_line {
-            header.least(0.0, SINGLE_LINE_HEADER)
+            header.least(0.0, SINGLE_LINE_HEADER).into()
         } else {
-            header.margin(Sides {
-                bottom: GROUP_SPACING,
-                ..Sides::default()
-            })
+            header
+                .margin(Sides {
+                    bottom: GROUP_SPACING,
+                    ..Sides::default()
+                })
+                .into()
         });
     }
     parts.extend(content);
@@ -365,6 +376,7 @@ pub fn preferences_group<M>(
         .role(Role::Group)
         .accessible_name(said.0)
         .accessible_description(said.1)
+        .into()
 }
 
 #[cfg(test)]

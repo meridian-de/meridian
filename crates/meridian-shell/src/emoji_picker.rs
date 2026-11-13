@@ -5,6 +5,7 @@
 //! the window in use once the card is gone. The list is read once, while
 //! nothing else is going on, and has views for the lines in sight alone.
 
+use meridian_toolkit::Widget;
 use std::{rc::Rc, time::Duration};
 
 use gio::prelude::*;
@@ -384,13 +385,14 @@ impl Component for Card {
                     left: NONE_SIDES,
                     ..Sides::default()
                 })
+                .into()
         } else {
             list(open)
         });
         if drawn {
             content.push(bar(open));
         }
-        let card = picker::card(WIDTH, column(content));
+        let card = picker::card(WIDTH, column(content).into());
         vec![
             picker::surface("emoji-picker", self.opened, &open.at, card, Message::Close)
                 .on_gone(Message::Gone),
@@ -419,18 +421,20 @@ fn field(query: &str) -> View<Message> {
         })
         .expand(true, false)
         .align(Align::Fill, Align::Center);
-    overlay([row([
-        icon("system-search-symbolic", MAGNIFIER)
-            .opacity(MAGNIFIER_OPACITY)
-            .align(Align::Center, Align::Center),
-        text,
-    ])
-    .spacing(FIELD_SPACING)
-    .margin(Sides {
-        right: FIELD_PADDING,
-        left: FIELD_PADDING,
-        ..Sides::default()
-    })])
+    overlay![
+        row![
+            icon("system-search-symbolic", MAGNIFIER)
+                .opacity(MAGNIFIER_OPACITY)
+                .align(Align::Center, Align::Center),
+            text,
+        ]
+        .spacing(FIELD_SPACING)
+        .margin(Sides {
+            right: FIELD_PADDING,
+            left: FIELD_PADDING,
+            ..Sides::default()
+        })
+    ]
     .least(0.0, FIELD_HEIGHT)
     .radius(FIELD_RADIUS)
     .held_control(true, false)
@@ -448,31 +452,37 @@ fn list(open: &Open) -> View<Message> {
         1,
         lines.len(),
         (COLUMNS as f32 * LINE, LINE),
-        move |at| match &lines[at] {
-            Line::Title(name) => label(name.clone())
-                .font(TITLE_FONT)
-                .opacity(TITLE_OPACITY)
-                .align(Align::Start, Align::End)
-                .margin(Sides {
-                    right: TITLE_SIDES,
-                    bottom: TITLE_GAP,
-                    left: TITLE_SIDES,
-                    ..Sides::default()
-                }),
-            Line::Emoji(texts) => row(texts.iter().enumerate().map(|(column, text)| {
-                let cell = overlay([label(text.clone())
-                    .font(EMOJI_FONT)
-                    .align(Align::Center, Align::Center)])
-                .least(LINE, LINE)
-                .radius(CELL_RADIUS)
-                .focusable(false)
-                .on_press(Message::Pick(text.clone()));
-                if chosen == Some((at, column)) {
-                    cell.chosen(true).inset()
-                } else {
-                    cell.item_control(true)
-                }
-            })),
+        move |at| -> View<Message> {
+            match &lines[at] {
+                Line::Title(name) => label(name.clone())
+                    .font(TITLE_FONT)
+                    .opacity(TITLE_OPACITY)
+                    .align(Align::Start, Align::End)
+                    .margin(Sides {
+                        right: TITLE_SIDES,
+                        bottom: TITLE_GAP,
+                        left: TITLE_SIDES,
+                        ..Sides::default()
+                    })
+                    .into(),
+                Line::Emoji(texts) => row(texts.iter().enumerate().map(|(column, text)| {
+                    let cell = overlay![
+                        label(text.clone())
+                            .font(EMOJI_FONT)
+                            .align(Align::Center, Align::Center)
+                    ]
+                    .least(LINE, LINE)
+                    .radius(CELL_RADIUS)
+                    .focusable(false)
+                    .on_press(Message::Pick(text.clone()));
+                    if chosen == Some((at, column)) {
+                        cell.chosen(true).inset()
+                    } else {
+                        cell.item_control(true)
+                    }
+                }))
+                .into(),
+            }
         },
     );
     let (scroll_to, generation) = open.scroll;
@@ -485,12 +495,13 @@ fn list(open: &Open) -> View<Message> {
         .grows_to(shown)
         .least(0.0, shown)
         .on_scrolled(Message::Scrolled)
+        .into()
 }
 
 fn bar(open: &Open) -> View<Message> {
     let in_sight = open.group_in_sight();
     row(open.bar.iter().enumerate().map(|(at, title)| {
-        let button = overlay([icon(title.icon, GROUP_ICON).align(Align::Center, Align::Center)])
+        let button = overlay![icon(title.icon, GROUP_ICON).align(Align::Center, Align::Center)]
             .least(0.0, GROUP_HEIGHT)
             .radius(CELL_RADIUS)
             .focusable(false)
@@ -507,4 +518,5 @@ fn bar(open: &Open) -> View<Message> {
         top: BAR_GAP,
         ..Sides::default()
     })
+    .into()
 }

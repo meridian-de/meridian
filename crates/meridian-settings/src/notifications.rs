@@ -4,6 +4,7 @@
 //! org.gnome.desktop.notifications.application settings and, for its dot,
 //! in org.meridian.notifications.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -109,7 +110,7 @@ impl Page for Notifications {
 
     fn view(&self, ui: &Ui) -> View<Message> {
         let Some(notifications) = &self.notifications else {
-            return preferences_page([]);
+            return preferences_page([]).into();
         };
         let quiet = notifications.boolean("show-banners");
         let mut rows: Vec<View<Message>> = self
@@ -200,7 +201,7 @@ impl Page for Notifications {
                 .key("apps"),
             );
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 }
 
@@ -208,7 +209,7 @@ fn app_row(ui: &Ui, app: &App, own: Option<&gio::Settings>) -> View<Message> {
     let id = format!("app:{}", app.child);
     let expanded = ui.is_expanded(&id);
     let icon = app.icon.as_ref().map_or_else(
-        || meridian_toolkit::icon("application-x-executable-symbolic", 32.0),
+        || meridian_toolkit::icon("application-x-executable-symbolic", 32.0).into(),
         |icon| gio_icon(icon, 32.0),
     );
     let subtitle = if app.settings.boolean("enable") {

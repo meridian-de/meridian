@@ -6,6 +6,7 @@
 mod access_points;
 mod pin;
 
+use meridian_toolkit::Widget;
 use std::{future::Future, rc::Rc};
 
 use gio::prelude::*;
@@ -120,7 +121,6 @@ fn focus_told(id: &'static str) -> impl Fn(bool) -> Shown {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "what the field shows and tells")]
 fn text_field(
     ui: &Ui,
     id: &'static str,
@@ -200,13 +200,14 @@ fn opening_row(title: String, value: String, opened: Shown) -> View<Shown> {
         title,
         "",
         [],
-        [row([
+        [row![
             label(value)
                 .opacity(meridian_toolkit::style::DIM)
                 .align(Align::Center, Align::Center),
             icon("go-next-symbolic", 16.0).align(Align::Center, Align::Center),
-        ])
-        .spacing(SUFFIX_SPACING)],
+        ]
+        .spacing(SUFFIX_SPACING)
+        .into()],
         Some(opened),
     )
 }
@@ -646,7 +647,7 @@ impl MobileNetwork {
                 gettext("Automatic"),
                 gettext("The modem chooses the network"),
                 [],
-                kept_to.is_none().then(tick),
+                kept_to.is_none().then(tick).map(Into::into),
                 Some(told(Message::Operator(None))),
             )
             .key("automatic"),
@@ -684,7 +685,9 @@ impl MobileNetwork {
                     network.name.clone(),
                     said,
                     [],
-                    (kept_to == Some(network.code.as_str())).then(tick),
+                    (kept_to == Some(network.code.as_str()))
+                        .then(tick)
+                        .map(Into::into),
                     Some(told(Message::Operator(Some((
                         network.code.clone(),
                         network.name.clone(),
@@ -732,7 +735,8 @@ impl Page for MobileNetwork {
                 None,
                 None::<View<Shown>>,
             )
-            .key("none")]);
+            .key("none")])
+            .into();
         };
         let gsm = self.gsm(modem);
         let mut groups = Vec::new();
@@ -741,7 +745,7 @@ impl Page for MobileNetwork {
         groups.push(Self::network_group(ui, modem, gsm.as_ref()).key("network"));
         groups.extend(Self::sim_group(ui, modem).map(|group| group.key("sim")));
         groups.extend(Self::details_group(modem).map(|group| group.key("details")));
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

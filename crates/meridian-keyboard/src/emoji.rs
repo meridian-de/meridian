@@ -2,6 +2,7 @@
 //! groups, as the shell's picker has them, scrolled through; along the
 //! bottom a key back to the letters, a button to each group and Backspace.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_emoji::Group;
@@ -77,7 +78,7 @@ impl EmojiPage {
         .fit_columns(COLUMNS.0, COLUMNS.1)
         .scrolled_to(self.scrolled.0, self.scrolled.1);
         let groups = row(self.starts.iter().map(|&(name, ref title, start)| {
-            overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+            overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
                 .accessible_name(title.clone())
                 .margin(Sides::all(crate::keys::KEY_MARGIN))
                 .radius(crate::keys::KEY_RADIUS)
@@ -90,11 +91,11 @@ impl EmojiPage {
         // them, never widening the keys.
         let bar = grid([
             first.cell(0, 0, 6, 1),
-            scroll(Axis::Across, groups).cell(6, 0, 28, 1),
+            scroll(Axis::Across, groups).cell(6, 0, 28, 1).into(),
             last.cell(34, 0, 6, 1),
         ])
         .grid_homogeneous(true, true)
         .least(0.0, row_height);
-        column([scroll(Axis::Down, cells).expand(true, true), bar])
+        column![scroll(Axis::Down, cells).expand(true, true), bar].into()
     }
 }

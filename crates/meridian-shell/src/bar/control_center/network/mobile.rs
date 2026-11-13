@@ -5,6 +5,7 @@
 //! connection saved for it gets one, to its operator's first access point
 //! for the internet, with data on and none abroad.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

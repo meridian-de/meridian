@@ -6,7 +6,8 @@ use std::path::Path;
 use icu_normalizer::ComposingNormalizerBorrowed;
 use meridian_style::AVATARS;
 
-use crate::view::{Align, Fill, View, icon, label, overlay, picture};
+use crate::Widget;
+use crate::view::{Align, Fill, View, icon, label, picture};
 
 const INITIALS_FONT: &str = "Adwaita Sans Bold";
 
@@ -24,13 +25,14 @@ pub fn avatar<M>(size: f32, name: &str, picture_at: Option<&Path>) -> View<M> {
         return round(picture(path));
     }
     let colors = AVATARS[colored(name)];
-    let shown = match initials(name) {
+    let shown: View<M> = match initials(name) {
         Some(initials) => label(initials)
             .font(INITIALS_FONT)
-            .fitting(initials_size(size)),
-        None => icon("avatar-default-symbolic", (size / 2.0).floor()),
+            .fitting(initials_size(size))
+            .into(),
+        None => icon("avatar-default-symbolic", (size / 2.0).floor()).into(),
     };
-    round(overlay([shown.align(Align::Center, Align::Center)]))
+    round(crate::overlay![shown.align(Align::Center, Align::Center)])
         .fill(Fill::Gradient {
             top: colors.top,
             bottom: colors.bottom,

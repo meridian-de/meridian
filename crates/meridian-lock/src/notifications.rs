@@ -2,6 +2,7 @@
 //! never what they say, as the shell's notification server tells for the
 //! apps that let the lock screen show theirs.
 
+use meridian_toolkit::Widget;
 use std::{cell::RefCell, rc::Rc};
 
 use gio::{DBusCallFlags, DBusSignalFlags, SignalSubscription, prelude::*};
@@ -120,7 +121,7 @@ pub fn card_of<M: 'static>(apps: &[App]) -> Option<View<M>> {
         return None;
     }
     let rows = apps.iter().map(|(app, named, count)| {
-        row([
+        row![
             icon_of(named).align(Align::Start, Align::Center),
             label(app)
                 .font(HEADING_FONT)
@@ -136,10 +137,10 @@ pub fn card_of<M: 'static>(apps: &[App]) -> Option<View<M>> {
             ))
             .opacity(DIM)
             .align(Align::End, Align::Center),
-        ])
+        ]
         .spacing(12.0)
     });
-    Some(card(column(rows).spacing(8.0)))
+    Some(card(column(rows).spacing(8.0).into()))
 }
 
 fn icon_of<M>(named: &str) -> View<M> {
@@ -148,5 +149,5 @@ fn icon_of<M>(named: &str) -> View<M> {
     {
         return picture(path).least(ICON_SIZE, ICON_SIZE);
     }
-    icon(if named.is_empty() { NO_ICON } else { named }, ICON_SIZE)
+    icon(if named.is_empty() { NO_ICON } else { named }, ICON_SIZE).into()
 }

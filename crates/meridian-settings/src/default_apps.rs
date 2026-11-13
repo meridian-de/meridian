@@ -3,6 +3,7 @@
 //! open it, set for every type of the kind the chosen app opens. The
 //! terminal, while xdg-terminal-exec is what starts one, heads its list.
 
+use meridian_toolkit::Widget;
 use std::{io, path::PathBuf, rc::Rc};
 
 use gio::prelude::*;
@@ -191,6 +192,7 @@ impl Page for DefaultApps {
             gettext("The apps links, files and media open in"),
             rows,
         )])
+        .into()
     }
 }
 

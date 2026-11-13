@@ -1,5 +1,6 @@
 //! The page that picks the themes of GTK 3 apps, icons and the pointer.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -185,7 +186,7 @@ impl Page for Themes {
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(interface) = &self.interface else {
-            return preferences_page([]);
+            return preferences_page([]).into();
         };
         let listed = |themes: Option<&Vec<Theme>>| {
             themes
@@ -245,28 +246,28 @@ impl Page for Themes {
                 .map(|picture| image(picture).least(PREVIEW_SIZE, PREVIEW_SIZE)))
             .spacing(PREVIEW_SPACING)
             .align(Align::Center, Align::Center);
-            let preview = overlay([pictures])
+            let preview = overlay![pictures]
                 .least(0.0, PREVIEW_SIZE * 2.0)
                 .radius(8.0)
                 .fill(preview_fill);
-            let tile_view = column([
+            let tile_view = column![
                 preview,
                 label(tile.theme.name.clone())
                     .ellipsize()
                     .align(Align::Center, Align::Center),
-            ])
+            ]
             .spacing(6.0)
             .radius(8.0)
             .tooltip(tile.theme.name.clone())
             .on_press(Shown::Themes(Message::Cursor(tile.theme.id.clone())))
             .key(tile.theme.id.clone());
             if tile.theme.id == chosen {
-                overlay([tile_view])
+                overlay![tile_view]
                     .radius(10.0)
                     .border(3.0, paint::ACCENT)
                     .margin(Sides::all(-5.0))
             } else {
-                tile_view
+                tile_view.into()
             }
         })
         .fit_columns(2, 8)
@@ -283,7 +284,7 @@ impl Page for Themes {
                 ],
                 |dark| Shown::Themes(Message::Shown(dark)),
             ),
-            [grid.key("cursors")],
+            [grid.key("cursors").into()],
         )
         .key("cursor");
         let mut size_rows = Vec::new();
@@ -323,6 +324,6 @@ impl Page for Themes {
         ));
         let sizes =
             preferences_group("", "", None, [boxed_list(false, None, size_rows)]).key("size");
-        preferences_page([themes, cursor, sizes])
+        preferences_page([themes, cursor, sizes]).into()
     }
 }

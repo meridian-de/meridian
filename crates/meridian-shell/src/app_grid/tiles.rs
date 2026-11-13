@@ -3,6 +3,7 @@
 //! of their page, going from one to another on a spring; and the open
 //! folder's name, edited in a field in its place.
 
+use meridian_toolkit::Widget;
 use std::collections::HashMap;
 
 use gio::prelude::*;
@@ -81,10 +82,10 @@ impl Grid {
             let (x, y) = cell(at, columns, self.tiles);
             let (x, y) = (corner.0 + x, corner.1 + y);
             // In a view of its own, so as not to show one carried.
-            let faded = overlay([self.tile_view(style, tile, Some(board))])
+            let faded = overlay![self.tile_view(style, tile, Some(board))]
                 .opacity(if shown { 1.0 } else { 0.0 })
                 .animate(Spring::QUICK);
-            let moving = overlay([faded])
+            let moving = overlay![faded]
                 .align(Align::Start, Align::Start)
                 .offset(x, y)
                 .animate(Spring::SWIFT);
@@ -133,20 +134,20 @@ impl Grid {
         let menu_key = key.clone();
         let tiles = self.tiles;
         let dotted = board.is_some() && self.dotted(tile);
-        let mut button =
-            overlay([face(tile, tiles, self.name_look(style), dotted)
-                .align(Align::Center, Align::Center)])
-            .least(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
-            .radius(TILE_RADIUS)
-            .icon_control(chosen || onto)
-            .scale(if onto { ONTO } else { 1.0 })
-            .animate(Spring::QUICK)
-            // The arrows choose among the tiles, and the search keeps
-            // the focus.
-            .focusable(false)
-            .on_press(Message::Pressed(key.clone()))
-            .on_secondary_press(move |_, _| Message::TileMenu(menu_key.clone(), board))
-            .on_finger_held(Message::TileMenu(key.clone(), board));
+        let mut button = overlay![
+            face(tile, tiles, self.name_look(style), dotted).align(Align::Center, Align::Center)
+        ]
+        .least(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
+        .radius(TILE_RADIUS)
+        .icon_control(chosen || onto)
+        .scale(if onto { ONTO } else { 1.0 })
+        .animate(Spring::QUICK)
+        // The arrows choose among the tiles, and the search keeps
+        // the focus.
+        .focusable(false)
+        .on_press(Message::Pressed(key.clone()))
+        .on_secondary_press(move |_, _| Message::TileMenu(menu_key.clone(), board))
+        .on_finger_held(Message::TileMenu(key.clone(), board));
         if !key.is_empty() {
             let (icon_tile, lifted) = (tile.clone(), key.clone());
             button = button
@@ -180,7 +181,7 @@ impl Grid {
                 })
             });
         }
-        overlay([button.align(Align::Center, Align::Center)])
+        overlay![button.align(Align::Center, Align::Center)]
             .least(tiles.width(), tiles.height())
             .opacity(if hidden { 0.0 } else { 1.0 })
     }
@@ -199,7 +200,7 @@ impl Grid {
                     (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                         .then_some(Message::RenameEnded(false))
                 });
-            let field = overlay([field.margin(TITLE_PADDING)])
+            let field = overlay![field.margin(TITLE_PADDING)]
                 .least(TITLE_FIELD_WIDTH, 0.0)
                 .radius(TITLE_RADIUS)
                 .fill(paint::GLASS_CONTROL)
@@ -209,9 +210,9 @@ impl Grid {
                 return field;
             }
             // Kept from the focus, which stays in the field.
-            let keys = overlay([
+            let keys = overlay![
                 icon("input-keyboard-symbolic", KEYS_ICON).align(Align::Center, Align::Center)
-            ])
+            ]
             .least(KEYS_WIDTH, 0.0)
             .expand(false, true)
             .radius(TITLE_RADIUS)
@@ -228,17 +229,19 @@ impl Grid {
                 .on_press(Message::Keys)
                 .tooltip(gettext("On-Screen Keyboard"))
                 .key("keys");
-            return row([field, keys]).spacing(KEYS_SPACING);
+            return row![field, keys].spacing(KEYS_SPACING).into();
         }
         let name = self
             .folder
             .as_ref()
             .map_or_else(String::new, |folder| folder.name.clone());
         // As wide as the field it is edited in.
-        overlay([label(name)
-            .font(TITLE_FONT)
-            .align(Align::Center, Align::Center)
-            .margin(TITLE_PADDING)])
+        overlay![
+            label(name)
+                .font(TITLE_FONT)
+                .align(Align::Center, Align::Center)
+                .margin(TITLE_PADDING)
+        ]
         .least(TITLE_FIELD_WIDTH, 0.0)
         .radius(TITLE_RADIUS)
         .hovered_fill(paint::GLASS_CONTROL)
@@ -380,7 +383,9 @@ fn face(tile: &Tile, tiles: Tiles, look: NameLook, dotted: bool) -> View<Message
         });
     }
     let icon = apps::with_dot(tile_icon(tile, tiles), tiles.icon(), dotted);
-    meridian_toolkit::column([icon.align(Align::Center, Align::Start), name]).spacing(NAME_SPACING)
+    meridian_toolkit::column([icon.align(Align::Center, Align::Start), name.into()])
+        .spacing(NAME_SPACING)
+        .into()
 }
 
 fn tile_icon<M: 'static>(tile: &Tile, tiles: Tiles) -> View<M> {
@@ -392,7 +397,7 @@ fn tile_icon<M: 'static>(tile: &Tile, tiles: Tiles) -> View<M> {
 
 fn app_icon<M>(app: &gio_unix::DesktopAppInfo, size: f32) -> View<M> {
     gio::prelude::AppInfoExt::icon(app).map_or_else(
-        || meridian_toolkit::icon("application-x-executable", size),
+        || meridian_toolkit::icon("application-x-executable", size).into(),
         |icon| apps::icon_view(&icon, size),
     )
 }
@@ -411,7 +416,7 @@ fn marked<M: 'static>(app: &gio_unix::DesktopAppInfo, icon: View<M>) -> View<M> 
         .drop_shadow(shadow(1.0, 2.0, 0.7))
         .drop_shadow(shadow(0.0, 1.0, 0.5))
         .align(Align::End, Align::End);
-    overlay([icon, mark])
+    overlay![icon, mark]
 }
 
 fn folder_icon<M: 'static>(folder: &Folder, tiles: Tiles) -> View<M> {
@@ -435,7 +440,7 @@ fn folder_icon<M: 'static>(folder: &Folder, tiles: Tiles) -> View<M> {
         left: inset,
         ..Sides::default()
     });
-    overlay([previews])
+    overlay![previews]
         .least(tiles.icon(), tiles.icon())
         .radius(FOLDER_ICON_RADIUS * tiles.scale())
         .part(Tier::Bar)

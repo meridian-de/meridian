@@ -4,6 +4,7 @@
 //! permission store, one row an app and kind, each to be forgotten; and the
 //! keyrings.
 
+use meridian_toolkit::Widget;
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
@@ -257,7 +258,7 @@ impl Page for Privacy {
             .iter()
             .map(|granted| {
                 let icon = granted.icon.as_ref().map_or_else(
-                    || icon("application-x-executable", 32.0),
+                    || icon("application-x-executable", 32.0).into(),
                     |named| gio_icon(named, 32.0),
                 );
                 action_row(
@@ -289,7 +290,7 @@ impl Page for Privacy {
             .key("remembered"),
         );
         groups.extend(passwords::groups(&self.keyrings));
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

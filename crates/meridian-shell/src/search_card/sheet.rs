@@ -9,6 +9,7 @@
 //! tap where it shows nothing closes it.
 
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
     Align, Axis, Output, Sides, Swipe, View, column, empty, label, overlay, row, scroll,
@@ -133,13 +134,13 @@ impl Card {
                 ..Sides::default()
             })
             .align(Align::Fill, Align::End);
-        overlay([
+        overlay![
             empty()
                 .expand(true, true)
                 .part(Tier::Backdrop)
                 .on_tap(Message::Close),
             content,
-        ])
+        ]
         .clip()
         .shut_by(Swipe::Down)
     }
@@ -149,21 +150,23 @@ impl Card {
             return label(gettext("Nothing found"))
                 .opacity(NONE_OPACITY)
                 .least(0.0, ROW)
-                .align(Align::Center, Align::Center);
+                .align(Align::Center, Align::Center)
+                .into();
         }
         let (apps, others): (Vec<Found>, Vec<Found>) = self
             .hits
             .iter()
             .enumerate()
             .partition(|(_, hit)| hit.app().is_some());
-        let mut parts = Vec::new();
+        let mut parts: Vec<View<_>> = Vec::new();
         if !others.is_empty() {
             let rows = others
                 .into_iter()
                 .map(|(at, hit)| hit_row(hit, at, at == self.selected).least(0.0, ROW));
             parts.push(
                 scroll(Axis::Down, column(rows).margin(Sides::all(ROWS_PADDING)))
-                    .grows_to(f32::INFINITY),
+                    .grows_to(f32::INFINITY)
+                    .into(),
             );
         }
         if !apps.is_empty() {
@@ -178,7 +181,7 @@ impl Card {
             });
             parts.push(self.icons(icons));
         }
-        column(parts)
+        column(parts).into()
     }
 
     fn icons<'a>(
@@ -188,7 +191,7 @@ impl Card {
         let cells = cells(&self.shell);
         let tiles = apps.map(|(app, pressed, chosen, menu)| {
             let icon = gio::prelude::AppInfoExt::icon(app).map_or_else(
-                || meridian_toolkit::icon("application-x-executable", cells.icon),
+                || meridian_toolkit::icon("application-x-executable", cells.icon).into(),
                 |icon| apps::icon_view(&icon, cells.icon),
             );
             let name = label(gio::prelude::AppInfoExt::name(app).to_string())
@@ -196,10 +199,10 @@ impl Card {
                 .ellipsize()
                 .at_most(cells.width - NAME_ROOM)
                 .align(Align::Center, Align::Start);
-            let face = column([icon.align(Align::Center, Align::Start), name])
+            let face = column![icon.align(Align::Center, Align::Start), name]
                 .spacing(NAME_SPACING)
                 .margin(Sides::all(TILE_PADDING));
-            let mut button = overlay([face.align(Align::Center, Align::Center)])
+            let mut button = overlay![face.align(Align::Center, Align::Center)]
                 .least(cells.width - TILE_INSET, 0.0)
                 .radius(TILE_RADIUS)
                 .icon_control(chosen)
@@ -207,12 +210,15 @@ impl Card {
             if let Some(at) = menu {
                 button = button.on_secondary_press(move |x, y| Message::Menu(at, x, y));
             }
-            overlay([button.align(Align::Center, Align::Center)]).least(cells.width, 0.0)
+            overlay![button.align(Align::Center, Align::Center)].least(cells.width, 0.0)
         });
-        row(tiles).align(Align::Center, Align::End).margin(Sides {
-            top: ROWS_PADDING,
-            bottom: ROWS_PADDING,
-            ..Sides::default()
-        })
+        row(tiles)
+            .align(Align::Center, Align::End)
+            .margin(Sides {
+                top: ROWS_PADDING,
+                bottom: ROWS_PADDING,
+                ..Sides::default()
+            })
+            .into()
     }
 }

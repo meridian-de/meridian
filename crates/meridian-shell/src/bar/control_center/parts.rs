@@ -2,6 +2,7 @@
 //! with a way back and a list of choices.
 
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Axis, Sides, Spring, View, column, icon, label, overlay, row, scroll, style::Style,
 };
@@ -32,7 +33,7 @@ const CHOICE_FONT: &str = "Adwaita Sans Semi-Bold 11";
 const CHOICES_SPACING: f32 = 4.0;
 const CHOSEN: Spring = Spring::SWIFT;
 pub(super) fn circle<M: Clone + 'static>(name: &str, tooltip: String, pressed: M) -> View<M> {
-    overlay([icon(name, CIRCLE_SYMBOL).align(Align::Center, Align::Center)])
+    overlay![icon(name, CIRCLE_SYMBOL).align(Align::Center, Align::Center)]
         .least(CIRCLE, CIRCLE)
         .radius(CIRCLE / 2.0)
         .control(true)
@@ -47,7 +48,7 @@ pub(super) fn top_button<M: Clone + 'static>(
     tooltip: String,
     pressed: M,
 ) -> View<M> {
-    top_face(backed, icon(name, TOP_SYMBOL), tooltip, pressed)
+    top_face(backed, icon(name, TOP_SYMBOL).into(), tooltip, pressed)
 }
 
 pub(super) fn top_face<M: Clone + 'static>(
@@ -56,7 +57,7 @@ pub(super) fn top_face<M: Clone + 'static>(
     tooltip: String,
     pressed: M,
 ) -> View<M> {
-    let button = overlay([face.align(Align::Center, Align::Center)])
+    let button = overlay![face.align(Align::Center, Align::Center)]
         .least(TOP_BUTTON, TOP_BUTTON)
         .radius(TOP_BUTTON / 2.0);
     if backed {
@@ -81,27 +82,31 @@ pub(super) fn page<M: Clone + 'static>(
             .font(PAGE_TITLE_FONT)
             .ellipsize()
             .expand(true, false)
-            .align(Align::Start, Align::Center),
+            .align(Align::Start, Align::Center)
+            .into(),
     ];
     heading.extend(end);
-    column([
+    column![
         row(heading).spacing(HEADING_SPACING),
         scroll(Axis::Down, column(list).spacing(CHOICES_SPACING)).grows_to(LIST_HEIGHT),
-    ])
+    ]
     .spacing(PAGE_SPACING)
+    .into()
 }
 
 pub(super) fn heading<M: 'static>(text: &str, end: Option<View<M>>) -> View<M> {
-    let mut parts = vec![
+    row![
         label(text)
             .font(HEADING_FONT)
             .opacity(HEADING_OPACITY)
             .ellipsize()
             .expand(true, false)
             .align(Align::Start, Align::Center),
-    ];
-    parts.extend(end);
-    row(parts).least(0.0, HEADING).margin(HEADING_PADDING)
+        ..end,
+    ]
+    .least(0.0, HEADING)
+    .margin(HEADING_PADDING)
+    .into()
 }
 
 pub(super) fn choice<M: Clone + 'static>(
@@ -114,20 +119,22 @@ pub(super) fn choice<M: Clone + 'static>(
     let mut parts: Vec<View<M>> = name
         .map(|name| icon(name, SYMBOL).align(Align::Start, Align::Center))
         .into_iter()
+        .map(Into::into)
         .collect();
     parts.push(
         label(text)
             .font(CHOICE_FONT)
             .ellipsize()
             .expand(true, false)
-            .align(Align::Start, Align::Center),
+            .align(Align::Start, Align::Center)
+            .into(),
     );
-    let choice = overlay([row(parts).spacing(CHOICE_SPACING).margin(Sides {
+    let choice = overlay![row(parts).spacing(CHOICE_SPACING).margin(Sides {
         top: 0.0,
         right: CHOICE_SIDES,
         bottom: 0.0,
         left: CHOICE_SIDES,
-    })])
+    })]
     .least(0.0, CHOICE)
     .radius(CHOICE / 2.0);
     if checked && style.glass {

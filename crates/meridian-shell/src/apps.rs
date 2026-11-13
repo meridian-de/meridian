@@ -1,6 +1,7 @@
 //! The installed application a window belongs to, found by its app id,
 //! which apps set to their desktop file's name or something close to it.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
@@ -462,7 +463,7 @@ impl Face {
     pub fn view<M: 'static>(&self, size: f32) -> View<M> {
         match self {
             Self::Icon(gicon) => icon_view(gicon, size),
-            Self::Named(name) => icon(name.clone(), size),
+            Self::Named(name) => icon(name.clone(), size).into(),
             Self::Image(held) => image(held).least(size, size),
             Self::Picture(path) => picture(path.clone()).least(size, size),
         }
@@ -480,7 +481,7 @@ pub fn with_dot<M: 'static>(icon: View<M>, size: f32, dotted: bool) -> View<M> {
         .opacity(if dotted { 1.0 } else { 0.0 })
         .animate(Spring::QUICK)
         .align(Align::End, Align::Start);
-    overlay([icon, dot]).least(size, size)
+    overlay![icon, dot].least(size, size)
 }
 
 /// The face of the app of `windows`, installed as `app` or not: its

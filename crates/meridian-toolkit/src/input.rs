@@ -1552,6 +1552,7 @@ fn mark<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, press
 
 #[cfg(test)]
 mod tests {
+    use crate::Widget;
     use std::time::Instant;
 
     use super::{Fingers, LONG_PRESS, SPRING_LOADING, TOOLTIP_WAIT, WindowAsk};
@@ -1563,8 +1564,7 @@ mod tests {
         tree::Shown,
         view::{
             Align, Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Finger, Phase,
-            Pulled, Swipe, Touch, View, column, empty, label, lazy_grid, overlay, pages, row,
-            scroll, themed_icon,
+            Pulled, Swipe, Touch, View, empty, label, lazy_grid, pages, row, scroll, themed_icon,
         },
     };
 
@@ -1641,10 +1641,11 @@ mod tests {
     }
 
     fn two() -> View<Told> {
-        row([
+        crate::row![
             empty().least(100.0, 100.0).on_press(Told::Pressed(1)),
             empty().least(100.0, 100.0).on_press(Told::Pressed(2)),
-        ])
+        ]
+        .into()
     }
 
     fn list() -> View<Told> {
@@ -1654,6 +1655,7 @@ mod tests {
                 empty().on_press(Told::Pressed(u8::try_from(at).unwrap_or(u8::MAX)))
             }),
         )
+        .into()
     }
 
     fn offset(surface: &Surface) -> (f32, bool) {
@@ -1750,17 +1752,17 @@ mod tests {
     #[test]
     fn a_view_tapped_starts_what_it_starts_from_its_icon() {
         let tile = || {
-            column([themed_icon(["app".to_owned()], 24.0), label("App")])
+            crate::column![themed_icon(["app".to_owned()], 24.0), label("App")]
                 .align(Align::Start, Align::Start)
                 .on_press(Told::Pressed(1))
         };
-        let mut surface = Surface::new(row([empty().least(20.0, 40.0), tile()]));
+        let mut surface = Surface::new(crate::row![empty().least(20.0, 40.0), tile()].into());
         assert_eq!(clicked(&mut surface, 30.0, 10.0), [Told::Pressed(1)]);
         assert_eq!(
             surface.fingers.asks,
             [WindowAsk::LaunchFrom([22.0, 0.0, 24.0, 24.0])]
         );
-        let mut still = Surface::new(row([empty().least(20.0, 40.0), label("Text")]));
+        let mut still = Surface::new(crate::row![empty().least(20.0, 40.0), label("Text")].into());
         clicked(&mut still, 30.0, 10.0);
         assert_eq!(still.fingers.asks, [], "asked for a view that does nothing");
     }
@@ -1774,15 +1776,21 @@ mod tests {
                 .offset(100.0, 0.0)
                 .on_press(Told::Pressed(1))
         };
-        let mut kept = Surface::new(row([
-            overlay([beside()]).least(50.0, 100.0),
-            empty().least(150.0, 100.0),
-        ]));
+        let mut kept = Surface::new(
+            crate::row![
+                crate::overlay![beside()].least(50.0, 100.0),
+                empty().least(150.0, 100.0),
+            ]
+            .into(),
+        );
         assert_eq!(clicked(&mut kept, 120.0, 50.0), []);
-        let mut spilling = Surface::new(row([
-            overlay([beside()]).least(50.0, 100.0).spills(),
-            empty().least(150.0, 100.0),
-        ]));
+        let mut spilling = Surface::new(
+            crate::row![
+                crate::overlay![beside()].least(50.0, 100.0).spills(),
+                empty().least(150.0, 100.0),
+            ]
+            .into(),
+        );
         assert_eq!(clicked(&mut spilling, 120.0, 50.0), [Told::Pressed(1)]);
     }
 
@@ -1794,7 +1802,7 @@ mod tests {
                 .on_press(Told::Pressed(1))
                 .tooltip("tile")
         };
-        let mut surface = Surface::new(pages(Axis::Across, [tile(), tile()]));
+        let mut surface = Surface::new(pages(Axis::Across, [tile(), tile()]).into());
         surface.take(&Input::Moved {
             by: Finger::Pointer,
             x: 50.0,
@@ -1817,10 +1825,13 @@ mod tests {
 
     #[test]
     fn pages_held_by_the_pointer_come_to_rest_when_it_is_taken_away() {
-        let mut surface = Surface::new(pages(
-            Axis::Across,
-            [empty().least(100.0, 100.0), empty().least(100.0, 100.0)],
-        ));
+        let mut surface = Surface::new(
+            pages(
+                Axis::Across,
+                [empty().least(100.0, 100.0), empty().least(100.0, 100.0)],
+            )
+            .into(),
+        );
         surface.take(&down_pointer(180.0, 50.0));
         surface.take(&Input::Moved {
             by: Finger::Pointer,
@@ -1843,16 +1854,21 @@ mod tests {
 
     #[test]
     fn a_view_reading_fingers_drawn_past_one_that_spills_reads_them() {
-        let mut surface = Surface::new(row([
-            overlay([empty()
+        let mut surface = Surface::new(
+            crate::row![
+                crate::overlay![
+                    empty()
+                        .least(50.0, 100.0)
+                        .align(Align::Start, Align::Start)
+                        .offset(100.0, 0.0)
+                        .on_touch(|touch| Some(Told::Touched(touch)))
+                ]
                 .least(50.0, 100.0)
-                .align(Align::Start, Align::Start)
-                .offset(100.0, 0.0)
-                .on_touch(|touch| Some(Told::Touched(touch)))])
-            .least(50.0, 100.0)
-            .spills(),
-            empty().least(150.0, 100.0),
-        ]));
+                .spills(),
+                empty().least(150.0, 100.0),
+            ]
+            .into(),
+        );
         let told = surface.take(&Input::Down {
             by: Finger::Touch(1),
             x: 120.0,
@@ -1863,22 +1879,25 @@ mod tests {
 
     #[test]
     fn what_is_inert_lets_a_press_through_to_what_is_under_it() {
-        let mut surface = Surface::new(overlay([
+        let mut surface = Surface::new(crate::overlay![
             empty().least(100.0, 100.0).on_press(Told::Pressed(1)),
             empty()
                 .least(100.0, 100.0)
                 .on_press(Told::Pressed(2))
                 .inert(),
-        ]));
+        ]);
         assert_eq!(clicked(&mut surface, 50.0, 50.0), [Told::Pressed(1)]);
     }
 
     #[test]
     fn pages_with_no_other_to_turn_to_leave_a_click_that_slips_to_what_it_is_on() {
-        let mut surface = Surface::new(pages(
-            Axis::Across,
-            [empty().least(100.0, 100.0).on_press(Told::Pressed(1))],
-        ));
+        let mut surface = Surface::new(
+            pages(
+                Axis::Across,
+                [empty().least(100.0, 100.0).on_press(Told::Pressed(1))],
+            )
+            .into(),
+        );
         surface.take(&Input::Moved {
             by: Finger::Pointer,
             x: 20.0,
@@ -1903,15 +1922,16 @@ mod tests {
     #[test]
     fn the_pointer_looks_as_the_view_under_it_says_and_keeps_that_while_held() {
         let mut surface = Surface::new(
-            row([
+            crate::row![
                 empty().least(50.0, 100.0).cursor(Cursor::Crosshair),
                 empty()
                     .least(50.0, 100.0)
                     .cursor(Cursor::Move)
                     .on_drag(Told::Dragged),
                 empty().least(50.0, 100.0),
-            ])
-            .cursor(Cursor::Pointer),
+            ]
+            .cursor(Cursor::Pointer)
+            .into(),
         );
         let pointer = |x| Input::Moved {
             by: Finger::Pointer,
@@ -1942,16 +1962,18 @@ mod tests {
 
     #[test]
     fn a_press_on_a_solid_view_goes_to_nothing_drawn_under_it() {
-        let mut surface = Surface::new(overlay([
+        let mut surface = Surface::new(crate::overlay![
             empty().expand(true, true).on_press(Told::Pressed(1)),
-            overlay([empty()
-                .least(20.0, 20.0)
-                .on_press(Told::Pressed(2))
-                .align(Align::Start, Align::Start)])
+            crate::overlay![
+                empty()
+                    .least(20.0, 20.0)
+                    .on_press(Told::Pressed(2))
+                    .align(Align::Start, Align::Start)
+            ]
             .least(100.0, 100.0)
             .solid()
             .align(Align::Start, Align::Start),
-        ]));
+        ]);
         surface.take(&down(10.0, 10.0));
         assert_eq!(surface.take(&UP), [Told::Pressed(2)], "what is in it");
         surface.take(&down(50.0, 50.0));
@@ -1964,9 +1986,11 @@ mod tests {
     fn a_press_on_a_link_tells_the_link_rather_than_the_press_around_it() {
         let address = 5..24;
         let mut surface = Surface::new(
-            overlay([label("Read https://example.org")
-                .links(vec![address], |link| Told::Pressed(10 + link as u8))
-                .align(Align::Start, Align::Start)])
+            crate::overlay![
+                label("Read https://example.org")
+                    .links(vec![address], |link| Told::Pressed(10 + link as u8))
+                    .align(Align::Start, Align::Start)
+            ]
             .on_press(Told::Pressed(1)),
         );
         let Shown::Label(text) = &surface.root.children[0].shown else {
@@ -1991,10 +2015,13 @@ mod tests {
 
     #[test]
     fn a_view_taking_the_wheel_is_told_whole_notches_a_touchpad_s_counted_as_far() {
-        let mut surface = Surface::new(row([
-            empty().least(100.0, 100.0).on_wheel(Told::Turned),
-            scroll(Axis::Down, empty().least(100.0, 400.0)),
-        ]));
+        let mut surface = Surface::new(
+            crate::row![
+                empty().least(100.0, 100.0).on_wheel(Told::Turned),
+                scroll(Axis::Down, empty().least(100.0, 400.0)),
+            ]
+            .into(),
+        );
         let pointer = |x| Input::Moved {
             by: Finger::Pointer,
             x,
@@ -2022,14 +2049,14 @@ mod tests {
 
     #[test]
     fn a_view_drawn_scaled_is_pressed_where_it_is_drawn_and_touched_in_its_own_size() {
-        let mut surface = Surface::new(overlay([
+        let mut surface = Surface::new(crate::overlay![
             empty().on_press(Told::Pressed(1)),
             empty()
                 .least(100.0, 100.0)
                 .align(Align::End, Align::Start)
                 .scale(0.5)
                 .on_touch(|touch| Some(Told::Touched(touch))),
-        ]));
+        ]);
         // Half as large about its middle, it leaves the room around it to
         // what is under it.
         surface.take(&down(110.0, 10.0));
@@ -2055,10 +2082,13 @@ mod tests {
             x,
             y,
         };
-        let mut surface = Surface::new(row([
-            empty().least(50.0, 100.0),
-            empty().least(50.0, 100.0).on_pointer(Told::Pointed),
-        ]));
+        let mut surface = Surface::new(
+            crate::row![
+                empty().least(50.0, 100.0),
+                empty().least(50.0, 100.0).on_pointer(Told::Pointed),
+            ]
+            .into(),
+        );
         assert_eq!(surface.take(&pointer(20.0, 10.0)), []);
         assert_eq!(
             surface.take(&pointer(70.0, 10.0)),
@@ -2091,13 +2121,13 @@ mod tests {
     fn a_finger_beside_the_tiles_turns_the_pages_on_a_card_holding_presses() {
         let tile = || empty().least(100.0, 40.0).on_press(Told::Pressed(1));
         let mut surface = Surface::new(
-            overlay([pages(
+            crate::overlay![pages(
                 Axis::Across,
                 [
-                    column([tile(), empty().least(100.0, 60.0)]),
-                    column([tile(), empty().least(100.0, 60.0)]),
+                    crate::column![tile(), empty().least(100.0, 60.0)],
+                    crate::column![tile(), empty().least(100.0, 60.0)],
                 ],
-            )])
+            )]
             .holds_presses(),
         );
         surface.take(&down(150.0, 80.0));
@@ -2117,10 +2147,12 @@ mod tests {
     #[test]
     fn a_finger_across_a_tile_turns_the_pages_it_is_on() {
         let tile = || {
-            overlay([empty()
-                .least(40.0, 40.0)
-                .on_press(Told::Pressed(2))
-                .tooltip("knob")])
+            crate::overlay![
+                empty()
+                    .least(40.0, 40.0)
+                    .on_press(Told::Pressed(2))
+                    .tooltip("knob")
+            ]
             .least(100.0, 100.0)
             .sinks()
             .tooltip("tile")
@@ -2128,10 +2160,13 @@ mod tests {
             .on_long_press(Told::Held)
             .on_secondary_press(|_, _| Told::Held)
         };
-        let mut surface = Surface::new(pages(
-            Axis::Across,
-            [row([tile(), tile()]), row([tile(), tile()])],
-        ));
+        let mut surface = Surface::new(
+            pages(
+                Axis::Across,
+                [crate::row![tile(), tile()], crate::row![tile(), tile()]],
+            )
+            .into(),
+        );
         surface.take(&down(150.0, 50.0));
         surface.take(&moved(130.0, 50.0));
         surface.take(&moved(60.0, 50.0));
@@ -2142,14 +2177,17 @@ mod tests {
 
     #[test]
     fn a_view_dragged_only_down_leaves_a_finger_going_across_to_its_row() {
-        let mut surface = Surface::new(scroll(
-            Axis::Across,
-            row((0..10).map(|_| {
-                empty()
-                    .least(100.0, 100.0)
-                    .on_drag_along(Axis::Down, Told::Dragged)
-            })),
-        ));
+        let mut surface = Surface::new(
+            scroll(
+                Axis::Across,
+                row((0..10).map(|_| {
+                    empty()
+                        .least(100.0, 100.0)
+                        .on_drag_along(Axis::Down, Told::Dragged)
+                })),
+            )
+            .into(),
+        );
         surface.take(&down(150.0, 50.0));
         surface.take(&moved(130.0, 48.0));
         surface.take(&moved(80.0, 45.0));
@@ -2202,12 +2240,15 @@ mod tests {
 
     #[test]
     fn what_a_drag_carries_resting_on_a_spring_loaded_view_opens_it_once_each_time_it_comes() {
-        let mut surface = Surface::new(row([
-            empty()
-                .least(100.0, 100.0)
-                .spring_loaded(|carried| (*carried == Carried::Files).then_some(Told::Held)),
-            empty().least(100.0, 100.0),
-        ]));
+        let mut surface = Surface::new(
+            crate::row![
+                empty()
+                    .least(100.0, 100.0)
+                    .spring_loaded(|carried| (*carried == Carried::Files).then_some(Told::Held)),
+                empty().least(100.0, 100.0),
+            ]
+            .into(),
+        );
         let carry = |surface: &mut Surface, x: f32| {
             let mut told = Vec::new();
             let over = Carry {
@@ -2282,10 +2323,12 @@ mod tests {
     #[test]
     fn a_view_holding_presses_keeps_them_from_what_it_is_in() {
         let mut surface = Surface::new(
-            overlay([empty()
-                .least(100.0, 100.0)
-                .holds_presses()
-                .align(Align::Start, Align::Start)])
+            crate::overlay![
+                empty()
+                    .least(100.0, 100.0)
+                    .holds_presses()
+                    .align(Align::Start, Align::Start)
+            ]
             .on_press(Told::Pressed(1)),
         );
         surface.take(&down(50.0, 50.0));
@@ -2297,11 +2340,12 @@ mod tests {
     #[test]
     fn a_view_told_of_presses_within_hears_each_beside_what_takes_it() {
         let mut surface = Surface::new(
-            row([
+            crate::row![
                 empty().least(100.0, 100.0).on_press(Told::Pressed(1)),
                 empty().least(100.0, 100.0),
-            ])
-            .on_press_within(|x, y| Told::Pointed(Some((x, y)))),
+            ]
+            .on_press_within(|x, y| Told::Pointed(Some((x, y))))
+            .into(),
         );
         let mut told = Vec::new();
         for at in [(50.0, 50.0), (150.0, 20.0), (250.0, 20.0)] {
@@ -2320,13 +2364,17 @@ mod tests {
 
     #[test]
     fn nothing_in_an_insensitive_view_is_pressed_or_touched() {
-        let mut surface = Surface::new(row([
-            row([empty().least(100.0, 100.0).on_press(Told::Pressed(1))]).sensitive(false),
-            empty()
-                .least(100.0, 100.0)
-                .on_touch(|touch| Some(Told::Touched(touch)))
-                .sensitive(false),
-        ]));
+        let mut surface = Surface::new(
+            crate::row![
+                crate::row![empty().least(100.0, 100.0).on_press(Told::Pressed(1))]
+                    .sensitive(false),
+                empty()
+                    .least(100.0, 100.0)
+                    .on_touch(|touch| Some(Told::Touched(touch)))
+                    .sensitive(false),
+            ]
+            .into(),
+        );
         surface.take(&down(50.0, 50.0));
         assert_eq!(surface.take(&UP), []);
         surface.take(&down(150.0, 50.0));
@@ -2357,8 +2405,9 @@ mod tests {
 
     #[test]
     fn a_press_held_long_on_a_view_is_held_long_on_what_it_is_in() {
-        let mut surface =
-            Surface::new(overlay([empty().on_press(Told::Pressed(1))]).on_long_press(Told::Held));
+        let mut surface = Surface::new(
+            crate::overlay![empty().on_press(Told::Pressed(1))].on_long_press(Told::Held),
+        );
         surface.take(&down(10.0, 10.0));
         assert_eq!(surface.wait(LONG_PRESS), [Told::Held]);
         assert_eq!(surface.take(&UP), []);
@@ -2541,13 +2590,13 @@ mod tests {
     #[test]
     fn a_view_taking_presses_drawn_over_one_reading_fingers_takes_them() {
         let read = empty().on_touch(|touch| Some(Told::Touched(touch)));
-        let mut surface = Surface::new(overlay([
-            overlay([read]).on_press(Told::Pressed(2)),
+        let mut surface = Surface::new(crate::overlay![
+            crate::overlay![read].on_press(Told::Pressed(2)),
             empty()
                 .least(50.0, 50.0)
                 .align(Align::Start, Align::Start)
                 .on_press(Told::Pressed(1)),
-        ]));
+        ]);
         surface.take(&down(10.0, 10.0));
         assert_eq!(surface.take(&UP), [Told::Pressed(1)]);
         let touched = surface.take(&down(80.0, 80.0));
@@ -2565,11 +2614,11 @@ mod tests {
 
     #[test]
     fn a_view_reading_fingers_takes_them_ahead_of_what_is_in_it() {
-        let read = overlay([empty().least(50.0, 50.0).on_press(Told::Pressed(1))])
+        let read = crate::overlay![empty().least(50.0, 50.0).on_press(Told::Pressed(1))]
             .least(100.0, 100.0)
             .offset(50.0, 0.0)
             .on_touch(|touch| Some(Told::Touched(touch)));
-        let mut surface = Surface::new(row([read, empty()]));
+        let mut surface = Surface::new(crate::row![read, empty()].into());
         let touch = |phase, x, y| {
             Told::Touched(Touch {
                 finger: FINGER,
@@ -2603,6 +2652,7 @@ mod tests {
             Axis::Across,
             (1..=3).map(|page| empty().on_press(Told::Pressed(page))),
         )
+        .into()
     }
 
     fn rested(surface: &Surface) -> (f32, usize) {
@@ -2732,7 +2782,7 @@ mod tests {
                 })
             })
         };
-        let mut surface = Surface::new(pages(Axis::Across, [carried(), carried()]));
+        let mut surface = Surface::new(pages(Axis::Across, [carried(), carried()]).into());
         surface.take(&down(150.0, 50.0));
         surface.take(&moved(130.0, 50.0));
         assert_eq!(surface.lifting(&moved(100.0, 50.0)), (vec![], vec![]));

@@ -2,6 +2,7 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{Sender, Steps, View, preferences_page, style::DISABLED};
 
 use crate::{
@@ -49,6 +50,6 @@ impl Page for Multitasking {
                 ],
             )
         });
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 }

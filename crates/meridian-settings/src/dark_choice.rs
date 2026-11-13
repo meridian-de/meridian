@@ -68,12 +68,16 @@ impl DarkChoice {
         Some(toggle_group(
             [
                 (
-                    label(gettext("Light")).font(meridian_toolkit::HEADING_FONT),
+                    label(gettext("Light"))
+                        .font(meridian_toolkit::HEADING_FONT)
+                        .into(),
                     light,
                     shown(false),
                 ),
                 (
-                    label(gettext("Dark")).font(meridian_toolkit::HEADING_FONT),
+                    label(gettext("Dark"))
+                        .font(meridian_toolkit::HEADING_FONT)
+                        .into(),
                     night,
                     shown(true),
                 ),

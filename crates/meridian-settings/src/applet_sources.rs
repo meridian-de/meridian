@@ -2,6 +2,7 @@
 //! folders added, a repository updated only when asked and the commits it
 //! brings approved.
 
+use meridian_toolkit::Widget;
 use std::{path::Path, rc::Rc};
 
 use gio::prelude::*;
@@ -293,7 +294,7 @@ impl Sources {
                 action_row(
                     source.name.clone(),
                     subtitle,
-                    [icon(kind, 16.0)],
+                    [icon(kind, 16.0).into()],
                     suffixes,
                     None,
                 )

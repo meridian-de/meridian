@@ -9,6 +9,7 @@
 //! `Changed` as they change, for a page of its own; none while the session
 //! is locked, as the keyboard shows over the lock screen too.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -308,14 +309,16 @@ impl Card {
                 left: TITLE_SIDES,
                 ..Sides::default()
             });
-        let clear = overlay([label(gettext("Clear All"))
-            .font(HEADING_FONT)
-            .align(Align::Center, Align::Center)
-            .margin(Sides {
-                right: CLEAR_SIDES,
-                left: CLEAR_SIDES,
-                ..Sides::default()
-            })])
+        let clear = overlay![
+            label(gettext("Clear All"))
+                .font(HEADING_FONT)
+                .align(Align::Center, Align::Center)
+                .margin(Sides {
+                    right: CLEAR_SIDES,
+                    left: CLEAR_SIDES,
+                    ..Sides::default()
+                })
+        ]
         .least(0.0, CLEAR_HEIGHT)
         .radius(CLEAR_RADIUS)
         .control(true)
@@ -325,17 +328,18 @@ impl Card {
             bottom: HEADER_GAP,
             ..Sides::default()
         });
-        row([title, clear])
+        row![title, clear].into()
     }
 
     fn entry(index: usize, text: &str, chosen: bool) -> View<Message> {
         let shown: String = text.trim().chars().take(SHOWN_CHARS).collect();
-        let mut content = vec![
+        let mut content: Vec<View<_>> = vec![
             label(shown)
                 .lines(SHOWN_LINES)
                 .ellipsize()
                 .expand(true, false)
-                .align(Align::Start, Align::Center),
+                .align(Align::Start, Align::Center)
+                .into(),
         ];
         if let Some(shade) = color::parse(text) {
             content.push(
@@ -349,7 +353,7 @@ impl Card {
                     }),
             );
         }
-        let entry = picker::row(row(content), chosen)
+        let entry = picker::row(row(content).into(), chosen)
             .on_press(Message::Copy(index))
             .on_focus(move |focused| Message::Focused(index, focused));
         if chosen { entry.autofocus() } else { entry }
@@ -406,7 +410,7 @@ impl Component for Card {
             return Vec::new();
         };
         let entries = self.kept.entries.borrow();
-        let list = if entries.is_empty() {
+        let list: View<Message> = if entries.is_empty() {
             label(gettext("Nothing copied yet"))
                 .opacity(EMPTY_OPACITY)
                 .align(Align::Center, Align::Center)
@@ -415,18 +419,21 @@ impl Component for Card {
                     bottom: EMPTY_ENDS,
                     ..Sides::default()
                 })
+                .into()
         } else {
             let rows = entries
                 .iter()
                 .enumerate()
                 .map(|(index, text)| Card::entry(index, text, index == open.chosen));
-            scroll(Axis::Down, column(rows).arrows()).grows_to(LIST_HEIGHT)
+            scroll(Axis::Down, column(rows).arrows())
+                .grows_to(LIST_HEIGHT)
+                .into()
         };
-        let content = column([Card::header(), list]).on_key(|keystroke| {
+        let content = column![Card::header(), list].on_key(|keystroke| {
             (keystroke.pressed && matches!(keystroke.keysym, Keysym::Delete | Keysym::KP_Delete))
                 .then_some(Message::Forget)
         });
-        let card = picker::card(WIDTH, content);
+        let card = picker::card(WIDTH, content.into());
         vec![picker::surface(
             "clipboard-history",
             self.opened,

@@ -2,6 +2,7 @@
 //! animations. The rows show what `GSettings` holds and write to it; the
 //! compositor, the shell and the apps pick the changes up from there.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -418,7 +419,7 @@ impl Appearance {
         if light != dark
             && let Some(dark) = self.thumbnail(dark)
         {
-            layers.push(row([empty(), overlay([dark]).clip()]).homogeneous());
+            layers.push(row![empty(), overlay![dark].clip()].homogeneous().into());
         }
         overlay(layers).clip()
     }
@@ -438,12 +439,12 @@ impl Appearance {
             } else {
                 (0xebebed, 0xfafafb)
             };
-            let window = column([
+            let window = column![
                 empty().least(0.0, WINDOW_HEADER).fill(color_of(header)),
                 empty()
                     .least(0.0, WINDOW.1 - WINDOW_HEADER)
                     .fill(color_of(body)),
-            ])
+            ]
             .least(WINDOW.0, 0.0)
             .radius(6.0)
             .clip()
@@ -455,24 +456,24 @@ impl Appearance {
                 inset: false,
             })
             .align(Align::Center, Align::Center);
-            let preview = overlay([self.thumb(uri, uri, fill), window])
+            let preview = overlay![self.thumb(uri, uri, fill), window]
                 .least(0.0, card_height)
                 .radius(10.0)
                 .clip();
             let preview = outlined(preview, 10.0, 0.0, is_dark == dark_in_use);
-            column([preview, label(title).align(Align::Center, Align::Center)])
+            column![preview, label(title).align(Align::Center, Align::Center)]
                 .spacing(8.0)
                 .on_press(Shown::Appearance(Message::Style(is_dark)))
                 .expand(true, false)
                 .key(("style", is_dark))
         };
-        let cards = row([
+        let cards = row![
             card(false, &light, gettext("Light")),
             card(true, &dark, gettext("Dark")),
-        ])
+        ]
         .homogeneous()
         .spacing(CARD_SPACING);
-        preferences_group(gettext("Style"), "", None, [cards]).key("style")
+        preferences_group(gettext("Style"), "", None, [cards.into()]).key("style")
     }
 
     fn schedule_and_accent(&self, ui: &Ui, interface: &gio::Settings) -> View<Shown> {
@@ -568,7 +569,7 @@ impl Appearance {
             .iter()
             .enumerate()
             .map(|(at, &(name, title, color))| {
-                overlay([tick(!from_wallpaper && chosen == Some(at), white)])
+                overlay![tick(!from_wallpaper && chosen == Some(at), white)]
                     .least(SWATCH, SWATCH)
                     .radius(SWATCH / 2.0)
                     .fill(color_of(color))
@@ -585,7 +586,9 @@ impl Appearance {
             let colors = meridian_accent::parse(&light).zip(meridian_accent::parse(&dark));
             let inside = match colors {
                 Some((light, dark)) => {
-                    row([empty().fill(color_of(light)), empty().fill(color_of(dark))]).homogeneous()
+                    row![empty().fill(color_of(light)), empty().fill(color_of(dark))]
+                        .homogeneous()
+                        .into()
                 }
                 None => empty().fill(Paint::Current(0.1)),
             };
@@ -600,7 +603,7 @@ impl Appearance {
                     .align(Align::Center, Align::Center)
             };
             swatches.push(
-                overlay([inside, marked])
+                overlay![inside, marked]
                     .least(SWATCH, SWATCH)
                     .radius(SWATCH / 2.0)
                     .clip()
@@ -609,12 +612,12 @@ impl Appearance {
                     .key("wallpaper"),
             );
         }
-        column([
+        column![
             label(gettext("Accent Color")).align(Align::Start, Align::Center),
             row(swatches)
                 .spacing(SWATCH_SPACING)
                 .align(Align::Start, Align::Center),
-        ])
+        ]
         .spacing(12.0)
         .margin(Sides {
             top: ACCENT_ENDS,
@@ -623,6 +626,7 @@ impl Appearance {
             left: 12.0,
         })
         .key("accent")
+        .into()
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
@@ -647,12 +651,14 @@ impl Appearance {
             }
             shown.truncate(few);
         }
-        let add = overlay([column([
-            icon("list-add-symbolic", 16.0).align(Align::Center, Align::Center),
-            label(gettext("Add Picture…")).align(Align::Center, Align::Center),
-        ])
-        .spacing(6.0)
-        .align(Align::Center, Align::Center)])
+        let add = overlay![
+            column![
+                icon("list-add-symbolic", 16.0).align(Align::Center, Align::Center),
+                label(gettext("Add Picture…")).align(Align::Center, Align::Center),
+            ]
+            .spacing(6.0)
+            .align(Align::Center, Align::Center)
+        ]
         .least(0.0, height)
         .radius(8.0)
         .border(2.0, Paint::Current(0.25))
@@ -664,23 +670,21 @@ impl Appearance {
             let mut layers = vec![self.thumb(&wallpaper.light, &wallpaper.dark, None)];
             if wallpaper.added {
                 layers.push(
-                    overlay(
-                        [icon("user-trash-symbolic", 16.0).align(Align::Center, Align::Center)],
-                    )
-                    .least(34.0, 34.0)
-                    .radius(17.0)
-                    .fill([0.0, 0.0, 0.0, 0.65])
-                    .foreground([1.0, 1.0, 1.0, 1.0])
-                    .hovered_fill([0.0, 0.0, 0.0, 0.75])
-                    .tooltip(gettext("Remove Picture"))
-                    .on_press(Shown::Appearance(Message::Remove(wallpaper.light.clone())))
-                    .align(Align::End, Align::Start)
-                    .margin(Sides {
-                        top: 6.0,
-                        right: 6.0,
-                        ..Sides::default()
-                    })
-                    .key("remove"),
+                    overlay![icon("user-trash-symbolic", 16.0).align(Align::Center, Align::Center)]
+                        .least(34.0, 34.0)
+                        .radius(17.0)
+                        .fill([0.0, 0.0, 0.0, 0.65])
+                        .foreground([1.0, 1.0, 1.0, 1.0])
+                        .hovered_fill([0.0, 0.0, 0.0, 0.75])
+                        .tooltip(gettext("Remove Picture"))
+                        .on_press(Shown::Appearance(Message::Remove(wallpaper.light.clone())))
+                        .align(Align::End, Align::Start)
+                        .margin(Sides {
+                            top: 6.0,
+                            right: 6.0,
+                            ..Sides::default()
+                        })
+                        .key("remove"),
                 );
             }
             let tile = overlay(layers)
@@ -731,7 +735,7 @@ impl Appearance {
             gettext("Background"),
             "",
             self.styles(differ),
-            std::iter::once(tiles).chain(all),
+            std::iter::once(tiles.into()).chain(all),
         )
         .on_placed(|placed| Shown::Appearance(Message::BackgroundPlaced(placed)))
         .key("background");
@@ -778,12 +782,13 @@ impl Appearance {
             )
             .key("color"),
         ];
-        column([
+        column![
             pictures,
             preferences_group("", "", None, [boxed_list(false, None, rows)]).key("placement"),
-        ])
+        ]
         .spacing(12.0)
         .key("background-section")
+        .into()
     }
 
     fn styles(&self, differ: bool) -> Option<View<Shown>> {
@@ -806,13 +811,13 @@ impl Appearance {
             return None;
         }
         let toggle = self.styles(self.differ())?;
-        let header = row([
+        let header = row![
             label(gettext("Background"))
                 .font(HEADING_FONT)
                 .align(Align::Start, Align::Center)
                 .expand(true, false),
             toggle.align(Align::End, Align::Center),
-        ])
+        ]
         .margin(Sides {
             left: group.x - page.x,
             right: page.x + page.width - group.x - group.width,
@@ -820,9 +825,10 @@ impl Appearance {
         })
         .least(0.0, PINNED_HEIGHT - 1.0);
         Some(
-            column([header, empty().least(0.0, 1.0).fill(Paint::Current(0.1))])
+            column![header, empty().least(0.0, 1.0).fill(Paint::Current(0.1))]
                 .fill(paint::WINDOW)
-                .align(Align::Fill, Align::Start),
+                .align(Align::Fill, Align::Start)
+                .into(),
         )
     }
 
@@ -1226,15 +1232,16 @@ impl Page for Appearance {
     }
 
     fn view(&self, ui: &Ui) -> View<Shown> {
-        let mut sections = Vec::new();
+        let mut sections: Vec<View<_>> = Vec::new();
         if let Some(interface) = &self.interface {
             sections.push(
-                column([
+                column![
                     self.style_group(interface),
                     self.schedule_and_accent(ui, interface),
-                ])
+                ]
                 .spacing(12.0)
-                .key("style-section"),
+                .key("style-section")
+                .into(),
             );
         }
         if let Some(background) = &self.background {
@@ -1251,10 +1258,10 @@ impl Page for Appearance {
         }
         let page = preferences_page(sections)
             .on_placed(|placed| Shown::Appearance(Message::PagePlaced(placed)));
-        overlay([
+        overlay![
             page.key("page"),
             self.pinned_header().unwrap_or_else(empty).key("pinned"),
-        ])
+        ]
     }
 
     fn showing(&mut self, shown: bool) {
@@ -1362,7 +1369,7 @@ fn outlined(view: View<Shown>, radius: f32, offset: f32, chosen: bool) -> View<S
     } else {
         empty()
     };
-    overlay([ring, view.margin(Sides::all(out))]).margin(Sides::all(-out))
+    overlay![ring, view.margin(Sides::all(out))].margin(Sides::all(-out))
 }
 
 fn share(

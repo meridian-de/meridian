@@ -3,6 +3,7 @@
 //! is chosen with, beside it, for a shot; and the shots it and the keys
 //! take, drawn off screen into pixels.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},
@@ -1572,12 +1573,12 @@ fn size_label(area: &Area, scale: f64) -> View<Message> {
         (narrow(area.x) + 6.0, narrow(area.y) + 6.0)
     };
     placed(
-        overlay([label(text).color(WHITE).margin(Sides {
+        overlay![label(text).color(WHITE).margin(Sides {
             top: 3.0,
             right: 6.0,
             bottom: 3.0,
             left: 6.0,
-        })])
+        })]
         .least(0.0, HEIGHT)
         .radius(6.0)
         .fill([0.0, 0.0, 0.0, 0.7])

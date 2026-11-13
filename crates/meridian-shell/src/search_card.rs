@@ -11,6 +11,7 @@
 
 mod sheet;
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -664,7 +665,7 @@ impl Card {
     }
 
     fn field(&self) -> View<Message> {
-        row([
+        row![
             icon("system-search-symbolic", FIELD_SYMBOL)
                 .opacity(FIELD_SYMBOL_OPACITY)
                 .align(Align::Center, Align::Center),
@@ -688,7 +689,7 @@ impl Card {
                 })
                 .expand(true, false)
                 .align(Align::Fill, Align::Center),
-        ])
+        ]
         .spacing(FIELD_SPACING)
         .least(0.0, FIELD)
         .margin(Sides {
@@ -696,6 +697,7 @@ impl Card {
             right: FIELD_SIDES,
             ..Sides::default()
         })
+        .into()
     }
 
     fn parts(&self, width: f32, grows_to: Option<f32>) -> Vec<View<Message>> {
@@ -722,7 +724,7 @@ impl Card {
         let parts = self.parts(width, Some(LIST_HEIGHT));
         // Cut to the card inside it, which would cut off its own shadow.
         let inside = column(parts).radius(RADIUS).clip().animate(Spring::SWIFT);
-        overlay([inside])
+        overlay![inside]
             .least(width, 0.0)
             .radius(RADIUS)
             .part(Tier::Card)
@@ -753,11 +755,12 @@ impl Card {
     }
 
     fn results(&self, width: f32, grows_to: Option<f32>) -> View<Message> {
-        let list = if self.hits.is_empty() {
+        let list: View<Message> = if self.hits.is_empty() {
             label(gettext("Nothing found"))
                 .opacity(NONE_OPACITY)
                 .least(0.0, ROW)
                 .align(Align::Center, Align::Center)
+                .into()
         } else {
             let (hits, selected) = (Rc::clone(&self.hits), self.selected);
             lazy_grid(
@@ -767,12 +770,13 @@ impl Card {
                 move |at| hit_row(&hits[at], at, at == selected),
             )
             .brought_into_sight(selected, selected, self.sight)
+            .into()
         };
-        let list = scroll(Axis::Down, overlay([list.margin(Sides::all(ROWS_PADDING))]));
+        let list = scroll(Axis::Down, overlay![list.margin(Sides::all(ROWS_PADDING))]);
         let line = empty().least(0.0, 1.0).fill(Paint::Current(LINE));
         match grows_to {
-            Some(most) => column([line, list.grows_to(most)]),
-            None => column([list.grows_to(f32::INFINITY), line]),
+            Some(most) => column![line, list.grows_to(most)].into(),
+            None => column![list.grows_to(f32::INFINITY), line].into(),
         }
     }
 
@@ -886,34 +890,36 @@ fn themed(name: &str) -> gio::Icon {
 
 fn hit_row(hit: &Hit, at: usize, chosen: bool) -> View<Message> {
     let size = if hit.symbolic() { SYMBOL } else { ICON };
-    let mut named = vec![
+    let mut named: Vec<View<_>> = vec![
         label(hit.title.clone())
             .ellipsize()
-            .align(Align::Start, Align::Center),
+            .align(Align::Start, Align::Center)
+            .into(),
     ];
     if hit.app().is_some_and(apps::sandboxed) {
         named.push(
             icon(SANDBOX_MARK, SANDBOX_MARK_SIZE)
                 .opacity(KIND_OPACITY)
-                .align(Align::Center, Align::Center),
+                .align(Align::Center, Align::Center)
+                .into(),
         );
     }
-    let content = row([
-        overlay([apps::icon_view(&hit.icon, size).align(Align::Center, Align::Center)])
+    let content = row![
+        overlay![apps::icon_view(&hit.icon, size).align(Align::Center, Align::Center)]
             .least(ICON, 0.0),
         row(named).spacing(SANDBOX_MARK_SPACING).expand(true, false),
         label(gettext(hit.kind))
             .font(KIND_FONT)
             .opacity(KIND_OPACITY)
             .align(Align::End, Align::Center),
-    ])
+    ]
     .spacing(ROW_SPACING)
     .margin(Sides {
         left: ROW_SIDES,
         right: ROW_SIDES,
         ..Sides::default()
     });
-    let row = overlay([content])
+    let row = overlay![content]
         .radius(ROW_RADIUS)
         .list_item(chosen)
         .on_press(Message::Chose(at));

@@ -6,6 +6,7 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Carried, Carry, CarryPhase, DragPhase, Dropped, Lifting, Spring, View, overlay,
 };

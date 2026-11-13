@@ -12,6 +12,7 @@
 mod battery;
 pub mod look;
 
+use meridian_toolkit::Widget;
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 use gio::prelude::*;
@@ -415,7 +416,8 @@ impl Face {
         let prompt = self.prompt(output, open, wrap);
         let bottom = match parts.people {
             Some(people) => stack(parts.showing_people, [prompt.key(false), people.key(true)])
-                .crossfade(Spring::QUICK),
+                .crossfade(Spring::QUICK)
+                .into(),
             None => prompt,
         };
         let mut layers = vec![
@@ -444,7 +446,7 @@ impl Face {
             }
         };
         layers.push(
-            overlay([
+            overlay![
                 self.top(parts.cards)
                     .on_sized(sized(true))
                     .opacity(if crowded { 0.0 } else { 1.0 })
@@ -454,7 +456,7 @@ impl Face {
                 bottom
                     .on_sized(sized(false))
                     .align(Align::Center, Align::End),
-            ])
+            ]
             .margin(Sides {
                 top: TOP_MARGIN,
                 bottom: BOTTOM_MARGIN + lift,
@@ -501,12 +503,13 @@ impl Face {
                 })
         };
         let (time, date) = &self.time;
-        let mut top = vec![
+        column![
             shadowed(time, CLOCK_FONT, 2.0, 12.0, 0.25),
             shadowed(date, DATE_FONT, 1.0, 6.0, 0.3),
-        ];
-        top.extend(cards);
-        column(top).spacing(SPACING)
+            ..cards,
+        ]
+        .spacing(SPACING)
+        .into()
     }
 
     fn prompt<M: Clone + 'static>(
@@ -515,15 +518,17 @@ impl Face {
         open: Option<Menu>,
         wrap: fn(Said) -> M,
     ) -> View<M> {
-        let name = overlay([label(&self.name)
-            .font(NAME_FONT)
-            .align(Align::Center, Align::Center)
-            .margin(Sides {
-                top: 5.0,
-                right: 10.0,
-                bottom: 5.0,
-                left: 10.0,
-            })])
+        let name = overlay![
+            label(&self.name)
+                .font(NAME_FONT)
+                .align(Align::Center, Align::Center)
+                .margin(Sides {
+                    top: 5.0,
+                    right: 10.0,
+                    bottom: 5.0,
+                    left: 10.0,
+                })
+        ]
         .least(0.0, ROUND)
         .radius(6.0)
         .align(Align::Center, Align::Start)
@@ -546,9 +551,11 @@ impl Face {
             let shown = self.layouts.active.saturating_sub(1);
             let short = self.layouts.short.get(shown).map_or("", String::as_str);
             let checked = white(0.18);
-            let button = overlay([label(short)
-                .font(LAYOUT_FONT)
-                .align(Align::Center, Align::Center)])
+            let button = overlay![
+                label(short)
+                    .font(LAYOUT_FONT)
+                    .align(Align::Center, Align::Center)
+            ]
             .least(LAYOUT, LAYOUT)
             .radius(LAYOUT / 2.0)
             .fill(if open == Some(Menu::Layouts) {
@@ -570,10 +577,25 @@ impl Face {
             });
             // As wide on the other side, so that the password stays in the
             // middle.
-            row([empty().least(LAYOUT + LAYOUT_GAP, 0.0), password, button])
+            row![empty().least(LAYOUT + LAYOUT_GAP, 0.0), password, button].into()
         } else {
             password
         };
+        let line = self.hint_line();
+        let pad = (self.pin.is_some() && self.touchscreen).then(|| self.number_pad(wrap));
+        column![
+            avatar(AVATAR, &self.name, self.picture.as_deref()),
+            name,
+            typing.align(Align::Center, Align::Start),
+            line,
+            ..pad,
+            ..self.switch_entry(wrap),
+        ]
+        .spacing(SPACING)
+        .into()
+    }
+
+    fn hint_line<M: 'static>(&self) -> View<M> {
         let hint = if self.caps_lock && self.pin.is_none() {
             gettext("Caps Lock is on")
         } else {
@@ -584,38 +606,30 @@ impl Face {
             Line::Busy => (1, ""),
             Line::Status(status) => (2, status.as_str()),
         };
-        let line = stack(
+        stack(
             shown,
             [
                 label(hint)
                     .wrap()
                     .opacity(DIM)
                     .align(Align::Center, Align::Center)
-                    .key(0),
+                    .key(0)
+                    .into(),
                 spinner().key(1),
                 label(status)
                     .wrap()
                     .color(paint::ERROR_TEXT)
                     .align(Align::Center, Align::Center)
-                    .key(2),
+                    .key(2)
+                    .into(),
             ],
         )
         .least(0.0, LINE)
         .margin(Sides {
             top: SPACING,
             ..Sides::default()
-        });
-        let mut prompt = vec![
-            avatar(AVATAR, &self.name, self.picture.as_deref()),
-            name,
-            typing.align(Align::Center, Align::Start),
-            line,
-        ];
-        if self.pin.is_some() && self.touchscreen {
-            prompt.push(self.number_pad(wrap));
-        }
-        prompt.extend(self.switch_entry(wrap));
-        column(prompt).spacing(SPACING)
+        })
+        .into()
     }
 
     fn switch_entry<M: Clone + 'static>(&self, wrap: fn(Said) -> M) -> Option<View<M>> {
@@ -628,14 +642,16 @@ impl Face {
             gettext("Use PIN")
         };
         Some(
-            overlay([label(text)
-                .opacity(DIM)
-                .align(Align::Center, Align::Center)
-                .margin(Sides {
-                    right: 12.0,
-                    left: 12.0,
-                    ..Sides::default()
-                })])
+            overlay![
+                label(text)
+                    .opacity(DIM)
+                    .align(Align::Center, Align::Center)
+                    .margin(Sides {
+                        right: 12.0,
+                        left: 12.0,
+                        ..Sides::default()
+                    })
+            ]
             .least(0.0, SWITCH)
             .radius(SWITCH / 2.0)
             .flat_control()
@@ -647,7 +663,7 @@ impl Face {
 
     fn number_pad<M: Clone + 'static>(&self, wrap: fn(Said) -> M) -> View<M> {
         let key = |view: View<M>, pressed: Said, name: String| {
-            overlay([view.align(Align::Center, Align::Center)])
+            overlay![view.align(Align::Center, Align::Center)]
                 .least(DIGIT, DIGIT)
                 .radius(DIGIT / 2.0)
                 .fill(white(0.1))
@@ -668,7 +684,7 @@ impl Face {
                     (place % 3, place / 3)
                 };
                 key(
-                    label(digit.to_string()).font(DIGIT_FONT),
+                    label(digit.to_string()).font(DIGIT_FONT).into(),
                     Said::Digit(digit),
                     digit.to_string(),
                 )
@@ -677,7 +693,7 @@ impl Face {
             .collect();
         keys.push(
             key(
-                icon("edit-clear-symbolic", ICON * 1.5),
+                icon("edit-clear-symbolic", ICON * 1.5).into(),
                 Said::Erase,
                 gettext("Delete"),
             )
@@ -691,6 +707,7 @@ impl Face {
                 bottom: SPACING,
                 ..Sides::default()
             })
+            .into()
     }
 
     /// A dot for each of the PIN's digits in the password's pill, those
@@ -708,7 +725,8 @@ impl Face {
         self.pill(
             row(dots)
                 .spacing(PIN_DOT)
-                .align(Align::Center, Align::Center),
+                .align(Align::Center, Align::Center)
+                .into(),
         )
         .accessible_name(gettext("PIN"))
         .autofocus()
@@ -729,7 +747,7 @@ impl Face {
 
     fn password_field<M: Clone + 'static>(&self, wrap: fn(Said) -> M) -> View<M> {
         let revealed = self.revealed || !self.secret;
-        let mut inside = vec![
+        let mut inside: Vec<View<_>> = vec![
             secret_entry(&self.password)
                 .placeholder(&self.placeholder)
                 .revealed(revealed)
@@ -737,13 +755,15 @@ impl Face {
                 .on_submit(wrap(Said::Submitted))
                 .autofocus()
                 .expand(true, false)
-                .align(Align::Fill, Align::Center),
+                .align(Align::Fill, Align::Center)
+                .into(),
         ];
         if self.secret && self.caps_lock && !self.waiting && self.pin.is_none() {
             inside.push(
                 icon("caps-lock-symbolic", ICON)
                     .opacity(CAPS_LOCK)
-                    .align(Align::Center, Align::Center),
+                    .align(Align::Center, Align::Center)
+                    .into(),
             );
         }
         if self.secret && self.pin.is_none() {
@@ -759,19 +779,25 @@ impl Face {
                     .toggled(revealed)
                     .on_press(wrap(Said::Reveal))
                     .focusable(false)
-                    .align(Align::Center, Align::Center),
+                    .align(Align::Center, Align::Center)
+                    .into(),
             );
         }
-        self.pill(row(inside).spacing(SPACING).margin(Sides {
-            right: ENTRY_SIDE,
-            left: ENTRY_SIDE,
-            ..Sides::default()
-        }))
+        self.pill(
+            row(inside)
+                .spacing(SPACING)
+                .margin(Sides {
+                    right: ENTRY_SIDE,
+                    left: ENTRY_SIDE,
+                    ..Sides::default()
+                })
+                .into(),
+        )
     }
 
     fn pill<M: Clone + 'static>(&self, inside: View<M>) -> View<M> {
         let radius = ENTRY[1] / 2.0;
-        overlay([look::highlight(radius, 0.2), inside])
+        overlay![look::highlight(radius, 0.2), inside]
             .least(ENTRY[0], ENTRY[1])
             .radius(radius)
             .fill(white(0.14))
@@ -786,11 +812,12 @@ impl Face {
         let shown = self.layouts.active.saturating_sub(1);
         let rows = self.layouts.names.iter().enumerate().map(|(index, name)| {
             menu_row(
-                row([
+                row![
                     radio(index == shown),
                     label(name).align(Align::Start, Align::Center),
-                ])
-                .spacing(4.0),
+                ]
+                .spacing(4.0)
+                .into(),
             )
             .flat_control()
             .on_press(wrap(Said::Layout(index)))
@@ -837,35 +864,38 @@ impl Face {
                 view
             }
         };
-        let mut buttons = Vec::new();
+        let mut buttons: Vec<View<_>> = Vec::new();
         if let Some(level) = &self.battery {
             buttons.push(
-                row([
+                row![
                     battery(&level.charge, ICON).align(Align::Center, Align::Center),
                     label(format!("{} %", level.percentage.round()))
                         .font(BATTERY_FONT)
                         .align(Align::Start, Align::Center),
-                ])
+                ]
                 .spacing(4.0)
                 .align(Align::Start, Align::Center)
                 .margin(Sides {
                     right: 4.0,
                     ..Sides::default()
-                }),
+                })
+                .into(),
             );
         }
         if self.desktops.len() > 1 {
             let name = self.desktops.get(self.desktop).map_or("", String::as_str);
-            let desktop = overlay([row([
-                label(name).align(Align::Start, Align::Center),
-                icon("pan-up-symbolic", ICON).align(Align::Center, Align::Center),
-            ])
-            .spacing(SPACING)
-            .margin(Sides {
-                right: 12.0,
-                left: 12.0,
-                ..Sides::default()
-            })])
+            let desktop = overlay![
+                row![
+                    label(name).align(Align::Start, Align::Center),
+                    icon("pan-up-symbolic", ICON).align(Align::Center, Align::Center),
+                ]
+                .spacing(SPACING)
+                .margin(Sides {
+                    right: 12.0,
+                    left: 12.0,
+                    ..Sides::default()
+                })
+            ]
             .least(0.0, 32.0)
             .radius(16.0)
             .flat_control()
@@ -889,6 +919,7 @@ impl Face {
                 bottom: CORNER_MARGIN + lift,
                 ..Sides::default()
             })
+            .into()
     }
 
     fn corner_menu<M: Clone + 'static>(
@@ -904,11 +935,12 @@ impl Face {
                     .enumerate()
                     .map(|(index, name)| {
                         menu_row(
-                            row([
+                            row![
                                 radio(index == self.desktop),
                                 label(name).align(Align::Start, Align::Center),
-                            ])
-                            .spacing(4.0),
+                            ]
+                            .spacing(4.0)
+                            .into(),
                         )
                         .flat_control()
                         .on_press(wrap(Said::Desktop(index)))
@@ -924,10 +956,14 @@ impl Face {
                     leaving
                         .into_iter()
                         .map(|leave| {
-                            menu_row(label(leave.label()).align(Align::Center, Align::Center))
-                                .least(0.0, 36.0)
-                                .flat_control()
-                                .on_press(wrap(Said::Leave(leave)))
+                            menu_row(
+                                label(leave.label())
+                                    .align(Align::Center, Align::Center)
+                                    .into(),
+                            )
+                            .least(0.0, 36.0)
+                            .flat_control()
+                            .on_press(wrap(Said::Leave(leave)))
                         })
                         .collect(),
                 ))
@@ -945,7 +981,7 @@ impl Face {
 }
 
 fn round<M>(name: &str) -> View<M> {
-    overlay([icon(name, ICON).align(Align::Center, Align::Center)])
+    overlay![icon(name, ICON).align(Align::Center, Align::Center)]
         .least(ROUND, ROUND)
         .radius(ROUND / 2.0)
         .flat_control()

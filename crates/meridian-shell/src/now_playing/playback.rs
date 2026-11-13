@@ -2,6 +2,7 @@
 //! fetched and read ahead with the color it has most of, where in the
 //! song the player is, and the pill and the card that show it.
 
+use meridian_toolkit::Widget;
 use std::{
     path::PathBuf,
     rc::Rc,
@@ -429,7 +430,9 @@ impl<M: Clone + 'static> Playback<M> {
         let path = self.cover.as_ref().map(|cover| &cover.path);
         let shown = match path {
             Some(path) => picture(path.clone()),
-            None => icon(cover::NO_COVER, blank).align(Align::Center, Align::Center),
+            None => icon(cover::NO_COVER, blank)
+                .align(Align::Center, Align::Center)
+                .into(),
         };
         stack(path, [shown.key(path)])
             .crossfade(Spring::QUICK)
@@ -437,6 +440,7 @@ impl<M: Clone + 'static> Playback<M> {
             .radius(radius)
             .clip()
             .fill(paint::GLASS_CONTROL)
+            .into()
     }
 
     /// The pill, `height` tall, as `look` and where it is say: the cover,
@@ -466,11 +470,11 @@ impl<M: Clone + 'static> Playback<M> {
             }
             Size::Dock => {
                 let line = |line: View<M>| marquee(line, widest).align(Align::Start, Align::Center);
-                let mut lines = vec![line(label(title).font(HEADING_FONT))];
+                let mut lines = vec![line(label(title).font(HEADING_FONT).into())];
                 if !artist.is_empty() {
-                    lines.push(line(label(artist).font(SMALL_FONT).opacity(DIM)));
+                    lines.push(line(label(artist).font(SMALL_FONT).opacity(DIM).into()));
                 }
-                column(lines)
+                column(lines).into()
             }
         };
         let mut parts = vec![
@@ -496,7 +500,7 @@ impl<M: Clone + 'static> Playback<M> {
             .radius(rounding(height))
             .fill(tint.unwrap_or([red, green, blue, 0.0]))
             .recolors(Spring::SMOOTH);
-        overlay([background, content]).least(0.0, height)
+        overlay![background, content].least(0.0, height)
     }
 
     /// The card: the cover large, the song, where in it the player is, the
@@ -511,7 +515,7 @@ impl<M: Clone + 'static> Playback<M> {
             .cover_view(CARD_COVER, CARD_COVER_RADIUS, CARD_COVER / 3.0)
             .align(Align::Center, Align::Start)
             .on_press(self.act_on(Action::Raise));
-        column([
+        column![
             cover,
             label(title)
                 .font(CARD_TITLE_FONT)
@@ -526,9 +530,10 @@ impl<M: Clone + 'static> Playback<M> {
             self.seek_part(&shown),
             self.buttons(&shown),
             self.choices(),
-        ])
+        ]
         .spacing(CARD_SPACING)
         .least(CARD_COVER, 0.0)
+        .into()
     }
 
     fn seek_part(&self, shown: &Playing) -> View<M> {
@@ -551,7 +556,7 @@ impl<M: Clone + 'static> Playback<M> {
         } else {
             String::new()
         };
-        let times = row([
+        let times = row![
             label(time(now))
                 .font(TIMES_FONT)
                 .expand(true, false)
@@ -559,14 +564,14 @@ impl<M: Clone + 'static> Playback<M> {
             label(remaining)
                 .font(TIMES_FONT)
                 .align(Align::End, Align::Center),
-        ])
+        ]
         .opacity(DIM);
-        column([seek, times])
+        column![seek, times].into()
     }
 
     fn buttons(&self, shown: &Playing) -> View<M> {
         let button = |name: &str, said: String, size: f32, action: Action| {
-            overlay([symbol(name, BUTTON_ICON).align(Align::Center, Align::Center)])
+            overlay![symbol(name, BUTTON_ICON).align(Align::Center, Align::Center)]
                 .least(size, size)
                 .radius(size / 2.0)
                 .tooltip(said)
@@ -577,7 +582,7 @@ impl<M: Clone + 'static> Playback<M> {
         } else {
             ("media-playback-start-symbolic", gettext("Play"))
         };
-        let middle = row([
+        let middle = row![
             button(
                 "media-skip-backward-symbolic",
                 gettext("Previous"),
@@ -597,7 +602,7 @@ impl<M: Clone + 'static> Playback<M> {
             )
             .item_control(true)
             .sensitive(shown.can_go_next),
-        ])
+        ]
         .spacing(BUTTONS_SPACING)
         .align(Align::Center, Align::Center);
         let toggle = |name: &str, said: String, on: bool, action: Action| {
@@ -610,7 +615,7 @@ impl<M: Clone + 'static> Playback<M> {
                 toggle
             }
         };
-        let mut layers = vec![middle];
+        let mut layers: Vec<View<_>> = vec![middle.into()];
         if let Some(shuffle) = shown.shuffle {
             layers.push(
                 toggle(
@@ -638,7 +643,7 @@ impl<M: Clone + 'static> Playback<M> {
     }
 
     fn choices(&self) -> View<M> {
-        let chip = |name: &str| overlay([label(name).margin(PLAYER_PADDING)]).radius(PLAYER_RADIUS);
+        let chip = |name: &str| overlay![label(name).margin(PLAYER_PADDING)].radius(PLAYER_RADIUS);
         let chips: Vec<View<M>> = if self.listed.is_empty() {
             vec![chip(" ").opacity(0.0)]
         } else {
@@ -662,6 +667,7 @@ impl<M: Clone + 'static> Playback<M> {
                 .spacing(PLAYERS_SPACING)
                 .align(Align::Center, Align::Center),
         )
+        .into()
     }
 }
 
@@ -700,7 +706,7 @@ fn bars<M: 'static>(size: Size, playing: bool) -> View<M> {
             bar
         }
     });
-    row(bars).spacing(gap).least(room.0, room.1)
+    row(bars).spacing(gap).least(room.0, room.1).into()
 }
 
 fn sines(index: usize) -> [Sine; 3] {

@@ -2,11 +2,12 @@
 //! around it, separate from regular windows. One card shows at a
 //! time; one taken down fades out as the next comes in.
 
+use meridian_toolkit::Widget;
 use std::{cell::Cell, rc::Rc};
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, Component, Context, HEADING_FONT, KeyboardInteractivity, Keysym, Layer,
+    Align, Anchor, Component, Context, HEADING_FONT, KeyboardInteractivity, Keysym, Label, Layer,
     LayerOptions, Secret, Sender, Sides, Spring, Surface, TITLE_FONT, View, card_button, entry_row,
     icon, label, layer, overlay, row, secret_entry, suffix,
 };
@@ -168,13 +169,13 @@ impl Component for Overlay {
         let content = card
             .view(to, self.caps_lock)
             .margin(Sides::all(CARD_PADDING));
-        let card = overlay([content])
+        let card = overlay![content]
             .least(CARD_WIDTH, 0.0)
             .radius(CARD_RADIUS)
             .dialog()
             .refused(card.refusals())
             .align(Align::Center, Align::Center);
-        let dimmed = overlay([card])
+        let dimmed = overlay![card]
             .fill([0.0, 0.0, 0.0, DIMMED])
             .on_key(move |keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape)
@@ -204,10 +205,11 @@ pub fn title<M>(text: impl Into<String>) -> View<M> {
         .font(TITLE_FONT)
         .centred()
         .at_most(CONTENT_WIDTH)
+        .into()
 }
 
 /// Text on a card.
-pub fn text<M>(text: impl Into<String>) -> View<M> {
+pub fn text<M>(text: impl Into<String>) -> Label<M> {
     label(text).centred().at_most(CONTENT_WIDTH)
 }
 
@@ -217,6 +219,7 @@ pub fn heading<M>(text: impl Into<String>) -> View<M> {
         .font(HEADING_FONT)
         .centred()
         .at_most(CONTENT_WIDTH)
+        .into()
 }
 
 /// A button along the bottom of a card, the one that does what is asked
@@ -239,10 +242,14 @@ pub fn button(
 
 /// `buttons` side by side along the bottom of a card, each as wide.
 pub fn buttons(buttons: impl IntoIterator<Item = View<Message>>) -> View<Message> {
-    row(buttons).homogeneous().spacing(SPACING).margin(Sides {
-        top: SPACING,
-        ..Sides::default()
-    })
+    row(buttons)
+        .homogeneous()
+        .spacing(SPACING)
+        .margin(Sides {
+            top: SPACING,
+            ..Sides::default()
+        })
+        .into()
 }
 
 /// A password field in a row, as a card shows it.

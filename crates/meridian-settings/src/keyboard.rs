@@ -2,6 +2,7 @@
 //! repeat, and the on-screen keyboard: its row of digits, its glides,
 //! words offered and corrected, and the words the user kept on it.
 
+use meridian_toolkit::Widget;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -307,7 +308,7 @@ impl Page for Keyboard {
         if let Some(keyboard) = &self.on_screen {
             groups.extend(own_words_group(keyboard));
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
@@ -315,14 +316,16 @@ impl Page for Keyboard {
         let offered = self.offered(search);
         let first = offered.first().map(|(_, id)| (*id).to_owned());
         let list = column(offered.into_iter().map(|(description, id)| {
-            overlay([label(description)
-                .ellipsize()
-                .align(Align::Start, Align::Center)
-                .margin(Sides {
-                    left: 12.0,
-                    right: 12.0,
-                    ..Sides::default()
-                })])
+            overlay![
+                label(description)
+                    .ellipsize()
+                    .align(Align::Start, Align::Center)
+                    .margin(Sides {
+                        left: 12.0,
+                        right: 12.0,
+                        ..Sides::default()
+                    })
+            ]
             .least(0.0, LAYOUT)
             .radius(8.0)
             .hovered_fill(Paint::Current(0.05))
@@ -331,13 +334,13 @@ impl Page for Keyboard {
             .key(id.to_owned())
         }))
         .arrows();
-        let content = column([
+        let content = column![
             search_entry(search, gettext("Search layouts"), |text| {
                 Shown::Keyboard(Message::Search(text))
             })
             .key("search"),
             scroll(Axis::Down, list).expand(true, true).key("list"),
-        ])
+        ]
         .spacing(6.0)
         .margin(Sides::all(6.0))
         .least(0.0, ADD_HEIGHT)

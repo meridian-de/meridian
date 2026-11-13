@@ -535,6 +535,7 @@ fn find_mut<M>(node: &mut Node<M>, id: NodeId, parent: Frame) -> Option<(&mut No
 
 #[cfg(test)]
 mod tests {
+    use crate::Widget;
     use meridian_text::Typesetter;
 
     use super::Focus;
@@ -542,7 +543,7 @@ mod tests {
         draw::drawn,
         input::id_of,
         tree::{Node, Place, Shown},
-        view::{Axis, Keystroke, Keysym, Modifiers, View, column, empty, entry, row, scroll},
+        view::{Axis, Keystroke, Keysym, Modifiers, View, column, empty, entry, scroll},
     };
 
     #[derive(Debug, Clone, PartialEq)]
@@ -585,11 +586,12 @@ mod tests {
     }
 
     fn buttons() -> View<Told> {
-        column([
+        crate::column![
             empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
             empty().least(10.0, 10.0),
             empty().least(10.0, 10.0).on_press(Told::Pressed(1)),
-        ])
+        ]
+        .into()
     }
 
     fn focused(root: &Node<Told>) -> Vec<bool> {
@@ -630,21 +632,21 @@ mod tests {
     #[test]
     fn a_modal_view_keeps_the_focus_until_it_goes() {
         let dialog = |modal: bool| {
-            let sheet = column([
+            let sheet = crate::column![
                 empty().least(10.0, 10.0).on_press(Told::Pressed(2)),
                 empty().least(10.0, 10.0).on_press(Told::Pressed(3)),
-            ]);
-            column([
+            ];
+            crate::column![
                 empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
                 empty().least(10.0, 10.0).on_press(Told::Pressed(1)),
                 if modal { sheet.modal() } else { sheet },
-            ])
+            ]
         };
         let mut root = drawn(dialog(false), 10.0, 40.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
         tap(&mut focus, &mut root, Keysym::Tab, false);
-        root.update(dialog(true), &mut Vec::new());
+        root.update(dialog(true).into(), &mut Vec::new());
         focus.mark(&mut root);
         assert_eq!(focus.node, None, "the focus left what is under the dialog");
         let pressed = |focus: &mut Focus, root: &mut Node<Told>| {
@@ -654,7 +656,7 @@ mod tests {
         assert_eq!(pressed(&mut focus, &mut root), [Told::Pressed(2)]);
         assert_eq!(pressed(&mut focus, &mut root), [Told::Pressed(3)]);
         assert_eq!(pressed(&mut focus, &mut root), [Told::Pressed(2)]);
-        root.update(dialog(false), &mut Vec::new());
+        root.update(dialog(false).into(), &mut Vec::new());
         focus.mark(&mut root);
         assert_eq!(
             tap(&mut focus, &mut root, Keysym::Return, false),
@@ -733,13 +735,13 @@ mod tests {
 
     #[test]
     fn a_view_kept_from_the_focus_pressed_leaves_it_where_it_was() {
-        let view = column([
+        let view = crate::column![
             empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
             empty()
                 .least(10.0, 10.0)
                 .on_press(Told::Pressed(1))
                 .focusable(false),
-        ])
+        ]
         .on_press(Told::Pressed(2));
         let mut root = drawn(view, 10.0, 20.0);
         let mut focus = Focus::default();
@@ -774,13 +776,13 @@ mod tests {
 
     #[test]
     fn keys_go_to_the_focused_view_then_out_through_what_it_is_in() {
-        let view = column([
+        let view = crate::column![
             empty().least(10.0, 10.0).autofocus().on_key(|keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::a)
                     .then(|| Told::Typed("a".to_owned()))
             }),
             empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
-        ])
+        ]
         .on_key(|keystroke| {
             (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                 .then(|| Told::Typed("escape".to_owned()))
@@ -808,27 +810,29 @@ mod tests {
     #[test]
     fn an_insensitive_view_loses_the_focus_and_takes_it_back_once_sensitive() {
         let typed = |sensitive| {
-            column([empty()
-                .least(10.0, 10.0)
-                .autofocus()
-                .sensitive(sensitive)
-                .on_key(|keystroke| {
-                    (keystroke.pressed && keystroke.keysym == Keysym::a)
-                        .then(|| Told::Typed("a".to_owned()))
-                })])
+            crate::column![
+                empty()
+                    .least(10.0, 10.0)
+                    .autofocus()
+                    .sensitive(sensitive)
+                    .on_key(|keystroke| {
+                        (keystroke.pressed && keystroke.keysym == Keysym::a)
+                            .then(|| Told::Typed("a".to_owned()))
+                    })
+            ]
         };
         let mut root = drawn(typed(true), 10.0, 10.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
         focus.mark(&mut root);
         assert_eq!(focus.node, id_of(&root.children[0]));
-        root.update(typed(false), &mut Vec::new());
+        root.update(typed(false).into(), &mut Vec::new());
         focus.mark(&mut root);
         assert_eq!(focus.node, None);
         assert!(tap(&mut focus, &mut root, Keysym::a, false).is_empty());
         tap(&mut focus, &mut root, Keysym::Tab, false);
         assert_eq!(focus.node, None, "Tab skips it");
-        root.update(typed(true), &mut Vec::new());
+        root.update(typed(true).into(), &mut Vec::new());
         focus.mark(&mut root);
         assert_eq!(
             tap(&mut focus, &mut root, Keysym::a, false),
@@ -838,10 +842,11 @@ mod tests {
 
     #[test]
     fn a_view_showing_the_focus_within_it_shows_it_for_what_is_in_it() {
-        let pill = column([
-            row([entry::<Told>("text").autofocus(), empty().least(10.0, 10.0)]).focus_within(),
+        let pill = crate::column![
+            crate::row![entry::<Told>("text").autofocus(), empty().least(10.0, 10.0)]
+                .focus_within(),
             empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
-        ]);
+        ];
         let mut root = drawn(pill, 100.0, 40.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
@@ -859,10 +864,10 @@ mod tests {
     #[test]
     fn a_view_takes_the_focus_each_time_it_asks_with_another_generation() {
         let fields = |generation: u8| {
-            column([
+            crate::column![
                 entry::<Told>("first").autofocus(),
                 entry("second").take_focus(generation),
-            ])
+            ]
         };
         let mut root = drawn(fields(0), 100.0, 40.0);
         let mut focus = Focus::default();
@@ -873,21 +878,21 @@ mod tests {
             id_of(&root.children[0]),
             "described the first time, it only says its generation"
         );
-        root.update(fields(0), &mut Vec::new());
+        root.update(fields(0).into(), &mut Vec::new());
         focus.mark(&mut root);
         assert_eq!(focus.node, id_of(&root.children[0]));
-        root.update(fields(1), &mut Vec::new());
+        root.update(fields(1).into(), &mut Vec::new());
         focus.mark(&mut root);
         assert_eq!(focus.node, id_of(&root.children[1]));
         tap(&mut focus, &mut root, Keysym::Tab, false);
-        root.update(fields(1), &mut Vec::new());
+        root.update(fields(1).into(), &mut Vec::new());
         focus.mark(&mut root);
         assert_eq!(focus.node, id_of(&root.children[0]), "asked once");
     }
 
     #[test]
     fn a_field_the_focus_comes_to_but_by_a_press_has_its_text_selected() {
-        let fields = || column([entry::<Told>("first").autofocus(), entry("second")]);
+        let fields = || crate::column![entry::<Told>("first").autofocus(), entry("second")];
         let mut root = drawn(fields(), 100.0, 40.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
@@ -907,13 +912,14 @@ mod tests {
 
     #[test]
     fn views_reading_the_focus_are_told_as_it_comes_and_goes() {
-        let view = column([
-            row([entry::<Told>("text").autofocus()]).on_focus(|focused| Told::Focused(0, focused)),
+        let view = crate::column![
+            crate::row![entry::<Told>("text").autofocus()]
+                .on_focus(|focused| Told::Focused(0, focused)),
             empty()
                 .least(10.0, 10.0)
                 .on_press(Told::Pressed(0))
                 .on_focus(|focused| Told::Focused(1, focused)),
-        ]);
+        ];
         let mut root = drawn(view, 100.0, 40.0);
         let mut focus = Focus::default();
         let mut told = Vec::new();

@@ -9,6 +9,7 @@
 //! each page before its own, so that a tile going from one page to another
 //! glides there and goes on being dragged.
 
+use meridian_toolkit::Widget;
 use std::borrow::Cow;
 
 use gio::prelude::*;
@@ -497,11 +498,11 @@ impl Bars {
         // As many as the pages are, for them to turn; the grid holds them all.
         let turning = pages(
             Axis::Across,
-            std::iter::once(grid).chain((1..count).map(|_| empty())),
+            std::iter::once(grid.into()).chain((1..count).map(|_| empty())),
         )
         .showing(showing)
         .on_turned(|page| Message::Center(Event::TilesTurned(page)));
-        let mut tiles = vec![turning.key("pages")];
+        let mut tiles = vec![View::from(turning.key("pages"))];
         tiles.extend(self.carried_tile());
         // Out to the card's edges, for a page to turn across all of it.
         let mut parts = vec![
@@ -524,7 +525,7 @@ impl Bars {
             );
         }
         parts.extend(pills);
-        Some(column(parts))
+        Some(column(parts).into())
     }
 
     pub(super) fn tile_rows(&self) -> u32 {
@@ -733,12 +734,14 @@ fn plain_tile(
     }
     plate(
         tiles,
-        overlay([row([
-            round_icon(tiles, icon, on, false).align(Align::Start, Align::Center),
-            titled(title, subtitle),
-        ])
-        .spacing(TILE_SPACING)
-        .margin(TILE_SIDES)]),
+        overlay![
+            row![
+                round_icon(tiles, icon, on, false).align(Align::Start, Align::Center),
+                titled(title, subtitle),
+            ]
+            .spacing(TILE_SPACING)
+            .margin(TILE_SIDES)
+        ],
         on && tints,
     )
     .sinks()
@@ -748,18 +751,22 @@ fn plain_tile(
 }
 
 fn small_tile(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
-    let small = overlay([symbol(icon, tiles.small_symbol)
-        .pulses(waiting)
-        .align(Align::Center, Align::Center)])
+    let small = overlay![
+        symbol(icon, tiles.small_symbol)
+            .pulses(waiting)
+            .align(Align::Center, Align::Center)
+    ]
     .least(tiles.height, tiles.height)
     .radius(tiles.height / 2.0);
     if on { small.lit() } else { small.control(true) }.sinks()
 }
 
 fn round_icon(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
-    let round = overlay([symbol(icon, tiles.symbol)
-        .pulses(waiting)
-        .align(Align::Center, Align::Center)])
+    let round = overlay![
+        symbol(icon, tiles.symbol)
+            .pulses(waiting)
+            .align(Align::Center, Align::Center)
+    ]
     .least(tiles.icon, tiles.icon)
     .radius(tiles.icon / 2.0);
     if on { round.lit() } else { round.control(true) }.animate(TILE_TURN)
@@ -811,10 +818,10 @@ pub(super) fn switch_tile(
         .align(Align::Start, Align::Center);
     plate(
         tiles,
-        overlay([row([
+        overlay![row![
             round,
             titled(&shown.title, Some(&shown.subtitle)).margin(OPENER_SIDES),
-        ])]),
+        ]],
         shown.on && shown.tinted,
     )
     .on_press(opened)
@@ -848,6 +855,7 @@ pub(super) fn titled(title: &str, subtitle: Option<&str>) -> View<Message> {
     column(lines)
         .expand(true, false)
         .align(Align::Fill, Align::Center)
+        .into()
 }
 
 fn whole(count: u32) -> usize {

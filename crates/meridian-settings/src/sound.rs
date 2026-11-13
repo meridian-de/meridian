@@ -5,6 +5,7 @@
 //! alerts come from and how loud they are; and how far the volume keys turn
 //! the volume.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -401,15 +402,16 @@ impl Sound {
                 gettext("Volume"),
                 "",
                 [],
-                [row([
+                [row![
                     slider,
                     mute_button(
                         kind.mute_icon,
                         muted,
                         Shown::Sound(Message::Mute(output, !muted)),
                     ),
-                ])
-                .spacing(SUFFIX_SPACING)],
+                ]
+                .spacing(SUFFIX_SPACING)
+                .into()],
                 None,
             )
             .key(kind.volume),
@@ -455,7 +457,7 @@ impl Sound {
                     gettext("Balance"),
                     "",
                     [],
-                    [row([
+                    [row![
                         side(gettext("Left")),
                         balance_slider(share, self.held == Some(Slid::Balance), |share, held| {
                             Shown::Sound(Message::Slide(
@@ -466,8 +468,9 @@ impl Sound {
                         })
                         .least(BALANCE, 0.0),
                         side(gettext("Right")),
-                    ])
-                    .spacing(6.0)],
+                    ]
+                    .spacing(6.0)
+                    .into()],
                     None,
                 )
                 .key("balance"),
@@ -530,7 +533,7 @@ impl Sound {
                     gettext("Apps"),
                     subtitle,
                     [],
-                    [icon("go-next-symbolic", 16.0)],
+                    [icon("go-next-symbolic", 16.0).into()],
                     Some(Shown::Sound(Message::Apps(true))),
                 )
                 .key("apps")],
@@ -670,19 +673,21 @@ impl Sound {
             || gettext("Default"),
             |(_, description)| description.clone(),
         );
-        let mut chooser = overlay([row([
-            label(device)
-                .ellipsize()
-                .align(Align::Start, Align::Center)
-                .expand(true, false),
-            icon("pan-down-symbolic", 16.0).align(Align::Center, Align::Center),
-        ])
-        .spacing(6.0)
-        .margin(Sides {
-            left: 10.0,
-            right: 10.0,
-            ..Sides::default()
-        })])
+        let mut chooser = overlay![
+            row![
+                label(device)
+                    .ellipsize()
+                    .align(Align::Start, Align::Center)
+                    .expand(true, false),
+                icon("pan-down-symbolic", 16.0).align(Align::Center, Align::Center),
+            ]
+            .spacing(6.0)
+            .margin(Sides {
+                left: 10.0,
+                right: 10.0,
+                ..Sides::default()
+            })
+        ]
         .least(APP_DEVICE, MUTE)
         .most_across(APP_DEVICE)
         .radius(8.0)
@@ -727,7 +732,7 @@ impl Sound {
             name.clone(),
             "",
             [gio_icon(app_icon, 32.0)],
-            [row([
+            [row![
                 slider,
                 mute_button(
                     kind.mute_icon,
@@ -735,8 +740,9 @@ impl Sound {
                     Shown::Sound(Message::AppMute(id, !muted)),
                 ),
                 chooser.key("device"),
-            ])
-            .spacing(SUFFIX_SPACING)],
+            ]
+            .spacing(SUFFIX_SPACING)
+            .into()],
             None,
         )
         .key(("app", id))
@@ -768,22 +774,25 @@ impl Sound {
             );
         }
         let content = if groups.is_empty() {
-            overlay([column([
-                icon("audio-x-generic-symbolic", 128.0)
-                    .opacity(0.5)
-                    .align(Align::Center, Align::Center),
-                label(gettext("No Apps Playing or Recording"))
-                    .font(meridian_toolkit::TITLE_FONT)
-                    .wrap()
-                    .centred(),
-            ])
-            .spacing(24.0)
-            .align(Align::Center, Align::Center)])
+            overlay![
+                column![
+                    icon("audio-x-generic-symbolic", 128.0)
+                        .opacity(0.5)
+                        .align(Align::Center, Align::Center),
+                    label(gettext("No Apps Playing or Recording"))
+                        .font(meridian_toolkit::TITLE_FONT)
+                        .wrap()
+                        .centred(),
+                ]
+                .spacing(24.0)
+                .align(Align::Center, Align::Center)
+            ]
             .least(0.0, APPS_HEIGHT)
         } else {
             preferences_page(groups)
                 .least(0.0, APPS_HEIGHT)
                 .grows_to(APPS_HEIGHT)
+                .into()
         };
         dialog(
             gettext("Apps"),
@@ -965,7 +974,7 @@ impl Page for Sound {
             }
             groups.push(group(gettext("Volume Keys"), "", rows).key("keys"));
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
@@ -984,9 +993,11 @@ impl Page for Sound {
 }
 
 fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
-    overlay([icon(name, 16.0)
-        .opacity(if muted { 1.0 } else { UNMUTED })
-        .align(Align::Center, Align::Center)])
+    overlay![
+        icon(name, 16.0)
+            .opacity(if muted { 1.0 } else { UNMUTED })
+            .align(Align::Center, Align::Center)
+    ]
     .least(MUTE, MUTE)
     .radius(8.0)
     .hovered_fill(Paint::Current(0.07))

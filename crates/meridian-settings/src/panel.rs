@@ -3,6 +3,7 @@
 
 use meridian_applets::Lane;
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{Sender, View, boxed_list, preferences_group, preferences_page};
 
 use crate::{
@@ -54,7 +55,6 @@ impl Page for Panel {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         if let Some(panel) = &self.panel {
@@ -136,7 +136,7 @@ impl Page for Panel {
             groups.push(sources.group(ui));
         }
         groups.extend(self.applets.approved_group());
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

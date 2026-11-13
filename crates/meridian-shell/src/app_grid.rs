@@ -18,6 +18,7 @@ mod menus;
 mod order;
 mod tiles;
 
+use meridian_toolkit::Widget;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gio::prelude::*;
@@ -1029,7 +1030,7 @@ impl Grid {
         } else {
             (self.search(), paint::ON_CARD)
         };
-        let content = column([top, shown, dots])
+        let content = column![top, shown, dots]
             .foreground(foreground)
             .scale(scale)
             .opacity(opacity)
@@ -1038,7 +1039,7 @@ impl Grid {
         if self.home.is_none() {
             layers.push(empty().expand(true, true).part(Tier::Backdrop));
         }
-        layers.push(content);
+        layers.push(content.into());
         layers.extend(self.pages_menu());
         let takes = self.carried.is_some();
         // The field keeps the focus, reading the keys first.
@@ -1051,10 +1052,11 @@ impl Grid {
     }
 
     fn search(&self) -> View<Message> {
-        let mut parts = vec![
+        let mut parts: Vec<View<_>> = vec![
             icon("system-search-symbolic", SEARCH_SYMBOL)
                 .opacity(SEARCH_SYMBOL_OPACITY)
-                .align(Align::Center, Align::Center),
+                .align(Align::Center, Align::Center)
+                .into(),
             entry(&self.text)
                 .placeholder(gettext("Search"))
                 .ringless()
@@ -1062,21 +1064,23 @@ impl Grid {
                 .on_input(Message::Typed)
                 .on_key(keys::struck)
                 .expand(true, false)
-                .align(Align::Fill, Align::Center),
+                .align(Align::Fill, Align::Center)
+                .into(),
         ];
         if !self.text.is_empty() {
             parts.push(
                 icon("edit-clear-symbolic", SEARCH_SYMBOL)
                     .opacity(SEARCH_SYMBOL_OPACITY)
                     .align(Align::Center, Align::Center)
-                    .on_press(Message::Typed(String::new())),
+                    .on_press(Message::Typed(String::new()))
+                    .into(),
             );
         }
-        overlay([row(parts).spacing(SEARCH_SPACING).margin(Sides {
+        overlay![row(parts).spacing(SEARCH_SPACING).margin(Sides {
             left: SEARCH_SIDES,
             right: SEARCH_SIDES,
             ..Sides::default()
-        })])
+        })]
         .least(SEARCH_WIDTH + 2.0 * SEARCH_SIDES, SEARCH_HEIGHT)
         .radius(SEARCH_HEIGHT / 2.0)
         .fill(paint::GLASS_CONTROL_HOVER)
@@ -1102,6 +1106,7 @@ impl Grid {
         )
         .showing(self.page)
         .on_turned(Message::Turned)
+        .into()
     }
 
     fn found_view(&self, style: &Style) -> View<Message> {
@@ -1131,7 +1136,7 @@ impl Grid {
             .align(Align::Center, Align::Center);
         let takes = self.carried.is_some();
         let renaming = self.renaming.is_some();
-        overlay([card])
+        overlay![card]
             .on_press(Message::FolderBeside)
             .on_carried(move |carry| carried(takes, Board::Folder, &carry))
             .on_key(move |keystroke| {
@@ -1162,13 +1167,13 @@ impl Grid {
         )
         .align(Align::Center, Align::Start);
         let mut parts = vec![
-            overlay([self.folder_title().align(Align::Center, Align::Center)])
+            overlay![self.folder_title().align(Align::Center, Align::Center)]
                 .least(0.0, FOLDER_TITLE)
                 .margin(Sides {
                     bottom: FOLDER_TITLE_BELOW,
                     ..Sides::default()
                 }),
-            folder_pages,
+            folder_pages.into(),
         ];
         if count > 1 {
             parts.push(dots(count, self.folder_page).margin(Sides {
@@ -1176,7 +1181,7 @@ impl Grid {
                 ..Sides::default()
             }));
         }
-        overlay([column(parts).margin(FOLDER_PADDING)])
+        overlay![column(parts).margin(FOLDER_PADDING)]
             .radius(FOLDER_RADIUS)
             .part(Tier::Card)
     }
@@ -1201,6 +1206,7 @@ pub(crate) fn dots<M: 'static>(count: usize, shown: usize) -> View<M> {
     }))
     .least(0.0, DOTS)
     .align(Align::Center, Align::Start)
+    .into()
 }
 
 fn folder_size(apps: usize) -> (usize, usize) {

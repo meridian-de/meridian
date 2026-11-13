@@ -4,6 +4,7 @@
 //! Cancel or a click beside the card leaves it unanswered. The card is there
 //! at once, and fades out as one with what it asks.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -227,7 +228,7 @@ impl Component for Cards {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<Message>> {
-        self.shown.iter().map(|card| card.view()).collect()
+        self.shown.iter().map(Card::view).collect()
     }
 }
 
@@ -235,14 +236,14 @@ impl Component for Cards {
 /// it: a press on the card does `kept`, and one beside it `left`.
 pub fn dimmed_card<M: Clone + 'static>(content: View<M>, kept: M, left: M) -> View<M> {
     let widest = WIDTH + 2.0 * PADDING;
-    let card = overlay([content.margin(Sides::all(PADDING))])
+    let card = overlay![content.margin(Sides::all(PADDING))]
         .radius(RADIUS)
         .part(Tier::Dialog)
         .on_press(kept)
         .clamp(widest, widest)
         .align(Align::Fill, Align::Center)
         .margin(Sides::all(ROOM_AROUND));
-    overlay([card]).fill([0.0, 0.0, 0.0, DIMMED]).on_press(left)
+    overlay![card].fill([0.0, 0.0, 0.0, DIMMED]).on_press(left)
 }
 
 fn mnemonic(label: &str) -> (String, Option<char>) {
@@ -292,12 +293,13 @@ impl Card {
         } else {
             Message::Leave(asked.clone())
         };
-        let mut content = vec![
+        let mut content: Vec<View<_>> = vec![
             label(question.heading.clone())
                 .font(HEADING_FONT)
                 .centred()
                 .at_most(WIDTH)
-                .key("heading"),
+                .key("heading")
+                .into(),
             label(question.body.clone())
                 .font(DEFAULT_FONT)
                 .centred()
@@ -307,20 +309,22 @@ impl Card {
                     bottom: 20.0,
                     ..Sides::default()
                 })
-                .key("body"),
+                .key("body")
+                .into(),
         ];
         if typing {
             content.push(self.field(by_default).key("field"));
         }
         content.push(
-            row([cancel, answer])
+            row![cancel, answer]
                 .homogeneous()
                 .spacing(SPACING)
-                .key("buttons"),
+                .key("buttons")
+                .into(),
         );
         let (leave, answer) = (asked.clone(), asked.clone());
         let dimmed = dimmed_card(
-            column(content),
+            column(content).into(),
             Message::Kept,
             Message::Leave(asked.clone()),
         )
@@ -390,14 +394,12 @@ impl Card {
             .on_press(Message::Revealed(id))
             .key("peek")
         });
-        overlay([row([typed].into_iter().chain(peek))
-            .spacing(6.0)
-            .margin(Sides {
-                top: 0.0,
-                right: FIELD_SIDES,
-                bottom: 0.0,
-                left: FIELD_SIDES,
-            })])
+        overlay![row![typed, ..peek].spacing(6.0).margin(Sides {
+            top: 0.0,
+            right: FIELD_SIDES,
+            bottom: 0.0,
+            left: FIELD_SIDES,
+        })]
         .least(0.0, FIELD_HEIGHT)
         .radius(FIELD_HEIGHT / 2.0)
         .held_control(true, false)

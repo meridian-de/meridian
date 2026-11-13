@@ -6,6 +6,7 @@
 //! the other side.
 
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Axis, Drag, DragPhase, Finger, Side as PopoverSide, Sides, Spring, View, column, empty,
     icon, label, overlay, paint, row, stack, style::Tier,
@@ -117,11 +118,11 @@ impl Keys {
         ]))
         .spacing(TOOL_SPACING)
         .key(Bar::Tools);
-        let resizing = row([
+        let resizing = row![
             worded(&gettext("Reset"), Message::Resize(Resize::Reset), false),
             empty().expand(true, false),
             worded(&gettext("Done"), Message::Resize(Resize::Done), true),
-        ])
+        ]
         .spacing(TOOL_SPACING)
         .key(Bar::Resizing);
         let strip = self
@@ -133,16 +134,20 @@ impl Keys {
             Some(_) => Bar::Words,
             None => Bar::Tools,
         };
-        stack(shown, [tools, resizing].into_iter().chain(strip))
-            .crossfade(Spring::QUICK)
-            .on_drag_along(Axis::Down, Message::ToolbarDragged)
-            .least(0.0, TOOLBAR_HEIGHT)
-            .margin(Sides {
-                top: 0.0,
-                right: TOOLBAR_ENDS,
-                bottom: TOOLBAR_BELOW,
-                left: TOOLBAR_ENDS,
-            })
+        stack(
+            shown,
+            [tools.into(), resizing.into()].into_iter().chain(strip),
+        )
+        .crossfade(Spring::QUICK)
+        .on_drag_along(Axis::Down, Message::ToolbarDragged)
+        .least(0.0, TOOLBAR_HEIGHT)
+        .margin(Sides {
+            top: 0.0,
+            right: TOOLBAR_ENDS,
+            bottom: TOOLBAR_BELOW,
+            left: TOOLBAR_ENDS,
+        })
+        .into()
     }
 
     fn modes_menu(&self) -> View<Message> {
@@ -158,15 +163,17 @@ impl Keys {
                 Mode::Split => ("view-dual-symbolic", gettext("Split")),
                 Mode::OneHanded => ("sidebar-show-right-symbolic", gettext("One-Handed")),
             };
-            let item = overlay([row([icon(name, 16.0), label(text)])
-                .spacing(12.0)
-                .margin(Sides {
-                    top: 0.0,
-                    right: 16.0,
-                    bottom: 0.0,
-                    left: 12.0,
-                })
-                .align(Align::Start, Align::Center)])
+            let item = overlay![
+                row![icon(name, 16.0), label(text)]
+                    .spacing(12.0)
+                    .margin(Sides {
+                        top: 0.0,
+                        right: 16.0,
+                        bottom: 0.0,
+                        left: 12.0,
+                    })
+                    .align(Align::Start, Align::Center)
+            ]
             .least(0.0, MODE_HEIGHT)
             .radius(look::CARD_RADIUS)
             .flat_control()
@@ -177,9 +184,10 @@ impl Keys {
                 item
             }
         });
-        column([column(items).margin(Sides::all(MENU_PADDING))])
+        column![column(items).margin(Sides::all(MENU_PADDING))]
             .part(Tier::Menu)
             .radius(look::CARD_RADIUS)
+            .into()
     }
 
     pub(super) fn side_view(&self) -> View<Message> {
@@ -187,7 +195,7 @@ impl Keys {
             Side::Right => "go-previous-symbolic",
             Side::Left => "go-next-symbolic",
         };
-        column([
+        column![
             tool(
                 "view-fullscreen-symbolic",
                 gettext("Full Width"),
@@ -195,10 +203,11 @@ impl Keys {
                 false,
             ),
             tool(swap, gettext("Other Side"), Message::SwapSides, false),
-        ])
+        ]
         .spacing(12.0)
         .align(Align::Center, Align::Center)
         .expand(true, true)
+        .into()
     }
 }
 

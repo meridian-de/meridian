@@ -5,6 +5,7 @@
 //! is changed through passwd, and the PIN through mdm, each taking the
 //! password.
 
+use meridian_toolkit::Widget;
 use std::{path::PathBuf, rc::Rc};
 
 use meridian_dm::pin;
@@ -1033,7 +1034,7 @@ impl Page for Users {
         if self.administrator() {
             groups.push(self.others());
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

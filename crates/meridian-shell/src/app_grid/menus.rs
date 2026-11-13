@@ -5,6 +5,7 @@
 //! can show it; one on nothing, a menu to sort the tiles by name again.
 
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{Keysym, MenuItem, View, headed_menu, menu, menu_at, style::Style};
 
 use super::{Grid, Message, Tile, drags::Board};

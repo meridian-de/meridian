@@ -2,6 +2,7 @@
 //! the controls' fills, their function's label or icon on them, and round
 //! buttons along the top.
 
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Phase, Sides, View, empty, icon, label, overlay, paint,
     style::{Style, alpha},
@@ -40,9 +41,9 @@ impl Keys {
         let mut on = false;
         let mut locked = false;
         let face = match &key.action {
-            Action::Text { plain, shifted } => {
-                label(if upper { shifted } else { plain }.clone()).font(font(20))
-            }
+            Action::Text { plain, shifted } => label(if upper { shifted } else { plain }.clone())
+                .font(font(20))
+                .into(),
             Action::Shift => {
                 on = upper;
                 function(if self.shift == Shift::Locked {
@@ -71,7 +72,8 @@ impl Keys {
                         bottom: 2.0,
                         left: 5.0,
                     })
-                    .align(Align::End, Align::Start),
+                    .align(Align::End, Align::Start)
+                    .into(),
             );
         }
         // A modifier tapped twice, on until tapped again.
@@ -95,7 +97,7 @@ impl Keys {
 /// Backspace deleting as it is held, the others doing what they do as they
 /// are let go of.
 pub fn working_key(key: &Key, layout_name: &str) -> View<Message> {
-    let key_view = overlay([face(&key.action, layout_name).align(Align::Center, Align::Center)])
+    let key_view = overlay![face(&key.action, layout_name).align(Align::Center, Align::Center)]
         .margin(Sides::all(KEY_MARGIN))
         .radius(KEY_RADIUS)
         .control(true);
@@ -112,29 +114,29 @@ pub fn working_key(key: &Key, layout_name: &str) -> View<Message> {
 
 fn face(action: &Action, layout_name: &str) -> View<Message> {
     match action {
-        Action::Text { plain, .. } => label(plain.clone()).font(font(20)),
+        Action::Text { plain, .. } => label(plain.clone()).font(font(20)).into(),
         Action::Shift => function("⇧"),
-        Action::Backspace => icon("edit-clear-symbolic", ICON),
+        Action::Backspace => icon("edit-clear-symbolic", ICON).into(),
         Action::Enter => function("⏎"),
         Action::Space => function(layout_name),
         Action::Page(Page::Letters) => function("ABC"),
         Action::Page(Page::Numbers) => function("?123"),
         Action::Page(Page::Symbols) => function("=\\<"),
-        Action::Page(Page::Controls) => icon("view-more-horizontal-symbolic", ICON),
-        Action::NextLayout => icon("preferences-desktop-locale-symbolic", ICON),
+        Action::Page(Page::Controls) => icon("view-more-horizontal-symbolic", ICON).into(),
+        Action::NextLayout => icon("preferences-desktop-locale-symbolic", ICON).into(),
         Action::Control(control) => function(control.label()),
         Action::Modifier(modifier) => function(modifier.label()),
     }
 }
 
 fn function(text: &str) -> View<Message> {
-    label(text).font(font(15))
+    label(text).font(font(15)).into()
 }
 
 /// A round button of the toolbar showing `name`, its tooltip what it
 /// does as `said`, telling `message`, in the accent while it is `on`.
 pub fn tool(name: &str, said: String, message: Message, on: bool) -> View<Message> {
-    let button = overlay([icon(name, ICON).align(Align::Center, Align::Center)])
+    let button = overlay![icon(name, ICON).align(Align::Center, Align::Center)]
         .least(TOOL_WIDTH, 32.0)
         .radius(TOOL_RADIUS)
         .flat_control()
@@ -157,10 +159,12 @@ pub fn strip_word(word: &str, typed: bool, picked: Message, kept: Message) -> Vi
     } else {
         "Adwaita Sans 16px"
     };
-    overlay([label(word)
-        .font(font)
-        .ellipsize()
-        .align(Align::Center, Align::Center)])
+    overlay![
+        label(word)
+            .font(font)
+            .ellipsize()
+            .align(Align::Center, Align::Center)
+    ]
     .least(0.0, 32.0)
     .expand(true, false)
     .radius(TOOL_RADIUS)
@@ -170,14 +174,16 @@ pub fn strip_word(word: &str, typed: bool, picked: Message, kept: Message) -> Vi
 }
 
 pub fn worded(text: &str, message: Message, suggested: bool) -> View<Message> {
-    let button = overlay([label(text)
-        .margin(Sides {
-            top: 0.0,
-            right: 14.0,
-            bottom: 0.0,
-            left: 14.0,
-        })
-        .align(Align::Center, Align::Center)])
+    let button = overlay![
+        label(text)
+            .margin(Sides {
+                top: 0.0,
+                right: 14.0,
+                bottom: 0.0,
+                left: 14.0,
+            })
+            .align(Align::Center, Align::Center)
+    ]
     .least(TOOL_WIDTH, 32.0)
     .radius(TOOL_RADIUS)
     .on_press(message);

@@ -2,6 +2,7 @@
 //! something is on, the events of the day chosen, and the time in other
 //! cities. Opened, it starts on today.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -226,7 +227,12 @@ impl Bars {
             bottom: DATE_BELOW,
             ..beside
         });
-        let mut parts = vec![weekday, date, self.heading(), self.month_grid()];
+        let mut parts = vec![
+            weekday.into(),
+            date.into(),
+            self.heading(),
+            self.month_grid(),
+        ];
         parts.extend(self.agenda());
         parts.extend(self.cities(now));
         menu_card(column(parts).margin(CARD_PADDING))
@@ -242,14 +248,16 @@ impl Bars {
             .map(String::from)
             .unwrap_or_default();
         let control = |content: View<Message>, sides: f32, pressed: Message| {
-            overlay([content
-                .margin(Sides {
-                    top: 0.0,
-                    right: sides,
-                    bottom: 0.0,
-                    left: sides,
-                })
-                .align(Align::Center, Align::Center)])
+            overlay![
+                content
+                    .margin(Sides {
+                        top: 0.0,
+                        right: sides,
+                        bottom: 0.0,
+                        left: sides,
+                    })
+                    .align(Align::Center, Align::Center)
+            ]
             .least(CONTROL, CONTROL)
             .radius(CONTROL / 2.0)
             .control(true)
@@ -258,9 +266,9 @@ impl Bars {
             .align(Align::Start, Align::Center)
         };
         let arrow = |name: &str, tooltip: String, months: i32| {
-            control(icon(name, 16.0), 0.0, Message::Turn(months)).tooltip(tooltip)
+            control(icon(name, 16.0).into(), 0.0, Message::Turn(months)).tooltip(tooltip)
         };
-        row([
+        row![
             // Taking no width, so that a long month's name never widens the
             // card past the month.
             label(title)
@@ -269,10 +277,14 @@ impl Bars {
                 .at_most(0.0)
                 .expand(true, false)
                 .align(Align::Fill, Align::Center),
-            control(label(gettext("Today")), CONTROL_SIDES, Message::Today),
+            control(
+                label(gettext("Today")).into(),
+                CONTROL_SIDES,
+                Message::Today
+            ),
             arrow("go-previous-symbolic", gettext("Previous Month"), -1),
             arrow("go-next-symbolic", gettext("Next Month"), 1),
-        ])
+        ]
         .spacing(HEADING_SPACING)
         .margin(Sides {
             top: 0.0,
@@ -280,6 +292,7 @@ impl Bars {
             bottom: HEADING_BELOW,
             left: BESIDE,
         })
+        .into()
     }
 
     fn month_grid(&self) -> View<Message> {
@@ -299,7 +312,7 @@ impl Bars {
                 .centred()
                 .align(Align::Center, Align::Center)
         };
-        let mut cells = Vec::new();
+        let mut cells: Vec<View<_>> = Vec::new();
         for column in 0..7 {
             if let Some(name) = first
                 .add_days(column)
@@ -312,7 +325,8 @@ impl Bars {
                             bottom: NAME_BELOW,
                             ..Sides::default()
                         })
-                        .cell(column_of(column), 0, 1, 1),
+                        .cell(column_of(column), 0, 1, 1)
+                        .into(),
                 );
             }
         }
@@ -327,7 +341,8 @@ impl Bars {
                     cells.push(
                         small(thursday.week_of_year().to_string())
                             .least(WEEK_WIDTH, 0.0)
-                            .cell(0, row, 1, 1),
+                            .cell(0, row, 1, 1)
+                            .into(),
                     );
                 }
             }
@@ -355,7 +370,7 @@ impl Bars {
                 );
             }
         }
-        grid(cells).align(Align::Center, Align::Start)
+        grid(cells).align(Align::Center, Align::Start).into()
     }
 
     fn agenda(&self) -> Option<View<Message>> {
@@ -381,7 +396,7 @@ impl Bars {
                     };
                     format!("{} \u{2013} {}", time(&event.start), time(&event.end))
                 };
-                row([
+                row![
                     swatch(event.color.unwrap_or(NO_COLOR))
                         .least(MARK, MARK)
                         .radius(MARK / 2.0)
@@ -395,10 +410,11 @@ impl Bars {
                         .font(WHEN_FONT)
                         .opacity(WHEN_OPACITY)
                         .align(Align::End, Align::Center),
-                ])
+                ]
                 .spacing(EVENT_SPACING)
                 .margin(ROW_PADDING)
             })
+            .map(Into::into)
             .collect();
         (!rows.is_empty()).then(|| block(rows))
     }
@@ -436,8 +452,8 @@ impl Bars {
                 };
                 let time = there.format(format).map(String::from).unwrap_or_default();
                 Some(
-                    row([
-                        column([
+                    row![
+                        column![
                             label(city_of(name))
                                 .font(SUMMARY_FONT)
                                 .ellipsize()
@@ -446,16 +462,17 @@ impl Bars {
                                 .font(WHEN_FONT)
                                 .opacity(WHEN_OPACITY)
                                 .align(Align::Start, Align::Center),
-                        ]),
+                        ],
                         label(time)
                             .font(CITY_TIME_FONT)
                             .expand(true, false)
                             .align(Align::End, Align::Center),
-                    ])
+                    ]
                     .spacing(CITY_SPACING)
                     .margin(ROW_PADDING),
                 )
             })
+            .map(Into::into)
             .collect();
         (!rows.is_empty()).then(|| block(rows))
     }
@@ -470,11 +487,12 @@ struct DayIs {
 }
 
 fn day(number: i32, is: DayIs, index: i32) -> View<Message> {
-    let mut content = vec![
+    let mut content: Vec<View<_>> = vec![
         label(number.to_string())
             .font(if is.today { TODAY_FONT } else { DAY_FONT })
             .centred()
-            .align(Align::Center, Align::Center),
+            .align(Align::Center, Align::Center)
+            .into(),
     ];
     content.push(
         empty()
@@ -512,31 +530,19 @@ fn day(number: i32, is: DayIs, index: i32) -> View<Message> {
 }
 
 fn block(rows: Vec<View<Message>>) -> View<Message> {
-    column(rows)
-        .margin(Sides {
-            top: BLOCK_INSIDE,
-            right: 0.0,
-            bottom: BLOCK_INSIDE,
-            left: 0.0,
-        })
-        .wrap_block()
-}
-
-trait Block {
-    fn wrap_block(self) -> Self;
-}
-
-impl Block for View<Message> {
-    fn wrap_block(self) -> Self {
-        overlay([self])
-            .radius(BLOCK_RADIUS)
-            .fill(paint::GLASS_CONTROL)
-            .inset()
-            .margin(Sides {
-                top: BLOCK_ABOVE,
-                ..Sides::default()
-            })
-    }
+    overlay![column(rows).margin(Sides {
+        top: BLOCK_INSIDE,
+        right: 0.0,
+        bottom: BLOCK_INSIDE,
+        left: 0.0,
+    })]
+    .radius(BLOCK_RADIUS)
+    .fill(paint::GLASS_CONTROL)
+    .inset()
+    .margin(Sides {
+        top: BLOCK_ABOVE,
+        ..Sides::default()
+    })
 }
 
 fn city_of(zone: &str) -> String {

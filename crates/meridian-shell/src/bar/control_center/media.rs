@@ -4,6 +4,7 @@
 //! to shows on the OSD while the card is closed.
 
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{Align, Sides, View, column, overlay, paint, row, symbol};
 
 use super::{Event, controls::titled};
@@ -50,7 +51,7 @@ impl Bars {
         }
         .inset()
         .align(Align::Start, Align::Center);
-        let mut about = row([cover, song]).spacing(if tall { SPACING } else { SHORT_SPACING });
+        let mut about = row![cover, song].spacing(if tall { SPACING } else { SHORT_SPACING });
         if shown.can_raise {
             about = about.on_press(Message::Center(Event::Raise));
         }
@@ -60,7 +61,7 @@ impl Bars {
             ("media-playback-start-symbolic", gettext("Play"))
         };
         let button = |((name, tooltip), action, can): ((&str, String), Action, bool)| {
-            let button = overlay([symbol(name, tiles.symbol).align(Align::Center, Align::Center)])
+            let button = overlay![symbol(name, tiles.symbol).align(Align::Center, Align::Center)]
                 .radius(BUTTON / 2.0)
                 .item_control(true)
                 .tooltip(tooltip)
@@ -90,20 +91,22 @@ impl Bars {
                 )),
             ]
         };
-        let parts = if tall {
-            column([
+        let parts: View<Message> = if tall {
+            column![
                 about.expand(false, true).align(Align::Fill, Align::Start),
                 row(buttons),
-            ])
+            ]
             .margin(PADDING)
+            .into()
         } else {
-            row([
+            row![
                 about.expand(true, false).align(Align::Fill, Align::Center),
                 row(buttons).align(Align::End, Align::Center),
-            ])
+            ]
             .margin(Sides::all(SHORT_PADDING))
+            .into()
         };
-        overlay([parts])
+        overlay![parts]
             .least(0.0, tiles.height)
             .radius(RADIUS)
             .fill(paint::GLASS_CONTROL)

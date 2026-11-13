@@ -6,6 +6,7 @@
 //! can be. The newest of an app's heads the menu of its icon while the
 //! icon has a dot.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -115,10 +116,11 @@ pub fn menu_head<M: 'static>(
             .margin(Sides {
                 left: PADDING.left,
                 ..Sides::default()
-            }),
+            })
+            .into(),
         );
     }
-    Some(column(rows).spacing(LINE_SPACING * 2.0))
+    Some(column(rows).spacing(LINE_SPACING * 2.0).into())
 }
 
 /// Does what a press on the notification `id` asks: what it offers as
@@ -188,20 +190,22 @@ pub fn view<M: 'static>(
 ) -> View<M> {
     let shown_icon = shown_icon(notice);
     let small = |text: String| label(text).font(SMALL_FONT).opacity(SMALL_OPACITY);
-    let mut lines = vec![
-        row([
+    let mut lines: Vec<View<_>> = vec![
+        row![
             small(notice.app.clone())
                 .ellipsize()
                 .expand(true, false)
                 .align(Align::Start, Align::Center),
             small(ago(notice.time)).align(Align::End, Align::Center),
-        ])
-        .spacing(BUTTON_SPACING),
+        ]
+        .spacing(BUTTON_SPACING)
+        .into(),
         label(notice.summary.as_str())
             .font(SUMMARY_FONT)
             .wrap()
             .lines(2)
-            .align(Align::Start, Align::Start),
+            .align(Align::Start, Align::Start)
+            .into(),
     ];
     if !notice.body.is_empty() {
         let (ranges, targets): (Vec<_>, Vec<_>) = notice.body_links.iter().cloned().unzip();
@@ -215,7 +219,8 @@ pub fn view<M: 'static>(
                 .font(BODY_FONT)
                 .wrap()
                 .lines(3)
-                .align(Align::Start, Align::Start),
+                .align(Align::Start, Align::Start)
+                .into(),
         );
     }
     let buttons = buttons(notice, shown, heard);
@@ -227,7 +232,8 @@ pub fn view<M: 'static>(
                     top: BUTTON_SPACING,
                     ..Sides::default()
                 })
-                .align(Align::Start, Align::Start),
+                .align(Align::Start, Align::Start)
+                .into(),
         );
     }
     if let (true, Some(answer), Some((_, placeholder))) =
@@ -239,19 +245,21 @@ pub fn view<M: 'static>(
         close(gettext("Dismiss"), heard(Heard::Dismiss(notice.id))).align(Align::End, Align::Start);
     let id = notice.id;
     let dragging = Rc::clone(heard);
-    let mut card = overlay([row([
-        overlay([shown_icon])
-            .least(ICON, ICON)
-            .most_across(ICON)
-            .align(Align::Start, Align::Start),
-        column(lines)
-            .spacing(LINE_SPACING)
-            .expand(true, false)
-            .align(Align::Fill, Align::Start),
-        dismiss,
-    ])
-    .spacing(SPACING)
-    .margin(PADDING)])
+    let mut card = overlay![
+        row![
+            overlay![shown_icon]
+                .least(ICON, ICON)
+                .most_across(ICON)
+                .align(Align::Start, Align::Start),
+            column(lines)
+                .spacing(LINE_SPACING)
+                .expand(true, false)
+                .align(Align::Fill, Align::Start),
+            dismiss,
+        ]
+        .spacing(SPACING)
+        .margin(PADDING)
+    ]
     .radius(RADIUS);
     card = if shown.banner {
         card.part(Tier::Card)
@@ -269,7 +277,7 @@ pub fn view<M: 'static>(
 }
 
 fn close<M: 'static>(tooltip: String, pressed: M) -> View<M> {
-    overlay([icon("window-close-symbolic", SYMBOL).align(Align::Center, Align::Center)])
+    overlay![icon("window-close-symbolic", SYMBOL).align(Align::Center, Align::Center)]
         .least(DISMISS, DISMISS)
         .radius(DISMISS / 2.0)
         .item_control(false)
@@ -341,7 +349,7 @@ fn answer_field<M: 'static>(
     heard: &Rc<dyn Fn(Heard) -> M>,
 ) -> View<M> {
     let editing = Rc::clone(heard);
-    row([
+    row![
         entry(answer)
             .placeholder(placeholder)
             .take_focus(id)
@@ -350,27 +358,30 @@ fn answer_field<M: 'static>(
             .expand(true, false)
             .align(Align::Fill, Align::Center),
         pill(&gettext("Send"), ACTION, heard(Heard::Send(id))),
-    ])
+    ]
     .spacing(BUTTON_SPACING)
     .margin(Sides {
         top: BUTTON_SPACING,
         ..Sides::default()
     })
+    .into()
 }
 
 /// A pill `height` tall of `text` doing `pressed`, cut short where it is
 /// too long.
 pub fn pill<M: 'static>(text: &str, height: f32, pressed: M) -> View<M> {
-    overlay([label(text)
-        .font(PILL_FONT)
-        .ellipsize()
-        .margin(Sides {
-            top: 0.0,
-            right: PILL_SIDES,
-            bottom: 0.0,
-            left: PILL_SIDES,
-        })
-        .align(Align::Center, Align::Center)])
+    overlay![
+        label(text)
+            .font(PILL_FONT)
+            .ellipsize()
+            .margin(Sides {
+                top: 0.0,
+                right: PILL_SIDES,
+                bottom: 0.0,
+                left: PILL_SIDES,
+            })
+            .align(Align::Center, Align::Center)
+    ]
     .least(0.0, height)
     .radius(height / 2.0)
     .control(true)
@@ -388,13 +399,13 @@ fn app_icon<M>(notice: &Notice, size: f32) -> View<M> {
     if notice.icon.starts_with("file://") {
         return match gio::File::for_uri(&notice.icon).path() {
             Some(path) => picture(path).least(size, size),
-            None => icon(icon_name(""), size),
+            None => icon(icon_name(""), size).into(),
         };
     }
     if notice.icon.starts_with('/') {
         return picture(notice.icon.as_str()).least(size, size);
     }
-    icon(icon_name(&notice.icon), size)
+    icon(icon_name(&notice.icon), size).into()
 }
 
 fn icon_name(name: &str) -> &str {

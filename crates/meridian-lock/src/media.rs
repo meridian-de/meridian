@@ -1,6 +1,7 @@
 //! What is playing, on the lock screen: the cover, the song, and buttons to
 //! go back, play or pause and go on, while there is a player.
 
+use meridian_toolkit::Widget;
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
@@ -140,7 +141,7 @@ impl Media {
                 .least(COVER_SIZE, COVER_SIZE)
                 .radius(COVER_RADIUS)
                 .clip(),
-            _ => icon(NO_COVER, COVER_SIZE),
+            _ => icon(NO_COVER, COVER_SIZE).into(),
         };
         let mut about = vec![
             label(&playing.title)
@@ -159,7 +160,7 @@ impl Media {
             );
         }
         let button = |(name, said): (&str, String), method: &'static str, can: bool| {
-            overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+            overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
                 .least(BUTTON, BUTTON)
                 .accessible_name(said)
                 .radius(BUTTON / 2.0)
@@ -176,7 +177,7 @@ impl Media {
             ("media-playback-start-symbolic", gettext("Play"))
         };
         Some(card(
-            row([
+            row![
                 cover.align(Align::Start, Align::Center),
                 column(about)
                     .expand(true, false)
@@ -192,8 +193,9 @@ impl Media {
                     "Next",
                     playing.can_go_next,
                 ),
-            ])
-            .spacing(12.0),
+            ]
+            .spacing(12.0)
+            .into(),
         ))
     }
 }

@@ -4,6 +4,7 @@
 //! the Control Center's power button. A tap acts at once, opening the menu
 //! being the deliberate step; Escape or a tap beside the buttons closes it.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -110,19 +111,20 @@ impl Menu {
     }
 
     fn button(choice: Choice) -> View<Message> {
-        let round = overlay([symbol(choice.icon(), SYMBOL).align(Align::Center, Align::Center)])
+        let round = overlay![symbol(choice.icon(), SYMBOL).align(Align::Center, Align::Center)]
             .least(BUTTON, BUTTON)
             .radius(BUTTON / 2.0)
             .control(true)
             .on_press(Message::Chosen(choice));
-        column([
+        column![
             round.align(Align::Center, Align::Start),
             label(choice.name())
                 .font(NAME_FONT)
                 .foreground(WHITE)
                 .align(Align::Center, Align::Start),
-        ])
+        ]
         .spacing(NAME_GAP)
+        .into()
     }
 }
 
@@ -156,14 +158,14 @@ impl Component for Menu {
         if !self.open {
             return Vec::new();
         }
-        let [first, second, third, fourth] = Choice::ALL.map(|choice| Self::button(choice));
-        let buttons = column([
-            row([first, second]).spacing(SPACING).homogeneous(),
-            row([third, fourth]).spacing(SPACING).homogeneous(),
-        ])
+        let [first, second, third, fourth] = Choice::ALL.map(Self::button);
+        let buttons = column![
+            row![first, second].spacing(SPACING).homogeneous(),
+            row![third, fourth].spacing(SPACING).homogeneous(),
+        ]
         .spacing(SPACING)
         .align(Align::Center, Align::Center);
-        let dimmed = overlay([buttons])
+        let dimmed = overlay![buttons]
             .fill([0.0, 0.0, 0.0, DIMMED])
             .on_press(Message::Close)
             .on_key(|keystroke| {

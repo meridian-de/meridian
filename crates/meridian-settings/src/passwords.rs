@@ -3,6 +3,7 @@
 //! the ssh keys with whether each is unlocked. A saved secret is never read
 //! here; reading one is for the app that saved it.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -385,12 +386,7 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
             "Passwords that apps saved in the login keyring. Delete one and the app asks for it again.",
         ),
     };
-    let saved: Vec<View<Shown>> = read
-        .saved
-        .iter()
-        .flatten()
-        .map(|saved| saved_row(saved))
-        .collect();
+    let saved: Vec<View<Shown>> = read.saved.iter().flatten().map(saved_row).collect();
     groups.push(
         preferences_group(
             gettext("Saved Passwords"),
@@ -402,14 +398,15 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
     );
     if !read.keys.is_empty() {
         let keys = read.keys.iter().map(|key| {
-            let mut suffixes = vec![
+            let mut suffixes: Vec<View<_>> = vec![
                 label(if key.loaded {
                     gettext("Unlocked")
                 } else {
                     gettext("Locked")
                 })
                 .opacity(DIM)
-                .align(Align::End, Align::Center),
+                .align(Align::End, Align::Center)
+                .into(),
             ];
             if key.loaded {
                 suffixes.push(row_button(

@@ -1,5 +1,6 @@
 //! Rows that show a setting and write it back.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -190,7 +191,6 @@ impl Choice {
 /// A combo row over a key that takes one of `choices`. A value set
 /// elsewhere that is not among them shows as `describe` labels it, or as
 /// it is written for none, since the row always shows one.
-#[expect(clippy::too_many_arguments, reason = "what the row shows and binds")]
 pub fn choices(
     ui: &Ui,
     settings: &gio::Settings,
@@ -235,14 +235,16 @@ pub fn button_row(icon_name: Option<&str>, title: String, pressed: Message) -> V
     let title = label(title)
         .font(meridian_toolkit::HEADING_FONT)
         .align(Align::Center, Align::Center);
-    overlay([row(icon.into_iter().chain([title]))
-        .spacing(6.0)
-        .align(Align::Center, Align::Center)
-        .margin(Sides {
-            left: 14.0,
-            right: 14.0,
-            ..Sides::default()
-        })])
+    overlay![
+        row![..icon, title]
+            .spacing(6.0)
+            .align(Align::Center, Align::Center)
+            .margin(Sides {
+                left: 14.0,
+                right: 14.0,
+                ..Sides::default()
+            })
+    ]
     .least(0.0, BUTTON_ROW)
     .hovered_fill(paint::LIST_ROW_HOVER)
     .pressed_fill(paint::LIST_ROW_PRESSED)
@@ -292,20 +294,22 @@ pub fn text_row(
 
 /// A row showing a property: its `title` small and dim over its `value`.
 pub fn property_row(title: String, value: String) -> View<Message> {
-    overlay([column([
-        label(title)
-            .font(meridian_toolkit::SMALL_FONT)
-            .opacity(meridian_toolkit::style::DIM)
-            .align(Align::Start, Align::Center),
-        label(value).wrap().align(Align::Start, Align::Center),
-    ])
-    .spacing(2.0)
-    .margin(Sides {
-        top: 8.0,
-        right: 14.0,
-        bottom: 8.0,
-        left: 14.0,
-    })])
+    overlay![
+        column![
+            label(title)
+                .font(meridian_toolkit::SMALL_FONT)
+                .opacity(meridian_toolkit::style::DIM)
+                .align(Align::Start, Align::Center),
+            label(value).wrap().align(Align::Start, Align::Center),
+        ]
+        .spacing(2.0)
+        .margin(Sides {
+            top: 8.0,
+            right: 14.0,
+            bottom: 8.0,
+            left: 14.0,
+        })
+    ]
     .least(0.0, 50.0)
 }
 
@@ -324,14 +328,16 @@ pub enum Pill {
 
 /// A rounded button with `text`.
 pub fn pill(text: String, kind: Pill) -> View<Message> {
-    let button = overlay([label(text)
-        .font(meridian_toolkit::HEADING_FONT)
-        .align(Align::Center, Align::Center)
-        .margin(Sides {
-            left: PILL_SIDES,
-            right: PILL_SIDES,
-            ..Sides::default()
-        })])
+    let button = overlay![
+        label(text)
+            .font(meridian_toolkit::HEADING_FONT)
+            .align(Align::Center, Align::Center)
+            .margin(Sides {
+                left: PILL_SIDES,
+                right: PILL_SIDES,
+                ..Sides::default()
+            })
+    ]
     .least(0.0, PILL)
     .radius(PILL / 2.0);
     match kind {
@@ -349,7 +355,7 @@ const ROW_BUTTON: f32 = 34.0;
 /// A flat round button with an icon, at the end of a row, `tooltip` saying
 /// what pressing it does.
 pub fn row_button(icon: &str, tooltip: &str, pressed: Message) -> View<Message> {
-    overlay([meridian_toolkit::icon(icon, 16.0).align(Align::Center, Align::Center)])
+    overlay![meridian_toolkit::icon(icon, 16.0).align(Align::Center, Align::Center)]
         .least(ROW_BUTTON, ROW_BUTTON)
         .radius(ROW_BUTTON / 2.0)
         .hovered_fill(Paint::Current(0.07))
@@ -361,14 +367,16 @@ pub fn row_button(icon: &str, tooltip: &str, pressed: Message) -> View<Message> 
 
 /// A button with `text`, at the end of a row.
 pub fn text_button(text: String) -> View<Message> {
-    overlay([label(text)
-        .font(meridian_toolkit::HEADING_FONT)
-        .align(Align::Center, Align::Center)
-        .margin(Sides {
-            left: 10.0,
-            right: 10.0,
-            ..Sides::default()
-        })])
+    overlay![
+        label(text)
+            .font(meridian_toolkit::HEADING_FONT)
+            .align(Align::Center, Align::Center)
+            .margin(Sides {
+                left: 10.0,
+                right: 10.0,
+                ..Sides::default()
+            })
+    ]
     .least(0.0, ROW_BUTTON)
     .radius(8.0)
     .fill(Paint::Current(0.1))
@@ -411,7 +419,7 @@ pub fn time(ui: &Ui, settings: &gio::Settings, key: &'static str) -> View<Messag
         )
         .key(part)
     };
-    row([
+    row![
         part(
             "hour",
             hour,
@@ -425,8 +433,9 @@ pub fn time(ui: &Ui, settings: &gio::Settings, key: &'static str) -> View<Messag
             Steps::new(0.0, 59.0, 5.0).wrapping(),
             |minute, minutes| minutes / 60 * 60 + minute,
         ),
-    ])
+    ]
     .spacing(4.0)
+    .into()
 }
 
 /// The name and icon of the app listed by `id`: from its entry while it is

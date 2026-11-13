@@ -5,6 +5,7 @@
 //! networks libvirt keeps, and the proxy; and `NetworkManager` as the Wi-Fi
 //! page reads it too.
 
+use meridian_toolkit::Widget;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
@@ -318,11 +319,7 @@ impl Page for Network {
                     "",
                     "",
                     None,
-                    [boxed_list(
-                        false,
-                        None,
-                        links.into_iter().map(|link| link_row(link)),
-                    )],
+                    [boxed_list(false, None, links.into_iter().map(link_row))],
                 )
                 .key("links"),
             );
@@ -342,9 +339,8 @@ impl Page for Network {
                     gettext("VPN"),
                     "",
                     import,
-                    (!snapshot.vpns.is_empty()).then(|| {
-                        boxed_list(false, None, snapshot.vpns.iter().map(|vpn| vpn_row(vpn)))
-                    }),
+                    (!snapshot.vpns.is_empty())
+                        .then(|| boxed_list(false, None, snapshot.vpns.iter().map(vpn_row))),
                 )
                 .key("vpn"),
             );
@@ -352,7 +348,7 @@ impl Page for Network {
         groups.extend(self.tailscale.group(ui));
         groups.extend(self.proxy.as_ref().map(|proxy| proxy.group(ui)));
         groups.extend(self.virtual_networks.group(ui));
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
@@ -440,8 +436,8 @@ fn link_row(link: &Link) -> View<Shown> {
     action_row(
         link.title(),
         link.status(),
-        [icon(link.icon(), 16.0)],
-        [row(suffixes).spacing(SUFFIX_SPACING)],
+        [icon(link.icon(), 16.0).into()],
+        [row(suffixes).spacing(SUFFIX_SPACING).into()],
         sensitive.then(|| Shown::Network(Message::Link(link.path.clone(), !link.on()))),
     )
     .key(link.path.clone())
@@ -452,14 +448,15 @@ fn vpn_row(vpn: &Vpn) -> View<Shown> {
     action_row(
         vpn.name.clone(),
         "",
-        [icon("network-vpn-symbolic", 16.0)],
-        [row([
+        [icon("network-vpn-symbolic", 16.0).into()],
+        [row![
             details_button(&vpn.path, &vpn.name, in_use),
             switch(vpn.active.is_some())
                 .align(Align::Center, Align::Center)
                 .key("switch"),
-        ])
-        .spacing(SUFFIX_SPACING)],
+        ]
+        .spacing(SUFFIX_SPACING)
+        .into()],
         Some(Shown::Network(Message::Vpn(
             vpn.path.clone(),
             vpn.active.clone(),

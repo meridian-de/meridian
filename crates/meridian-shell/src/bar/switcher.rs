@@ -12,6 +12,7 @@
 //! button opens the overview, and the wheel goes through the workspaces.
 //! A finger does nothing but open the overview and close it.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_i18n::{gettext, gettext_f};
@@ -140,12 +141,12 @@ impl Bars {
                 segment(output, workspace, body, opened, opens, tall)
             });
         let (left, wheeled) = (output.clone(), output.clone());
-        let pill = overlay([row(segments).margin(Sides {
+        let pill = overlay![row(segments).margin(Sides {
             top: 0.0,
             right: PILL_SIDES,
             bottom: 0.0,
             left: PILL_SIDES,
-        })])
+        })]
         .least(0.0, tall)
         .animate(SPRING)
         .on_pointer(move |at| {
@@ -182,7 +183,7 @@ impl Bars {
         .spacing(ICON_SPACING)
         .align(Align::Center, Align::Center);
         let width = capsule_width(residents.len()).max(least);
-        let capsule = overlay([content])
+        let capsule = overlay![content]
             .least(width, CAPSULE_HEIGHT)
             .radius(CAPSULE_HEIGHT / 2.0)
             .clip()
@@ -218,7 +219,7 @@ impl Bars {
             |app| gio::prelude::AppInfoExt::name(app).to_string(),
         );
         let focus = Message::Switcher(Event::Focus(resident.windows[0].id));
-        let icon = overlay([face.align(Align::Center, Align::Center)])
+        let icon = overlay![face.align(Align::Center, Align::Center)]
             .least(ICON_ROOM, ICON_ROOM)
             .radius(ICON_ROOM / 4.0)
             .flat_control()
@@ -357,14 +358,15 @@ fn segment(
 ) -> View<Message> {
     let (on, name) = (output.to_owned(), workspace.name.clone());
     let rested = Message::Rested(on.clone(), name.clone());
-    let segment = overlay([body
-        .margin(Sides {
+    let segment = overlay![
+        body.margin(Sides {
             top: 0.0,
             right: DOT_SIDES,
             bottom: 0.0,
             left: DOT_SIDES,
         })
-        .align(Align::Center, Align::Center)])
+        .align(Align::Center, Align::Center)
+    ]
     .least(0.0, tall);
     // A dot is taken all along its room.
     let segment = if opened {
@@ -397,7 +399,7 @@ fn dot(workspace: &Workspace, holding: bool, long: bool) -> View<Message> {
         Paint::Current(EMPTY)
     };
     let width = if long { LONG } else { DOT };
-    overlay::<Message>([])
+    overlay(Vec::<View<Message>>::new())
         .least(width, DOT)
         .radius(DOT / 2.0)
         .pulses(workspace.urgent && !workspace.active)
@@ -417,12 +419,14 @@ fn stream_dot(workspace: &Workspace) -> View<Message> {
     } else {
         (DOT, Paint::Current(HOLDING))
     };
-    overlay([overlay::<Message>([])
-        .least(width, DOT)
-        .radius(DOT / 2.0)
-        .fill(fill)
-        .animate(SPRING)
-        .align(Align::Center, Align::Center)])
+    overlay![
+        overlay(Vec::<View<Message>>::new())
+            .least(width, DOT)
+            .radius(DOT / 2.0)
+            .fill(fill)
+            .animate(SPRING)
+            .align(Align::Center, Align::Center)
+    ]
     .least(width + 2.0 * RING_REACH, DOT + 2.0 * RING_REACH)
     .radius(DOT / 2.0 + RING_REACH)
     .border(RING, accent)

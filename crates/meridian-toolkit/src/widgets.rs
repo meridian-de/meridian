@@ -1,0 +1,392 @@
+//! The widgets with something of their own to be told, each a type with
+//! its own methods beside the [`Widget`] ones. Each turns into the
+//! [`View`] that containers take.
+
+use std::{hash::Hash, ops::Range};
+
+use meridian_motion::Spring;
+
+use crate::{
+    entry::Secret,
+    view::{Paint, View, Widget},
+};
+
+macro_rules! widget {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[must_use]
+        pub struct $name<M>(pub(crate) View<M>);
+
+        impl<M> From<$name<M>> for View<M> {
+            fn from(widget: $name<M>) -> Self {
+                widget.0
+            }
+        }
+
+        impl<M> Widget for $name<M> {
+            type Message = M;
+
+            fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+                Self(change(self.0))
+            }
+        }
+    };
+}
+
+widget!(
+    /// Views side by side, from [`crate::row()`] or [`crate::row!`].
+    Row
+);
+widget!(
+    /// Views one under the other, from [`crate::column()`] or
+    /// [`crate::column!`].
+    Column
+);
+widget!(
+    /// Views in cells of columns and rows, from [`crate::grid()`].
+    Grid
+);
+widget!(
+    /// Views in columns all as wide, each in turn under the shortest, from
+    /// [`crate::columns()`].
+    Columns
+);
+widget!(
+    /// A grid of cells made only while they are in sight, from
+    /// [`crate::lazy_grid()`].
+    LazyGrid
+);
+widget!(
+    /// A view moved along an axis by the fingers, the wheel or a fling,
+    /// from [`crate::scroll()`].
+    Scroll
+);
+widget!(
+    /// Pages side by side, one showing at a time, from [`crate::pages()`].
+    Pages
+);
+widget!(
+    /// The one of its views keyed as shown, from [`crate::stack()`].
+    Stack
+);
+widget!(
+    /// Text, from [`crate::label()`].
+    Label
+);
+widget!(
+    /// An icon, from [`crate::icon()`], [`crate::themed_icon()`] or
+    /// [`crate::gio_icon()`].
+    Icon
+);
+widget!(
+    /// A text field, from [`crate::entry()`] or [`crate::secret_entry()`].
+    Entry
+);
+
+impl<M> Row<M> {
+    /// Room between its views.
+    pub fn spacing(self, spacing: f32) -> Self {
+        Self(self.0.spacing(spacing))
+    }
+
+    /// Its views each as wide as the widest.
+    pub fn homogeneous(self) -> Self {
+        Self(self.0.homogeneous())
+    }
+}
+
+impl<M> Column<M> {
+    /// Room between its views.
+    pub fn spacing(self, spacing: f32) -> Self {
+        Self(self.0.spacing(spacing))
+    }
+
+    /// Its views each as tall as the tallest.
+    pub fn homogeneous(self) -> Self {
+        Self(self.0.homogeneous())
+    }
+}
+
+impl<M> Grid<M> {
+    /// Room between its columns and between its rows.
+    pub fn spacing(self, spacing: f32) -> Self {
+        Self(self.0.spacing(spacing))
+    }
+
+    /// Room between its columns, and between its rows.
+    pub fn grid_spacing(self, columns: f32, rows: f32) -> Self {
+        Self(self.0.grid_spacing(columns, rows))
+    }
+
+    /// Its columns each as wide as the widest, and its rows as tall as the
+    /// tallest.
+    pub fn homogeneous(self) -> Self {
+        Self(self.0.homogeneous())
+    }
+
+    /// Its columns each as wide as the widest, or its rows each as tall as
+    /// the tallest.
+    pub fn grid_homogeneous(self, columns: bool, rows: bool) -> Self {
+        Self(self.0.grid_homogeneous(columns, rows))
+    }
+}
+
+impl<M> Columns<M> {
+    /// Room between its columns and between the views in each.
+    pub fn spacing(self, spacing: f32) -> Self {
+        Self(self.0.spacing(spacing))
+    }
+
+    /// Room between its columns, and between the views in each.
+    pub fn grid_spacing(self, columns: f32, views: f32) -> Self {
+        Self(self.0.grid_spacing(columns, views))
+    }
+}
+
+impl<M> LazyGrid<M> {
+    /// Room between its columns and between its rows.
+    pub fn spacing(self, spacing: f32) -> Self {
+        Self(self.0.spacing(spacing))
+    }
+
+    /// Room between its columns, and between its rows.
+    pub fn grid_spacing(self, columns: f32, rows: f32) -> Self {
+        Self(self.0.grid_spacing(columns, rows))
+    }
+
+    /// Its columns as many as fit, between `least` and `most`, its cells
+    /// widened to fill the room it is given.
+    pub fn fit_columns(self, least: usize, most: usize) -> Self {
+        Self(self.0.fit_columns(least, most))
+    }
+
+    /// Moves the scroll view it is in to show its cell `index` first, each
+    /// time `generation` is another.
+    pub fn scrolled_to(self, index: usize, generation: impl Hash) -> Self {
+        Self(self.0.scrolled_to(index, generation))
+    }
+
+    /// Moves the scroll view it is in as little as shows its cells from
+    /// `first` to `last`, each time `generation` is another.
+    pub fn brought_into_sight(self, first: usize, last: usize, generation: impl Hash) -> Self {
+        Self(self.0.brought_into_sight(first, last, generation))
+    }
+}
+
+impl<M> Scroll<M> {
+    /// As long along its axis as its content asks, up to `most`, scrolling
+    /// only past that.
+    pub fn grows_to(self, most: f32) -> Self {
+        Self(self.0.grows_to(most))
+    }
+
+    /// Has the component told what `scrolled` makes of how far its content
+    /// is moved back, as it shows and each time that changes; while it
+    /// glides, where it glides to.
+    pub fn on_scrolled(self, scrolled: impl Fn(f32) -> M + 'static) -> Self {
+        Self(self.0.on_scrolled(scrolled))
+    }
+}
+
+impl<M> Pages<M> {
+    /// Turned to the page at `index`, on the compositor's spring, each time
+    /// it is another than described before; at once as they first show.
+    pub fn showing(self, index: usize) -> Self {
+        Self(self.0.showing(index))
+    }
+
+    /// Has the component told what `turned` makes of the page they come to
+    /// rest on, each time it is another.
+    pub fn on_turned(self, turned: impl Fn(usize) -> M + 'static) -> Self {
+        Self(self.0.on_turned(turned))
+    }
+}
+
+impl<M> Stack<M> {
+    /// The view shown fading in on `spring` as the one it replaces fades
+    /// out, whether that is hidden or taken off it.
+    pub fn crossfade(self, spring: Spring) -> Self {
+        Self(self.0.crossfade(spring))
+    }
+}
+
+impl<M> Label<M> {
+    /// Its font, as the session's settings describe fonts.
+    pub fn font(self, font: impl Into<String>) -> Self {
+        Self(self.0.font(font))
+    }
+
+    /// Its color, in place of the foreground it is in.
+    pub fn color(self, paint: impl Into<Paint>) -> Self {
+        Self(self.0.color(paint))
+    }
+
+    /// The bytes of its text in `ranges` drawn as links, a press on one
+    /// telling what `pressed` makes of its place among them, in place of
+    /// what a press on the view under it tells.
+    pub fn links(self, ranges: Vec<Range<usize>>, pressed: impl Fn(usize) -> M + 'static) -> Self {
+        Self(self.0.links(ranges, pressed))
+    }
+
+    /// Cut short with an ellipsis when it has less room than it needs, so
+    /// that it can be given less.
+    pub fn ellipsize(self) -> Self {
+        Self(self.0.ellipsize())
+    }
+
+    /// Cut short as [`Label::ellipsize`] cuts it, but in its middle, as a
+    /// file's name keeps its extension.
+    pub fn ellipsize_in_middle(self) -> Self {
+        Self(self.0.ellipsize_in_middle())
+    }
+
+    /// Wrapped to the width it is given, between words, and inside a word
+    /// wider than that, taking as many lines as it needs.
+    pub fn wrap(self) -> Self {
+        Self(self.0.wrap())
+    }
+
+    /// Wrapped as [`Label::wrap`] wraps it, each line centered along the
+    /// widest.
+    pub fn centred(self) -> Self {
+        Self(self.0.centred())
+    }
+
+    /// As large as `largest` pixels, or smaller by as much as its line is
+    /// wider than it is high: a word or two fill a square so.
+    pub fn fitting(self, largest: f32) -> Self {
+        Self(self.0.fitting(largest))
+    }
+
+    /// Taking no more than `width` when it is given what it asks for, cut
+    /// short or wrapped there as it is to be, else as wide as it cannot be
+    /// narrower than.
+    pub fn at_most(self, width: f32) -> Self {
+        Self(self.0.at_most(width))
+    }
+
+    /// Wrapped, and broken only between words, a word wider than its line
+    /// cut short there with an ellipsis, as a title is.
+    pub fn whole_words(self) -> Self {
+        Self(self.0.whole_words())
+    }
+
+    /// Wrapped in at most `most` lines, the last cut short with an
+    /// ellipsis when text is left over.
+    pub fn lines(self, most: usize) -> Self {
+        Self(self.0.lines(most))
+    }
+}
+
+impl<M> Icon<M> {
+    /// The color of a symbolic icon, in place of the foreground it is in.
+    pub fn color(self, paint: impl Into<Paint>) -> Self {
+        Self(self.0.color(paint))
+    }
+}
+
+impl<M> Entry<M> {
+    /// The font of its text, as the session's settings describe fonts.
+    pub fn font(self, font: impl Into<String>) -> Self {
+        Self(self.0.font(font))
+    }
+
+    /// The color of its text, in place of the foreground it is in.
+    pub fn color(self, paint: impl Into<Paint>) -> Self {
+        Self(self.0.color(paint))
+    }
+
+    /// Its text in the middle of its place while it fits there.
+    pub fn centred(self) -> Self {
+        Self(self.0.centred())
+    }
+
+    /// What it shows, dimmed, while it is empty.
+    pub fn placeholder(self, text: impl Into<String>) -> Self {
+        Self(self.0.placeholder(text))
+    }
+
+    /// Asking for digits, which input methods are told, so that on-screen
+    /// keys show a number pad.
+    pub fn digits(self) -> Self {
+        Self(self.0.digits())
+    }
+
+    /// Has the component told what `edited` makes of its text each time it
+    /// is edited.
+    pub fn on_input(self, edited: impl Fn(String) -> M + 'static) -> Self {
+        Self(self.0.on_input(edited))
+    }
+
+    /// Has the component told what `edited` makes of a secret field's text
+    /// each time it is edited, kept secret.
+    pub fn on_secret_input(self, edited: impl Fn(Secret) -> M + 'static) -> Self {
+        Self(self.0.on_secret_input(edited))
+    }
+
+    /// Has the component told `message` when Enter is pressed in it.
+    pub fn on_submit(self, message: M) -> Self {
+        Self(self.0.on_submit(message))
+    }
+
+    /// Shows what a secret field holds as it is, in place of dots, while
+    /// `revealed`: it is still never copied out or told to input methods.
+    pub fn revealed(self, revealed: bool) -> Self {
+        Self(self.0.revealed(revealed))
+    }
+}
+
+/// Gathers the views of a [`crate::row!`], [`crate::column!`] or
+/// [`crate::overlay!`] into `views`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __views {
+    ($views:ident;) => {};
+    ($views:ident; .. $many:expr $(, $($rest:tt)*)?) => {
+        $views.extend(::std::iter::IntoIterator::into_iter($many).map($crate::View::from));
+        $crate::__views!($views; $($($rest)*)?);
+    };
+    ($views:ident; $one:expr $(, $($rest:tt)*)?) => {
+        $views.extend([$crate::View::from($one)]);
+        $crate::__views!($views; $($($rest)*)?);
+    };
+}
+
+/// A [`Row`] of widgets of any kinds; one written after `..` stands for
+/// each widget of an iterator or an `Option`, as in
+/// `row![..icon, label(name), ..suffixes]`.
+#[macro_export]
+macro_rules! row {
+    ($($children:tt)*) => {
+        $crate::row({
+            let mut views = ::std::vec::Vec::<$crate::View<_>>::new();
+            $crate::__views!(views; $($children)*);
+            views
+        })
+    };
+}
+
+/// A [`Column`] of widgets of any kinds, as [`crate::row!`] takes them.
+#[macro_export]
+macro_rules! column {
+    ($($children:tt)*) => {
+        $crate::column({
+            let mut views = ::std::vec::Vec::<$crate::View<_>>::new();
+            $crate::__views!(views; $($children)*);
+            views
+        })
+    };
+}
+
+/// An overlay of widgets of any kinds, the last on top, as
+/// [`crate::row!`] takes them.
+#[macro_export]
+macro_rules! overlay {
+    ($($children:tt)*) => {
+        $crate::overlay({
+            let mut views = ::std::vec::Vec::<$crate::View<_>>::new();
+            $crate::__views!(views; $($children)*);
+            views
+        })
+    };
+}

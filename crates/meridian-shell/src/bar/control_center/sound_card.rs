@@ -4,6 +4,7 @@
 //! app playing. A tap beside it, Escape or going home closes it.
 
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Spring, Surface, View,
     column, label, layer, overlay, row, scroll,
@@ -59,7 +60,10 @@ impl Bars {
         let (volume, silent) = self.center.volume()?;
         let audio = self.center.services.audio.as_ref();
         let tile = |controls: Vec<View<Message>>| {
-            slider_tile(self.tiles(), vec![row(controls).spacing(ROW_SPACING)])
+            slider_tile(
+                self.tiles(),
+                vec![row(controls).spacing(ROW_SPACING).into()],
+            )
         };
         let mut list = vec![
             heading(&gettext("Output"), None),
@@ -83,16 +87,18 @@ impl Bars {
         let height = shown.map_or(0.0, |shown| shown.height as f32);
         let most = height - 2.0 * EDGE - CARD_PADDING.top - CARD_PADDING.bottom - TITLE - SPACING;
         let width = self.card_across(&output);
-        let card = overlay([column([
-            label(gettext("Sound"))
-                .font(PAGE_TITLE_FONT)
-                .ellipsize()
-                .least(0.0, TITLE)
-                .align(Align::Start, Align::Center),
-            scroll(Axis::Down, column(list).spacing(LIST_SPACING)).grows_to(most.max(0.0)),
-        ])
-        .spacing(SPACING)
-        .margin(CARD_PADDING)])
+        let card = overlay![
+            column![
+                label(gettext("Sound"))
+                    .font(PAGE_TITLE_FONT)
+                    .ellipsize()
+                    .least(0.0, TITLE)
+                    .align(Align::Start, Align::Center),
+                scroll(Axis::Down, column(list).spacing(LIST_SPACING)).grows_to(most.max(0.0)),
+            ]
+            .spacing(SPACING)
+            .margin(CARD_PADDING)
+        ]
         .least(width, 0.0)
         .most_across(width)
         .radius(CARD_RADIUS)
@@ -100,7 +106,7 @@ impl Bars {
         .holds_presses()
         .align(Align::Center, Align::Center);
         let close = Message::Center(Event::CloseSoundCard);
-        let root = overlay([card])
+        let root = overlay![card]
             .fill([0.0, 0.0, 0.0, DIMMED])
             .on_press(close.clone())
             .on_key(move |keystroke| {

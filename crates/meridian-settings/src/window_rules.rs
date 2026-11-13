@@ -2,6 +2,7 @@
 //! follows from `window-rules` as each window opens. A rule can take the
 //! app of a window open, which meridian lists on its control socket.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -429,7 +430,7 @@ impl Page for Rules {
 
     fn view(&self, _: &Ui) -> View<Shown> {
         let Some(settings) = &self.settings else {
-            return preferences_page([]);
+            return preferences_page([]).into();
         };
         let rows: Vec<View<Shown>> = rules(settings)
             .into_iter()
@@ -465,6 +466,7 @@ impl Page for Rules {
             (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
         )
         .key("rules")])
+        .into()
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
@@ -730,7 +732,6 @@ impl Page for Rules {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "what the row shows and tells")]
 fn either(
     ui: &Ui,
     id: &str,
@@ -762,7 +763,7 @@ fn either(
 
 fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
     let list = match windows {
-        None => overlay([meridian_toolkit::spinner().align(Align::Center, Align::Center)])
+        None => overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
             .least(0.0, 48.0),
         Some([]) => label(gettext("No Windows"))
             .opacity(DIM)
@@ -771,7 +772,8 @@ fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
                 top: 12.0,
                 bottom: 12.0,
                 ..Sides::default()
-            }),
+            })
+            .into(),
         Some(windows) => column(windows.iter().map(|window| {
             let title = if window.title.is_empty() {
                 window.app_id.clone()
@@ -786,20 +788,22 @@ fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
                     &[("app", &window.app_id), ("tag", &window.tag)],
                 )
             };
-            overlay([column([
-                label(title).ellipsize().align(Align::Start, Align::Center),
-                label(subtitle)
-                    .font(meridian_toolkit::SMALL_FONT)
-                    .opacity(DIM)
-                    .ellipsize()
-                    .align(Align::Start, Align::Center),
-            ])
-            .align(Align::Fill, Align::Center)
-            .margin(Sides {
-                left: 12.0,
-                right: 12.0,
-                ..Sides::default()
-            })])
+            overlay![
+                column![
+                    label(title).ellipsize().align(Align::Start, Align::Center),
+                    label(subtitle)
+                        .font(meridian_toolkit::SMALL_FONT)
+                        .opacity(DIM)
+                        .ellipsize()
+                        .align(Align::Start, Align::Center),
+                ]
+                .align(Align::Fill, Align::Center)
+                .margin(Sides {
+                    left: 12.0,
+                    right: 12.0,
+                    ..Sides::default()
+                })
+            ]
             .least(0.0, 50.0)
             .radius(6.0)
             .hovered_fill(paint::ROW_HOVER)
@@ -809,7 +813,8 @@ fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
                 Shown::WindowRules(Message::Picked(window.clone())),
             ])))
         }))
-        .arrows(),
+        .arrows()
+        .into(),
     };
     popover_card(
         meridian_toolkit::scroll(meridian_toolkit::Axis::Down, list)

@@ -2,6 +2,7 @@
 //! program describes, in the shell's own look, and what is done with them
 //! told to the program.
 
+use meridian_toolkit::Widget;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -353,7 +354,7 @@ impl<M: Clone + 'static> Applet<M> {
     fn card(&self) -> Option<View<M>> {
         let state = self.program.state();
         let card = state.card.as_ref()?;
-        let mut shown = Vec::new();
+        let mut shown: Vec<View<_>> = Vec::new();
         let title = card.get("title").and_then(Value::as_str);
         let busy = card.get("busy").and_then(Value::as_bool) == Some(true);
         let buttons = card
@@ -361,23 +362,25 @@ impl<M: Clone + 'static> Applet<M> {
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
         if busy || !buttons.is_empty() {
-            let mut heading = vec![
+            let mut heading: Vec<View<_>> = vec![
                 label(title.unwrap_or_default())
                     .font(HEADING_FONT)
                     .expand(true, false)
-                    .align(Align::Start, Align::Center),
+                    .align(Align::Start, Align::Center)
+                    .into(),
             ];
             if busy {
                 heading.push(spinner().align(Align::Center, Align::Center));
             }
             heading.extend(buttons.iter().map(|button| self.title_button(button)));
-            shown.push(row(heading).spacing(BUTTONS_SPACING).key("title"));
+            shown.push(row(heading).spacing(BUTTONS_SPACING).key("title").into());
         } else if let Some(title) = title {
             shown.push(
                 label(title)
                     .font(HEADING_FONT)
                     .align(Align::Start, Align::Center)
-                    .key("title"),
+                    .key("title")
+                    .into(),
             );
         }
         for (at, part) in parts(card).enumerate() {
@@ -391,7 +394,12 @@ impl<M: Clone + 'static> Applet<M> {
                 shown.push(part_shown.key((at, text(part, "type"), text(part, "id"))));
             }
         }
-        Some(column(shown).spacing(CARD_SPACING).least(CARD_LEAST, 0.0))
+        Some(
+            column(shown)
+                .spacing(CARD_SPACING)
+                .least(CARD_LEAST, 0.0)
+                .into(),
+        )
     }
 
     fn part(&self, part: &Value) -> Option<View<M>> {
@@ -416,7 +424,8 @@ impl<M: Clone + 'static> Applet<M> {
                     button(text(described, "label"), pressed)
                 }))
             .spacing(BUTTONS_SPACING)
-            .homogeneous(),
+            .homogeneous()
+            .into(),
             "separator" => empty().least(0.0, 1.0).fill(Paint::Current(LINE)),
             "list" => column(
                 part.get("items")
@@ -426,16 +435,17 @@ impl<M: Clone + 'static> Applet<M> {
                     .map(|item| {
                         let picked = self
                             .pressed(item, Event::Picked(id.clone(), text(item, "id").to_owned()));
-                        overlay([
+                        overlay![
                             words(text(item, "title"), DEFAULT_FONT, text(item, "subtitle"))
                                 .margin(ITEM_PADDING),
-                        ])
+                        ]
                         .radius(ITEM_RADIUS)
                         .flat_control()
                         .on_press(picked)
                     }),
             )
-            .spacing(LIST_SPACING),
+            .spacing(LIST_SPACING)
+            .into(),
             kind if kind == "label" || part.get("text").is_some() => {
                 let mut shown = label(text(part, "text"))
                     .wrap()
@@ -444,9 +454,9 @@ impl<M: Clone + 'static> Applet<M> {
                     shown = shown.foreground(level.text());
                 }
                 match text(part, "style") {
-                    "title" => shown.font(HEADING_FONT),
-                    "dim" => shown.opacity(DIM),
-                    _ => shown,
+                    "title" => shown.font(HEADING_FONT).into(),
+                    "dim" => shown.opacity(DIM).into(),
+                    _ => shown.into(),
                 }
             }
             _ => return None,
@@ -471,7 +481,11 @@ impl<M: Clone + 'static> Applet<M> {
                         .align(Align::Center, Align::Center),
                 );
             }
-            name => shown.push(icon(name, icon_size).align(Align::Center, Align::Center)),
+            name => shown.push(
+                icon(name, icon_size)
+                    .align(Align::Center, Align::Center)
+                    .into(),
+            ),
         }
         shown.push(
             words(text(part, "title"), title_font, text(part, "subtitle")).expand(true, false),
@@ -483,7 +497,7 @@ impl<M: Clone + 'static> Applet<M> {
             if let Some(level) = level(part) {
                 value = value.foreground(level.text());
             }
-            shown.push(value);
+            shown.push(value.into());
         }
         if let Some(active) = part.get("switch").and_then(Value::as_bool) {
             shown.push(
@@ -495,7 +509,7 @@ impl<M: Clone + 'static> Applet<M> {
                     .align(Align::End, Align::Center),
             );
         }
-        row(shown).spacing(ROW_SPACING)
+        row(shown).spacing(ROW_SPACING).into()
     }
 
     fn slider(&self, part: &Value) -> View<M> {
@@ -536,9 +550,9 @@ impl<M: Clone + 'static> Applet<M> {
     }
 
     fn title_button(&self, button: &Value) -> View<M> {
-        let shown = overlay([
+        let shown = overlay![
             icon(text(button, "icon"), TITLE_BUTTON_ICON).align(Align::Center, Align::Center)
-        ])
+        ]
         .least(TITLE_BUTTON, TITLE_BUTTON)
         .radius(TITLE_BUTTON / 2.0)
         .flat_control()
@@ -632,7 +646,7 @@ fn described_sections<M>(
 
 /// `content` on a card as an applet's card is, from a bar or a dock.
 pub fn applet_card<M: 'static>(content: View<M>) -> View<M> {
-    menu_card(overlay([content.margin(Sides::all(CARD_PADDING))]))
+    menu_card(overlay![content.margin(Sides::all(CARD_PADDING))])
 }
 
 /// The meter a program draws under its icon, `width` across: how full in
@@ -640,21 +654,23 @@ pub fn applet_card<M: 'static>(content: View<M>) -> View<M> {
 pub fn gauge<M: 'static>(gauge: super::Gauge, width: f32, height: f32) -> View<M> {
     let paint = gauge.level.map_or(Paint::Current(1.0), Level::text);
     let bar = |share: f32| empty().least(width * share, height).radius(height / 2.0);
-    overlay([
+    overlay![
         bar(1.0).fill(Paint::Current(GAUGE_TRACK)),
         bar(gauge.share)
             .fill(paint)
             .align(Align::Start, Align::Center),
-    ])
+    ]
     .least(width, height)
 }
 
 fn button<M: 'static>(words: &str, pressed: M) -> View<M> {
-    overlay([label(words)
-        .font(HEADING_FONT)
-        .ellipsize()
-        .align(Align::Center, Align::Center)
-        .margin(BUTTON_PADDING)])
+    overlay![
+        label(words)
+            .font(HEADING_FONT)
+            .ellipsize()
+            .align(Align::Center, Align::Center)
+            .margin(BUTTON_PADDING)
+    ]
     .least(0.0, BUTTON)
     .radius(BUTTON / 2.0)
     .control(true)
@@ -685,13 +701,13 @@ fn graph_of<M: 'static>(part: &Value) -> View<M> {
         return shown;
     };
     let across = 1.0 - (guide / ceiling) as f32;
-    overlay([
+    overlay![
         shown,
         path(
             vec![Segment::Move(0.0, across), Segment::Line(1.0, across)],
             Trace::Line(GUIDE_WIDTH, Paint::Current(GUIDE_OPACITY)),
         ),
-    ])
+    ]
 }
 
 fn level(part: &Value) -> Option<Level> {
@@ -714,7 +730,7 @@ fn words<M>(title: &str, font: &str, subtitle: &str) -> View<M> {
                 .align(Align::Start, Align::Center),
         );
     }
-    column(lines).align(Align::Fill, Align::Center)
+    column(lines).align(Align::Fill, Align::Center).into()
 }
 
 fn parts(card: &Value) -> impl Iterator<Item = &Value> {

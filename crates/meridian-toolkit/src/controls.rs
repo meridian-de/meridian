@@ -7,6 +7,7 @@ use meridian_canvas::{Color, Contrast, Point};
 use meridian_motion::Spring;
 use meridian_style::{Card, Scheme, Shadow, Style, Tier};
 
+use crate::Widget;
 use crate::access::Role;
 use crate::haptics::Feel;
 use crate::paint;
@@ -45,7 +46,9 @@ pub fn swatch<M>(color: Color) -> View<M> {
 /// The symbolic icon `name`, `size` pixels across, fading into another
 /// put in its place.
 pub fn symbol<M>(name: &str, size: f32) -> View<M> {
-    stack(name, [icon(name, size).key(name)]).crossfade(Spring::QUICK)
+    stack(name, [icon(name, size).key(name)])
+        .crossfade(Spring::QUICK)
+        .into()
 }
 
 /// How full something is, `level` of `top`: a faint pill filled in the
@@ -155,12 +158,13 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
             }))
             .animate(Spring::QUICK),
     );
-    let mut inside = vec![overlay([fill]).margin(Sides::all(BATTERY_INSET))];
+    let mut inside = vec![crate::overlay![fill].margin(Sides::all(BATTERY_INSET))];
     if charge.written {
         inside.push(
             label(format!("{}", (level * 100.0).round()))
                 .font(BATTERY_FONT)
-                .align(Align::Center, Align::Center),
+                .align(Align::Center, Align::Center)
+                .into(),
         );
     }
     let body = overlay(inside)
@@ -191,7 +195,7 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
             .align(Align::Start, Align::Center),
         ));
     }
-    row(parts).spacing(1.0)
+    row(parts).spacing(1.0).into()
 }
 
 /// How far something has got, `fraction` of the way: a faint pill filled
@@ -199,10 +203,12 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
 pub fn progress<M>(fill: impl Into<Paint>, fraction: f32) -> View<M> {
     let round = PROGRESS / 2.0;
     let fraction = fraction.clamp(0.0, 1.0);
-    overlay([empty()
-        .share_across(fraction)
-        .radius(round)
-        .fill(fill.into())])
+    crate::overlay![
+        empty()
+            .share_across(fraction)
+            .radius(round)
+            .fill(fill.into())
+    ]
     .least(PROGRESS_LEAST, PROGRESS)
     .radius(round)
     .fill(Paint::Current(PROGRESS_TRACK))
@@ -213,12 +219,14 @@ pub fn progress<M>(fill: impl Into<Paint>, fraction: f32) -> View<M> {
 /// One choice among others: a faint ring, or, chosen, a disc in the
 /// accent with a dot in it.
 pub fn radio<M>(chosen: bool) -> View<M> {
-    let disc = overlay([empty()
-        .least(RADIO_DOT, RADIO_DOT)
-        .radius(RADIO_DOT / 2.0)
-        .fill(Paint::Current(1.0))
-        .align(Align::Center, Align::Center)
-        .opacity(if chosen { 1.0 } else { 0.0 })])
+    let disc = crate::overlay![
+        empty()
+            .least(RADIO_DOT, RADIO_DOT)
+            .radius(RADIO_DOT / 2.0)
+            .fill(Paint::Current(1.0))
+            .align(Align::Center, Align::Center)
+            .opacity(if chosen { 1.0 } else { 0.0 })
+    ]
     .least(RADIO, RADIO)
     .align(Align::Center, Align::Center)
     .radius(RADIO / 2.0)
@@ -237,7 +245,7 @@ pub fn check<M>(checked: bool) -> View<M> {
     let tick = icon("object-select-symbolic", CHECK_TICK)
         .align(Align::Center, Align::Center)
         .opacity(if checked { 1.0 } else { 0.0 });
-    let square = overlay([tick])
+    let square = crate::overlay![tick]
         .least(RADIO, RADIO)
         .align(Align::Center, Align::Center)
         .radius(CHECK_RADIUS)
@@ -254,14 +262,16 @@ const TOOLTIP: f32 = 28.0;
 const TOOLTIP_SIDES: f32 = 10.0;
 
 pub(crate) fn tooltip<M>(text: &str) -> View<M> {
-    overlay([label(text)
-        .margin(Sides {
-            top: 0.0,
-            right: TOOLTIP_SIDES,
-            bottom: 0.0,
-            left: TOOLTIP_SIDES,
-        })
-        .align(Align::Fill, Align::Center)])
+    crate::overlay![
+        label(text)
+            .margin(Sides {
+                top: 0.0,
+                right: TOOLTIP_SIDES,
+                bottom: 0.0,
+                left: TOOLTIP_SIDES,
+            })
+            .align(Align::Fill, Align::Center)
+    ]
     .least(0.0, TOOLTIP)
     .radius(TOOLTIP / 2.0)
     .part(Tier::Menu)
@@ -272,12 +282,12 @@ const CARD_BUTTON: f32 = 46.0;
 /// A button along the bottom of a card, its words bold on a pill filled
 /// as a control, set into the card's glass when `on_glass`.
 pub fn card_button<M>(text: impl Into<String>, on_glass: bool) -> View<M> {
-    overlay([label(text).font(HEADING_FONT).ellipsize().margin(Sides {
+    crate::overlay![label(text).font(HEADING_FONT).ellipsize().margin(Sides {
         top: 5.0,
         right: 10.0,
         bottom: 5.0,
         left: 10.0,
-    })])
+    })]
     .least(0.0, CARD_BUTTON)
     .radius(CARD_BUTTON / 2.0)
     .control(on_glass)
@@ -317,10 +327,10 @@ pub fn balance_slider<M: 'static>(
         .least(1.0, MARK)
         .fill(Paint::Current(0.3))
         .align(Align::Center, Align::End);
-    overlay([
+    crate::overlay![
         track_and_knob(value, None, None, paint::KNOB, held, slid),
         middle,
-    ])
+    ]
 }
 
 const MARK: f32 = 6.0;
@@ -423,18 +433,20 @@ fn track_and_knob<M: 'static>(
             right: SLIDER_SIDES,
             ..Sides::default()
         });
-    let knob = overlay([empty()
-        .least(KNOB, KNOB)
-        .radius(KNOB / 2.0)
-        .fill(knob)
-        .hovered_fill(HOVERED_KNOB)
-        .box_shadow(BoxShadow {
-            offset: Point { x: 0.0, y: 2.0 },
-            blur: 4.0,
-            spread: 0.0,
-            color: [0.0, 0.0, 0.024, 0.2],
-            inset: false,
-        })])
+    let knob = crate::overlay![
+        empty()
+            .least(KNOB, KNOB)
+            .radius(KNOB / 2.0)
+            .fill(knob)
+            .hovered_fill(HOVERED_KNOB)
+            .box_shadow(BoxShadow {
+                offset: Point { x: 0.0, y: 2.0 },
+                blur: 4.0,
+                spread: 0.0,
+                color: [0.0, 0.0, 0.024, 0.2],
+                inset: false,
+            })
+    ]
     .radius(KNOB / 2.0)
     .styled(|look, style| {
         let ring = match style.scheme {
@@ -451,9 +463,11 @@ fn track_and_knob<M: 'static>(
     })
     .scale(if held { HELD_KNOB } else { 1.0 })
     .animate(Spring::QUICK);
-    let rail = overlay([overlay([knob])
-        .least(KNOB, KNOB)
-        .align(Align::Along(value), Align::Center)])
+    let rail = crate::overlay![
+        crate::overlay![knob]
+            .least(KNOB, KNOB)
+            .align(Align::Along(value), Align::Center)
+    ]
     .least(0.0, SLIDER)
     .margin(Sides {
         left: SLIDER_SIDES - KNOB_PAST,
@@ -462,7 +476,7 @@ fn track_and_knob<M: 'static>(
     });
     let slid = Rc::new(slid);
     let set = Rc::clone(&slid);
-    let slider = overlay([track, rail])
+    let slider = crate::overlay![track, rail]
         .on_touch(move |touch| {
             let held = matches!(touch.phase, Phase::Down | Phase::Moved);
             Some(slid(share_at(&touch), held))
@@ -516,7 +530,7 @@ pub fn switch<M>(on: bool) -> View<M> {
         .margin(Sides::all(KNOB_INSET))
         .align(if on { Align::End } else { Align::Start }, Align::Center)
         .animate(Spring::SWIFT);
-    let track = overlay([knob])
+    let track = crate::overlay![knob]
         .radius(KNOB / 2.0 + KNOB_INSET)
         .least(2.0 * (KNOB + KNOB_INSET), KNOB + 2.0 * KNOB_INSET)
         .align(Align::Center, Align::Center)
@@ -553,7 +567,7 @@ pub fn boxed_list<M>(
         let bottom = if at == bottom_row { radius } else { 0.0 };
         boxed.push(row.radii([top, top, bottom, bottom]));
     }
-    column(boxed)
+    View::from(column(boxed))
         .radius(radius)
         .clip()
         .styled(move |look, style| {
@@ -588,7 +602,7 @@ fn contrast(style: &Style) -> Contrast {
     }
 }
 
-fn tier_glass(style: &Style, tier: Tier) -> Glass {
+pub(crate) fn tier_glass(style: &Style, tier: Tier) -> Glass {
     Glass {
         frost: style.glass(tier).frost,
         contrast: contrast(style),
@@ -596,7 +610,7 @@ fn tier_glass(style: &Style, tier: Tier) -> Glass {
     }
 }
 
-fn part(look: &mut Look, style: &Style, tier: Tier, plain: Card) {
+pub(crate) fn part(look: &mut Look, style: &Style, tier: Tier, plain: Card) {
     if style.glass {
         let glass = style.glass(tier);
         look.glass = Some(tier_glass(style, tier));
@@ -623,7 +637,7 @@ fn part(look: &mut Look, style: &Style, tier: Tier, plain: Card) {
     }
 }
 
-fn shaded(look: &mut Look, fill: Option<f32>, hover: f32, pressed: f32) {
+pub(crate) fn shaded(look: &mut Look, fill: Option<f32>, hover: f32, pressed: f32) {
     if let Some(fill) = fill {
         look.fill = Some(Paint::Current(fill).into());
     }
@@ -631,33 +645,33 @@ fn shaded(look: &mut Look, fill: Option<f32>, hover: f32, pressed: f32) {
     look.pressed = Some(Paint::Current(pressed).into());
 }
 
-fn inset(look: &mut Look, style: &Style) {
+pub(crate) fn inset(look: &mut Look, style: &Style) {
     if style.glass {
         look.border = Some((1.0, style.inset().rim.into()));
     }
 }
 
-fn set_in(look: &mut Look, style: &Style, on_glass: bool, fill: f32) {
+pub(crate) fn set_in(look: &mut Look, style: &Style, on_glass: bool, fill: f32) {
     look.fill = Some(Paint::Current(fill).into());
     if on_glass {
         inset(look, style);
     }
 }
 
-fn control(look: &mut Look, style: &Style, on_glass: bool) {
+pub(crate) fn control(look: &mut Look, style: &Style, on_glass: bool) {
     let shades = style.controls(on_glass && style.glass);
     shaded(look, None, shades.hover, shades.pressed);
     set_in(look, style, on_glass, shades.fill);
 }
 
-fn signal(look: &mut Look, fill: Color, on: Color) {
+pub(crate) fn signal(look: &mut Look, fill: Color, on: Color) {
     look.fill = Some(fill.into());
     look.hovered = Some(fill.into());
     look.pressed = Some(fill.into());
     look.foreground = Some(on.into());
 }
 
-fn chosen(look: &mut Look, style: &Style, on_glass: bool) {
+pub(crate) fn chosen(look: &mut Look, style: &Style, on_glass: bool) {
     let fill = if on_glass && style.glass {
         style.glass(Tier::Card).accent
     } else {
@@ -666,216 +680,10 @@ fn chosen(look: &mut Look, style: &Style, on_glass: bool) {
     signal(look, fill, style.accent.foreground);
 }
 
-impl<M> View<M> {
-    /// A part of the desktop of `tier`: glass, tinted and rimmed as the
-    /// tier is, where the style has glass, and the plain card otherwise.
-    /// Either casts the tier's shadow and sets the color what is on it is
-    /// drawn in. Its corners are its own.
-    #[must_use]
-    pub fn part(self, tier: Tier) -> Self {
-        self.styled(move |look, style| part(look, style, tier, style.card))
-    }
-
-    /// A dialog over everything: glass and shadowed as [`Tier::Dialog`]
-    /// parts are, and in the dialog's colors where the style has no
-    /// glass.
-    #[must_use]
-    pub fn dialog(self) -> Self {
-        self.styled(|look, style| part(look, style, Tier::Dialog, style.dialog))
-    }
-
-    /// The glass of a part of `tier` under its fill, for one drawn in
-    /// pieces of its own.
-    #[must_use]
-    pub fn tier_glass(self, tier: Tier) -> Self {
-        self.styled(move |look, style| look.glass = Some(tier_glass(style, tier)))
-    }
-
-    /// Its glass, where it has any, as blurred as the glass of a part of
-    /// `tier`: keys over home as blurred as the backdrop, for its icons
-    /// and names not to read through them.
-    #[must_use]
-    pub fn frost_of(self, tier: Tier) -> Self {
-        self.styled(move |look, style| {
-            if let Some(glass) = &mut look.glass {
-                glass.frost = style.glass(tier).frost;
-            }
-        })
-    }
-
-    /// A control filled in shades of the color drawn on it, at rest,
-    /// under the pointer and pressed. One `on_glass`, set into a part's
-    /// glass, is glass too, a little more blurred and rimmed, and filled
-    /// lightly enough for it to show.
-    #[must_use]
-    pub fn control(self, on_glass: bool) -> Self {
-        self.styled(move |look, style| control(look, style, on_glass))
-    }
-
-    /// A control pressed as its component says, for one whose presses a
-    /// view around it reads, as a key of a keyboard: filled at rest or
-    /// pressed, and never for the pointer over it.
-    #[must_use]
-    pub fn held_control(self, on_glass: bool, pressed: bool) -> Self {
-        self.styled(move |look, style| {
-            let shades = style.controls(on_glass && style.glass);
-            let fill = if pressed { shades.pressed } else { shades.fill };
-            set_in(look, style, on_glass, fill);
-        })
-    }
-
-    /// Set into the glass of the part it is on, rimmed, where the style
-    /// has glass.
-    #[must_use]
-    pub fn inset(self) -> Self {
-        self.styled(inset)
-    }
-
-    /// A control with no fill at rest, filled only under the pointer and
-    /// pressed.
-    #[must_use]
-    pub fn flat_control(self) -> Self {
-        self.styled(|look, style| {
-            let shades = style.controls(false);
-            shaded(look, None, shades.hover, shades.pressed);
-        })
-    }
-
-    /// A button of a bar: no fill at rest, filled under the pointer and
-    /// pressed, and as pressed while the menu it opens is `open`. One
-    /// `on_glass` is set into the bar's glass while it is filled.
-    #[must_use]
-    pub fn bar_control(self, on_glass: bool, open: bool) -> Self {
-        self.styled(move |look, style| {
-            let shades = style.controls(false);
-            shaded(
-                look,
-                open.then_some(shades.pressed),
-                shades.hover,
-                shades.pressed,
-            );
-            look.ringless = true;
-            if on_glass && style.glass {
-                look.touched_only = !open;
-                inset(look, style);
-            }
-        })
-    }
-
-    /// A control filled only under the pointer, pressed, or showing the
-    /// focus, which it shows by its fill alone, as a menu's item; one
-    /// `on_glass` is set into the part's glass only then.
-    #[must_use]
-    pub fn item_control(self, on_glass: bool) -> Self {
-        self.styled(move |look, style| {
-            let on_glass = on_glass && style.glass;
-            let shades = style.controls(on_glass);
-            shaded(look, None, shades.fill, shades.hover);
-            look.focused = Some(Paint::Current(shades.fill).into());
-            look.ringless = true;
-            if on_glass {
-                look.touched_only = true;
-                inset(look, style);
-            }
-        })
-    }
-
-    /// One of icons laid out together, as the apps of a grid: filled only
-    /// under the pointer, and in the pressed shade while `chosen`, set into
-    /// the glass of what it is on only then. Being chosen is how it shows
-    /// the focus, so it has no ring.
-    #[must_use]
-    pub fn icon_control(self, chosen: bool) -> Self {
-        self.styled(move |look, style| {
-            let shades = style.controls(style.glass);
-            if chosen {
-                look.fill = Some(Paint::Current(shades.pressed).into());
-            } else {
-                shaded(look, None, shades.fill, shades.fill);
-            }
-            look.ringless = true;
-            look.touched_only = !chosen;
-            inset(look, style);
-        })
-    }
-
-    /// Selected or active control in the accent color; on glass it tints
-    /// the backdrop so glass remains visible.
-    #[must_use]
-    pub fn chosen(self, on_glass: bool) -> Self {
-        self.styled(move |look, style| chosen(look, style, on_glass))
-    }
-
-    /// A tile that is on, or a choice that is chosen, tinted over the glass
-    /// it is on; without glass, a tile as it is off, what is on it telling.
-    #[must_use]
-    pub fn tile_on(self) -> Self {
-        self.styled(|look, style| {
-            if !style.glass {
-                control(look, style, true);
-                return;
-            }
-            let on = style.tile_on();
-            inset(look, style);
-            look.border = Some((1.0, on.rim.into()));
-            look.fill = Some(on.fill.into());
-            look.hovered = Some(on.hover.into());
-            look.pressed = Some(on.pressed.into());
-        })
-    }
-
-    /// What is on, lit whatever is behind it, set into the glass of the
-    /// part it is on; without glass, plainly in the accent.
-    #[must_use]
-    pub fn lit(self) -> Self {
-        self.styled(|look, style| {
-            if !style.glass {
-                chosen(look, style, false);
-                return;
-            }
-            let (lit, on) = style.lit();
-            inset(look, style);
-            look.border = Some((1.0, lit.rim.into()));
-            look.fill = Some(lit.fill.into());
-            look.hovered = Some(lit.hover.into());
-            look.pressed = Some(lit.pressed.into());
-            look.foreground = Some(on.into());
-        })
-    }
-
-    /// A row of a list on a card: filled under the pointer, and in the
-    /// accent while `chosen`, set into the card's glass then. Being chosen
-    /// is how it shows the focus, so it has no ring.
-    #[must_use]
-    pub fn list_item(self, chosen: bool) -> Self {
-        self.styled(move |look, style| {
-            if chosen {
-                self::chosen(look, style, true);
-                inset(look, style);
-            } else {
-                look.hovered = Some(Paint::Current(style.row_hover()).into());
-            }
-            look.ringless = true;
-        })
-    }
-
-    /// A control that destroys what it is for, in the destructive red.
-    #[must_use]
-    pub fn destructive(self, on_glass: bool) -> Self {
-        self.styled(move |look, style| {
-            let fill = if on_glass && style.glass {
-                style.glass(Tier::Card).destructive
-            } else {
-                style.destructive.background
-            };
-            signal(look, fill, style.destructive.foreground);
-        })
-    }
-}
-
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "colours are compared as they were given")]
 mod tests {
+    use crate::Widget;
     use meridian_canvas::{Edit, NodeData};
     use meridian_style::{Choices, Scheme, Style, Tier, alpha};
 

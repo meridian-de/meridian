@@ -12,14 +12,16 @@ use std::{
 
 use meridian_canvas::{Color, Contrast, Driver, DropShadow, Filter, Point, Sine};
 use meridian_motion::Spring;
-use meridian_style::Style;
+use meridian_style::{Style, Tier};
 pub use xkbcommon::xkb::Keysym;
 
 pub use crate::entry::Secret;
 use crate::{
     access::{Access, Role, Value},
+    controls,
     haptics::Feel,
     image::Image,
+    widgets,
 };
 
 /// Names a view among its siblings, so that it keeps what it is shown
@@ -524,8 +526,10 @@ pub(crate) enum Kind<M> {
     Entry(Entry),
     Empty,
     Kept(Box<dyn Making<M>>),
-    Styled(Box<dyn FnOnce(&Style) -> View<M>>),
+    Styled(MadeInStyle<M>),
 }
+
+pub(crate) type MadeInStyle<M> = Box<dyn FnOnce(&Style) -> View<M>>;
 
 pub(crate) trait Making<M> {
     fn same(&self, kept: &dyn Any) -> bool;
@@ -1061,41 +1065,48 @@ fn view<M>(kind: Kind<M>) -> View<M> {
     }
 }
 
-fn boxed<M>(axis: Axis, children: impl IntoIterator<Item = View<M>>) -> View<M> {
+fn boxed<M>(axis: Axis, children: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
     view(Kind::Boxed(Boxed {
         axis,
         spacing: 0.0,
         homogeneous: false,
-        children: children.into_iter().collect(),
+        children: children.into_iter().map(Into::into).collect(),
     }))
 }
 
-/// `children` side by side.
-pub fn row<M>(children: impl IntoIterator<Item = View<M>>) -> View<M> {
-    boxed(Axis::Across, children)
+/// `children` side by side. [`crate::row!`] takes widgets of any kinds.
+pub fn row<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widgets::Row<M> {
+    widgets::Row(boxed(Axis::Across, children))
 }
 
-/// `children` one under the other.
-pub fn column<M>(children: impl IntoIterator<Item = View<M>>) -> View<M> {
-    boxed(Axis::Down, children)
+/// `children` one under the other. [`crate::column!`] takes widgets of
+/// any kinds.
+pub fn column<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widgets::Column<M> {
+    widgets::Column(boxed(Axis::Down, children))
 }
 
 /// `start` and `end` at either end and `middle` between them, in the
 /// middle while that leaves them their room, moved aside where it would
 /// not; short of room for all three, the ends give it up first, down to
 /// the least they take.
-pub fn centred_row<M>(start: View<M>, middle: View<M>, end: View<M>) -> View<M> {
-    view(Kind::Centred(vec![start, middle, end]))
+pub fn centred_row<M>(
+    start: impl Into<View<M>>,
+    middle: impl Into<View<M>>,
+    end: impl Into<View<M>>,
+) -> View<M> {
+    view(Kind::Centred(vec![start.into(), middle.into(), end.into()]))
 }
 
 /// `children` over each other, the last on top.
-pub fn overlay<M>(children: impl IntoIterator<Item = View<M>>) -> View<M> {
-    view(Kind::Overlay(children.into_iter().collect()))
+pub fn overlay<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
+    view(Kind::Overlay(
+        children.into_iter().map(Into::into).collect(),
+    ))
 }
 
 /// A line of `text` in the default font.
-pub fn label<M>(text: impl Into<String>) -> View<M> {
-    view(Kind::Label(Label {
+pub fn label<M>(text: impl Into<String>) -> widgets::Label<M> {
+    widgets::Label(view(Kind::Label(Label {
         text: text.into(),
         font: DEFAULT_FONT.to_owned(),
         color: None,
@@ -1108,12 +1119,12 @@ pub fn label<M>(text: impl Into<String>) -> View<M> {
         fitting: None,
         widest: None,
         links: Vec::new(),
-    }))
+    })))
 }
 
 /// A text field holding `text`, edited by keys and the pointer.
-pub fn entry<M>(text: &str) -> View<M> {
-    view(Kind::Entry(Entry {
+pub fn entry<M>(text: &str) -> widgets::Entry<M> {
+    widgets::Entry(view(Kind::Entry(Entry {
         text: Secret::from(text),
         secret: false,
         revealed: false,
@@ -1122,13 +1133,13 @@ pub fn entry<M>(text: &str) -> View<M> {
         font: DEFAULT_FONT.to_owned(),
         color: None,
         centred: false,
-    }))
+    })))
 }
 
 /// A text field holding the secret `text`, a password: it shows a dot for
 /// each character, and what it holds is wiped as it goes.
-pub fn secret_entry<M>(text: &Secret) -> View<M> {
-    view(Kind::Entry(Entry {
+pub fn secret_entry<M>(text: &Secret) -> widgets::Entry<M> {
+    widgets::Entry(view(Kind::Entry(Entry {
         text: text.clone(),
         secret: true,
         revealed: false,
@@ -1137,26 +1148,29 @@ pub fn secret_entry<M>(text: &Secret) -> View<M> {
         font: DEFAULT_FONT.to_owned(),
         color: None,
         centred: false,
-    }))
+    })))
 }
 
 /// `children` in a grid, each in the cell it is put in.
-pub fn grid<M>(children: impl IntoIterator<Item = View<M>>) -> View<M> {
-    view(Kind::Grid(Grid {
+pub fn grid<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widgets::Grid<M> {
+    widgets::Grid(view(Kind::Grid(Grid {
         spacing: [0.0; 2],
         homogeneous: [false; 2],
-        children: children.into_iter().collect(),
-    }))
+        children: children.into_iter().map(Into::into).collect(),
+    })))
 }
 
 /// `children` in `count` columns all as wide, each in turn under the
 /// shortest, so that the columns end about as low.
-pub fn columns<M>(count: usize, children: impl IntoIterator<Item = View<M>>) -> View<M> {
-    view(Kind::Columns(Columns {
+pub fn columns<M>(
+    count: usize,
+    children: impl IntoIterator<Item = impl Into<View<M>>>,
+) -> widgets::Columns<M> {
+    widgets::Columns(view(Kind::Columns(Columns {
         count: count.max(1),
         spacing: [0.0; 2],
-        children: children.into_iter().collect(),
-    }))
+        children: children.into_iter().map(Into::into).collect(),
+    })))
 }
 
 /// The view `build` makes of `of`, made again only when `of` is no
@@ -1171,63 +1185,74 @@ pub fn kept<M: 'static, D: PartialEq + 'static>(of: D, build: fn(&D) -> View<M>)
 /// what a paint cannot follow: a symbol or a shape that differ between
 /// light and dark, or with glass and without. It shows as an overlay of
 /// that view.
-pub fn with_style<M>(make: impl FnOnce(&Style) -> View<M> + 'static) -> View<M> {
-    view(Kind::Styled(Box::new(make)))
+pub fn with_style<M, W: Into<View<M>>>(make: impl FnOnce(&Style) -> W + 'static) -> View<M> {
+    view(Kind::Styled(Box::new(move |style| make(style).into())))
 }
 
 /// The one of `children` keyed `shown`.
-pub fn stack<M>(shown: impl Hash, children: impl IntoIterator<Item = View<M>>) -> View<M> {
-    view(Kind::Stack(Stack {
+pub fn stack<M>(
+    shown: impl Hash,
+    children: impl IntoIterator<Item = impl Into<View<M>>>,
+) -> widgets::Stack<M> {
+    widgets::Stack(view(Kind::Stack(Stack {
         shown: Key::of(shown),
         crossfade: None,
-        children: children.into_iter().collect(),
-    }))
+        children: children.into_iter().map(Into::into).collect(),
+    })))
 }
 
 /// `content` scrolled along `axis`, cut to the room it is given.
-pub fn scroll<M>(axis: Axis, content: View<M>) -> View<M> {
-    view(Kind::Scroll(axis, Box::new(content), None, None))
+pub fn scroll<M>(axis: Axis, content: impl Into<View<M>>) -> widgets::Scroll<M> {
+    widgets::Scroll(view(Kind::Scroll(
+        axis,
+        Box::new(content.into()),
+        None,
+        None,
+    )))
 }
 
 /// `children` as pages side by side along `axis`, each as large as the
 /// view, one showing at a time: turned by a finger or the pointer dragging
 /// them, by the wheel or a touchpad, and coming to rest on one, which it
 /// tells; the first showing until said otherwise.
-pub fn pages<M>(axis: Axis, children: impl IntoIterator<Item = View<M>>) -> View<M> {
+pub fn pages<M>(
+    axis: Axis,
+    children: impl IntoIterator<Item = impl Into<View<M>>>,
+) -> widgets::Pages<M> {
     let pages = boxed(axis, children).homogeneous();
-    view(Kind::Scroll(axis, Box::new(pages), None, Some(0)))
+    widgets::Pages(view(Kind::Scroll(axis, Box::new(pages), None, Some(0))))
 }
 
 /// `count` cells `cell` large, `columns` to a row, each made by `build`
 /// from its index only once it comes into the window of the scroll view
 /// it is in, and let go of as it leaves.
-pub fn lazy_grid<M>(
+pub fn lazy_grid<M, W: Into<View<M>>>(
     columns: usize,
     count: usize,
     cell: (f32, f32),
-    build: impl Fn(usize) -> View<M> + 'static,
-) -> View<M> {
-    view(Kind::LazyGrid(LazyGrid {
+    build: impl Fn(usize) -> W + 'static,
+) -> widgets::LazyGrid<M> {
+    widgets::LazyGrid(view(Kind::LazyGrid(LazyGrid {
         columns: columns.max(1),
         fit: None,
         scroll_to: None,
         count,
         cell: [cell.0, cell.1],
         spacing: [0.0; 2],
-        build: Rc::new(build),
-    }))
+        build: Rc::new(move |at| build(at).into()),
+    })))
 }
 
 /// The icon theme's icon `name`, `size` logical pixels square.
-pub fn icon<M>(name: impl Into<String>, size: f32) -> View<M> {
+pub fn icon<M>(name: impl Into<String>, size: f32) -> widgets::Icon<M> {
     themed_icon([name.into()], size)
 }
 
 /// The first of the icons `names` that the icon theme has, as a file's
 /// type names its own icon and then more generic ones, `size` logical
 /// pixels square.
-pub fn themed_icon<M>(names: impl IntoIterator<Item = String>, size: f32) -> View<M> {
-    view(Kind::Icon(Icon {
+pub fn themed_icon<M>(names: impl IntoIterator<Item = String>, size: f32) -> widgets::Icon<M> {
+    widgets::Icon(view(Kind::Icon(Icon {
         // A name no icon theme has would be refused with the client.
         names: names
             .into_iter()
@@ -1236,7 +1261,7 @@ pub fn themed_icon<M>(names: impl IntoIterator<Item = String>, size: f32) -> Vie
             .collect(),
         size,
         color: None,
-    }))
+    })))
 }
 
 /// `icon` as a view `size` pixels square: the icon theme's by the first
@@ -1254,7 +1279,7 @@ pub fn gio_icon<M>(icon: &gio::Icon, size: f32) -> View<M> {
         .map(|themed| themed.names().iter().map(ToString::to_string).collect())
         .filter(|names: &Vec<String>| !names.is_empty())
         .unwrap_or_else(|| vec!["application-x-executable".to_owned()]);
-    themed_icon(names, size)
+    themed_icon(names, size).into()
 }
 
 /// The picture in the file at `path`, covering the room it is given,
@@ -1298,8 +1323,8 @@ pub fn path<M>(segments: Vec<Segment>, trace: Trace) -> View<M> {
 /// `content` in a line at most `widest` across: when it is wider, cut to
 /// that, faded at the ends it runs past, and sliding to its end and back,
 /// waiting a while at each, as a line too long for its room does.
-pub fn marquee<M>(content: View<M>, widest: f32) -> View<M> {
-    view(Kind::Marquee(Box::new(content), widest))
+pub fn marquee<M>(content: impl Into<View<M>>, widest: f32) -> View<M> {
+    view(Kind::Marquee(Box::new(content.into()), widest))
 }
 
 /// Nothing, taking only the room it is given at least.
@@ -1308,12 +1333,6 @@ pub fn empty<M>() -> View<M> {
 }
 
 impl<M> View<M> {
-    #[must_use]
-    pub fn key(mut self, key: impl Hash) -> Self {
-        self.key = Some(Key::of(key));
-        self
-    }
-
     /// Its look set as `set` sets it: at once, or after the styling it
     /// waits on, so that what is said of it later still wins.
     fn looks(mut self, set: impl FnOnce(&mut Look) + 'static) -> Self {
@@ -1330,9 +1349,8 @@ impl<M> View<M> {
         self
     }
 
-    /// Room between a box's children, or a grid's columns and rows.
     #[must_use]
-    pub fn spacing(mut self, spacing: f32) -> Self {
+    pub(crate) fn spacing(mut self, spacing: f32) -> Self {
         match &mut self.kind {
             Kind::Boxed(boxed) => boxed.spacing = spacing,
             Kind::Grid(grid) => grid.spacing = [spacing; 2],
@@ -1343,10 +1361,8 @@ impl<M> View<M> {
         self
     }
 
-    /// Room between a grid's columns, and between its rows; or between
-    /// columns and between the views in each.
     #[must_use]
-    pub fn grid_spacing(mut self, columns: f32, rows: f32) -> Self {
+    pub(crate) fn grid_spacing(mut self, columns: f32, rows: f32) -> Self {
         match &mut self.kind {
             Kind::Grid(grid) => grid.spacing = [columns, rows],
             Kind::Columns(shown) => shown.spacing = [columns, rows],
@@ -1356,70 +1372,59 @@ impl<M> View<M> {
         self
     }
 
-    /// A lazy grid's columns as many as fit, between `least` and `most`,
-    /// its cells widened to fill the room it is given.
     #[must_use]
-    pub fn fit_columns(mut self, least: usize, most: usize) -> Self {
+    pub(crate) fn fit_columns(mut self, least: usize, most: usize) -> Self {
         if let Kind::LazyGrid(grid) = &mut self.kind {
             grid.fit = Some((least.max(1), most.max(least).max(1)));
         }
         self
     }
 
-    /// Moves the scroll view a lazy grid is in to show its cell `index`
-    /// first, each time `generation` is another.
     #[must_use]
-    pub fn scrolled_to(mut self, index: usize, generation: impl Hash) -> Self {
+    pub(crate) fn scrolled_to(mut self, index: usize, generation: impl Hash) -> Self {
         if let Kind::LazyGrid(grid) = &mut self.kind {
             grid.scroll_to = Some((Key::of(generation), ScrollTo::Start(index)));
         }
         self
     }
 
-    /// Moves the scroll view a lazy grid is in as little as shows its
-    /// cells from `first` to `last`, each time `generation` is another.
     #[must_use]
-    pub fn brought_into_sight(mut self, first: usize, last: usize, generation: impl Hash) -> Self {
+    pub(crate) fn brought_into_sight(
+        mut self,
+        first: usize,
+        last: usize,
+        generation: impl Hash,
+    ) -> Self {
         if let Kind::LazyGrid(grid) = &mut self.kind {
             grid.scroll_to = Some((Key::of(generation), ScrollTo::Sight(first, last)));
         }
         self
     }
 
-    /// A scroll view as long along its axis as its content asks, up to
-    /// `most`, scrolling only past that.
     #[must_use]
-    pub fn grows_to(mut self, most: f32) -> Self {
+    pub(crate) fn grows_to(mut self, most: f32) -> Self {
         if let Kind::Scroll(_, _, grows, _) = &mut self.kind {
             *grows = Some(most);
         }
         self
     }
 
-    /// Pages turned to the one at `index`, on the compositor's spring, each
-    /// time it is another than described before; at once as they first
-    /// show.
     #[must_use]
-    pub fn showing(mut self, index: usize) -> Self {
+    pub(crate) fn showing(mut self, index: usize) -> Self {
         if let Kind::Scroll(_, _, _, Some(showing)) = &mut self.kind {
             *showing = index;
         }
         self
     }
 
-    /// Has the component told what `turned` makes of the page that pages
-    /// come to rest on, each time it is another.
     #[must_use]
-    pub fn on_turned(mut self, turned: impl Fn(usize) -> M + 'static) -> Self {
+    pub(crate) fn on_turned(mut self, turned: impl Fn(usize) -> M + 'static) -> Self {
         self.handlers.turned = Some(Rc::new(turned));
         self
     }
 
-    /// A box's children each as large as the largest along it; a grid's
-    /// columns each as wide as the widest, and its rows as tall as the
-    /// tallest.
     #[must_use]
-    pub fn homogeneous(mut self) -> Self {
+    pub(crate) fn homogeneous(mut self) -> Self {
         match &mut self.kind {
             Kind::Boxed(boxed) => boxed.homogeneous = true,
             Kind::Grid(grid) => grid.homogeneous = [true; 2],
@@ -1428,585 +1433,34 @@ impl<M> View<M> {
         self
     }
 
-    /// A grid's columns each as wide as the widest, or its rows each as
-    /// tall as the tallest.
     #[must_use]
-    pub fn grid_homogeneous(mut self, columns: bool, rows: bool) -> Self {
+    pub(crate) fn grid_homogeneous(mut self, columns: bool, rows: bool) -> Self {
         if let Kind::Grid(grid) = &mut self.kind {
             grid.homogeneous = [columns, rows];
         }
         self
     }
 
-    /// Puts it in a grid at `column` and `row`, spanning `columns` and
-    /// `rows`.
     #[must_use]
-    pub fn cell(mut self, column: usize, row: usize, columns: usize, rows: usize) -> Self {
-        self.layout.cell = Cell {
-            at: [column, row],
-            span: [columns.max(1), rows.max(1)],
-        };
-        self
-    }
-
-    #[must_use]
-    pub fn margin(mut self, margin: Sides) -> Self {
-        self.layout.margin = margin;
-        self
-    }
-
-    #[must_use]
-    pub fn align(mut self, across: Align, down: Align) -> Self {
-        self.layout.align = [across, down];
-        self
-    }
-
-    /// Takes room left over by its siblings each way it says, or none,
-    /// whatever its children take.
-    #[must_use]
-    pub fn expand(mut self, across: bool, down: bool) -> Self {
-        self.layout.expand = [Some(across), Some(down)];
-        self
-    }
-
-    /// Takes at least this much room, its margins aside.
-    #[must_use]
-    pub fn least(mut self, width: f32, height: f32) -> Self {
-        self.layout.least = [width, height];
-        self
-    }
-
-    /// Takes no more than `width` across, its margins aside, unless what
-    /// is in it cannot take less: what is in it is laid out in that, as
-    /// text wrapping there.
-    #[must_use]
-    pub fn most_across(mut self, width: f32) -> Self {
-        self.layout.most[0] = Some(width);
-        self
-    }
-
-    /// Takes no more than `height` down, its margins aside, unless what is
-    /// in it cannot take less: what is in it is laid out in that, a scroll
-    /// view in it scrolling instead of growing past it.
-    #[must_use]
-    pub fn most_down(mut self, height: f32) -> Self {
-        self.layout.most[1] = Some(height);
-        self
-    }
-
-    /// Takes no more than `height` down in what it is in, its margins
-    /// aside, whatever is in it: that is laid out as though it took all it
-    /// would, past its end, where a view it is in that clips cuts it off;
-    /// a list folding away under the card it is on.
-    #[must_use]
-    pub fn cut_down(mut self, height: f32) -> Self {
-        self.layout.cut = Some(height.max(0.0));
-        self
-    }
-
-    /// Takes all the room across it is given up to `tightening`, then less
-    /// and less of what is past that, up to `most`, centered: a page's
-    /// content, which a wide window does not stretch out.
-    #[must_use]
-    pub fn clamp(mut self, most: f32, tightening: f32) -> Self {
-        self.layout.clamp = Some((most, tightening));
-        self
-    }
-
-    /// In a row that is the start, middle or end of a centered row, or is
-    /// in one of them, it is left out while the centered row is short of
-    /// the least room its views take: those of the lowest `rank` first,
-    /// across all three, until what is left fits.
-    #[must_use]
-    pub fn gives_way(mut self, rank: u32) -> Self {
-        self.layout.gives_way = Some(rank);
-        self
-    }
-
-    /// In a row, it shows in place of the views of the row left out as
-    /// they give way, and only while any are, there or in the other rows
-    /// of its start, middle or end; the row takes no room for it otherwise.
-    #[must_use]
-    pub fn for_left_out(mut self) -> Self {
-        self.layout.for_left_out = true;
-        self
-    }
-
-    /// In a row in one of a centered row's start, middle and end, it takes
-    /// no room and shows nothing while all in the rows it holds that give
-    /// way is left out, and nothing in them stays: an island of a bar
-    /// whose applets all left it.
-    #[must_use]
-    pub fn collapses(mut self) -> Self {
-        self.layout.collapses = true;
-        self
-    }
-
-    /// Takes `share` of the room across it is given, from none to all of
-    /// it, whatever it would take otherwise: the filled part of a level.
-    #[must_use]
-    pub fn share_across(mut self, share: f32) -> Self {
-        self.layout.share = Some(share.clamp(0.0, 1.0));
-        self
-    }
-
-    /// What its labels and symbolic icons are drawn in, and what is in it
-    /// that says none of its own.
-    #[must_use]
-    pub fn foreground(self, paint: impl Into<Paint>) -> Self {
-        let paint = paint.into();
-        self.looks(move |look| look.foreground = Some(paint))
-    }
-
-    #[must_use]
-    pub fn fill(self, fill: impl Into<Fill>) -> Self {
-        let fill = fill.into();
-        self.looks(move |look| look.fill = Some(fill))
-    }
-
-    /// Its fill while the pointer is over it.
-    #[must_use]
-    pub fn hovered_fill(self, fill: impl Into<Fill>) -> Self {
-        let fill = fill.into();
-        self.looks(move |look| look.hovered = Some(fill))
-    }
-
-    /// Its fill while it is pressed.
-    #[must_use]
-    pub fn pressed_fill(self, fill: impl Into<Fill>) -> Self {
-        let fill = fill.into();
-        self.looks(move |look| look.pressed = Some(fill))
-    }
-
-    /// Its fill while it shows the focus.
-    #[must_use]
-    pub fn focused_fill(self, fill: impl Into<Fill>) -> Self {
-        let fill = fill.into();
-        self.looks(move |look| look.focused = Some(fill))
-    }
-
-    /// Shows the focus, its ring and its focused fill, while what has the
-    /// focus is in it, which shows none of its own: a text field in a
-    /// pill with a button beside it, the pill ringed as one.
-    #[must_use]
-    pub fn focus_within(mut self) -> Self {
-        self.look.focus_within = true;
-        self
-    }
-
-    /// Shows the focus by its focused fill alone, or not at all: a text
-    /// field set in a box with nothing to show it, as a search field.
-    #[must_use]
-    pub fn ringless(self) -> Self {
-        self.looks(|look| look.ringless = true)
-    }
-
-    /// Has Up and Down move the keyboard's focus to the view after or
-    /// before the one with it among those in it that take it, as a menu's
-    /// items, stopping at the first and the last.
-    #[must_use]
-    pub fn arrows(mut self) -> Self {
-        self.handlers.arrows = true;
-        self
-    }
-
-    /// Shows `content` beside it on `side`, or the other side when there
-    /// is no room there, on a surface of its own over what is around.
-    #[must_use]
-    pub fn popover(mut self, side: Side, content: View<M>) -> Self {
-        self.popover = Some(Popover {
-            side,
-            root: Box::new(content),
-        });
-        self
-    }
-
-    /// Has the pointer look as `cursor` says over it, unless a view in it
-    /// says otherwise.
-    #[must_use]
-    pub fn cursor(mut self, cursor: Cursor) -> Self {
-        self.handlers.cursor = Some(cursor);
-        self
-    }
-
-    /// Names what it does in `text`, on a card under it once the pointer
-    /// has rested on it a moment, for as long as it stays there; pressed,
-    /// it is put away until the pointer comes again.
-    #[must_use]
-    pub fn tooltip(mut self, text: impl Into<String>) -> Self {
-        self.handlers.tooltip = Some(text.into());
-        self
-    }
-
-    /// Moves its popover by `x` and `y` from where its side puts it.
-    #[must_use]
-    pub fn popover_offset(mut self, x: f32, y: f32) -> Self {
-        self.popover_options.offset = (x, y);
-        self
-    }
-
-    /// Lays it out with a corner at (`x`, `y`) of the room it is given,
-    /// margins and all: its top left, or on a side where it would not all
-    /// be in the room, the corner on the other, for it to open away from
-    /// that side. Where neither fits it goes as near as it is all in the
-    /// room, `edge` clear of its sides.
-    #[must_use]
-    pub fn corner_at(mut self, x: f32, y: f32, edge: f32) -> Self {
-        self.layout.corner = Some(Corner { at: (x, y), edge });
-        self
-    }
-
-    /// Lines its popover up with the start or the end of its side, going
-    /// on past it, in place of the middle.
-    #[must_use]
-    pub fn popover_align(mut self, align: Align) -> Self {
-        self.popover_options.align = align;
-        self
-    }
-
-    /// Lets the pointer and fingers through its popover, to what is under
-    /// it, as for something shown only to be seen.
-    #[must_use]
-    pub fn passive_popover(mut self) -> Self {
-        self.popover_options.passive = true;
-        self
-    }
-
-    /// Has the component told where its popover went, as it shows and each
-    /// time it moves.
-    #[must_use]
-    pub fn on_popover_placed(mut self, placed: impl Fn(Placed) -> M + 'static) -> Self {
-        self.popover_options.placed = Some(Rc::new(placed));
-        self
-    }
-
-    /// Has its popover take the pointer and fingers while it shows, as a
-    /// menu does: pressed outside it, it is dismissed and the component is
-    /// told `dismissed`, to stop showing it.
-    #[must_use]
-    pub fn on_popover_dismissed(mut self, dismissed: M) -> Self {
-        self.popover_options.dismissed = Some(dismissed);
-        self
-    }
-
-    /// Has the component told `message` when it is pressed, by a finger or
-    /// the pointer's first button, and let go of over it.
-    #[must_use]
-    pub fn on_press(mut self, message: M) -> Self {
-        self.handlers.press = Some(message);
-        self
-    }
-
-    /// Has the component told `message` in place of what [`View::on_press`]
-    /// says for touch presses instead of pointer presses: for actions only
-    /// for touch, as the on-screen keys.
-    #[must_use]
-    pub fn on_finger_press(mut self, message: M) -> Self {
-        self.handlers.finger_press = Some(message);
-        self
-    }
-
-    /// Has the component told `message` when it is pressed and let go of
-    /// where it came down, not dragged across it: what a press anywhere on
-    /// a large backdrop does, which a drag over it should not.
-    #[must_use]
-    pub fn on_tap(mut self, message: M) -> Self {
-        self.handlers.tap = Some(message);
-        self
-    }
-
-    /// Has the component told `message` when a finger taps it twice in
-    /// quick succession, about where it tapped the first time. A tap is
-    /// one finger's press, no other down, let go of where it came down
-    /// before it would be held long.
-    #[must_use]
-    pub fn on_double_tap(mut self, message: M) -> Self {
-        self.handlers.double_tap = Some(message);
-        self
-    }
-
-    /// Has a drag of it move the window it is in, a double click make the
-    /// window as large as it goes or back, and the pointer's secondary
-    /// button show the window's menu, as a title bar does: on what the
-    /// views in it take no presses of.
-    #[must_use]
-    pub fn moves_window(mut self) -> Self {
-        self.handlers.moves_window = true;
-        self
-    }
-
-    /// Has a press on it, let go of over it, have the compositor do
-    /// `control` to the window it is in.
-    #[must_use]
-    pub fn on_press_window(mut self, control: WindowControl) -> Self {
-        self.handlers.window = Some(control);
-        self
-    }
-
-    /// Has the component told what it is pressed with by a click that
-    /// closes the menu of another view of its surface too, as one of the
-    /// buttons of a bar opening menus instead of only closing that menu.
-    #[must_use]
-    pub fn opens_menu(mut self) -> Self {
-        self.handlers.opens_menu = true;
-        self
-    }
-
-    /// Keeps the presses on it that nothing in it takes from what it is
-    /// in, telling nothing of them: a card on a layer that closes when
-    /// pressed beside it.
-    #[must_use]
-    pub fn holds_presses(mut self) -> Self {
-        self.handlers.holds_presses = true;
-        self
-    }
-
-    /// Has the component told what `pressed` makes of the point on its
-    /// surface where each press on it lands, by any button or finger,
-    /// beside what in it takes the press: a card that lets go of
-    /// something once anything else on it is pressed.
-    #[must_use]
-    pub fn on_press_within(mut self, pressed: impl Fn(f32, f32) -> M + 'static) -> Self {
-        self.handlers.press_within = Some(Rc::new(pressed));
-        self
-    }
-
-    /// Has the component told what `pressed` makes of the point on its
-    /// surface where the pointer's secondary button goes down on it: a
-    /// menu opening there.
-    #[must_use]
-    pub fn on_secondary_press(mut self, pressed: impl Fn(f32, f32) -> M + 'static) -> Self {
-        self.handlers.secondary = Some(Rc::new(pressed));
-        self
-    }
-
-    /// Has the component told `message` as the pointer's middle button
-    /// goes down on it.
-    #[must_use]
-    pub fn on_middle_press(mut self, message: M) -> Self {
-        self.handlers.middle = Some(message);
-        self
-    }
-
-    /// Has the component told what `turned` makes of the wheel turning
-    /// over it, by whole notches rightward and down: a touchpad's scroll
-    /// counts a notch each time it goes as far as one moves.
-    #[must_use]
-    pub fn on_wheel(mut self, turned: impl Fn(f32, f32) -> M + 'static) -> Self {
-        self.handlers.wheel = Some(Rc::new(turned));
-        self
-    }
-
-    /// Takes the pointer and fingers over it on a passive layer, which
-    /// they go through elsewhere: a card over what is still used beside
-    /// it.
-    #[must_use]
-    pub fn solid(mut self) -> Self {
-        self.handlers.solid = true;
-        self
-    }
-
-    /// Has the component told `message` when it is held still long
-    /// enough; it is then not pressed as it is let go of.
-    #[must_use]
-    pub fn on_long_press(mut self, message: M) -> Self {
-        self.handlers.long_press = Some(message);
-        self
-    }
-
-    /// As [`View::on_long_press`], held long by a finger alone.
-    #[must_use]
-    pub fn on_finger_held(mut self, message: M) -> Self {
-        self.handlers.long_press = Some(message);
-        self.handlers.held_by_fingers = true;
-        self
-    }
-
-    /// Has the component told what `dragged` makes of it being dragged,
-    /// once a finger on it has moved far enough to drag it; it is then
-    /// not pressed as it is let go of.
-    #[must_use]
-    pub fn on_drag(mut self, dragged: impl Fn(Drag) -> M + 'static) -> Self {
-        self.handlers.drag = Some(Rc::new(dragged));
-        self
-    }
-
-    /// As [`View::on_drag`], but dragged only by a finger moving more
-    /// along `axis` than across it; one moving across it scrolls what it
-    /// is in, as a card in a row thrown out upward leaves the row to
-    /// scroll sideways.
-    #[must_use]
-    pub fn on_drag_along(mut self, axis: Axis, dragged: impl Fn(Drag) -> M + 'static) -> Self {
-        self.handlers.drag = Some(Rc::new(dragged));
-        self.handlers.drag_along = Some(axis);
-        self
-    }
-
-    /// As [`View::on_drag`], but dragged only by a press begun on a view in
-    /// it marked [`View::drag_handle`]; one begun anywhere else in it
-    /// scrolls what it is in, as on a list whose rows are dragged into
-    /// order by their handles.
-    #[must_use]
-    pub fn on_drag_by_handle(mut self, dragged: impl Fn(Drag) -> M + 'static) -> Self {
-        self.handlers.drag = Some(Rc::new(dragged));
-        self.handlers.dragged_by_handle = true;
-        self
-    }
-
-    /// Where what it is in is dragged from, by [`View::on_drag_by_handle`].
-    #[must_use]
-    pub fn drag_handle(mut self) -> Self {
-        self.handlers.drag_handle = true;
-        self
-    }
-
-    /// Has a drag of it carry `text` off its surface to whatever takes it,
-    /// under the view `icon` makes, held by its middle unless it says
-    /// otherwise, and made anew as what is under it takes it or not. Its
-    /// drag is told as it begins and once it ends, wherever it was let go,
-    /// where it began: what is under it on the way is told by what it is
-    /// carried over.
-    #[must_use]
-    pub fn carries(
-        mut self,
-        text: impl Into<String>,
-        icon: impl Fn(&Lifting) -> View<M> + 'static,
-    ) -> Self {
-        self.handlers.carries = Some(Carries {
-            carried: Dropped::Text(text.into()),
-            icon: Rc::new(icon),
-            thrown_away: false,
-        });
-        self
-    }
-
-    /// Has a drag of it carry the files of `uris` off its surface, as
-    /// [`View::carries`] carries text, their URIs as text too.
-    #[must_use]
-    pub fn carries_files(
-        mut self,
-        uris: Vec<String>,
-        icon: impl Fn(&Lifting) -> View<M> + 'static,
-    ) -> Self {
-        self.handlers.carries = Some(Carries {
-            carried: Dropped::Files(uris),
-            icon: Rc::new(icon),
-            thrown_away: false,
-        });
-        self
-    }
-
-    /// Has what it carries be thrown away when nothing takes it: its icon
-    /// fades out where dropped instead of returning to its origin.
-    #[must_use]
-    pub fn thrown_away(mut self) -> Self {
-        if let Some(carries) = &mut self.handlers.carries {
-            carries.thrown_away = true;
-        }
-        self
-    }
-
-    /// Has it held by `x` and `y` from its corner as a drag's icon, in
-    /// place of its middle.
-    #[must_use]
-    pub fn held_by(mut self, x: f32, y: f32) -> Self {
-        self.look.held = Some(Point { x, y });
-        self
-    }
-
-    /// Has the component told what `carried` makes of text carried over
-    /// it by a drag, from this program or another: it takes the text while
-    /// that makes something of it, and is then told where it goes, whether
-    /// it leaves, and what it was when it is let go of over it.
-    #[must_use]
-    pub fn on_carried(mut self, carried: impl Fn(Carry) -> Option<M> + 'static) -> Self {
-        self.handlers.carried = Some(Rc::new(carried));
-        self
-    }
-
-    /// Has the component told what `rested` makes of what a drag carries
-    /// once it has rested over it for [`meridian_motion::SPRING_LOADING`],
-    /// as a folder springs open under a file held over it; again only after
-    /// the drag leaves it and comes back. It need not take what is carried.
-    #[must_use]
-    pub fn spring_loaded(mut self, rested: impl Fn(&Carried) -> Option<M> + 'static) -> Self {
-        self.handlers.spring_loaded = Some(Rc::new(rested));
-        self
-    }
-
-    /// Has the component told what `touched` makes of each finger landing
-    /// on it, from where it lands to where it lifts, wherever it goes
-    /// meanwhile. It reads them ahead of the views in it, which take none
-    /// of them.
-    #[must_use]
-    pub fn on_touch(mut self, touched: impl Fn(Touch) -> Option<M> + 'static) -> Self {
-        self.handlers.touch = Some(Rc::new(touched));
-        self
-    }
-
-    /// Has the vibration motor felt as `feel` each time what
-    /// [`View::on_press`] or [`View::on_tap`] says is told, as a switch
-    /// flips.
-    #[must_use]
-    pub fn feels(mut self, feel: Feel) -> Self {
-        self.handlers.feel = Some(feel);
-        self
-    }
-
-    /// Has the vibration motor felt as `felt` makes of each finger
-    /// [`View::on_touch`] reads, as a slider reaching an end is.
-    #[must_use]
-    pub fn feels_touch(mut self, felt: impl Fn(&Touch) -> Option<Feel> + 'static) -> Self {
-        self.handlers.touch_feel = Some(Rc::new(felt));
-        self
-    }
-
-    /// Has the component told what `pointed` makes of where on the
-    /// surface the pointer is each time it moves over the view, and of none
-    /// once it leaves it.
-    #[must_use]
-    pub fn on_pointer(mut self, pointed: impl Fn(Option<(f32, f32)>) -> M + 'static) -> Self {
-        self.handlers.pointer = Some(Rc::new(pointed));
-        self
-    }
-
-    /// Has the component told what `struck` makes of each key pressed or
-    /// let go of while it, or a view in it, has the keyboard's focus; a
-    /// key it makes nothing of goes on to the view it is in.
-    #[must_use]
-    pub fn on_key(mut self, struck: impl Fn(&Keystroke) -> Option<M> + 'static) -> Self {
-        self.handlers.key = Some(Rc::new(struck));
-        self
-    }
-
-    /// Has the component told what `edited` makes of a text field's text
-    /// each time it is edited.
-    #[must_use]
-    pub fn on_input(mut self, edited: impl Fn(String) -> M + 'static) -> Self {
+    pub(crate) fn on_input(mut self, edited: impl Fn(String) -> M + 'static) -> Self {
         self.handlers.input = Some(Rc::new(move |text: &str| edited(text.to_owned())));
         self
     }
 
-    /// Has the component told what `edited` makes of a secret field's text
-    /// each time it is edited, kept secret.
     #[must_use]
-    pub fn on_secret_input(mut self, edited: impl Fn(Secret) -> M + 'static) -> Self {
+    pub(crate) fn on_secret_input(mut self, edited: impl Fn(Secret) -> M + 'static) -> Self {
         self.handlers.input = Some(Rc::new(move |text: &str| edited(Secret::from(text))));
         self
     }
 
-    /// Has the component told `message` when Enter is pressed in a text
-    /// field.
     #[must_use]
-    pub fn on_submit(mut self, message: M) -> Self {
+    pub(crate) fn on_submit(mut self, message: M) -> Self {
         self.handlers.submit = Some(message);
         self
     }
 
-    /// Shows what a secret field holds as it is, in place of dots, while
-    /// `revealed`: it is still never copied out or told to input methods.
     #[must_use]
-    pub fn revealed(mut self, revealed: bool) -> Self {
+    pub(crate) fn revealed(mut self, revealed: bool) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.revealed = revealed;
         }
@@ -2016,71 +1470,18 @@ impl<M> View<M> {
     /// A text field asking for digits, which input methods are told, so
     /// that on-screen keys show a number pad.
     #[must_use]
-    pub fn digits(mut self) -> Self {
+    pub(crate) fn digits(mut self) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.digits = true;
         }
         self
     }
 
-    /// What a text field shows, dimmed, while it is empty.
     #[must_use]
-    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
+    pub(crate) fn placeholder(mut self, text: impl Into<String>) -> Self {
         if let Kind::Entry(entry) = &mut self.kind {
             entry.placeholder = text.into();
         }
-        self
-    }
-
-    /// While not `sensitive`, neither it nor what is in it takes presses,
-    /// touches, keys or the focus, and it is drawn half faded; the focus
-    /// it had goes, and comes back to what asks for it once it is
-    /// sensitive again.
-    #[must_use]
-    pub fn sensitive(mut self, sensitive: bool) -> Self {
-        self.handlers.insensitive = !sensitive;
-        self
-    }
-
-    /// Drawn as it is, but taking nothing, all input going to what is under
-    /// it: a picture of a view being dragged.
-    #[must_use]
-    pub fn inert(mut self) -> Self {
-        self.handlers.inert = true;
-        self
-    }
-
-    /// What is in it takes presses where it is drawn past this view's own
-    /// room, as it is drawn there: views moved on to further pages, in the
-    /// first of a set of pages.
-    #[must_use]
-    pub fn spills(mut self) -> Self {
-        self.handlers.spills = true;
-        self
-    }
-
-    /// Whether it takes the keyboard's focus, Tab moving it there; views
-    /// pressed and text fields do unless said otherwise.
-    #[must_use]
-    pub fn focusable(mut self, focusable: bool) -> Self {
-        self.handlers.focusable = Some(focusable);
-        self
-    }
-
-    /// Has it take the keyboard's focus whenever nothing on its surface
-    /// has it, as it shows and after what had it goes.
-    #[must_use]
-    pub fn autofocus(mut self) -> Self {
-        self.handlers.autofocus = true;
-        self
-    }
-
-    /// Keeps the keyboard's focus in it while it shows, as a dialog over
-    /// its window does: Tab goes round what is in it alone, and the focus
-    /// goes back where it was once it is gone.
-    #[must_use]
-    pub fn modal(mut self) -> Self {
-        self.handlers.modal = true;
         self
     }
 
@@ -2088,401 +1489,22 @@ impl<M> View<M> {
         self.handlers.access.get_or_insert_with(Box::default)
     }
 
-    /// Says what it is to assistive technologies, where its kind and what
-    /// it takes do not.
     #[must_use]
-    pub fn role(mut self, role: Role) -> Self {
-        self.access().role = Some(role);
-        self
-    }
-
-    /// Names it to assistive technologies, in place of its tooltip or of
-    /// the text in it.
-    #[must_use]
-    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
-        self.access().name = Some(name.into());
-        self
-    }
-
-    /// Tells assistive technologies more of it than its name.
-    #[must_use]
-    pub fn accessible_description(mut self, description: impl Into<String>) -> Self {
-        let description = description.into();
-        if !description.is_empty() {
-            self.access().description = Some(description);
-        }
-        self
-    }
-
-    /// Leaves it, and what is in it, out of what assistive technologies
-    /// are told, as what only dims what is under it.
-    #[must_use]
-    pub fn hidden_from_access(mut self) -> Self {
-        self.access().hidden = true;
-        self
-    }
-
-    /// Tells assistive technologies what it shows chosen, as a combo row
-    /// does.
-    #[must_use]
-    pub fn accessible_value(mut self, shows: impl Into<String>) -> Self {
-        self.access().shows = Some(shows.into());
-        self
-    }
-
-    /// Tells assistive technologies it is on or off, as a switch or a
-    /// check box is.
-    #[must_use]
-    pub fn toggled(mut self, on: bool) -> Self {
-        self.access().toggled = Some(on);
-        self
-    }
-
-    /// Tells assistive technologies whether what it opens is open.
-    #[must_use]
-    pub fn expanded(mut self, expanded: bool) -> Self {
-        self.access().expanded = Some(expanded);
-        self
-    }
-
-    /// Tells assistive technologies whether it is the one chosen.
-    #[must_use]
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.access().selected = Some(selected);
-        self
-    }
-
-    /// Shows the number `now` between `lower` and `upper`, which assistive
-    /// technologies are told and cannot set, as a progress bar's.
-    #[must_use]
-    pub fn measured(mut self, now: f64, (lower, upper): (f64, f64)) -> Self {
-        self.access().measured = Some((now, lower, upper));
-        self
-    }
-
-    /// Shows the number `now` between `lower` and `upper`, set in steps of
-    /// `step`: assistive technologies set it, and Left, Right, Up, Down,
-    /// Page Up, Page Down, Home and End move it while it has the focus,
-    /// each telling what `set` makes of the number it goes to.
-    #[must_use]
-    pub fn adjustable(
-        mut self,
-        now: f64,
-        (lower, upper): (f64, f64),
-        step: f64,
-        set: impl Fn(f64) -> M + 'static,
-    ) -> Self {
-        self.access().value = Some(Value {
-            now,
-            lower,
-            upper,
-            step,
-            set: Rc::new(set),
-        });
-        self
-    }
-
-    /// Has it take the keyboard's focus from whatever has it as it comes
-    /// onto a surface already shown or opens on a popover, and each time
-    /// `generation` is another than it was last described with; described
-    /// with its surface, it only says which it is.
-    #[must_use]
-    pub fn take_focus(mut self, generation: impl Hash) -> Self {
-        self.handlers.take_focus = Some(Key::of(generation));
-        self
-    }
-
-    /// Moves the scroll view that the view keyed `key` in it is in to show
-    /// that view from its start, as it comes and each time `generation`
-    /// is another than it was last described with.
-    #[must_use]
-    pub fn reveals(mut self, key: impl Hash, generation: impl Hash) -> Self {
-        self.handlers.reveals = Some((Key::of(key), Key::of(generation)));
-        self
-    }
-
-    /// Has the component told what `focused` makes of the keyboard's
-    /// focus coming to it or a view in it, with true, and of it leaving,
-    /// with false. The focus is in it only while its surface has the
-    /// keyboard.
-    #[must_use]
-    pub fn on_focus(mut self, focused: impl Fn(bool) -> M + 'static) -> Self {
-        self.handlers.focus = Some(Rc::new(focused));
-        self
-    }
-
-    /// Has the component told what `scrolled` makes of how far a scroll
-    /// view's content is moved back, as it shows and each time that
-    /// changes; for one gliding, where it glides to.
-    #[must_use]
-    pub fn on_scrolled(mut self, scrolled: impl Fn(f32) -> M + 'static) -> Self {
+    pub(crate) fn on_scrolled(mut self, scrolled: impl Fn(f32) -> M + 'static) -> Self {
         self.handlers.scrolled = Some(Rc::new(scrolled));
         self
     }
 
-    /// Has the component told what `sized` makes of how wide and tall it
-    /// is laid out, as it shows and each time that changes.
     #[must_use]
-    pub fn on_sized(mut self, sized: impl Fn(f32, f32) -> M + 'static) -> Self {
-        self.handlers.sized = Some(Rc::new(sized));
-        self
-    }
-
-    /// Has the component told what `placed` makes of where it is laid out
-    /// on its surface, as it shows and each time that changes: where what
-    /// opened something is, for it to come out of there. Where it is laid
-    /// out, not where it is drawn moved or scaled.
-    #[must_use]
-    pub fn on_placed(mut self, placed: impl Fn(Placed) -> M + 'static) -> Self {
-        self.handlers.placed = Some(Rc::new(placed));
-        self
-    }
-
-    /// Has the component told what `left_out` makes of which of its
-    /// children, by their place among them, give way for want of room, as
-    /// it shows and each time that changes.
-    #[must_use]
-    pub fn on_left_out(mut self, left_out: impl Fn(Vec<usize>) -> M + 'static) -> Self {
-        self.handlers.left_out = Some(Rc::new(left_out));
-        self
-    }
-
-    #[must_use]
-    pub fn radius(mut self, radius: f32) -> Self {
-        self.look.radii = [radius; 4];
-        self
-    }
-
-    /// Its corners rounded each by its own radius: top left, top right,
-    /// bottom right, bottom left.
-    #[must_use]
-    pub fn radii(mut self, radii: [f32; 4]) -> Self {
-        self.look.radii = radii;
-        self
-    }
-
-    /// Drawn inside its edge, over its fill.
-    #[must_use]
-    pub fn border(self, width: f32, paint: impl Into<Paint>) -> Self {
-        let paint = paint.into();
-        self.looks(move |look| look.border = Some((width, paint)))
-    }
-
-    #[must_use]
-    pub fn opacity(mut self, opacity: f32) -> Self {
-        self.look.opacity = opacity;
-        self
-    }
-
-    /// Glass under its fill.
-    #[must_use]
-    pub fn glass(self, glass: Glass) -> Self {
-        self.looks(move |look| look.glass = Some(glass))
-    }
-
-    /// A shadow of its rounded rectangle, under all it draws.
-    #[must_use]
-    pub fn box_shadow(self, shadow: BoxShadow) -> Self {
-        self.looks(move |look| look.box_shadow = Some(shadow))
-    }
-
-    /// A shadow of the shape of all it draws, under it.
-    #[must_use]
-    pub fn drop_shadow(mut self, shadow: DropShadow) -> Self {
-        self.look.drop_shadows.push(shadow);
-        self
-    }
-
-    /// Its place, size, opacity and colors glide to what they change to
-    /// on `spring`, which it fades out on when it is taken away. It
-    /// appears at once.
-    #[must_use]
-    pub fn animate(mut self, spring: Spring) -> Self {
-        self.look.spring = Some(spring);
-        self
-    }
-
-    /// Has its fill go over to another color it is given on `spring`, as
-    /// a tint does, while its size and place follow at once.
-    #[must_use]
-    pub fn recolors(mut self, spring: Spring) -> Self {
-        self.look.recolor = Some(spring);
-        self
-    }
-
-    /// A stack's view fading in on `spring` as the one it replaces fades
-    /// out, whether that is hidden or taken off it.
-    #[must_use]
-    pub fn crossfade(mut self, spring: Spring) -> Self {
+    pub(crate) fn crossfade(mut self, spring: Spring) -> Self {
         if let Kind::Stack(stack) = &mut self.kind {
             stack.crossfade = Some(spring);
         }
         self
     }
 
-    /// Cuts what is in it to its rounded rectangle.
     #[must_use]
-    pub fn clip(mut self) -> Self {
-        self.look.clip = true;
-        self
-    }
-
-    /// Draws it `x` across and `y` down from where it is laid out, taking
-    /// the room it took there.
-    #[must_use]
-    pub fn offset(mut self, x: f32, y: f32) -> Self {
-        self.look.offset = Point { x, y };
-        self
-    }
-
-    /// Draws its corner `x` across and `y` down from the corner of what it
-    /// is in, wherever it is laid out there, taking the room it took
-    /// there: a view dragged about among others moving out of its way.
-    #[must_use]
-    pub fn drawn_at(mut self, x: f32, y: f32) -> Self {
-        self.look.drawn_at = Some(Point { x, y });
-        self
-    }
-
-    /// Draws it `scale` times as large as it is laid out, about its center.
-    #[must_use]
-    pub fn scale(mut self, scale: f32) -> Self {
-        self.look.scale = scale;
-        self
-    }
-
-    /// Shakes it as what is refused shakes each time `refusals` changes:
-    /// how often what it holds was refused. It shakes no more than it
-    /// moves when less motion is asked for.
-    #[must_use]
-    pub fn refused(mut self, refusals: u32) -> Self {
-        self.look.refusals = refusals;
-        self
-    }
-
-    /// Has it leap up `height` and back down along a parabola, a leap
-    /// every `period` seconds at the usual pace, as an icon does while its
-    /// app starts, coming to rest after `leaps` leaps counted from when it
-    /// began, or going on while `leaps` is 0; told later how many, it
-    /// lands once the leap it is in comes down. One no longer leaping
-    /// finishes its leaps, or comes down at once on a spring from leaping
-    /// on. It leaps by moving its group, so it is to be a view of its own,
-    /// at rest where it is laid out: inside the one that moves.
-    #[must_use]
-    pub fn leaping(self, height: f32, period: f32, leaps: u32) -> Self {
-        self.leaping_toward((0.0, -height), period, leaps)
-    }
-
-    /// Has it leap as [`View::leaping`] does, but `by` across and down at
-    /// the top of each leap: away from the side of the display a dock
-    /// along it is on.
-    #[must_use]
-    pub fn leaping_toward(mut self, by: (f32, f32), period: f32, leaps: u32) -> Self {
-        self.look.leap = Some(Leap { by, period, leaps });
-        self
-    }
-
-    /// Has it go from how it is described to how `to` poses it as `by`
-    /// comes in from 0 to 1, drawn by the compositor as `by` moves: the
-    /// header that grows as the Control Center comes down, the small clock
-    /// it takes the place of. It is posed by moving its group, as a leap is.
-    #[must_use]
-    pub fn driven(self, by: Driver, to: Pose) -> Self {
-        self.driven_until(by, 1.0, to)
-    }
-
-    /// The same, all the way posed once `by` is at `until` and staying so
-    /// on to 1: what changes as soon as a sheet coming down is under it.
-    #[must_use]
-    pub fn driven_until(mut self, by: Driver, until: f32, to: Pose) -> Self {
-        self.look.driven = Some((by, until.clamp(f32::MIN_POSITIVE, 1.0), to));
-        self
-    }
-
-    /// Has its fill grow and shrink about its middle, up to `swing` taller
-    /// and as much shorter as the sum of `sines` says, for as long as it
-    /// is described so, drawn by the compositor; one no longer waving
-    /// glides back on a spring.
-    #[must_use]
-    pub fn waving(mut self, swing: f32, sines: [Sine; 3]) -> Self {
-        self.look.wave = Some(Wave { swing, sines });
-        self
-    }
-
-    /// Has it fade down and back up again and again while `pulsing`, drawn
-    /// by the compositor, as what stands for something on its way does;
-    /// it rests when less motion is asked for.
-    #[must_use]
-    pub fn pulses(mut self, pulsing: bool) -> Self {
-        self.look.pulse = pulsing;
-        self
-    }
-
-    /// Has it come from `x` and `y` away from where it is drawn each time
-    /// `arrival` is another, there at once and gliding to its place on its
-    /// spring: what is let go of somewhere going into its place from there.
-    /// It comes at the scale [`View::arrives_scaled`] gives it too.
-    #[must_use]
-    pub fn arrives_from(mut self, x: f32, y: f32, arrival: impl Hash) -> Self {
-        let scale = self.look.arrival.map_or(1.0, |(_, scale, _)| scale);
-        self.look.arrival = Some((Point { x, y }, scale, Key::of(arrival)));
-        self
-    }
-
-    /// Has it come from `scale` times its size about its middle each time
-    /// `arrival` is another, there at once and shrinking or growing to its
-    /// size on its spring; from where [`View::arrives_from`] says too, as
-    /// a page grows out of what opened it.
-    #[must_use]
-    pub fn arrives_scaled(mut self, scale: f32, arrival: impl Hash) -> Self {
-        let from = self
-            .look
-            .arrival
-            .map_or_else(Point::default, |(from, _, _)| from);
-        self.look.arrival = Some((from, scale, Key::of(arrival)));
-        self
-    }
-
-    /// Blurs, darkens or grays what is in it, as one picture.
-    #[must_use]
-    pub fn filter(mut self, filter: Filter) -> Self {
-        self.look.filter = Some(filter);
-        self
-    }
-
-    /// Draws it a little smaller while it is pressed, shrinking and
-    /// growing back on [`Spring::QUICK`], as a control with room around it
-    /// does: a tile or a round button.
-    #[must_use]
-    pub fn sinks(mut self) -> Self {
-        self.look.sinks = true;
-        self
-    }
-
-    /// Has it come into a view already drawn with its clip opening down
-    /// from nothing as it fades in, and go with its clip folding back up as
-    /// it fades out, on its spring, while what is after it glides into or
-    /// out of its room: a row coming into a list or going from it. Rows of
-    /// a column coming or going together each open or fold along the edge
-    /// of the one above. It is to clip and animate; on a surface drawn for
-    /// the first time it is there at once.
-    #[must_use]
-    pub fn folds(mut self) -> Self {
-        self.look.folds = true;
-        self
-    }
-
-    /// Passes what is in it through `filter` while it is pressed, as an
-    /// icon darkens under the finger.
-    #[must_use]
-    pub fn pressed_filter(mut self, filter: Filter) -> Self {
-        self.look.pressed_filter = Some(filter);
-        self
-    }
-
-    /// A label's font, as the session's settings describe fonts.
-    #[must_use]
-    pub fn font(mut self, font: impl Into<String>) -> Self {
+    pub(crate) fn font(mut self, font: impl Into<String>) -> Self {
         match &mut self.kind {
             Kind::Label(label) => label.font = font.into(),
             Kind::Entry(entry) => entry.font = font.into(),
@@ -2491,11 +1513,8 @@ impl<M> View<M> {
         self
     }
 
-    /// A label's links: the bytes of its text in `ranges` drawn as links,
-    /// a press on one telling what `pressed` makes of its place among them,
-    /// in place of what a press on the view under the label tells.
     #[must_use]
-    pub fn links(
+    pub(crate) fn links(
         mut self,
         ranges: Vec<Range<usize>>,
         pressed: impl Fn(usize) -> M + 'static,
@@ -2507,10 +1526,8 @@ impl<M> View<M> {
         self
     }
 
-    /// A label's color, or a symbolic icon's, in place of the foreground
-    /// it is in.
     #[must_use]
-    pub fn color(mut self, paint: impl Into<Paint>) -> Self {
+    pub(crate) fn color(mut self, paint: impl Into<Paint>) -> Self {
         let paint = Some(paint.into());
         match &mut self.kind {
             Kind::Label(label) => label.color = paint,
@@ -2524,17 +1541,15 @@ impl<M> View<M> {
     /// A label cut short with an ellipsis when it has less room than it
     /// needs, so that it can be given less.
     #[must_use]
-    pub fn ellipsize(mut self) -> Self {
+    pub(crate) fn ellipsize(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.ellipsize = true;
         }
         self
     }
 
-    /// A label cut short as [`View::ellipsize`] cuts it, but in its middle,
-    /// as a file's name keeps its extension.
     #[must_use]
-    pub fn ellipsize_in_middle(mut self) -> Self {
+    pub(crate) fn ellipsize_in_middle(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.ellipsize = true;
             label.in_middle = true;
@@ -2542,21 +1557,16 @@ impl<M> View<M> {
         self
     }
 
-    /// A label wrapped to the width it is given, between words, and inside
-    /// a word wider than that, taking as many lines as it needs.
     #[must_use]
-    pub fn wrap(mut self) -> Self {
+    pub(crate) fn wrap(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.wrap = true;
         }
         self
     }
 
-    /// A label wrapped as [`View::wrap`] wraps it, each line centered along
-    /// the widest; a text field's text in the middle of its place while it
-    /// fits there.
     #[must_use]
-    pub fn centred(mut self) -> Self {
+    pub(crate) fn centred(mut self) -> Self {
         match &mut self.kind {
             Kind::Label(label) => {
                 label.wrap = true;
@@ -2568,31 +1578,24 @@ impl<M> View<M> {
         self
     }
 
-    /// A label as large as `largest` pixels, or smaller by as much as its
-    /// line is wider than it is high: a word or two fill a square so.
     #[must_use]
-    pub fn fitting(mut self, largest: f32) -> Self {
+    pub(crate) fn fitting(mut self, largest: f32) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.fitting = Some(largest);
         }
         self
     }
 
-    /// A label taking no more than `width` when it is given what it asks
-    /// for, cut short or wrapped there as it is to be, else as wide as it
-    /// cannot be narrower than.
     #[must_use]
-    pub fn at_most(mut self, width: f32) -> Self {
+    pub(crate) fn at_most(mut self, width: f32) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.widest = Some(width);
         }
         self
     }
 
-    /// A wrapped label broken only between words, a word wider than its
-    /// line cut short there with an ellipsis, as a title is.
     #[must_use]
-    pub fn whole_words(mut self) -> Self {
+    pub(crate) fn whole_words(mut self) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.wrap = true;
             label.whole_words = true;
@@ -2600,10 +1603,8 @@ impl<M> View<M> {
         self
     }
 
-    /// A label wrapped in at most `most` lines, the last cut short with an
-    /// ellipsis when text is left over.
     #[must_use]
-    pub fn lines(mut self, most: usize) -> Self {
+    pub(crate) fn lines(mut self, most: usize) -> Self {
         if let Kind::Label(label) = &mut self.kind {
             label.wrap = true;
             label.lines = Some(most.max(1));
@@ -2612,14 +1613,1458 @@ impl<M> View<M> {
     }
 }
 
-impl<M> crate::meridian::Pulls for View<M> {
-    fn shut_by(mut self, swipe: Swipe) -> Self {
-        self.handlers.shut_by = Some(swipe);
-        self
+/// What every widget can be told: where it goes and how large it is, how
+/// it looks, the input it takes, what it is to assistive technologies and
+/// how it moves. A widget of its own implements [`Widget::with_view`] and
+/// has all of these.
+pub trait Widget: Sized + Into<View<Self::Message>> {
+    /// What it tells its component.
+    type Message;
+
+    /// It with the view it is made into changed by `change`.
+    #[must_use]
+    fn with_view(self, change: impl FnOnce(View<Self::Message>) -> View<Self::Message>) -> Self;
+
+    #[must_use]
+    fn key(self, key: impl Hash) -> Self {
+        self.with_view(move |mut view| {
+            view.key = Some(Key::of(key));
+            view
+        })
     }
 
-    fn opens_by(mut self, swipe: Swipe, pulled: Pulled) -> Self {
-        self.handlers.opens.push((swipe, pulled));
-        self
+    /// Puts it in a grid at `column` and `row`, spanning `columns` and
+    /// `rows`.
+    #[must_use]
+    fn cell(self, column: usize, row: usize, columns: usize, rows: usize) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.cell = Cell {
+                at: [column, row],
+                span: [columns.max(1), rows.max(1)],
+            };
+            view
+        })
+    }
+
+    #[must_use]
+    fn margin(self, margin: Sides) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.margin = margin;
+            view
+        })
+    }
+
+    #[must_use]
+    fn align(self, across: Align, down: Align) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.align = [across, down];
+            view
+        })
+    }
+
+    /// Takes room left over by its siblings each way it says, or none,
+    /// whatever its children take.
+    #[must_use]
+    fn expand(self, across: bool, down: bool) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.expand = [Some(across), Some(down)];
+            view
+        })
+    }
+
+    /// Takes at least this much room, its margins aside.
+    #[must_use]
+    fn least(self, width: f32, height: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.least = [width, height];
+            view
+        })
+    }
+
+    /// Takes no more than `width` across, its margins aside, unless what
+    /// is in it cannot take less: what is in it is laid out in that, as
+    /// text wrapping there.
+    #[must_use]
+    fn most_across(self, width: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.most[0] = Some(width);
+            view
+        })
+    }
+
+    /// Takes no more than `height` down, its margins aside, unless what is
+    /// in it cannot take less: what is in it is laid out in that, a scroll
+    /// view in it scrolling instead of growing past it.
+    #[must_use]
+    fn most_down(self, height: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.most[1] = Some(height);
+            view
+        })
+    }
+
+    /// Takes no more than `height` down in what it is in, its margins
+    /// aside, whatever is in it: that is laid out as though it took all it
+    /// would, past its end, where a view it is in that clips cuts it off;
+    /// a list folding away under the card it is on.
+    #[must_use]
+    fn cut_down(self, height: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.cut = Some(height.max(0.0));
+            view
+        })
+    }
+
+    /// Takes all the room across it is given up to `tightening`, then less
+    /// and less of what is past that, up to `most`, centered: a page's
+    /// content, which a wide window does not stretch out.
+    #[must_use]
+    fn clamp(self, most: f32, tightening: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.clamp = Some((most, tightening));
+            view
+        })
+    }
+
+    /// In a row that is the start, middle or end of a centered row, or is
+    /// in one of them, it is left out while the centered row is short of
+    /// the least room its views take: those of the lowest `rank` first,
+    /// across all three, until what is left fits.
+    #[must_use]
+    fn gives_way(self, rank: u32) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.gives_way = Some(rank);
+            view
+        })
+    }
+
+    /// In a row, it shows in place of the views of the row left out as
+    /// they give way, and only while any are, there or in the other rows
+    /// of its start, middle or end; the row takes no room for it otherwise.
+    #[must_use]
+    fn for_left_out(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.for_left_out = true;
+            view
+        })
+    }
+
+    /// In a row in one of a centered row's start, middle and end, it takes
+    /// no room and shows nothing while all in the rows it holds that give
+    /// way is left out, and nothing in them stays: an island of a bar
+    /// whose applets all left it.
+    #[must_use]
+    fn collapses(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.collapses = true;
+            view
+        })
+    }
+
+    /// Takes `share` of the room across it is given, from none to all of
+    /// it, whatever it would take otherwise: the filled part of a level.
+    #[must_use]
+    fn share_across(self, share: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.share = Some(share.clamp(0.0, 1.0));
+            view
+        })
+    }
+
+    /// What its labels and symbolic icons are drawn in, and what is in it
+    /// that says none of its own.
+    #[must_use]
+    fn foreground(self, paint: impl Into<Paint>) -> Self {
+        self.with_view(move |view| {
+            let paint = paint.into();
+            view.looks(move |look| look.foreground = Some(paint))
+        })
+    }
+
+    #[must_use]
+    fn fill(self, fill: impl Into<Fill>) -> Self {
+        self.with_view(move |view| {
+            let fill = fill.into();
+            view.looks(move |look| look.fill = Some(fill))
+        })
+    }
+
+    /// Its fill while the pointer is over it.
+    #[must_use]
+    fn hovered_fill(self, fill: impl Into<Fill>) -> Self {
+        self.with_view(move |view| {
+            let fill = fill.into();
+            view.looks(move |look| look.hovered = Some(fill))
+        })
+    }
+
+    /// Its fill while it is pressed.
+    #[must_use]
+    fn pressed_fill(self, fill: impl Into<Fill>) -> Self {
+        self.with_view(move |view| {
+            let fill = fill.into();
+            view.looks(move |look| look.pressed = Some(fill))
+        })
+    }
+
+    /// Its fill while it shows the focus.
+    #[must_use]
+    fn focused_fill(self, fill: impl Into<Fill>) -> Self {
+        self.with_view(move |view| {
+            let fill = fill.into();
+            view.looks(move |look| look.focused = Some(fill))
+        })
+    }
+
+    /// Shows the focus, its ring and its focused fill, while what has the
+    /// focus is in it, which shows none of its own: a text field in a
+    /// pill with a button beside it, the pill ringed as one.
+    #[must_use]
+    fn focus_within(self) -> Self {
+        self.with_view(move |mut view| {
+            view.look.focus_within = true;
+            view
+        })
+    }
+
+    /// Shows the focus by its focused fill alone, or not at all: a text
+    /// field set in a box with nothing to show it, as a search field.
+    #[must_use]
+    fn ringless(self) -> Self {
+        self.with_view(move |view| view.looks(|look| look.ringless = true))
+    }
+
+    /// Has Up and Down move the keyboard's focus to the view after or
+    /// before the one with it among those in it that take it, as a menu's
+    /// items, stopping at the first and the last.
+    #[must_use]
+    fn arrows(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.arrows = true;
+            view
+        })
+    }
+
+    /// Shows `content` beside it on `side`, or the other side when there
+    /// is no room there, on a surface of its own over what is around.
+    #[must_use]
+    fn popover(self, side: Side, content: impl Into<View<Self::Message>>) -> Self {
+        let content = content.into();
+        self.with_view(move |mut view| {
+            view.popover = Some(Popover {
+                side,
+                root: Box::new(content),
+            });
+            view
+        })
+    }
+
+    /// Has the pointer look as `cursor` says over it, unless a view in it
+    /// says otherwise.
+    #[must_use]
+    fn cursor(self, cursor: Cursor) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.cursor = Some(cursor);
+            view
+        })
+    }
+
+    /// Names what it does in `text`, on a card under it once the pointer
+    /// has rested on it a moment, for as long as it stays there; pressed,
+    /// it is put away until the pointer comes again.
+    #[must_use]
+    fn tooltip(self, text: impl Into<String>) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.tooltip = Some(text.into());
+            view
+        })
+    }
+
+    /// Moves its popover by `x` and `y` from where its side puts it.
+    #[must_use]
+    fn popover_offset(self, x: f32, y: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.offset = (x, y);
+            view
+        })
+    }
+
+    /// Lays it out with a corner at (`x`, `y`) of the room it is given,
+    /// margins and all: its top left, or on a side where it would not all
+    /// be in the room, the corner on the other, for it to open away from
+    /// that side. Where neither fits it goes as near as it is all in the
+    /// room, `edge` clear of its sides.
+    #[must_use]
+    fn corner_at(self, x: f32, y: f32, edge: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.corner = Some(Corner { at: (x, y), edge });
+            view
+        })
+    }
+
+    /// Lines its popover up with the start or the end of its side, going
+    /// on past it, in place of the middle.
+    #[must_use]
+    fn popover_align(self, align: Align) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.align = align;
+            view
+        })
+    }
+
+    /// Lets the pointer and fingers through its popover, to what is under
+    /// it, as for something shown only to be seen.
+    #[must_use]
+    fn passive_popover(self) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.passive = true;
+            view
+        })
+    }
+
+    /// Has the component told where its popover went, as it shows and each
+    /// time it moves.
+    #[must_use]
+    fn on_popover_placed(self, placed: impl Fn(Placed) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.placed = Some(Rc::new(placed));
+            view
+        })
+    }
+
+    /// Has its popover take the pointer and fingers while it shows, as a
+    /// menu does: pressed outside it, it is dismissed and the component is
+    /// told `dismissed`, to stop showing it.
+    #[must_use]
+    fn on_popover_dismissed(self, dismissed: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.dismissed = Some(dismissed);
+            view
+        })
+    }
+
+    /// Has the component told `message` when it is pressed, by a finger or
+    /// the pointer's first button, and let go of over it.
+    #[must_use]
+    fn on_press(self, message: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.press = Some(message);
+            view
+        })
+    }
+
+    /// Has the component told `message` in place of what [`Widget::on_press`]
+    /// says for touch presses instead of pointer presses: for actions only
+    /// for touch, as the on-screen keys.
+    #[must_use]
+    fn on_finger_press(self, message: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.finger_press = Some(message);
+            view
+        })
+    }
+
+    /// Has the component told `message` when it is pressed and let go of
+    /// where it came down, not dragged across it: what a press anywhere on
+    /// a large backdrop does, which a drag over it should not.
+    #[must_use]
+    fn on_tap(self, message: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.tap = Some(message);
+            view
+        })
+    }
+
+    /// Has the component told `message` when a finger taps it twice in
+    /// quick succession, about where it tapped the first time. A tap is
+    /// one finger's press, no other down, let go of where it came down
+    /// before it would be held long.
+    #[must_use]
+    fn on_double_tap(self, message: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.double_tap = Some(message);
+            view
+        })
+    }
+
+    /// Has a drag of it move the window it is in, a double click make the
+    /// window as large as it goes or back, and the pointer's secondary
+    /// button show the window's menu, as a title bar does: on what the
+    /// views in it take no presses of.
+    #[must_use]
+    fn moves_window(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.moves_window = true;
+            view
+        })
+    }
+
+    /// Has a press on it, let go of over it, have the compositor do
+    /// `control` to the window it is in.
+    #[must_use]
+    fn on_press_window(self, control: WindowControl) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.window = Some(control);
+            view
+        })
+    }
+
+    /// Has the component told what it is pressed with by a click that
+    /// closes the menu of another view of its surface too, as one of the
+    /// buttons of a bar opening menus instead of only closing that menu.
+    #[must_use]
+    fn opens_menu(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.opens_menu = true;
+            view
+        })
+    }
+
+    /// Keeps the presses on it that nothing in it takes from what it is
+    /// in, telling nothing of them: a card on a layer that closes when
+    /// pressed beside it.
+    #[must_use]
+    fn holds_presses(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.holds_presses = true;
+            view
+        })
+    }
+
+    /// Has the component told what `pressed` makes of the point on its
+    /// surface where each press on it lands, by any button or finger,
+    /// beside what in it takes the press: a card that lets go of
+    /// something once anything else on it is pressed.
+    #[must_use]
+    fn on_press_within(self, pressed: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.press_within = Some(Rc::new(pressed));
+            view
+        })
+    }
+
+    /// Has the component told what `pressed` makes of the point on its
+    /// surface where the pointer's secondary button goes down on it: a
+    /// menu opening there.
+    #[must_use]
+    fn on_secondary_press(self, pressed: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.secondary = Some(Rc::new(pressed));
+            view
+        })
+    }
+
+    /// Has the component told `message` as the pointer's middle button
+    /// goes down on it.
+    #[must_use]
+    fn on_middle_press(self, message: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.middle = Some(message);
+            view
+        })
+    }
+
+    /// Has the component told what `turned` makes of the wheel turning
+    /// over it, by whole notches rightward and down: a touchpad's scroll
+    /// counts a notch each time it goes as far as one moves.
+    #[must_use]
+    fn on_wheel(self, turned: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.wheel = Some(Rc::new(turned));
+            view
+        })
+    }
+
+    /// Takes the pointer and fingers over it on a passive layer, which
+    /// they go through elsewhere: a card over what is still used beside
+    /// it.
+    #[must_use]
+    fn solid(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.solid = true;
+            view
+        })
+    }
+
+    /// Has the component told `message` when it is held still long
+    /// enough; it is then not pressed as it is let go of.
+    #[must_use]
+    fn on_long_press(self, message: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.long_press = Some(message);
+            view
+        })
+    }
+
+    /// As [`Widget::on_long_press`], held long by a finger alone.
+    #[must_use]
+    fn on_finger_held(self, message: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.long_press = Some(message);
+            view.handlers.held_by_fingers = true;
+            view
+        })
+    }
+
+    /// Has the component told what `dragged` makes of it being dragged,
+    /// once a finger on it has moved far enough to drag it; it is then
+    /// not pressed as it is let go of.
+    #[must_use]
+    fn on_drag(self, dragged: impl Fn(Drag) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.drag = Some(Rc::new(dragged));
+            view
+        })
+    }
+
+    /// As [`Widget::on_drag`], but dragged only by a finger moving more
+    /// along `axis` than across it; one moving across it scrolls what it
+    /// is in, as a card in a row thrown out upward leaves the row to
+    /// scroll sideways.
+    #[must_use]
+    fn on_drag_along(self, axis: Axis, dragged: impl Fn(Drag) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.drag = Some(Rc::new(dragged));
+            view.handlers.drag_along = Some(axis);
+            view
+        })
+    }
+
+    /// As [`Widget::on_drag`], but dragged only by a press begun on a view in
+    /// it marked [`Widget::drag_handle`]; one begun anywhere else in it
+    /// scrolls what it is in, as on a list whose rows are dragged into
+    /// order by their handles.
+    #[must_use]
+    fn on_drag_by_handle(self, dragged: impl Fn(Drag) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.drag = Some(Rc::new(dragged));
+            view.handlers.dragged_by_handle = true;
+            view
+        })
+    }
+
+    /// Where what it is in is dragged from, by [`Widget::on_drag_by_handle`].
+    #[must_use]
+    fn drag_handle(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.drag_handle = true;
+            view
+        })
+    }
+
+    /// Has a drag of it carry `text` off its surface to whatever takes it,
+    /// under the view `icon` makes, held by its middle unless it says
+    /// otherwise, and made anew as what is under it takes it or not. Its
+    /// drag is told as it begins and once it ends, wherever it was let go,
+    /// where it began: what is under it on the way is told by what it is
+    /// carried over.
+    #[must_use]
+    fn carries(
+        self,
+        text: impl Into<String>,
+        icon: impl Fn(&Lifting) -> View<Self::Message> + 'static,
+    ) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.carries = Some(Carries {
+                carried: Dropped::Text(text.into()),
+                icon: Rc::new(icon),
+                thrown_away: false,
+            });
+            view
+        })
+    }
+
+    /// Has a drag of it carry the files of `uris` off its surface, as
+    /// [`Widget::carries`] carries text, their URIs as text too.
+    #[must_use]
+    fn carries_files(
+        self,
+        uris: Vec<String>,
+        icon: impl Fn(&Lifting) -> View<Self::Message> + 'static,
+    ) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.carries = Some(Carries {
+                carried: Dropped::Files(uris),
+                icon: Rc::new(icon),
+                thrown_away: false,
+            });
+            view
+        })
+    }
+
+    /// Has what it carries be thrown away when nothing takes it: its icon
+    /// fades out where dropped instead of returning to its origin.
+    #[must_use]
+    fn thrown_away(self) -> Self {
+        self.with_view(move |mut view| {
+            if let Some(carries) = &mut view.handlers.carries {
+                carries.thrown_away = true;
+            }
+            view
+        })
+    }
+
+    /// Has it held by `x` and `y` from its corner as a drag's icon, in
+    /// place of its middle.
+    #[must_use]
+    fn held_by(self, x: f32, y: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.held = Some(Point { x, y });
+            view
+        })
+    }
+
+    /// Has the component told what `carried` makes of text carried over
+    /// it by a drag, from this program or another: it takes the text while
+    /// that makes something of it, and is then told where it goes, whether
+    /// it leaves, and what it was when it is let go of over it.
+    #[must_use]
+    fn on_carried(self, carried: impl Fn(Carry) -> Option<Self::Message> + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.carried = Some(Rc::new(carried));
+            view
+        })
+    }
+
+    /// Has the component told what `rested` makes of what a drag carries
+    /// once it has rested over it for [`meridian_motion::SPRING_LOADING`],
+    /// as a folder springs open under a file held over it; again only after
+    /// the drag leaves it and comes back. It need not take what is carried.
+    #[must_use]
+    fn spring_loaded(self, rested: impl Fn(&Carried) -> Option<Self::Message> + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.spring_loaded = Some(Rc::new(rested));
+            view
+        })
+    }
+
+    /// Has the component told what `touched` makes of each finger landing
+    /// on it, from where it lands to where it lifts, wherever it goes
+    /// meanwhile. It reads them ahead of the views in it, which take none
+    /// of them.
+    #[must_use]
+    fn on_touch(self, touched: impl Fn(Touch) -> Option<Self::Message> + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.touch = Some(Rc::new(touched));
+            view
+        })
+    }
+
+    /// Has the vibration motor felt as `feel` each time what
+    /// [`Widget::on_press`] or [`Widget::on_tap`] says is told, as a switch
+    /// flips.
+    #[must_use]
+    fn feels(self, feel: Feel) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.feel = Some(feel);
+            view
+        })
+    }
+
+    /// Has the vibration motor felt as `felt` makes of each finger
+    /// [`Widget::on_touch`] reads, as a slider reaching an end is.
+    #[must_use]
+    fn feels_touch(self, felt: impl Fn(&Touch) -> Option<Feel> + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.touch_feel = Some(Rc::new(felt));
+            view
+        })
+    }
+
+    /// Has the component told what `pointed` makes of where on the
+    /// surface the pointer is each time it moves over the view, and of none
+    /// once it leaves it.
+    #[must_use]
+    fn on_pointer(self, pointed: impl Fn(Option<(f32, f32)>) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.pointer = Some(Rc::new(pointed));
+            view
+        })
+    }
+
+    /// Has the component told what `struck` makes of each key pressed or
+    /// let go of while it, or a view in it, has the keyboard's focus; a
+    /// key it makes nothing of goes on to the view it is in.
+    #[must_use]
+    fn on_key(self, struck: impl Fn(&Keystroke) -> Option<Self::Message> + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.key = Some(Rc::new(struck));
+            view
+        })
+    }
+
+    /// While not `sensitive`, neither it nor what is in it takes presses,
+    /// touches, keys or the focus, and it is drawn half faded; the focus
+    /// it had goes, and comes back to what asks for it once it is
+    /// sensitive again.
+    #[must_use]
+    fn sensitive(self, sensitive: bool) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.insensitive = !sensitive;
+            view
+        })
+    }
+
+    /// Drawn as it is, but taking nothing, all input going to what is under
+    /// it: a picture of a view being dragged.
+    #[must_use]
+    fn inert(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.inert = true;
+            view
+        })
+    }
+
+    /// What is in it takes presses where it is drawn past this view's own
+    /// room, as it is drawn there: views moved on to further pages, in the
+    /// first of a set of pages.
+    #[must_use]
+    fn spills(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.spills = true;
+            view
+        })
+    }
+
+    /// Whether it takes the keyboard's focus, Tab moving it there; views
+    /// pressed and text fields do unless said otherwise.
+    #[must_use]
+    fn focusable(self, focusable: bool) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.focusable = Some(focusable);
+            view
+        })
+    }
+
+    /// Has it take the keyboard's focus whenever nothing on its surface
+    /// has it, as it shows and after what had it goes.
+    #[must_use]
+    fn autofocus(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.autofocus = true;
+            view
+        })
+    }
+
+    /// Keeps the keyboard's focus in it while it shows, as a dialog over
+    /// its window does: Tab goes round what is in it alone, and the focus
+    /// goes back where it was once it is gone.
+    #[must_use]
+    fn modal(self) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.modal = true;
+            view
+        })
+    }
+
+    /// Says what it is to assistive technologies, where its kind and what
+    /// it takes do not.
+    #[must_use]
+    fn role(self, role: Role) -> Self {
+        self.with_view(move |mut view| {
+            view.access().role = Some(role);
+            view
+        })
+    }
+
+    /// Names it to assistive technologies, in place of its tooltip or of
+    /// the text in it.
+    #[must_use]
+    fn accessible_name(self, name: impl Into<String>) -> Self {
+        self.with_view(move |mut view| {
+            view.access().name = Some(name.into());
+            view
+        })
+    }
+
+    /// Tells assistive technologies more of it than its name.
+    #[must_use]
+    fn accessible_description(self, description: impl Into<String>) -> Self {
+        self.with_view(move |mut view| {
+            let description = description.into();
+            if !description.is_empty() {
+                view.access().description = Some(description);
+            }
+            view
+        })
+    }
+
+    /// Leaves it, and what is in it, out of what assistive technologies
+    /// are told, as what only dims what is under it.
+    #[must_use]
+    fn hidden_from_access(self) -> Self {
+        self.with_view(move |mut view| {
+            view.access().hidden = true;
+            view
+        })
+    }
+
+    /// Tells assistive technologies what it shows chosen, as a combo row
+    /// does.
+    #[must_use]
+    fn accessible_value(self, shows: impl Into<String>) -> Self {
+        self.with_view(move |mut view| {
+            view.access().shows = Some(shows.into());
+            view
+        })
+    }
+
+    /// Tells assistive technologies it is on or off, as a switch or a
+    /// check box is.
+    #[must_use]
+    fn toggled(self, on: bool) -> Self {
+        self.with_view(move |mut view| {
+            view.access().toggled = Some(on);
+            view
+        })
+    }
+
+    /// Tells assistive technologies whether what it opens is open.
+    #[must_use]
+    fn expanded(self, expanded: bool) -> Self {
+        self.with_view(move |mut view| {
+            view.access().expanded = Some(expanded);
+            view
+        })
+    }
+
+    /// Tells assistive technologies whether it is the one chosen.
+    #[must_use]
+    fn selected(self, selected: bool) -> Self {
+        self.with_view(move |mut view| {
+            view.access().selected = Some(selected);
+            view
+        })
+    }
+
+    /// Shows the number `now` between `lower` and `upper`, which assistive
+    /// technologies are told and cannot set, as a progress bar's.
+    #[must_use]
+    fn measured(self, now: f64, (lower, upper): (f64, f64)) -> Self {
+        self.with_view(move |mut view| {
+            view.access().measured = Some((now, lower, upper));
+            view
+        })
+    }
+
+    /// Shows the number `now` between `lower` and `upper`, set in steps of
+    /// `step`: assistive technologies set it, and Left, Right, Up, Down,
+    /// Page Up, Page Down, Home and End move it while it has the focus,
+    /// each telling what `set` makes of the number it goes to.
+    #[must_use]
+    fn adjustable(
+        self,
+        now: f64,
+        (lower, upper): (f64, f64),
+        step: f64,
+        set: impl Fn(f64) -> Self::Message + 'static,
+    ) -> Self {
+        self.with_view(move |mut view| {
+            view.access().value = Some(Value {
+                now,
+                lower,
+                upper,
+                step,
+                set: Rc::new(set),
+            });
+            view
+        })
+    }
+
+    /// Has it take the keyboard's focus from whatever has it as it comes
+    /// onto a surface already shown or opens on a popover, and each time
+    /// `generation` is another than it was last described with; described
+    /// with its surface, it only says which it is.
+    #[must_use]
+    fn take_focus(self, generation: impl Hash) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.take_focus = Some(Key::of(generation));
+            view
+        })
+    }
+
+    /// Moves the scroll view that the view keyed `key` in it is in to show
+    /// that view from its start, as it comes and each time `generation`
+    /// is another than it was last described with.
+    #[must_use]
+    fn reveals(self, key: impl Hash, generation: impl Hash) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.reveals = Some((Key::of(key), Key::of(generation)));
+            view
+        })
+    }
+
+    /// Has the component told what `focused` makes of the keyboard's
+    /// focus coming to it or a view in it, with true, and of it leaving,
+    /// with false. The focus is in it only while its surface has the
+    /// keyboard.
+    #[must_use]
+    fn on_focus(self, focused: impl Fn(bool) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.focus = Some(Rc::new(focused));
+            view
+        })
+    }
+
+    /// Has the component told what `sized` makes of how wide and tall it
+    /// is laid out, as it shows and each time that changes.
+    #[must_use]
+    fn on_sized(self, sized: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.sized = Some(Rc::new(sized));
+            view
+        })
+    }
+
+    /// Has the component told what `placed` makes of where it is laid out
+    /// on its surface, as it shows and each time that changes: where what
+    /// opened something is, for it to come out of there. Where it is laid
+    /// out, not where it is drawn moved or scaled.
+    #[must_use]
+    fn on_placed(self, placed: impl Fn(Placed) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.placed = Some(Rc::new(placed));
+            view
+        })
+    }
+
+    /// Has the component told what `left_out` makes of which of its
+    /// children, by their place among them, give way for want of room, as
+    /// it shows and each time that changes.
+    #[must_use]
+    fn on_left_out(self, left_out: impl Fn(Vec<usize>) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.left_out = Some(Rc::new(left_out));
+            view
+        })
+    }
+
+    #[must_use]
+    fn radius(self, radius: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.radii = [radius; 4];
+            view
+        })
+    }
+
+    /// Its corners rounded each by its own radius: top left, top right,
+    /// bottom right, bottom left.
+    #[must_use]
+    fn radii(self, radii: [f32; 4]) -> Self {
+        self.with_view(move |mut view| {
+            view.look.radii = radii;
+            view
+        })
+    }
+
+    /// Drawn inside its edge, over its fill.
+    #[must_use]
+    fn border(self, width: f32, paint: impl Into<Paint>) -> Self {
+        self.with_view(move |view| {
+            let paint = paint.into();
+            view.looks(move |look| look.border = Some((width, paint)))
+        })
+    }
+
+    #[must_use]
+    fn opacity(self, opacity: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.opacity = opacity;
+            view
+        })
+    }
+
+    /// Glass under its fill.
+    #[must_use]
+    fn glass(self, glass: Glass) -> Self {
+        self.with_view(move |view| view.looks(move |look| look.glass = Some(glass)))
+    }
+
+    /// A shadow of its rounded rectangle, under all it draws.
+    #[must_use]
+    fn box_shadow(self, shadow: BoxShadow) -> Self {
+        self.with_view(move |view| view.looks(move |look| look.box_shadow = Some(shadow)))
+    }
+
+    /// A shadow of the shape of all it draws, under it.
+    #[must_use]
+    fn drop_shadow(self, shadow: DropShadow) -> Self {
+        self.with_view(move |mut view| {
+            view.look.drop_shadows.push(shadow);
+            view
+        })
+    }
+
+    /// Its place, size, opacity and colors glide to what they change to
+    /// on `spring`, which it fades out on when it is taken away. It
+    /// appears at once.
+    #[must_use]
+    fn animate(self, spring: Spring) -> Self {
+        self.with_view(move |mut view| {
+            view.look.spring = Some(spring);
+            view
+        })
+    }
+
+    /// Has its fill go over to another color it is given on `spring`, as
+    /// a tint does, while its size and place follow at once.
+    #[must_use]
+    fn recolors(self, spring: Spring) -> Self {
+        self.with_view(move |mut view| {
+            view.look.recolor = Some(spring);
+            view
+        })
+    }
+
+    /// Cuts what is in it to its rounded rectangle.
+    #[must_use]
+    fn clip(self) -> Self {
+        self.with_view(move |mut view| {
+            view.look.clip = true;
+            view
+        })
+    }
+
+    /// Draws it `x` across and `y` down from where it is laid out, taking
+    /// the room it took there.
+    #[must_use]
+    fn offset(self, x: f32, y: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.offset = Point { x, y };
+            view
+        })
+    }
+
+    /// Draws its corner `x` across and `y` down from the corner of what it
+    /// is in, wherever it is laid out there, taking the room it took
+    /// there: a view dragged about among others moving out of its way.
+    #[must_use]
+    fn drawn_at(self, x: f32, y: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.drawn_at = Some(Point { x, y });
+            view
+        })
+    }
+
+    /// Draws it `scale` times as large as it is laid out, about its center.
+    #[must_use]
+    fn scale(self, scale: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.scale = scale;
+            view
+        })
+    }
+
+    /// Shakes it as what is refused shakes each time `refusals` changes:
+    /// how often what it holds was refused. It shakes no more than it
+    /// moves when less motion is asked for.
+    #[must_use]
+    fn refused(self, refusals: u32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.refusals = refusals;
+            view
+        })
+    }
+
+    /// Has it leap up `height` and back down along a parabola, a leap
+    /// every `period` seconds at the usual pace, as an icon does while its
+    /// app starts, coming to rest after `leaps` leaps counted from when it
+    /// began, or going on while `leaps` is 0; told later how many, it
+    /// lands once the leap it is in comes down. One no longer leaping
+    /// finishes its leaps, or comes down at once on a spring from leaping
+    /// on. It leaps by moving its group, so it is to be a view of its own,
+    /// at rest where it is laid out: inside the one that moves.
+    #[must_use]
+    fn leaping(self, height: f32, period: f32, leaps: u32) -> Self {
+        self.with_view(move |view| view.leaping_toward((0.0, -height), period, leaps))
+    }
+
+    /// Has it leap as [`Widget::leaping`] does, but `by` across and down at
+    /// the top of each leap: away from the side of the display a dock
+    /// along it is on.
+    #[must_use]
+    fn leaping_toward(self, by: (f32, f32), period: f32, leaps: u32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.leap = Some(Leap { by, period, leaps });
+            view
+        })
+    }
+
+    /// Has it go from how it is described to how `to` poses it as `by`
+    /// comes in from 0 to 1, drawn by the compositor as `by` moves: the
+    /// header that grows as the Control Center comes down, the small clock
+    /// it takes the place of. It is posed by moving its group, as a leap is.
+    #[must_use]
+    fn driven(self, by: Driver, to: Pose) -> Self {
+        self.with_view(move |view| view.driven_until(by, 1.0, to))
+    }
+
+    /// The same, all the way posed once `by` is at `until` and staying so
+    /// on to 1: what changes as soon as a sheet coming down is under it.
+    #[must_use]
+    fn driven_until(self, by: Driver, until: f32, to: Pose) -> Self {
+        self.with_view(move |mut view| {
+            view.look.driven = Some((by, until.clamp(f32::MIN_POSITIVE, 1.0), to));
+            view
+        })
+    }
+
+    /// Has its fill grow and shrink about its middle, up to `swing` taller
+    /// and as much shorter as the sum of `sines` says, for as long as it
+    /// is described so, drawn by the compositor; one no longer waving
+    /// glides back on a spring.
+    #[must_use]
+    fn waving(self, swing: f32, sines: [Sine; 3]) -> Self {
+        self.with_view(move |mut view| {
+            view.look.wave = Some(Wave { swing, sines });
+            view
+        })
+    }
+
+    /// Has it fade down and back up again and again while `pulsing`, drawn
+    /// by the compositor, as what stands for something on its way does;
+    /// it rests when less motion is asked for.
+    #[must_use]
+    fn pulses(self, pulsing: bool) -> Self {
+        self.with_view(move |mut view| {
+            view.look.pulse = pulsing;
+            view
+        })
+    }
+
+    /// Has it come from `x` and `y` away from where it is drawn each time
+    /// `arrival` is another, there at once and gliding to its place on its
+    /// spring: what is let go of somewhere going into its place from there.
+    /// It comes at the scale [`Widget::arrives_scaled`] gives it too.
+    #[must_use]
+    fn arrives_from(self, x: f32, y: f32, arrival: impl Hash) -> Self {
+        self.with_view(move |mut view| {
+            let scale = view.look.arrival.map_or(1.0, |(_, scale, _)| scale);
+            view.look.arrival = Some((Point { x, y }, scale, Key::of(arrival)));
+            view
+        })
+    }
+
+    /// Has it come from `scale` times its size about its middle each time
+    /// `arrival` is another, there at once and shrinking or growing to its
+    /// size on its spring; from where [`Widget::arrives_from`] says too, as
+    /// a page grows out of what opened it.
+    #[must_use]
+    fn arrives_scaled(self, scale: f32, arrival: impl Hash) -> Self {
+        self.with_view(move |mut view| {
+            let from = view
+                .look
+                .arrival
+                .map_or_else(Point::default, |(from, _, _)| from);
+            view.look.arrival = Some((from, scale, Key::of(arrival)));
+            view
+        })
+    }
+
+    /// Blurs, darkens or grays what is in it, as one picture.
+    #[must_use]
+    fn filter(self, filter: Filter) -> Self {
+        self.with_view(move |mut view| {
+            view.look.filter = Some(filter);
+            view
+        })
+    }
+
+    /// Draws it a little smaller while it is pressed, shrinking and
+    /// growing back on [`Spring::QUICK`], as a control with room around it
+    /// does: a tile or a round button.
+    #[must_use]
+    fn sinks(self) -> Self {
+        self.with_view(move |mut view| {
+            view.look.sinks = true;
+            view
+        })
+    }
+
+    /// Has it come into a view already drawn with its clip opening down
+    /// from nothing as it fades in, and go with its clip folding back up as
+    /// it fades out, on its spring, while what is after it glides into or
+    /// out of its room: a row coming into a list or going from it. Rows of
+    /// a column coming or going together each open or fold along the edge
+    /// of the one above. It is to clip and animate; on a surface drawn for
+    /// the first time it is there at once.
+    #[must_use]
+    fn folds(self) -> Self {
+        self.with_view(move |mut view| {
+            view.look.folds = true;
+            view
+        })
+    }
+
+    /// Passes what is in it through `filter` while it is pressed, as an
+    /// icon darkens under the finger.
+    #[must_use]
+    fn pressed_filter(self, filter: Filter) -> Self {
+        self.with_view(move |mut view| {
+            view.look.pressed_filter = Some(filter);
+            view
+        })
+    }
+
+    // Materials: the looks of the parts of the desktop and its controls,
+    // in the style of the surface the widget shows on.
+
+    /// A part of the desktop of `tier`: glass, tinted and rimmed as the
+    /// tier is, where the style has glass, and the plain card otherwise.
+    /// Either casts the tier's shadow and sets the color what is on it is
+    /// drawn in. Its corners are its own.
+    #[must_use]
+    fn part(self, tier: Tier) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| controls::part(look, style, tier, style.card))
+        })
+    }
+
+    /// A dialog over everything: glass and shadowed as [`Tier::Dialog`]
+    /// parts are, and in the dialog's colors where the style has no
+    /// glass.
+    #[must_use]
+    fn dialog(self) -> Self {
+        self.with_view(move |view| {
+            view.styled(|look, style| controls::part(look, style, Tier::Dialog, style.dialog))
+        })
+    }
+
+    /// The glass of a part of `tier` under its fill, for one drawn in
+    /// pieces of its own.
+    #[must_use]
+    fn tier_glass(self, tier: Tier) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| look.glass = Some(controls::tier_glass(style, tier)))
+        })
+    }
+
+    /// Its glass, where it has any, as blurred as the glass of a part of
+    /// `tier`: keys over home as blurred as the backdrop, for its icons
+    /// and names not to read through them.
+    #[must_use]
+    fn frost_of(self, tier: Tier) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| {
+                if let Some(glass) = &mut look.glass {
+                    glass.frost = style.glass(tier).frost;
+                }
+            })
+        })
+    }
+
+    /// A control filled in shades of the color drawn on it, at rest,
+    /// under the pointer and pressed. One `on_glass`, set into a part's
+    /// glass, is glass too, a little more blurred and rimmed, and filled
+    /// lightly enough for it to show.
+    #[must_use]
+    fn control(self, on_glass: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| controls::control(look, style, on_glass))
+        })
+    }
+
+    /// A control pressed as its component says, for one whose presses a
+    /// view around it reads, as a key of a keyboard: filled at rest or
+    /// pressed, and never for the pointer over it.
+    #[must_use]
+    fn held_control(self, on_glass: bool, pressed: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| {
+                let shades = style.controls(on_glass && style.glass);
+                let fill = if pressed { shades.pressed } else { shades.fill };
+                controls::set_in(look, style, on_glass, fill);
+            })
+        })
+    }
+
+    /// Set into the glass of the part it is on, rimmed, where the style
+    /// has glass.
+    #[must_use]
+    fn inset(self) -> Self {
+        self.with_view(move |view| view.styled(controls::inset))
+    }
+
+    /// A control with no fill at rest, filled only under the pointer and
+    /// pressed.
+    #[must_use]
+    fn flat_control(self) -> Self {
+        self.with_view(move |view| {
+            view.styled(|look, style| {
+                let shades = style.controls(false);
+                controls::shaded(look, None, shades.hover, shades.pressed);
+            })
+        })
+    }
+
+    /// A button of a bar: no fill at rest, filled under the pointer and
+    /// pressed, and as pressed while the menu it opens is `open`. One
+    /// `on_glass` is set into the bar's glass while it is filled.
+    #[must_use]
+    fn bar_control(self, on_glass: bool, open: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| {
+                let shades = style.controls(false);
+                controls::shaded(
+                    look,
+                    open.then_some(shades.pressed),
+                    shades.hover,
+                    shades.pressed,
+                );
+                look.ringless = true;
+                if on_glass && style.glass {
+                    look.touched_only = !open;
+                    controls::inset(look, style);
+                }
+            })
+        })
+    }
+
+    /// A control filled only under the pointer, pressed, or showing the
+    /// focus, which it shows by its fill alone, as a menu's item; one
+    /// `on_glass` is set into the part's glass only then.
+    #[must_use]
+    fn item_control(self, on_glass: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| {
+                let on_glass = on_glass && style.glass;
+                let shades = style.controls(on_glass);
+                controls::shaded(look, None, shades.fill, shades.hover);
+                look.focused = Some(Paint::Current(shades.fill).into());
+                look.ringless = true;
+                if on_glass {
+                    look.touched_only = true;
+                    controls::inset(look, style);
+                }
+            })
+        })
+    }
+
+    /// One of icons laid out together, as the apps of a grid: filled only
+    /// under the pointer, and in the pressed shade while `chosen`, set into
+    /// the glass of what it is on only then. Being chosen is how it shows
+    /// the focus, so it has no ring.
+    #[must_use]
+    fn icon_control(self, chosen: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| {
+                let shades = style.controls(style.glass);
+                if chosen {
+                    look.fill = Some(Paint::Current(shades.pressed).into());
+                } else {
+                    controls::shaded(look, None, shades.fill, shades.fill);
+                }
+                look.ringless = true;
+                look.touched_only = !chosen;
+                controls::inset(look, style);
+            })
+        })
+    }
+
+    /// Selected or active control in the accent color; on glass it tints
+    /// the backdrop so glass remains visible.
+    #[must_use]
+    fn chosen(self, on_glass: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| controls::chosen(look, style, on_glass))
+        })
+    }
+
+    /// A tile that is on, or a choice that is chosen, tinted over the glass
+    /// it is on; without glass, a tile as it is off, what is on it telling.
+    #[must_use]
+    fn tile_on(self) -> Self {
+        self.with_view(move |view| {
+            view.styled(|look, style| {
+                if !style.glass {
+                    controls::control(look, style, true);
+                    return;
+                }
+                let on = style.tile_on();
+                controls::inset(look, style);
+                look.border = Some((1.0, on.rim.into()));
+                look.fill = Some(on.fill.into());
+                look.hovered = Some(on.hover.into());
+                look.pressed = Some(on.pressed.into());
+            })
+        })
+    }
+
+    /// What is on, lit whatever is behind it, set into the glass of the
+    /// part it is on; without glass, plainly in the accent.
+    #[must_use]
+    fn lit(self) -> Self {
+        self.with_view(move |view| {
+            view.styled(|look, style| {
+                if !style.glass {
+                    controls::chosen(look, style, false);
+                    return;
+                }
+                let (lit, on) = style.lit();
+                controls::inset(look, style);
+                look.border = Some((1.0, lit.rim.into()));
+                look.fill = Some(lit.fill.into());
+                look.hovered = Some(lit.hover.into());
+                look.pressed = Some(lit.pressed.into());
+                look.foreground = Some(on.into());
+            })
+        })
+    }
+
+    /// A row of a list on a card: filled under the pointer, and in the
+    /// accent while `chosen`, set into the card's glass then. Being chosen
+    /// is how it shows the focus, so it has no ring.
+    #[must_use]
+    fn list_item(self, chosen: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| {
+                if chosen {
+                    controls::chosen(look, style, true);
+                    controls::inset(look, style);
+                } else {
+                    look.hovered = Some(Paint::Current(style.row_hover()).into());
+                }
+                look.ringless = true;
+            })
+        })
+    }
+
+    /// A control that destroys what it is for, in the destructive red.
+    #[must_use]
+    fn destructive(self, on_glass: bool) -> Self {
+        self.with_view(move |view| {
+            view.styled(move |look, style| {
+                let fill = if on_glass && style.glass {
+                    style.glass(Tier::Card).destructive
+                } else {
+                    style.destructive.background
+                };
+                controls::signal(look, fill, style.destructive.foreground);
+            })
+        })
+    }
+}
+
+impl<M> Widget for View<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        change(self)
+    }
+}
+
+impl<W: Widget> crate::meridian::Pulls for W {
+    fn shut_by(self, swipe: Swipe) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.shut_by = Some(swipe);
+            view
+        })
+    }
+
+    fn opens_by(self, swipe: Swipe, pulled: Pulled) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.opens.push((swipe, pulled));
+            view
+        })
     }
 }

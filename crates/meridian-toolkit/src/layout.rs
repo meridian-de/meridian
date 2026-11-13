@@ -1319,17 +1319,19 @@ impl Text {
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "layout on whole pixels gives exact sizes")]
 mod tests {
+    use crate::Widget;
     use meridian_text::Typesetter;
 
     use crate::{
         tree::{Node, Place},
         view::{
             Align, Axis, Placed, Sides, centred_row, column, columns, empty, grid, kept, label,
-            lazy_grid, overlay, row, scroll, stack,
+            lazy_grid, row, scroll, stack,
         },
     };
 
-    fn laid_out<M>(view: crate::View<M>, width: f32, height: f32) -> Node<M> {
+    fn laid_out<M>(view: impl Into<crate::View<M>>, width: f32, height: f32) -> Node<M> {
+        let view = view.into();
         let mut node = Node::new(view);
         node.allocate(
             Place {
@@ -1360,9 +1362,9 @@ mod tests {
     #[test]
     fn a_scroll_view_in_a_view_held_to_a_height_scrolls_in_what_is_left() {
         let list = scroll(Axis::Down, empty::<()>().least(0.0, 500.0)).grows_to(f32::INFINITY);
-        let view = column([empty().least(0.0, 100.0), list]).most_down(300.0);
+        let view = crate::column![empty().least(0.0, 100.0), list].most_down(300.0);
         let mut node = laid_out(
-            overlay([view.align(Align::Fill, Align::Start)]),
+            crate::overlay![view.align(Align::Fill, Align::Start)],
             200.0,
             800.0,
         );
@@ -1380,7 +1382,7 @@ mod tests {
     fn a_clamp_eases_toward_its_most_and_stays_in_the_middle() {
         let page = |width| {
             let node = laid_out(
-                column([empty::<()>().least(0.0, 10.0).clamp(600.0, 400.0)]),
+                crate::column![empty::<()>().least(0.0, 10.0).clamp(600.0, 400.0)],
                 width,
                 100.0,
             );
@@ -1437,19 +1439,19 @@ mod tests {
                 None => piece,
             }
         };
-        let start = row([
+        let start = crate::row![
             piece(None),
             piece(Some(2)),
             piece(Some(0)),
             empty().least(20.0, 10.0).for_left_out(),
-        ])
+        ]
         .spacing(2.0)
         .on_left_out(|left| left)
         .align(Align::Start, Align::Center);
         let middle = empty()
             .least(50.0, 10.0)
             .align(Align::Center, Align::Center);
-        let end = row([piece(Some(1)), piece(None)])
+        let end = crate::row![piece(Some(1)), piece(None)]
             .spacing(2.0)
             .align(Align::End, Align::Center);
         laid_out(centred_row(start, middle, end), width, 10.0)
@@ -1497,16 +1499,18 @@ mod tests {
                 .gives_way(rank)
         };
         let island = |pieces: Vec<crate::View<Vec<usize>>>| {
-            overlay([row(pieces)
-                .on_left_out(|left| left)
-                .margin(Sides::all(2.0))
-                .align(Align::Start, Align::Center)])
+            crate::overlay![
+                row(pieces)
+                    .on_left_out(|left| left)
+                    .margin(Sides::all(2.0))
+                    .align(Align::Start, Align::Center)
+            ]
             .collapses()
         };
-        let start = row([
+        let start = crate::row![
             island(vec![piece(1), empty().least(20.0, 10.0).for_left_out()]),
             island(vec![piece(0), piece(2)]),
-        ])
+        ]
         .align(Align::Start, Align::Center);
         let end = empty().least(40.0, 10.0).align(Align::End, Align::Center);
         laid_out(centred_row(start, empty(), end), width, 10.0)
@@ -1544,10 +1548,10 @@ mod tests {
     #[test]
     fn what_stands_for_views_left_out_takes_no_room_while_none_are() {
         let node = laid_out(
-            row([
+            crate::row![
                 empty::<()>().least(40.0, 10.0),
                 empty().least(20.0, 10.0).for_left_out(),
-            ])
+            ]
             .spacing(2.0)
             .align(Align::Start, Align::Start),
             200.0,
@@ -1560,11 +1564,11 @@ mod tests {
     #[test]
     fn room_left_over_goes_to_the_children_that_expand() {
         let node = laid_out(
-            row([
+            crate::row![
                 empty().least(10.0, 10.0),
                 empty().least(20.0, 10.0).expand(true, false),
                 empty().least(10.0, 10.0).expand(true, false),
-            ])
+            ]
             .spacing(5.0),
             100.0,
             30.0,
@@ -1582,10 +1586,10 @@ mod tests {
     #[test]
     fn a_child_expanding_makes_the_box_it_is_in_expand() {
         let node = laid_out(
-            row([
+            crate::row![
                 empty().least(10.0, 10.0),
-                column([empty().expand(true, false)]),
-            ]),
+                crate::column![empty().expand(true, false)],
+            ],
             100.0,
             10.0,
         );
@@ -1595,12 +1599,12 @@ mod tests {
     #[test]
     fn a_box_said_not_to_expand_keeps_its_room_whatever_its_children_take() {
         let node = laid_out(
-            row([
+            crate::row![
                 empty().least(10.0, 10.0).expand(true, false),
-                column([empty().expand(true, false)])
+                crate::column![empty().expand(true, false)]
                     .least(30.0, 10.0)
                     .expand(false, false),
-            ]),
+            ],
             100.0,
             10.0,
         );
@@ -1610,18 +1614,22 @@ mod tests {
     #[test]
     fn room_short_of_natural_sizes_is_shared_none_given_more_than_it_lacks() {
         let mut typesetter = Typesetter::default();
-        let mut long = Node::<()>::new(label("A label far too long for its room").ellipsize());
-        let mut short = Node::<()>::new(label("Short").ellipsize());
+        let mut long = Node::<()>::new(
+            label("A label far too long for its room")
+                .ellipsize()
+                .into(),
+        );
+        let mut short = Node::<()>::new(label("Short").ellipsize().into());
         let (long_least, long_natural) = long.measure(Axis::Across, None, &mut typesetter);
         let (short_least, short_natural) = short.measure(Axis::Across, None, &mut typesetter);
         assert!(long_least < long_natural && short_least < short_natural);
         let short_lacks = short_natural - short_least;
         let width = long_least + short_least + 2.0 * short_lacks + 10.0;
         let node = laid_out(
-            row([
+            crate::row![
                 label("A label far too long for its room").ellipsize(),
                 label("Short").ellipsize(),
-            ]),
+            ],
             width,
             20.0,
         );
@@ -1634,10 +1642,12 @@ mod tests {
     #[test]
     fn a_view_keeps_its_corner_at_a_point_opening_away_from_a_side_it_would_cross() {
         let card = |x, y| {
-            overlay([empty()
-                .least(40.0, 20.0)
-                .margin(Sides::all(5.0))
-                .corner_at(x, y, 10.0)])
+            crate::overlay![
+                empty()
+                    .least(40.0, 20.0)
+                    .margin(Sides::all(5.0))
+                    .corner_at(x, y, 10.0)
+            ]
         };
         // Its margins' top left at the point, the card inside them.
         assert_eq!(
@@ -1661,7 +1671,7 @@ mod tests {
         let list = |rows: usize| column((0..rows).map(|_| empty::<()>().least(10.0, 20.0)));
         let grown = |rows| {
             let node = laid_out(
-                column([scroll(Axis::Down, list(rows)).grows_to(70.0)])
+                crate::column![scroll(Axis::Down, list(rows)).grows_to(70.0)]
                     .align(Align::Start, Align::Start),
                 50.0,
                 200.0,
@@ -1675,7 +1685,7 @@ mod tests {
     #[test]
     fn a_homogeneous_box_gives_each_child_as_much() {
         let node = laid_out(
-            row([empty().least(40.0, 10.0), empty().least(10.0, 10.0)])
+            crate::row![empty().least(40.0, 10.0), empty().least(10.0, 10.0)]
                 .homogeneous()
                 .spacing(10.0),
             110.0,
@@ -1690,10 +1700,12 @@ mod tests {
     #[test]
     fn an_aligned_view_takes_its_natural_size_inside_its_margins() {
         let node = laid_out(
-            overlay([empty()
-                .least(10.0, 20.0)
-                .margin(Sides::all(5.0))
-                .align(Align::Center, Align::End)]),
+            crate::overlay![
+                empty()
+                    .least(10.0, 20.0)
+                    .margin(Sides::all(5.0))
+                    .align(Align::Center, Align::End)
+            ],
             100.0,
             100.0,
         );
@@ -1787,13 +1799,16 @@ mod tests {
 
     #[test]
     fn a_stack_takes_the_room_of_its_largest_view() {
-        let mut node = Node::<()>::new(stack(
-            1,
-            [
-                empty().key(1).least(10.0, 40.0),
-                empty().key(2).least(30.0, 20.0),
-            ],
-        ));
+        let mut node = Node::<()>::new(
+            stack(
+                1,
+                [
+                    empty().key(1).least(10.0, 40.0),
+                    empty().key(2).least(30.0, 20.0),
+                ],
+            )
+            .into(),
+        );
         let mut typesetter = Typesetter::default();
         assert_eq!(
             node.measure(Axis::Across, None, &mut typesetter),
@@ -1866,10 +1881,10 @@ mod tests {
         let cells = |index, generation: u8| {
             scroll(
                 Axis::Down,
-                column([
+                crate::column![
                     empty::<()>().least(0.0, 30.0),
                     lazy_grid(4, 100, (50.0, 20.0), |_| empty()).scrolled_to(index, generation),
-                ]),
+                ],
             )
         };
         let mut node = laid_out(cells(41, 1), 200.0, 100.0);
@@ -1881,10 +1896,10 @@ mod tests {
             unreachable!("a scroll view");
         };
         scrolled.offset = 0.0;
-        node.update(cells(41, 1), &mut Vec::new());
+        node.update(cells(41, 1).into(), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 0.0, "asked once");
-        node.update(cells(8, 2), &mut Vec::new());
+        node.update(cells(8, 2).into(), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 70.0);
     }
@@ -1892,10 +1907,10 @@ mod tests {
     #[test]
     fn a_view_brings_one_keyed_in_it_to_the_start_of_its_scroll_view_once_a_generation() {
         let page = |key: i32, generation: u8| {
-            overlay([scroll(
+            crate::overlay![scroll(
                 Axis::Down,
                 column((0..10).map(|at| empty::<()>().least(0.0, 50.0).key(("row", at)))),
-            )])
+            )]
             .reveals(("row", key), generation)
         };
         let mut node = laid_out(page(6, 1), 200.0, 100.0);
@@ -1930,10 +1945,10 @@ mod tests {
         assert_eq!(offset(&node), 0.0, "in sight already");
         let place = node.place;
         let mut typesetter = Typesetter::default();
-        node.update(cells(9, 10, 2), &mut Vec::new());
+        node.update(cells(9, 10, 2).into(), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 120.0, "the last at the bottom");
-        node.update(cells(3, 4, 3), &mut Vec::new());
+        node.update(cells(3, 4, 3).into(), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 60.0, "the first at the top");
     }
@@ -1943,19 +1958,21 @@ mod tests {
         let cells = |first, last, generation: u8| {
             scroll(
                 Axis::Down,
-                overlay([lazy_grid(1, 10, (50.0, 20.0), |_| empty())
-                    .brought_into_sight(first, last, generation)
-                    .margin(Sides::all(8.0))]),
+                crate::overlay![
+                    lazy_grid(1, 10, (50.0, 20.0), |_| empty())
+                        .brought_into_sight(first, last, generation)
+                        .margin(Sides::all(8.0))
+                ],
             )
         };
         let mut node = laid_out(cells(9, 9, 1), 200.0, 100.0);
         assert_eq!(offset(&node), 116.0, "to the end, past the last");
         let place = node.place;
         let mut typesetter = Typesetter::default();
-        node.update(cells(5, 5, 2), &mut Vec::new());
+        node.update(cells(5, 5, 2).into(), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 108.0, "in sight already");
-        node.update(cells(0, 0, 3), &mut Vec::new());
+        node.update(cells(0, 0, 3).into(), &mut Vec::new());
         node.allocate(place, &mut typesetter);
         assert_eq!(offset(&node), 0.0, "to the start, before the first");
     }
@@ -1997,10 +2014,12 @@ mod tests {
     #[test]
     fn a_view_tells_how_large_it_is_laid_out_once_each_time_that_changes() {
         let boxed = |width: f32| {
-            overlay([empty()
-                .least(width, 10.0)
-                .align(Align::Start, Align::Start)
-                .on_sized(|width, height| (width, height))])
+            crate::overlay![
+                empty()
+                    .least(width, 10.0)
+                    .align(Align::Start, Align::Start)
+                    .on_sized(|width, height| (width, height))
+            ]
         };
         let mut node = laid_out(boxed(30.0), 200.0, 100.0);
         let mut told = Vec::new();
@@ -2017,17 +2036,19 @@ mod tests {
     #[test]
     fn a_view_tells_where_it_is_laid_out_on_its_surface_each_time_it_moves() {
         let boxed = |top: f32| {
-            column([
+            crate::column![
                 empty().least(0.0, top),
-                overlay([empty()
-                    .least(20.0, 10.0)
-                    .align(Align::Start, Align::Start)
-                    .on_placed(|placed| placed)])
+                crate::overlay![
+                    empty()
+                        .least(20.0, 10.0)
+                        .align(Align::Start, Align::Start)
+                        .on_placed(|placed| placed)
+                ]
                 .margin(Sides {
                     left: 5.0,
                     ..Sides::default()
                 }),
-            ])
+            ]
         };
         let mut node = laid_out(boxed(30.0), 200.0, 100.0);
         let mut told = Vec::new();
@@ -2041,7 +2062,7 @@ mod tests {
         };
         assert_eq!(told, [at(5.0, 30.0)]);
         let place = node.place;
-        node.update(boxed(40.0), &mut Vec::new());
+        node.update(boxed(40.0).into(), &mut Vec::new());
         node.allocate(place, &mut Typesetter::default());
         node.tell_laid_out(&mut told);
         assert_eq!(told, [at(5.0, 30.0), at(5.0, 40.0)]);
@@ -2062,7 +2083,7 @@ mod tests {
         node.tell_laid_out(&mut told);
         assert_eq!(told, [200.0]);
         let place = node.place;
-        node.update(cells(1), &mut Vec::new());
+        node.update(cells(1).into(), &mut Vec::new());
         node.allocate(place, &mut Typesetter::default());
         node.tell_laid_out(&mut told);
         assert_eq!(told, [200.0], "not moved");
@@ -2078,14 +2099,16 @@ mod tests {
     fn a_view_takes_no_more_than_its_most_and_wraps_its_text_there() {
         let text = "Words enough to go on well past the most it is to take";
         let mut typesetter = Typesetter::default();
-        let mut whole = Node::<()>::new(label(text).wrap());
+        let mut whole = Node::<()>::new(label(text).wrap().into());
         let (_, natural) = whole.measure(Axis::Across, None, &mut typesetter);
         assert!(natural > 200.0, "{natural}");
         let mut held = laid_out(
-            column([label::<()>(text)
-                .wrap()
-                .most_across(100.0)
-                .margin(Sides::all(5.0))]),
+            crate::column![
+                label::<()>(text)
+                    .wrap()
+                    .most_across(100.0)
+                    .margin(Sides::all(5.0))
+            ],
             400.0,
             200.0,
         );
@@ -2098,11 +2121,11 @@ mod tests {
     #[test]
     fn a_view_takes_its_share_of_the_room_across() {
         let node = laid_out(
-            overlay([
+            crate::overlay![
                 empty::<()>().share_across(0.25),
                 empty().share_across(0.5).align(Align::End, Align::Fill),
                 empty().share_across(3.0),
-            ]),
+            ],
             200.0,
             10.0,
         );
@@ -2117,15 +2140,15 @@ mod tests {
     #[test]
     fn a_view_cut_down_takes_no_more_and_lays_out_what_is_in_it_whole() {
         let node = laid_out(
-            column([
+            crate::column![
                 empty::<()>().least(0.0, 10.0),
-                column([
+                crate::column![
                     empty().least(0.0, 30.0),
                     scroll(Axis::Down, empty().least(0.0, 100.0)).grows_to(20.0),
-                ])
+                ]
                 .cut_down(5.0),
                 empty().least(0.0, 10.0),
-            ]),
+            ],
             100.0,
             100.0,
         );
@@ -2146,8 +2169,8 @@ mod tests {
     #[test]
     fn an_ellipsized_label_takes_less_than_its_text() {
         let mut typesetter = Typesetter::default();
-        let mut whole = Node::<()>::new(label("Something long to cut short"));
-        let mut cut = Node::<()>::new(label("Something long to cut short").ellipsize());
+        let mut whole = Node::<()>::new(label("Something long to cut short").into());
+        let mut cut = Node::<()>::new(label("Something long to cut short").ellipsize().into());
         let (least, natural) = whole.measure(Axis::Across, None, &mut typesetter);
         assert_eq!(least, natural);
         let (least, cut_natural) = cut.measure(Axis::Across, None, &mut typesetter);
@@ -2159,7 +2182,7 @@ mod tests {
     fn a_label_cut_in_its_middle_keeps_the_end_of_its_text() {
         let mut typesetter = Typesetter::default();
         let text = "a-file-whose-name-is-much-too-long.pdf";
-        let natural = Node::<()>::new(label(text))
+        let natural = Node::<()>::new(label(text).into())
             .measure(Axis::Across, None, &mut typesetter)
             .1;
         let mut last = |view: crate::View<()>, room: f32| {
@@ -2180,9 +2203,9 @@ mod tests {
                 _ => unreachable!("a label"),
             }
         };
-        let whole = last(label(text).ellipsize(), natural - 1.0);
-        let middle = last(label(text).ellipsize_in_middle(), natural / 2.0);
-        let end = last(label(text).ellipsize(), natural / 2.0);
+        let whole = last(label(text).ellipsize().into(), natural - 1.0);
+        let middle = last(label(text).ellipsize_in_middle().into(), natural / 2.0);
+        let end = last(label(text).ellipsize().into(), natural / 2.0);
         let ends_in = |cut: &str| {
             let font = meridian_text::Font::from_description(crate::DEFAULT_FONT);
             let set = Typesetter::default().set(cut, &font, None);
@@ -2197,10 +2220,10 @@ mod tests {
     fn a_wrapped_label_is_as_tall_as_its_lines_at_the_width_it_is_given() {
         let mut typesetter = Typesetter::default();
         let text = "one one one one one one";
-        let mut line = Node::<()>::new(label("one"));
+        let mut line = Node::<()>::new(label("one").into());
         let (width, _) = line.measure(Axis::Across, None, &mut typesetter);
         let (height, _) = line.measure(Axis::Down, None, &mut typesetter);
-        let mut wrapped = Node::<()>::new(label(text).wrap());
+        let mut wrapped = Node::<()>::new(label(text).wrap().into());
         let (least, natural) = wrapped.measure(Axis::Across, None, &mut typesetter);
         assert!(least <= width && natural > 4.0 * width, "{least} {natural}");
         let (tall, _) = wrapped.measure(Axis::Down, Some(width + 1.0), &mut typesetter);
@@ -2212,7 +2235,7 @@ mod tests {
         assert_eq!(wide, height);
 
         let node = laid_out(
-            column([label::<()>(text).lines(2), empty()]),
+            crate::column![label::<()>(text).lines(2), empty()],
             width + 1.0,
             200.0,
         );
@@ -2223,15 +2246,15 @@ mod tests {
     #[test]
     fn pages_are_as_tall_as_their_text_wraps_at_their_width() {
         let mut typesetter = Typesetter::default();
-        let mut line = Node::<()>::new(label("one"));
+        let mut line = Node::<()>::new(label("one").into());
         let (width, _) = line.measure(Axis::Across, None, &mut typesetter);
         let (height, _) = line.measure(Axis::Down, None, &mut typesetter);
         let text = "one one one";
         let node = laid_out(
-            column([
-                crate::view::pages(Axis::Across, [label::<()>(text).wrap(), empty()]),
+            crate::column![
+                crate::view::pages(Axis::Across, [label::<()>(text).wrap().into(), empty()]),
                 empty(),
-            ]),
+            ],
             width + 1.0,
             200.0,
         );
@@ -2249,21 +2272,25 @@ mod tests {
         let mut measured = |view: crate::view::View<()>| {
             Node::new(view).measure(Axis::Across, None, &mut typesetter)
         };
-        let (_, whole) = measured(label(text));
+        let (_, whole) = measured(label(text).into());
         assert!(whole > 100.0);
-        assert_eq!(measured(label(text).ellipsize().at_most(100.0)).1, 100.0);
-        assert_eq!(measured(label("short").ellipsize().at_most(1000.0)), {
-            measured(label("short").ellipsize())
-        });
+        assert_eq!(
+            measured(label(text).ellipsize().at_most(100.0).into()).1,
+            100.0
+        );
+        assert_eq!(
+            measured(label("short").ellipsize().at_most(1000.0).into()),
+            { measured(label("short").ellipsize().into()) }
+        );
         // Neither cut short nor wrapped, it takes all of its line.
-        assert_eq!(measured(label(text).at_most(100.0)), (whole, whole));
+        assert_eq!(measured(label(text).at_most(100.0).into()), (whole, whole));
     }
 
     #[test]
     fn a_fitting_label_is_as_large_as_it_may_be_unless_it_is_wider_than_high() {
         let mut typesetter = Typesetter::default();
         let mut font = |text: &str| {
-            let mut node = Node::<()>::new(label(text).fitting(40.0));
+            let mut node = Node::<()>::new(label(text).fitting(40.0).into());
             let (width, _) = node.measure(Axis::Across, None, &mut typesetter);
             let (height, _) = node.measure(Axis::Down, None, &mut typesetter);
             match &node.shown {

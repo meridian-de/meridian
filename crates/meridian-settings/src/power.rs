@@ -3,6 +3,7 @@
 //! bar and what happens as it runs low; when the computer suspends, when
 //! the screen blanks and what the power button does.
 
+use meridian_toolkit::Widget;
 use std::collections::HashMap;
 
 use gio::prelude::*;
@@ -334,7 +335,7 @@ impl Page for Power {
                 );
             }
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 }
 

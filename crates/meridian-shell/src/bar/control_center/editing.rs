@@ -8,6 +8,7 @@
 //! with a second. The two come in split from a seam between them, and go
 //! back into it.
 
+use meridian_toolkit::Widget;
 use std::{collections::HashMap, time::Duration};
 
 use gio::prelude::*;
@@ -133,7 +134,7 @@ impl Bars {
         // whatever the rest glides on.
         let face = overlay(layers).opacity(if moving.is_some() { 0.0 } else { 1.0 });
         let placed_id = id.to_owned();
-        let laid_out = overlay([face]).on_placed(move |placed| {
+        let laid_out = overlay![face].on_placed(move |placed| {
             Message::Center(Event::ControlPlaced(placed_id.clone(), placed))
         });
         match moving {
@@ -225,11 +226,11 @@ impl Bars {
                 .sensitive(editing)
                 .animate(ARMING)
         };
-        let add = filled(overlay([words(gettext("Add Controls"))]))
+        let add = filled(overlay![words(gettext("Add Controls"))])
             .control(true)
             .on_press(Message::Center(Event::Open(Page::Gallery)))
             .on_placed(|placed| Message::Center(Event::AddPlaced(placed)));
-        let reset = filled(overlay([words(gettext("Reset")).animate(ARMING)]));
+        let reset = filled(overlay![words(gettext("Reset")).animate(ARMING)]);
         let reset = if armed {
             reset.destructive(true)
         } else {
@@ -251,19 +252,19 @@ impl Bars {
                     .offset(width * (1.0 - JOINED) * (inner - 0.5) + toward, 0.0)
                     .opacity(0.0)
             };
-            overlay([pill.animate(split)])
+            overlay![pill.animate(split)]
         };
-        let pills = row([
+        let pills = row![
             posed(add, widths.0, 1.0, PILLS_SPACING / 2.0),
             posed(reset, widths.1, 0.0, -PILLS_SPACING / 2.0),
-        ])
+        ]
         .spacing(PILLS_SPACING)
         .align(Align::Center, Align::Start)
         .margin(Sides {
             top: PILLS_ABOVE,
             ..Sides::default()
         });
-        let pills = overlay([pills]);
+        let pills = overlay![pills];
         Some(if editing { pills } else { pills.cut_down(0.0) })
     }
 
@@ -592,7 +593,7 @@ fn size_badge(id: &str, shown: bool) -> View<Message> {
 }
 
 fn badged(name: &str, tooltip: String, pressed: Event, shown: bool) -> View<Message> {
-    let badge = overlay([symbol(name, SYMBOL).align(Align::Center, Align::Center)])
+    let badge = overlay![symbol(name, SYMBOL).align(Align::Center, Align::Center)]
         .least(BADGE, BADGE)
         .radius(BADGE / 2.0)
         .fill(paint::GLASS_CONTROL_HOVER)

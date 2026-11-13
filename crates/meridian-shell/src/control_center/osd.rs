@@ -3,6 +3,7 @@
 //! cover. It fades out a moment after the last change, and clicks go
 //! through it.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -395,11 +396,11 @@ impl Component for Pill {
                             .align(Align::Fill, Align::Center),
                     );
                 }
-                (row(parts).spacing(SPACING), SYMBOL)
+                (row(parts).spacing(SPACING).into(), SYMBOL)
             }
             Shows::Song(title, artist, cover) => (song(title, artist, cover), COVER),
         };
-        let pill = overlay([content.least(LEAST, 0.0).margin(PADDING)])
+        let pill = overlay![content.least(LEAST, 0.0).margin(PADDING)]
             .radius(height / 2.0 + PADDING.top)
             .part(Tier::Bar)
             .margin(MARGIN);
@@ -429,7 +430,7 @@ fn song(title: &str, artist: &str, cover: &Cover) -> View<Message> {
             .least(COVER, COVER)
             .radius(COVER_RADIUS),
         Cover::None => {
-            overlay([icon(cover::NO_COVER, NO_COVER).align(Align::Center, Align::Center)])
+            overlay![icon(cover::NO_COVER, NO_COVER).align(Align::Center, Align::Center)]
                 .least(COVER, COVER)
                 .radius(COVER_RADIUS)
                 .fill(paint::CONTROL)
@@ -453,9 +454,10 @@ fn song(title: &str, artist: &str, cover: &Cover) -> View<Message> {
                 .align(Align::Start, Align::Center),
         );
     }
-    row([
+    row![
         cover.align(Align::Start, Align::Center),
         column(names).align(Align::Start, Align::Center),
-    ])
+    ]
     .spacing(SPACING)
+    .into()
 }

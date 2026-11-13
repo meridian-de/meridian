@@ -5,6 +5,7 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_toolkit::{Sender, Steps, View, action_row, expander_row, preferences_page};
@@ -135,7 +136,7 @@ impl Page for Behaviour {
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(behaviour) = &self.behaviour else {
-            return preferences_page([]);
+            return preferences_page([]).into();
         };
         let switch = |key, title: &str, subtitle: &str| {
             switch(behaviour, key, gettext(title), gettext(subtitle))
@@ -282,7 +283,7 @@ impl Page for Behaviour {
             )
             .key("keyboard"),
         );
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 }
 

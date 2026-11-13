@@ -1,6 +1,7 @@
 //! Readings over time as a line, filled under it, drawn by the GPU: the
 //! newest on the right, the oldest leaving on the left.
 
+use meridian_toolkit::Widget;
 use meridian_toolkit::{Paint, Segment, Trace, View, overlay, path};
 
 const LINE_WIDTH: f32 = 1.5;

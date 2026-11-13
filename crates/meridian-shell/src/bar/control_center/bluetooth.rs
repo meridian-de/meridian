@@ -5,6 +5,7 @@
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
+use meridian_toolkit::Widget;
 use meridian_toolkit::{Align, Sender, View, style::Style, switch, symbol};
 
 use super::{

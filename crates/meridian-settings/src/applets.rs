@@ -2,6 +2,7 @@
 //! display, or of one with a layout of its own, in its three lanes, and the
 //! dock's in one; applets added, taken off and dragged from place to place.
 
+use meridian_toolkit::Widget;
 use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 
 use gio::prelude::*;
@@ -1131,10 +1132,11 @@ impl Applets {
             || gettext("Not found"),
             |offered| offered.description.clone(),
         );
-        let mut prefixes = vec![
+        let mut prefixes: Vec<View<_>> = vec![
             icon("list-drag-handle-symbolic", 16.0)
                 .opacity(0.55)
-                .drag_handle(),
+                .drag_handle()
+                .into(),
         ];
         if let Some(offered) = &offered {
             prefixes.push(applet_icon(&offered.icon));
@@ -1245,6 +1247,7 @@ impl Applets {
             .spacing(GROUPS_SPACING)
             .on_drag_by_handle(move |drag| Shown::Applets(owner, Message::Dragged(drag)))
             .key("applets-area")
+            .into()
     }
 
     /// The display row and whether it has applets of its own, while there
@@ -1402,8 +1405,14 @@ impl Applets {
                 |name| name.to_string_lossy().into_owned(),
             );
             let warning = icon("dialog-warning-symbolic", 16.0).foreground(paint::WARNING_TEXT);
-            action_row(name, unread_because(&unreadable.error), [warning], [], None)
-                .key(("unreadable", folder.display().to_string()))
+            action_row(
+                name,
+                unread_because(&unreadable.error),
+                [warning.into()],
+                [],
+                None,
+            )
+            .key(("unreadable", folder.display().to_string()))
         });
         let rows: Vec<View<Shown>> = rows.chain(unreadable).collect();
         let content = preferences_page([boxed_list(false, None, rows)]).grows_to(ui.dialog_room());
@@ -1745,7 +1754,7 @@ fn applet_icon<M>(name: &str) -> View<M> {
     if name.starts_with('/') {
         picture(name).least(SIZE, SIZE)
     } else {
-        icon(name, SIZE)
+        icon(name, SIZE).into()
     }
 }
 
@@ -1800,15 +1809,16 @@ pub fn flat_button(
     tooltip: &str,
     pressed: Shown,
 ) -> View<Shown> {
-    let mut content = Vec::new();
+    let mut content: Vec<View<_>> = Vec::new();
     if let Some(name) = icon_name {
-        content.push(icon(name, 16.0).align(Align::Center, Align::Center));
+        content.push(icon(name, 16.0).align(Align::Center, Align::Center).into());
     }
     if let Some(text) = text {
         content.push(
             label(text)
                 .font(meridian_toolkit::HEADING_FONT)
-                .align(Align::Center, Align::Center),
+                .align(Align::Center, Align::Center)
+                .into(),
         );
     }
     let sides = if content.len() == 1 && icon_name.is_some() {
@@ -1816,11 +1826,11 @@ pub fn flat_button(
     } else {
         10.0
     };
-    let button = overlay([row(content).spacing(6.0).margin(Sides {
+    let button = overlay![row(content).spacing(6.0).margin(Sides {
         left: sides,
         right: sides,
         ..Sides::default()
-    })])
+    })]
     .least(34.0, 34.0)
     .radius(8.0)
     .hovered_fill(Paint::Current(0.07))
@@ -1854,7 +1864,7 @@ pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
     let chosen = presets.iter().position(|(name, _)| *name == shown);
     let toggles = presets.into_iter().map(|(name, tooltip)| {
         (
-            icon(name.clone(), 16.0),
+            icon(name.clone(), 16.0).into(),
             tooltip,
             Shown::Write(dock.clone(), "launcher-icon", name.to_variant()),
         )
@@ -1867,7 +1877,7 @@ pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
     } else {
         None
     }
-    .unwrap_or_else(|| icon("image-x-generic-symbolic", 16.0));
+    .unwrap_or_else(|| icon("image-x-generic-symbolic", 16.0).into());
     let kept = dock.clone();
     let choose = Shown::Choose(Rc::new(move || {
         let kept = kept.clone();
@@ -1898,7 +1908,7 @@ pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
             }
         });
     }));
-    let choose = overlay([image.align(Align::Center, Align::Center)])
+    let choose = overlay![image.align(Align::Center, Align::Center)]
         .least(34.0, 34.0)
         .radius(8.0)
         .hovered_fill(Paint::Current(0.07))

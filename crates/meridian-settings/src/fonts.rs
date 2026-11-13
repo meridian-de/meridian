@@ -1,6 +1,7 @@
 //! The fonts of apps and titlebars, each shown in itself, and how text is
 //! drawn.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -224,7 +225,7 @@ impl Page for Fonts {
                 .key("text"),
             );
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
@@ -239,23 +240,25 @@ impl Page for Fonts {
             let grid = lazy_grid(1, count, (PICKER_WIDTH - 24.0, FAMILY), move |at| {
                 let family = shown[at].clone();
                 let picked = family == chosen;
-                overlay([row([
-                    label(family.clone())
-                        .font(format!("{family} 11"))
-                        .ellipsize()
-                        .align(Align::Start, Align::Center)
-                        .expand(true, false),
-                    icon("object-select-symbolic", 16.0)
-                        .opacity(if picked { 1.0 } else { 0.0 })
-                        .align(Align::Center, Align::Center),
-                ])
-                .spacing(6.0)
-                .margin(Sides {
-                    top: 0.0,
-                    right: 12.0,
-                    bottom: 0.0,
-                    left: 12.0,
-                })])
+                overlay![
+                    row![
+                        label(family.clone())
+                            .font(format!("{family} 11"))
+                            .ellipsize()
+                            .align(Align::Start, Align::Center)
+                            .expand(true, false),
+                        icon("object-select-symbolic", 16.0)
+                            .opacity(if picked { 1.0 } else { 0.0 })
+                            .align(Align::Center, Align::Center),
+                    ]
+                    .spacing(6.0)
+                    .margin(Sides {
+                        top: 0.0,
+                        right: 12.0,
+                        bottom: 0.0,
+                        left: 12.0,
+                    })
+                ]
                 .radius(8.0)
                 .hovered_fill(Paint::Current(0.05))
                 .pressed_fill(Paint::Current(0.1))
@@ -268,16 +271,16 @@ impl Page for Fonts {
                 Some(at) => grid.brought_into_sight(at, at, (&picking.family, &picking.search)),
                 None => grid.scrolled_to(0, &picking.search),
             };
-            scroll(Axis::Down, grid).least(0.0, LIST_HEIGHT)
+            scroll(Axis::Down, grid).least(0.0, LIST_HEIGHT).into()
         } else {
-            overlay([meridian_toolkit::spinner().align(Align::Center, Align::Center)])
+            overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
                 .least(0.0, LIST_HEIGHT)
         };
         let size_text = picking
             .size_text
             .clone()
             .unwrap_or_else(|| format!("{}", picking.size.round()));
-        let content = column([
+        let content = column![
             search_entry(&picking.search, gettext("Search font name"), |text| {
                 Shown::Fonts(Message::Search(text))
             })
@@ -298,7 +301,7 @@ impl Page for Fonts {
                 )],
             )
             .key("size"),
-            row([
+            row![
                 card_button(gettext("Cancel"), false)
                     .on_press(Shown::Fonts(Message::Cancel))
                     .key("cancel"),
@@ -306,11 +309,11 @@ impl Page for Fonts {
                     .chosen(false)
                     .on_press(Shown::Fonts(Message::Choose))
                     .key("select"),
-            ])
+            ]
             .homogeneous()
             .spacing(12.0)
             .key("answers"),
-        ])
+        ]
         .spacing(12.0)
         .margin(Sides {
             top: 0.0,
@@ -365,7 +368,8 @@ fn font_row(settings: &gio::Settings, key: &'static str, title: String) -> View<
         [label(shown)
             .font(description)
             .ellipsize()
-            .most_across(260.0)],
+            .most_across(260.0)
+            .into()],
         Some(Shown::Fonts(Message::Pick(settings.clone(), key, title))),
     )
     .key(key)

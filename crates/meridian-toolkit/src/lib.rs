@@ -28,6 +28,11 @@ mod menu;
 pub mod meridian;
 mod outputs;
 pub mod paint;
+/// What an app built on the toolkit takes in at once: the trait that
+/// tells every widget where it goes, how it looks and what it takes.
+pub mod prelude {
+    pub use crate::Widget;
+}
 mod picture;
 mod preferences;
 mod protocol;
@@ -37,6 +42,7 @@ mod surface;
 mod text_input;
 mod tree;
 mod view;
+mod widgets;
 
 pub use access::Role;
 pub use app::{App, Component, Context, Sender, Surface, Timer, copy, layer, lock_surface, window};
@@ -77,7 +83,8 @@ pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
     Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, Lifting, Modifiers, Paint,
     Phase, Placed, Pose, Pulled, SMALL_FONT, Secret, Segment, Side, Sides, Swipe, TITLE_FONT,
-    Touch, Trace, View, WindowControl, centred_row, column, columns, empty, entry, gio_icon, grid,
-    icon, image, image_part, kept, label, lazy_grid, marquee, overlay, pages, path, picture, row,
-    scroll, secret_entry, spinner, stack, themed_icon, with_style,
+    Touch, Trace, View, Widget, WindowControl, centred_row, column, columns, empty, entry,
+    gio_icon, grid, icon, image, image_part, kept, label, lazy_grid, marquee, overlay, pages, path,
+    picture, row, scroll, secret_entry, spinner, stack, themed_icon, with_style,
 };
+pub use widgets::{Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Pages, Row, Scroll, Stack};

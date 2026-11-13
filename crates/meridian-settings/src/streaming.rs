@@ -6,6 +6,7 @@
 //! one more by its code, what each is shown at, and connecting to one,
 //! which the shell does.
 
+use meridian_toolkit::Widget;
 use std::{collections::HashMap, ffi::OsStr, net::Ipv4Addr, rc::Rc};
 
 use gio::prelude::*;
@@ -580,12 +581,12 @@ impl Streaming {
                 action_row(
                     pc.name.clone(),
                     pc.address.clone(),
-                    [icon("computer-symbolic", 24.0)],
+                    [icon("computer-symbolic", 24.0).into()],
                     [
                         text_button(gettext("Connect"))
                             .on_press(Shown::Streaming(Message::Connect(pc.key().to_owned())))
                             .key("connect"),
-                        icon("go-next-symbolic", 16.0),
+                        icon("go-next-symbolic", 16.0).into(),
                     ],
                     Some(Shown::Streaming(Message::Details(pc.key().to_owned()))),
                 )
@@ -629,7 +630,7 @@ impl Streaming {
         let content = match pairing {
             Pairing::Waiting { code, here, .. } => {
                 let value = |title: String, value: String| {
-                    action_row(title, "", [], [label(value).opacity(DIM)], None)
+                    action_row(title, "", [], [label(value).opacity(DIM).into()], None)
                 };
                 let mut rows = vec![value(gettext("Name"), here.name.clone()).key("name")];
                 rows.extend(here.local.iter().map(|address| {
@@ -638,7 +639,7 @@ impl Streaming {
                 if let Some(address) = &here.tailnet {
                     rows.push(value("Tailscale".to_owned(), address.clone()).key("tailnet"));
                 }
-                column([
+                column![
                     label(code.as_deref().map_or_else(String::new, spaced))
                         .font(TITLE_FONT)
                         .align(Align::Center, Align::Center),
@@ -648,14 +649,16 @@ impl Streaming {
                     .wrap()
                     .align(Align::Center, Align::Center),
                     boxed_list(false, None, rows),
-                ])
+                ]
             }
-            Pairing::Failed => column([label(gettext(
-                "No device paired. A code works for two minutes and three tries, and a \
+            Pairing::Failed => column![
+                label(gettext(
+                    "No device paired. A code works for two minutes and three tries, and a \
                  firewall here has to let in UDP ports 47990 and 47991.",
-            ))
-            .wrap()
-            .align(Align::Center, Align::Center)]),
+                ))
+                .wrap()
+                .align(Align::Center, Align::Center)
+            ],
         };
         dialog(
             gettext("Pair a Device"),
@@ -819,17 +822,18 @@ impl Streaming {
                 [boxed_list(false, None, self.options(ui, pc))],
             )
             .key("shown-at"),
-            column([
+            column![
                 pill(gettext("Connect"), Pill::Suggested)
                     .on_press(Shown::Streaming(Message::Connect(key.clone())))
                     .key("connect"),
                 pill(gettext("Forget This PC"), Pill::Destructive)
                     .on_press(Shown::Streaming(Message::ForgetPc(key.clone())))
                     .key("forget"),
-            ])
+            ]
             .spacing(12.0)
             .align(Align::Center, Align::Center)
-            .key("buttons"),
+            .key("buttons")
+            .into(),
         ])
         .grows_to(ui.dialog_room());
         dialog(
@@ -922,7 +926,7 @@ impl Page for Streaming {
     }
 
     fn view(&self, _: &Ui) -> View<Shown> {
-        preferences_page([self.this_pc_group(), self.pcs_group()])
+        preferences_page([self.this_pc_group(), self.pcs_group()]).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

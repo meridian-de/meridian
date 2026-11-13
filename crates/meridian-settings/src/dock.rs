@@ -4,6 +4,7 @@
 use gio::prelude::*;
 use meridian_applets::Lane;
 use meridian_i18n::{gettext, gettext_noop};
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Sender, View, action_row, boxed_list, preferences_group, preferences_page, style::DISABLED,
 };
@@ -108,7 +109,7 @@ impl Page for Dock {
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(dock) = &self.dock else {
-            return preferences_page(Vec::new());
+            return preferences_page(Vec::new()).into();
         };
         let hiding = meridian_device::value(dock, "visibility");
         let hiding = hiding.str().unwrap_or_default();
@@ -289,7 +290,7 @@ impl Page for Dock {
                 .key("folders"),
             );
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

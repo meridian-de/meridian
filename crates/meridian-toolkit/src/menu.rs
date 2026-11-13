@@ -4,10 +4,9 @@
 use meridian_style::Tier;
 use xkbcommon::xkb::Keysym;
 
+use crate::Widget;
 use crate::access::Role;
-use crate::view::{
-    Align, HEADING_FONT, Paint, Side, Sides, View, column, empty, icon, label, overlay, row,
-};
+use crate::view::{Align, HEADING_FONT, Paint, Side, Sides, View, column, empty, icon, label};
 
 const RADIUS: f32 = 36.0;
 pub const PADDING: f32 = 12.0;
@@ -110,9 +109,10 @@ pub fn menu<M: Clone + 'static>(sections: impl IntoIterator<Item = Vec<MenuItem<
 /// A menu as [`menu`] is, `head` over its `sections` in a section of its
 /// own, as what an app has to show heads its icon's menu.
 pub fn headed_menu<M: Clone + 'static>(
-    head: View<M>,
+    head: impl Into<View<M>>,
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
 ) -> View<M> {
+    let head = head.into();
     menu_card(column(rows(Some(head), sections)).arrows().role(Role::Menu))
 }
 
@@ -176,8 +176,9 @@ fn rows<M: Clone + 'static>(
 
 /// `content` on a card of the menu's tier, as menus are, for what opens
 /// from a bar or a dock as they do.
-pub fn menu_card<M: 'static>(content: View<M>) -> View<M> {
-    overlay([content.margin(Sides::all(PADDING))])
+pub fn menu_card<M: 'static>(content: impl Into<View<M>>) -> View<M> {
+    let content = content.into();
+    crate::overlay![content.margin(Sides::all(PADDING))]
         .radius(RADIUS)
         .part(Tier::Menu)
 }
@@ -188,9 +189,10 @@ pub fn menu_card<M: 'static>(content: View<M>) -> View<M> {
 pub fn menu_at<M: Clone + 'static>(
     at: (f32, f32),
     downward: bool,
-    menu: View<M>,
+    menu: impl Into<View<M>>,
     dismissed: M,
 ) -> View<M> {
+    let menu = menu.into();
     let (side, dy) = if downward {
         (Side::Bottom, FROM_POINT.1)
     } else {
@@ -234,11 +236,9 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
             .expand(true, false)
     });
     let row = item_control(
-        row(check
-            .into_iter()
-            .chain([text.align(Align::Start, Align::Center)])
-            .chain(arrow))
-        .spacing(SPACING),
+        crate::row![..check, text.align(Align::Start, Align::Center), ..arrow]
+            .spacing(SPACING)
+            .into(),
     )
     .on_press(item.pressed.clone())
     .sensitive(item.sensitive)
@@ -259,7 +259,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
 
 fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
     let key = ("title", title.clone());
-    item_control(overlay([
+    item_control(crate::overlay![
         icon("go-previous-symbolic", CHECK)
             .opacity(ARROW_OPACITY)
             .align(Align::Start, Align::Center),
@@ -272,19 +272,19 @@ fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
                 right: CHECK + SPACING,
                 ..Sides::default()
             }),
-    ]))
+    ])
     .on_press(back)
     .role(Role::MenuItem)
     .key(key)
 }
 
 fn item_control<M: 'static>(content: View<M>) -> View<M> {
-    overlay([content.least(0.0, ITEM).margin(Sides {
+    crate::overlay![content.least(0.0, ITEM).margin(Sides {
         top: ITEM_ENDS,
         right: ITEM_SIDES,
         bottom: ITEM_ENDS,
         left: ITEM_SIDES,
-    })])
+    })]
     .radius(ITEM / 2.0 + ITEM_ENDS)
     .item_control(true)
 }
@@ -293,6 +293,7 @@ fn item_control<M: 'static>(content: View<M>) -> View<M> {
 #[expect(clippy::float_cmp, reason = "sizes laid out from whole numbers")]
 mod tests {
     use super::{CHECK, ITEM_SIDES, MenuItem, PADDING, fitted, menu, submenu};
+    use crate::Widget;
     use crate::{draw::drawn, view::Align};
 
     #[test]

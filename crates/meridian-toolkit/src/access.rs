@@ -628,6 +628,7 @@ impl DeactivationHandler for Unasked {
 
 #[cfg(test)]
 mod tests {
+    use crate::Widget;
     use std::num::NonZeroU32;
 
     use accesskit::{
@@ -644,7 +645,7 @@ mod tests {
         entry::Secret,
         rows::{action_row, combo_row, popover_menu, switch_row},
         tree::Node,
-        view::{Keysym, Side, View, entry, label, overlay, secret_entry},
+        view::{Keysym, Side, View, entry, label, secret_entry},
     };
 
     #[derive(Clone, Debug, PartialEq)]
@@ -660,7 +661,8 @@ mod tests {
         Style::new(Choices::default())
     }
 
-    fn described(view: View<Told>) -> (Node<Told>, Vec<Described>) {
+    fn described(view: impl Into<View<Told>>) -> (Node<Told>, Vec<Described>) {
+        let view = view.into();
         let node = drawn(view, 600.0, 400.0);
         let update = tree(&node, (Role::Window, "Settings"), None, &[]);
         let nodes = update.nodes.into_iter().map(|(_, node)| node).collect();
@@ -813,12 +815,12 @@ mod tests {
 
     #[test]
     fn a_button_is_named_by_its_words_and_one_pressed_around_others_holds_them() {
-        let clock = overlay([label("12:00")])
+        let clock = crate::overlay![label("12:00")]
             .on_press(Told::Opened)
             .popover(Side::Bottom, label("Wednesday"));
-        let light = overlay([label("Night Light")]).on_press(Told::Flipped);
-        let card = overlay([light]).on_press(Told::Closed);
-        let (_, nodes) = described(overlay([clock, card]));
+        let light = crate::overlay![label("Night Light")].on_press(Told::Flipped);
+        let card = crate::overlay![light].on_press(Told::Closed);
+        let (_, nodes) = described(crate::overlay![clock, card]);
         let names: Vec<_> = with(&nodes, Kind::Button)
             .iter()
             .map(|button| button.label())
@@ -866,14 +868,14 @@ mod tests {
         let dialog = alert(
             "Join",
             "",
-            Some(field),
+            Some(field.into()),
             vec![("Cancel".to_owned(), Answer::Plain, Told::Closed)],
         )
         .styled_in(&style());
-        let (_, nodes) = described(overlay([
+        let (_, nodes) = described(crate::overlay![
             shade(Some(Told::Closed)).styled_in(&style()),
             dialog,
-        ]));
+        ]);
         let passwords = with(&nodes, Kind::PasswordInput);
         assert_eq!(passwords.len(), 1);
         assert_eq!(passwords[0].label(), Some("Password"));

@@ -1,6 +1,7 @@
 //! A deny/grant question in a window of its own, which is what the Access
 //! backend is and what a screenshot asks before it takes one.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{OnceCell, RefCell},
     rc::Rc,
@@ -355,13 +356,22 @@ impl Component for Asking {
 impl Card {
     fn view(&self, style: &Style) -> Surface<Message> {
         let id = self.id;
-        let mut content = Vec::new();
+        let mut content: Vec<View<_>> = Vec::new();
         if !self.icon.is_empty() {
-            content.push(icon(self.icon.clone(), ICON).align(Align::Center, Align::Start));
+            content.push(
+                icon(self.icon.clone(), ICON)
+                    .align(Align::Center, Align::Start)
+                    .into(),
+            );
         }
-        content.push(label(self.heading.clone()).font(TITLE_FONT).centred());
+        content.push(
+            label(self.heading.clone())
+                .font(TITLE_FONT)
+                .centred()
+                .into(),
+        );
         if !self.body.is_empty() {
-            content.push(label(self.body.clone()).font(DEFAULT_FONT).centred());
+            content.push(label(self.body.clone()).font(DEFAULT_FONT).centred().into());
         }
         if !self.choices.is_empty() {
             content.push(boxed_list(true, None, self.choice_rows()));
@@ -373,7 +383,7 @@ impl Card {
                     let keys = keys
                         .clone()
                         .map_or_else(|| label(gettext("No shortcut")).opacity(DIM), label);
-                    action_row(description.clone(), "", [], [keys], None)
+                    action_row(description.clone(), "", [], [keys.into()], None)
                 });
                 content.push(boxed_list(true, None, rows));
             }
@@ -393,19 +403,20 @@ impl Card {
             .on_press(Message::Answer(id, true))
             .key("grant");
         content.push(
-            row([deny, grant])
+            row![deny, grant]
                 .homogeneous()
                 .spacing(SPACING)
                 .margin(Sides {
                     top: SPACING,
                     ..Sides::default()
                 })
-                .key("answers"),
+                .key("answers")
+                .into(),
         );
         let corners = if style.glass { RADIUS } else { 0 };
         #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
         let radius = if style.glass { RADIUS as f32 } else { 0.0 };
-        let root = overlay([column(content).spacing(SPACING).margin(Sides::all(PADDING))])
+        let root = overlay![column(content).spacing(SPACING).margin(Sides::all(PADDING))]
             .radius(radius)
             .dialog()
             .moves_window()
@@ -483,18 +494,19 @@ impl Card {
         let mut shown = Vec::new();
         if !groups.is_empty() {
             let lists = groups.into_iter().map(|(group, lines)| {
-                column([
+                column![
                     label(group)
                         .font(HEADING_FONT)
                         .align(Align::Start, Align::Center),
                     boxed_list(true, None, lines),
-                ])
+                ]
                 .spacing(6.0)
             });
             shown.push(
                 scroll(Axis::Down, column(lists).spacing(SPACING))
                     .grows_to(SOURCES_HEIGHT)
-                    .key("sources"),
+                    .key("sources")
+                    .into(),
             );
         }
         if let Some(meaning) = &sources.remember {

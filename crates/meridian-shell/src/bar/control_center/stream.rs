@@ -3,6 +3,7 @@
 //! page of the PCs paired with, to connect to, show or disconnect.
 
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
+use meridian_toolkit::Widget;
 use meridian_toolkit::{Align, View, row, style::Style};
 
 use super::{
@@ -116,7 +117,7 @@ impl Bars {
                 if state.is_none() {
                     return pc;
                 }
-                row([
+                row![
                     pc.expand(true, false),
                     circle(
                         "window-close-symbolic",
@@ -124,8 +125,9 @@ impl Bars {
                         heard(Heard::Disconnect(key)),
                     )
                     .align(Align::End, Align::Center),
-                ])
+                ]
                 .spacing(ROW_SPACING)
+                .into()
             })
             .collect();
         page(&gettext("Stream"), None, Message::Center(Event::Back), list)

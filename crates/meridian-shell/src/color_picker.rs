@@ -3,6 +3,7 @@
 //! it. Enter or a click puts a row on the clipboard; Escape or a click
 //! anywhere else closes the card with nothing copied.
 
+use meridian_toolkit::Widget;
 use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::*;
@@ -169,7 +170,7 @@ impl Component for Card {
         let written_font = format!("{DEFAULT_FONT} #tnum=1");
         let rows = NOTATIONS.iter().zip(&open.picked.written).enumerate().map(
             |(index, ((notation, _), written))| {
-                let shown = row([
+                let shown = row![
                     label(*notation)
                         .font(NOTATION_FONT)
                         .opacity(NOTATION_OPACITY)
@@ -184,8 +185,8 @@ impl Component for Card {
                         .ellipsize()
                         .expand(true, false)
                         .align(Align::Start, Align::Center),
-                ]);
-                let line = picker::row(shown, index == open.chosen)
+                ];
+                let line = picker::row(shown.into(), index == open.chosen)
                     .on_press(Message::Copy(index))
                     .on_focus(move |focused| Message::Focused(index, focused));
                 if index == open.chosen {
@@ -202,7 +203,7 @@ impl Component for Card {
                 bottom: SWATCH_GAP,
                 ..Sides::default()
             });
-        let card = picker::card(WIDTH, column([patch, column(rows).arrows()]));
+        let card = picker::card(WIDTH, column![patch, column(rows).arrows()].into());
         vec![picker::surface(
             "color-picker",
             self.opened,

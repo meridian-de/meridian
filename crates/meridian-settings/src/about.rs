@@ -2,6 +2,7 @@
 //! and renames, the system and Meridian's version, and the hardware, all of
 //! it copied as text for a bug report.
 
+use meridian_toolkit::Widget;
 use std::{
     fmt::Write as _,
     fs,
@@ -222,7 +223,7 @@ impl Page for About {
     fn view(&self, ui: &Ui) -> View<Shown> {
         // Other programs read the one `meridian` icon, the dark tile, which
         // the light style shows its own paper tile in place of.
-        let head = column([
+        let head = column![
             with_style(|style| {
                 let mark = match style.scheme {
                     Scheme::Light => "meridian-light",
@@ -237,7 +238,7 @@ impl Page for About {
             label(VERSION)
                 .opacity(meridian_toolkit::style::DIM)
                 .align(Align::Center, Align::Center),
-        ])
+        ]
         .spacing(6.0);
         let name = if self.running().is_some() {
             text_row(ui, NAME, gettext("Device Name"), &self.name(), |name| {
@@ -256,7 +257,7 @@ impl Page for About {
                 .collect::<Vec<_>>()
         };
         preferences_page([
-            head.key("head"),
+            head.key("head").into(),
             group("", "", [name]).key("name"),
             group(gettext("Software"), "", rows(self.software())).key("software"),
             group(gettext("Hardware"), "", rows(self.hardware())).key("hardware"),
@@ -265,6 +266,7 @@ impl Page for About {
                 .align(Align::Center, Align::Center)
                 .key("copy"),
         ])
+        .into()
     }
 }
 

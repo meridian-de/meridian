@@ -2,6 +2,7 @@
 //! to paint with.
 
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Paint, Sides, View, empty, entry, icon, label, overlay, row,
     style::{Style, Tier},
@@ -45,7 +46,7 @@ pub(super) const PAINT_BAR_SIZE: (i32, i32) = {
 fn bar(buttons: Vec<View<Message>>, spacing: f32) -> View<Message> {
     #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
     let shadow = BAR_SHADOW as f32;
-    overlay([row(buttons).spacing(spacing).margin(Sides::all(PADDING))])
+    overlay![row(buttons).spacing(spacing).margin(Sides::all(PADDING))]
         .radius(HEIGHT / 2.0)
         .part(Tier::Bar)
         .align(Align::Center, Align::Start)
@@ -58,14 +59,16 @@ fn bar(buttons: Vec<View<Message>>, spacing: f32) -> View<Message> {
 }
 
 fn button(content: View<Message>, sides: f32, checked: bool, pressed: Message) -> View<Message> {
-    overlay([content
-        .margin(Sides {
-            top: 0.0,
-            right: sides,
-            bottom: 0.0,
-            left: sides,
-        })
-        .align(Align::Center, Align::Center)])
+    overlay![
+        content
+            .margin(Sides {
+                top: 0.0,
+                right: sides,
+                bottom: 0.0,
+                left: sides,
+            })
+            .align(Align::Center, Align::Center)
+    ]
     .least(BUTTON, BUTTON)
     .radius(BUTTON / 2.0)
     .bar_control(true, checked)
@@ -74,7 +77,7 @@ fn button(content: View<Message>, sides: f32, checked: bool, pressed: Message) -
 }
 
 fn symbol_button(name: &str, tooltip: String, checked: bool, pressed: Message) -> View<Message> {
-    button(icon(name, SYMBOL), 0.0, checked, pressed).tooltip(tooltip)
+    button(icon(name, SYMBOL).into(), 0.0, checked, pressed).tooltip(tooltip)
 }
 
 fn separator(sides: f32) -> View<Message> {
@@ -113,7 +116,7 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
             Mode::Screen => gettext("Screen"),
         };
         buttons.push(button(
-            label(name),
+            label(name).into(),
             LABEL_SIDES,
             tool.mode == mode,
             Message::Mode(mode),
@@ -149,7 +152,7 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
     let ready = tool.capturable();
     let (background, foreground) = (style.card.foreground, style.card.background);
     buttons.push(
-        overlay([icon(name, SYMBOL).align(Align::Center, Align::Center)])
+        overlay![icon(name, SYMBOL).align(Align::Center, Align::Center)]
             .least(BUTTON, BUTTON)
             .radius(BUTTON / 2.0)
             .fill(if ready {
@@ -227,7 +230,7 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
     buttons.push(separator(SEPARATOR_SIDES));
     let ready = tool.capturable();
     let action = |name: &str, tooltip: String, sensitive: bool, pressed: Message| {
-        let shown = button(icon(name, SYMBOL), 0.0, false, pressed)
+        let shown = button(icon(name, SYMBOL).into(), 0.0, false, pressed)
             .tooltip(tooltip)
             .sensitive(sensitive);
         if sensitive { shown } else { shown.opacity(0.4) }
@@ -263,11 +266,13 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
 }
 
 pub(super) fn text_field(text: &str) -> View<Message> {
-    overlay([entry(text)
-        .placeholder(gettext("Text"))
-        .on_input(Message::Typed)
-        .on_submit(Message::Write)
-        .take_focus(0)
-        .least(180.0, 0.0)])
+    overlay![
+        entry(text)
+            .placeholder(gettext("Text"))
+            .on_input(Message::Typed)
+            .on_submit(Message::Write)
+            .take_focus(0)
+            .least(180.0, 0.0)
+    ]
     .margin(Sides::all(PADDING))
 }

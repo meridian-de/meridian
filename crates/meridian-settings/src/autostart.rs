@@ -3,6 +3,7 @@
 //! removed, and the system's, turned off for the user alone by a copy of
 //! the entry in the user's directory that is hidden.
 
+use meridian_toolkit::Widget;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
@@ -187,16 +188,18 @@ impl Page for Autostart {
     fn view(&self, _: &Ui) -> View<Shown> {
         let (added, system): (Vec<&Entry>, Vec<&Entry>) =
             self.entries.iter().partition(|entry| !entry.system);
-        let add = overlay([row([
-            icon("list-add-symbolic", 16.0).align(Align::Center, Align::Center),
-            label(gettext("Add")).align(Align::Center, Align::Center),
-        ])
-        .spacing(6.0)
-        .margin(Sides {
-            left: 10.0,
-            right: 10.0,
-            ..Sides::default()
-        })])
+        let add = overlay![
+            row![
+                icon("list-add-symbolic", 16.0).align(Align::Center, Align::Center),
+                label(gettext("Add")).align(Align::Center, Align::Center),
+            ]
+            .spacing(6.0)
+            .margin(Sides {
+                left: 10.0,
+                right: 10.0,
+                ..Sides::default()
+            })
+        ]
         .least(0.0, 34.0)
         .radius(8.0)
         .hovered_fill(Paint::Current(0.07))
@@ -211,13 +214,8 @@ impl Page for Autostart {
             gettext("Apps started each time you log in")
         };
         let rows = |entries: Vec<&Entry>| {
-            (!entries.is_empty()).then(|| {
-                boxed_list(
-                    false,
-                    None,
-                    entries.into_iter().map(|entry| entry_row(entry)),
-                )
-            })
+            (!entries.is_empty())
+                .then(|| boxed_list(false, None, entries.into_iter().map(entry_row)))
         };
         let mut groups = vec![
             preferences_group(gettext("Added by You"), description, Some(add), rows(added))
@@ -236,7 +234,7 @@ impl Page for Autostart {
                 .key("system"),
             );
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
@@ -251,22 +249,24 @@ impl Page for Autostart {
         let first = found.first().map(|&app| app.clone());
         let list = column(found.into_iter().map(|app| {
             let icon = app.icon().map_or_else(
-                || icon("application-x-executable", 32.0),
+                || icon("application-x-executable", 32.0).into(),
                 |named| gio_icon(&named, 32.0),
             );
-            overlay([row([
-                icon.align(Align::Center, Align::Center),
-                label(app.display_name().to_string())
-                    .ellipsize()
-                    .align(Align::Start, Align::Center)
-                    .expand(true, false),
-            ])
-            .spacing(12.0)
-            .margin(Sides {
-                left: 12.0,
-                right: 12.0,
-                ..Sides::default()
-            })])
+            overlay![
+                row![
+                    icon.align(Align::Center, Align::Center),
+                    label(app.display_name().to_string())
+                        .ellipsize()
+                        .align(Align::Start, Align::Center)
+                        .expand(true, false),
+                ]
+                .spacing(12.0)
+                .margin(Sides {
+                    left: 12.0,
+                    right: 12.0,
+                    ..Sides::default()
+                })
+            ]
             .least(0.0, APP)
             .radius(8.0)
             .hovered_fill(Paint::Current(0.05))
@@ -278,13 +278,13 @@ impl Page for Autostart {
             )
         }))
         .arrows();
-        let content = column([
+        let content = column![
             search_entry(search, gettext("Search apps"), |text| {
                 Shown::Autostart(Message::Search(text))
             })
             .key("search"),
             scroll(Axis::Down, list).expand(true, true).key("list"),
-        ])
+        ]
         .spacing(6.0)
         .margin(Sides::all(6.0))
         .least(0.0, ADD_HEIGHT)
@@ -308,7 +308,7 @@ impl Page for Autostart {
 fn entry_row(entry: &Entry) -> View<Shown> {
     let info = &entry.info;
     let icon = info.icon().map_or_else(
-        || icon("application-x-executable", 32.0),
+        || icon("application-x-executable", 32.0).into(),
         |named| gio_icon(&named, 32.0),
     );
     let mut suffixes = Vec::new();

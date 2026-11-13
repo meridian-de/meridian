@@ -2,6 +2,7 @@
 //! settings switch on, as numbers or small graphs, and a card with a graph
 //! of every reading there is.
 
+use meridian_toolkit::Widget;
 use std::{collections::VecDeque, fmt::Write};
 
 use glib::Variant;
@@ -175,20 +176,21 @@ pub fn readout<M: 'static>(
     font: &str,
 ) -> View<M> {
     let Some(latest) = history.back() else {
-        return meridian_toolkit::icon("system-monitor-symbolic", READOUT_ICON);
+        return meridian_toolkit::icon("system-monitor-symbolic", READOUT_ICON).into();
     };
     let parts: Vec<View<M>> = choice
         .resources
         .iter()
         .filter(|resource| resource.value(latest).is_some())
         .map(|&resource| {
-            let mut part = Vec::new();
+            let mut part: Vec<View<_>> = Vec::new();
             if let Some(name) = short_name(resource).filter(|_| choice.labels) {
                 part.push(
                     label(name)
                         .font(READOUT_NAME_FONT)
                         .opacity(READOUT_NAME_OPACITY)
-                        .align(Align::Start, Align::Center),
+                        .align(Align::Start, Align::Center)
+                        .into(),
                 );
             }
             part.push(if choice.graphs {
@@ -207,14 +209,16 @@ pub fn readout<M: 'static>(
                 label(panel_text(resource, latest))
                     .font(font)
                     .align(Align::Start, Align::Center)
+                    .into()
             });
             row(part).spacing(READOUT_PART_SPACING)
         })
+        .map(Into::into)
         .collect();
     if parts.is_empty() {
-        return meridian_toolkit::icon("system-monitor-symbolic", READOUT_ICON);
+        return meridian_toolkit::icon("system-monitor-symbolic", READOUT_ICON).into();
     }
-    row(parts).spacing(READOUT_SPACING)
+    row(parts).spacing(READOUT_SPACING).into()
 }
 
 /// The System Monitor's place in the dock, as large as an icon of `size`:
@@ -243,12 +247,12 @@ pub fn tile<M: 'static>(choice: &Choice, history: &VecDeque<Sample>, size: f32) 
             resource.color(&Readings::DARK),
         )
     });
-    overlay([column(graphs).spacing(TILE_SPACING).margin(Sides {
+    overlay![column(graphs).spacing(TILE_SPACING).margin(Sides {
         top: above,
         right: beside,
         bottom: above,
         left: beside,
-    })])
+    })]
     .least(size, size)
     .fill(TILE)
     .radius(size * TILE_ROUNDING)
@@ -299,6 +303,7 @@ pub fn card<M: 'static>(style: &Style, history: &VecDeque<Sample>) -> View<M> {
         .grid_spacing(CARD_COLUMN_SPACING, CARD_ROW_SPACING)
         .grid_homogeneous(true, false)
         .least(CARD_WIDTH, 0.0)
+        .into()
 }
 
 fn section<M: 'static>(
@@ -309,41 +314,44 @@ fn section<M: 'static>(
 ) -> View<M> {
     let color = resource.color(&style.readings);
     let (values, ceiling) = series(resource, history);
-    let heading = row([
+    let heading = row![
         label(resource.name())
             .font(HEADING_FONT)
             .ellipsize()
             .expand(true, false)
             .align(Align::Start, Align::Center),
         label(resource.text(latest).unwrap_or_default()).font(VALUE_FONT),
-    ])
+    ]
     .spacing(8.0);
-    let mut parts = vec![
-        heading,
+    let mut parts: Vec<View<_>> = vec![
+        heading.into(),
         label(detail(resource, latest))
             .font(SMALL_FONT)
             .ellipsize()
             .opacity(DETAIL_OPACITY)
-            .align(Align::Start, Align::Center),
+            .align(Align::Start, Align::Center)
+            .into(),
         graph::view(&values, ceiling, HISTORY, CARD_GRAPH_HEIGHT, color),
     ];
     if resource == Resource::Cpu && latest.cores.len() > 1 {
         parts.push(cores(&latest.cores, color));
     }
-    column(parts).spacing(4.0)
+    column(parts).spacing(4.0).into()
 }
 
 fn cores<M: 'static>(shares: &[f64], color: Color) -> View<M> {
     let bars = shares.iter().map(|share| {
         let filled = CORES_HEIGHT * share.clamp(0.0, 1.0) as f32;
-        overlay([empty()
-            .least(0.0, filled)
-            .fill(color)
-            .align(Align::Fill, Align::End)])
+        overlay![
+            empty()
+                .least(0.0, filled)
+                .fill(color)
+                .align(Align::Fill, Align::End)
+        ]
         .least(0.0, CORES_HEIGHT)
         .fill(alpha(color, CORES_TRACK_ALPHA))
         .radius(CORES_RADIUS)
         .clip()
     });
-    row(bars).spacing(CORES_SPACING).homogeneous()
+    row(bars).spacing(CORES_SPACING).homogeneous().into()
 }

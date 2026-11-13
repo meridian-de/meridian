@@ -2,6 +2,7 @@
 //! whether it is used at all. A change asks to be kept, and goes back by
 //! itself if it is not, in case it left nothing to see the question on.
 
+use meridian_toolkit::Widget;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -227,7 +228,8 @@ impl Page for Displays {
                 gettext("This session does not let applications set up displays."),
                 None,
                 [],
-            )]);
+            )])
+            .into();
         };
         let (heads, setups, primary) = {
             let outputs = outputs.borrow();
@@ -311,7 +313,7 @@ impl Page for Displays {
             groups.push(brightness_group(ui, settings));
             groups.push(night_light_group(ui, settings));
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

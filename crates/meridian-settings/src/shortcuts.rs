@@ -2,6 +2,7 @@
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, BoxShadow, Keystroke, Keysym, Modifiers, Paint, Sender, Sides, View, accelerator,
     action_row, boxed_list, canvas::Point, column, dialog, entry, entry_row, form_dialog, icon,
@@ -664,7 +665,7 @@ impl Shortcuts {
                     .key("replace"),
             );
         }
-        let content = column([
+        let content = column![
             icon(
                 "preferences-desktop-keyboard-shortcuts-symbolic",
                 STATUS_ICON,
@@ -689,7 +690,7 @@ impl Shortcuts {
                     ..Sides::default()
                 })
                 .key("buttons"),
-        ])
+        ]
         .spacing(12.0)
         .margin(Sides {
             top: 20.0,
@@ -920,7 +921,7 @@ impl Page for Shortcuts {
             groups.push(self.custom_group());
             groups.extend(self.apps_group());
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
@@ -946,7 +947,9 @@ fn app_name(app_id: &str) -> String {
 fn keycaps(accelerators: &[String]) -> View<Shown> {
     let shown = accelerator::listed(accelerators);
     if shown.is_empty() {
-        return label(gettext("Disabled")).opacity(meridian_toolkit::style::DIM);
+        return label(gettext("Disabled"))
+            .opacity(meridian_toolkit::style::DIM)
+            .into();
     }
     let mut parts: Vec<View<Shown>> = Vec::new();
     for (at, keys) in shown.into_iter().enumerate() {
@@ -954,19 +957,22 @@ fn keycaps(accelerators: &[String]) -> View<Shown> {
             parts.push(
                 label("/")
                     .opacity(meridian_toolkit::style::DIM)
-                    .align(Align::Center, Align::Center),
+                    .align(Align::Center, Align::Center)
+                    .into(),
             );
         }
         for key in keys {
             parts.push(
-                overlay([label(key)
-                    .font(KEYCAP_FONT)
-                    .align(Align::Center, Align::Center)
-                    .margin(Sides {
-                        left: KEYCAP_SIDES,
-                        right: KEYCAP_SIDES,
-                        ..Sides::default()
-                    })])
+                overlay![
+                    label(key)
+                        .font(KEYCAP_FONT)
+                        .align(Align::Center, Align::Center)
+                        .margin(Sides {
+                            left: KEYCAP_SIDES,
+                            right: KEYCAP_SIDES,
+                            ..Sides::default()
+                        })
+                ]
                 .least(KEYCAP, KEYCAP)
                 .radius(KEYCAP_RADIUS)
                 .fill(Paint::Current(0.1))
@@ -981,5 +987,5 @@ fn keycaps(accelerators: &[String]) -> View<Shown> {
             );
         }
     }
-    row(parts).spacing(6.0)
+    row(parts).spacing(6.0).into()
 }

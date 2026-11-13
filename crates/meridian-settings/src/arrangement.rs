@@ -2,6 +2,7 @@
 //! dragged into place. A display let go of moves next to the nearest one.
 
 use meridian_displays::arrangement::Setup;
+use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Drag, DragPhase, Placed, Sides, View, boxed_list, empty, label, overlay, paint,
 };
@@ -200,7 +201,8 @@ impl Arrangement {
                     .ellipsize()
                     .foreground(WHITE)
                     .align(Align::Center, Align::Center)
-                    .key("name"),
+                    .key("name")
+                    .into(),
             );
             let opacity = if Some(index) == dragged { 0.6 } else { 0.9 };
             displays.push(

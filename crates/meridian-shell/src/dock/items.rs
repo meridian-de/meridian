@@ -3,6 +3,7 @@
 //! its name over it while the pointer is on it, a dot under it while its
 //! app runs, and one over its top right while the app has notifications.
 
+use meridian_toolkit::Widget;
 use std::time::Instant;
 
 use meridian_toolkit::{
@@ -177,24 +178,30 @@ impl Item {
         let (away, beside, toward) = (ABOVE * factor, BESIDE * factor, BELOW * factor);
         let dot = self.dot(factor, edge);
         match edge {
-            Edge::Left => row([dot, shown]).margin(Sides {
-                top: beside,
-                right: away,
-                bottom: beside,
-                left: toward,
-            }),
-            Edge::Right => row([shown, dot]).margin(Sides {
-                top: beside,
-                right: toward,
-                bottom: beside,
-                left: away,
-            }),
-            Edge::Top | Edge::Bottom => column([shown, dot]).margin(Sides {
-                top: away,
-                right: beside,
-                bottom: toward,
-                left: beside,
-            }),
+            Edge::Left => row![dot, shown]
+                .margin(Sides {
+                    top: beside,
+                    right: away,
+                    bottom: beside,
+                    left: toward,
+                })
+                .into(),
+            Edge::Right => row![shown, dot]
+                .margin(Sides {
+                    top: beside,
+                    right: toward,
+                    bottom: beside,
+                    left: away,
+                })
+                .into(),
+            Edge::Top | Edge::Bottom => column![shown, dot]
+                .margin(Sides {
+                    top: away,
+                    right: beside,
+                    bottom: toward,
+                    left: beside,
+                })
+                .into(),
         }
     }
 
@@ -236,7 +243,7 @@ impl Item {
                 let symbolic =
                     matches!(&self.face, Face::Named(name) if name.ends_with("-symbolic"));
                 let drawn = if symbolic { size * GLYPH_SIZE } else { size };
-                overlay([self.face.view(drawn).align(Align::Center, Align::Center)])
+                overlay![self.face.view(drawn).align(Align::Center, Align::Center)]
                     .least(size, size)
             }
             _ => {
@@ -299,13 +306,13 @@ impl Item {
                         },
                     )
                 };
-                overlay([dot.least(thick, length).align(align, Align::Center)])
+                overlay![dot.least(thick, length).align(align, Align::Center)]
                     .least(thick, DOT_LONG * factor)
                     .align(align, Align::Center)
                     .margin(margin)
             }
             Edge::Top | Edge::Bottom => {
-                overlay([dot.least(length, thick).align(Align::Center, Align::Start)])
+                overlay![dot.least(length, thick).align(Align::Center, Align::Start)]
                     .least(DOT_LONG * factor, thick)
                     .align(Align::Center, Align::Start)
                     .margin(Sides {
@@ -338,13 +345,13 @@ pub(super) fn line<M: 'static>(across: f32, edge: Edge) -> View<M> {
         .fill(Paint::Current(LINE_OPACITY))
         .align(Align::Center, Align::Center);
     match edge {
-        Edge::Left | Edge::Right => overlay([line.least(length, LINE)]).least(across, room),
-        Edge::Top | Edge::Bottom => overlay([line.least(LINE, length)]).least(room, across),
+        Edge::Left | Edge::Right => overlay![line.least(length, LINE)].least(across, room),
+        Edge::Top | Edge::Bottom => overlay![line.least(LINE, length)].least(room, across),
     }
 }
 
 pub(super) fn name_pill<M: 'static>(name: &str) -> View<M> {
-    overlay([label(name).margin(NAME_PADDING)])
+    overlay![label(name).margin(NAME_PADDING)]
         .radius(NAME_RADIUS)
         .part(Tier::Bar)
 }

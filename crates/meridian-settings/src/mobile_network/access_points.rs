@@ -2,6 +2,7 @@
 //! gives out, read from the operator database, and the user's own, kept in
 //! `org.meridian.mobile-network` by the operator's code.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -303,7 +304,7 @@ impl AccessPoints {
             "",
             gettext("What mobile data goes through to reach the internet"),
             None,
-            [column(lists).spacing(12.0)],
+            [column(lists).spacing(12.0).into()],
         )])
         .grows_to(ui.dialog_room());
         dialog(
@@ -389,9 +390,9 @@ fn point_row(point: &AccessPoint, ticked: bool, place: Option<usize>) -> View<Sh
         Some(name) => (name.clone(), point.apn.clone()),
         None => (point.apn.clone(), String::new()),
     };
-    let mut suffixes = Vec::new();
+    let mut suffixes: Vec<View<_>> = Vec::new();
     if ticked {
-        suffixes.push(icon("object-select-symbolic", 16.0));
+        suffixes.push(icon("object-select-symbolic", 16.0).into());
     }
     if let Some(place) = place {
         suffixes.push(row_button(
@@ -409,7 +410,7 @@ fn point_row(point: &AccessPoint, ticked: bool, place: Option<usize>) -> View<Sh
         title,
         subtitle,
         [],
-        [row(suffixes).spacing(SUFFIX_SPACING)],
+        [row(suffixes).spacing(SUFFIX_SPACING).into()],
         (!ticked).then(|| told(Message::Use(Rc::new(point.clone())))),
     )
 }

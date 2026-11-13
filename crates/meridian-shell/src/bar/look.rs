@@ -4,6 +4,7 @@
 //! its ends flaring into it; and the room it keeps from windows.
 
 use meridian_applets::{Lane, Placement};
+use meridian_toolkit::Widget;
 use meridian_toolkit::meridian::LayerTold;
 use meridian_toolkit::{
     Align, Anchor, KeyboardInteractivity, Layer, LayerOptions, Output, Sides, Spring, Surface,
@@ -83,7 +84,7 @@ impl Bars {
     pub(super) fn island(&self, style: &Style, output: &str, run: View<Message>) -> View<Message> {
         let height = self.height(output);
         let run = run.margin(sides(ISLAND_SIDES));
-        let island = overlay([run]).least(0.0, height).radius(height / 2.0);
+        let island = overlay![run].least(0.0, height).radius(height / 2.0);
         edge::plain_or_glass(style, island)
     }
 
@@ -111,7 +112,7 @@ impl Bars {
         let lanes = Lane::ALL.map(|lane| self.lane(style, look, output, lane, placed));
         let bar = self.body(style, look, output, lanes);
         let root = if look.casts() {
-            overlay([bar]).margin(Sides {
+            overlay![bar].margin(Sides {
                 bottom: SHADOW_ROOM,
                 ..Sides::default()
             })
@@ -186,14 +187,14 @@ impl Bars {
                     lane.animate(Spring::SWIFT).align(across, Align::Center)
                 })
             };
-            overlay([
+            overlay![
                 beside(),
                 centred_row(
                     place(start, Align::Start),
                     place(center, Align::Center),
                     place(end, Align::End),
                 ),
-            ])
+            ]
         };
         let side = self.side(look, output);
         // Wider than set where its applets need it, up to as far in as
@@ -218,10 +219,10 @@ impl Bars {
                 } else {
                     SCHEME_SIDES
                 };
-                let lanes = overlay([laid().margin(sides(ends))]).least(0.0, height);
+                let lanes = overlay![laid().margin(sides(ends))].least(0.0, height);
                 self.across(style, look, output, lanes)
             }
-            Look::Floating => aimed(overlay([laid()]), width, height)
+            Look::Floating => aimed(overlay![laid()], width, height)
                 .margin(Sides {
                     top: FLOATING_PADDING,
                     right: edge,
@@ -231,10 +232,10 @@ impl Bars {
                 .foreground(window.foreground)
                 .solid(),
             Look::FloatingBar => {
-                let lanes = overlay([laid().margin(sides(ISLAND_SIDES))]);
+                let lanes = overlay![laid().margin(sides(ISLAND_SIDES))];
                 let bar = aimed(lanes, width, height).radius(height / 2.0);
                 let bar = edge::plain_or_glass(style, bar).solid();
-                overlay([bar]).margin(Sides {
+                overlay![bar].margin(Sides {
                     top: FLOATING_PADDING,
                     right: edge,
                     bottom: FLOATING_PADDING,

@@ -649,10 +649,8 @@ impl Drawing<'_> {
             self.forget(dropped);
         }
         let inherited = self.foreground;
-        self.foreground = node
-            .look
-            .foreground
-            .map_or(inherited, |paint| paint.over(inherited));
+        let own = node.look.foreground;
+        self.foreground = own.map_or(inherited, |own| own.over(inherited));
         let mark = self.edits.len();
         let drawn = node.sent.group.is_some();
         let (look, place) = (&node.look, node.place);
@@ -1413,12 +1411,22 @@ fn background(
 }
 
 #[cfg(test)]
-pub(crate) fn drawn<M: 'static>(view: crate::View<M>, width: f32, height: f32) -> Node<M> {
+pub(crate) fn drawn<M: 'static>(
+    view: impl Into<crate::View<M>>,
+    width: f32,
+    height: f32,
+) -> Node<M> {
+    let view = view.into();
     sent(view, width, height).0
 }
 
 #[cfg(test)]
-pub(crate) fn drawn_edits<M: 'static>(view: crate::View<M>, width: f32, height: f32) -> Vec<Edit> {
+pub(crate) fn drawn_edits<M: 'static>(
+    view: impl Into<crate::View<M>>,
+    width: f32,
+    height: f32,
+) -> Vec<Edit> {
+    let view = view.into();
     sent(view, width, height).1
 }
 
@@ -1433,16 +1441,21 @@ impl Pictures for Framed {
 }
 
 #[cfg(test)]
-fn sent<M: 'static>(mut view: crate::View<M>, width: f32, height: f32) -> (Node<M>, Vec<Edit>) {
-    view.in_style(&meridian_style::Style::new(
-        meridian_style::Choices::default(),
-    ));
+fn sent<M: 'static>(
+    view: impl Into<crate::View<M>>,
+    width: f32,
+    height: f32,
+) -> (Node<M>, Vec<Edit>) {
     struct Unnamed;
     impl Fonts for Unnamed {
         fn font(&mut self, _: &mut Typesetter, _: &FontData, _: &[i16]) -> Option<FontId> {
             Some(FontId(0))
         }
     }
+    let mut view = view.into();
+    view.in_style(&meridian_style::Style::new(
+        meridian_style::Choices::default(),
+    ));
     let mut node = Node::new(view);
     let mut typesetter = Typesetter::default();
     let place = Place {
@@ -1473,6 +1486,7 @@ fn sent<M: 'static>(mut view: crate::View<M>, width: f32, height: f32) -> (Node<
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "colours are compared as they were given")]
 mod tests {
+    use crate::Widget;
     use meridian_canvas::{
         Animation, Channel, Color, Contrast, Curve, Driver, Edit, Filter, FontId, ImageId,
         NodeData, NodeId, PathElement, Point, Rect, Sine, Tree,
@@ -1487,7 +1501,7 @@ mod tests {
         tree::{Node, Place, Shown},
         view::{
             Align, BoxShadow, Fill, Glass, Paint, Pose, Segment, Sides, Trace, View, column, empty,
-            entry, icon, label, marquee, overlay, path, picture, row, secret_entry, spinner, stack,
+            entry, icon, label, marquee, overlay, path, picture, secret_entry, spinner, stack,
             themed_icon,
         },
     };
@@ -1572,10 +1586,11 @@ mod tests {
     }
 
     fn painted() -> View<()> {
-        column([
+        crate::column![
             label("Kept").key(1).fill([1.0, 0.0, 0.0, 1.0]),
             empty().key(2).fill([0.0, 0.0, 1.0, 1.0]),
-        ])
+        ]
+        .into()
     }
 
     #[test]
@@ -1588,7 +1603,7 @@ mod tests {
 
     #[test]
     fn a_label_is_drawn_from_the_file_its_font_was_read_from() {
-        let mut canvas = Canvas::new(label("Text"));
+        let mut canvas = Canvas::new(label("Text").into());
         let edits = canvas.draw(None);
         let text = edits.iter().find_map(|edit| match edit {
             Edit::Node {
@@ -1613,7 +1628,7 @@ mod tests {
     #[test]
     fn a_label_s_links_are_drawn_in_the_link_colour_underlined() {
         let more = 5..9;
-        let mut canvas = Canvas::new(label("Read more").links(vec![more], |_| ()));
+        let mut canvas = Canvas::new(label("Read more").links(vec![more], |_| ()).into());
         let edits = canvas.draw(None);
         let nodes: Vec<&NodeData> = edits
             .iter()
@@ -1645,7 +1660,8 @@ mod tests {
             let mut canvas = Canvas::new(
                 label("Text")
                     .least(100.0, 20.0)
-                    .align(aligned, Align::Start),
+                    .align(aligned, Align::Start)
+                    .into(),
             );
             canvas
                 .draw(None)
@@ -1779,7 +1795,7 @@ mod tests {
                 .least(100.0, 40.0)
                 .list_item(false)
                 .styled_in(&style),
-            entry("").least(100.0, 40.0).ringless(),
+            entry("").least(100.0, 40.0).ringless().into(),
         ] {
             let mut canvas = Canvas::new(item);
             canvas.draw(None);
@@ -1808,12 +1824,12 @@ mod tests {
                 })
                 .expect("a text node")
         };
-        let mut canvas = Canvas::new(field(true));
+        let mut canvas = Canvas::new(field(true).into());
         let shown = glyphs(&canvas.draw(None));
         assert!(shown.len() == 2 && shown[0] != shown[1], "{shown:?}");
-        let dotted = glyphs(&canvas.draw(Some(field(false))));
+        let dotted = glyphs(&canvas.draw(Some(field(false).into())));
         assert!(dotted.len() == 2 && dotted[0] == dotted[1], "{dotted:?}");
-        assert_eq!(glyphs(&canvas.draw(Some(field(true)))), shown);
+        assert_eq!(glyphs(&canvas.draw(Some(field(true).into()))), shown);
     }
 
     fn root_children(canvas: &Canvas, edits: &[Edit]) -> Vec<&'static str> {
@@ -1885,13 +1901,15 @@ mod tests {
             brightness: 0.8,
             saturation: 1.0,
         };
-        let view = row([picture("/a.png")
-            .least(50.0, 100.0)
-            .radius(25.0)
-            .scale(0.5)
-            .filter(filter)
-            .key(1)]);
-        let mut canvas = Canvas::new(view);
+        let view = crate::row![
+            picture("/a.png")
+                .least(50.0, 100.0)
+                .radius(25.0)
+                .scale(0.5)
+                .filter(filter)
+                .key(1)
+        ];
+        let mut canvas = Canvas::new(view.into());
         let edits = canvas.draw(None);
         let image = edits.iter().find_map(|edit| match edit {
             Edit::Node {
@@ -1947,7 +1965,7 @@ mod tests {
     #[test]
     fn a_spinner_takes_its_room_in_the_foreground_it_is_in() {
         let blue = [0.0, 0.0, 1.0, 1.0];
-        let mut canvas = Canvas::new(row([spinner().key(1)]).foreground(blue));
+        let mut canvas = Canvas::new(crate::row![spinner().key(1)].foreground(blue).into());
         let edits = canvas.draw(None);
         let spinning = edits.iter().find_map(|edit| match edit {
             Edit::Node {
@@ -1963,7 +1981,11 @@ mod tests {
 
     #[test]
     fn an_icon_is_centred_in_its_place_in_the_style_s_signals() {
-        let mut canvas = Canvas::new(icon("go-next-symbolic", 16.0).color([0.0, 0.0, 1.0, 1.0]));
+        let mut canvas = Canvas::new(
+            icon("go-next-symbolic", 16.0)
+                .color([0.0, 0.0, 1.0, 1.0])
+                .into(),
+        );
         let edits = canvas.draw(None);
         let icon = edits.iter().find_map(|edit| match edit {
             Edit::Node {
@@ -1997,16 +2019,19 @@ mod tests {
                 })
                 .collect()
         };
-        assert!(names(icon("", 16.0)).is_empty());
-        assert!(names(icon("Firefox Web Browser", 16.0)).is_empty());
-        let names = names(themed_icon(
-            [
-                "/usr/share/pixmaps/app.png".to_owned(),
-                ".hidden".to_owned(),
-                "app-generic".to_owned(),
-            ],
-            16.0,
-        ));
+        assert!(names(icon("", 16.0).into()).is_empty());
+        assert!(names(icon("Firefox Web Browser", 16.0).into()).is_empty());
+        let names = names(
+            themed_icon(
+                [
+                    "/usr/share/pixmaps/app.png".to_owned(),
+                    ".hidden".to_owned(),
+                    "app-generic".to_owned(),
+                ],
+                16.0,
+            )
+            .into(),
+        );
         assert_eq!(names, [["app-generic"]]);
     }
 
@@ -2014,17 +2039,17 @@ mod tests {
     fn what_says_no_colour_of_its_own_is_drawn_in_the_foreground_it_is_in() {
         let red = [1.0, 0.0, 0.0, 1.0];
         let blue = [0.0, 0.0, 1.0, 1.0];
-        let view = row([
+        let view = crate::row![
             icon("go-next-symbolic", 16.0),
             empty()
                 .fill(Paint::Current(0.1))
                 .pressed_fill(Paint::Current(0.2))
                 .border(1.0, Paint::Current(0.5)),
-            column([icon("go-up-symbolic", 16.0)]).foreground(blue),
+            crate::column![icon("go-up-symbolic", 16.0)].foreground(blue),
             icon("go-down-symbolic", 16.0).color(blue),
-        ])
+        ]
         .foreground(red);
-        let mut canvas = Canvas::new(view);
+        let mut canvas = Canvas::new(view.into());
         let edits = canvas.draw(None);
         let icons: Vec<_> = edits
             .iter()
@@ -2070,12 +2095,12 @@ mod tests {
                 ],
             )
         };
-        let mut canvas = Canvas::new(pages(2));
+        let mut canvas = Canvas::new(pages(2).into());
         let edits = canvas.draw(None);
         assert_eq!(root_children(&canvas, &edits), ["group"]);
         let second = canvas.root.children[1].sent.group.as_ref().unwrap().0;
         assert!(canvas.root.children[0].sent.group.is_none());
-        let edits = canvas.draw(Some(pages(1)));
+        let edits = canvas.draw(Some(pages(1).into()));
         assert!(
             !edits.iter().any(|edit| matches!(edit, Edit::Destroy(_))),
             "{edits:?}"
@@ -2086,7 +2111,7 @@ mod tests {
                 Edit::Children { children, .. } if *children == [first])),
             "{edits:?}"
         );
-        let edits = canvas.draw(Some(pages(2)));
+        let edits = canvas.draw(Some(pages(2).into()));
         assert!(
             edits.iter().any(|edit| matches!(edit,
                 Edit::Children { children, .. } if *children == [second])),
@@ -2137,14 +2162,16 @@ mod tests {
     #[test]
     fn a_view_that_sinks_glides_smaller_while_pressed_and_moves_elsewhere_at_once() {
         let button = |x: f32| {
-            overlay([empty()
-                .least(20.0, 20.0)
-                .sinks()
-                .margin(Sides {
-                    left: x,
-                    ..Sides::default()
-                })
-                .align(Align::Start, Align::Start)])
+            crate::overlay![
+                empty()
+                    .least(20.0, 20.0)
+                    .sinks()
+                    .margin(Sides {
+                        left: x,
+                        ..Sides::default()
+                    })
+                    .align(Align::Start, Align::Start)
+            ]
         };
         let mut canvas = Canvas::new(button(0.0));
         canvas.draw(None);
@@ -2182,10 +2209,10 @@ mod tests {
                     ..Sides::default()
                 })
                 .align(Align::Start, Align::Start);
-            overlay([match at {
+            crate::overlay![match at {
                 Some((x, y)) => tile.drawn_at(x, y),
                 None => tile.animate(Spring::QUICK),
-            }])
+            }]
         };
         let translation = |canvas: &Canvas| {
             canvas.root.children[0]
@@ -2561,9 +2588,9 @@ mod tests {
         let pages = |shown| {
             stack(shown, [empty().key(1), empty().key(2).refused(1)]).crossfade(Spring::SWIFT)
         };
-        let mut canvas = Canvas::new(pages(1));
+        let mut canvas = Canvas::new(pages(1).into());
         canvas.draw(None);
-        let faded = animations(&canvas.draw(Some(pages(2))));
+        let faded = animations(&canvas.draw(Some(pages(2).into())));
         assert!(
             faded
                 .iter()
@@ -2649,25 +2676,24 @@ mod tests {
     #[test]
     fn an_animated_view_taken_away_fades_out_before_it_goes() {
         let both = || {
-            column([
+            crate::column![
                 empty()
                     .key(1)
                     .least(10.0, 10.0)
                     .animate(Spring::SWIFT)
                     .fill([1.0; 4]),
                 empty().key(2).least(10.0, 10.0).fill([1.0; 4]),
-            ])
+            ]
         };
-        let mut canvas = Canvas::new(both());
+        let mut canvas = Canvas::new(both().into());
         canvas.draw(None);
         let (leaving, staying) = (
             group_of(&canvas.root.children[0]),
             group_of(&canvas.root.children[1]),
         );
-        let edits = canvas.draw(Some(column([empty()
-            .key(2)
-            .least(10.0, 10.0)
-            .fill([1.0; 4])])));
+        let edits = canvas.draw(Some(
+            crate::column![empty().key(2).least(10.0, 10.0).fill([1.0; 4])].into(),
+        ));
         let faded = animations(&edits);
         assert!(
             matches!(&faded[..], [Animation { node, channel: Channel::Opacity, target: [0.0, ..], cookie, .. }]
@@ -2693,7 +2719,7 @@ mod tests {
     }
 
     fn folding(key: u32) -> View<()> {
-        overlay([empty().least(10.0, 10.0).fill([1.0; 4])])
+        crate::overlay![empty().least(10.0, 10.0).fill([1.0; 4])]
             .key(key)
             .clip()
             .folds()
@@ -2712,9 +2738,9 @@ mod tests {
 
     #[test]
     fn a_view_that_folds_opens_from_nothing_as_it_comes_into_a_drawn_one() {
-        let mut canvas = Canvas::new(column([folding(1)]));
+        let mut canvas = Canvas::new(crate::column![folding(1)].into());
         canvas.draw(None);
-        let edits = canvas.draw(Some(column([folding(2), folding(1)])));
+        let edits = canvas.draw(Some(crate::column![folding(2), folding(1)].into()));
         let coming = group_of(&canvas.root.children[0]);
         assert_eq!(
             clip_and_opacity(&edits, coming),
@@ -2738,7 +2764,7 @@ mod tests {
 
     #[test]
     fn a_view_that_folds_is_there_at_once_on_a_surface_drawn_first() {
-        let mut canvas = Canvas::new(column([folding(1), folding(2)]));
+        let mut canvas = Canvas::new(crate::column![folding(1), folding(2)].into());
         let edits = canvas.draw(None);
         assert_eq!(animations(&edits), [], "{edits:?}");
         let first = group_of(&canvas.root.children[0]);
@@ -2747,10 +2773,10 @@ mod tests {
 
     #[test]
     fn a_view_that_folds_folds_up_as_it_fades_out_when_taken_away() {
-        let mut canvas = Canvas::new(column([folding(1), folding(2)]));
+        let mut canvas = Canvas::new(crate::column![folding(1), folding(2)].into());
         canvas.draw(None);
         let leaving = group_of(&canvas.root.children[0]);
-        let edits = canvas.draw(Some(column([folding(2)])));
+        let edits = canvas.draw(Some(crate::column![folding(2)].into()));
         let going: Vec<_> = animations(&edits)
             .into_iter()
             .filter(|animation| animation.node == leaving)
@@ -2784,10 +2810,12 @@ mod tests {
 
     #[test]
     fn rows_unfolding_together_open_each_from_the_edge_of_the_one_above() {
-        let mut canvas = Canvas::new(column([folding(1), folding(9)]).spacing(2.0));
+        let mut canvas = Canvas::new(crate::column![folding(1), folding(9)].spacing(2.0).into());
         canvas.draw(None);
         let edits = canvas.draw(Some(
-            column([folding(1), folding(2), folding(3), folding(9)]).spacing(2.0),
+            crate::column![folding(1), folding(2), folding(3), folding(9)]
+                .spacing(2.0)
+                .into(),
         ));
         let second = group_of(&canvas.root.children[1]);
         let third = group_of(&canvas.root.children[2]);
@@ -2801,12 +2829,17 @@ mod tests {
 
     #[test]
     fn rows_folding_away_together_go_each_with_the_edge_of_the_one_above() {
-        let mut canvas =
-            Canvas::new(column([folding(1), folding(2), folding(3), folding(9)]).spacing(2.0));
+        let mut canvas = Canvas::new(
+            crate::column![folding(1), folding(2), folding(3), folding(9)]
+                .spacing(2.0)
+                .into(),
+        );
         canvas.draw(None);
         let second = group_of(&canvas.root.children[1]);
         let third = group_of(&canvas.root.children[2]);
-        let edits = canvas.draw(Some(column([folding(1), folding(9)]).spacing(2.0)));
+        let edits = canvas.draw(Some(
+            crate::column![folding(1), folding(9)].spacing(2.0).into(),
+        ));
         let gliding_to = |node| sent_and_gliding_to(&edits, node).1;
         assert_eq!(gliding_to(second), None);
         assert_eq!(gliding_to(third), Some(12.0), "{edits:?}");
@@ -2814,10 +2847,10 @@ mod tests {
 
     #[test]
     fn a_row_unfolding_where_one_folds_away_opens_below_it() {
-        let mut canvas = Canvas::new(column([folding(1), folding(9)]));
+        let mut canvas = Canvas::new(crate::column![folding(1), folding(9)].into());
         canvas.draw(None);
         let leaving = group_of(&canvas.root.children[0]);
-        let edits = canvas.draw(Some(column([folding(2), folding(9)])));
+        let edits = canvas.draw(Some(crate::column![folding(2), folding(9)].into()));
         let coming = group_of(&canvas.root.children[0]);
         assert_eq!(sent_and_gliding_to(&edits, coming), (Some(10.0), Some(0.0)));
         assert_eq!(sent_and_gliding_to(&edits, leaving).1, None, "{edits:?}");
@@ -2833,10 +2866,10 @@ mod tests {
             .grows_to(f32::INFINITY)
             .animate(Spring::SWIFT)
         };
-        let mut canvas = Canvas::new(column([list(&[1, 2, 3])]));
+        let mut canvas = Canvas::new(crate::column![list(&[1, 2, 3])].into());
         canvas.draw(None);
         let content = group_of(&canvas.root.children[0].children[0]);
-        let edits = canvas.draw(Some(column([list(&[1, 3])])));
+        let edits = canvas.draw(Some(crate::column![list(&[1, 3])].into()));
         let cut: Vec<_> = animations(&edits)
             .into_iter()
             .filter(|animation| animation.node == content)
@@ -2853,10 +2886,10 @@ mod tests {
     #[test]
     fn a_crossfading_stack_fades_out_a_view_taken_off_it_as_another_fades_in() {
         let shown = |key: u32| stack(key, [empty().key(key)]).crossfade(Spring::SWIFT);
-        let mut canvas = Canvas::new(shown(1));
+        let mut canvas = Canvas::new(shown(1).into());
         canvas.draw(None);
         let first = group_of(&canvas.root.children[0]);
-        let edits = canvas.draw(Some(shown(2)));
+        let edits = canvas.draw(Some(shown(2).into()));
         let second = group_of(&canvas.root.children[0]);
         let faded = animations(&edits);
         let out = faded
@@ -2888,9 +2921,9 @@ mod tests {
             )
             .crossfade(Spring::SWIFT)
         };
-        let mut canvas = Canvas::new(pages(1));
+        let mut canvas = Canvas::new(pages(1).into());
         assert_eq!(animations(&canvas.draw(None)), []);
-        let edits = canvas.draw(Some(pages(2)));
+        let edits = canvas.draw(Some(pages(2).into()));
         let (first, second) = (
             group_of(&canvas.root.children[0]),
             group_of(&canvas.root.children[1]),
@@ -2921,7 +2954,7 @@ mod tests {
             "{edits:?}"
         );
         assert_eq!(canvas.root.sent.children, [second]);
-        let edits = canvas.draw(Some(pages(1)));
+        let edits = canvas.draw(Some(pages(1).into()));
         let back = animations(&edits);
         assert!(
             back.iter()
@@ -2934,10 +2967,13 @@ mod tests {
     fn a_new_fill_sends_only_the_rectangle() {
         let mut canvas = Canvas::new(painted());
         canvas.draw(None);
-        let edits = canvas.draw(Some(column([
-            label("Kept").key(1).fill([0.0, 1.0, 0.0, 1.0]),
-            empty().key(2).fill([0.0, 0.0, 1.0, 1.0]),
-        ])));
+        let edits = canvas.draw(Some(
+            crate::column![
+                label("Kept").key(1).fill([0.0, 1.0, 0.0, 1.0]),
+                empty().key(2).fill([0.0, 0.0, 1.0, 1.0]),
+            ]
+            .into(),
+        ));
         assert!(
             matches!(&edits[..], [Edit::Node { node: NodeData::Rectangle(rectangle), .. }]
                 if rectangle.color == [0.0, 1.0, 0.0, 1.0]),
@@ -2956,7 +2992,9 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let edits = canvas.draw(Some(column([empty().key(2).fill([0.0, 0.0, 1.0, 1.0])])));
+        let edits = canvas.draw(Some(
+            crate::column![empty().key(2).fill([0.0, 0.0, 1.0, 1.0])].into(),
+        ));
         let destroyed: Vec<NodeId> = edits
             .iter()
             .filter_map(|edit| match edit {
@@ -2986,7 +3024,7 @@ mod tests {
     #[test]
     fn views_past_the_nodes_a_canvas_takes_are_left_out() {
         let rows = (0..70).map(|_| overlay((0..1000).map(|_| empty())));
-        let mut canvas = Canvas::new(column(rows));
+        let mut canvas = Canvas::new(column(rows).into());
         let mut tree = Tree::<()>::default();
         for edit in canvas.draw(None) {
             tree.apply(edit, &mut Vec::new()).unwrap();
@@ -2997,7 +3035,7 @@ mod tests {
     fn nodes_made_again_in_place_of_others_stay_in_their_group() {
         // A field's caret giving way to a selection lets go of its text and
         // caret and draws a strip and the text in their places.
-        let mut canvas = Canvas::new(entry("ab"));
+        let mut canvas = Canvas::new(entry("ab").into());
         canvas.root.touched.typing = true;
         let mut tree = Tree::<()>::default();
         let mut apply = |edits: Vec<Edit>| {

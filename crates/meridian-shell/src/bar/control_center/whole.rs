@@ -8,6 +8,7 @@
 //! tray is at its bottom left.
 
 use meridian_i18n::gettext;
+use meridian_toolkit::Widget;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
     Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Pose, Sides,
@@ -83,6 +84,7 @@ impl Bars {
                 .align(Align::Center, Align::Center)
                 .expand(true, true)
                 .key("notices")
+                .into()
         });
         // The tiles at their own height, the notifications taking the rest;
         // on its side the tiles take the rest of their half, which tells how
@@ -104,7 +106,7 @@ impl Bars {
         tiles.extend(controls.map(|controls| {
             let controls = ends_tiles(controls);
             if sideways {
-                overlay([controls.align(Align::Fill, Align::Start)])
+                overlay![controls.align(Align::Fill, Align::Start)]
                     .expand(true, true)
                     .on_placed(|placed| Message::Center(Event::TilesRoom(placed.height)))
             } else {
@@ -114,7 +116,7 @@ impl Bars {
         if !sideways {
             tiles.push(notices);
             tiles.extend(tray);
-            return column(tiles).spacing(SPACING);
+            return column(tiles).spacing(SPACING).into();
         }
         let inside = self.card_inside();
         let half = |view: View<Message>| {
@@ -130,11 +132,12 @@ impl Bars {
         };
         let mut left = vec![notices];
         left.extend(tray);
-        row([
-            half(column(left).spacing(SPACING)).margin(under_header),
-            half(column(tiles).spacing(SPACING)),
-        ])
+        row![
+            half(column(left).spacing(SPACING).into()).margin(under_header),
+            half(column(tiles).spacing(SPACING).into()),
+        ]
         .spacing(CARD_PADDING.left + CARD_PADDING.right)
+        .into()
     }
 
     pub(super) fn under_header(&self, page: Page) -> Sides {
@@ -186,7 +189,8 @@ impl Bars {
                     right: (corner - CARD_PADDING.right).max(0.0),
                     bottom: (corner - CARD_PADDING.bottom).max(0.0),
                     left: (corner - CARD_PADDING.left).max(0.0),
-                }),
+                })
+                .into(),
         )
     }
 
@@ -242,10 +246,10 @@ impl Bars {
         );
         let editing = self.center.editing.on;
         let round = [0.0, 0.0, CARD_RADIUS, CARD_RADIUS];
-        let root = overlay([
+        let root = overlay![
             empty().expand(true, true).radii(round).part(Tier::Backdrop),
             content,
-        ])
+        ]
         .radii(round)
         .clip();
         let root = if editing {

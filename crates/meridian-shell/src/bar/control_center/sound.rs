@@ -4,6 +4,7 @@
 //! outputs; and the keys that set them, shown on the OSD while the card is
 //! closed.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -171,16 +172,19 @@ impl Bars {
 
     pub(super) fn display_view(&self) -> View<Message> {
         let slider_row = |symbol: View<Message>, slider: View<Message>| {
-            row([
+            row![
                 symbol
                     .least(SLIDER_ICON, SLIDER_ICON)
                     .align(Align::Center, Align::Center),
                 slider,
-            ])
+            ]
             .spacing(ROW_SPACING)
         };
         let bright = |slider: View<Message>| {
-            slider_row(icon("display-brightness-symbolic", SLIDER_SYMBOL), slider)
+            slider_row(
+                icon("display-brightness-symbolic", SLIDER_SYMBOL).into(),
+                slider,
+            )
         };
         let named = |name: &str| {
             label(self.display_title(name))
@@ -188,31 +192,39 @@ impl Bars {
                 .ellipsize()
                 .align(Align::Start, Align::Center)
         };
-        let mut rows = Vec::new();
+        let mut rows: Vec<View<Message>> = Vec::new();
         if let Some((level, displays)) = self.brightness() {
             if displays.len() > 1 && !self.same_brightness() {
                 rows.extend(displays.iter().flat_map(|(name, level, _)| {
                     let slider = Slider::Display(name.clone());
                     let value = self.slid(&slider, *level);
-                    [named(name), bright(self.slider(slider, value, 1.0))]
+                    [
+                        named(name).into(),
+                        bright(self.slider(slider, value, 1.0)).into(),
+                    ]
                 }));
             } else {
                 let value = self.slid(&Slider::Brightness, level);
-                rows.push(bright(self.slider(Slider::Brightness, value, 1.0)));
+                rows.push(bright(self.slider(Slider::Brightness, value, 1.0)).into());
             }
         }
         let peaks = self.peaks();
         for (name, level) in &peaks {
             if peaks.len() > 1 {
-                rows.push(named(name));
+                rows.push(named(name).into());
             }
             let title = self.peak_title(name, peaks.len());
             let slider = Slider::Peak(name.clone());
             let value = self.slid(&slider, *level);
-            rows.push(slider_row(
-                icon("display-hdr-symbolic", SLIDER_SYMBOL).tooltip(title.clone()),
-                self.slider(slider, value, 1.0).accessible_name(title),
-            ));
+            rows.push(
+                slider_row(
+                    icon("display-hdr-symbolic", SLIDER_SYMBOL)
+                        .tooltip(title.clone())
+                        .into(),
+                    self.slider(slider, value, 1.0).accessible_name(title),
+                )
+                .into(),
+            );
         }
         slider_tile(self.tiles(), rows)
     }
@@ -239,7 +251,7 @@ impl Bars {
                 Event::Open(Page::Outputs),
             ));
         }
-        let mut rows = vec![row(volume_row).spacing(ROW_SPACING)];
+        let mut rows: Vec<View<Message>> = vec![row(volume_row).spacing(ROW_SPACING).into()];
         let recording: Vec<String> =
             bus::cached(self.center.services.privacy.as_ref(), "Recording").unwrap_or_default();
         if bus::flag(audio, "HasInput") && !recording.is_empty() {
@@ -252,7 +264,7 @@ impl Bars {
                     Event::Open(Page::Inputs),
                 ));
             }
-            rows.push(row(input_row).spacing(ROW_SPACING));
+            rows.push(row(input_row).spacing(ROW_SPACING).into());
         }
         slider_tile(self.tiles(), rows)
     }
@@ -314,26 +326,27 @@ impl Bars {
                 let entry = self.shell.apps.for_app_id(&app_id);
                 let face = match entry.as_ref().and_then(gio::prelude::AppInfoExt::icon) {
                     Some(app_icon) => gio_icon(&app_icon, APP_ICON),
-                    None if !icon_name.is_empty() => icon(&icon_name, APP_ICON),
-                    None => icon("audio-x-generic-symbolic", APP_ICON),
+                    None if !icon_name.is_empty() => icon(&icon_name, APP_ICON).into(),
+                    None => icon("audio-x-generic-symbolic", APP_ICON).into(),
                 };
                 let slider = Slider::App(id);
                 let value = self.slid(&slider, volume);
-                row([
+                row![
                     face.least(APP_ICON, APP_ICON)
                         .align(Align::Center, Align::Center),
-                    column([
+                    column![
                         label(name)
                             .font(SMALL_FONT)
                             .ellipsize()
                             .align(Align::Start, Align::Center),
                         self.slider(slider, value, top.max(volume)),
-                    ])
+                    ]
                     .expand(true, false),
-                ])
+                ]
                 .spacing(ROW_SPACING)
                 .margin(APP_SIDES)
                 .key(("app", id))
+                .into()
             });
         std::iter::once(heading(&gettext("Apps"), None))
             .chain(rows)
@@ -632,9 +645,11 @@ impl Bars {
 }
 
 pub(super) fn slider_tile(tiles: Tiles, rows: Vec<View<Message>>) -> View<Message> {
-    overlay([column(rows)
-        .margin(TILE_SIDES)
-        .align(Align::Fill, Align::Center)])
+    overlay![
+        column(rows)
+            .margin(TILE_SIDES)
+            .align(Align::Fill, Align::Center)
+    ]
     .least(0.0, tiles.height)
     .radius(tiles.height / 2.0)
     .fill(paint::GLASS_CONTROL)
@@ -647,7 +662,7 @@ fn slider_button(name: &str, tooltip: String, pressed: Event) -> View<Message> {
     } else {
         SLIDER_SYMBOL
     };
-    overlay([symbol(name, size).align(Align::Center, Align::Center)])
+    overlay![symbol(name, size).align(Align::Center, Align::Center)]
         .least(SLIDER_ICON, SLIDER_ICON)
         .radius(SLIDER_ICON / 2.0)
         .item_control(true)

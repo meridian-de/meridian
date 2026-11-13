@@ -1,6 +1,7 @@
 //! The rows a boxed list is made of: a field under its title, a switch,
 //! a choice among a few.
 
+use crate::Widget;
 use crate::i18n::gettext;
 use meridian_canvas::Point;
 use meridian_style::{DIM, DISABLED, Scheme, Tier};
@@ -14,7 +15,7 @@ use crate::{
     haptics::Feel,
     view::{
         Align, Axis, BoxShadow, DEFAULT_FONT, Paint, SMALL_FONT, Side, Sides, View, column, empty,
-        entry, gio_icon, icon, label, overlay, row, scroll,
+        entry, gio_icon, icon, label, row, scroll,
     },
 };
 
@@ -47,12 +48,12 @@ const MENU_ROW_SIDES: f32 = 12.0;
 const MENU_ROW_RADIUS: f32 = 6.0;
 
 fn line<M>(content: View<M>, pressed: Option<M>) -> View<M> {
-    let line = overlay([content.least(0.0, ROW).margin(Sides {
+    let line = crate::overlay![content.least(0.0, ROW).margin(Sides {
         top: ROW_ENDS,
         right: ROW_SIDES,
         bottom: ROW_ENDS,
         left: ROW_SIDES,
-    })]);
+    })];
     let Some(pressed) = pressed else {
         return line;
     };
@@ -83,7 +84,7 @@ pub fn action_row<M>(
             .map(|suffix| suffix.align(Align::Center, Align::Center)),
     );
     let pressed_row = pressed.is_some();
-    let line = line(row(parts).spacing(ROW_SPACING), pressed);
+    let line = line(row(parts).spacing(ROW_SPACING).into(), pressed);
     // A row pressed is a button; one that is not holds what is pressed in
     // it under its title.
     let line = if pressed_row {
@@ -109,12 +110,14 @@ fn titles<M>(title: String, subtitle: String) -> View<M> {
         .align(Align::Fill, Align::Center)
         .expand(true, false)
         .key("titles")
+        .into()
 }
 
 /// A box for what goes after an entry row's field, `content` in its
 /// middle.
-pub fn suffix<M>(content: View<M>) -> View<M> {
-    overlay([content.align(Align::Center, Align::Center)])
+pub fn suffix<M>(content: impl Into<View<M>>) -> View<M> {
+    let content = content.into();
+    crate::overlay![content.align(Align::Center, Align::Center)]
         .least(SUFFIX, SUFFIX)
         .radius(SUFFIX / 2.0)
         .align(Align::Center, Align::Center)
@@ -128,9 +131,10 @@ pub fn entry_row<M>(
     title: impl Into<String>,
     focused: bool,
     empty: bool,
-    field: View<M>,
+    field: impl Into<View<M>>,
     suffixes: impl IntoIterator<Item = View<M>>,
 ) -> View<M> {
+    let field = field.into();
     let floated = focused || !empty;
     let title: String = title.into();
     let field = field.accessible_name(title.clone());
@@ -154,11 +158,15 @@ pub fn entry_row<M>(
         })
         .expand(true, false)
         .key("field");
-    let editable = overlay([title, field]).expand(true, false).key("editable");
+    let editable = crate::overlay![title, field]
+        .expand(true, false)
+        .key("editable");
     let pencil =
         (!focused).then(|| suffix(icon("document-edit-symbolic", SUFFIX_ICON)).key("pencil"));
     line(
-        row([editable].into_iter().chain(pencil).chain(suffixes)).spacing(6.0),
+        crate::row![editable, ..pencil, ..suffixes]
+            .spacing(6.0)
+            .into(),
         None,
     )
     .focus_within()
@@ -174,7 +182,9 @@ pub fn switch_row<M: Clone>(
 ) -> View<M> {
     let (title, subtitle) = (title.into(), subtitle.into());
     line(
-        row([titles(title.clone(), subtitle.clone()), switch(on)]).spacing(ROW_SPACING),
+        crate::row![titles(title.clone(), subtitle.clone()), switch(on)]
+            .spacing(ROW_SPACING)
+            .into(),
         Some(flipped),
     )
     .feels(Feel::Control)
@@ -202,30 +212,32 @@ pub fn combo_row<M: Clone + 'static>(
     dismissed: M,
 ) -> View<M> {
     let shown = choices.get(chosen).cloned().unwrap_or_default();
-    let mut value = row([
+    let mut value = crate::row![
         label(shown.clone())
             .ellipsize()
             .align(Align::End, Align::Center),
         icon("pan-down-symbolic", 16.0).align(Align::Center, Align::Center),
-    ])
+    ]
     .spacing(6.0)
     .align(Align::End, Align::Center);
     if open {
         let menu = column(choices.iter().enumerate().map(|(at, choice)| {
-            let item = overlay([row([
-                label(choice.clone()).align(Align::Start, Align::Center),
-                icon("object-select-symbolic", 16.0)
-                    .align(Align::Center, Align::Center)
-                    .opacity(if at == chosen { 1.0 } else { 0.0 }),
-            ])
-            .spacing(6.0)
-            .align(Align::Start, Align::Center)
-            .margin(Sides {
-                top: 0.0,
-                right: MENU_ROW_SIDES,
-                bottom: 0.0,
-                left: MENU_ROW_SIDES,
-            })])
+            let item = crate::overlay![
+                crate::row![
+                    label(choice.clone()).align(Align::Start, Align::Center),
+                    icon("object-select-symbolic", 16.0)
+                        .align(Align::Center, Align::Center)
+                        .opacity(if at == chosen { 1.0 } else { 0.0 }),
+                ]
+                .spacing(6.0)
+                .align(Align::Start, Align::Center)
+                .margin(Sides {
+                    top: 0.0,
+                    right: MENU_ROW_SIDES,
+                    bottom: 0.0,
+                    left: MENU_ROW_SIDES,
+                })
+            ]
             .least(0.0, MENU_ROW)
             .radius(MENU_ROW_RADIUS)
             .hovered_fill(paint::ROW_HOVER)
@@ -243,8 +255,8 @@ pub fn combo_row<M: Clone + 'static>(
             .on_popover_dismissed(dismissed);
     }
     let (title, subtitle) = (title.into(), subtitle.into());
-    let content = row([titles(title.clone(), subtitle.clone()), value]).spacing(ROW_SPACING);
-    line(content, Some(opened))
+    let content = crate::row![titles(title.clone(), subtitle.clone()), value].spacing(ROW_SPACING);
+    line(content.into(), Some(opened))
         .role(Role::ComboBox)
         .accessible_name(title)
         .accessible_description(subtitle)
@@ -253,8 +265,9 @@ pub fn combo_row<M: Clone + 'static>(
 }
 
 /// `list` on the card of a menu popped over what opened it.
-pub fn popover_card<M>(list: View<M>) -> View<M> {
-    overlay([list.margin(Sides::all(MENU_PADDING))])
+pub fn popover_card<M>(list: impl Into<View<M>>) -> View<M> {
+    let list = list.into();
+    crate::overlay![list.margin(Sides::all(MENU_PADDING))]
         .least(MENU_WIDTH, 0.0)
         .radius(MENU_RADIUS)
         .part(Tier::Menu)
@@ -264,14 +277,16 @@ pub fn popover_card<M>(list: View<M>) -> View<M> {
 /// as it is pressed.
 pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) -> View<M> {
     let list = column(items.into_iter().map(|(text, pressed)| {
-        overlay([label(text)
-            .align(Align::Start, Align::Center)
-            .margin(Sides {
-                top: 0.0,
-                right: MENU_ROW_SIDES,
-                bottom: 0.0,
-                left: MENU_ROW_SIDES,
-            })])
+        crate::overlay![
+            label(text)
+                .align(Align::Start, Align::Center)
+                .margin(Sides {
+                    top: 0.0,
+                    right: MENU_ROW_SIDES,
+                    bottom: 0.0,
+                    left: MENU_ROW_SIDES,
+                })
+        ]
         .least(0.0, MENU_ROW)
         .radius(MENU_ROW_RADIUS)
         .hovered_fill(paint::ROW_HOVER)
@@ -320,7 +335,7 @@ pub fn search_combo_row<M: Clone + 'static>(
     let mut parts: Vec<View<M>> = Vec::new();
     if let Some(shown) = shown {
         parts.extend(shown.icon.as_ref().map(|icon| gio_icon(icon, CHOICE_ICON)));
-        parts.push(label(shown.name.clone()).ellipsize());
+        parts.push(label(shown.name.clone()).ellipsize().into());
     }
     let mut arrow = icon("pan-down-symbolic", 16.0);
     if open && several {
@@ -338,22 +353,21 @@ pub fn search_combo_row<M: Clone + 'static>(
                 label(choice.name.clone())
                     .ellipsize()
                     .align(Align::Start, Align::Center)
-                    .expand(true, false),
+                    .expand(true, false)
+                    .into(),
             );
             parts.push(
-                icon("object-select-symbolic", 16.0).opacity(if Some(at) == chosen {
-                    1.0
-                } else {
-                    0.0
-                }),
+                icon("object-select-symbolic", 16.0)
+                    .opacity(if Some(at) == chosen { 1.0 } else { 0.0 })
+                    .into(),
             );
             Some(
-                overlay([row(parts).spacing(8.0).margin(Sides {
+                crate::overlay![row(parts).spacing(8.0).margin(Sides {
                     top: 0.0,
                     right: MENU_ROW_SIDES,
                     bottom: 0.0,
                     left: MENU_ROW_SIDES,
-                })])
+                })]
                 .least(0.0, MENU_ROW)
                 .radius(MENU_ROW_RADIUS)
                 .hovered_fill(paint::ROW_HOVER)
@@ -366,13 +380,13 @@ pub fn search_combo_row<M: Clone + 'static>(
         });
         let list =
             scroll(Axis::Down, column(items).arrows().role(Role::Menu)).grows_to(SEARCHED_LIST);
-        let menu = column([
+        let menu = crate::column![
             search_entry(search, "", searched).key("search"),
             list.key("list"),
-        ])
+        ]
         .spacing(MENU_PADDING)
         .margin(Sides::all(MENU_PADDING));
-        let card = overlay([menu])
+        let card = crate::overlay![menu]
             .least(SEARCHED_MENU_WIDTH, 0.0)
             .radius(MENU_RADIUS)
             .part(Tier::Menu);
@@ -381,7 +395,7 @@ pub fn search_combo_row<M: Clone + 'static>(
             .on_popover_dismissed(dismissed);
     }
     if several {
-        parts.push(arrow);
+        parts.push(arrow.into());
     }
     let value = row(parts
         .into_iter()
@@ -389,8 +403,8 @@ pub fn search_combo_row<M: Clone + 'static>(
     .spacing(8.0)
     .align(Align::End, Align::Center);
     let title: String = title.into();
-    let content = row([titles(title.clone(), String::new()), value]).spacing(ROW_SPACING);
-    let line = line(content, several.then_some(opened))
+    let content = crate::row![titles(title.clone(), String::new()), value].spacing(ROW_SPACING);
+    let line = line(content.into(), several.then_some(opened))
         .accessible_name(title)
         .accessible_value(shown.map(|shown| shown.name.clone()).unwrap_or_default());
     if several {
@@ -458,10 +472,6 @@ impl Steps {
 /// button up a step. What is typed is read as Enter is pressed or the
 /// field is left, `set` told the number within `steps`, as it is told the
 /// number a button gives.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "what the row shows and what it tells"
-)]
 pub fn spin_row<M: Clone + 'static>(
     title: impl Into<String>,
     subtitle: impl Into<String>,
@@ -490,7 +500,7 @@ pub fn spin_row<M: Clone + 'static>(
         .align(Align::End, Align::Center)
         .key("field");
     let button = |name: &str, to: f64, can: bool| {
-        overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+        crate::overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
             .accessible_name(step_name(name))
             .least(SPIN_BUTTON, SPIN_BUTTON)
             .radius(SPIN_BUTTON / 2.0)
@@ -503,7 +513,7 @@ pub fn spin_row<M: Clone + 'static>(
             .opacity(if can { 1.0 } else { DISABLED })
             .key(name.to_owned())
     };
-    let content = row([
+    let content = crate::row![
         titles(title, subtitle),
         field,
         button(
@@ -512,9 +522,9 @@ pub fn spin_row<M: Clone + 'static>(
             value > steps.lower,
         ),
         button("list-add-symbolic", value + steps.step, value < steps.upper),
-    ])
+    ]
     .spacing(SPIN_SPACING);
-    line(content, None).focus_within()
+    line(content.into(), None).focus_within()
 }
 
 fn step_name(icon: &str) -> String {
@@ -566,7 +576,7 @@ pub fn spin_button<M: Clone + 'static>(
             .key(("line", at.to_owned()))
     };
     let button = |name: &str, to: f64, can: bool| {
-        overlay([icon(name, 16.0).align(Align::Center, Align::Center)])
+        crate::overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
             .accessible_name(step_name(name))
             .least(SPIN_BUTTON_STEP, 0.0)
             .hovered_fill(Paint::Current(0.05))
@@ -576,7 +586,7 @@ pub fn spin_button<M: Clone + 'static>(
             .opacity(if can { 1.0 } else { DISABLED })
             .key(name.to_owned())
     };
-    row([
+    crate::row![
         field,
         line("down"),
         button(
@@ -590,12 +600,13 @@ pub fn spin_button<M: Clone + 'static>(
             value + steps.step,
             steps.can_raise(value),
         ),
-    ])
+    ]
     .least(0.0, SPIN_BUTTON_HEIGHT)
     .radius(SPIN_BUTTON_RADIUS)
     .clip()
     .fill(Paint::Current(0.1))
     .focus_within()
+    .into()
 }
 
 /// A row with its `title`, its `subtitle` unless empty and `prefixes`
@@ -603,10 +614,6 @@ pub fn spin_button<M: Clone + 'static>(
 /// tells `toggled`. With `enable`, a switch on it shows whether it may
 /// expand at all, telling its message as it is pressed; it does not expand
 /// while off.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "what the row shows and what it tells"
-)]
 pub fn expander_row<M: Clone>(
     title: impl Into<String>,
     subtitle: impl Into<String>,
@@ -638,9 +645,9 @@ pub fn expander_row<M: Clone>(
     )
     .key("arrow");
     suffixes.push(if expanded {
-        arrow.foreground(paint::ACCENT_TEXT)
+        arrow.foreground(paint::ACCENT_TEXT).into()
     } else {
-        arrow
+        arrow.into()
     });
     let header = action_row(
         title,
@@ -652,7 +659,7 @@ pub fn expander_row<M: Clone>(
     .expanded(expanded)
     .key("header");
     if !expanded {
-        return column([header]);
+        return crate::column![header].into();
     }
     let mut parts = vec![header];
     for (at, row) in rows.into_iter().enumerate() {
@@ -664,7 +671,7 @@ pub fn expander_row<M: Clone>(
         );
         parts.push(row.fill(Paint::Current(NESTED)).key(("row", at)));
     }
-    column(parts)
+    column(parts).into()
 }
 
 /// A field `text` is searched for in, `placeholder` dimmed in it while it
@@ -675,27 +682,29 @@ pub fn search_entry<M: 'static>(
     placeholder: impl Into<String>,
     edited: impl Fn(String) -> M + 'static,
 ) -> View<M> {
-    overlay([row([
-        icon("system-search-symbolic", 16.0)
-            .opacity(DIM)
-            .align(Align::Center, Align::Center),
-        entry(text)
-            .placeholder(placeholder)
-            .role(Role::SearchInput)
-            .on_input(edited)
-            .take_focus("search")
-            .autofocus()
-            .expand(true, false)
-            .align(Align::Fill, Align::Center)
-            .key("field"),
-    ])
-    .spacing(6.0)
-    .margin(Sides {
-        top: 0.0,
-        right: SPIN_BUTTON_TEXT,
-        bottom: 0.0,
-        left: SPIN_BUTTON_TEXT,
-    })])
+    crate::overlay![
+        crate::row![
+            icon("system-search-symbolic", 16.0)
+                .opacity(DIM)
+                .align(Align::Center, Align::Center),
+            entry(text)
+                .placeholder(placeholder)
+                .role(Role::SearchInput)
+                .on_input(edited)
+                .take_focus("search")
+                .autofocus()
+                .expand(true, false)
+                .align(Align::Fill, Align::Center)
+                .key("field"),
+        ]
+        .spacing(6.0)
+        .margin(Sides {
+            top: 0.0,
+            right: SPIN_BUTTON_TEXT,
+            bottom: 0.0,
+            left: SPIN_BUTTON_TEXT,
+        })
+    ]
     .least(0.0, SPIN_BUTTON_HEIGHT)
     .radius(SPIN_BUTTON_RADIUS)
     .fill(Paint::Current(0.1))
@@ -723,7 +732,7 @@ pub fn toggle_group<M: Clone>(
                 right: TOGGLE_SIDES,
                 ..Sides::default()
             });
-            let toggle = overlay([content.align(Align::Center, Align::Center)])
+            let toggle = crate::overlay![content.align(Align::Center, Align::Center)]
                 .least(TOGGLE, TOGGLE - 2.0 * TOGGLE_PADDING)
                 .radius(TOGGLE_RADIUS - TOGGLE_PADDING)
                 .on_press(pressed)
@@ -754,6 +763,7 @@ pub fn toggle_group<M: Clone>(
     .fill(Paint::Current(0.1))
     .align(Align::Center, Align::Center)
     .role(Role::RadioGroup)
+    .into()
 }
 
 #[cfg(test)]

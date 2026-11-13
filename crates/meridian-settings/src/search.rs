@@ -46,6 +46,6 @@ impl Page for Search {
                 ],
             )
         });
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 }

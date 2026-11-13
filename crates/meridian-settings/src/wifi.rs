@@ -2,6 +2,7 @@
 //! hides its name, and those joined before with their details, from
 //! `NetworkManager`.
 
+use meridian_toolkit::Widget;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
@@ -176,7 +177,7 @@ impl Page for Wifi {
                 gettext("Wi-Fi"),
                 description,
                 Some(header),
-                [meridian_toolkit::column(lists).spacing(12.0)],
+                [meridian_toolkit::column(lists).spacing(12.0).into()],
             )
             .key("wifi"),
         ];
@@ -204,7 +205,7 @@ impl Page for Wifi {
                 .key("known"),
             );
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn showing(&mut self, shown: bool) {
@@ -221,12 +222,12 @@ impl Page for Wifi {
 
 impl Wifi {
     fn point_row(&self, point: &AccessPoint, active: bool) -> View<Shown> {
-        let mut suffixes = Vec::new();
+        let mut suffixes: Vec<View<_>> = Vec::new();
         if active {
-            suffixes.push(icon("object-select-symbolic", 16.0));
+            suffixes.push(icon("object-select-symbolic", 16.0).into());
         }
         if point.secured {
-            suffixes.push(icon("network-wireless-encrypted-symbolic", 16.0));
+            suffixes.push(icon("network-wireless-encrypted-symbolic", 16.0).into());
         }
         let known = (self.nm.snapshot.borrow().known.iter())
             .find(|known| known.ssid == point.ssid.as_bytes())
@@ -241,8 +242,8 @@ impl Wifi {
             } else {
                 String::new()
             },
-            [icon(signal_icon(point.strength), 16.0)],
-            [row(suffixes).spacing(SUFFIX_SPACING)],
+            [icon(signal_icon(point.strength), 16.0).into()],
+            [row(suffixes).spacing(SUFFIX_SPACING).into()],
             (!active).then(|| told(Message::Join(Rc::new(point.clone())))),
         )
         .key(point.path.clone())

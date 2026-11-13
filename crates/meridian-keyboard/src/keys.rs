@@ -23,6 +23,7 @@ mod strip;
 mod toolbar;
 mod typed;
 
+use meridian_toolkit::Widget;
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -646,7 +647,7 @@ impl Keys {
                     .key(Shown::Clipboard),
             );
         }
-        stack(self.shown, pages).crossfade(Spring::QUICK)
+        stack(self.shown, pages).crossfade(Spring::QUICK).into()
     }
 
     fn grid_view(&self, style: &Style) -> View<Message> {
@@ -682,7 +683,7 @@ impl Keys {
             .grid_homogeneous(true, true)
             .expand(true, true)
             .key("keys");
-        overlay(std::iter::once(keys).chain(self.trail(style)))
+        overlay![keys, ..self.trail(style)]
             .expand(true, true)
             .on_touch(|touch| Some(Message::Finger(touch)))
             .feels_touch(|touch| (touch.phase == Phase::Down).then_some(Feel::Key))
@@ -703,16 +704,16 @@ impl Keys {
         let keys = if self.mode == Mode::OneHanded {
             let side = self.side_view();
             match self.one_handed_side {
-                Side::Right => row([side, pages]),
-                Side::Left => row([pages, side]),
+                Side::Right => row![side, pages],
+                Side::Left => row![pages, side],
             }
         } else {
-            row([pages])
+            row![pages]
         };
         if self.resizing {
-            overlay([keys, self.frame_view(style)])
+            overlay![keys, self.frame_view(style)]
         } else {
-            overlay([keys])
+            overlay![keys]
         }
     }
 }

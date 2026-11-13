@@ -6,6 +6,7 @@
 
 mod keys;
 
+use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -515,11 +516,12 @@ impl Greeter {
         let rows = self.users.iter().enumerate().map(|(index, user)| {
             let shown = user.real_name.as_deref().unwrap_or(&user.name);
             menu_row(
-                row([
+                row![
                     avatar(PERSON_AVATAR, shown, picture(user).as_deref()),
                     label(shown).align(Align::Start, Align::Center),
-                ])
-                .spacing(12.0),
+                ]
+                .spacing(12.0)
+                .into(),
             )
             .flat_control()
             .on_press(Message::Pick(index))

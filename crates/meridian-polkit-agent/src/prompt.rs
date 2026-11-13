@@ -2,6 +2,7 @@
 //! the client says around it. The card stays up from one prompt to the
 //! next, so a wrong password is asked again in place.
 
+use meridian_toolkit::Widget;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use glib::Variant;
@@ -259,7 +260,7 @@ impl Card for Dialog {
         let password = form.kind == Some(Kind::Password);
         let mut card = vec![title(form.heading.clone()).key("heading")];
         if !form.description.is_empty() {
-            card.push(text(form.description.clone()).key("description"));
+            card.push(text(form.description.clone()).key("description").into());
         }
         if !lists.is_empty() {
             card.push(
@@ -269,14 +270,16 @@ impl Card for Dialog {
                         top: SPACING,
                         ..Sides::default()
                     })
-                    .key("lists"),
+                    .key("lists")
+                    .into(),
             );
         }
         if !form.warning.is_empty() {
             card.push(
                 text(form.warning.clone())
                     .color(paint::ERROR_TEXT)
-                    .key("warning"),
+                    .key("warning")
+                    .into(),
             );
         }
         let pressed = |which| to.said(Said::Pressed(which));
@@ -307,7 +310,7 @@ impl Card for Dialog {
             )
             .key("buttons"),
         );
-        column(card).spacing(SPACING)
+        column(card).spacing(SPACING).into()
     }
 
     fn refusals(&self) -> u32 {

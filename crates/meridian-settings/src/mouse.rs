@@ -1,5 +1,6 @@
 //! The mouse and the touchpad, and when the pointer hides.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -152,7 +153,7 @@ impl Page for Mouse {
                 .key("touchpad"),
             );
         }
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 }
 

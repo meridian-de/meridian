@@ -25,6 +25,7 @@ mod stream;
 mod torch;
 mod whole;
 
+use meridian_toolkit::Widget;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
@@ -851,21 +852,25 @@ impl Bars {
                 shown.push(
                     label(percent(level))
                         .font(FONT)
-                        .align(Align::Start, Align::Center),
+                        .align(Align::Start, Align::Center)
+                        .into(),
                 );
             }
-            indicators.push(row(shown).spacing(BATTERY_SPACING));
+            indicators.push(row(shown).spacing(BATTERY_SPACING).into());
         }
         if !mobile {
-            indicators
-                .push(icon("system-shutdown-symbolic", ICON).align(Align::Center, Align::Center));
+            indicators.push(
+                icon("system-shutdown-symbolic", ICON)
+                    .align(Align::Center, Align::Center)
+                    .into(),
+            );
         }
         let output = spot.output.clone();
         let button = self
             .button(
                 on_glass,
                 spot,
-                row(indicators).spacing(INDICATOR_SPACING),
+                row(indicators).spacing(INDICATOR_SPACING).into(),
                 SIDES,
             )
             .opens_menu()
@@ -901,13 +906,13 @@ impl Bars {
             .map_or(0.0, |button| button.y + button.height)
             + MENU_GAP
             - CARD_MARGIN.top;
-        let inside = overlay([self.pages_view(style).margin(CARD_PADDING)])
+        let inside = overlay![self.pages_view(style).margin(CARD_PADDING)]
             .radius(CARD_RADIUS)
             .clip()
             .animate(GLIDE);
         // As wide as it is whatever is on it, which is cut short.
         let width = self.card_across(output);
-        let card = overlay([inside])
+        let card = overlay![inside]
             .least(width, 0.0)
             .most_across(width)
             .radius(CARD_RADIUS)
@@ -918,7 +923,7 @@ impl Bars {
             .on_placed(|placed| Message::Center(Event::CardPlaced(placed)))
             .margin(CARD_MARGIN)
             .align(Align::Fill, Align::Start);
-        overlay([card])
+        overlay![card]
             .least(0.0, (bottom - under).max(0.0))
             .most_down((bottom - under).max(0.0))
             .focusable(false)
@@ -988,7 +993,7 @@ impl Bars {
                 let mut parts = vec![self.top_row()];
                 parts.extend(self.controls_view());
                 parts.extend(self.notices_view(style));
-                column(parts).spacing(SPACING)
+                column(parts).spacing(SPACING).into()
             }
             Page::Gallery => self.gallery_page(style),
             Page::Network => self.network_page(style),
@@ -1060,7 +1065,7 @@ impl Bars {
             gettext("Power Off or Log Out"),
             Event::Open(Page::Power),
         ));
-        row(top).spacing(TOP_SPACING)
+        row(top).spacing(TOP_SPACING).into()
     }
 
     fn battery_level(&self) -> Option<Vec<View<Message>>> {
@@ -1075,18 +1080,19 @@ impl Bars {
             )
             .font(BATTERY_FONT)
             .opacity(BATTERY_OPACITY)
-            .align(Align::Start, Align::Center),
+            .align(Align::Start, Align::Center)
+            .into(),
         ];
         if !self.center.top_row_backed() {
             return Some(shown);
         }
         Some(vec![
-            overlay([row(shown).spacing(TOP_SPACING).margin(Sides {
+            overlay![row(shown).spacing(TOP_SPACING).margin(Sides {
                 top: 0.0,
                 right: BATTERY_SIDES,
                 bottom: 0.0,
                 left: BATTERY_SIDES,
-            })])
+            })]
             .least(0.0, TOP_BUTTON)
             .radius(TOP_BUTTON / 2.0)
             .fill(paint::GLASS_CONTROL)

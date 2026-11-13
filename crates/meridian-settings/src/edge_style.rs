@@ -1,6 +1,7 @@
 //! The Style row of the panel, the dock or a Mobile display's dock, and the
 //! color of a solid one, which meridian-shell reads.
 
+use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;

@@ -1,6 +1,7 @@
 //! The system's clock, as timedated keeps it: set from the network or by
 //! hand, and the time zone, chosen from those it lists.
 
+use meridian_toolkit::Widget;
 use std::{rc::Rc, time::Duration};
 
 use gio::prelude::*;
@@ -265,7 +266,7 @@ impl Page for DateTime {
                     gettext("Date & Time"),
                     now(self.interface.as_ref()),
                     [],
-                    [next()],
+                    [next().into()],
                     (!ntp).then_some(Shown::DateTime(Message::SetTime)),
                 )
                 .sensitive(!ntp)
@@ -284,7 +285,7 @@ impl Page for DateTime {
                     gettext("Time Zone"),
                     zone.as_deref().map(describe_zone).unwrap_or_default(),
                     [],
-                    [next()],
+                    [next().into()],
                     Some(Shown::DateTime(Message::Zones(For::TimeZone))),
                 )
                 .key("zone"),
@@ -344,7 +345,7 @@ impl Page for DateTime {
             )
             .key("note"),
         );
-        preferences_page(groups)
+        preferences_page(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
@@ -415,14 +416,16 @@ pub fn zones_dialog(
         scroll(
             Axis::Down,
             column(found.into_iter().map(|zone| {
-                overlay([label(zone.replace('_', " "))
-                    .ellipsize()
-                    .align(Align::Start, Align::Center)
-                    .margin(Sides {
-                        left: 12.0,
-                        right: 12.0,
-                        ..Sides::default()
-                    })])
+                overlay![
+                    label(zone.replace('_', " "))
+                        .ellipsize()
+                        .align(Align::Start, Align::Center)
+                        .margin(Sides {
+                            left: 12.0,
+                            right: 12.0,
+                            ..Sides::default()
+                        })
+                ]
                 .least(0.0, ZONE)
                 .radius(8.0)
                 .hovered_fill(Paint::Current(0.05))
@@ -432,13 +435,14 @@ pub fn zones_dialog(
             }))
             .arrows(),
         )
+        .into()
     } else {
-        overlay([meridian_toolkit::spinner().align(Align::Center, Align::Center)])
+        overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
     };
-    let content = column([
+    let content = column![
         search_entry(search, gettext("Search for a city or region"), searched).key("search"),
         list.expand(true, true).key("list"),
-    ])
+    ]
     .spacing(6.0)
     .margin(Sides::all(6.0))
     .least(0.0, ZONES_HEIGHT)
@@ -457,18 +461,18 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
         .map(|title| title.to_string())
         .unwrap_or_default();
     let turn = |name: &str, by: i32| row_button(name, "", Shown::DateTime(Message::Month(by)));
-    let heading = row([
+    let heading = row![
         turn("go-previous-symbolic", -1),
         label(title)
             .font(meridian_toolkit::HEADING_FONT)
             .align(Align::Center, Align::Center)
             .expand(true, false),
         turn("go-next-symbolic", 1),
-    ]);
+    ];
     let first = glib::DateTime::from_local(chosen.year, chosen.month, 1, 0, 0, 0.0).ok();
     // Weeks start on Monday.
     let lead = first.as_ref().map_or(0, |first| first.day_of_week() - 1);
-    let mut cells = Vec::new();
+    let mut cells: Vec<View<_>> = Vec::new();
     for (at, name) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         .iter()
         .enumerate()
@@ -487,13 +491,14 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
                 .opacity(meridian_toolkit::style::DIM)
                 .align(Align::Center, Align::Center)
                 .cell(at, 0, 1, 1)
-                .key(("weekday", at)),
+                .key(("weekday", at))
+                .into(),
         );
     }
     for day in 1..=days_in(chosen.year, chosen.month) {
         let at = usize::try_from(lead + day - 1).unwrap_or_default();
         let picked = day == chosen.day;
-        let cell = overlay([label(day.to_string()).align(Align::Center, Align::Center)])
+        let cell = overlay![label(day.to_string()).align(Align::Center, Align::Center)]
             .least(DAY, DAY)
             .radius(DAY / 2.0)
             .hovered_fill(Paint::Current(0.07))
@@ -507,7 +512,7 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
             cell
         });
     }
-    let time = row([
+    let time = row![
         spin_button(
             &format!("{:02}", chosen.hour),
             chosen.hour,
@@ -525,10 +530,10 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
             |minute| Shown::DateTime(Message::Minute(minute)),
         )
         .key("minute"),
-    ])
+    ]
     .spacing(6.0)
     .align(Align::Center, Align::Center);
-    let content = column([
+    let content = column![
         heading.key("heading"),
         grid(cells).key("days"),
         time.key("time"),
@@ -536,7 +541,7 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
             .chosen(false)
             .on_press(Shown::DateTime(Message::Set))
             .key("set"),
-    ])
+    ]
     .spacing(18.0)
     .margin(Sides::all(18.0));
     dialog(
