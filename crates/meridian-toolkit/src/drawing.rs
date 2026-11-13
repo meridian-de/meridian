@@ -192,7 +192,8 @@ impl OwnDrawing {
         offered: &[u64],
         handle: QueueHandle<Heard>,
     ) -> Result<Self, VulkanError> {
-        let renderer = gpu::open(node, false)?;
+        let mut renderer = gpu::open(node, false)?;
+        renderer.time_passes(tracing::enabled!(tracing::Level::TRACE));
         let drawn: Vec<u64> = renderer
             .dmabuf_formats(vk::ImageUsageFlags::COLOR_ATTACHMENT)
             .into_iter()
@@ -409,12 +410,39 @@ impl OwnDrawing {
     }
 
     fn prepare(&self, renderer: &mut Renderer) {
+        if tracing::enabled!(tracing::Level::TRACE) {
+            trace_gpu_time(renderer);
+        }
         let look = self.look.borrow();
         self.glyphs.prepare(look.hinting);
         self.icons.set_accent(look.accent);
         self.icons.prepare(&look.icon_theme);
         self.icons.take_up(renderer, &mut self.raster.borrow_mut());
     }
+}
+
+/// What the GPU took over the draws that ended since the last, and over
+/// each of their passes.
+fn trace_gpu_time(renderer: &mut Renderer) {
+    let took = renderer.take_gpu_time().filter(|took| !took.is_zero());
+    let passes = renderer.take_gpu_passes();
+    let Some(took) = took else {
+        return;
+    };
+    let passes = passes
+        .iter()
+        .map(|(pass, took)| {
+            format!(
+                "{}:{}x{}:{:.2}",
+                pass.what,
+                pass.size.0,
+                pass.size.1,
+                took.as_secs_f64() * 1000.0
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    tracing::trace!(took_ms = took.as_secs_f64() * 1000.0, passes, "gpu");
 }
 
 struct CanvasBuffer {
