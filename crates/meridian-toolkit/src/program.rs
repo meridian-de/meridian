@@ -171,6 +171,7 @@ impl<M: Clone + 'static> Program<M> {
             }
             made.replace(Some(app));
         });
+        let started_again = started.clone();
         let shown = Rc::clone(&running);
         application.connect_command_line(move |application, command_line| {
             let shown = shown.borrow();
@@ -202,6 +203,7 @@ impl<M: Clone + 'static> Program<M> {
             glib::idle_add_local_once(move || drop(held));
             glib::ExitCode::SUCCESS
         });
+        on_activate(&application, Rc::clone(&running), started_again);
         let ran = application.run();
         drop(running.take());
         if failed.get() {
@@ -210,4 +212,23 @@ impl<M: Clone + 'static> Program<M> {
             ran
         }
     }
+}
+
+fn on_activate<C: Component + 'static>(
+    application: &gio::Application,
+    running: Rc<RefCell<Option<App<C>>>>,
+    started: Option<C::Message>,
+) where
+    C::Message: Clone,
+{
+    application.connect_activate(move |_| {
+        let running = running.borrow();
+        let Some(app) = running.as_ref() else {
+            return;
+        };
+        if let Some(message) = &started {
+            app.sender().send(message.clone());
+        }
+        app.present(None);
+    });
 }
