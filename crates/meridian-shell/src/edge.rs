@@ -242,9 +242,11 @@ pub fn attached<M: 'static>(
         Edge::Left => ((Align::Start, Align::Start), (Align::Start, Align::End)),
         Edge::Right => ((Align::End, Align::Start), (Align::End, Align::End)),
     };
+    // The flares over the body: under its glass they would be blurred
+    // into it.
     overlay![
-        flare_view(flare, fill, edge, true).align(start.0, start.1),
         body,
+        flare_view(flare, fill, edge, true).align(start.0, start.1),
         flare_view(flare, fill, edge, false).align(end.0, end.1),
     ]
     .foreground(foreground)
