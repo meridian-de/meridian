@@ -128,6 +128,7 @@ impl Told {
             x: left,
             y: above,
             scale,
+            ..
         } = place.frame;
         #[expect(
             clippy::cast_possible_truncation,

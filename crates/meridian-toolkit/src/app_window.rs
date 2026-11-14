@@ -744,9 +744,11 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             bottom: below,
             ..Sides::default()
         });
-        // Its bar keeps clear of the toolbar and the window's corner.
+        // Its bar, and what is sticky in it, keep clear of the toolbar; its
+        // bar keeps clear of the window's corner too.
         let scrolled = View::from(scroll(Axis::Down, column).key(("page", title)))
-            .bar_ends(TOOLBAR, meridian_style::WINDOW_RADIUS);
+            .bar_ends(TOOLBAR, meridian_style::WINDOW_RADIUS)
+            .covered(TOOLBAR);
         match large {
             Some(large) => {
                 let told = Rc::clone(&self.told);

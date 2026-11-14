@@ -609,6 +609,7 @@ pub(crate) struct Frame {
     pub(crate) x: f32,
     pub(crate) y: f32,
     pub(crate) scale: f32,
+    pub(crate) top: Option<f32>,
 }
 
 impl Frame {
@@ -616,6 +617,7 @@ impl Frame {
         x: 0.0,
         y: 0.0,
         scale: 1.0,
+        top: None,
     };
 
     pub(crate) fn of<M>(self, node: &Node<M>) -> Self {
@@ -625,18 +627,31 @@ impl Frame {
             place.x + place.width * (1.0 - scale) / 2.0,
             place.y + place.height * (1.0 - scale) / 2.0,
         );
+        let mut y = self.y + y * self.scale;
+        if let (Some(sticky), Some(top)) = (node.stuck, self.top) {
+            let highest = top + sticky.top * self.scale;
+            if y < highest {
+                y = highest.min(self.y + sticky.until * self.scale).max(y);
+            }
+        }
         Self {
             x: self.x + x * self.scale,
-            y: self.y + y * self.scale,
+            y,
             scale: self.scale * scale,
+            top: self.top,
         }
     }
 
     pub(crate) fn within<M>(self, node: &Node<M>) -> Self {
         let (dx, dy) = unlaid(node);
+        let top = match node.shown {
+            Shown::Scroll(_) => Some(self.y),
+            _ => self.top,
+        };
         Self {
             x: self.x - dx * self.scale,
             y: self.y - dy * self.scale,
+            top,
             ..self
         }
     }
@@ -851,11 +866,13 @@ fn touchable<M>(node: &Node<M>, parent: Frame, at: (f32, f32)) -> Option<NodeId>
         return id_of(node);
     }
     let inner = frame.within(node);
-    node.children
-        .iter()
-        .filter(|child| node.shown.shows(child))
-        .rev()
-        .find_map(|child| touchable(child, inner, at))
+    topmost_first(node).find_map(|child| touchable(child, inner, at))
+}
+
+fn topmost_first<M>(node: &Node<M>) -> impl Iterator<Item = &Node<M>> {
+    let shown = || node.children.iter().filter(|child| node.shown.shows(child));
+    let sticky = shown().filter(|child| child.stuck.is_some());
+    sticky.chain(shown().rev().filter(|child| child.stuck.is_none()))
 }
 
 pub(crate) fn pressed_within<M>(node: &Node<M>, parent: Frame, at: (f32, f32), told: &mut Vec<M>) {
@@ -1077,11 +1094,7 @@ fn hit<M>(node: &Node<M>, parent: Frame, at: (f32, f32), wanted: &dyn Fn(&Node<M
     }
     let covers = frame.covers(node, at);
     let inner = frame.within(node);
-    let under = node
-        .children
-        .iter()
-        .filter(|child| node.shown.shows(child))
-        .rev()
+    let under = topmost_first(node)
         .map(|child| hit(child, inner, at, wanted))
         .find(|hit| !matches!(hit, Hit::Missed))
         .unwrap_or(Hit::Missed);

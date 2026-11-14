@@ -2372,6 +2372,7 @@ impl Drawn {
                     .then(|| crate::controls::tier_glass(style, meridian_style::Tier::Bar)),
                 transition: None,
                 afresh: self.style.replace(*style) != Some(*style),
+                sticky_top: 0.0,
             };
             for node in gone.drain(..) {
                 drawing.forget(node);
@@ -2421,6 +2422,7 @@ impl Drawn {
             x: origin.0,
             y: origin.1,
             scale: 1.0,
+            top: None,
         };
         anchored(root, frame, &mut anchors);
         self.popups

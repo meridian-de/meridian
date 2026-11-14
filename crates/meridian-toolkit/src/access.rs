@@ -303,7 +303,12 @@ impl Within<'_> {
             .find(|(listed, _)| *listed == space)
             .map_or((0.0, 0.0), |(_, origin)| *origin);
         Self {
-            frame: Frame { x, y, scale: 1.0 },
+            frame: Frame {
+                x,
+                y,
+                scale: 1.0,
+                top: None,
+            },
             space,
             origins: self.origins,
             ..Self::SURFACE

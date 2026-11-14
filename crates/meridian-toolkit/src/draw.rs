@@ -134,7 +134,7 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
             },
         }),
         shadows: look.drop_shadows.clone(),
-        sticky: None,
+        sticky: node.stuck,
     })
 }
 
@@ -289,6 +289,7 @@ pub(crate) struct DrawnFrom {
     touched: Touched,
     foreground: Color,
     cut_spring: Option<Spring>,
+    stuck: Option<meridian_canvas::Sticky>,
     slide: Option<Slide>,
     windowed: bool,
 }
@@ -300,6 +301,7 @@ impl DrawnFrom {
             touched: node.touched,
             foreground,
             cut_spring: node.cut_spring,
+            stuck: node.stuck,
             slide: node.slide,
             windowed: node.window.is_some(),
         }
@@ -343,6 +345,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) bar_glass: Option<view::Glass>,
     pub(crate) transition: Option<Spring>,
     pub(crate) afresh: bool,
+    pub(crate) sticky_top: f32,
 }
 
 impl Drawing<'_> {
@@ -1133,6 +1136,11 @@ impl Drawing<'_> {
             .spring
             .or(self.transition)
             .filter(|_| matches!(node.shown, Shown::Scroll(_)));
+        let sticky_top = self.sticky_top;
+        if let Shown::Scroll(scrolled) = &node.shown {
+            self.sticky_top = scrolled.covered;
+        }
+        let room = node.place.height;
         let Node {
             shown,
             children,
@@ -1141,6 +1149,12 @@ impl Drawing<'_> {
         } = node;
         for child in children {
             child.cut_spring = cut_spring;
+            // A sticky view goes down no further than the bottom of what
+            // it is in.
+            child.stuck = child.look.sticky.then_some(meridian_canvas::Sticky {
+                top: self.sticky_top,
+                until: room - child.place.height,
+            });
             let attached = child
                 .sent
                 .group
@@ -1179,6 +1193,7 @@ impl Drawing<'_> {
                 child.leaving = None;
             }
         }
+        self.sticky_top = sticky_top;
     }
 
     fn scroll<M>(&mut self, node: &mut Node<M>) -> Option<(Curve, Option<f32>)> {
@@ -1732,6 +1747,7 @@ fn sent<M: 'static>(
         bar_glass: None,
         transition: None,
         afresh: false,
+        sticky_top: 0.0,
     }
     .root(&mut node, None);
     (node, edits)
@@ -1833,6 +1849,7 @@ mod tests {
                 bar_glass: None,
                 transition: None,
                 afresh: false,
+                sticky_top: 0.0,
             };
             for node in gone {
                 drawing.forget(node);

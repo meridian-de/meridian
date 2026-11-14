@@ -346,6 +346,7 @@ pub(crate) struct Look {
     pub(crate) filter: Option<Filter>,
     pub(crate) pressed_filter: Option<Filter>,
     pub(crate) sinks: bool,
+    pub(crate) sticky: bool,
     pub(crate) offset: Point,
     pub(crate) drawn_at: Option<Point>,
     pub(crate) scale: f32,
@@ -394,6 +395,7 @@ impl Default for Look {
             filter: None,
             pressed_filter: None,
             sinks: false,
+            sticky: false,
             offset: Point::default(),
             drawn_at: None,
             scale: 1.0,
@@ -532,7 +534,14 @@ pub(crate) enum Kind<M> {
     Grid(Grid<M>),
     Columns(Columns<M>),
     Stack(Stack<M>),
-    Scroll(Axis, Box<View<M>>, Option<f32>, Option<usize>, (f32, f32)),
+    Scroll(
+        Axis,
+        Box<View<M>>,
+        Option<f32>,
+        Option<usize>,
+        (f32, f32),
+        f32,
+    ),
     LazyGrid(LazyGrid<M>),
     Label(Label),
     Icon(Icon),
@@ -1270,6 +1279,7 @@ pub fn scroll<M>(axis: Axis, content: impl Into<View<M>>) -> widgets::Scroll<M> 
         None,
         None,
         (crate::tree::BAR_ENDS, crate::tree::BAR_ENDS),
+        0.0,
     )))
 }
 
@@ -1288,6 +1298,7 @@ pub fn pages<M>(
         None,
         Some(0),
         (0.0, 0.0),
+        0.0,
     )))
 }
 
@@ -1485,15 +1496,23 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn bar_ends(mut self, start: f32, end: f32) -> Self {
-        if let Kind::Scroll(.., ends) = &mut self.kind {
+        if let Kind::Scroll(.., ends, _) = &mut self.kind {
             *ends = (start, end);
         }
         self
     }
 
     #[must_use]
+    pub(crate) fn covered(mut self, covered: f32) -> Self {
+        if let Kind::Scroll(.., top) = &mut self.kind {
+            *top = covered;
+        }
+        self
+    }
+
+    #[must_use]
     pub(crate) fn showing(mut self, index: usize) -> Self {
-        if let Kind::Scroll(_, _, _, Some(showing), _) = &mut self.kind {
+        if let Kind::Scroll(_, _, _, Some(showing), ..) = &mut self.kind {
             *showing = index;
         }
         self
@@ -2806,6 +2825,18 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     fn clip(self) -> Self {
         self.with_view(move |mut view| {
             view.look.clip = true;
+            view
+        })
+    }
+
+    /// Keeps it in sight at the top of the scroll view it is in, clear of
+    /// the toolbar, while the view it is in shows, as a section's heading
+    /// in a long list stays over its section's rows until the next
+    /// section pushes it out. It is drawn over the rest of what scrolls.
+    #[must_use]
+    fn sticky(self) -> Self {
+        self.with_view(move |mut view| {
+            view.look.sticky = true;
             view
         })
     }

@@ -1,8 +1,8 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
-    PillAction, Surface, Widget, action_pill, empty, index_bar, layer, navigation, path_bar,
-    tab_bar, view_switcher,
+    PillAction, Surface, Widget, action_pill, column, empty, index_bar, layer, navigation,
+    path_bar, scroll, tab_bar, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -340,4 +340,92 @@ fn the_pill_keeps_to_its_width_in_the_middle_of_a_wide_window() {
         2,
     );
     assert_eq!(told, ["share", "delete"]);
+}
+
+struct Headed {
+    pressed: Vec<&'static str>,
+}
+
+impl Component for Headed {
+    type Message = &'static str;
+
+    fn update(&mut self, pressed: &'static str) {
+        self.pressed.push(pressed);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<&'static str>> {
+        let part = |heading: [f32; 4], name: &'static str| {
+            let rows = (0..20).map(|row| {
+                let shade = if row % 2 == 0 { COLORS[1] } else { COLORS[2] };
+                empty()
+                    .fill(shade)
+                    .least(0.0, 50.0)
+                    .on_press("row")
+                    .key(row)
+            });
+            column![
+                empty()
+                    .fill(heading)
+                    .least(0.0, 40.0)
+                    .sticky()
+                    .on_press(name)
+                    .key("heading"),
+                column(rows).key("rows"),
+            ]
+        };
+        let list = column![
+            empty().fill([0.5, 0.5, 0.5, 1.0]).least(0.0, 100.0),
+            part(COLORS[0], "first").key(0),
+            part([1.0, 1.0, 0.0, 1.0], "second").key(1),
+        ];
+        let options = LayerOptions {
+            size: (300, 400),
+            ..options()
+        };
+        vec![layer(
+            "list",
+            options,
+            scroll(meridian_toolkit::Axis::Down, list),
+        )]
+    }
+}
+
+#[test]
+fn a_parts_heading_stays_at_the_top_of_the_list_until_the_next_part_comes() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Headed {
+                pressed: Vec::new(),
+            });
+            let top = || compositor.screenshot().pixel(150, 20);
+            run_until("the list", || {
+                top() == [0x80, 0x80, 0x80] || top() == [0x7F, 0x7F, 0x7F]
+            });
+            compositor.move_pointer(150, 200);
+            run_until("the first heading at the top", || {
+                compositor.scroll(0.0, 1.0);
+                top() == [0xFF, 0, 0]
+            });
+            // Its rows go on under it.
+            for _ in 0..5 {
+                compositor.scroll(0.0, 1.0);
+            }
+            run_until("rows under the heading", || {
+                compositor.screenshot().pixel(150, 60) != [0xFF, 0, 0] && top() == [0xFF, 0, 0]
+            });
+            compositor.click(150, 20);
+            run_until("the heading pressed", || {
+                !app.with(|headed| headed.pressed.is_empty())
+            });
+            assert_eq!(app.with(|headed| headed.pressed.clone()), ["first"]);
+            run_until("the second heading at the top", || {
+                compositor.scroll(0.0, 3.0);
+                top() == [0xFF, 0xFF, 0]
+            });
+        })
+        .unwrap();
 }

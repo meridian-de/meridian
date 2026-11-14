@@ -147,6 +147,7 @@ pub(crate) struct Scrolled {
     pub(crate) paged: Option<Paged>,
     pub(crate) bar: Bar,
     pub(crate) bar_ends: (f32, f32),
+    pub(crate) covered: f32,
 }
 
 /// How long a scroll view's bar stays after its content stops moving, or
@@ -187,7 +188,12 @@ pub(crate) struct Paged {
 }
 
 impl Scrolled {
-    fn new(axis: Axis, grows: Option<f32>, paged: Option<usize>, bar_ends: (f32, f32)) -> Self {
+    fn new(
+        axis: Axis,
+        grows: Option<f32>,
+        paged: Option<usize>,
+        (bar_ends, covered): ((f32, f32), f32),
+    ) -> Self {
         Self {
             axis,
             offset: 0.0,
@@ -207,6 +213,7 @@ impl Scrolled {
             }),
             bar: Bar::default(),
             bar_ends,
+            covered,
         }
     }
 
@@ -531,6 +538,7 @@ pub(crate) struct Node<M> {
     pub(crate) rest: Option<Rest>,
     pub(crate) window: Option<(Axis, f32, f32)>,
     pub(crate) cut_spring: Option<Spring>,
+    pub(crate) stuck: Option<meridian_canvas::Sticky>,
     pub(crate) glide: Option<(Curve, Option<[f32; 4]>, u32)>,
     /// A lazy grid's cells let go of since it was last drawn.
     pub(crate) dropped: Vec<Node<M>>,
@@ -714,6 +722,7 @@ impl<M> Node<M> {
             rest: None,
             window: None,
             cut_spring: None,
+            stuck: None,
             glide: None,
             dropped: Vec::new(),
             measured: Vec::new(),
@@ -907,6 +916,7 @@ impl<M> Node<M> {
                 scrolled.axis = new.axis;
                 scrolled.grows = new.grows;
                 scrolled.bar_ends = new.bar_ends;
+                scrolled.covered = new.covered;
                 match (&mut scrolled.paged, new.paged) {
                     (Some(paged), Some(new)) if paged.asked != new.asked => {
                         paged.asked = new.asked;
@@ -1152,8 +1162,8 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Spinner => (Shown::Spinner, Vec::new()),
         Kind::Path(path) => (Shown::Path(path), Vec::new()),
         Kind::Marquee(content, widest) => (Shown::Marquee(widest), vec![*content]),
-        Kind::Scroll(axis, content, grows, paged, bar_ends) => (
-            Shown::Scroll(Scrolled::new(axis, grows, paged, bar_ends)),
+        Kind::Scroll(axis, content, grows, paged, bar_ends, covered) => (
+            Shown::Scroll(Scrolled::new(axis, grows, paged, (bar_ends, covered))),
             vec![*content],
         ),
         Kind::LazyGrid(grid) => (
