@@ -1064,14 +1064,21 @@ impl Applets {
         let first = at.is_none_or(|at| lane == Some(0) && !in_lane(&placed[..at]));
         let last =
             at.is_none_or(|at| lane == Some(Lane::ALL.len() - 1) && !in_lane(&placed[at + 1..]));
-        let mut sections = vec![vec![
+        let mut sections = Vec::new();
+        if self.has_settings(instance) {
+            sections.push(vec![item(
+                gettext("Settings…"),
+                Message::Settings(instance.to_owned()),
+            )]);
+        }
+        sections.push(vec![
             item(gettext("Move Up"), Message::Step(instance.to_owned(), true)).sensitive(!first),
             item(
                 gettext("Move Down"),
                 Message::Step(instance.to_owned(), false),
             )
             .sensitive(!last),
-        ]];
+        ]);
         let lanes = [
             gettext("Move to Start"),
             gettext("Move to Centre"),
@@ -1122,6 +1129,14 @@ impl Applets {
         !(offered.once && there)
     }
 
+    fn has_settings(&self, instance: &str) -> bool {
+        self.offered_as(meridian_applets::kind(instance))
+            .is_some_and(|offered| {
+                !offered.settings.is_empty()
+                    || ["window", "show-apps", "apps", "minimized"].contains(&offered.id.as_str())
+            })
+    }
+
     fn row(&self, instance: &str, editable: bool, menu: Option<View<Shown>>) -> View<Shown> {
         let kind = meridian_applets::kind(instance);
         let offered = self.offered_as(kind);
@@ -1143,7 +1158,7 @@ impl Applets {
         }
         let mut more = row_button(
             "view-more-symbolic",
-            &gettext("Move"),
+            &gettext("Menu"),
             Shown::Open(menu_id(instance)),
         );
         if let Some(menu) = menu {
@@ -1151,23 +1166,12 @@ impl Applets {
                 .popover(Side::Bottom, menu)
                 .on_popover_dismissed(Shown::Dismiss);
         }
-        let mut suffixes = vec![more];
-        if offered.is_some_and(|offered| {
-            !offered.settings.is_empty()
-                || ["window", "show-apps", "apps", "minimized"].contains(&offered.id.as_str())
-        }) {
-            suffixes.push(row_button(
-                "emblem-system-symbolic",
-                &gettext("Applet Settings"),
-                self.told(Message::Settings(instance.to_owned())),
-            ));
-        }
-        suffixes.push(row_button(
+        let remove = row_button(
             "list-remove-symbolic",
             &gettext("Remove"),
             self.told(Message::Remove(instance.to_owned())),
-        ));
-        let row = action_row(title, subtitle, prefixes, suffixes, None);
+        );
+        let row = action_row(title, subtitle, prefixes, [more, remove], None);
         let (owner, placed) = (self.owner, instance.to_owned());
         let row = if editable {
             row.on_placed(move |spot| Shown::Applets(owner, Message::Row(placed.clone(), spot)))

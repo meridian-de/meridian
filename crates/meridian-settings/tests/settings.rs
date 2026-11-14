@@ -185,6 +185,15 @@ impl Settings {
         self.keys(&["Return"]);
     }
 
+    fn open_applet_settings(&self, x: i32, y: i32) {
+        self.click_to_open(x, y);
+        let compositor = self.session.compositor();
+        let before = compositor.screenshot();
+        compositor.tap("Return");
+        wait_until("the settings to open", || compositor.screenshot() != before);
+        compositor.settle();
+    }
+
     fn get(&self, schema: &str, key: &str) -> String {
         let mut command = self.session.command("gsettings");
         command.args(["get", schema, key]);
@@ -1856,10 +1865,10 @@ mod dock {
     // In a window 1400 high.
     const RESET_APPLETS: (i32, i32) = (805, 727);
     const ADD_APPLET: (i32, i32) = (860, 862);
-    const SHOW_APPS_SETTINGS: (i32, i32) = (803, 912);
+    const SHOW_APPS_MENU: (i32, i32) = (803, 912);
     const REMOVE_SHOW_APPS: (i32, i32) = (845, 912);
-    const APPS_SETTINGS: (i32, i32) = (803, 967);
-    const MINIMIZED_SETTINGS: (i32, i32) = (803, 1077);
+    const APPS_MENU: (i32, i32) = (803, 967);
+    const MINIMIZED_MENU: (i32, i32) = (803, 1077);
     const REMOVE_DRIVES: (i32, i32) = (845, 1242);
     // In a window 1700 high.
     const SHOW_DOWNLOADS: (i32, i32) = (840, 1488);
@@ -2006,7 +2015,7 @@ mod dock {
     #[test]
     fn running_apps_left_off_the_dock() {
         let settings = applets();
-        settings.click_to_open(APPS_SETTINGS.0, APPS_SETTINGS.1);
+        settings.open_applet_settings(APPS_MENU.0, APPS_MENU.1);
         settings.click(SHOW_RUNNING_APPS.0, SHOW_RUNNING_APPS.1);
         settings.wait_value(DOCK, "show-running-apps", "false");
     }
@@ -2014,7 +2023,7 @@ mod dock {
     #[test]
     fn minimized_apps_kept() {
         let settings = applets();
-        settings.click_to_open(MINIMIZED_SETTINGS.0, MINIMIZED_SETTINGS.1);
+        settings.open_applet_settings(MINIMIZED_MENU.0, MINIMIZED_MENU.1);
         settings.click(HIDE_THEIR_APPS.0, HIDE_THEIR_APPS.1);
         settings.wait_value(DOCK, "hide-minimized-apps", "false");
     }
@@ -2040,7 +2049,7 @@ mod dock {
     #[test]
     fn show_apps_takes_another_icon() {
         let settings = applets();
-        settings.click_to_open(SHOW_APPS_SETTINGS.0, SHOW_APPS_SETTINGS.1);
+        settings.open_applet_settings(SHOW_APPS_MENU.0, SHOW_APPS_MENU.1);
         settings.click(SHOW_APPS_SQUARES.0, SHOW_APPS_SQUARES.1);
         settings.wait_value(DOCK, "launcher-icon", "'view-grid-symbolic'");
     }
@@ -3532,18 +3541,18 @@ mod panel_applets {
 
     #[test]
     fn the_focused_window_shown_without_its_icon() {
-        const WINDOW_SETTINGS: (i32, i32) = (803, 838);
+        const WINDOW_MENU: (i32, i32) = (803, 838);
         // In its settings.
         const SHOW_ICON: (i32, i32) = (640, 745);
         let settings = settings();
-        settings.click_to_open(WINDOW_SETTINGS.0, WINDOW_SETTINGS.1);
+        settings.open_applet_settings(WINDOW_MENU.0, WINDOW_MENU.1);
         settings.click(SHOW_ICON.0, SHOW_ICON.1);
         settings.wait_value(PANEL, "window-icon", "false");
     }
 
     #[test]
     fn a_program_set_as_its_manifest_says() {
-        const WEATHER_SETTINGS: (i32, i32) = (803, 714);
+        const WEATHER_MENU: (i32, i32) = (803, 714);
         // In its settings, after its city and its units.
         const ALERTS: (i32, i32) = (640, 828);
         let settings = Settings::prepared(
@@ -3574,7 +3583,7 @@ mod panel_applets {
         )
         .tall(1500)
         .at(Page::Panel);
-        settings.click_to_open(WEATHER_SETTINGS.0, WEATHER_SETTINGS.1);
+        settings.open_applet_settings(WEATHER_MENU.0, WEATHER_MENU.1);
         settings.click(ALERTS.0, ALERTS.1);
         settings.wait_value(
             PANEL,
@@ -3826,9 +3835,9 @@ mod panel_applets {
 
     #[test]
     fn a_program_moved_to_the_dock_keeps_its_settings() {
-        const WEATHER_MENU: (i32, i32) = (761, 714);
+        const WEATHER_MENU: (i32, i32) = (803, 714);
         // In its menu.
-        const MOVE_TO_DOCK: (i32, i32) = (749, 1009);
+        const MOVE_TO_DOCK: (i32, i32) = (790, 1056);
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
@@ -3876,8 +3885,8 @@ mod panel_applets {
 
     #[test]
     fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
-        const WEATHER_MENU: (i32, i32) = (761, 714);
-        const MOVE_TO_DOCK: (i32, i32) = (749, 1009);
+        const WEATHER_MENU: (i32, i32) = (803, 714);
+        const MOVE_TO_DOCK: (i32, i32) = (790, 1056);
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
@@ -4112,7 +4121,7 @@ mod panel_applets {
 
     #[test]
     fn a_program_s_file_setting_is_cleared() {
-        const PICTURE_SETTINGS: (i32, i32) = (803, 714);
+        const PICTURE_MENU: (i32, i32) = (803, 714);
         // At the end of its row, in its settings.
         const CLEAR: (i32, i32) = (646, 772);
         let settings = Settings::prepared(
@@ -4146,7 +4155,7 @@ mod panel_applets {
         )
         .tall(1500)
         .at(Page::Panel);
-        settings.click_to_open(PICTURE_SETTINGS.0, PICTURE_SETTINGS.1);
+        settings.open_applet_settings(PICTURE_MENU.0, PICTURE_MENU.1);
         settings.click(CLEAR.0, CLEAR.1);
         settings.wait_value(
             PANEL,

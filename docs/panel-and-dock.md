@@ -36,9 +36,9 @@ windows. Default, the floating styles and Attached follow the glass setting.
 
 The Panel page shows the panel's three lanes, left, centre and right, each a
 list with drag handles. Add Applet opens the list of what can be placed; each
-placed applet has its settings behind its gear. Each display can have a layout
-of its own: pick the display at the top of the page. A display with no layout
-of its own takes the one shared by all.
+placed applet's menu opens its settings, where it has any, and moves it. Each
+display can have a layout of its own: pick the display at the top of the page.
+A display with no layout of its own takes the one shared by all.
 
 Reset to Defaults, in the Applets group, puts the default applets back in their
 default order, for the display shown, after asking. Applets' own settings stay.
@@ -118,8 +118,8 @@ Apps at the other; a shorter dock runs the three together.
 
 | Applet | What it shows |
 | --- | --- |
-| Show Apps | Opens the app grid; its icon can be changed behind its gear |
-| Apps | The pinned apps, then the running ones; with Show Running Apps off, behind its gear, only the pinned ones |
+| Show Apps | Opens the app grid; its icon can be changed in its settings |
+| Apps | The pinned apps, then the running ones; with Show Running Apps off in its settings, only the pinned ones |
 | Separator | A line between applets; place as many as you like |
 | Space | Room kept empty, its width in pixels or percent of the display |
 | Minimized Windows | A live picture of each minimized window |
@@ -138,7 +138,7 @@ Right-click an icon for its menu. Applets themselves are moved only in
 Settings.
 
 Without Minimized Windows placed, a window minimizes into its app's icon. Its
-gear decides whether an app that cannot open another window leaves the dock
+settings decide whether an app that cannot open another window leaves the dock
 while all its windows are minimized.
 
 Without Apps placed, windows minimize toward Minimized Windows or the middle of
