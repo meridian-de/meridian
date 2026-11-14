@@ -51,7 +51,7 @@ fn open(session: &Session) -> (Running, WindowInfo, (i32, i32)) {
     (client, session.window(window.id), (450, 220))
 }
 
-const MAXIMIZE: (i32, i32) = (600 - 52, 220);
+const MAXIMIZE: (i32, i32) = (600 - 48, 220);
 const MIDDLE_THIRD: (i32, i32) = (630, 270);
 
 fn with_maximize_buttons(session: &Session) {

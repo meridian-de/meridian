@@ -47,6 +47,7 @@ use crate::{
     switcher::{self, Switcher},
     theme_fade::{self, ThemeFade},
     tiling::Snapping,
+    titlebar::SYMBOL,
     typeset::{Text, Typesetter},
     window::{CORNER_RADIUS, Window, WindowId},
     workspaces::{Row, SCRATCHPAD, WorkspaceId},
@@ -2237,12 +2238,12 @@ impl<'a> Painter<'a> {
         let posed = frame != window.frame().to_f64();
         let typesetter = self.typesetter;
         let (paint, title) = window.titlebar.draw(self.look, &drawn, typesetter);
-        if let Some((title, color, shows)) = title {
+        if let Some((title, color)) = title {
             // Stretched only when posed, so that a title as it is is placed
             // on the pixels it was set for.
             let stretch = if posed { stretch } else { (1.0, 1.0) };
             let at = area.loc + Point::from((title.at.x * stretch.0, title.at.y * stretch.1));
-            self.text(&title.text, at, stretch, color, framing.pose.alpha * shows);
+            self.text(&title.text, at, stretch, color, framing.pose.alpha);
         }
         let maximize = if paint.maximized {
             "window-restore-symbolic"
@@ -2254,12 +2255,13 @@ impl<'a> Painter<'a> {
             (paint.maximize, maximize),
             (paint.minimize, "window-minimize-symbolic"),
         ];
-        let pixels = (ICON_SIZE * self.place.scale.x).ceil() as u32;
+        let pixels = (SYMBOL * self.place.scale.x).ceil() as u32;
         let mut glyphs = [false; 3];
-        for (((center, name), id), glyph) in buttons
+        for ((((center, name), id), glyph), color) in buttons
             .into_iter()
             .zip(&window.ids.buttons)
             .zip(&mut glyphs)
+            .zip(paint.symbols)
         {
             let Some(center) = center else {
                 continue;
@@ -2269,20 +2271,24 @@ impl<'a> Painter<'a> {
                 continue;
             };
             let middle = Point::<f64, Logical>::from((f64::from(center), bar.h / 2.0));
-            let corner = middle - Point::from((ICON_SIZE / 2.0, ICON_SIZE / 2.0));
+            let corner = middle - Point::from((SYMBOL / 2.0, SYMBOL / 2.0));
             let at = area.loc - self.place.origin.to_f64()
                 + Point::from((corner.x * stretch.0, corner.y * stretch.1));
             self.icon(
                 *id,
                 icon.texture,
-                Rectangle::new(at, (ICON_SIZE * stretch.0, ICON_SIZE * stretch.1).into()),
-                paint.foreground,
+                Rectangle::new(at, (SYMBOL * stretch.0, SYMBOL * stretch.1).into()),
+                color,
                 framing.pose.alpha,
             );
         }
         let mut paint = paint;
         paint.background = self.target.color(paint.background);
-        paint.foreground = self.target.color(paint.foreground);
+        for colors in [&mut paint.fills, &mut paint.rims, &mut paint.symbols] {
+            for color in colors {
+                *color = self.target.color(*color);
+            }
+        }
         self.elements.push(titlebar::titlebar(
             window.ids.titlebar,
             (

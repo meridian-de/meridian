@@ -2,6 +2,7 @@
 //! the bar, its top corners and its buttons, whose icons come from the icon
 //! theme and are colored there too.
 
+use meridian_style::window_buttons::CIRCLE;
 use meridian_vulkan::Texture;
 
 use super::{OutputElement, rounded::unit_space};
@@ -9,7 +10,7 @@ use crate::{
     geometry::{Logical, Physical, Rectangle, Scale, Size, Transform},
     renderer::programs::{symbolic, titlebar},
     scene::{Draw, Element, Id, Input, Sampled},
-    titlebar::Paint,
+    titlebar::{Paint, SYMBOL},
 };
 
 /// The size symbolic icons are drawn at, in logical pixels.
@@ -35,13 +36,16 @@ pub fn titlebar(
         pixel,
         radius: paint.radius,
         background: paint.background,
-        foreground: paint.foreground,
         close: center(paint.close),
         maximize: center(paint.maximize),
         minimize: center(paint.minimize),
         maximized: if paint.maximized { 1.0 } else { 0.0 },
         glyphs: glyphs.map(|glyph| f32::from(u8::from(glyph))),
-        discs: paint.discs,
+        circle: CIRCLE,
+        symbol: SYMBOL as f32,
+        fills: paint.fills,
+        rims: paint.rims,
+        symbols: paint.symbols,
     };
     let mut element = Element::new(
         id,

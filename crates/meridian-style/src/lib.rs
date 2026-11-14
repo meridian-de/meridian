@@ -273,6 +273,29 @@ impl WindowShadow {
     }
 }
 
+/// The window's own buttons, alike in apps' toolbars and on the frames
+/// Meridian draws: small circles in a row, each showing its symbol dimly
+/// until the pointer is over it.
+pub mod window_buttons {
+    /// A button: this wide, its symbol this large, and this far from the
+    /// next.
+    pub const CIRCLE: f32 = 14.0;
+    pub const SYMBOL: f32 = 8.0;
+    pub const SPACING: f32 = 9.0;
+    /// How far past a button's edge it takes the pointer and presses:
+    /// half the room to the next across, and enough down for a row this
+    /// tall.
+    pub const REACH_ACROSS: f32 = SPACING / 2.0;
+    pub const ROW: f32 = 28.0;
+    /// The symbol, as shares of the window's own color: at rest, and at
+    /// rest in a window without the focus; whole under the pointer. The
+    /// circle and the line round it, as shares of the symbol's.
+    pub const AT_REST: f32 = 0.55;
+    pub const UNFOCUSED: f32 = 0.3;
+    pub const FILL: f32 = 0.2;
+    pub const RIM: f32 = 0.15;
+}
+
 /// One of the named colors: a fill, what goes on it, and the color as
 /// it stands on its own, for text and symbols.
 #[derive(Debug, Clone, Copy, PartialEq)]

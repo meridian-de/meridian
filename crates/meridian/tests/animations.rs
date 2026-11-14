@@ -263,7 +263,7 @@ fn titlebar_turning_dark(session: &Session) -> ([u8; 3], [u8; 3]) {
     let _client = session.open(Solid::new("framed", 0xFF0000).size(320, 180));
     let window = session.wait_window("framed");
     session.settle();
-    let spot = (window.x + 40, window.y + TITLEBAR / 2);
+    let spot = (window.x + window.width / 2, window.y + TITLEBAR / 2);
     let light = session.screenshot().pixel(spot.0, spot.1);
     session.change_settings(|desktop| desktop.look.dark = true);
     let switched = session.screenshot().pixel(spot.0, spot.1);
@@ -297,7 +297,7 @@ fn a_new_style_fades_as_soon_as_what_is_in_sight_has_drawn_it() {
     let session = animated(0.2);
     let _client = session.open(Solid::new("drawing", 0xFF0000).size(320, 180).playing());
     let window = session.wait_window("drawing");
-    let spot = (window.x + 40, window.y + TITLEBAR / 2);
+    let spot = (window.x + window.width / 2, window.y + TITLEBAR / 2);
     let after = fade_of(&session, spot, true);
     assert!(after < Duration::from_millis(700), "{after:?}");
 }
@@ -307,7 +307,7 @@ fn an_app_that_ignored_the_style_is_not_waited_for_again() {
     let session = animated(0.2);
     let (_client, window) = session.open_window(Solid::new("silent", 0xFF0000).size(320, 180));
     session.settle();
-    let spot = (window.x + 40, window.y + TITLEBAR / 2);
+    let spot = (window.x + window.width / 2, window.y + TITLEBAR / 2);
     let first = fade_of(&session, spot, true);
     assert!(first >= Duration::from_secs(1), "{first:?}");
     session.settle();
@@ -322,7 +322,7 @@ fn a_new_layout_fades_in_over_the_old_one() {
     let session = animated(0.5);
     let (_client, window) = session.open_window(Solid::new("framed", 0xFF0000).size(320, 180));
     session.settle();
-    let titlebar = (window.x + 40, window.y + TITLEBAR / 2);
+    let titlebar = (window.x + window.width / 2, window.y + TITLEBAR / 2);
     let before = session.screenshot().pixel(titlebar.0, titlebar.1);
     session.change_settings(|desktop| desktop.behaviour.mobile_layout = true);
     let switched = session.screenshot().pixel(titlebar.0, titlebar.1);
@@ -363,7 +363,9 @@ fn a_titlebar_goes_over_to_its_new_focus_rather_than_switching() {
     });
     session.settle();
     let first = session.window(first.id);
-    let spot = (first.x + 40, first.y + TITLEBAR / 2);
+    // The circle of Close, 14 wide and 18 in from the edge, beside its
+    // symbol: the bar keeps its color, its buttons dim without the focus.
+    let spot = (first.x + first.width - 18 - 7 + 5, first.y + TITLEBAR / 2);
     let bar = || session.screenshot().pixel(spot.0, spot.1)[0];
     let behind = bar();
     session.change_settings(|desktop| {

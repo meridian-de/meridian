@@ -12,6 +12,8 @@ use support::{
 };
 
 const TITLEBAR: i32 = 40;
+const CLOSE: i32 = 18 + 7;
+const STEP: i32 = 14 + 9;
 const BTN_LEFT: u32 = 0x110;
 
 fn light(color: [u8; 3]) -> bool {
@@ -58,35 +60,34 @@ fn a_server_side_frame_puts_a_titlebar_over_the_content() {
 }
 
 #[test]
-fn a_titlebar_button_stands_out_under_the_pointer_and_more_when_pressed() {
+fn the_close_button_turns_red_under_the_pointer_and_pressed() {
     let session = Session::start();
     let (_client, window) = open(&session, Decorations::Server);
-    // On the disc under Close, beside its icon.
-    let (dx, dy) = (-30, TITLEBAR / 2);
-    let disc = || at(&session.screenshot(), &window, dx, dy)[0];
+    // On the circle of Close, beside its symbol.
+    let (dx, dy) = (-CLOSE - 5, TITLEBAR / 2);
+    let circle = || at(&session.screenshot(), &window, dx, dy);
+    let red = |[r, g, b]: [u8; 3]| r > g.saturating_add(80) && r > b.saturating_add(80);
     let point = |action| {
         session.request(Request::Pointer(action));
         session.settle();
     };
-    let rest = disc();
+    let rest = circle();
     point(PointerAction::MoveTo {
-        x: f64::from(window.x + window.width - 20),
+        x: f64::from(window.x + window.width - CLOSE),
         y: f64::from(window.y + TITLEBAR / 2),
     });
-    let under = disc();
+    let under = circle();
     point(PointerAction::Press(BTN_LEFT));
-    let pressed = disc();
+    let pressed = circle();
     point(PointerAction::MoveTo {
         x: f64::from(window.x + window.width / 2),
         y: f64::from(window.y + 120),
     });
     point(PointerAction::Release(BTN_LEFT));
-    assert!(
-        under + 4 <= rest,
-        "{rest} at rest, {under} under the pointer"
-    );
-    assert!(pressed + 8 <= under, "{under} under it, {pressed} pressed");
-    assert_eq!(disc(), rest, "let go off the button");
+    assert!(!red(rest), "{rest:02x?} at rest");
+    assert!(red(under), "{under:02x?} under the pointer");
+    assert_eq!(pressed, under, "pressed");
+    assert_eq!(circle(), rest, "let go off the button");
     assert_eq!(session.windows().len(), 1, "and not closed");
 }
 
@@ -252,29 +253,27 @@ fn the_titlebar_shows_its_buttons_and_title() {
     let image = session.screenshot();
     let middle = TITLEBAR / 2;
     let bar = at(&image, &window, window.width / 2, 4);
-    // Slots are 28 wide from 6 in, 4 apart; icons sit in a 16 px box.
-    let (close, maximize, minimize) = (-(6 + 14), -(6 + 28 + 4 + 14), 6 + 14);
+    let (close, maximize, minimize) = (-CLOSE, -CLOSE - STEP, CLOSE);
     for center in [close, maximize, minimize] {
-        let ring = at(&image, &window, center, middle - 10);
+        let circle = at(&image, &window, center + 5, middle);
         assert!(
-            darker(ring, bar),
-            "{ring:02x?} under {bar:02x?} at {center}"
+            darker(circle, bar),
+            "{circle:02x?} on {bar:02x?} at {center}"
         );
-        assert!(!darker(at(&image, &window, center, middle - 14), ring));
+        assert!(!darker(at(&image, &window, center, middle - 10), circle));
+        let symbol = (-4..4)
+            .flat_map(|dy| (-4..4).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| darker(at(&image, &window, center + dx, middle + dy), circle))
+            .count();
+        assert!(symbol > 2, "no symbol at {center}");
     }
-    let ring = at(&image, &window, close, middle - 10);
-    let glyphs = [
-        (close, middle),
-        (maximize - 4, middle - 3),
-        (minimize, middle + 2),
-    ];
-    for (x, y) in glyphs {
-        let glyph = at(&image, &window, x, y);
-        assert!(darker(glyph, ring), "{glyph:02x?} at ({x}, {y})");
-    }
-    let title =
-        (-30..30).any(|dx| darker(at(&image, &window, window.width / 2 + dx, middle), ring));
-    assert!(title, "no title across the middle of the bar");
+    let circle = at(&image, &window, close + 5, middle);
+    let title = |from: i32, to: i32| {
+        (from..to).any(|x| (-6..6).any(|dy| darker(at(&image, &window, x, middle + dy), circle)))
+    };
+    // After minimize and the room beside it, not across the middle.
+    assert!(title(CLOSE + 15, CLOSE + 60), "no title after the buttons");
+    assert!(!title(window.width / 2, window.width / 2 + 60));
 }
 
 fn icon_shape(session: &Session, theme: &str) -> Vec<bool> {
@@ -282,11 +281,11 @@ fn icon_shape(session: &Session, theme: &str) -> Vec<bool> {
     session.settle();
     let window = session.windows()[0].clone();
     let image = session.screenshot();
-    let (x, y) = (window.width - 6 - 14, TITLEBAR / 2);
-    let ring = at(&image, &window, x - 10, y);
-    (-8..8)
-        .flat_map(|dy| (-8..8).map(move |dx| (dx, dy)))
-        .map(|(dx, dy)| darker(at(&image, &window, x + dx, y + dy), ring))
+    let (x, y) = (window.width - CLOSE, TITLEBAR / 2);
+    let circle = at(&image, &window, x - 5, y);
+    (-4..4)
+        .flat_map(|dy| (-4..4).map(move |dx| (dx, dy)))
+        .map(|(dx, dy)| darker(at(&image, &window, x + dx, y + dy), circle))
         .collect()
 }
 
@@ -295,7 +294,7 @@ fn titlebar_buttons_are_drawn_for_meridian_whatever_the_icon_theme() {
     let session = Session::start();
     let (_client, _window) = open(&session, Decorations::Server);
     let adwaita = icon_shape(&session, "Adwaita");
-    assert!(adwaita.iter().filter(|&&dark| dark).count() > 10, "no icon");
+    assert!(adwaita.iter().filter(|&&dark| dark).count() > 2, "no icon");
     for theme in ["breeze", "no-such-theme"] {
         assert_eq!(icon_shape(&session, theme), adwaita, "{theme}");
     }

@@ -1,22 +1,15 @@
 //! The window's own buttons: small round ones in a row, each showing its
 //! symbol dimly until the pointer is over it.
 
+use meridian_style::window_buttons::{AT_REST, FILL, REACH_ACROSS, RIM, ROW, SYMBOL, UNFOCUSED};
+pub(crate) use meridian_style::window_buttons::{CIRCLE, SPACING};
+
 use crate::Widget;
 use crate::i18n::gettext;
 use crate::paint;
 use crate::preferences::WindowButton;
 use crate::surface::WindowState;
 use crate::view::{Align, Paint, Sides, View, WindowControl, icon, row};
-
-pub(crate) const CIRCLE: f32 = 14.0;
-pub(crate) const SYMBOL: f32 = 8.0;
-pub(crate) const SPACING: f32 = 9.0;
-pub(crate) const REACH_ACROSS: f32 = SPACING / 2.0;
-pub(crate) const ROW: f32 = 28.0;
-pub(crate) const AT_REST: f32 = 0.55;
-pub(crate) const UNFOCUSED: f32 = 0.3;
-pub(crate) const FILL: f32 = 0.2;
-pub(crate) const RIM: f32 = 0.15;
 
 /// The window's `buttons` in a row as the session orders them, closing it
 /// telling `close`. Maximize shows restoring while the window is

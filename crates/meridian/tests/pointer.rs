@@ -360,7 +360,7 @@ fn a_maximized_window_dragged_off_shrinks_under_the_pointer() {
 }
 
 fn button_slot(window: &WindowInfo, slot: i32) -> (i32, i32) {
-    (window.x + 6 + 14 + slot * 32, window.y + TITLEBAR / 2)
+    (window.x + 18 + 7 + slot * 23, window.y + TITLEBAR / 2)
 }
 
 fn with_buttons_on_the_left() -> (Session, Running, WindowInfo) {

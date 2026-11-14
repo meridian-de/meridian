@@ -107,9 +107,11 @@ square, with no shadow of their own. What an app still draws outside its window
 is cut away. Maximized, fullscreen and tiled windows without room around them
 are square.
 
-Apps that ask for a server-side titlebar get Meridian's own header bar. Its
-buttons are minimize, maximize and close at the right by default; their set
-and side are chosen in Settings > Appearance.
+Apps that ask for a server-side titlebar get Meridian's own header bar, drawn
+as the toolbar of Meridian's own apps: in the window colour of the style, with
+the same small round buttons, dimmer while the window is not in use, and the
+title at its start. Its buttons are minimize, maximize and close at the right
+by default; their set and side are chosen in Settings > Appearance.
 
 ## Window rules
 

@@ -88,10 +88,10 @@ impl Page {
 }
 
 // Titlebar buttons of meridian's own decorations: their row, and where the
-// first sits from the window's edge, one slot after another.
+// first sits from the window's edge, one after another.
 const TITLEBAR: i32 = 40;
-const FIRST_SLOT: i32 = 6 + 14;
-const SLOT_STEP: i32 = 28 + 4;
+const FIRST_SLOT: i32 = 18 + 7;
+const SLOT_STEP: i32 = 14 + 9;
 
 struct Settings {
     session: Session,

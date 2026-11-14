@@ -117,7 +117,7 @@ fn the_style_goes_to_the_setting_and_a_window_follows() {
     let keyfile = Keyfile::new(&[]);
     let session = keyfile.session();
     let (_client, window) = session.open_window(Solid::new("solid", 0xFF0000).size(300, 200));
-    let spot = (window.x + 40, window.y + TITLEBAR / 2);
+    let spot = (window.x + window.width / 2, window.y + TITLEBAR / 2);
     let dark_titlebar = |session: &Session| {
         session
             .screenshot()
@@ -209,7 +209,7 @@ fn the_titlebar_buttons_follow_the_setting() {
     let session = keyfile.session();
     let (_client, window) = session.open_window(Solid::new("solid", 0xFF0000).size(300, 200));
     // The second slot from the left: minimize.
-    let slot = (window.x + 6 + 14 + 32, window.y + TITLEBAR / 2);
+    let slot = (window.x + 18 + 7 + 23, window.y + TITLEBAR / 2);
     let before = session.screenshot().pixel(slot.0, slot.1);
 
     keyfile.write(&[(WM, &[("button-layout", "':close'")])]);
@@ -220,7 +220,7 @@ fn the_titlebar_buttons_follow_the_setting() {
     session.click(slot.0, slot.1);
     session.settle();
     assert!(!session.window(window.id).minimized);
-    session.click(window.x + window.width - 6 - 14, slot.1);
+    session.click(window.x + window.width - 18 - 7, slot.1);
     wait_until(|| gone(&session, window.id), "the close button closing");
 }
 

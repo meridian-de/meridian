@@ -8,7 +8,6 @@ uniform float pixel;
 uniform float radius;
 // Premultiplied.
 uniform vec4 background;
-uniform vec4 foreground;
 // Where each button's middle is across the bar; below zero when it has none.
 uniform float close;
 uniform float maximize;
@@ -17,9 +16,14 @@ uniform float maximized;
 // For close, maximize and minimize: 1 where the icon theme has no icon for
 // the button, which then gets a glyph drawn here.
 uniform vec3 glyphs;
-// For the same three: how much of the foreground the disc under each is
-// filled with, more under the pointer and more again pressed.
-uniform vec3 discs;
+// How wide a button's circle is, and how large its symbol.
+uniform float circle;
+uniform float symbol;
+// For close, maximize and minimize, premultiplied: each circle, the line
+// inside its edge, and its symbol.
+uniform vec4 fills[3];
+uniform vec4 rims[3];
+uniform vec4 symbols[3];
 
 //_COVERAGE_
 
@@ -63,23 +67,29 @@ float glyph(vec2 q, float kind) {
     return box(q, vec2(4.0, 10.0), vec2(12.0, 11.5));
 }
 
-vec4 button(vec4 under, vec2 p, float center, float kind, float glyphed, float disc) {
+vec4 button(vec4 under, vec2 p, float center, float kind, float glyphed,
+            vec4 inside, vec4 rim, vec4 ink) {
     if (center < 0.0)
         return under;
     vec2 middle = vec2(center, bar_size.y * 0.5);
-    vec4 ring = over(foreground * disc * fill(length(p - middle) - 12.0), under);
+    float edge = length(p - middle) - circle * 0.5;
+    vec4 color = over(inside * fill(edge), under);
+    color = over(rim * (fill(edge) - fill(edge + 1.0)), color);
     if (glyphed < 0.5)
-        return ring;
-    return over(foreground * fill(glyph(p - middle + 8.0, kind)), ring);
+        return color;
+    // The glyph's box scaled to the symbol's size.
+    float scale = symbol / 16.0;
+    float shape = glyph((p - middle) / scale + 8.0, kind) * scale;
+    return over(ink * fill(shape), color);
 }
 
 void main() {
     vec2 p = v_coords * bar_size;
     vec4 color = background
         * coverage(p / pixel, bar_size / pixel, vec4(radius, radius, 0.0, 0.0) / pixel);
-    color = button(color, p, close, 0.0, glyphs.x, discs.x);
-    color = button(color, p, maximize, 1.0, glyphs.y, discs.y);
-    color = button(color, p, minimize, 2.0, glyphs.z, discs.z);
+    color = button(color, p, close, 0.0, glyphs.x, fills[0], rims[0], symbols[0]);
+    color = button(color, p, maximize, 1.0, glyphs.y, fills[1], rims[1], symbols[1]);
+    color = button(color, p, minimize, 2.0, glyphs.z, fills[2], rims[2], symbols[2]);
     color = color * alpha;
 
     gl_FragColor = debug_tinted(color);
