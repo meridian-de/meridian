@@ -144,6 +144,15 @@ impl<M> Button<M> {
         .shaped()
     }
 
+    pub(crate) fn on_toolbar(self) -> Self {
+        let button = if self.kind == Kind::Plain {
+            self.flat()
+        } else {
+            self
+        };
+        button.small()
+    }
+
     fn shaped(self) -> Self {
         let (height, radius) = if self.large {
             (LARGE, LARGE_RADIUS)
@@ -238,6 +247,18 @@ mod tests {
             assert!(hovered.is_some() && hovered != fill, "{hovered:?}");
             assert!(pressed.is_some() && pressed != fill && pressed != hovered);
         }
+    }
+
+    #[test]
+    fn a_toolbar_flattens_a_plain_button_and_keeps_a_suggested_one_filled() {
+        let style = style();
+        assert_eq!(fill(button("Cancel").on_toolbar()), None);
+        let save = View::from(button::<()>("Save").suggested().on_toolbar());
+        assert_eq!(save.layout.least[1], 28.0);
+        assert_eq!(
+            save.styled_in(&style).look.fill,
+            Some(style.accent.background.into())
+        );
     }
 
     #[test]

@@ -156,10 +156,11 @@ impl<M> Page<M> {
     }
 
     /// `button` at the toolbar's end, after those before it, on one
-    /// capsule with them and the main menu where that is beside them.
+    /// capsule with them and the main menu where that is beside them; flat
+    /// unless it is suggested or destructive.
     #[must_use]
     pub fn action(mut self, button: Button<M>) -> Self {
-        self.actions.push(button.flat().small().into());
+        self.actions.push(button.on_toolbar().into());
         self
     }
 }
@@ -244,10 +245,11 @@ impl<M> Body<M> {
     }
 
     /// `button` on the panel's top row, after those before it, on one
-    /// capsule with the main menu.
+    /// capsule with the main menu; flat unless it is suggested or
+    /// destructive.
     #[must_use]
     pub fn action(mut self, button: Button<M>) -> Self {
-        self.actions.push(button.flat().small().into());
+        self.actions.push(button.on_toolbar().into());
         self
     }
 
