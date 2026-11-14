@@ -64,6 +64,7 @@ const INTROSPECTION: &str = r#"<node>
 const INLINE_REPLY: &str = "inline-reply";
 
 const MOST_LINKS: usize = 2;
+const RING_BUZZ_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 /// The most notifications listed: past them the oldest go, as each is
 /// kept on disk and drawn in the list.
 const MOST_KEPT: usize = 100;
@@ -659,14 +660,17 @@ impl Notifications {
         if !quiet && (allowed.banners || notification.critical) {
             self.tell(Banner::Came(notification.id));
         }
-        if !quiet && allowed.sound && alerts::play(&hints) {
-            self.buzz(&notification);
+        // A call's ring is its sound, played by whoever rings: it makes
+        // none here, and buzzes all the same.
+        let rings = notification.critical && text("category", "category") == "call.incoming";
+        if !quiet && allowed.sound && (alerts::play(&hints) || rings) {
+            self.buzz(&notification, rings);
         }
         self.changed();
         Some(notification.id)
     }
 
-    fn buzz(&self, notification: &Notification) {
+    fn buzz(self: &Rc<Self>, notification: &Notification, rings: bool) {
         let off = self.dot_settings.as_ref().is_some_and(|settings| {
             settings
                 .strv(NO_VIBRATION)
@@ -677,8 +681,22 @@ impl Notifications {
             return;
         }
         if notification.critical {
-            self.urgent.set(Some(notification.id));
+            let id = notification.id;
+            self.urgent.set(Some(id));
             self.display.feel(Feel::Urgent);
+            if rings {
+                let weak = Rc::downgrade(self);
+                glib::timeout_add_local(RING_BUZZ_EVERY, move || {
+                    let Some(notifications) = weak.upgrade() else {
+                        return glib::ControlFlow::Break;
+                    };
+                    if notifications.urgent.get() != Some(id) {
+                        return glib::ControlFlow::Break;
+                    }
+                    notifications.display.feel(Feel::Urgent);
+                    glib::ControlFlow::Continue
+                });
+            }
         } else {
             self.display.feel(Feel::Notification);
         }

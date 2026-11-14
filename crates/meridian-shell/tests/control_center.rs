@@ -570,6 +570,7 @@ fn player(session: &Session, cover: &std::path::Path) -> Service {
 }
 
 struct Notifier {
+    id: u32,
     heard: Arc<Mutex<Vec<String>>>,
     main_loop: glib::MainLoop,
     thread: Option<thread::JoinHandle<()>>,
@@ -601,6 +602,28 @@ impl Notifier {
         actions: &[&str],
         critical: bool,
     ) -> Self {
+        Self::send_hinting(session, app, body, actions, critical, false)
+    }
+
+    fn send_ringing(session: &Session) -> Self {
+        Self::send_hinting(
+            session,
+            "Dialer",
+            "Calling",
+            &["decline", "Decline", "answer", "Answer"],
+            true,
+            true,
+        )
+    }
+
+    fn send_hinting(
+        session: &Session,
+        app: &str,
+        body: &str,
+        actions: &[&str],
+        critical: bool,
+        ringing: bool,
+    ) -> Self {
         const NAME: &str = "org.freedesktop.Notifications";
         const PATH: &str = "/org/freedesktop/Notifications";
         let heard = Arc::new(Mutex::new(Vec::new()));
@@ -623,7 +646,12 @@ impl Notifier {
                         gio::Cancellable::NONE,
                     )
                     .expect("the notifier connects");
-                    let hints = HashMap::from([("urgency", (u8::from(critical) + 1).to_variant())]);
+                    let mut hints =
+                        HashMap::from([("urgency", (u8::from(critical) + 1).to_variant())]);
+                    if ringing {
+                        hints.insert("category", "call.incoming".to_variant());
+                        hints.insert("suppress-sound", true.to_variant());
+                    }
                     let (id,): (u32,) = connection
                         .call_sync(
                             Some(NAME),
@@ -680,7 +708,7 @@ impl Notifier {
                     let mut sent = Some((sent, main_loop.clone()));
                     glib::idle_source_new(None, glib::Priority::DEFAULT, move || {
                         if let Some((sent, main_loop)) = sent.take() {
-                            let _ = sent.send(main_loop);
+                            let _ = sent.send((main_loop, id));
                         }
                         glib::ControlFlow::Break
                     })
@@ -689,8 +717,9 @@ impl Notifier {
                 })
                 .expect("the notifier's context made the default");
         });
-        let main_loop = sending.recv().expect("the notification sent");
+        let (main_loop, id) = sending.recv().expect("the notification sent");
         Self {
+            id,
             heard,
             main_loop,
             thread: Some(thread),
@@ -3991,6 +4020,38 @@ fn an_app_s_notifications_buzz_unless_set_not_to() {
     thread::sleep(Duration::from_millis(300));
     felt.extend(center.session.compositor().felt());
     assert_eq!(felt, ["notification"], "Chat's alone");
+}
+
+#[test]
+fn a_ringing_call_buzzes_on_until_it_is_answered() {
+    let center = Center::start();
+    center.session.compositor().fake(Fake::Motor(true));
+    let notifier = Notifier::send_ringing(&center.session);
+    let mut felt = Vec::new();
+    wait_felt(&center, &mut felt, |felt| felt.len() > 3);
+    assert!(felt.iter().all(|feel| feel == "urgent"), "{felt:?}");
+    // Answered, the phone takes its notification away.
+    center
+        .session
+        .session_bus()
+        .connect()
+        .call_sync(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "CloseNotification",
+            Some(&(notifier.id,).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+        .expect("the notification closed");
+    notifier.wait_heard("Closed 3");
+    let _ = center.session.compositor().felt();
+    thread::sleep(Duration::from_millis(3500));
+    let after = center.session.compositor().felt();
+    assert!(after.len() < 3, "buzzed on: {after:?}");
 }
 
 #[test]
