@@ -3220,6 +3220,7 @@ dependencies = [
  "meridian-modem",
  "meridian-pages",
  "meridian-paired",
+ "meridian-records",
  "meridian-tailscale",
  "meridian-testing",
  "meridian-text",
