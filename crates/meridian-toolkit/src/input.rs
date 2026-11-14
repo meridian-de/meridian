@@ -248,7 +248,9 @@ impl Fingers {
                 let (target, held) = if let Some(target) = reading_fingers(root, (x, y)) {
                     (target, Held::Touch)
                 } else {
-                    let target = linked(root, (x, y)).or_else(|| press_target(root, (x, y)))?;
+                    let target = linked(root, (x, y))
+                        .or_else(|| press_target(root, (x, y)))
+                        .or_else(|| backdrop(root, (x, y)))?;
                     let (node, _) = find(root, target, Frame::SURFACE)?;
                     let long = (node.handlers.carries.is_some() || holder(root, target).is_some())
                         .then_some(now + LONG_PRESS);
@@ -949,6 +951,13 @@ fn press_target<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     Some(inside.unwrap_or(pressed))
 }
 
+fn backdrop<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
+    let text = deepest(root, Frame::SURFACE, at, &|node| {
+        node.handlers.cursor.is_some() || matches!(node.shown, Shown::Entry(_))
+    });
+    id_of(root).filter(|_| root.handlers.backdrop && text.is_none())
+}
+
 fn scrollable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     deepest(root, Frame::SURFACE, at, &|node| {
         matches!(node.shown, Shown::Scroll(_))
@@ -1198,11 +1207,13 @@ fn moved<M>(
     };
     // A finger lifts what a view carries once held long, moving what
     // scrolls before that, as the pointer does at once.
+    let moves_window = node.handlers.moves_window || node.handlers.backdrop;
     let draggable = if node.handlers.carries.is_some() {
         press.by == Finger::Pointer || *held_long
     } else {
-        drags(root, node, press.from, press.at) || node.handlers.moves_window
+        drags(root, node, press.from, press.at) || moves_window
     };
+    let list_moves_window = list_moves_window(root, node, press.by, press.from);
     if *dragging {
         dragged(node, press, DragPhase::Moved, told);
     } else if far {
@@ -1215,7 +1226,7 @@ fn moved<M>(
             press.held = Held::Lifted(Rc::new(Cell::new(false)));
             return Some(Away::Opens(pulled));
         }
-        if draggable && node.handlers.drag.is_none() && node.handlers.moves_window {
+        if draggable && node.handlers.drag.is_none() && moves_window {
             // The compositor has the press from here on.
             press.held = Held::Lifted(Rc::new(Cell::new(false)));
             return Some(Away::Window);
@@ -1244,20 +1255,32 @@ fn moved<M>(
                 press.held = Held::Lifted(turned_down);
                 return Some(Away::Lift(lift));
             }
-        } else {
-            scroll_with(root, press, at, now);
+        } else if !scroll_with(root, press, at, now) && list_moves_window {
+            press.held = Held::Lifted(Rc::new(Cell::new(false)));
+            return Some(Away::Window);
         }
     }
     None
 }
 
-fn scroll_with<M>(root: &mut Node<M>, press: &mut Press, at: Instant, now: Instant) {
+/// Whether a press of `by` come down `from` there on the list `node`, with
+/// nothing under it taking it, moves the window: the pointer scrolls no
+/// list by dragging it, so on a window it moves the window as the rest of
+/// its backdrop does.
+fn list_moves_window<M>(root: &Node<M>, node: &Node<M>, by: Finger, from: (f32, f32)) -> bool {
+    by == Finger::Pointer
+        && root.handlers.backdrop
+        && matches!(node.shown, Shown::Scroll(_))
+        && pressable(root, from).is_none()
+}
+
+fn scroll_with<M>(root: &mut Node<M>, press: &mut Press, at: Instant, now: Instant) -> bool {
     let Some((scroll, axis)) = scroller(root, press.target) else {
-        return;
+        return false;
     };
     let Some(scrolled) = scrolled(root, scroll).filter(|scrolled| dragged_by(scrolled, press.by))
     else {
-        return;
+        return false;
     };
     if let Some(paged) = &mut scrolled.paged {
         paged.held = true;
@@ -1272,6 +1295,7 @@ fn scroll_with<M>(root: &mut Node<M>, press: &mut Press, at: Instant, now: Insta
         offset,
         recent: vec![(at, took)],
     };
+    true
 }
 
 fn shuts<M>(root: &Node<M>, press: &Press) -> bool {

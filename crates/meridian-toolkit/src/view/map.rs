@@ -209,6 +209,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         opens_menu: handlers.opens_menu,
         cursor: handlers.cursor,
         moves_window: handlers.moves_window,
+        backdrop: handlers.backdrop,
         shut_by: handlers.shut_by,
         opens: handlers.opens,
         window: handlers.window,

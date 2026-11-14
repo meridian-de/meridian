@@ -315,10 +315,12 @@ impl<M: 'static> Surface<M> {
 
 /// A window as `options` say, known among the component's others by
 /// `key`. Meridian frames it, draws its shadow and rounds its corners; its
-/// view draws the rest, a title bar moving it among that. It is filled in
-/// the window's color unless its view has a fill or glass of its own.
+/// view draws the rest. Dragged where nothing in its view takes the press,
+/// nor a text field is, it moves. It is filled in the window's color
+/// unless its view has a fill or glass of its own.
 pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl Into<View<M>>) -> Surface<M> {
-    let root = root.into();
+    let mut root = root.into();
+    root.handlers.backdrop = true;
     Surface {
         key: Key::of(key),
         role: Role::Window(options),

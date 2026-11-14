@@ -4411,6 +4411,102 @@ fn a_window_moves_by_its_title_bar_grows_by_its_button_and_closes_when_asked() {
         .unwrap();
 }
 
+#[derive(Default)]
+struct Backdrop {
+    presses: usize,
+}
+
+impl Component for Backdrop {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.presses += 1;
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        let options = WindowOptions {
+            title: "Backdrop".to_owned(),
+            app_id: "org.example.Backdrop".to_owned(),
+            size: (400, 300),
+            ..WindowOptions::default()
+        };
+        let lines = (0..30).map(|at| label(format!("Line {at}")));
+        vec![window(
+            "main",
+            options,
+            column![
+                empty().least(0.0, 40.0).fill(BLUE).on_press(()),
+                entry("Some text").least(0.0, 40.0),
+                scroll(Axis::Down, column(lines)).least(0.0, 100.0),
+            ],
+        )]
+    }
+}
+
+#[test]
+fn a_window_moves_by_what_takes_no_presses_and_not_by_controls_or_text() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Backdrop::default());
+            let mut id = None;
+            run_until("the window", || {
+                id = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == "org.example.Backdrop")
+                    .map(|window| window.id);
+                id.is_some()
+            });
+            let id = id.unwrap();
+            compositor.move_window(id, 100, 100);
+            run_until("drawn there", || {
+                compositor.window(id).x == 100
+                    && compositor.screenshot().pixel(150, 110) == [0, 0, 0xFF]
+            });
+            // Dragged by 60 across and 40 down from a point in the window.
+            let drag = |x: i32, y: i32| {
+                let at = compositor.window(id);
+                compositor.press(at.x + x, at.y + y);
+                display.roundtrip();
+                run_until("pressed", || true);
+                compositor.move_pointer(at.x + x + 20, at.y + y + 10);
+                display.roundtrip();
+                run_until("dragging", || true);
+                compositor.move_pointer(at.x + x + 60, at.y + y + 40);
+                compositor.release();
+                display.roundtrip();
+                compositor.settle();
+                run_until("let go", || true);
+            };
+            let place = || {
+                let at = compositor.window(id);
+                (at.x, at.y)
+            };
+
+            drag(200, 250);
+            run_until("moved by its empty room", || place() == (160, 140));
+            drag(200, 160);
+            run_until("moved by its list", || place() == (220, 180));
+            drag(200, 20);
+            drag(200, 60);
+            assert_eq!(place(), (220, 180), "a control or text moved it");
+            assert_eq!(app.with(|backdrop| backdrop.presses), 0);
+
+            compositor.click(place().0 + 200, place().1 + 250);
+            compositor.click(place().0 + 200, place().1 + 250);
+            compositor.settle();
+            assert!(
+                !compositor.window(id).maximized,
+                "a double click maximized it"
+            );
+        })
+        .unwrap();
+}
+
 #[test]
 fn a_window_on_a_phone_is_told_it_stays_maximized() {
     let session = Session::builder()
