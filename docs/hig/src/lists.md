@@ -50,6 +50,23 @@ A page of groups stands in one column that grows to
 {{#include values.txt:content-most}} and no wider, so a wide window does not
 stretch a row's title away from its switch.
 
+## Choosing rows
+
+Rows can be chosen to act on several at once, as contacts to share or
+delete. While rows are being chosen, each shows a check at its start and a
+chosen row is tinted in the accent; pressing a row chooses it or lets it go
+rather than opening it. The page's title counts what is chosen, as
+"3 Selected", and its toolbar holds Select All and Done.
+
+What can be done with the rows chosen floats at the bottom of the page, on
+a pill of glass {{#include values.txt:pill}} tall,
+{{#include values.txt:pill-bottom}} above the window's bottom and
+{{#include values.txt:pill-sides}} from its sides, up to
+{{#include values.txt:pill-most}} wide. Each action is a symbol over its
+name, spread evenly along it; one that loses what is chosen is red, and one
+that does not apply to what is chosen, as merging a single contact, is dim
+and cannot be pressed. The end of the page scrolls out from under the pill.
+
 ## Long lists
 
 A long list sorted by name, as contacts, can have an index down its side:

@@ -4,13 +4,14 @@
 
 use std::rc::Rc;
 
-use meridian_style::Tier;
+use meridian_style::{DISABLED, Tier};
 
 use crate::{
     access::Role,
     button::{button, icon_button},
     controls,
     i18n::gettext,
+    paint,
     view::{
         Align, Axis, LARGE_TITLE_FONT, Paint, Sides, TITLE_FONT, View, Widget, icon, label, pages,
         scroll,
@@ -32,6 +33,16 @@ pub(crate) const TAB_CLOSE: f32 = 26.0;
 pub(crate) const INDEX_WIDTH: f32 = 20.0;
 pub(crate) const INDEX_MARK: f32 = 16.0;
 pub(crate) const CRUMB_ARROW: f32 = 12.0;
+/// The pill of actions on what is chosen: how tall, how far from a
+/// window's sides and bottom, how wide at most, how far its actions are
+/// inside its ends, and how large their symbols are.
+pub(crate) const PILL: f32 = 60.0;
+pub(crate) const PILL_SIDES: f32 = 14.0;
+pub(crate) const PILL_BOTTOM: f32 = 30.0;
+pub(crate) const PILL_MOST: f32 = 420.0;
+pub(crate) const PILL_ROOM: f32 = 10.0;
+pub(crate) const PILL_SYMBOL: f32 = 18.0;
+const PILL_FONT: &str = "Adwaita Sans SemiBold 9";
 
 /// `stacked` pages shown one over another, the last on top. Each one
 /// pushed has a back button at its top left; it, a finger or the pointer
@@ -163,6 +174,93 @@ pub fn capsule<M>(buttons: impl IntoIterator<Item = impl Into<View<M>>>) -> View
         crate::row(buttons).margin(Sides::all(CAPSULE_ROOM))
     ])
     .radius(crate::button::SMALL / 2.0 + CAPSULE_ROOM)
+}
+
+/// An action on what is chosen in a list, on its [`action_pill`].
+pub struct PillAction<M> {
+    symbol: String,
+    name: String,
+    pressed: Option<M>,
+    destructive: bool,
+}
+
+impl<M> PillAction<M> {
+    /// `name` under the symbolic icon `symbol`, telling `pressed`; with
+    /// none it cannot be pressed, as merging one contact.
+    pub fn new(symbol: impl Into<String>, name: impl Into<String>, pressed: Option<M>) -> Self {
+        Self {
+            symbol: symbol.into(),
+            name: name.into(),
+            pressed,
+            destructive: false,
+        }
+    }
+
+    /// One that loses what is chosen, in red.
+    #[must_use]
+    pub fn destructive(self) -> Self {
+        Self {
+            destructive: true,
+            ..self
+        }
+    }
+}
+
+/// What can be done with what is chosen in a list while it is being
+/// chosen: each of `actions` a symbol over its name, spread along a pill
+/// of glass floating at the bottom of the page.
+pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<M> {
+    let actions = actions.into_iter().enumerate().map(|(at, action)| {
+        let shown = crate::column![
+            icon(action.symbol, PILL_SYMBOL).align(Align::Center, Align::Center),
+            label(action.name.clone())
+                .font(PILL_FONT)
+                .ellipsize()
+                .align(Align::Center, Align::Center),
+        ]
+        .spacing(3.0)
+        .align(Align::Fill, Align::Center);
+        let item = crate::overlay![shown]
+            .least(0.0, PILL - 2.0 * CAPSULE_ROOM)
+            .radius(PILL / 2.0 - CAPSULE_ROOM)
+            .expand(true, false)
+            .role(Role::Button)
+            .accessible_name(action.name)
+            .key(("action", at));
+        let item = if action.destructive {
+            item.foreground(paint::DESTRUCTIVE_TEXT)
+        } else {
+            item
+        };
+        match action.pressed {
+            Some(pressed) => item
+                .hovered_fill(Paint::Current(0.1))
+                .pressed_fill(Paint::Current(0.2))
+                .on_press(pressed),
+            None => item.sensitive(false).opacity(DISABLED),
+        }
+    });
+    over_page(crate::overlay![
+        crate::row(actions)
+            .homogeneous()
+            .align(Align::Fill, Align::Center)
+            .margin(Sides {
+                left: PILL_ROOM,
+                right: PILL_ROOM,
+                ..Sides::default()
+            })
+    ])
+    .least(0.0, PILL)
+    .radius(PILL / 2.0)
+    .role(Role::Group)
+    .clamp(PILL_MOST, PILL_MOST)
+    .align(Align::Fill, Align::End)
+    .margin(Sides {
+        top: PILL_SIDES,
+        right: PILL_SIDES,
+        bottom: PILL_BOTTOM,
+        left: PILL_SIDES,
+    })
 }
 
 fn over_page<M>(bar: impl Into<View<M>>) -> View<M> {

@@ -22,7 +22,7 @@ use crate::{
     display::Display,
     i18n::gettext,
     menu::{MenuItem, menu},
-    navigation::{capsule, large_title},
+    navigation::{self, PillAction, capsule, large_title},
     paint,
     preferences::{ButtonLayout, WindowButton},
     shortcuts::{ShortcutSection, shortcuts_dialog},
@@ -117,6 +117,7 @@ pub struct Page<M> {
     actions: Vec<View<M>>,
     pinned: Option<View<M>>,
     placed: Option<Rc<dyn Fn(Placed) -> M>>,
+    pill: Option<View<M>>,
 }
 
 impl<M> Page<M> {
@@ -132,6 +133,7 @@ impl<M> Page<M> {
             actions: Vec::new(),
             pinned: None,
             placed: None,
+            pill: None,
         }
     }
 
@@ -191,6 +193,15 @@ impl<M> Page<M> {
     #[must_use]
     pub fn action(mut self, button: Button<M>) -> Self {
         self.actions.push(button.on_toolbar().into());
+        self
+    }
+
+    /// `actions` on what is chosen on the page, on its
+    /// [`navigation::action_pill`] at its bottom; what the page scrolls
+    /// keeps room after it to come out from under the pill.
+    #[must_use]
+    pub fn action_pill(mut self, actions: impl IntoIterator<Item = PillAction<M>>) -> Self {
+        self.pill = Some(navigation::action_pill(actions).key("pill"));
         self
     }
 }
@@ -566,7 +577,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         .align(Align::Fill, Align::Start)
         .key("toolbar");
         let content = if page.scrolled {
-            self.scrolled(page.content, page.title, large)
+            let below = if page.pill.is_some() {
+                navigation::PILL + navigation::PILL_BOTTOM
+            } else {
+                0.0
+            };
+            self.scrolled(page.content, page.title, large, below)
         } else {
             page.content
         };
@@ -580,10 +596,16 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 ..Sides::default()
             })
         });
-        let shown = crate::overlay![content.expand(true, true), ..pinned, band(), bar]
-            .expand(true, true)
-            .clip()
-            .fill(paint::WINDOW);
+        let shown = crate::overlay![
+            content.expand(true, true),
+            ..pinned,
+            band(),
+            bar,
+            ..page.pill
+        ]
+        .expand(true, true)
+        .clip()
+        .fill(paint::WINDOW);
         match back {
             Some(back) => shown
                 .shortcut("Escape", back.clone())
@@ -698,7 +720,13 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .into()
     }
 
-    fn scrolled(&self, content: View<M>, title: Option<String>, large: Option<String>) -> View<M> {
+    fn scrolled(
+        &self,
+        content: View<M>,
+        title: Option<String>,
+        large: Option<String>,
+        below: f32,
+    ) -> View<M> {
         let top = if large.is_some() {
             TOOLBAR
         } else {
@@ -713,6 +741,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         });
         let column = crate::column![..heading, content].margin(Sides {
             top,
+            bottom: below,
             ..Sides::default()
         });
         // Its bar keeps clear of the toolbar and the window's corner.

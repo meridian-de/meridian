@@ -311,3 +311,15 @@ ANCHOR_END: tab-widths
 ANCHOR: status-width
 360 px
 ANCHOR_END: status-width
+ANCHOR: pill
+60 px
+ANCHOR_END: pill
+ANCHOR: pill-bottom
+30 px
+ANCHOR_END: pill-bottom
+ANCHOR: pill-sides
+14 px
+ANCHOR_END: pill-sides
+ANCHOR: pill-most
+420 px
+ANCHOR_END: pill-most

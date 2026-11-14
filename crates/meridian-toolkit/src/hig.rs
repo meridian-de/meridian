@@ -107,6 +107,7 @@ fn cited() -> Cited {
     layout(&mut cited);
     controls(&mut cited);
     containers(&mut cited);
+    pill(&mut cited);
     cited
 }
 
@@ -303,6 +304,30 @@ fn controls(cited: &mut Cited) {
         "window-button-spacing",
         "Room between a window's own buttons",
         px(crate::window_buttons::SPACING),
+    );
+}
+
+fn pill(cited: &mut Cited) {
+    use crate::navigation;
+    cited.value(
+        "pill",
+        "How tall the pill of actions on what is chosen is",
+        px(navigation::PILL),
+    );
+    cited.value(
+        "pill-bottom",
+        "How far the pill of actions is from a window's bottom",
+        px(navigation::PILL_BOTTOM),
+    );
+    cited.value(
+        "pill-sides",
+        "How far the pill of actions keeps from a window's sides",
+        px(navigation::PILL_SIDES),
+    );
+    cited.value(
+        "pill-most",
+        "How wide the pill of actions grows at most",
+        px(navigation::PILL_MOST),
     );
 }
 

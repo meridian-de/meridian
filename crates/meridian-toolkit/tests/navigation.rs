@@ -1,7 +1,8 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
-    Surface, Widget, empty, index_bar, layer, navigation, path_bar, tab_bar, view_switcher,
+    PillAction, Surface, Widget, action_pill, empty, index_bar, layer, navigation, path_bar,
+    tab_bar, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -260,4 +261,83 @@ fn a_letter_is_picked_by_the_pointer_and_by_a_finger_along_them() {
             });
         })
         .unwrap();
+}
+
+struct Chosen {
+    width: u32,
+    pressed: Vec<&'static str>,
+}
+
+impl Component for Chosen {
+    type Message = &'static str;
+
+    fn update(&mut self, pressed: &'static str) {
+        self.pressed.push(pressed);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<&'static str>> {
+        let pill = action_pill([
+            PillAction::new("send-to-symbolic", "Share", Some("share")),
+            PillAction::new("list-add-symbolic", "Merge", None),
+            PillAction::new("user-trash-symbolic", "Delete", Some("delete")).destructive(),
+        ]);
+        let options = LayerOptions {
+            size: (self.width, 600),
+            ..options()
+        };
+        vec![layer("pill", options, pill)]
+    }
+}
+
+fn pill_pressed(width: u32, at: &[(i32, i32)], told: usize) -> Vec<&'static str> {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let bare = compositor.screenshot();
+            let display =
+                Display::from_socket(compositor.connect()).expect("the session's display");
+            let app = App::new(&display, |_| Chosen {
+                width,
+                pressed: Vec::new(),
+            });
+            let (x, y) = (
+                i32::try_from(width / 2).expect("a surface's width"),
+                600 - 30 - 30,
+            );
+            run_until("the pill", || {
+                compositor.screenshot().pixel(x, y) != bare.pixel(x, y)
+            });
+            for &(x, y) in at {
+                compositor.click(x, y);
+            }
+            run_until("the actions", || {
+                app.with(|chosen| chosen.pressed.len()) == told
+            });
+            app.with(|chosen| chosen.pressed.clone())
+        })
+        .expect("the thread's own loop")
+}
+
+#[test]
+fn the_actions_on_what_is_chosen_spread_along_the_bottom_of_a_narrow_window() {
+    // 14 from each side and 10 inside its ends, the pill's three actions
+    // share 312 of 360; its middle is 30 above the bottom and 30 more.
+    let middle = 600 - 30 - 30;
+    let told = pill_pressed(360, &[(76, middle), (180, middle), (284, middle)], 2);
+    assert_eq!(told, ["share", "delete"]);
+}
+
+#[test]
+fn the_pill_keeps_to_its_width_in_the_middle_of_a_wide_window() {
+    // 420 wide in the middle of 800: from 190 to 610, its actions a third
+    // of the 400 inside its ends each.
+    let middle = 600 - 30 - 30;
+    let told = pill_pressed(
+        800,
+        &[(100, middle), (200 + 66, middle), (610 - 76, middle)],
+        2,
+    );
+    assert_eq!(told, ["share", "delete"]);
 }

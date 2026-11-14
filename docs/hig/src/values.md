@@ -79,3 +79,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `status-icon` | 64 px | A status page's icon |
 | `tab-widths` | 120 px to 220 px | How wide a tab is, from its least to its most |
 | `status-width` | 360 px | How wide a status page's words run at most |
+| `pill` | 60 px | How tall the pill of actions on what is chosen is |
+| `pill-bottom` | 30 px | How far the pill of actions is from a window's bottom |
+| `pill-sides` | 14 px | How far the pill of actions keeps from a window's sides |
+| `pill-most` | 420 px | How wide the pill of actions grows at most |

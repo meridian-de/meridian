@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    About, App, AppWindow, AppWindowMessage, Body, Component, Context, Display, Page, Placed,
-    Sender, Surface, Widget, WindowOptions, empty,
+    About, App, AppWindow, AppWindowMessage, Body, Component, Context, Display, Page, PillAction,
+    Placed, Sender, Surface, Widget, WindowOptions, column, empty,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -491,6 +491,72 @@ fn a_page_keeps_a_view_pinned_under_its_toolbar_and_tells_where_its_scroll_is() 
             compositor.scroll(0.0, 3.0);
             run_until("the strip still there scrolled", || {
                 blue(pixel(250, 72)) && green(pixel(250, 300))
+            });
+        })
+        .expect("the test's own loop");
+}
+
+struct Choosing {
+    window: AppWindow,
+}
+
+impl Component for Choosing {
+    type Message = AppWindowMessage;
+
+    fn update(&mut self, message: AppWindowMessage) {
+        self.window.update(message);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<AppWindowMessage>> {
+        let options = WindowOptions {
+            title: "Choosing".to_owned(),
+            app_id: "org.example.Choosing".to_owned(),
+            size: (500, 600),
+            ..WindowOptions::default()
+        };
+        let content = column![
+            empty().fill(GREEN).least(0.0, 2000.0),
+            empty().fill(RED).least(0.0, 20.0),
+        ];
+        let page = Page::scrolled(content)
+            .title("Choosing")
+            .action_pill([PillAction::new("user-trash-symbolic", "Delete", None)]);
+        vec![self.window.window(
+            "main",
+            options,
+            Body::page(page),
+            |message| message,
+            AppWindowMessage::Dismissed,
+        )]
+    }
+}
+
+#[test]
+fn the_end_of_a_page_scrolls_out_from_under_its_pill() {
+    let session = Session::builder().size(1000, 800).start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display =
+                Display::from_socket(compositor.connect()).expect("a connection to the session");
+            let _app = App::new(&display, |sender| Choosing {
+                window: AppWindow::new(&display, About::default(), &sender, |message| message),
+            });
+            run_until("the window", || !compositor.windows().is_empty());
+            let id = compositor.windows()[0].id;
+            let pixel = |x: i32, y: i32| {
+                let at = compositor.window(id);
+                compositor.screenshot().pixel(at.x + x, at.y + y)
+            };
+            run_until("the page", || green(pixel(250, 300)));
+            let at = compositor.window(id);
+            compositor.move_pointer(at.x + 250, at.y + 300);
+            // The pill is 60 tall and 30 above the bottom: scrolled to its
+            // end, the strip ends above it.
+            run_until("the strip over the pill", || {
+                compositor.scroll(0.0, 10.0);
+                red(pixel(250, 600 - 90 - 10))
             });
         })
         .expect("the test's own loop");

@@ -4,10 +4,10 @@
 mod pages;
 
 use meridian_toolkit::{
-    About, Align, Answer, AppWindow, AppWindowMessage, Body, Component, Context, Display, Program,
-    Secret, Sender, Sides, Sorted, Surface, TITLE_FONT, View, Widget, WindowOptions, alert, button,
-    column, dialog, icon, icon_button, label, overlay, shade, sidebar, sidebar_item, sidebar_title,
-    toast,
+    About, Align, Answer, AppWindow, AppWindowMessage, Body, Component, Context, Display,
+    PillAction, Program, Secret, Sender, Sides, Sorted, Surface, TITLE_FONT, View, Widget,
+    WindowOptions, alert, button, column, dialog, icon, icon_button, label, overlay, shade,
+    sidebar, sidebar_item, sidebar_title, toast,
 };
 
 const ID: &str = "org.meridian.ToolkitDemo";
@@ -98,6 +98,8 @@ pub enum Message {
     Dialog(bool),
     Banner(bool),
     Sort(Sorted),
+    Choose(usize),
+    ChosenDone(&'static str),
 }
 
 /// What every page shows, as it was last left.
@@ -129,6 +131,7 @@ pub struct Demo {
     pub(crate) made_tabs: usize,
     pub(crate) banner: bool,
     pub(crate) sorted: Sorted,
+    pub(crate) chosen: [bool; 3],
 }
 
 impl Demo {
@@ -168,6 +171,7 @@ impl Demo {
             tab: 0,
             made_tabs: 0,
             banner: false,
+            chosen: [false; 3],
             sorted: Sorted {
                 column: 0,
                 ascending: true,
@@ -306,6 +310,12 @@ impl Component for Demo {
             Message::Dialog(open) => self.dialog = open,
             Message::Banner(shown) => self.banner = shown,
             Message::Sort(sorted) => self.sorted = sorted,
+            Message::Choose(at) => self.chosen[at] = !self.chosen[at],
+            Message::ChosenDone(done) => {
+                let count = self.chosen.iter().filter(|&&chosen| chosen).count();
+                self.told = Some(format!("{count} {done}"));
+                self.chosen = [false; 3];
+            }
         }
     }
 
@@ -318,6 +328,29 @@ impl Component for Demo {
         let page = meridian_toolkit::Page::scrolled(self.page(self.open))
             .title(self.open.title())
             .action(details);
+        let chosen = self.chosen.iter().filter(|&&chosen| chosen).count();
+        let page = if self.open == Page::Lists && chosen > 0 {
+            page.action_pill([
+                PillAction::new(
+                    "send-to-symbolic",
+                    "Share",
+                    Some(Message::ChosenDone("shared")),
+                ),
+                PillAction::new(
+                    "insert-link-symbolic",
+                    "Merge",
+                    (chosen > 1).then_some(Message::ChosenDone("merged")),
+                ),
+                PillAction::new(
+                    "user-trash-symbolic",
+                    "Delete",
+                    Some(Message::ChosenDone("deleted")),
+                )
+                .destructive(),
+            ])
+        } else {
+            page
+        };
         let body = Body::sidebar(self.sidebar(), page)
             .info(self.details())
             .over(self.over());

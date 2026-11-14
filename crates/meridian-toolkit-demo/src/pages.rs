@@ -203,9 +203,30 @@ impl Demo {
                 ),
             ],
         );
+        let choosing = boxed_list(
+            false,
+            None,
+            ["Ana Lima", "Bruno Costa", "Clinic"]
+                .into_iter()
+                .enumerate()
+                .map(|(at, name)| {
+                    let chosen = self.chosen[at];
+                    let row = action_row(name, "", [check(chosen)], [], Some(Message::Choose(at)));
+                    if chosen {
+                        row.fill(paint::ACCENT.opacity(0.15))
+                    } else {
+                        row
+                    }
+                }),
+        );
         vec![
             group("Rows", "", [plain]),
             group("Rows Holding Controls", "", [holding]),
+            group(
+                "Choosing",
+                "What can be done with the rows chosen floats at the bottom",
+                [choosing],
+            ),
         ]
     }
 
