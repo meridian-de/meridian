@@ -152,12 +152,14 @@ const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 enum Shown {
     Window(AppWindowMessage),
     Back,
+    New,
 }
 
 struct Sided {
     window: AppWindow,
     list: bool,
     open: bool,
+    new: u32,
 }
 
 impl Component for Sided {
@@ -167,6 +169,7 @@ impl Component for Sided {
         match shown {
             Shown::Window(message) => self.window.update(message),
             Shown::Back => self.open = false,
+            Shown::New => self.new += 1,
         }
     }
 
@@ -183,7 +186,8 @@ impl Component for Sided {
             Body::list(side, self.open.then(page), Shown::Back)
         } else {
             Body::sidebar(side, page())
-        };
+        }
+        .shortcut("<Control>n", Shown::New);
         vec![
             self.window
                 .window("main", options, body, Shown::Window, Shown::Back),
@@ -203,6 +207,7 @@ fn sided(list: bool, check: impl FnOnce(&meridian_testing::Compositor, &App<Side
                 window: AppWindow::new(&display, About::default(), &sender, Shown::Window),
                 list,
                 open: true,
+                new: 0,
             });
             let mut id = None;
             run_until("the window", || {
@@ -260,7 +265,7 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
 }
 
 #[test]
-fn a_list_is_a_narrow_windows_first_page_and_what_opens_goes_back_to_it() {
+fn a_list_is_a_narrow_windows_first_page_and_what_opens_goes_back_to_it_keeping_shortcuts() {
     sided(true, |compositor, app| {
         let id = compositor.windows()[0].id;
         let pixel = |x: i32, y: i32| {
@@ -273,6 +278,10 @@ fn a_list_is_a_narrow_windows_first_page_and_what_opens_goes_back_to_it() {
         compositor.resize_window(id, 600, 600);
         run_until("what is open over the list", || {
             app.with(|sided| sided.window.narrow()) && green(pixel(100, 300))
+        });
+        compositor.chord(&["Control_L", "n"]);
+        run_until("the window's shortcut over the list", || {
+            app.with(|sided| sided.new) == 1
         });
         compositor.tap("Escape");
         run_until("back at the list", || {

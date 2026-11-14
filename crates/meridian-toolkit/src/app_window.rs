@@ -181,6 +181,7 @@ pub struct Body<M> {
     over: Vec<View<M>>,
     actions: Vec<View<M>>,
     keys: Option<Keys<M>>,
+    shortcuts: Vec<(String, M)>,
 }
 
 type Keys<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
@@ -195,6 +196,7 @@ impl<M> Body<M> {
             over: Vec::new(),
             actions: Vec::new(),
             keys: None,
+            shortcuts: Vec::new(),
         }
     }
 
@@ -208,6 +210,7 @@ impl<M> Body<M> {
             over: Vec::new(),
             actions: Vec::new(),
             keys: None,
+            shortcuts: Vec::new(),
         }
     }
 
@@ -225,6 +228,7 @@ impl<M> Body<M> {
             over: Vec::new(),
             actions: Vec::new(),
             keys: None,
+            shortcuts: Vec::new(),
         }
     }
 
@@ -250,6 +254,14 @@ impl<M> Body<M> {
     #[must_use]
     pub fn action(mut self, button: Button<M>) -> Self {
         self.actions.push(button.on_toolbar().into());
+        self
+    }
+
+    /// `message` told by `accelerator` whatever the window shows, a page
+    /// pushed over the list too.
+    #[must_use]
+    pub fn shortcut(mut self, accelerator: &str, message: M) -> Self {
+        self.shortcuts.push((accelerator.to_owned(), message));
         self
     }
 
@@ -682,6 +694,7 @@ impl AppWindow {
             over,
             actions,
             keys,
+            shortcuts,
         } = body;
         let chrome = Chrome {
             window: self,
@@ -757,6 +770,11 @@ impl AppWindow {
             Some(keys) => root.on_key(move |keystroke| keys(keystroke)),
             None => root,
         };
+        let root = shortcuts
+            .into_iter()
+            .fold(root, |root, (accelerator, message)| {
+                root.shortcut(&accelerator, message)
+            });
         let state = Rc::clone(&told);
         let mobile = Rc::clone(&told);
         window(key, options, root)
