@@ -18,7 +18,7 @@ use crate::{
     locked::Locked,
     modem::{self, Modem},
     notices::{self, DIALER, MESSAGES, Notice},
-    sound::{Asked, Heard, Sound},
+    sound::{Asked, Heard, Now, Sound},
 };
 
 const AUDIO: &str = "org.meridian.Audio";
@@ -50,7 +50,7 @@ pub struct Phone {
     calls: RefCell<Vec<Live>>,
     receiving: RefCell<HashMap<String, gio::SignalSubscription>>,
     sound: RefCell<Option<Sound>>,
-    heard: Cell<(bool, bool, bool)>,
+    heard: Cell<Now>,
     ringing: Cell<bool>,
     locked: Cell<bool>,
     reading: RefCell<HashMap<String, String>>,
@@ -256,7 +256,7 @@ impl Phone {
     }
 
     fn status(&self) -> Status {
-        let (can_speak, speaker, muted) = self.heard.get();
+        let heard = self.heard.get();
         Status {
             modem: self
                 .modem
@@ -269,9 +269,10 @@ impl Phone {
                 .iter()
                 .map(|live| live.call.clone())
                 .collect(),
-            can_speak,
-            speaker,
-            muted,
+            can_speak: heard.can_speak,
+            speaker: heard.speaker,
+            can_mute: heard.can_mute,
+            muted: heard.muted,
         }
     }
 
@@ -291,7 +292,7 @@ impl Phone {
             self.sound.replace(Some(Sound::start(told)));
         } else if !calls && self.sound.borrow().is_some() {
             self.sound.replace(None);
-            self.heard.set((false, false, false));
+            self.heard.set(Now::default());
         }
         let rings = self
             .calls
@@ -332,14 +333,10 @@ impl Phone {
 
     fn heard(self: &Rc<Self>, heard: &Heard) {
         match *heard {
-            Heard::Now {
-                can_speak,
-                speaker,
-                muted,
-            } => self.heard.set((can_speak, speaker, muted)),
+            Heard::Now(now) => self.heard.set(now),
             // The call goes on without the sound server, as its speech never
             // passes through it.
-            Heard::Lost(_) => self.heard.set((false, false, false)),
+            Heard::Lost(_) => self.heard.set(Now::default()),
         }
         self.changed();
     }

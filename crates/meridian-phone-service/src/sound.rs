@@ -56,16 +56,20 @@ pub enum Asked {
     Muted(bool),
 }
 
+/// Whether the call can play from the speaker now, and does, and whether
+/// the microphone can be muted, and is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Now {
+    pub can_speak: bool,
+    pub speaker: bool,
+    pub can_mute: bool,
+    pub muted: bool,
+}
+
 /// What the thread tells.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heard {
-    /// Whether the call can play from the speaker now, and does, and
-    /// whether the microphone is muted.
-    Now {
-        can_speak: bool,
-        speaker: bool,
-        muted: bool,
-    },
+    Now(Now),
     /// The sound server cannot be reached: nothing more is heard.
     Lost(String),
 }
@@ -343,7 +347,7 @@ impl Calls {
     }
 
     fn settle(&mut self) {
-        let (mut can_speak, mut speaker, mut muted) = (false, false, false);
+        let mut heard = Now::default();
         let now = Instant::now();
         let mut asked = None;
         for (&id, card) in &self.cards {
@@ -351,7 +355,7 @@ impl Calls {
                 continue;
             }
             if let Some(input) = card.input() {
-                muted = input.muted;
+                (heard.can_mute, heard.muted) = (true, input.muted);
                 if input.muted != self.muted {
                     card.mute(input, self.muted);
                 }
@@ -360,7 +364,7 @@ impl Calls {
                 continue;
             };
             let on = card.current == Some(on_speaker);
-            (can_speak, speaker) = (true, on);
+            (heard.can_speak, heard.speaker) = (true, on);
             let wanted = match (self.speaker, on) {
                 (true, false) => on_speaker,
                 (false, true) => other,
@@ -377,11 +381,7 @@ impl Calls {
         if asked.is_some() {
             self.asked_card = asked;
         }
-        let heard = Heard::Now {
-            can_speak,
-            speaker,
-            muted,
-        };
+        let heard = Heard::Now(heard);
         if self.heard.as_ref() != Some(&heard) {
             self.heard = Some(heard.clone());
             let _ = self.told.try_send(heard);

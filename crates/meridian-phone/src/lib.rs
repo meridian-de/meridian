@@ -15,7 +15,7 @@ pub const INTERFACE: &str = "org.meridian.Phone";
 pub const INTROSPECTION: &str = r#"<node>
   <interface name="org.meridian.Phone">
     <method name="Status">
-      <arg name="status" type="(ba(ssbuxx)bbb)" direction="out"/>
+      <arg name="status" type="(ba(ssbuxx)bbbb)" direction="out"/>
     </method>
     <method name="Dial">
       <arg name="number" type="s" direction="in"/>
@@ -47,7 +47,7 @@ pub const INTROSPECTION: &str = r#"<node>
       <arg name="number" type="s" direction="in"/>
     </method>
     <signal name="Changed">
-      <arg name="status" type="(ba(ssbuxx)bbb)"/>
+      <arg name="status" type="(ba(ssbuxx)bbbb)"/>
     </signal>
   </interface>
 </node>"#;
@@ -169,12 +169,13 @@ pub struct Status {
     /// Whether the call can play from the speaker, and does.
     pub can_speak: bool,
     pub speaker: bool,
-    /// Whether the microphone is kept from the call.
+    /// Whether the microphone can be kept from the call, and is.
+    pub can_mute: bool,
     pub muted: bool,
 }
 
 /// The status as it goes over the bus.
-pub type WireStatus = (bool, Vec<WireCall>, bool, bool, bool);
+pub type WireStatus = (bool, Vec<WireCall>, bool, bool, bool, bool);
 
 impl Status {
     pub fn wire(&self) -> WireStatus {
@@ -183,16 +184,18 @@ impl Status {
             self.calls.iter().map(Call::wire).collect(),
             self.can_speak,
             self.speaker,
+            self.can_mute,
             self.muted,
         )
     }
 
-    pub fn of((modem, calls, can_speak, speaker, muted): WireStatus) -> Self {
+    pub fn of((modem, calls, can_speak, speaker, can_mute, muted): WireStatus) -> Self {
         Self {
             modem,
             calls: calls.into_iter().map(Call::of).collect(),
             can_speak,
             speaker,
+            can_mute,
             muted,
         }
     }
@@ -404,6 +407,7 @@ mod tests {
             ],
             can_speak: true,
             speaker: false,
+            can_mute: true,
             muted: true,
         };
         assert_eq!(Status::of(status.wire()), status);
