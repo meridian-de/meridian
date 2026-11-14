@@ -21,12 +21,16 @@ enum Told {
 #[derive(Default)]
 struct Files {
     told: Vec<Told>,
+    chosen: Option<usize>,
 }
 
 impl Component for Files {
     type Message = Told;
 
     fn update(&mut self, told: Told) {
+        if let Told::Open(row) = told {
+            self.chosen = Some(row);
+        }
         self.told.push(told);
     }
 
@@ -49,12 +53,14 @@ impl Component for Files {
             column: 0,
             ascending: true,
         };
+        let chosen = self.chosen;
         let files = table(
             &columns,
             50,
             Some(sorted),
             Told::Sort,
             Told::Open,
+            move |row| chosen == Some(row),
             |row, column| {
                 let text = match column {
                     0 => format!("notes-{row:02}.txt"),
@@ -115,6 +121,40 @@ fn a_title_sorts_by_its_column_the_other_way_when_sorted_by_it_and_a_row_is_open
                     Told::Open(1)
                 ]
             );
+        })
+        .unwrap();
+}
+
+#[test]
+fn the_row_chosen_is_shown_in_the_accent() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let bare = compositor.screenshot();
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Files::default());
+            run_until("the table", || {
+                let shot = compositor.screenshot();
+                (8..80).any(|x| (40..72).any(|y| shot.pixel(x, y) != bare.pixel(x, y)))
+            });
+            // Rows of 36 under a header of 36 and 2 between: the second
+            // row's empty middle, and the third's below it.
+            let (second, third) = ((200, 92), (200, 128));
+            let before = compositor.screenshot();
+            assert_eq!(
+                before.pixel(second.0, second.1),
+                before.pixel(third.0, third.1)
+            );
+            compositor.click(second.0, second.1);
+            compositor.move_pointer(390, 20);
+            run_until("the second row in the accent", || {
+                let shot = compositor.screenshot();
+                let [red, _, blue] = shot.pixel(second.0, second.1);
+                blue > red.saturating_add(0x40)
+                    && shot.pixel(third.0, third.1) == before.pixel(third.0, third.1)
+            });
         })
         .unwrap();
 }

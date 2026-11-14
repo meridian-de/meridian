@@ -98,6 +98,7 @@ pub enum Message {
     Dialog(bool),
     Banner(bool),
     Sort(Sorted),
+    File(usize),
     Choose(usize),
     ChosenDone(&'static str),
 }
@@ -131,6 +132,7 @@ pub struct Demo {
     pub(crate) made_tabs: usize,
     pub(crate) banner: bool,
     pub(crate) sorted: Sorted,
+    pub(crate) file: Option<usize>,
     pub(crate) chosen: [bool; 3],
 }
 
@@ -172,6 +174,7 @@ impl Demo {
             made_tabs: 0,
             banner: false,
             chosen: [false; 3],
+            file: None,
             sorted: Sorted {
                 column: 0,
                 ascending: true,
@@ -310,6 +313,7 @@ impl Component for Demo {
             Message::Dialog(open) => self.dialog = open,
             Message::Banner(shown) => self.banner = shown,
             Message::Sort(sorted) => self.sorted = sorted,
+            Message::File(file) => self.file = Some(file),
             Message::Choose(at) => self.chosen[at] = !self.chosen[at],
             Message::ChosenDone(done) => {
                 let count = self.chosen.iter().filter(|&&chosen| chosen).count();

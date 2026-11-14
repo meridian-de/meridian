@@ -446,13 +446,15 @@ impl Demo {
             };
             if sorted.ascending { by } else { by.reverse() }
         });
-        let opened = order.clone();
+        let (pressed, chosen) = (order.clone(), order.clone());
+        let file = self.file;
         let files = table(
             &columns,
             FILES.len(),
             Some(sorted),
             Message::Sort,
-            move |at| Message::Toast(Some(format!("{} opened", FILES[opened[at]].0))),
+            move |at| Message::File(pressed[at]),
+            move |at| file == Some(chosen[at]),
             move |at, column| {
                 let (name, size, kind) = FILES[order[at]];
                 let text = match column {
@@ -465,7 +467,7 @@ impl Demo {
         );
         vec![group(
             "Files",
-            "A press on a title sorts by its column, again the other way.",
+            "A press on a title sorts by its column, again the other way; a press on a row chooses it.",
             [overlay![files].least(0.0, 360.0)],
         )]
     }

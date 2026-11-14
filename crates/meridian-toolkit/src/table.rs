@@ -32,13 +32,15 @@ pub struct Sorted {
 /// column made by `cell` only as it comes into sight, in a view that
 /// scrolls them. A press on a column's title tells what `sort` makes of
 /// sorting by it: ascending, or the other way when it is `sorted` by it
-/// already. A press on a row tells what `pressed` makes of its index.
+/// already. A press on a row tells what `pressed` makes of its index, and
+/// a row `chosen` says of its index is shown chosen, in the accent.
 pub fn table<M: Clone + 'static>(
     columns: &[TableColumn],
     rows: usize,
     sorted: Option<Sorted>,
     sort: impl Fn(Sorted) -> M,
     pressed: impl Fn(usize) -> M + 'static,
+    chosen: impl Fn(usize) -> bool + 'static,
     cell: impl Fn(usize, usize) -> View<M> + 'static,
 ) -> View<M> {
     let widths: Rc<[Option<f32>]> = columns.iter().map(|column| column.width).collect();
@@ -78,12 +80,14 @@ pub fn table<M: Clone + 'static>(
         let cells = widths.iter().enumerate().map(|(column, &width)| {
             sized(cell(at, column).align(Align::Start, Align::Center), width)
         });
-        crate::overlay![crate::row(cells)]
+        let row = crate::overlay![crate::row(cells)]
             .radius(6.0)
             .hovered_fill(Paint::Current(0.06))
             .pressed_fill(Paint::Current(0.12))
             .on_press(pressed(at))
-            .role(Role::ListItem)
+            .role(Role::ListItem);
+        let chosen = chosen(at);
+        row.selected(chosen).list_item(chosen)
     })
     .fit_columns(1, 1);
     crate::column![
