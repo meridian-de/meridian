@@ -752,6 +752,7 @@ const MENU: (i32, i32) = (576, 120);
 const MENU_COLOR: [u8; 3] = [0x36, 0x36, 0x3A];
 const ACCENT: [u8; 3] = [0x35, 0x84, 0xE4];
 const LIT: [u8; 3] = ACCENT;
+const LIT_HOVERED: [u8; 3] = [0x49, 0x90, 0xE7];
 const SCREENSHOT: (i32, i32) = (751, 70);
 const POWER: (i32, i32) = (915, 70);
 const NETWORK_TOGGLE: (i32, i32) = (610, 123);
@@ -806,6 +807,10 @@ fn close_to(pixel: [u8; 3], color: [u8; 3], tolerance: u8) -> bool {
         .iter()
         .zip(color)
         .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
+}
+
+fn lit(pixel: [u8; 3]) -> bool {
+    close_to(pixel, LIT, 8) || close_to(pixel, LIT_HOVERED, 8)
 }
 
 fn own_icons(session: &Session, icons: &[(&str, &str)]) {
@@ -1042,6 +1047,10 @@ impl Center {
 
     fn shows(&self, (x, y): (i32, i32), color: [u8; 3]) -> bool {
         close_to(self.screenshot().pixel(x, y), color, 8)
+    }
+
+    fn lit(&self, (x, y): (i32, i32)) -> bool {
+        lit(self.screenshot().pixel(x, y))
     }
 
     fn menu_shown(&self) -> bool {
@@ -1737,13 +1746,13 @@ fn mobile_setting(center: &Center, group: &str, key: &str) -> Option<bool> {
 fn mobile_data_comes_onto_the_card_with_a_modem_and_is_switched_off_there() {
     let (center, _modems) = with_modem();
     center.open_menu();
-    wait_until("Mobile Data lit", || center.shows(MOBILE_FILL, LIT));
+    wait_until("Mobile Data lit", || center.lit(MOBILE_FILL));
     center.click(MOBILE_TOGGLE);
     assert_eq!(wait_called(center.network(), "Disconnect").path, MOBILE);
     wait_until("the connection kept from coming up by itself", || {
         mobile_setting(&center, "connection", "autoconnect") == Some(false)
     });
-    wait_until("Mobile Data dark", || !center.shows(MOBILE_FILL, LIT));
+    wait_until("Mobile Data dark", || !center.lit(MOBILE_FILL));
     center.click(MOBILE_TOGGLE);
     let (connection, device, _) = wait_called(center.network(), "ActivateConnection")
         .parameters
@@ -1763,7 +1772,7 @@ fn mobile_data_comes_onto_the_card_with_a_modem_and_is_switched_off_there() {
 fn data_abroad_is_allowed_from_the_page_of_mobile_data() {
     let (center, _modems) = with_modem();
     center.open_menu();
-    wait_until("Mobile Data lit", || center.shows(MOBILE_FILL, LIT));
+    wait_until("Mobile Data lit", || center.lit(MOBILE_FILL));
     center.click_and_settle(MOBILE_PAGE);
     center.click(choice_under(1, 0));
     wait_until("roaming allowed", || {
@@ -1785,7 +1794,7 @@ fn data_abroad_is_allowed_from_the_page_of_mobile_data() {
 fn the_modem_is_no_link_on_the_network_s_page_once_it_has_a_tile() {
     let (center, _modems) = with_modem();
     center.open_menu();
-    wait_until("Mobile Data lit", || center.shows(MOBILE_FILL, LIT));
+    wait_until("Mobile Data lit", || center.lit(MOBILE_FILL));
     center.click_and_settle(NETWORK_PAGE);
     // The open network is where it is without a modem: no link was added
     // above it.
@@ -2001,7 +2010,7 @@ fn the_card_is_there_at_once_and_goes_as_one_with_what_is_on_it() {
         let image = center.screenshot();
         seen_bare |= bare_card(&image);
         seen_faded |= faded(&image);
-        close_to(image.pixel(switch.0, switch.1), LIT, 8)
+        lit(image.pixel(switch.0, switch.1))
     });
     assert!(!seen_faded, "the card faded in");
     assert!(!seen_bare, "the card came before its tiles");
@@ -2950,12 +2959,12 @@ fn a_toggle_of_one_s_own_follows_what_its_check_tells() {
     wait_until("switched on", || {
         center.session.directory().join("on").exists()
     });
-    wait_until("the toggle lit", || center.shows(fill, LIT));
+    wait_until("the toggle lit", || center.lit(fill));
     fs::remove_file(center.session.directory().join("on")).expect("switched off elsewhere");
     center.key("Escape");
     wait_until("the menu to close", || !center.menu_shown());
     center.open_menu();
-    wait_until("the toggle off", || !center.shows(fill, LIT));
+    wait_until("the toggle off", || !center.lit(fill));
 }
 
 #[test]
@@ -3009,9 +3018,7 @@ fn the_rotation_lock_holds_the_screen_as_it_is() {
 
 fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
     let image = center.screenshot();
-    let lit: Vec<i32> = (500..940)
-        .filter(|&x| close_to(image.pixel(x, y), LIT, 8))
-        .collect();
+    let lit: Vec<i32> = (500..940).filter(|&x| lit(image.pixel(x, y))).collect();
     Some((lit.first()? + lit.last()?) / 2)
 }
 
@@ -3048,9 +3055,7 @@ fn a_control_dragged_follows_the_pointer_and_glides_back_to_its_place() {
 
 fn lit_across(center: &Center, y: i32) -> Option<(i32, i32)> {
     let image = center.screenshot();
-    let lit: Vec<i32> = (500..940)
-        .filter(|&x| close_to(image.pixel(x, y), LIT, 8))
-        .collect();
+    let lit: Vec<i32> = (500..940).filter(|&x| lit(image.pixel(x, y))).collect();
     Some((*lit.first()?, *lit.last()?))
 }
 
@@ -5835,9 +5840,9 @@ fn without_glass_a_tile_on_is_plain_and_its_round_icon_the_accent() {
         close_to(image.pixel(BLUETOOTH_EDGE.0, BLUETOOTH_EDGE.1), on, 3),
         "a rim on the tile"
     );
-    assert!(center.shows(ROUND, LIT), "its round icon is not the accent");
+    assert!(center.lit(ROUND), "its round icon is not the accent");
     bluetooth_off(&center);
-    wait_until("the round icon plain", || !center.shows(ROUND, LIT));
+    wait_until("the round icon plain", || !center.lit(ROUND));
     // Off the tile, which it would light.
     let compositor = center.session.compositor();
     compositor.move_pointer(ROUND.0, ROUND.1 + 200);
@@ -5878,8 +5883,8 @@ fn a_small_tile_fills_its_column_lit_whole_while_on() {
     center.open_menu();
     // Toward its end, past where a circle as tall would stop, and past it
     // in the gap between columns.
-    assert!(center.shows((DARK_STYLE.0 - 36, DARK_STYLE.1), LIT));
-    assert!(!center.shows((DARK_STYLE.0 - 46, DARK_STYLE.1), LIT));
+    assert!(center.lit((DARK_STYLE.0 - 36, DARK_STYLE.1)));
+    assert!(!center.lit((DARK_STYLE.0 - 46, DARK_STYLE.1)));
 }
 
 #[test]
