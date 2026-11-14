@@ -8,7 +8,7 @@
 # The address book
 
 - [A list of contacts](contacts-list.md)
-- [Sections and the letter index]()
+- [Sections and the letter index](contacts-sections.md)
 - [Adding and editing a contact]()
 - [Searching]()
 - [Removing, with a way back]()
