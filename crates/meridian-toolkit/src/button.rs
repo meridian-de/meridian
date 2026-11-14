@@ -148,8 +148,15 @@ impl<M> Button<M> {
             (REGULAR, REGULAR_RADIUS)
         };
         let radius = if self.pill { height / 2.0 } else { radius };
-        let width = if self.square { height } else { 0.0 };
-        self.least(width, height).radius(radius)
+        let square = self.square;
+        let width = if square { height } else { 0.0 };
+        let shaped = self.least(width, height).radius(radius);
+        // A symbol's stays as wide as it is tall where it is given more room.
+        if square {
+            shaped.align(Align::Center, Align::Center)
+        } else {
+            shaped
+        }
     }
 
     fn restyled(mut self) -> Self {
