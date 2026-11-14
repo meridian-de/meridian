@@ -15,7 +15,7 @@ use crate::{
     haptics::Feel,
     seat::Input,
     surface::Bounds,
-    tree::{Glide, Node, Place, Rest, Scrolled, Shown},
+    tree::{BAR_REST, Glide, Node, Place, Rest, Scrolled, Shown},
     view::{
         Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Dropped, Finger, Lifting,
         MakesIcon, Modifiers, Phase, Pulled, Swipe, Touch, WindowControl,
@@ -76,6 +76,12 @@ enum Held {
         took: f32,
         offset: f32,
         recent: Vec<(Instant, f32)>,
+    },
+    Thumb {
+        scroll: NodeId,
+        axis: Axis,
+        took: f32,
+        offset: f32,
     },
 }
 
@@ -245,23 +251,11 @@ impl Fingers {
                 }
                 self.presses.retain(|press| press.by != by);
                 stop_glides(root, Frame::SURFACE, (x, y), now);
-                let (target, held) = if let Some(target) = reading_fingers(root, (x, y)) {
-                    (target, Held::Touch)
-                } else {
-                    let target = linked(root, (x, y))
-                        .or_else(|| press_target(root, (x, y)))
-                        .or_else(|| backdrop(root, (x, y)))?;
-                    let (node, _) = find(root, target, Frame::SURFACE)?;
-                    let long = (node.handlers.carries.is_some() || holder(root, target).is_some())
-                        .then_some(now + LONG_PRESS);
-                    let held = Held::Gesture {
-                        dragging: false,
-                        done: false,
-                        long,
-                        held_long: false,
-                    };
-                    (target, held)
-                };
+                let (target, held) = (by == Finger::Pointer)
+                    .then(|| take_thumb(root, (x, y)))
+                    .flatten()
+                    .or_else(|| reading_fingers(root, (x, y)).map(|target| (target, Held::Touch)))
+                    .or_else(|| gesture(root, (x, y), now))?;
                 let mut press = Press {
                     by,
                     target,
@@ -571,7 +565,15 @@ impl Fingers {
                     .as_ref()
                     .and_then(|springing| springing.opens),
             )
+            .chain(self.bars(root, now))
             .min()
+    }
+
+    fn bars<M>(&self, root: &mut Node<M>, now: Instant) -> Option<Instant> {
+        let over = self
+            .pointer
+            .and_then(|pointer| bar_at(root, pointer, false));
+        rest_bars(root, over, now)
     }
 
     pub(crate) fn mark<M>(&self, root: &mut Node<M>) {
@@ -964,6 +966,75 @@ fn backdrop<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     id_of(root).filter(|_| root.handlers.backdrop && text.is_none())
 }
 
+fn gesture<M>(root: &Node<M>, at: (f32, f32), now: Instant) -> Option<(NodeId, Held)> {
+    let target = linked(root, at)
+        .or_else(|| press_target(root, at))
+        .or_else(|| backdrop(root, at))?;
+    let (node, _) = find(root, target, Frame::SURFACE)?;
+    let long = (node.handlers.carries.is_some() || holder(root, target).is_some())
+        .then_some(now + LONG_PRESS);
+    let held = Held::Gesture {
+        dragging: false,
+        done: false,
+        long,
+        held_long: false,
+    };
+    Some((target, held))
+}
+
+fn take_thumb<M>(root: &mut Node<M>, at: (f32, f32)) -> Option<(NodeId, Held)> {
+    let scroll = bar_at(root, at, true)?;
+    let scrolled = scrolled(root, scroll)?;
+    scrolled.bar.held = true;
+    let held = Held::Thumb {
+        scroll,
+        axis: scrolled.axis,
+        took: along(scrolled.axis, at),
+        offset: scrolled.offset,
+    };
+    Some((scroll, held))
+}
+
+fn bar_at<M>(root: &Node<M>, at: (f32, f32), thumb: bool) -> Option<NodeId> {
+    fn search<M>(node: &Node<M>, parent: Frame, at: (f32, f32), thumb: bool) -> Hit {
+        let frame = parent.of(node);
+        if !frame.may_hold(node, at) || node.handlers.insensitive || node.handlers.inert {
+            return Hit::Missed;
+        }
+        let covers = frame.covers(node, at);
+        // The bar is drawn over what the view scrolls.
+        if let Shown::Scroll(scrolled) = &node.shown
+            && covers
+            && let Some(local) = frame.local(at)
+            && scrolled.on_bar((node.place.width, node.place.height), local, thumb)
+            && let Some(id) = id_of(node)
+        {
+            return Hit::Found(id);
+        }
+        let inner = frame.within(node);
+        let under = node
+            .children
+            .iter()
+            .filter(|child| node.shown.shows(child))
+            .rev()
+            .map(|child| search(child, inner, at, thumb))
+            .find(|hit| !matches!(hit, Hit::Missed))
+            .unwrap_or(Hit::Missed);
+        match under {
+            Hit::Missed if covers && (node.handlers.gestures() || node.handlers.solid) => {
+                Hit::Blocked
+            }
+            under => under,
+        }
+    }
+    let Hit::Found(id) = search(root, Frame::SURFACE, at, thumb) else {
+        return None;
+    };
+    find(root, id, Frame::SURFACE)
+        .is_some_and(|(node, _)| matches!(node.shown, Shown::Scroll(_)))
+        .then_some(id)
+}
+
 fn scrollable<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     deepest(root, Frame::SURFACE, at, &|node| {
         matches!(node.shown, Shown::Scroll(_))
@@ -1039,6 +1110,7 @@ fn wheel<M>(
     let id = scrollable(root, at)?;
     let shown = shown_of(root, id);
     let scrolled = scrolled(root, id)?;
+    scrolled.bar.until = Some(now + BAR_REST);
     // A wheel turning only up and down scrolls what scrolls across, too.
     let by = if scrolled.axis == Axis::Across && dx != 0.0 {
         dx
@@ -1157,6 +1229,43 @@ fn dragged<M>(node: &Node<M>, press: &Press, phase: DragPhase, told: &mut Vec<M>
     }
 }
 
+fn scrolls<M>(root: &mut Node<M>, press: &mut Press, at: Instant) -> bool {
+    match &mut press.held {
+        Held::Scroll {
+            scroll,
+            axis,
+            took,
+            offset,
+            recent,
+        } => {
+            let along = along(*axis, press.at);
+            recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
+            recent.push((at, along));
+            if let Some(scrolled) = scrolled(root, *scroll) {
+                scrolled.offset = (*offset - (along - *took)).clamp(0.0, scrolled.most);
+            }
+            true
+        }
+        &mut Held::Thumb {
+            scroll,
+            axis,
+            took,
+            offset,
+        } => {
+            let shown = shown_of(root, scroll);
+            if let Some(scrolled) = scrolled(root, scroll) {
+                let ratio = scrolled.thumb_ratio(shown);
+                if ratio > 0.0 {
+                    let by = (along(axis, press.at) - took) / ratio;
+                    scrolled.offset = (offset + by).clamp(0.0, scrolled.most);
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 fn moved<M>(
     root: &mut Node<M>,
     press: &mut Press,
@@ -1170,20 +1279,7 @@ fn moved<M>(
         felt_touch(root, press, Phase::Moved, felt);
         return None;
     }
-    if let Held::Scroll {
-        scroll,
-        axis,
-        took,
-        offset,
-        recent,
-    } = &mut press.held
-    {
-        let along = along(*axis, press.at);
-        recent.retain(|(when, _)| at.saturating_duration_since(*when) <= RECENT);
-        recent.push((at, along));
-        if let Some(scrolled) = scrolled(root, *scroll) {
-            scrolled.offset = (*offset - (along - *took)).clamp(0.0, scrolled.most);
-        }
+    if scrolls(root, press, at) {
         return None;
     }
     let far = f32::hypot(press.at.0 - press.from.0, press.at.1 - press.from.1) > NEAR;
@@ -1446,6 +1542,13 @@ fn ended<M: Clone>(
     told: &mut Vec<M>,
     felt: &mut Vec<Feel>,
 ) {
+    if let Held::Thumb { scroll, .. } = press.held {
+        if let Some(scrolled) = scrolled(root, scroll) {
+            scrolled.bar.held = false;
+            scrolled.bar.until = Some(now + BAR_REST);
+        }
+        return;
+    }
     if let Held::Scroll { scroll, recent, .. } = &press.held {
         let speed = if cancelled { 0.0 } else { speed(recent, at) };
         if scrolled(root, *scroll).is_some_and(|scrolled| scrolled.paged.is_some()) {
@@ -1494,7 +1597,7 @@ fn ended<M: Clone>(
                 picked_within(root, press.target, told);
             }
         }
-        Held::Gesture { .. } | Held::Lifted(_) | Held::Scroll { .. } => {}
+        Held::Gesture { .. } | Held::Lifted(_) | Held::Scroll { .. } | Held::Thumb { .. } => {}
     }
 }
 
@@ -1565,6 +1668,37 @@ fn rested<M>(node: &mut Node<M>, parent: Frame, resting: &Resting) -> Option<Ins
         .min()
 }
 
+fn rest_bars<M>(node: &mut Node<M>, over: Option<NodeId>, now: Instant) -> Option<Instant> {
+    let id = id_of(node);
+    let mut due = None;
+    if let Shown::Scroll(scrolled) = &mut node.shown {
+        let bar = &mut scrolled.bar;
+        let hovered = over.is_some() && over == id;
+        if bar.hovered && !hovered {
+            bar.until = Some(now + BAR_REST);
+        }
+        bar.hovered = hovered;
+        // Shown, it stays until its content has glided where the wheel sent
+        // it, and a while after; the glide's end wakes it.
+        if scrolled.glide.is_some() && bar.until.is_some() {
+            bar.gliding = true;
+        } else if std::mem::take(&mut bar.gliding) {
+            bar.until = Some(now + BAR_REST);
+        }
+        if !bar.gliding {
+            if bar.until.is_some_and(|until| until <= now) {
+                bar.until = None;
+            }
+            due = bar.until;
+        }
+    }
+    node.children
+        .iter_mut()
+        .filter_map(|child| rest_bars(child, over, now))
+        .chain(due)
+        .min()
+}
+
 fn rested_long<M>(node: &mut Node<M>, now: Instant) -> Option<Instant> {
     let mut due = None;
     if let Some(Rest::Since(since)) = node.rest {
@@ -1608,7 +1742,7 @@ mod tests {
     use crate::Widget;
     use std::time::Instant;
 
-    use super::{Fingers, LONG_PRESS, SPRING_LOADING, TOOLTIP_WAIT, WindowAsk};
+    use super::{BAR_REST, Fingers, LONG_PRESS, SPRING_LOADING, TOOLTIP_WAIT, WindowAsk};
     use crate::view::Modifiers;
     use crate::{
         draw::drawn,
@@ -1722,6 +1856,94 @@ mod tests {
             Shown::Scroll(scrolled) => (scrolled.offset, scrolled.glide.is_some()),
             _ => unreachable!("a scroll view"),
         }
+    }
+
+    fn bar(surface: &Surface) -> crate::tree::Bar {
+        match &surface.root.shown {
+            Shown::Scroll(scrolled) if scrolled.bar_shows() => scrolled.bar,
+            Shown::Scroll(_) => crate::tree::Bar::default(),
+            _ => unreachable!("a scroll view"),
+        }
+    }
+
+    fn pointer_to(x: f32, y: f32) -> Input {
+        Input::Moved {
+            by: Finger::Pointer,
+            x,
+            y,
+        }
+    }
+
+    #[test]
+    fn a_scroll_view_s_bar_shows_as_it_scrolls_and_under_the_pointer_and_stays_a_while_after() {
+        let mut surface = Surface::new(list());
+        assert_eq!(bar(&surface), crate::tree::Bar::default(), "hidden at rest");
+        surface.take(&down(100.0, 80.0));
+        surface.take(&moved(100.0, 60.0));
+        surface.take(&moved(100.0, 20.0));
+        assert!(offset(&surface).0 > 0.0, "scrolled by the finger");
+        surface.take(&UP);
+        surface.tick();
+        assert_eq!(
+            bar(&surface),
+            crate::tree::Bar::default(),
+            "none for a finger"
+        );
+        surface.take(&pointer_to(100.0, 50.0));
+        surface.take(&Input::Scroll {
+            dx: 0.0,
+            dy: 30.0,
+            notches: false,
+        });
+        let (_, next) = surface.tick();
+        assert!(bar(&surface).until.is_some(), "shown as it scrolls");
+        assert_eq!(next, Some(surface.now + BAR_REST));
+        surface.wait(BAR_REST);
+        assert_eq!(
+            bar(&surface),
+            crate::tree::Bar::default(),
+            "gone a while after"
+        );
+
+        surface.take(&pointer_to(195.0, 50.0));
+        surface.tick();
+        assert!(
+            bar(&surface).hovered,
+            "wide under the pointer near its edge"
+        );
+        surface.take(&pointer_to(100.0, 50.0));
+        surface.tick();
+        let left = bar(&surface);
+        assert!(!left.hovered && left.until.is_some(), "{left:?}");
+        surface.wait(BAR_REST);
+        assert_eq!(bar(&surface), crate::tree::Bar::default());
+    }
+
+    #[test]
+    fn the_pointer_drags_a_scroll_view_s_thumb_along_its_track_and_presses_beside_it() {
+        let mut surface = Surface::new(list());
+        // 100 rows of 20 in a view 100 tall: a thumb 32 long goes 62 for
+        // 1900, from 3 down.
+        surface.take(&pointer_to(196.0, 80.0));
+        surface.tick();
+        surface.take(&down_pointer(196.0, 80.0));
+        let told = surface.take(&Input::Up {
+            by: Finger::Pointer,
+        });
+        assert_eq!(told, [Told::Pressed(4)], "beside the thumb, the row");
+
+        surface.take(&pointer_to(196.0, 10.0));
+        surface.tick();
+        surface.take(&down_pointer(196.0, 10.0));
+        assert!(bar(&surface).held);
+        surface.take(&pointer_to(196.0, 41.0));
+        let (offset, gliding) = offset(&surface);
+        assert!((offset - 950.0).abs() < 0.01 && !gliding, "{offset}");
+        let told = surface.take(&Input::Up {
+            by: Finger::Pointer,
+        });
+        assert_eq!(told, [], "the thumb presses nothing");
+        assert!(!bar(&surface).held && bar(&surface).until.is_some());
     }
 
     fn down_pointer(x: f32, y: f32) -> Input {

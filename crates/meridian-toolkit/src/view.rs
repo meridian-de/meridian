@@ -522,7 +522,7 @@ pub(crate) enum Kind<M> {
     Grid(Grid<M>),
     Columns(Columns<M>),
     Stack(Stack<M>),
-    Scroll(Axis, Box<View<M>>, Option<f32>, Option<usize>),
+    Scroll(Axis, Box<View<M>>, Option<f32>, Option<usize>, (f32, f32)),
     LazyGrid(LazyGrid<M>),
     Label(Label),
     Icon(Icon),
@@ -1235,6 +1235,7 @@ pub fn scroll<M>(axis: Axis, content: impl Into<View<M>>) -> widgets::Scroll<M> 
         Box::new(content.into()),
         None,
         None,
+        (0.0, 0.0),
     )))
 }
 
@@ -1247,7 +1248,13 @@ pub fn pages<M>(
     children: impl IntoIterator<Item = impl Into<View<M>>>,
 ) -> widgets::Pages<M> {
     let pages = boxed(axis, children).homogeneous();
-    widgets::Pages(view(Kind::Scroll(axis, Box::new(pages), None, Some(0))))
+    widgets::Pages(view(Kind::Scroll(
+        axis,
+        Box::new(pages),
+        None,
+        Some(0),
+        (0.0, 0.0),
+    )))
 }
 
 /// `count` cells `cell` large, `columns` to a row, each made by `build`
@@ -1430,15 +1437,23 @@ impl<M> View<M> {
 
     #[must_use]
     pub(crate) fn grows_to(mut self, most: f32) -> Self {
-        if let Kind::Scroll(_, _, grows, _) = &mut self.kind {
+        if let Kind::Scroll(_, _, grows, ..) = &mut self.kind {
             *grows = Some(most);
         }
         self
     }
 
     #[must_use]
+    pub(crate) fn bar_ends(mut self, start: f32, end: f32) -> Self {
+        if let Kind::Scroll(.., ends) = &mut self.kind {
+            *ends = (start, end);
+        }
+        self
+    }
+
+    #[must_use]
     pub(crate) fn showing(mut self, index: usize) -> Self {
-        if let Kind::Scroll(_, _, _, Some(showing)) = &mut self.kind {
+        if let Kind::Scroll(_, _, _, Some(showing), _) = &mut self.kind {
             *showing = index;
         }
         self

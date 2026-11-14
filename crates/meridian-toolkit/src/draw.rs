@@ -15,7 +15,7 @@ use meridian_text::{FontData, Set, Spot, Typesetter};
 
 use crate::{
     entry::Field,
-    tree::{self, Node, Place, Shown, Touched},
+    tree::{self, BAR_ROOM, BAR_SLIM, BAR_WIDE, Node, Place, Shown, Touched},
     view::{self, Align, Axis, Look, Paint, Pictured, Segment, Slide, Trace},
 };
 
@@ -76,6 +76,8 @@ impl Ids {
 /// and how long it waits at each end of its slide, in seconds.
 const MARQUEE_FADE: f32 = 12.0;
 const SCROLL_FADE: f32 = 16.0;
+
+const BAR_FILL: f32 = 0.45;
 const SLIDE_WAIT: f32 = 2.0;
 
 const CHANNELS: [Channel; 5] = [
@@ -114,14 +116,12 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
         scale,
         filter: filter(look, node.touched),
         opacity,
-        // A scroll view's content is cut to its own room too, for the
-        // scroll view to fade its ends by how far the content goes on.
+        // A scroll view's content is cut in a group of its own, under its
+        // bar; pages come and go whole.
         clip: (look.clip
             || node.window.is_some()
-            || matches!(
-                node.shown,
-                Shown::Scroll(_) | Shown::Entry(_) | Shown::Marquee(_)
-            ))
+            || matches!(node.shown, Shown::Entry(_) | Shown::Marquee(_))
+            || matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.paged.is_some()))
         .then_some(Clip {
             rect: whole,
             radii: look.radii,
@@ -130,22 +130,49 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
                     x: MARQUEE_FADE,
                     y: 0.0,
                 },
-                // Pages come and go whole.
-                Shown::Scroll(scrolled) if scrolled.paged.is_none() => match scrolled.axis {
-                    Axis::Across => Point {
-                        x: SCROLL_FADE,
-                        y: 0.0,
-                    },
-                    Axis::Down => Point {
-                        x: 0.0,
-                        y: SCROLL_FADE,
-                    },
-                },
                 _ => Point::default(),
             },
         }),
         shadows: look.drop_shadows.clone(),
     })
+}
+
+fn thumb_placed(scrolled: &tree::Scrolled, place: Place) -> (Point, Rect) {
+    let (shown, room) = match scrolled.axis {
+        Axis::Down => (place.height, place.width),
+        Axis::Across => (place.width, place.height),
+    };
+    let (start, length) = scrolled.thumb(shown, scrolled.offset);
+    let thick = if scrolled.bar.hovered || scrolled.bar.held {
+        BAR_WIDE
+    } else {
+        BAR_SLIM
+    };
+    let edge = room - BAR_ROOM - BAR_WIDE;
+    match scrolled.axis {
+        Axis::Down => (
+            Point { x: edge, y: start },
+            Rect {
+                x: BAR_WIDE - thick,
+                y: 0.0,
+                width: thick,
+                height: length,
+            },
+        ),
+        Axis::Across => (
+            Point { x: start, y: edge },
+            Rect {
+                x: 0.0,
+                y: BAR_WIDE - thick,
+                width: length,
+                height: thick,
+            },
+        ),
+    }
+}
+
+fn cuts<M>(node: &Node<M>) -> bool {
+    matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.paged.is_none())
 }
 
 fn unfolds<M>(node: &Node<M>) -> bool {
@@ -302,6 +329,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) focus_ring: (Color, f32),
     pub(crate) selection: Color,
     pub(crate) link: Color,
+    pub(crate) bar_glass: Option<view::Glass>,
     pub(crate) afresh: bool,
 }
 
@@ -719,10 +747,7 @@ impl Drawing<'_> {
         node.sent.slide = node.slide;
         let mut children = Vec::new();
         self.own(node, &mut children);
-        let own = children.len();
-        let folds = Folds::of(node, drawn);
-        self.children(node, drawn, &folds, &mut children);
-        self.departing(node, own, &folds, &mut children);
+        self.inside(node, drawn, &mut children);
         let ring = (node.touched.focused && !node.look.ringless).then(|| {
             let (color, width) = self.focus_ring;
             NodeData::Rectangle(Rectangle {
@@ -743,6 +768,22 @@ impl Drawing<'_> {
         }
         self.foreground = inherited;
         (group, faded)
+    }
+
+    fn inside<M>(&mut self, node: &mut Node<M>, drawn: bool, children: &mut Vec<NodeId>) {
+        let folds = Folds::of(node, drawn);
+        let glided = self.scroll(node);
+        if cuts(node) {
+            let mut cut = Vec::new();
+            self.children(node, drawn, &folds, &mut cut);
+            self.departing(node, 0, &folds, &mut cut);
+            children.push(self.cut(node, cut));
+            self.bar(node, glided, children);
+        } else {
+            let own = children.len();
+            self.children(node, drawn, &folds, children);
+            self.departing(node, own, &folds, children);
+        }
     }
 
     fn go_on<M>(&mut self, node: &mut Node<M>, target: [f32; 4], moved: bool) {
@@ -1015,7 +1056,6 @@ impl Drawing<'_> {
         folds: &Folds,
         ids: &mut Vec<NodeId>,
     ) {
-        self.scroll(node);
         let crossfade = match node.shown {
             Shown::Stack { crossfade, .. } => crossfade,
             _ => None,
@@ -1074,15 +1114,15 @@ impl Drawing<'_> {
         }
     }
 
-    fn scroll<M>(&mut self, node: &mut Node<M>) {
+    fn scroll<M>(&mut self, node: &mut Node<M>) -> Option<(Curve, Option<f32>)> {
         let Shown::Scroll(scrolled) = &mut node.shown else {
-            return;
+            return None;
         };
         let (Some(glide), Some(content)) = (&mut scrolled.glide, node.children.first_mut()) else {
-            return;
+            return None;
         };
         if glide.cookie.is_some() {
-            return;
+            return None;
         }
         let target = [
             content.place.x + content.look.offset.x,
@@ -1097,7 +1137,7 @@ impl Drawing<'_> {
             .and_then(|(_, sent)| sent.channel(Channel::Translation));
         if sent.is_none_or(|sent| sent.map(f32::to_bits) == target.map(f32::to_bits)) {
             scrolled.glide = None;
-            return;
+            return None;
         }
         let cookie = self.ids.cookie();
         glide.cookie = Some(cookie);
@@ -1107,6 +1147,137 @@ impl Drawing<'_> {
             Axis::Down => [0.0, -velocity, 0.0, 0.0],
         });
         content.glide = Some((glide.curve, velocity, cookie));
+        Some((glide.curve, glide.velocity))
+    }
+
+    fn cut<M>(&mut self, node: &mut Node<M>, children: Vec<NodeId>) -> NodeId {
+        let fade = match &node.shown {
+            Shown::Scroll(scrolled) if scrolled.axis == Axis::Across => Point {
+                x: SCROLL_FADE,
+                y: 0.0,
+            },
+            _ => Point {
+                x: 0.0,
+                y: SCROLL_FADE,
+            },
+        };
+        let group = NodeData::Group(Group {
+            clip: Some(Clip {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: node.place.width,
+                    height: node.place.height,
+                },
+                radii: node.look.radii,
+                fade,
+            }),
+            ..Group::default()
+        });
+        let id = self.send_moving(&mut node.sent.cut, group, node.look.spring);
+        if node.sent.cut_children != children {
+            self.edits.push(Edit::Children {
+                group: id,
+                children: children.clone(),
+            });
+            node.sent.cut_children = children;
+        }
+        id
+    }
+
+    fn bar<M>(
+        &mut self,
+        node: &mut Node<M>,
+        glided: Option<(Curve, Option<f32>)>,
+        ids: &mut Vec<NodeId>,
+    ) {
+        let Shown::Scroll(scrolled) = &node.shown else {
+            return;
+        };
+        let sent = &mut node.sent.bar;
+        if !scrolled.has_bar() {
+            for (id, _) in [sent.group.take(), sent.glass.take(), sent.fill.take()]
+                .into_iter()
+                .flatten()
+            {
+                self.destroy(id);
+            }
+            sent.children.clear();
+            return;
+        }
+        let (translation, rect) = thumb_placed(scrolled, node.place);
+        let thick = rect.width.min(rect.height);
+        let opacity = if scrolled.bar_shows() { 1.0 } else { 0.0 };
+        let group = NodeData::Group(Group {
+            translation,
+            opacity,
+            ..Group::default()
+        });
+        let quick = curve(Spring::QUICK);
+        self.animate(
+            &mut sent.group,
+            Channel::Opacity,
+            [opacity, 0.0, 0.0, 0.0],
+            quick,
+            0,
+        );
+        // Springs are linear in where they go and how fast, so the thumb
+        // glides on the content's curve scaled to its track to stay with it.
+        if let Some((curve, velocity)) = glided {
+            let shown = match scrolled.axis {
+                Axis::Down => node.place.height,
+                Axis::Across => node.place.width,
+            };
+            let ratio = scrolled.thumb_ratio(shown);
+            let velocity = velocity.map(|velocity| match scrolled.axis {
+                Axis::Down => [0.0, velocity * ratio, 0.0, 0.0],
+                Axis::Across => [velocity * ratio, 0.0, 0.0, 0.0],
+            });
+            let target = [translation.x, translation.y, 0.0, 0.0];
+            self.animate_from(
+                &mut sent.group,
+                Channel::Translation,
+                target,
+                velocity,
+                curve,
+                0,
+            );
+        }
+        let group = self.send(&mut sent.group, group);
+        let radii = [thick / 2.0; 4];
+        let glass = self.bar_glass.map(|glass| {
+            NodeData::Glass(Glass {
+                rect,
+                radii,
+                opacity: glass.opacity,
+                contrast: glass.contrast,
+                frost: glass.frost,
+                fade: 0.0,
+            })
+        });
+        let fill = NodeData::Rectangle(Rectangle {
+            rect,
+            radii,
+            color: alpha(self.foreground, BAR_FILL),
+            bottom: None,
+            border: None,
+        });
+        let mut children = Vec::new();
+        self.send_some(&mut sent.glass, glass, Some(Spring::QUICK), &mut children);
+        self.send_some(
+            &mut sent.fill,
+            Some(fill),
+            Some(Spring::QUICK),
+            &mut children,
+        );
+        if sent.children != children {
+            self.edits.push(Edit::Children {
+                group,
+                children: children.clone(),
+            });
+            sent.children = children;
+        }
+        ids.push(group);
     }
 
     fn departing<M>(
@@ -1148,6 +1319,8 @@ impl Drawing<'_> {
             background,
             content,
             ring,
+            cut,
+            bar,
             ..
         } = node.sent;
         let own = group
@@ -1155,7 +1328,11 @@ impl Drawing<'_> {
             .chain(shadow)
             .chain(glass)
             .chain(background)
-            .chain(ring);
+            .chain(ring)
+            .chain(cut)
+            .chain(bar.group)
+            .chain(bar.glass)
+            .chain(bar.fill);
         for (id, _) in own.chain(content) {
             self.destroy(id);
         }
@@ -1483,6 +1660,7 @@ fn sent<M: 'static>(
         focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
         selection: [0.0, 0.0, 1.0, 0.3],
         link: [0.0, 0.0, 1.0, 1.0],
+        bar_glass: None,
         afresh: false,
     }
     .root(&mut node, None);
@@ -1580,6 +1758,7 @@ mod tests {
                 focus_ring: ([0.0, 0.0, 1.0, 0.5], 2.0),
                 selection: [0.0, 0.0, 1.0, 0.3],
                 link: [0.0, 0.0, 1.0, 1.0],
+                bar_glass: None,
                 afresh: false,
             };
             for node in gone {
@@ -2888,6 +3067,97 @@ mod tests {
             "{edits:?}"
         );
         assert_eq!(clip_and_opacity(&edits, content), None, "{edits:?}");
+    }
+
+    #[test]
+    fn a_scroll_view_s_thumb_fades_in_while_it_shows_glides_with_its_content_and_widens() {
+        let rows = || {
+            crate::view::scroll(
+                crate::view::Axis::Down,
+                column((0..50).map(|row: u32| empty().least(0.0, 20.0).key(row))),
+            )
+            .into()
+        };
+        let mut canvas = Canvas::new(rows());
+        canvas.draw(None);
+        let bar = canvas.root.sent.bar.group.as_ref().map(|(id, _)| *id);
+        let bar = bar.expect("a bar for content longer than the view");
+        let opacity = |canvas: &Canvas| match &canvas.root.sent.bar.group {
+            Some((_, NodeData::Group(group))) => group.opacity,
+            _ => unreachable!("a group"),
+        };
+        assert_eq!(opacity(&canvas), 0.0, "hidden at rest");
+
+        let curve = Curve::Spring { response: 0.5 };
+        if let Shown::Scroll(scrolled) = &mut canvas.root.shown {
+            scrolled.bar.until = Some(std::time::Instant::now());
+            scrolled.glide = Some(crate::tree::Glide {
+                from: 0.0,
+                to: 500.0,
+                velocity: Some(1000.0),
+                curve,
+                since: std::time::Instant::now(),
+                cookie: None,
+            });
+            scrolled.offset = 500.0;
+        }
+        let edits = canvas.draw(None);
+        let moved: Vec<_> = animations(&edits)
+            .into_iter()
+            .filter(|animation| animation.node == bar)
+            .collect();
+        let fade = moved
+            .iter()
+            .find(|animation| animation.channel == Channel::Opacity)
+            .expect("fades in");
+        assert_eq!(fade.target[0], 1.0);
+        // 50 rows of 20 in a view 100 tall: a thumb 32 long goes 62 for 900.
+        let glide = moved
+            .iter()
+            .find(|animation| animation.channel == Channel::Translation)
+            .expect("glides with the content");
+        assert_eq!(glide.curve, curve);
+        let start = crate::tree::BAR_ROOM + 62.0 * 500.0 / 900.0;
+        assert!((glide.target[1] - start).abs() < 0.01, "{glide:?}");
+        assert_eq!(
+            glide.target[0],
+            200.0 - crate::tree::BAR_ROOM - crate::tree::BAR_WIDE
+        );
+        let speed = glide.velocity.expect("as fast as the content, scaled")[1];
+        assert!((speed - 1000.0 * 62.0 / 900.0).abs() < 0.01, "{speed}");
+
+        let fill = canvas.root.sent.bar.fill.as_ref().map(|(id, _)| *id);
+        let fill = fill.expect("a fill");
+        if let Shown::Scroll(scrolled) = &mut canvas.root.shown {
+            scrolled.bar.hovered = true;
+        }
+        let edits = canvas.draw(None);
+        let widened = animations(&edits)
+            .into_iter()
+            .find(|animation| animation.node == fill && animation.channel == Channel::Bounds)
+            .expect("widens under the pointer");
+        assert_eq!(widened.target[2], crate::tree::BAR_WIDE);
+    }
+
+    #[test]
+    fn a_scroll_view_s_thumb_is_kept_short_and_clear_of_its_ends() {
+        let mut canvas = Canvas::new(
+            View::from(crate::view::scroll(
+                crate::view::Axis::Across,
+                empty().least(240.0, 0.0),
+            ))
+            .bar_ends(20.0, 10.0),
+        );
+        canvas.draw(None);
+        let Some((_, NodeData::Group(group))) = &canvas.root.sent.bar.group else {
+            unreachable!("a bar");
+        };
+        assert_eq!(group.translation.x, crate::tree::BAR_ROOM + 20.0);
+        let Some((_, NodeData::Rectangle(fill))) = &canvas.root.sent.bar.fill else {
+            unreachable!("a fill");
+        };
+        // A sixth of the content is hidden, but the thumb stays short.
+        assert_eq!(fill.rect.width, 64.0);
     }
 
     #[test]

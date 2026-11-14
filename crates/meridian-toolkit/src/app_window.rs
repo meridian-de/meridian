@@ -564,7 +564,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             top,
             ..Sides::default()
         });
-        let scrolled: View<M> = scroll(Axis::Down, column).key(("page", title)).into();
+        // Its bar keeps clear of the toolbar and the window's corner.
+        let scrolled = View::from(scroll(Axis::Down, column).key(("page", title)))
+            .bar_ends(TOOLBAR, meridian_style::WINDOW_RADIUS);
         match large {
             Some(large) => {
                 let told = Rc::clone(&self.told);

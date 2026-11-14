@@ -2,7 +2,11 @@
 //! and what it was sent to the compositor as, so that a new description
 //! changes only what differs.
 
-use std::{any::Any, rc::Rc, time::Instant};
+use std::{
+    any::Any,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use meridian_canvas::{Curve, Driver, Motion, NodeData, NodeId, Point};
 use meridian_motion::Spring;
@@ -136,6 +140,30 @@ pub(crate) struct Scrolled {
     pub(crate) grows: Option<f32>,
     pub(crate) told: Option<f32>,
     pub(crate) paged: Option<Paged>,
+    pub(crate) bar: Bar,
+    pub(crate) bar_ends: (f32, f32),
+}
+
+/// How long a scroll view's bar stays after its content stops moving, or
+/// after the pointer leaves it.
+pub(crate) const BAR_REST: Duration = Duration::from_secs(1);
+pub(crate) const BAR_SLIM: f32 = 3.0;
+pub(crate) const BAR_WIDE: f32 = 8.0;
+pub(crate) const BAR_ROOM: f32 = 3.0;
+/// The shortest and longest its thumb gets: as long as the share of its
+/// content that shows, kept short.
+const BAR_SHORTEST: f32 = 32.0;
+const BAR_LONGEST: f32 = 64.0;
+pub(crate) const BAR_REACH: f32 = 14.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Bar {
+    /// Until when it shows since the wheel, a touchpad or the pointer last
+    /// moved its content: fingers scroll with no bar.
+    pub(crate) until: Option<Instant>,
+    pub(crate) gliding: bool,
+    pub(crate) hovered: bool,
+    pub(crate) held: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -150,7 +178,7 @@ pub(crate) struct Paged {
 }
 
 impl Scrolled {
-    fn new(axis: Axis, grows: Option<f32>, paged: Option<usize>) -> Self {
+    fn new(axis: Axis, grows: Option<f32>, paged: Option<usize>, bar_ends: (f32, f32)) -> Self {
         Self {
             axis,
             offset: 0.0,
@@ -168,7 +196,69 @@ impl Scrolled {
                 held: false,
                 notched: 0.0,
             }),
+            bar: Bar::default(),
+            bar_ends,
         }
+    }
+
+    pub(crate) fn has_bar(&self) -> bool {
+        self.paged.is_none() && self.most > 0.0
+    }
+
+    pub(crate) fn bar_shows(&self) -> bool {
+        let bar = &self.bar;
+        self.has_bar() && (bar.until.is_some() || bar.hovered || bar.held)
+    }
+
+    pub(crate) fn thumb(&self, shown: f32, offset: f32) -> (f32, f32) {
+        let (start, track) = self.track(shown);
+        let length = (track * shown / (shown + self.most).max(1.0))
+            .clamp(BAR_SHORTEST, BAR_LONGEST)
+            .min(track);
+        let along = if self.most > 0.0 {
+            (offset / self.most).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (start + (track - length) * along, length)
+    }
+
+    fn track(&self, shown: f32) -> (f32, f32) {
+        let (start, end) = (BAR_ROOM + self.bar_ends.0, BAR_ROOM + self.bar_ends.1);
+        (start, (shown - start - end).max(0.0))
+    }
+
+    pub(crate) fn thumb_ratio(&self, shown: f32) -> f32 {
+        if self.most <= 0.0 {
+            return 0.0;
+        }
+        let (_, length) = self.thumb(shown, 0.0);
+        (self.track(shown).1 - length).max(0.0) / self.most
+    }
+
+    pub(crate) fn on_bar(
+        &self,
+        (width, height): (f32, f32),
+        (x, y): (f32, f32),
+        thumb: bool,
+    ) -> bool {
+        let (across, along, thick, shown) = match self.axis {
+            Axis::Down => (x, y, width, height),
+            Axis::Across => (y, x, height, width),
+        };
+        if !self.has_bar()
+            || across < thick - BAR_REACH
+            || across >= thick
+            || along < 0.0
+            || along >= shown
+        {
+            return false;
+        }
+        if !thumb {
+            return true;
+        }
+        let (start, length) = self.thumb(shown, self.offset);
+        self.bar_shows() && along >= start - BAR_ROOM && along < start + length + BAR_ROOM
     }
 
     pub(crate) fn stop(&mut self, now: Instant) {
@@ -294,6 +384,9 @@ pub(crate) struct Sent {
     pub(crate) content: Vec<(NodeId, NodeData)>,
     pub(crate) ring: Option<(NodeId, NodeData)>,
     pub(crate) children: Vec<NodeId>,
+    pub(crate) cut: Option<(NodeId, NodeData)>,
+    pub(crate) cut_children: Vec<NodeId>,
+    pub(crate) bar: SentBar,
     pub(crate) refusals: u32,
     pub(crate) leap: Option<Leap>,
     pub(crate) wave: Option<Wave>,
@@ -304,6 +397,14 @@ pub(crate) struct Sent {
     pub(crate) drive: Option<Drive>,
     pub(crate) listed: bool,
     pub(crate) drawn_from: Option<DrawnFrom>,
+}
+
+#[derive(Default)]
+pub(crate) struct SentBar {
+    pub(crate) group: Option<(NodeId, NodeData)>,
+    pub(crate) glass: Option<(NodeId, NodeData)>,
+    pub(crate) fill: Option<(NodeId, NodeData)>,
+    pub(crate) children: Vec<NodeId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -665,9 +766,12 @@ impl<M> Node<M> {
             }
             (Shown::Entry(field), Shown::Entry(new)) => changed |= field.redescribed(&new),
             (Shown::Scroll(scrolled), Shown::Scroll(new)) => {
-                changed |= scrolled.axis != new.axis || scrolled.grows != new.grows;
+                changed |= scrolled.axis != new.axis
+                    || scrolled.grows != new.grows
+                    || scrolled.bar_ends != new.bar_ends;
                 scrolled.axis = new.axis;
                 scrolled.grows = new.grows;
+                scrolled.bar_ends = new.bar_ends;
                 match (&mut scrolled.paged, new.paged) {
                     (Some(paged), Some(new)) if paged.asked != new.asked => {
                         paged.asked = new.asked;
@@ -893,8 +997,8 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Spinner => (Shown::Spinner, Vec::new()),
         Kind::Path(path) => (Shown::Path(path), Vec::new()),
         Kind::Marquee(content, widest) => (Shown::Marquee(widest), vec![*content]),
-        Kind::Scroll(axis, content, grows, paged) => (
-            Shown::Scroll(Scrolled::new(axis, grows, paged)),
+        Kind::Scroll(axis, content, grows, paged, bar_ends) => (
+            Shown::Scroll(Scrolled::new(axis, grows, paged, bar_ends)),
             vec![*content],
         ),
         Kind::LazyGrid(grid) => (
