@@ -455,6 +455,7 @@ fn stretched(
                 elements.reverse();
                 for element in &mut elements {
                     element.geometry = resize.physical(element.geometry);
+                    element.clip = element.clip.map(|clip| resize.physical(clip));
                     element.alpha *= spot.alpha;
                     element.opaque = opaque
                         .iter()
@@ -468,7 +469,9 @@ fn stretched(
             }
         }
         if let Some(mut mark) = mark {
+            // Cut as the group it is in was, where it is drawn unstretched.
             mark.geometry = resize.physical(mark.geometry);
+            mark.clip = mark.clip.map(|clip| resize.physical(clip));
             mark.alpha *= spot.alpha;
             if spot.alpha < 1.0 {
                 mark.opaque.clear();
@@ -2960,5 +2963,78 @@ mod tests {
             frames.push(shown(&mut gpu, drawn));
         }
         assert!(frames[0] == frames[1] && frames[1] == frames[2]);
+    }
+
+    #[test]
+    fn glass_in_a_cut_group_is_cut_where_the_canvas_shows_stretched() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let resources = Resources::default();
+        let cut = meridian_canvas::Clip {
+            rect: Rect {
+                x: 20.0,
+                y: 20.0,
+                width: 200.0,
+                height: 200.0,
+            },
+            radii: [0.0; 4],
+            fade: At { x: 0.0, y: 0.0 },
+        };
+        let glass = meridian_canvas::Glass {
+            rect: Rect {
+                x: 40.0,
+                y: 40.0,
+                width: 100.0,
+                height: 100.0,
+            },
+            radii: [0.0; 4],
+            opacity: 1.0,
+            contrast: meridian_canvas::Contrast::None,
+            frost: 3,
+            fade: 0.0,
+        };
+        let edits = vec![
+            meridian_canvas::Edit::Node {
+                id: node_id(2),
+                node: NodeData::Group(Group {
+                    clip: Some(cut),
+                    ..Group::default()
+                }),
+            },
+            meridian_canvas::Edit::Node {
+                id: node_id(3),
+                node: NodeData::Glass(glass),
+            },
+            meridian_canvas::Edit::Children {
+                group: node_id(2),
+                children: vec![node_id(3)],
+            },
+        ];
+        let mut model = tree(edits, vec![node_id(2)]);
+        let spot = Spot {
+            origin: Point::from((500.0, 300.0)),
+            scale: Scale::from(1.0),
+            alpha: 1.0,
+        };
+        let painting = Painting {
+            stretch: Scale::from(0.5),
+            ..painting_at(Instant::now(), &drawing)
+        };
+        let drawn = elements(&mut model, &resources, &mut gpu.renderer, spot, painting);
+        let pane = model.glass.first().expect("a pane");
+        let mark = drawn
+            .iter()
+            .find(|element| element.id == pane.id)
+            .expect("its mark");
+        let rect = pane.placed.rect;
+        let middle = Point::from((
+            rect.loc.x + rect.size.w / 2.0,
+            rect.loc.y + rect.size.h / 2.0,
+        ));
+        assert!(
+            mark.clip.is_none_or(|clip| clip.to_f64().contains(middle)),
+            "the pane at {rect:?} is cut to {:?}",
+            mark.clip
+        );
     }
 }
