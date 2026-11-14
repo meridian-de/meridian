@@ -1,0 +1,16 @@
+[package]
+name = "meridian-toolkit-book"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The programs the toolkit book is written around, each built as it is printed"
+repository.workspace = true
+publish = false
+
+[dependencies]
+glib.workspace = true
+meridian-toolkit.workspace = true
+
+[lints]
+workspace = true

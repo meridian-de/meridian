@@ -13,8 +13,8 @@ app gets from the toolkit. Where a widget already does what a guideline
 describes, an app built from that widget follows the guideline without doing
 anything more.
 
-The toolkit book shows how to write an app; these pages say what the app
-should be like. Each widget described here is shown in code there.
+The [toolkit book](../toolkit-book/introduction.html) shows how to write an
+app; these pages say what the app should be like.
 
 ## How the pages are ordered
 

@@ -1,0 +1,10 @@
+[book]
+title = "The Meridian Toolkit"
+language = "en"
+
+[build]
+build-dir = "../../target/toolkit-book"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "coal"
