@@ -505,10 +505,10 @@ pub fn switch<M>(on: bool) -> View<M> {
         .radius(KNOB / 2.0)
         .fill(paint::KNOB)
         .box_shadow(BoxShadow {
-            offset: Point { x: 0.0, y: 2.0 },
-            blur: 4.0,
+            offset: Point { x: 0.0, y: 1.0 },
+            blur: 6.0,
             spread: 0.0,
-            color: [0.0, 0.0, 0.024, 0.2],
+            color: [0.0, 0.0, 0.024, 0.35],
             inset: false,
         })
         .margin(Sides::all(KNOB_INSET))
