@@ -2,6 +2,7 @@
 //! the messages sent and received, which the book service keeps and every
 //! app and part reads over the session bus.
 
+pub mod access;
 pub mod number;
 pub mod vcard;
 

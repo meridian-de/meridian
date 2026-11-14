@@ -2,7 +2,6 @@
 //! answers for them on the session bus, as org.meridian.Book. D-Bus starts
 //! it when first asked.
 
-mod access;
 mod bus;
 mod store;
 

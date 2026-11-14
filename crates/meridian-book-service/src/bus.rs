@@ -131,7 +131,7 @@ impl Book {
             .ok()
             .and_then(|reply| reply.get::<(u32,)>())
             .map(|(pid,)| pid);
-        let allowed = pid.is_some_and(|pid| !crate::access::sandboxed(pid));
+        let allowed = pid.is_some_and(|pid| !meridian_book::access::sandboxed(pid));
         self.allowed.borrow_mut().insert(sender.to_owned(), allowed);
         allowed
     }

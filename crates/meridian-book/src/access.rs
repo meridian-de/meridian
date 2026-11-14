@@ -1,4 +1,5 @@
-//! Telling a sandboxed app from the rest of the session.
+//! Telling a sandboxed app from the rest of the session, as the session's
+//! services do before answering one.
 
 use std::path::Path;
 
