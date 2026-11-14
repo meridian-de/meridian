@@ -229,6 +229,17 @@ impl Spot {
         )
     }
 
+    fn surface(&self, rect: Rectangle<f64, Physical>) -> Rectangle<f64, Logical> {
+        Rectangle::new(
+            (
+                (rect.loc.x - self.origin.x) / self.scale.x,
+                (rect.loc.y - self.origin.y) / self.scale.y,
+            )
+                .into(),
+            (rect.size.w / self.scale.x, rect.size.h / self.scale.y).into(),
+        )
+    }
+
     fn snapped(&self, placing: Placing) -> Placing {
         let whole = |offset: f64, scale: f64| (offset * scale).round() / scale;
         Placing {
@@ -295,7 +306,7 @@ pub fn elements(
     if let Some(shape) = painting.shape.filter(|(_, radii)| !radii.is_square())
         && !stretching
     {
-        drawn = cut_to(canvas, renderer, drawn, shape, bounds);
+        drawn = cut_to(canvas, renderer, drawn, (shape, spot), bounds);
     }
     if spot.alpha < 1.0 && !stretching {
         canvas.pictures.faded_used = Some(painting.now);
@@ -1055,12 +1066,31 @@ fn cut_to(
     canvas: &mut Model,
     renderer: &mut Renderer,
     drawn: Vec<OutputElement>,
-    shape: (Rectangle<f64, Physical>, Radii),
+    (shape, spot): ((Rectangle<f64, Physical>, Radii), Spot),
     bounds: Rectangle<i32, Physical>,
 ) -> Vec<OutputElement> {
-    for pane in &mut canvas.glass {
-        pane.placed.radii = within_corners(&pane.placed, shape);
-    }
+    let (window, radii) = shape;
+    let round = [
+        radii.top_left,
+        radii.top_right,
+        radii.bottom_right,
+        radii.bottom_left,
+    ];
+    let logical = (
+        spot.surface(window),
+        round.map(|radius| radius / spot.scale.x),
+    );
+    canvas.glass.retain_mut(|pane| {
+        let placed = within_window((pane.placed.rect, pane.placed.radii), (window, round));
+        let own = (pane.shape.rect.to_f64(), pane.shape.radii.map(f64::from));
+        let (Some(placed), Some(own)) = (placed, within_window(own, logical)) else {
+            return false;
+        };
+        (pane.placed.rect, pane.placed.radii) = placed;
+        pane.shape.rect = own.0.to_i32_round();
+        pane.shape.radii = own.1.map(|radius| radius.round() as i32);
+        true
+    });
     let floor = canvas.floor;
     let runs = runs(drawn, |element| {
         element.id == floor || canvas.glass.iter().any(|pane| pane.id == element.id)
@@ -1128,28 +1158,37 @@ fn cut_to(
     kept
 }
 
-fn within_corners(placed: &Placed, (window, radii): (Rectangle<f64, Physical>, Radii)) -> [f64; 4] {
-    let rect = placed.rect;
-    let left = rect.loc.x - window.loc.x;
-    let top = rect.loc.y - window.loc.y;
-    let right = window.loc.x + window.size.w - rect.loc.x - rect.size.w;
-    let bottom = window.loc.y + window.size.h - rect.loc.y - rect.size.h;
-    let rounds = [
-        (radii.top_left, left.max(top)),
-        (radii.top_right, right.max(top)),
-        (radii.bottom_right, right.max(bottom)),
-        (radii.bottom_left, left.max(bottom)),
+fn within_window<Kind>(
+    (rect, radii): (Rectangle<f64, Kind>, [f64; 4]),
+    (window, round): (Rectangle<f64, Kind>, [f64; 4]),
+) -> Option<(Rectangle<f64, Kind>, [f64; 4])> {
+    let cut = rect.intersection(window)?;
+    let left = cut.loc.x - window.loc.x;
+    let top = cut.loc.y - window.loc.y;
+    let right = window.loc.x + window.size.w - cut.loc.x - cut.size.w;
+    let bottom = window.loc.y + window.size.h - cut.loc.y - cut.size.h;
+    let past_left = rect.loc.x < window.loc.x;
+    let past_top = rect.loc.y < window.loc.y;
+    let past_right = rect.loc.x + rect.size.w > window.loc.x + window.size.w;
+    let past_bottom = rect.loc.y + rect.size.h > window.loc.y + window.size.h;
+    let corners = [
+        (left.max(top), past_left || past_top),
+        (right.max(top), past_right || past_top),
+        (right.max(bottom), past_right || past_bottom),
+        (left.max(bottom), past_left || past_bottom),
     ];
-    std::array::from_fn(|corner| {
-        let own = placed.radii[corner];
-        let (round, inset) = rounds[corner];
+    let radii = std::array::from_fn(|corner| {
+        let (inset, past) = corners[corner];
+        // Cut there, its own corner is outside the window.
+        let own = if past { 0.0 } else { radii[corner] };
         // A flare reaches out past the side, as no corner of a window does.
         if own < 0.0 {
             own
         } else {
-            own.max(round - inset)
+            own.max(round[corner] - inset)
         }
-    })
+    });
+    Some((cut, radii))
 }
 
 /// `drawn`, bottom first, in runs split where `marks` an element: each run,

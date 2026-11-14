@@ -5359,6 +5359,128 @@ fn glass_blurs_what_a_window_drawing_itself_draws_under_it() {
         .unwrap();
 }
 
+#[derive(Default)]
+struct Reaching {
+    shown: bool,
+}
+
+impl Component for Reaching {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.shown = true;
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        let options = WindowOptions {
+            title: "Reaching".to_owned(),
+            app_id: "org.example.Reaching".to_owned(),
+            size: (240, 160),
+            ..WindowOptions::default()
+        };
+        let pane = empty()
+            .glass(Glass {
+                frost: 4,
+                contrast: meridian_toolkit::canvas::Contrast::Dark,
+                opacity: 1.0,
+                fade: 0.0,
+            })
+            .least(100.0, 80.0)
+            .align(Align::Start, Align::Start)
+            .offset(-40.0, -20.0);
+        let mut layers: Vec<meridian_toolkit::View<()>> = vec![empty().fill(WHITE)];
+        layers.extend(self.shown.then_some(pane));
+        let content = overlay(layers);
+        vec![window("main", options, content)]
+    }
+}
+
+fn assert_glass_kept_within(compositor: &Compositor, display: &Display) {
+    let app = App::new(display, |_| Reaching::default());
+    let mut id = None;
+    run_until("the window", || {
+        id = compositor
+            .windows()
+            .into_iter()
+            .find(|window| window.app_id == "org.example.Reaching")
+            .map(|window| window.id);
+        id.is_some()
+    });
+    let id = id.expect("the window");
+    compositor.move_window(id, 300, 200);
+    run_until("the window drawn", || {
+        let at = compositor.window(id);
+        compositor.screenshot().pixel(at.x + 120, at.y + 80) == [0xFF; 3]
+    });
+    compositor.settle();
+    // Beside its left side where the pane reaches, and in its top left
+    // corner outside the round.
+    let outside = [(-3, 30), (-10, 50), (0, 0), (2, 1), (239, 0), (0, 159)];
+    let around = || -> Vec<[u8; 3]> {
+        let at = compositor.window(id);
+        let shot = compositor.screenshot();
+        outside
+            .iter()
+            .map(|&(x, y)| shot.pixel(at.x + x, at.y + y))
+            .collect()
+    };
+    let before = around();
+    let framed = compositor.window(id);
+    app.sender().send(());
+    run_until("the pane", || {
+        let at = compositor.window(id);
+        let pixel = compositor.screenshot().pixel(at.x + 20, at.y + 20);
+        pixel.iter().all(|&channel| channel < 0xA0)
+    });
+    // A window drawing itself frames itself once it has glass, which the
+    // compositor asks of it as it sees the glass; its shadow then is its
+    // own, a level or two from Meridian's.
+    let alike = |now: &[[u8; 3]]| {
+        now.iter()
+            .zip(&before)
+            .all(|(now, was)| now.iter().zip(was).all(|(a, b)| a.abs_diff(*b) <= 2))
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let context = glib::MainContext::ref_thread_default();
+    let mut now = around();
+    while !alike(&now) && Instant::now() < deadline {
+        while context.iteration(false) {}
+        now = around();
+    }
+    assert!(
+        alike(&now) && compositor.window(id) == framed,
+        "outside the window at {outside:?} from its corner: {now:?}, before {before:?}"
+    );
+}
+
+#[test]
+fn glass_reaching_past_a_window_is_cut_to_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            assert_glass_kept_within(compositor, &display);
+        })
+        .unwrap();
+}
+
+#[test]
+fn glass_reaching_past_a_window_drawing_itself_is_cut_to_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let directory = tempfile::tempdir().unwrap();
+    let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let boxed = Display::from_socket(sandbox.connect()).unwrap();
+            assert_glass_kept_within(compositor, &boxed);
+        })
+        .unwrap();
+}
+
 struct Stepping {
     app_id: &'static str,
     step: u16,
