@@ -1,4 +1,4 @@
-//! vCards as the book keeps them: read in versions 3 and 4, and written
+//! vCards as the records keep them: read in versions 3 and 4, and written
 //! back with every property not read here as it was, so that what syncs
 //! an address book with a server loses nothing.
 

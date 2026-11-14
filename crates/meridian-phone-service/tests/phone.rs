@@ -1,5 +1,5 @@
 //! The phone daemon on buses of the test's own, before a modem, logind,
-//! the notification server, the sound daemon, the book and the apps it
+//! the notification server, the sound daemon, the records and the apps it
 //! brings up, each a stand-in the test plays.
 
 #![expect(
@@ -86,19 +86,19 @@ const AUDIO_XML: &str = r#"<node><interface name="org.meridian.Audio">
   <method name="Ring"><arg type="s" direction="in"/></method>
   <method name="StopRinging"/>
 </interface></node>"#;
-const BOOK_CONTACTS_XML: &str = r#"<node><interface name="org.meridian.Book.Contacts">
+const RECORDS_CONTACTS_XML: &str = r#"<node><interface name="org.meridian.Records.Contacts">
   <method name="Named">
     <arg type="s" direction="in"/><arg type="b" direction="out"/><arg type="s" direction="out"/>
     <arg type="s" direction="out"/>
   </method>
 </interface></node>"#;
-const BOOK_CALLS_XML: &str = r#"<node><interface name="org.meridian.Book.Calls">
+const RECORDS_CALLS_XML: &str = r#"<node><interface name="org.meridian.Records.Calls">
   <method name="Add">
     <arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="x" direction="in"/>
     <arg type="x" direction="in"/><arg type="x" direction="out"/>
   </method>
 </interface></node>"#;
-const BOOK_MESSAGES_XML: &str = r#"<node><interface name="org.meridian.Book.Messages">
+const RECORDS_MESSAGES_XML: &str = r#"<node><interface name="org.meridian.Records.Messages">
   <method name="Add">
     <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="x" direction="in"/>
     <arg type="u" direction="in"/><arg type="x" direction="out"/><arg type="b" direction="out"/>
@@ -141,7 +141,7 @@ struct Phone {
     logind: Service,
     notifications: Service,
     audio: Service,
-    book: Service,
+    records: Service,
     dialer: Service,
     messages: Service,
     _daemon: Killed,
@@ -177,14 +177,14 @@ impl Phone {
         let audio = Service::builder("org.meridian.Daemon")
             .object("/org/meridian/Audio", AUDIO_XML, |_| done())
             .start(session.address());
-        let book = Service::builder("org.meridian.Book")
-            .object("/org/meridian/Book", BOOK_CONTACTS_XML, |_| {
+        let records = Service::builder("org.meridian.Records")
+            .object("/org/meridian/Records", RECORDS_CONTACTS_XML, |_| {
                 Ok(Some((true, "person", "Grace").to_variant()))
             })
-            .object("/org/meridian/Book", BOOK_CALLS_XML, |_| {
+            .object("/org/meridian/Records", RECORDS_CALLS_XML, |_| {
                 Ok(Some((1i64,).to_variant()))
             })
-            .object("/org/meridian/Book", BOOK_MESSAGES_XML, |call| {
+            .object("/org/meridian/Records", RECORDS_MESSAGES_XML, |call| {
                 Ok((call.method == "Add").then(|| (7i64, true).to_variant()))
             })
             .start(session.address());
@@ -218,7 +218,7 @@ impl Phone {
             logind,
             notifications,
             audio,
-            book,
+            records,
             dialer,
             messages,
             _daemon: daemon,
@@ -269,12 +269,12 @@ impl Phone {
 
     fn kept_calls(&self) -> Vec<(String, u32, i64, i64)> {
         meridian_testing::wait_until("a call kept", || {
-            self.book
+            self.records
                 .calls_to("Add")
                 .iter()
                 .any(|call| call.parameters.get::<(String, u32, i64, i64)>().is_some())
         });
-        self.book
+        self.records
             .calls_to("Add")
             .iter()
             .filter_map(|call| call.parameters.get())
@@ -423,7 +423,7 @@ fn modem(address: &str) -> Service {
 #[test]
 fn a_text_waiting_is_kept_told_and_taken_off_the_modem_and_one_is_sent() {
     let phone = Phone::start(false);
-    let added = Phone::wait_for("the text kept", &phone.book, "Add");
+    let added = Phone::wait_for("the text kept", &phone.records, "Add");
     let (number, text, at, state) = added[0]
         .parameters
         .get::<(String, String, i64, u32)>()
@@ -457,7 +457,7 @@ fn a_text_waiting_is_kept_told_and_taken_off_the_modem_and_one_is_sent() {
         .ask("Send", Some(&(CALLER, "on my way").to_variant()))
         .unwrap();
     assert_eq!(sent.get::<(i64,)>(), Some((7,)));
-    let states = Phone::wait_for("the text told sent", &phone.book, "SetState");
+    let states = Phone::wait_for("the text told sent", &phone.records, "SetState");
     assert_eq!(states[0].parameters.get::<(i64, u32)>(), Some((7, 2)));
     assert_eq!(phone.modem.calls_to("Send").len(), 1);
 }

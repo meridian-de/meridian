@@ -5,7 +5,7 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use meridian_book::Book;
+use meridian_records::Records;
 use meridian_face::look::{DIM, card};
 use meridian_i18n::gettext;
 use meridian_phone::{Call, Following, Phone, State, Status};
@@ -151,8 +151,8 @@ impl Calls {
             self.names.insert(call.number.clone(), None);
             let (tell, number) = (Rc::clone(&self.tell), call.number.clone());
             glib::spawn_future_local(async move {
-                let named = match Book::session().await {
-                    Ok(book) => book.named(&number).await,
+                let named = match Records::session().await {
+                    Ok(records) => records.named(&number).await,
                     Err(error) => Err(error),
                 };
                 match named {

@@ -1,5 +1,5 @@
-//! The Meridian session's book: the contacts, the calls made and taken and
-//! the messages sent and received, which the book service keeps and every
+//! The Meridian session's records: the contacts, the calls made and taken and
+//! the messages sent and received, which the records service keeps and every
 //! app and part reads over the session bus.
 
 pub mod access;
@@ -10,19 +10,19 @@ use glib::{Variant, variant::ToVariant};
 
 pub use crate::{number::same_number, vcard::Card};
 
-/// The book service's name on the session bus.
-pub const NAME: &str = "org.meridian.Book";
+/// The records service's name on the session bus.
+pub const NAME: &str = "org.meridian.Records";
 /// The path of its one object.
-pub const PATH: &str = "/org/meridian/Book";
-pub const CONTACTS: &str = "org.meridian.Book.Contacts";
-pub const CALLS: &str = "org.meridian.Book.Calls";
-pub const MESSAGES: &str = "org.meridian.Book.Messages";
+pub const PATH: &str = "/org/meridian/Records";
+pub const CONTACTS: &str = "org.meridian.Records.Contacts";
+pub const CALLS: &str = "org.meridian.Records.Calls";
+pub const MESSAGES: &str = "org.meridian.Records.Messages";
 /// The address book kept on this device alone.
 pub const LOCAL_BOOK: &str = "local";
 
 /// What the service's object answers to.
 pub const INTROSPECTION: &str = r#"<node>
-  <interface name="org.meridian.Book.Contacts">
+  <interface name="org.meridian.Records.Contacts">
     <method name="People">
       <arg name="people" type="a(sa(sss))" direction="out"/>
     </method>
@@ -53,7 +53,7 @@ pub const INTROSPECTION: &str = r#"<node>
     </method>
     <signal name="Changed"/>
   </interface>
-  <interface name="org.meridian.Book.Calls">
+  <interface name="org.meridian.Records.Calls">
     <method name="Add">
       <arg name="number" type="s" direction="in"/>
       <arg name="way" type="u" direction="in"/>
@@ -71,7 +71,7 @@ pub const INTROSPECTION: &str = r#"<node>
     <method name="Clear"/>
     <signal name="Changed"/>
   </interface>
-  <interface name="org.meridian.Book.Messages">
+  <interface name="org.meridian.Records.Messages">
     <method name="Add">
       <arg name="number" type="s" direction="in"/>
       <arg name="body" type="s" direction="in"/>
@@ -103,12 +103,12 @@ pub const INTROSPECTION: &str = r#"<node>
   </interface>
 </node>"#;
 
-/// Why the book could not be asked.
+/// Why the records could not be asked.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("the book service did not answer: {0}")]
+    #[error("the records service did not answer: {0}")]
     Bus(#[from] glib::Error),
-    #[error("the book service answered {method} with {got}")]
+    #[error("the records service answered {method} with {got}")]
     Reply { method: &'static str, got: String },
 }
 
@@ -304,9 +304,9 @@ fn text((id, number, body, at, state, read): WireText) -> Text {
     }
 }
 
-/// The book service, as a client asks it.
+/// The records service, as a client asks it.
 #[derive(Debug, Clone)]
-pub struct Book {
+pub struct Records {
     connection: gio::DBusConnection,
 }
 
@@ -315,8 +315,8 @@ pub struct Following(
     #[expect(dead_code, reason = "unsubscribes as it drops")] gio::SignalSubscription,
 );
 
-impl Book {
-    /// The book on the session bus.
+impl Records {
+    /// The records on the session bus.
     ///
     /// # Errors
     /// When there is no session bus.
@@ -324,7 +324,7 @@ impl Book {
         Ok(Self::on(&gio::bus_get_future(gio::BusType::Session).await?))
     }
 
-    /// The book on `connection`.
+    /// The records on `connection`.
     pub fn on(connection: &gio::DBusConnection) -> Self {
         Self {
             connection: connection.clone(),
@@ -580,7 +580,7 @@ impl Book {
             .map(drop)
     }
 
-    /// Tells `changed` what changed in the book, for as long as the
+    /// Tells `changed` what changed in the records, for as long as the
     /// `Following` is kept.
     pub fn follow(&self, changed: impl Fn(Changed) + 'static) -> Following {
         Following(self.connection.subscribe_to_signal(

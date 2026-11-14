@@ -2691,32 +2691,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "meridian-book"
-version = "0.1.0"
-dependencies = [
- "gio",
- "glib",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "meridian-book-service"
-version = "0.1.0"
-dependencies = [
- "gio",
- "glib",
- "meridian-book",
- "meridian-malloc",
- "meridian-testing",
- "meridian-watchdog",
- "rusqlite",
- "tempfile",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "meridian-canvas"
 version = "0.1.0"
 dependencies = [
@@ -2977,7 +2951,6 @@ dependencies = [
  "glib-unix",
  "libc",
  "libpam-sys",
- "meridian-book",
  "meridian-control",
  "meridian-device",
  "meridian-dm",
@@ -2987,6 +2960,7 @@ dependencies = [
  "meridian-malloc",
  "meridian-media",
  "meridian-phone",
+ "meridian-records",
  "meridian-testing",
  "meridian-toolkit",
  "meridian-watchdog",
@@ -3060,9 +3034,9 @@ dependencies = [
  "async-channel",
  "gio",
  "glib",
- "meridian-book",
  "meridian-malloc",
  "meridian-phone",
+ "meridian-records",
  "meridian-testing",
  "meridian-watchdog",
  "pipewire",
@@ -3168,6 +3142,32 @@ dependencies = [
  "tracing-subscriber",
  "wayland-client",
  "wayland-protocols",
+]
+
+[[package]]
+name = "meridian-records"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "meridian-records-service"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "meridian-malloc",
+ "meridian-records",
+ "meridian-testing",
+ "meridian-watchdog",
+ "rusqlite",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

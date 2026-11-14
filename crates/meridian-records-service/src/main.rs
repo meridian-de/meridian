@@ -1,5 +1,5 @@
-//! meridian-book: keeps the session's contacts, calls and messages and
-//! answers for them on the session bus, as org.meridian.Book. D-Bus starts
+//! meridian-records: keeps the session's contacts, calls and messages and
+//! answers for them on the session bus, as org.meridian.Records. D-Bus starts
 //! it when first asked.
 
 mod bus;
@@ -12,35 +12,35 @@ use gio::{BusNameOwnerFlags, BusType};
 fn main() -> glib::ExitCode {
     meridian_malloc::share_arenas();
     log();
-    // Tests keep the book in a folder of their own.
-    let folder = std::env::var_os("MERIDIAN_BOOK_DIR").map_or_else(store::folder, PathBuf::from);
+    // Tests keep the records in a folder of their own.
+    let folder = std::env::var_os("MERIDIAN_RECORDS_DIR").map_or_else(store::folder, PathBuf::from);
     let store = match store::Store::open(&folder) {
         Ok(store) => store,
         Err(error) => {
-            tracing::error!("cannot open the book in {}: {error:?}", folder.display());
+            tracing::error!("cannot open the records in {}: {error:?}", folder.display());
             return glib::ExitCode::FAILURE;
         }
     };
     let main_loop = glib::MainLoop::new(None, false);
     let store = RefCell::new(Some(store));
-    let served: Rc<RefCell<Option<Rc<bus::Book>>>> = Rc::default();
+    let served: Rc<RefCell<Option<Rc<bus::Records>>>> = Rc::default();
     let kept = Rc::clone(&served);
     let quit = main_loop.clone();
     let failed = main_loop.clone();
     let owner = gio::bus_own_name(
         BusType::Session,
-        meridian_book::NAME,
+        meridian_records::NAME,
         BusNameOwnerFlags::NONE,
         move |connection, _| {
             let Some(store) = store.take() else {
                 return;
             };
-            match bus::Book::serve(&connection, store) {
-                Ok(book) => {
-                    kept.replace(Some(book));
+            match bus::Records::serve(&connection, store) {
+                Ok(records) => {
+                    kept.replace(Some(records));
                 }
                 Err(error) => {
-                    tracing::error!("cannot put the book on the bus: {error}");
+                    tracing::error!("cannot put the records on the bus: {error}");
                     failed.quit();
                 }
             }

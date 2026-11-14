@@ -1,5 +1,5 @@
 //! The phone: the modem followed as it comes and goes, its calls rung,
-//! told and written into the book as they end, its text messages taken in
+//! told and written into the records as they end, its text messages taken in
 //! with no app open, and what apps and the lock screen ask of it answered
 //! on the session bus as org.meridian.Phone.
 
@@ -11,8 +11,8 @@ use std::{
 
 use gio::{DBusConnection, DBusMethodInvocation};
 use glib::{Variant, variant::ToVariant};
-use meridian_book::{Book, Way};
 use meridian_phone::{Call, INTERFACE, INTROSPECTION, PATH, State, Status};
+use meridian_records::{Records, Way};
 
 use crate::{
     locked::Locked,
@@ -44,7 +44,7 @@ struct Followed {
 pub struct Phone {
     session: DBusConnection,
     system: Option<DBusConnection>,
-    book: Book,
+    records: Records,
     modem: RefCell<Option<Followed>>,
     looked: Cell<u64>,
     calls: RefCell<Vec<Live>>,
@@ -73,7 +73,7 @@ impl Phone {
     ) -> Result<Rc<Self>, glib::Error> {
         let phone = Rc::new(Self {
             session: session.clone(),
-            book: Book::on(session),
+            records: Records::on(session),
             system,
             modem: RefCell::default(),
             looked: Cell::new(0),
@@ -434,7 +434,7 @@ impl Phone {
     }
 
     async fn name_of(&self, number: &str) -> String {
-        match self.book.named(number).await {
+        match self.records.named(number).await {
             Ok(Some(named)) => named.name,
             Ok(None) => number.to_owned(),
             Err(error) => {
@@ -492,7 +492,7 @@ impl Phone {
                 return;
             };
             if let Err(error) = phone
-                .book
+                .records
                 .add_call(&call.number, way, call.began, talked)
                 .await
             {
@@ -606,12 +606,12 @@ impl Phone {
                 return;
             };
             let kept = phone
-                .book
+                .records
                 .add_text(
                     &sms.number,
                     &sms.text,
                     sms.at,
-                    meridian_book::State::Received,
+                    meridian_records::State::Received,
                 )
                 .await;
             match kept {
@@ -627,7 +627,7 @@ impl Phone {
                         phone.tell_text(&sms).await;
                     }
                 }
-                // Left on the modem, to be taken in once the book answers.
+                // Left on the modem, to be taken in once the records service answers.
                 Err(error) => tracing::warn!("cannot keep a text from {}: {error}", sms.number),
             }
         });
@@ -658,8 +658,8 @@ impl Phone {
 
     async fn send(self: Rc<Self>, number: String, text: String) -> Result<i64, String> {
         let (id, _) = self
-            .book
-            .add_text(&number, &text, now(), meridian_book::State::Sending)
+            .records
+            .add_text(&number, &text, now(), meridian_records::State::Sending)
             .await
             .map_err(|error| error.to_string())?;
         let modem = self.modem().filter(|modem| modem.messaging);
@@ -670,12 +670,12 @@ impl Phone {
                 None => false,
             };
             let state = if sent {
-                meridian_book::State::Sent
+                meridian_records::State::Sent
             } else {
-                meridian_book::State::Failed
+                meridian_records::State::Failed
             };
             if let Some(phone) = weak.upgrade()
-                && let Err(error) = phone.book.set_text_state(id, state).await
+                && let Err(error) = phone.records.set_text_state(id, state).await
             {
                 tracing::warn!("cannot tell a text to {number} {state:?}: {error}");
             }
@@ -814,7 +814,7 @@ impl Phone {
             .ok()
             .and_then(|reply| reply.get::<(u32,)>())
             .map(|(pid,)| pid);
-        let allowed = pid.is_some_and(|pid| !meridian_book::access::sandboxed(pid));
+        let allowed = pid.is_some_and(|pid| !meridian_records::access::sandboxed(pid));
         self.allowed.borrow_mut().insert(sender.to_owned(), allowed);
         allowed
     }

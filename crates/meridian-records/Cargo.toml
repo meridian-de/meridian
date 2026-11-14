@@ -1,10 +1,10 @@
 [package]
-name = "meridian-book"
+name = "meridian-records"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Contacts, calls and messages of the Meridian session, as its book service keeps them"
+description = "Contacts, calls and messages of the Meridian session, as its records service keeps them"
 repository.workspace = true
 publish = false
 

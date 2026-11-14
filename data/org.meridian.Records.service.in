@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.meridian.Records
+Exec=@libexecdir@/meridian-records
+SystemdService=meridian-records.service

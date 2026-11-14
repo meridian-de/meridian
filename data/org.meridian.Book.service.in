@@ -1,4 +1,0 @@
-[D-BUS Service]
-Name=org.meridian.Book
-Exec=@libexecdir@/meridian-book
-SystemdService=meridian-book.service

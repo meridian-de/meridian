@@ -1,5 +1,5 @@
 [package]
-name = "meridian-book-service"
+name = "meridian-records-service"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,13 +9,13 @@ repository.workspace = true
 publish = false
 
 [[bin]]
-name = "meridian-book"
+name = "meridian-records"
 path = "src/main.rs"
 
 [dependencies]
 gio.workspace = true
 glib.workspace = true
-meridian-book.workspace = true
+meridian-records.workspace = true
 meridian-malloc.workspace = true
 meridian-watchdog.workspace = true
 rusqlite = { workspace = true, features = ["bundled"] }

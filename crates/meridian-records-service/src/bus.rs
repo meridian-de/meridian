@@ -1,28 +1,28 @@
-//! The book on the session bus: one object answering for contacts, calls
+//! The records on the session bus: one object answering for contacts, calls
 //! and messages, telling what changed as it changes.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gio::{DBusConnection, DBusMethodInvocation, IOErrorEnum};
 use glib::{Variant, prelude::*};
-use meridian_book::{CALLS, CONTACTS, INTROSPECTION, MESSAGES, PATH, State, Way};
+use meridian_records::{CALLS, CONTACTS, INTROSPECTION, MESSAGES, PATH, State, Way};
 
 use crate::store::{Refused, Store};
 
-pub struct Book {
+pub struct Records {
     connection: DBusConnection,
     store: Store,
     allowed: RefCell<HashMap<String, bool>>,
     leaving: RefCell<Option<gio::SignalSubscription>>,
 }
 
-impl Book {
-    /// Puts the book on `connection`.
+impl Records {
+    /// Puts the records on `connection`.
     ///
     /// # Errors
     /// When the object cannot be registered.
     pub fn serve(connection: &DBusConnection, store: Store) -> Result<Rc<Self>, glib::Error> {
-        let book = Rc::new(Self {
+        let records = Rc::new(Self {
             connection: connection.clone(),
             store,
             allowed: RefCell::default(),
@@ -33,13 +33,13 @@ impl Book {
             let info = node
                 .lookup_interface(interface)
                 .ok_or_else(|| glib::Error::new(IOErrorEnum::NotFound, interface))?;
-            let weak = Rc::downgrade(&book);
+            let weak = Rc::downgrade(&records);
             connection
                 .register_object(PATH, &info)
                 .method_call(
                     move |_, sender, _, interface, method, parameters, invocation| {
-                        if let Some(book) = weak.upgrade() {
-                            book.call(
+                        if let Some(records) = weak.upgrade() {
+                            records.call(
                                 sender.unwrap_or_default(),
                                 interface.unwrap_or_default(),
                                 method,
@@ -51,7 +51,7 @@ impl Book {
                 )
                 .build()?;
         }
-        let weak = Rc::downgrade(&book);
+        let weak = Rc::downgrade(&records);
         let leaving = connection.subscribe_to_signal(
             Some("org.freedesktop.DBus"),
             Some("org.freedesktop.DBus"),
@@ -60,17 +60,17 @@ impl Book {
             None,
             gio::DBusSignalFlags::NONE,
             move |signal| {
-                if let (Some(book), Some((name, _, new))) = (
+                if let (Some(records), Some((name, _, new))) = (
                     weak.upgrade(),
                     signal.parameters.get::<(String, String, String)>(),
                 ) && new.is_empty()
                 {
-                    book.allowed.borrow_mut().remove(&name);
+                    records.allowed.borrow_mut().remove(&name);
                 }
             },
         );
-        book.leaving.replace(Some(leaving));
-        Ok(book)
+        records.leaving.replace(Some(leaving));
+        Ok(records)
     }
 
     fn call(
@@ -84,7 +84,7 @@ impl Book {
         if !self.may_use(sender) {
             invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.AccessDenied",
-                "a sandboxed app has not been let read the book",
+                "a sandboxed app has not been let read the records",
             );
             return;
         }
@@ -103,7 +103,7 @@ impl Book {
                 tracing::warn!("{interface}.{method} failed: {error}");
                 invocation.return_gerror(glib::Error::new(
                     gio::DBusError::Failed,
-                    &format!("the book could not be read or written: {error}"),
+                    &format!("the records could not be read or written: {error}"),
                 ));
             }
         }
@@ -131,7 +131,7 @@ impl Book {
             .ok()
             .and_then(|reply| reply.get::<(u32,)>())
             .map(|(pid,)| pid);
-        let allowed = pid.is_some_and(|pid| !meridian_book::access::sandboxed(pid));
+        let allowed = pid.is_some_and(|pid| !meridian_records::access::sandboxed(pid));
         self.allowed.borrow_mut().insert(sender.to_owned(), allowed);
         allowed
     }

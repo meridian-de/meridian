@@ -1,7 +1,7 @@
 //! The Meridian session's phone: the calls the modem has, and what can be
 //! done with them and with text messages, which the phone daemon answers
 //! for over the session bus. The lock screen, the Dialer and Messages ask
-//! it; what was said and with whom is kept in the book.
+//! it; what was said and with whom is kept in the records.
 
 use glib::{Variant, variant::ToVariant};
 
@@ -340,7 +340,7 @@ impl Phone {
         Ok(())
     }
 
-    /// Sends `text` to `number`: its id in the book, where it is kept as
+    /// Sends `text` to `number`: its id in the records, where it is kept as
     /// being sent, then as sent or as failed.
     ///
     /// # Errors

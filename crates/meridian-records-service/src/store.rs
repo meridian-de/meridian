@@ -1,4 +1,4 @@
-//! The book on disk: one `SQLite` database, written by this service alone.
+//! The records on disk: one `SQLite` database, written by this service alone.
 //! A contact is kept as the vCard it was given, byte for byte, with its
 //! numbers and addresses beside it to be found by.
 
@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use meridian_book::{
+use meridian_records::{
     Card, LOCAL_BOOK, State, Way, WireCall, WireConversation, WirePerson, WireText, number,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -75,9 +75,9 @@ const SCHEMA: &[&str] = &["
     CREATE INDEX texts_by_number ON texts (number, at);
 "];
 
-/// The folder the book is kept in.
+/// The folder the records are kept in.
 pub fn folder() -> PathBuf {
-    glib::user_data_dir().join("meridian-book")
+    glib::user_data_dir().join("meridian-records")
 }
 
 pub struct Store {
@@ -85,7 +85,7 @@ pub struct Store {
 }
 
 impl Store {
-    /// The book in `folder`, made with the folder if it is not there. Only
+    /// The records in `folder`, made with the folder if it is not there. Only
     /// the user may read either.
     ///
     /// # Errors
@@ -98,7 +98,7 @@ impl Store {
             .map_err(|error| {
                 Refused::Asked(format!("cannot make {}: {error}", folder.display()))
             })?;
-        let path = folder.join("book.db");
+        let path = folder.join("records.db");
         let database = Connection::open(&path)?;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         database.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
@@ -501,7 +501,7 @@ fn grouped(pairs: Vec<(String, String)>) -> Vec<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use meridian_book::{Card, State, Way, vcard::Phone};
+    use meridian_records::{Card, State, Way, vcard::Phone};
 
     use super::Store;
 
@@ -509,7 +509,7 @@ mod tests {
         let mut card = Card::new("", name);
         card.phones.push(Phone {
             number: number.to_owned(),
-            kind: meridian_book::vcard::Kind::Mobile,
+            kind: meridian_records::vcard::Kind::Mobile,
         });
         card.written()
     }
