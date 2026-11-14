@@ -1,6 +1,10 @@
 //! The records on disk: one `SQLite` database, written by this service alone.
 //! A contact is kept as the vCard it was given, byte for byte, with its
-//! numbers and addresses beside it to be found by.
+//! numbers and addresses beside it to be found by; an event as its
+//! iCalendar text, with when it can be on.
+
+mod events;
+mod remote;
 
 use std::{
     collections::HashMap,
@@ -11,6 +15,7 @@ use std::{
 use meridian_records::{
     Card, LOCAL_BOOK, State, Way, WireCall, WireConversation, WirePerson, WireText, number,
 };
+pub use remote::{Collection, Dirty, Found, Kind};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// What a call to the store got wrong.
@@ -30,7 +35,8 @@ impl From<rusqlite::Error> for Refused {
 
 pub type Done<T> = Result<T, Refused>;
 
-const SCHEMA: &[&str] = &["
+const SCHEMA: &[&str] = &[
+    "
     CREATE TABLE books (id TEXT PRIMARY KEY, name TEXT NOT NULL);
     INSERT INTO books (id, name) VALUES ('local', '');
     CREATE TABLE people (id INTEGER PRIMARY KEY);
@@ -73,7 +79,51 @@ const SCHEMA: &[&str] = &["
         read INTEGER NOT NULL
     );
     CREATE INDEX texts_by_number ON texts (number, at);
-"];
+",
+    "
+    CREATE TABLE accounts (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        user TEXT NOT NULL,
+        problem TEXT NOT NULL DEFAULT '',
+        synced INTEGER NOT NULL DEFAULT 0
+    );
+    ALTER TABLE books ADD COLUMN account TEXT REFERENCES accounts (id) ON DELETE CASCADE;
+    ALTER TABLE books ADD COLUMN url TEXT;
+    ALTER TABLE books ADD COLUMN token TEXT;
+    ALTER TABLE books ADD COLUMN shown INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE entries ADD COLUMN href TEXT;
+    ALTER TABLE entries ADD COLUMN etag TEXT;
+    ALTER TABLE entries ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;
+    CREATE UNIQUE INDEX entries_by_href ON entries (book, href);
+    CREATE TABLE calendars (
+        id TEXT PRIMARY KEY,
+        account TEXT REFERENCES accounts (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL DEFAULT '',
+        url TEXT,
+        token TEXT,
+        shown INTEGER NOT NULL DEFAULT 1
+    );
+    INSERT INTO calendars (id, name) VALUES ('local', '');
+    CREATE TABLE events (
+        id TEXT PRIMARY KEY,
+        calendar TEXT NOT NULL REFERENCES calendars (id) ON DELETE CASCADE,
+        uid TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        ics TEXT NOT NULL,
+        first INTEGER,
+        last INTEGER,
+        href TEXT,
+        etag TEXT,
+        dirty INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX events_by_time ON events (kind, first, last);
+    CREATE UNIQUE INDEX events_by_href ON events (calendar, href);
+    CREATE TABLE removed (collection TEXT NOT NULL, href TEXT NOT NULL, etag TEXT);
+",
+];
 
 /// The folder the records are kept in.
 pub fn folder() -> PathBuf {
@@ -115,12 +165,14 @@ impl Store {
         Ok(Self { database })
     }
 
-    /// Everyone, each person's entries by the names they are shown by, and
-    /// people by their first entry's.
+    /// Everyone in the address books shown, each person's entries by the
+    /// names they are shown by, and people by their first entry's.
     pub fn people(&self) -> Done<Vec<WirePerson>> {
-        let mut query = self
-            .database
-            .prepare("SELECT id, book, person, vcard FROM entries ORDER BY sorted, id")?;
+        let mut query = self.database.prepare(
+            "SELECT entries.id, book, person, vcard FROM entries
+                     JOIN books ON books.id = entries.book
+                     WHERE books.shown ORDER BY sorted, entries.id",
+        )?;
         let rows = query.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -143,74 +195,65 @@ impl Store {
     }
 
     /// Keeps `vcard` as the entry `entry` in `book`, or as a new entry, a
-    /// person of its own, for an empty `entry`; gives back its id.
+    /// person of its own, for an empty `entry`; gives back its id. An entry
+    /// of an account's address book is marked to be sent to its server, and
+    /// one moved out of it is taken off the server.
     pub fn save(&self, entry: &str, book: &str, vcard: &str) -> Done<String> {
-        let mut card =
-            Card::parse(vcard).map_err(|error| Refused::Asked(format!("not a vCard: {error}")))?;
         let book = if book.is_empty() { LOCAL_BOOK } else { book };
         let transaction = self.database.unchecked_transaction()?;
-        let known: bool = transaction
-            .query_row("SELECT 1 FROM books WHERE id = ?1", params![book], |_| {
-                Ok(())
-            })
-            .optional()?
-            .is_some();
-        if !known {
+        let remote: Option<bool> = transaction
+            .query_row(
+                "SELECT url IS NOT NULL FROM books WHERE id = ?1",
+                params![book],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(remote) = remote else {
             return Err(Refused::Asked(format!("no address book {book}")));
-        }
-        let mut vcard = vcard.to_owned();
-        if card.uid.is_empty() {
-            card.uid = glib::uuid_string_random().to_string();
-            vcard = card.written();
-        }
-        let sorted = card.shown_name().trim().to_lowercase();
-        let id = if entry.is_empty() {
-            transaction.execute("INSERT INTO people DEFAULT VALUES", [])?;
-            let person = transaction.last_insert_rowid();
-            let id = glib::uuid_string_random().to_string();
-            transaction.execute(
-                "INSERT INTO entries (id, book, person, vcard, sorted) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, book, person, vcard, sorted],
-            )?;
-            id
-        } else {
-            let changed = transaction.execute(
-                "UPDATE entries SET book = ?2, vcard = ?3, sorted = ?4 WHERE id = ?1",
-                params![entry, book, vcard, sorted],
-            )?;
-            if changed == 0 {
-                return Err(Refused::Asked(format!("no entry {entry}")));
-            }
-            transaction.execute("DELETE FROM numbers WHERE entry = ?1", params![entry])?;
-            transaction.execute("DELETE FROM addresses WHERE entry = ?1", params![entry])?;
-            entry.to_owned()
         };
-        for phone in &card.phones {
-            let digits = number::digits(&phone.number);
-            if !digits.is_empty() {
+        let entry = (!entry.is_empty()).then_some(entry);
+        if let Some(entry) = entry {
+            let was: Option<(String, Option<String>, Option<String>)> = transaction
+                .query_row(
+                    "SELECT book, href, etag FROM entries WHERE id = ?1",
+                    params![entry],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            if let Some((was_in, Some(href), etag)) = was
+                && was_in != book
+            {
+                remote::tombstone(&transaction, &was_in, &href, etag.as_deref())?;
                 transaction.execute(
-                    "INSERT INTO numbers (entry, digits, tail) VALUES (?1, ?2, ?3)",
-                    params![id, digits, number::tail(&phone.number)],
+                    "UPDATE entries SET href = NULL, etag = NULL WHERE id = ?1",
+                    params![entry],
                 )?;
             }
         }
-        for email in &card.emails {
-            let address = email.address.trim().to_lowercase();
-            if !address.is_empty() {
-                transaction.execute(
-                    "INSERT INTO addresses (entry, address) VALUES (?1, ?2)",
-                    params![id, address],
-                )?;
-            }
-        }
+        let id = write_entry(&transaction, entry, book, vcard)?;
+        transaction.execute(
+            "UPDATE entries SET dirty = ?2 WHERE id = ?1",
+            params![id, remote],
+        )?;
         transaction.commit()?;
         Ok(id)
     }
 
-    /// Takes `entry` out, and its person with it when it was their last.
+    /// Takes `entry` out, and its person with it when it was their last; one
+    /// on a server is taken off it at the next sync.
     pub fn remove(&self, entry: &str) -> Done<()> {
         let transaction = self.database.unchecked_transaction()?;
         let person = person_of(&transaction, entry)?;
+        let kept: Option<(String, Option<String>, Option<String>)> = transaction
+            .query_row(
+                "SELECT book, href, etag FROM entries WHERE id = ?1",
+                params![entry],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        if let Some((book, Some(href), etag)) = kept {
+            remote::tombstone(&transaction, &book, &href, etag.as_deref())?;
+        }
         transaction.execute("DELETE FROM entries WHERE id = ?1", params![entry])?;
         forget_if_empty(&transaction, person)?;
         transaction.commit()?;
@@ -459,6 +502,65 @@ impl Store {
         transaction.commit()?;
         Ok(numbers)
     }
+}
+
+fn write_entry(
+    transaction: &Connection,
+    entry: Option<&str>,
+    book: &str,
+    vcard: &str,
+) -> Done<String> {
+    let mut card =
+        Card::parse(vcard).map_err(|error| Refused::Asked(format!("not a vCard: {error}")))?;
+    let mut vcard = vcard.to_owned();
+    if card.uid.is_empty() {
+        card.uid = glib::uuid_string_random().to_string();
+        vcard = card.written();
+    }
+    let sorted = card.shown_name().trim().to_lowercase();
+    let id = match entry {
+        None => {
+            transaction.execute("INSERT INTO people DEFAULT VALUES", [])?;
+            let person = transaction.last_insert_rowid();
+            let id = glib::uuid_string_random().to_string();
+            transaction.execute(
+                "INSERT INTO entries (id, book, person, vcard, sorted) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, book, person, vcard, sorted],
+            )?;
+            id
+        }
+        Some(entry) => {
+            let changed = transaction.execute(
+                "UPDATE entries SET book = ?2, vcard = ?3, sorted = ?4 WHERE id = ?1",
+                params![entry, book, vcard, sorted],
+            )?;
+            if changed == 0 {
+                return Err(Refused::Asked(format!("no entry {entry}")));
+            }
+            transaction.execute("DELETE FROM numbers WHERE entry = ?1", params![entry])?;
+            transaction.execute("DELETE FROM addresses WHERE entry = ?1", params![entry])?;
+            entry.to_owned()
+        }
+    };
+    for phone in &card.phones {
+        let digits = number::digits(&phone.number);
+        if !digits.is_empty() {
+            transaction.execute(
+                "INSERT INTO numbers (entry, digits, tail) VALUES (?1, ?2, ?3)",
+                params![id, digits, number::tail(&phone.number)],
+            )?;
+        }
+    }
+    for email in &card.emails {
+        let address = email.address.trim().to_lowercase();
+        if !address.is_empty() {
+            transaction.execute(
+                "INSERT INTO addresses (entry, address) VALUES (?1, ?2)",
+                params![id, address],
+            )?;
+        }
+    }
+    Ok(id)
 }
 
 fn person_of(database: &Connection, entry: &str) -> Done<i64> {

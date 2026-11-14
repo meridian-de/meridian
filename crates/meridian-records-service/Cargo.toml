@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Keeps the Meridian session's contacts, calls and messages, on D-Bus"
+description = "Keeps the Meridian session's contacts, calls, messages and calendars, on D-Bus"
 repository.workspace = true
 publish = false
 
@@ -13,11 +13,17 @@ name = "meridian-records"
 path = "src/main.rs"
 
 [dependencies]
+chrono.workspace = true
 gio.workspace = true
 glib.workspace = true
 meridian-records.workspace = true
 meridian-malloc.workspace = true
 meridian-watchdog.workspace = true
+rrule.workspace = true
+roxmltree.workspace = true
+soup3.workspace = true
+thiserror.workspace = true
+async-channel.workspace = true
 rusqlite = { workspace = true, features = ["bundled"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true

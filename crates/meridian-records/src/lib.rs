@@ -1,6 +1,7 @@
-//! The Meridian session's records: the contacts, the calls made and taken and
-//! the messages sent and received, which the records service keeps and every
-//! app and part reads over the session bus.
+//! The Meridian session's records: the contacts, the calls made and taken,
+//! the messages sent and received, the calendars and the online accounts
+//! that feed contacts and calendars, which the records service keeps and
+//! every app and part reads over the session bus.
 
 pub mod access;
 pub mod number;
@@ -17,8 +18,12 @@ pub const PATH: &str = "/org/meridian/Records";
 pub const CONTACTS: &str = "org.meridian.Records.Contacts";
 pub const CALLS: &str = "org.meridian.Records.Calls";
 pub const MESSAGES: &str = "org.meridian.Records.Messages";
+pub const CALENDARS: &str = "org.meridian.Records.Calendars";
+pub const ACCOUNTS: &str = "org.meridian.Records.Accounts";
 /// The address book kept on this device alone.
 pub const LOCAL_BOOK: &str = "local";
+/// The calendar kept on this device alone.
+pub const LOCAL_CALENDAR: &str = "local";
 
 /// What the service's object answers to.
 pub const INTROSPECTION: &str = r#"<node>
@@ -50,6 +55,13 @@ pub const INTROSPECTION: &str = r#"<node>
       <arg name="found" type="b" direction="out"/>
       <arg name="person" type="s" direction="out"/>
       <arg name="name" type="s" direction="out"/>
+    </method>
+    <method name="Books">
+      <arg name="books" type="a(sssb)" direction="out"/>
+    </method>
+    <method name="Show">
+      <arg name="book" type="s" direction="in"/>
+      <arg name="shown" type="b" direction="in"/>
     </method>
     <signal name="Changed"/>
   </interface>
@@ -100,6 +112,54 @@ pub const INTROSPECTION: &str = r#"<node>
     <signal name="Changed">
       <arg name="number" type="s"/>
     </signal>
+  </interface>
+  <interface name="org.meridian.Records.Calendars">
+    <method name="Calendars">
+      <arg name="calendars" type="a(ssssb)" direction="out"/>
+    </method>
+    <method name="Occurrences">
+      <arg name="from" type="x" direction="in"/>
+      <arg name="to" type="x" direction="in"/>
+      <arg name="occurrences" type="a(sssxxbs)" direction="out"/>
+    </method>
+    <method name="Event">
+      <arg name="event" type="s" direction="in"/>
+      <arg name="calendar" type="s" direction="out"/>
+      <arg name="ics" type="s" direction="out"/>
+    </method>
+    <method name="Save">
+      <arg name="event" type="s" direction="in"/>
+      <arg name="calendar" type="s" direction="in"/>
+      <arg name="ics" type="s" direction="in"/>
+      <arg name="saved" type="s" direction="out"/>
+    </method>
+    <method name="Remove">
+      <arg name="event" type="s" direction="in"/>
+    </method>
+    <method name="Show">
+      <arg name="calendar" type="s" direction="in"/>
+      <arg name="shown" type="b" direction="in"/>
+    </method>
+    <signal name="Changed"/>
+  </interface>
+  <interface name="org.meridian.Records.Accounts">
+    <method name="Accounts">
+      <arg name="accounts" type="a(sssssx)" direction="out"/>
+    </method>
+    <method name="Add">
+      <arg name="name" type="s" direction="in"/>
+      <arg name="url" type="s" direction="in"/>
+      <arg name="user" type="s" direction="in"/>
+      <arg name="password" type="s" direction="in"/>
+      <arg name="id" type="s" direction="out"/>
+    </method>
+    <method name="Remove">
+      <arg name="id" type="s" direction="in"/>
+    </method>
+    <method name="Sync">
+      <arg name="id" type="s" direction="in"/>
+    </method>
+    <signal name="Changed"/>
   </interface>
 </node>"#;
 
@@ -273,13 +333,69 @@ pub struct Conversation {
     pub unread: u32,
 }
 
+/// An address book.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Book {
+    pub id: String,
+    /// The account it is synced with, none for one kept on this device.
+    pub account: Option<String>,
+    pub name: String,
+    /// Whether its people are among everyone's.
+    pub shown: bool,
+}
+
+/// A calendar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Calendar {
+    pub id: String,
+    /// The account it is synced with, none for one kept on this device.
+    pub account: Option<String>,
+    pub name: String,
+    /// As the server gives it, `#rrggbb` or `#rrggbbaa`, or empty.
+    pub color: String,
+    /// Whether its events are shown.
+    pub shown: bool,
+}
+
+/// One time an event is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Occurrence {
+    pub event: String,
+    pub calendar: String,
+    pub summary: String,
+    /// Seconds since the epoch: the start, and the end, after it.
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    /// Its calendar's color.
+    pub color: String,
+}
+
+/// An online account that address books and calendars are synced with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub user: String,
+    /// What went wrong in its last sync, empty for nothing.
+    pub problem: String,
+    /// When it was last synced, seconds since the epoch, 0 for never.
+    pub synced: i64,
+}
+
 /// What a client is told changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Changed {
+    /// The contacts, or the address books.
     Contacts,
     Calls,
     /// The messages to and from this number.
     Messages(String),
+    /// The events, or the calendars.
+    Calendars,
+    /// The accounts, or how their syncing goes.
+    Accounts,
 }
 
 /// A person as the bus carries them: their id and each entry's id,
@@ -292,6 +408,22 @@ pub type WireText = (i64, String, String, i64, u32, bool);
 /// A conversation as the bus carries it: its newest message, then how
 /// many are unread.
 pub type WireConversation = (i64, String, String, i64, u32, bool, u32);
+/// An address book as the bus carries it: id, account (empty for none),
+/// name, shown.
+pub type WireBook = (String, String, String, bool);
+/// A calendar as the bus carries it: id, account (empty for none), name,
+/// color, shown.
+pub type WireCalendar = (String, String, String, String, bool);
+/// An occurrence as the bus carries it: event, calendar, summary, start,
+/// end, all day, color.
+pub type WireOccurrence = (String, String, String, i64, i64, bool, String);
+/// An account as the bus carries it: id, name, server, user, problem, when
+/// last synced.
+pub type WireAccount = (String, String, String, String, String, i64);
+
+fn account_of(account: String) -> Option<String> {
+    (!account.is_empty()).then_some(account)
+}
 
 fn text((id, number, body, at, state, read): WireText) -> Text {
     Text {
@@ -451,6 +583,193 @@ impl Records {
         Ok(found.then_some(Named { person, name }))
     }
 
+    /// Every address book, this device's first.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn books(&self) -> Result<Vec<Book>, Error> {
+        let (books,): (Vec<WireBook>,) = self.ask(CONTACTS, "Books", None).await?;
+        Ok(books
+            .into_iter()
+            .map(|(id, account, name, shown)| Book {
+                id,
+                account: account_of(account),
+                name,
+                shown,
+            })
+            .collect())
+    }
+
+    /// Keeps `card` as the entry `entry` in `book`, or as a new one there
+    /// for none, giving back its id.
+    ///
+    /// # Errors
+    /// When the service cannot be asked or refuses the card.
+    pub async fn save_in(
+        &self,
+        entry: Option<&str>,
+        book: &str,
+        card: &Card,
+    ) -> Result<String, Error> {
+        let parameters = (entry.unwrap_or(""), book, card.written()).to_variant();
+        let (saved,): (String,) = self.ask(CONTACTS, "Save", Some(parameters)).await?;
+        Ok(saved)
+    }
+
+    /// Shows or hides the people of `book` among everyone's.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn show_book(&self, book: &str, shown: bool) -> Result<(), Error> {
+        self.call(CONTACTS, "Show", Some((book, shown).to_variant()))
+            .await
+            .map(drop)
+    }
+
+    /// Every calendar, this device's first.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn calendars(&self) -> Result<Vec<Calendar>, Error> {
+        let (calendars,): (Vec<WireCalendar>,) = self.ask(CALENDARS, "Calendars", None).await?;
+        Ok(calendars
+            .into_iter()
+            .map(|(id, account, name, color, shown)| Calendar {
+                id,
+                account: account_of(account),
+                name,
+                color,
+                shown,
+            })
+            .collect())
+    }
+
+    /// The times events of the calendars shown are on from `from` up to
+    /// `to`, seconds since the epoch: all-day ones first, then by when they
+    /// start.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn occurrences(&self, from: i64, to: i64) -> Result<Vec<Occurrence>, Error> {
+        let (found,): (Vec<WireOccurrence>,) = self
+            .ask(CALENDARS, "Occurrences", Some((from, to).to_variant()))
+            .await?;
+        Ok(found
+            .into_iter()
+            .map(
+                |(event, calendar, summary, start, end, all_day, color)| Occurrence {
+                    event,
+                    calendar,
+                    summary,
+                    start,
+                    end,
+                    all_day,
+                    color,
+                },
+            )
+            .collect())
+    }
+
+    /// The calendar `event` is in, and its iCalendar text.
+    ///
+    /// # Errors
+    /// When the service cannot be asked or has no such event.
+    pub async fn event(&self, event: &str) -> Result<(String, String), Error> {
+        self.ask(CALENDARS, "Event", Some((event,).to_variant()))
+            .await
+    }
+
+    /// Keeps `ics` as the event `event` in `calendar`, or as a new one there
+    /// for none, giving back its id.
+    ///
+    /// # Errors
+    /// When the service cannot be asked or refuses the event.
+    pub async fn save_event(
+        &self,
+        event: Option<&str>,
+        calendar: &str,
+        ics: &str,
+    ) -> Result<String, Error> {
+        let parameters = (event.unwrap_or(""), calendar, ics).to_variant();
+        let (saved,): (String,) = self.ask(CALENDARS, "Save", Some(parameters)).await?;
+        Ok(saved)
+    }
+
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn remove_event(&self, event: &str) -> Result<(), Error> {
+        self.call(CALENDARS, "Remove", Some((event,).to_variant()))
+            .await
+            .map(drop)
+    }
+
+    /// Shows or hides the events of `calendar`.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn show_calendar(&self, calendar: &str, shown: bool) -> Result<(), Error> {
+        self.call(CALENDARS, "Show", Some((calendar, shown).to_variant()))
+            .await
+            .map(drop)
+    }
+
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn accounts(&self) -> Result<Vec<Account>, Error> {
+        let (accounts,): (Vec<WireAccount>,) = self.ask(ACCOUNTS, "Accounts", None).await?;
+        Ok(accounts
+            .into_iter()
+            .map(|(id, name, url, user, problem, synced)| Account {
+                id,
+                name,
+                url,
+                user,
+                problem,
+                synced,
+            })
+            .collect())
+    }
+
+    /// Adds the account of `user` on the server at `url`, once its address
+    /// books or calendars are found there with `password`, giving back its
+    /// id; the password is kept in the keyring.
+    ///
+    /// # Errors
+    /// When the service cannot be asked, the server cannot be reached,
+    /// does not take the password or offers neither.
+    pub async fn add_account(
+        &self,
+        name: &str,
+        url: &str,
+        user: &str,
+        password: &str,
+    ) -> Result<String, Error> {
+        let parameters = (name, url, user, password).to_variant();
+        let (id,): (String,) = self.ask(ACCOUNTS, "Add", Some(parameters)).await?;
+        Ok(id)
+    }
+
+    /// Takes out the account `id`, with everything synced from it and its
+    /// password.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn remove_account(&self, id: &str) -> Result<(), Error> {
+        self.call(ACCOUNTS, "Remove", Some((id,).to_variant()))
+            .await
+            .map(drop)
+    }
+
+    /// Syncs the account `id` now, or every account for none.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn sync(&self, id: Option<&str>) -> Result<(), Error> {
+        self.call(ACCOUNTS, "Sync", Some((id.unwrap_or(""),).to_variant()))
+            .await
+            .map(drop)
+    }
+
     /// Keeps a call, giving back its id.
     ///
     /// # Errors
@@ -598,6 +917,8 @@ impl Records {
                         Some((number,)) => Changed::Messages(number),
                         None => return,
                     },
+                    CALENDARS => Changed::Calendars,
+                    ACCOUNTS => Changed::Accounts,
                     _ => return,
                 };
                 changed(told);

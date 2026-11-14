@@ -1,9 +1,13 @@
-//! meridian-records: keeps the session's contacts, calls and messages and
-//! answers for them on the session bus, as org.meridian.Records. D-Bus starts
-//! it when first asked.
+//! meridian-records: keeps the session's contacts, calls, messages and
+//! calendars, syncs them with online accounts, and answers for them on the
+//! session bus, as org.meridian.Records. D-Bus starts it when first asked.
 
 mod bus;
+mod dav;
+mod occur;
+mod secret;
 mod store;
+mod sync;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
