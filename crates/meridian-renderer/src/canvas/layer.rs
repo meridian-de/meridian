@@ -18,6 +18,7 @@ use meridian_vulkan::{Renderer, Texture, VulkanError};
 use crate::{
     OutputElement,
     geometry::{Buffer, Physical, Point, Rectangle, Size, Transform},
+    glass::grown,
     gpu::{
         self,
         programs::{
@@ -407,13 +408,6 @@ fn sampled(texture: &Texture, history: &Rc<History>, shift: (f64, f64)) -> Sampl
         transform: Transform::Normal,
         content: Some(Content::of(history)),
     }
-}
-
-pub fn grown(rect: Rectangle<i32, Physical>, by: i32) -> Rectangle<i32, Physical> {
-    Rectangle::new(
-        (rect.loc.x - by, rect.loc.y - by).into(),
-        (rect.size.w + 2 * by, rect.size.h + 2 * by).into(),
-    )
 }
 
 impl Layer {

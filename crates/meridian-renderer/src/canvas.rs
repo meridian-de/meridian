@@ -830,7 +830,7 @@ impl Building<'_, '_> {
             None => Some(
                 tiles
                     .and_then(|(origin, cut)| layer::tiles_cover(origin, cut, bounds))
-                    .unwrap_or_else(|| layer::grown(bounds, widest.spill())),
+                    .unwrap_or_else(|| crate::glass::grown(bounds, widest.spill())),
             ),
         };
         Over {
@@ -864,7 +864,7 @@ impl Building<'_, '_> {
         }
         self.reach.of(id).is_some_and(|reach| {
             let shown = self.spot.exact(placing.rect(reach)).to_i32_up();
-            layer::grown(shown, 1).overlaps(self.bounds)
+            crate::glass::grown(shown, 1).overlaps(self.bounds)
         })
     }
 
