@@ -6,7 +6,7 @@
 use crate::Widget;
 use crate::i18n::gettext;
 use meridian_canvas::Point;
-use meridian_style::{DISABLED, Scheme};
+use meridian_style::{DISABLED, Scheme, Tier};
 
 use crate::paint;
 
@@ -28,7 +28,6 @@ const CLOSE: f32 = 24.0;
 const TOAST: f32 = 40.0;
 const TOAST_BOTTOM: f32 = 24.0;
 const TOAST_SIDES: f32 = 12.0;
-const TOAST_BACKGROUND: [f32; 4] = [80.0 / 255.0, 80.0 / 255.0, 83.0 / 255.0, 1.0];
 const PALETTE: [[u32; 5]; 9] = [
     [0x99c1f1, 0x62a0ea, 0x3584e4, 0x1c71d8, 0x1a5fb4],
     [0x8ff0a4, 0x57e389, 0x33d17a, 0x2ec27e, 0x26a269],
@@ -307,7 +306,7 @@ pub fn toast<M: Clone>(
         .on_press(pressed)
         .key("action")
     });
-    let toast = crate::overlay![
+    crate::overlay![
         crate::row![
             label(text)
                 .wrap()
@@ -331,31 +330,14 @@ pub fn toast<M: Clone>(
     ]
     .least(0.0, TOAST)
     .radius(TOAST / 2.0)
-    .fill(TOAST_BACKGROUND)
-    .foreground([1.0, 1.0, 1.0, 1.0])
-    .box_shadow(BoxShadow {
-        offset: Point { x: 0.0, y: 1.0 },
-        blur: 3.0,
-        spread: 1.0,
-        color: [0.0, 0.0, 0.024, 0.07],
-        inset: false,
-    });
-    crate::overlay![toast]
-        .radius(TOAST / 2.0)
-        .box_shadow(BoxShadow {
-            offset: Point { x: 0.0, y: 2.0 },
-            blur: 6.0,
-            spread: 2.0,
-            color: [0.0, 0.0, 0.024, 0.03],
-            inset: false,
-        })
-        .align(Align::Center, Align::End)
-        .margin(Sides {
-            top: TOAST_SIDES,
-            right: TOAST_SIDES,
-            bottom: TOAST_BOTTOM,
-            left: TOAST_SIDES,
-        })
+    .part(Tier::Bar)
+    .align(Align::Center, Align::End)
+    .margin(Sides {
+        top: TOAST_SIDES,
+        right: TOAST_SIDES,
+        bottom: TOAST_BOTTOM,
+        left: TOAST_SIDES,
+    })
 }
 
 /// `color` as `#rrggbb`.
