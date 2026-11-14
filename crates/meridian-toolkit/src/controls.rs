@@ -18,8 +18,8 @@ use crate::view::{
 
 const RADIO: f32 = 20.0;
 const RADIO_DOT: f32 = 6.0;
-const RADIO_RING: f32 = 0.15;
-const CHECK_RADIUS: f32 = 6.0;
+const RING: f32 = 1.5;
+const RADIO_RING: f32 = 0.12;
 const CHECK_TICK: f32 = 14.0;
 const SWATCH_RING: Color = [1.0, 1.0, 1.0, 0.18];
 const LEVEL: f32 = 6.0;
@@ -235,26 +235,26 @@ pub fn radio<M>(chosen: bool) -> View<M> {
     if chosen {
         disc.fill(paint::ACCENT).foreground(paint::ON_ACCENT)
     } else {
-        disc.border(2.0, Paint::Current(RADIO_RING))
+        disc.border(RING, Paint::Current(RADIO_RING))
     }
 }
 
-/// One of a few that may each be chosen: a faint rounded square, or,
-/// checked, one in the accent with a tick in it.
+/// One of a few that may each be chosen: a faint ring, or, checked, a
+/// disc in the accent with a tick in it.
 pub fn check<M>(checked: bool) -> View<M> {
     let tick = icon("object-select-symbolic", CHECK_TICK)
         .align(Align::Center, Align::Center)
         .opacity(if checked { 1.0 } else { 0.0 });
-    let square = crate::overlay![tick]
+    let disc = crate::overlay![tick]
         .least(RADIO, RADIO)
         .align(Align::Center, Align::Center)
-        .radius(CHECK_RADIUS)
+        .radius(RADIO / 2.0)
         .role(Role::CheckBox)
         .toggled(checked);
     if checked {
-        square.fill(paint::ACCENT).foreground(paint::ON_ACCENT)
+        disc.fill(paint::ACCENT).foreground(paint::ON_ACCENT)
     } else {
-        square.border(2.0, Paint::Current(RADIO_RING))
+        disc.border(RING, Paint::Current(RADIO_RING))
     }
 }
 
@@ -984,8 +984,22 @@ mod tests {
         assert_eq!(chosen[1].rect.width, 6.0);
         let ring = rectangles(false)[0];
         let border = ring.border.expect("a ring");
-        assert_eq!(border.width, 2.0);
-        assert_eq!(border.color[3], 0.15);
+        assert_eq!(border.width, 1.5);
+        assert_eq!(border.color[3], 0.12);
+    }
+
+    #[test]
+    fn a_check_box_is_as_round_as_a_radio_and_a_faint_ring_unchecked() {
+        let dark = style(false);
+        let first = |checked| {
+            let edits = drawn_edits(super::check::<()>(checked).styled_in(&dark), 20.0, 20.0);
+            rectangles(&edits)[0]
+        };
+        assert_eq!(first(true).radii, [10.0; 4]);
+        assert_eq!(first(true).color, dark.accent.background);
+        let ring = first(false);
+        assert_eq!(ring.radii, [10.0; 4]);
+        assert_eq!(ring.border.expect("a ring").width, 1.5);
     }
 
     #[test]
