@@ -5,6 +5,9 @@ under a toolbar, and for an app with more than one area, a panel at the
 window's side. The toolkit builds this window, so an app says what it shows
 and the window decides where it goes at each width.
 
+<img src="images/window-light.png" alt="A window with its sidebar at the start, a list of settings in the middle and an info sidebar at the end, in the light style" width="49%">
+<img src="images/window-dark.png" alt="A window with its sidebar at the start, a list of settings in the middle and an info sidebar at the end, in the dark style" width="49%">
+
 ## Pages
 
 A page is what the window shows: a list of settings, a conversation, a
@@ -55,6 +58,15 @@ the panel:
   the page; picking a page puts it away again. F9 does the same.
 - A list becomes the window's first page, and what is opened from it is
   pushed over it with a back button.
+
+<img src="images/phone-sidebar-light.png" alt="A narrow window with its sidebar shown over the page, in the light style" width="49%">
+<img src="images/phone-sidebar-dark.png" alt="A narrow window with its sidebar shown over the page, in the dark style" width="49%">
+
+A phone turned on its side is wide enough for the sidebar to stand beside
+the page again, while the info sidebar is left out:
+
+<img src="images/turned-light.png" alt="A wide, short window with its sidebar beside the page and an alert over it, in the light style" width="49%">
+<img src="images/turned-dark.png" alt="A wide, short window with its sidebar beside the page and an alert over it, in the dark style" width="49%">
 
 In a sidebar, the area shown is filled, its icon and name in the accent.
 Areas can be put in sections under short titles.

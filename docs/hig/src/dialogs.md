@@ -32,6 +32,9 @@ of something that cannot wait. It is a card
 under it, and its answers side by side under those, large and of equal
 width. The first answer has the focus.
 
+<img src="images/alert-light.png" alt="An alert asking to discard changes, with Cancel and a red Discard, in the light style" width="49%">
+<img src="images/alert-dark.png" alt="An alert asking to discard changes, with Cancel and a red Discard, in the dark style" width="49%">
+
 - The heading asks the question or names what happened: "Remove Ana
   Lima?", "Delete All Recordings?".
 - The answers say what they do. Cancel stands first; the answer that loses

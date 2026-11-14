@@ -1,5 +1,8 @@
 # Controls
 
+<img src="images/controls-light.png" alt="A switch row, checks, radios, a toggle group and a slider, in the light style" width="49%">
+<img src="images/controls-dark.png" alt="A switch row, checks, radios, a toggle group and a slider, in the dark style" width="49%">
+
 ## Buttons
 
 A button says what it does in a word or two, or shows a symbol. Its fill

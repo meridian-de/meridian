@@ -6,6 +6,9 @@ boxed list holds its rows together on one card
 part with glass, the list is set into that glass instead of being a card of
 its own.
 
+<img src="images/phone-light.png" alt="Two boxed lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the light style" width="49%">
+<img src="images/phone-dark.png" alt="Two boxed lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the dark style" width="49%">
+
 ## Rows
 
 A row is at least {{#include values.txt:row}} tall, with

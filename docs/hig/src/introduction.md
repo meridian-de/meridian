@@ -22,4 +22,12 @@ should be like. Each widget described here is shown in code there.
 look, how layouts fit every screen, colour, glass, type, motion and the words
 on screen.
 
+**Patterns** describe how an app's window, its lists, dialogs and menus
+behave, and how it tells of what happened.
+
+**Controls** describe each control and when to use it.
+
 **Reference** lists every value by name.
+
+The pictures show the toolkit's demo app in the light and the dark style,
+with glass turned off, so each part is drawn on a solid card of its shape.
