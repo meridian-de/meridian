@@ -683,14 +683,14 @@ fn drawn_over<M>(node: &Node<M>, frame: Frame) -> [f32; 4] {
 }
 
 pub(crate) fn unlaid<M>(node: &Node<M>) -> (f32, f32) {
-    let (Shown::Scroll(scrolled), Some(content)) = (&node.shown, node.children.first()) else {
+    let Shown::Scroll(scrolled) = &node.shown else {
         return (0.0, 0.0);
     };
     // Layout moves it by whole pixels too.
-    let offset = scrolled.offset.round();
+    let moved = scrolled.offset.round() - scrolled.laid;
     match scrolled.axis {
-        Axis::Across => (content.place.x + offset, 0.0),
-        Axis::Down => (0.0, content.place.y + offset),
+        Axis::Across => (moved, 0.0),
+        Axis::Down => (0.0, moved),
     }
 }
 
@@ -2204,6 +2204,29 @@ mod tests {
         assert_eq!(offset(&surface), (20.0, false));
         assert_eq!(surface.take(&down(50.0, 50.0)), []);
         assert_eq!(surface.take(&UP), [Told::Pressed(3)]);
+    }
+
+    #[test]
+    fn a_press_goes_to_what_is_drawn_under_it_in_content_starting_down_a_scroll_view() {
+        let rows = crate::column![
+            empty().least(200.0, 40.0).on_press(Told::Pressed(1)),
+            empty().least(200.0, 40.0).on_press(Told::Pressed(2)),
+            empty().least(200.0, 400.0),
+        ]
+        .margin(crate::view::Sides {
+            top: 30.0,
+            ..crate::view::Sides::default()
+        });
+        let mut surface = Surface::new(scroll(Axis::Down, rows).into());
+        let pressed = |surface: &mut Surface, y| {
+            surface.take(&down_pointer(50.0, y));
+            surface.take(&Input::Up {
+                by: Finger::Pointer,
+            })
+        };
+        // The first row is drawn from 30 down, the second from 70.
+        assert_eq!(pressed(&mut surface, 15.0), []);
+        assert_eq!(pressed(&mut surface, 90.0), [Told::Pressed(2)]);
     }
 
     #[test]

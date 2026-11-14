@@ -131,6 +131,7 @@ pub(crate) struct Scrolled {
     pub(crate) axis: Axis,
     pub(crate) offset: f32,
     pub(crate) most: f32,
+    pub(crate) laid: f32,
     pub(crate) glide: Option<Glide>,
     pub(crate) grows: Option<f32>,
     pub(crate) told: Option<f32>,
@@ -149,6 +150,27 @@ pub(crate) struct Paged {
 }
 
 impl Scrolled {
+    fn new(axis: Axis, grows: Option<f32>, paged: Option<usize>) -> Self {
+        Self {
+            axis,
+            offset: 0.0,
+            most: 0.0,
+            laid: 0.0,
+            glide: None,
+            grows,
+            told: None,
+            paged: paged.map(|asked| Paged {
+                asked,
+                turning: true,
+                page: asked,
+                told: asked,
+                laid: false,
+                held: false,
+                notched: 0.0,
+            }),
+        }
+    }
+
     pub(crate) fn stop(&mut self, now: Instant) {
         if let Some(glide) = self.glide.take() {
             self.offset = glide.at(now);
@@ -872,23 +894,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Path(path) => (Shown::Path(path), Vec::new()),
         Kind::Marquee(content, widest) => (Shown::Marquee(widest), vec![*content]),
         Kind::Scroll(axis, content, grows, paged) => (
-            Shown::Scroll(Scrolled {
-                axis,
-                offset: 0.0,
-                most: 0.0,
-                glide: None,
-                grows,
-                told: None,
-                paged: paged.map(|asked| Paged {
-                    asked,
-                    turning: true,
-                    page: asked,
-                    told: asked,
-                    laid: false,
-                    held: false,
-                    notched: 0.0,
-                }),
-            }),
+            Shown::Scroll(Scrolled::new(axis, grows, paged)),
             vec![*content],
         ),
         Kind::LazyGrid(grid) => (

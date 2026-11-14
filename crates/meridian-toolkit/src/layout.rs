@@ -814,6 +814,7 @@ fn lay_out_scrolled<M>(
     scrolled.offset = scrolled.offset.clamp(0.0, scrolled.most);
     rest(scrolled, shown);
     place_scrolled(scrolled, content, whole, length, typesetter);
+    scrolled.laid = scrolled.offset.round();
     // A lazy grid in it asking for cells is laid out first to find them.
     if let Some((start, end, sight)) = content.scroll_target(scrolled.axis) {
         let target = if !sight || start < scrolled.offset {
@@ -826,6 +827,7 @@ fn lay_out_scrolled<M>(
         scrolled.offset = target.clamp(0.0, scrolled.most);
         scrolled.glide = None;
         place_scrolled(scrolled, content, whole, length, typesetter);
+        scrolled.laid = scrolled.offset.round();
     }
 }
 
