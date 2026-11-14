@@ -9,7 +9,7 @@
 
 - [A list of contacts](contacts-list.md)
 - [Sections and the letter index](contacts-sections.md)
-- [Adding and editing a contact]()
+- [Adding and editing a contact](contacts-editing.md)
 - [Searching]()
 - [Removing, with a way back]()
 - [Keeping the contacts in a file]()
