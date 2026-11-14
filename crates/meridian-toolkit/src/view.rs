@@ -1235,7 +1235,7 @@ pub fn scroll<M>(axis: Axis, content: impl Into<View<M>>) -> widgets::Scroll<M> 
         Box::new(content.into()),
         None,
         None,
-        (0.0, 0.0),
+        (crate::tree::BAR_ENDS, crate::tree::BAR_ENDS),
     )))
 }
 

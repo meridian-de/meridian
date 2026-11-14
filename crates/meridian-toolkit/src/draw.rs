@@ -3111,20 +3111,21 @@ mod tests {
             .find(|animation| animation.channel == Channel::Opacity)
             .expect("fades in");
         assert_eq!(fade.target[0], 1.0);
-        // 50 rows of 20 in a view 100 tall: a thumb 32 long goes 62 for 900.
+        // 50 rows of 20 in a view 100 tall: a thumb 32 long goes 38 for 900,
+        // 15 in from the ends.
         let glide = moved
             .iter()
             .find(|animation| animation.channel == Channel::Translation)
             .expect("glides with the content");
         assert_eq!(glide.curve, curve);
-        let start = crate::tree::BAR_ROOM + 62.0 * 500.0 / 900.0;
+        let start = 15.0 + 38.0 * 500.0 / 900.0;
         assert!((glide.target[1] - start).abs() < 0.01, "{glide:?}");
         assert_eq!(
             glide.target[0],
             200.0 - crate::tree::BAR_ROOM - crate::tree::BAR_WIDE
         );
         let speed = glide.velocity.expect("as fast as the content, scaled")[1];
-        assert!((speed - 1000.0 * 62.0 / 900.0).abs() < 0.01, "{speed}");
+        assert!((speed - 1000.0 * 38.0 / 900.0).abs() < 0.01, "{speed}");
 
         let fill = canvas.root.sent.bar.fill.as_ref().map(|(id, _)| *id);
         let fill = fill.expect("a fill");

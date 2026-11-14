@@ -1922,8 +1922,8 @@ mod tests {
     #[test]
     fn the_pointer_drags_a_scroll_view_s_thumb_along_its_track_and_presses_beside_it() {
         let mut surface = Surface::new(list());
-        // 100 rows of 20 in a view 100 tall: a thumb 32 long goes 62 for
-        // 1900, from 3 down.
+        // 100 rows of 20 in a view 100 tall: a thumb 32 long goes 38 for
+        // 1900, from 15 down.
         surface.take(&pointer_to(196.0, 80.0));
         surface.tick();
         surface.take(&down_pointer(196.0, 80.0));
@@ -1932,11 +1932,11 @@ mod tests {
         });
         assert_eq!(told, [Told::Pressed(4)], "beside the thumb, the row");
 
-        surface.take(&pointer_to(196.0, 10.0));
+        surface.take(&pointer_to(196.0, 20.0));
         surface.tick();
-        surface.take(&down_pointer(196.0, 10.0));
+        surface.take(&down_pointer(196.0, 20.0));
         assert!(bar(&surface).held);
-        surface.take(&pointer_to(196.0, 41.0));
+        surface.take(&pointer_to(196.0, 39.0));
         let (offset, gliding) = offset(&surface);
         assert!((offset - 950.0).abs() < 0.01 && !gliding, "{offset}");
         let told = surface.take(&Input::Up {
