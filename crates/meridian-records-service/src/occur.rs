@@ -112,21 +112,51 @@ pub fn bounds(object: &str) -> Option<(i64, Option<i64>)> {
 
 /// The UID of the first event or task of `object`.
 pub fn uid(object: &str) -> Option<String> {
-    object.split('\n').find_map(|line| {
-        let (name, _, value) = property(line.trim_end_matches('\r'))?;
-        (name == "UID").then(|| value.trim().to_owned())
-    })
+    first_component(object).and_then(|(_, uid)| uid)
 }
 
 /// Which kind of component `object` holds: "VEVENT", "VTODO", or the like.
 pub fn kind(object: &str) -> Option<String> {
-    object.split('\n').find_map(|line| {
-        let line = line.trim_end_matches('\r');
-        let name = line.get(..6)?;
-        let kind = line.get(6..)?.trim().to_ascii_uppercase();
-        (name.eq_ignore_ascii_case("BEGIN:") && kind != "VCALENDAR" && kind != "VTIMEZONE")
-            .then_some(kind)
-    })
+    first_component(object).map(|(kind, _)| kind)
+}
+
+fn first_component(object: &str) -> Option<(String, Option<String>)> {
+    let mut within: Vec<String> = Vec::new();
+    let mut found: Option<(String, Option<String>)> = None;
+    for line in object.split('\n') {
+        let Some((name, _, value)) = property(line.trim_end_matches('\r')) else {
+            continue;
+        };
+        let value = value.trim();
+        match name.as_str() {
+            "BEGIN" => {
+                let kind = value.to_ascii_uppercase();
+                let top = within.iter().all(|outer| outer == "VCALENDAR");
+                if found.is_none() && top && kind != "VCALENDAR" && kind != "VTIMEZONE" {
+                    found = Some((kind.clone(), None));
+                }
+                within.push(kind);
+            }
+            "END" => {
+                let kind = within.pop();
+                if let Some((found_kind, _)) = &found
+                    && kind.as_ref() == Some(found_kind)
+                    && within.iter().all(|outer| outer == "VCALENDAR")
+                {
+                    return found;
+                }
+            }
+            "UID" => {
+                if let Some((found_kind, uid @ None)) = &mut found
+                    && within.last() == Some(found_kind)
+                {
+                    *uid = Some(value.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 fn repeats(
@@ -432,6 +462,13 @@ mod tests {
         let trip = "BEGIN:VEVENT\r\nUID:trip\r\nDTSTART;VALUE=DATE:20261014\r\nDTEND;VALUE=DATE:20261016\r\nSUMMARY:Trip\r\nBEGIN:VALARM\r\nSUMMARY:Alarm\r\nEND:VALARM\r\nEND:VEVENT\r\n";
         assert_eq!(summaries(&[trip], 15), ["Trip"]);
         assert!(summaries(&[trip], 16).is_empty());
+    }
+
+    #[test]
+    fn an_event_after_its_time_zone_is_told_by_its_own_kind_and_uid() {
+        let zoned = "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Kyiv\r\nBEGIN:STANDARD\r\nDTSTART:20001029T040000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nBEGIN:VALARM\r\nUID:alarm\r\nEND:VALARM\r\nUID:review\r\nDTSTART;TZID=Europe/Kyiv:20261115T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        assert_eq!(kind(zoned).as_deref(), Some("VEVENT"));
+        assert_eq!(uid(zoned).as_deref(), Some("review"));
     }
 
     #[test]

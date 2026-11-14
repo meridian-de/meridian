@@ -123,6 +123,13 @@ const SCHEMA: &[&str] = &[
     CREATE UNIQUE INDEX events_by_href ON events (calendar, href);
     CREATE TABLE removed (collection TEXT NOT NULL, href TEXT NOT NULL, etag TEXT);
 ",
+    // Events synced with a time zone were kept as of the kind of the time
+    // zone's first part: fetched again whole.
+    "
+    DELETE FROM events
+        WHERE kind NOT IN ('VEVENT', 'VTODO', 'VJOURNAL') AND href IS NOT NULL AND NOT dirty;
+    UPDATE calendars SET token = NULL WHERE url IS NOT NULL;
+",
 ];
 
 /// The folder the records are kept in.
