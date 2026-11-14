@@ -256,12 +256,30 @@ impl Store {
     }
 
     /// Keeps `vcard` as the entry `entry` in `book`, or as a new entry, a
-    /// person of its own, for an empty `entry`; gives back its id. An entry
+    /// person of its own, for an empty `entry`; gives back its id. With no
+    /// `book`, an entry stays in its own and a new one goes in the local
+    /// address book. An entry
     /// of an account's address book is marked to be sent to its server, and
     /// one moved out of it is taken off the server.
     pub fn save(&self, entry: &str, book: &str, vcard: &str) -> Done<String> {
-        let book = if book.is_empty() { LOCAL_BOOK } else { book };
         let transaction = self.database.unchecked_transaction()?;
+        // No book given keeps an entry in its own, and a new one here.
+        let own: Option<String> = if book.is_empty() && !entry.is_empty() {
+            transaction
+                .query_row(
+                    "SELECT book FROM entries WHERE id = ?1",
+                    params![entry],
+                    |row| row.get(0),
+                )
+                .optional()?
+        } else {
+            None
+        };
+        let book = match own.as_deref() {
+            Some(own) => own,
+            None if book.is_empty() => LOCAL_BOOK,
+            None => book,
+        };
         let remote: Option<bool> = transaction
             .query_row(
                 "SELECT url IS NOT NULL FROM books WHERE id = ?1",
@@ -675,6 +693,45 @@ mod tests {
             kind: meridian_records::vcard::Kind::Mobile,
         });
         card.written()
+    }
+
+    #[test]
+    fn an_entry_saved_with_no_book_stays_in_its_account_s_book() {
+        use super::{Found, Kind};
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        store
+            .add_account("a", "Home", "https://example.org/", "ada")
+            .unwrap();
+        let found = Found {
+            kind: Kind::Book,
+            url: "https://example.org/ada/people/".to_owned(),
+            name: "People".to_owned(),
+            color: String::new(),
+        };
+        store.keep_collections("a", &[found]).unwrap();
+        let book = store.collections("a").unwrap().remove(0);
+        let href = "https://example.org/ada/people/grace.vcf";
+        store
+            .keep_remote(&book, href, Some("1"), &card("Grace Hopper", "+1 555 010"))
+            .unwrap();
+        let entry = store.people().unwrap()[0].1[0].0.clone();
+        store
+            .save(&entry, "", &card("Grace B. Hopper", "+1 555 010"))
+            .unwrap();
+        assert_eq!(store.people().unwrap()[0].1[0].1, book.id);
+        assert!(store.tombstones(&book).unwrap().is_empty());
+        let dirty = store.dirty(&book).unwrap();
+        assert_eq!(dirty[0].href.as_deref(), Some(href));
+        let alan = store.save("", "", &card("Alan", "1")).unwrap();
+        let alan_book = store
+            .people()
+            .unwrap()
+            .into_iter()
+            .flat_map(|(_, entries)| entries)
+            .find(|(id, ..)| *id == alan)
+            .map(|(_, book, _)| book);
+        assert_eq!(alan_book.as_deref(), Some("local"));
     }
 
     #[test]

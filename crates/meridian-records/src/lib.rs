@@ -647,13 +647,13 @@ impl Records {
             .collect())
     }
 
-    /// Keeps `card` as the entry `entry`, or as a new one in the local
-    /// address book for none, giving back its id.
+    /// Keeps `card` as the entry `entry`, in the address book it is in, or
+    /// as a new one in the local address book for none, giving back its id.
     ///
     /// # Errors
     /// When the service cannot be asked or refuses the card.
     pub async fn save(&self, entry: Option<&str>, card: &Card) -> Result<String, Error> {
-        let parameters = (entry.unwrap_or(""), LOCAL_BOOK, card.written()).to_variant();
+        let parameters = (entry.unwrap_or(""), "", card.written()).to_variant();
         let (saved,): (String,) = self.ask(CONTACTS, "Save", Some(parameters)).await?;
         Ok(saved)
     }
