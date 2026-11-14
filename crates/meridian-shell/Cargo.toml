@@ -9,7 +9,6 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-chrono.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 gio.workspace = true
 gio-unix.workspace = true
@@ -32,12 +31,12 @@ meridian-motion.workspace = true
 meridian-pages.workspace = true
 meridian-paired.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
+meridian-records.workspace = true
 meridian-tailscale.workspace = true
 meridian-toolkit.workspace = true
 meridian-typing.workspace = true
 meridian-watchdog.workspace = true
 png.workspace = true
-rrule.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "process"] }
 serde_json.workspace = true
 thiserror.workspace = true

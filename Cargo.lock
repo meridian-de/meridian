@@ -3242,7 +3242,6 @@ dependencies = [
 name = "meridian-shell"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "futures-util",
  "gio",
  "gio-unix",
@@ -3265,13 +3264,13 @@ dependencies = [
  "meridian-pages",
  "meridian-paired",
  "meridian-protocols",
+ "meridian-records",
  "meridian-tailscale",
  "meridian-testing",
  "meridian-toolkit",
  "meridian-typing",
  "meridian-watchdog",
  "png",
- "rrule",
  "rustix 1.1.5",
  "serde_json",
  "tempfile",

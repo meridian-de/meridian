@@ -304,6 +304,7 @@ enum Message {
     Today,
     Choose(i32),
     EventsRead(Vec<events::Event>),
+    EventsChanged,
     Tray(tray::Event),
     Center(control_center::Event),
     Action(String, bool),
@@ -380,6 +381,9 @@ impl Bars {
             .follow(move || changed.send(Message::Center(control_center::Event::Changed)));
         let playback =
             now_playing::Playback::new(&shell.media, &shell.display, &sender, Message::NowPlaying);
+        let calendar = Calendar::default();
+        let changed = sender.clone();
+        calendar.follow_events(move || changed.send(Message::EventsChanged));
         Self {
             sender,
             shell: Rc::clone(shell),
@@ -415,7 +419,7 @@ impl Bars {
             looks: HashMap::new(),
             playback,
             programs: HashMap::new(),
-            calendar: Calendar::default(),
+            calendar,
             tray,
             center,
             switcher: switcher::Switcher::default(),
@@ -936,6 +940,7 @@ impl Component for Bars {
             Message::Today => self.show_today(),
             Message::Choose(index) => self.choose(index),
             Message::EventsRead(events) => self.events_read(events),
+            Message::EventsChanged => self.show_month(),
             Message::Tray(event) => self.tray_heard(event),
             Message::Center(event) => self.center_heard(event),
             Message::Action(name, confirmed) => self.run_action(&name, confirmed),

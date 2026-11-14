@@ -105,6 +105,11 @@ impl Calendar {
             .is_some_and(|settings| settings.boolean(WEEK_NUMBERS))
     }
 
+    /// Tells `changed` each time the events or calendars change.
+    pub fn follow_events(&self, changed: impl Fn() + 'static) {
+        self.events.follow(changed);
+    }
+
     /// Whether `now` is another day than the one shown as today.
     pub fn past(&self, now: &glib::DateTime) -> bool {
         self.today.as_ref().map(glib::DateTime::ymd) != Some(now.ymd())
@@ -172,7 +177,7 @@ impl Bars {
     /// Lays the month out, and reads its events. Those read last stay until
     /// these are read, so that the list under the month does not drop out
     /// and come back.
-    fn show_month(&mut self) {
+    pub(super) fn show_month(&mut self) {
         let calendar = &mut self.calendar;
         let Some(month) = calendar.month.clone() else {
             return;

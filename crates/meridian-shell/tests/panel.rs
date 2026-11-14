@@ -61,24 +61,11 @@ const ITEM_XML: &str = r#"<node><interface name="org.kde.StatusNotifierItem">
 const MENU_PATH: &str = "/Menu";
 /// Of a day in the calendar, and as far from the next.
 const DAY_WIDTH: i32 = 38;
-const SOURCES: &str = "org.gnome.evolution.dataserver.Sources5";
-const SOURCES_PATH: &str = "/org/gnome/evolution/dataserver/SourceManager";
-const SOURCES_XML: &str = r#"<node><interface name="org.freedesktop.DBus.ObjectManager">
-  <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
-</interface></node>"#;
-const CALENDARS: &str = "org.gnome.evolution.dataserver.Calendar8";
-const FACTORY_PATH: &str = "/org/gnome/evolution/dataserver/CalendarFactory";
-const FACTORY_XML: &str = r#"<node><interface name="org.gnome.evolution.dataserver.CalendarFactory">
-  <method name="OpenCalendar">
-    <arg type="s" direction="in"/><arg type="s" direction="out"/><arg type="s" direction="out"/>
+const RECORDS_CALENDARS_XML: &str = r#"<node><interface name="org.meridian.Records.Calendars">
+  <method name="Occurrences">
+    <arg type="x" direction="in"/><arg type="x" direction="in"/><arg type="a(sssxxbs)" direction="out"/>
   </method>
-</interface></node>"#;
-const CALENDAR_PATH: &str = "/org/gnome/evolution/dataserver/Calendar/work";
-const CALENDAR_XML: &str = r#"<node><interface name="org.gnome.evolution.dataserver.Calendar">
-  <method name="Open"><arg type="as" direction="out"/></method>
-  <method name="GetObjectList">
-    <arg type="s" direction="in"/><arg type="as" direction="out"/>
-  </method>
+  <signal name="Changed"/>
 </interface></node>"#;
 const PANEL: &str = "org/meridian/panel";
 const DOTS_LAYOUT: &str = "{'': [('start', 'search'), ('start', 'workspace-dots'), \
@@ -431,53 +418,40 @@ impl Panel {
     }
 }
 
-fn calendar_service(session: &Session, summary: &str, days: i32) -> (Service, Service) {
+fn calendar_service(session: &Session, summary: &str, days: i32) -> Service {
     slow_calendar_service(session, summary, days, Duration::ZERO)
 }
 
-fn slow_calendar_service(
-    session: &Session,
-    summary: &str,
-    days: i32,
-    slow: Duration,
-) -> (Service, Service) {
-    let address = session.session_bus().address();
-    let sources = Service::builder(SOURCES)
-        .object(SOURCES_PATH, SOURCES_XML, |_| {
-            let data = "[Data Source]\nDisplayName=Work\nEnabled=true\nParent=\n\n\
-                        [Calendar]\nBackendName=local\nColor=#e01b24\nSelected=true\n";
-            let source = HashMap::from([
-                ("UID".to_owned(), "work".to_variant()),
-                ("Data".to_owned(), data.to_variant()),
-            ]);
-            let interfaces =
-                HashMap::from([("org.gnome.evolution.dataserver.Source".to_owned(), source)]);
-            let path = glib::variant::ObjectPath::try_from("/Source_1").expect("a path");
-            Ok(Some((HashMap::from([(path, interfaces)]),).to_variant()))
-        })
-        .start(address);
-    let day = glib::DateTime::now_local()
+fn slow_calendar_service(session: &Session, summary: &str, days: i32, slow: Duration) -> Service {
+    let noon = glib::DateTime::now_local()
         .and_then(|now| now.add_days(days))
-        .and_then(|day| day.format("%Y%m%d"))
-        .expect("the day");
-    let event = format!(
-        "BEGIN:VEVENT\r\nUID:{summary}\r\nDTSTART:{day}T120000\r\nDTEND:{day}T130000\r\n\
-         SUMMARY:{summary}\r\nEND:VEVENT\r\n"
-    );
-    let calendars = Service::builder(CALENDARS)
-        .object(FACTORY_PATH, FACTORY_XML, |_| {
-            Ok(Some((CALENDAR_PATH, CALENDARS).to_variant()))
+        .map(|day| day.ymd())
+        .and_then(|(year, month, day)| glib::DateTime::from_local(year, month, day, 12, 0, 0.0))
+        .expect("the day")
+        .to_unix();
+    let summary = summary.to_owned();
+    Service::builder(meridian_records::NAME)
+        .object(meridian_records::PATH, RECORDS_CALENDARS_XML, move |call| {
+            std::thread::sleep(slow);
+            let (from, to): (i64, i64) = call.parameters.get().expect("a stretch");
+            let found: Vec<(String, String, String, i64, i64, bool, String)> = (from < noon + 3600
+                && to > noon)
+                .then(|| {
+                    (
+                        "event".to_owned(),
+                        "work".to_owned(),
+                        summary.clone(),
+                        noon,
+                        noon + 3600,
+                        false,
+                        "#e01b24".to_owned(),
+                    )
+                })
+                .into_iter()
+                .collect();
+            Ok(Some((found,).to_variant()))
         })
-        .object(CALENDAR_PATH, CALENDAR_XML, move |call| {
-            Ok(Some(if call.method == "Open" {
-                (Vec::<String>::new(),).to_variant()
-            } else {
-                std::thread::sleep(slow);
-                (vec![event.clone()],).to_variant()
-            }))
-        })
-        .start(address);
-    (sources, calendars)
+        .start(session.session_bus().address())
 }
 
 fn tray_app(panel: &Panel, labels: &[&str]) -> Service {
