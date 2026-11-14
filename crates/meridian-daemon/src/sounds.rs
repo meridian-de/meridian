@@ -3,7 +3,8 @@
 //! org.gnome.desktop.sound picks, the themes it inherits and the
 //! freedesktop one last, decoded once and played on PipeWire streams of
 //! their own, in the notification role, as loud as org.meridian.sound's
-//! alert volume says. Event sounds turned off silence them all.
+//! alert volume says. Event sounds turned off silence them all but the
+//! ring of a call.
 
 use std::{
     cell::{Cell, RefCell},
@@ -45,6 +46,7 @@ const BYTES_PER_SAMPLE: usize = size_of::<f32>();
 /// enough not to be heard over the one taking its place, slow enough not
 /// to click.
 const CUT_FADE_PER_SECOND: usize = 200;
+const RING_PAUSE_SECONDS: f32 = 1.4;
 
 /// A sound decoded: interleaved samples, one or two channels.
 #[derive(Debug, PartialEq)]
@@ -112,6 +114,7 @@ struct Place {
     end: usize,
     cut: Rc<Cell<bool>>,
     fading_from: Option<usize>,
+    looped: bool,
     draining: bool,
 }
 
@@ -121,6 +124,7 @@ pub struct Sounds {
     decoded: RefCell<HashMap<PathBuf, Decoded>>,
     playing: Rc<RefCell<Vec<Playing>>>,
     next_id: Cell<u64>,
+    ring: Cell<Option<u64>>,
 }
 
 impl Sounds {
@@ -131,6 +135,7 @@ impl Sounds {
             decoded: RefCell::default(),
             playing: Rc::default(),
             next_id: Cell::new(0),
+            ring: Cell::new(None),
         }
     }
 
@@ -182,6 +187,45 @@ impl Sounds {
         };
         if let Some(clip) = self.decoded(file) {
             self.start_with(core, names[0], Rc::new(clip.mono()), 1.0, Some(position));
+        }
+    }
+
+    /// Plays the theme's sound named `name` over and over, a pause after
+    /// each time, in place of a ring playing, until [`Sounds::stop_ringing`];
+    /// whether or not event sounds are on, since a call is not an event
+    /// sound.
+    pub fn ring(&self, core: &CoreRc, name: &str) {
+        self.stop_ringing();
+        let theme = self.theme();
+        let Some(file) = find(&bases(), &theme, name) else {
+            tracing::warn!("no sound {name} in the theme {theme} to ring with");
+            return;
+        };
+        let Some(clip) = self.decoded(file) else {
+            return;
+        };
+        let pause = (RING_PAUSE_SECONDS * clip.rate as f32) as usize * clip.channels;
+        let mut samples = Vec::with_capacity(clip.samples.len() + pause);
+        samples.extend_from_slice(&clip.samples);
+        samples.resize(clip.samples.len() + pause, 0.0);
+        let paused = Clip {
+            rate: clip.rate,
+            channels: clip.channels,
+            samples,
+        };
+        self.ring.set(Some(self.next_id.get()));
+        self.start_looped(core, name, Rc::new(paused), self.gain(), None, true);
+    }
+
+    /// Has the ring playing fade away.
+    pub fn stop_ringing(&self) {
+        let Some(ring) = self.ring.take() else {
+            return;
+        };
+        for playing in self.playing.borrow().iter() {
+            if playing.id == ring {
+                playing.cut.set(true);
+            }
         }
     }
 
@@ -252,6 +296,18 @@ impl Sounds {
         gain: f32,
         position: Option<u32>,
     ) {
+        self.start_looped(core, name, clip, gain, position, false);
+    }
+
+    fn start_looped(
+        &self,
+        core: &CoreRc,
+        name: &str,
+        clip: Rc<Clip>,
+        gain: f32,
+        position: Option<u32>,
+        looped: bool,
+    ) {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let cut = Rc::new(Cell::new(false));
@@ -262,6 +318,7 @@ impl Sounds {
             at: 0,
             cut,
             fading_from: None,
+            looped,
             draining: false,
         };
         match stream(
@@ -279,12 +336,19 @@ impl Sounds {
 }
 
 impl Place {
+    fn looping(&self) -> bool {
+        self.looped && !self.cut.get()
+    }
+
     fn fill(&mut self, bytes: &mut [u8], requested: usize) -> usize {
         let channels = self.clip.channels;
         if self.cut.get() && self.fading_from.is_none() {
             self.fading_from = Some(self.at);
             let fade = self.clip.rate as usize / CUT_FADE_PER_SECOND * channels;
             self.end = self.end.min(self.at + fade);
+        }
+        if self.looping() && self.at >= self.end {
+            self.at = 0;
         }
         let left = &self.clip.samples[self.at..self.end];
         let mut frames = (bytes.len() / (BYTES_PER_SAMPLE * channels)).min(left.len() / channels);
@@ -353,7 +417,7 @@ fn stream(
                 *chunk.stride_mut() = i32::try_from(stride).unwrap_or_default();
                 *chunk.size_mut() = (frames * stride) as u32;
             }
-            if place.at >= place.end && !place.draining {
+            if place.at >= place.end && !place.draining && !place.looping() {
                 place.draining = true;
                 if let Err(error) = stream.flush(true) {
                     tracing::warn!("a sound did not end: {error}");
@@ -606,6 +670,7 @@ mod tests {
             end: 48000,
             cut: Rc::default(),
             fading_from: None,
+            looped: false,
             draining: false,
         };
         let mut bytes = vec![0; 4096 * BYTES_PER_SAMPLE];
@@ -626,6 +691,37 @@ mod tests {
         assert!(written.windows(2).all(|pair| pair[1] < pair[0]));
         assert!(written[frames - 1] < 0.01);
         assert_eq!(place.at, place.end);
+    }
+
+    #[test]
+    fn a_ring_starts_over_until_it_is_cut_then_fades_away() {
+        let mut place = Place {
+            clip: Rc::new(Clip {
+                rate: 48000,
+                channels: 1,
+                samples: vec![1.0; 1000],
+            }),
+            gain: 1.0,
+            at: 0,
+            end: 1000,
+            cut: Rc::default(),
+            fading_from: None,
+            looped: true,
+            draining: false,
+        };
+        let mut bytes = vec![0; 4096 * BYTES_PER_SAMPLE];
+        let mut written = 0;
+        for _ in 0..5 {
+            written += place.fill(&mut bytes, 0);
+        }
+        assert_eq!(written, 5000, "played five times over");
+        assert!(place.looping());
+        place.at = 100;
+        place.cut.set(true);
+        assert!(!place.looping());
+        let frames = place.fill(&mut bytes, 0);
+        assert_eq!(frames, 48000 / CUT_FADE_PER_SECOND);
+        assert_eq!(place.fill(&mut bytes, 0), 0, "not started over once cut");
     }
 
     #[test]

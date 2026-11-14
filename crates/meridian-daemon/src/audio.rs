@@ -52,6 +52,8 @@ const INTROSPECTION: &str = r#"
     <method name="Play"><arg name="name" type="s" direction="in"/></method>
     <method name="PlayIfQuiet"><arg name="name" type="s" direction="in"/></method>
     <method name="PlayFile"><arg name="path" type="s" direction="in"/></method>
+    <method name="Ring"><arg name="name" type="s" direction="in"/></method>
+    <method name="StopRinging"/>
     <method name="TestChannel"><arg name="channel" type="s" direction="in"/></method>
     <method name="WatchLevels"/>
     <method name="UnwatchLevels"/>
@@ -136,6 +138,8 @@ enum Set {
     /// it, so that each volume step is heard.
     PlayIfQuiet(String),
     PlayFile(PathBuf),
+    Ring(String),
+    StopRinging,
     TestChannel(String),
     WatchLevels,
     UnwatchLevels,
@@ -172,6 +176,8 @@ impl DBusMethodCall for Set {
             "PlayFile" => parameters
                 .get::<(String,)>()
                 .map(|(path,)| Self::PlayFile(path.into())),
+            "Ring" => parameters.get().map(|(name,)| Self::Ring(name)),
+            "StopRinging" => Some(Self::StopRinging),
             "TestChannel" => parameters
                 .get()
                 .map(|(channel,)| Self::TestChannel(channel)),
@@ -214,6 +220,7 @@ struct Shared {
     mixer: RefCell<Option<Mixer>>,
     sounds: Sounds,
     levels: RefCell<Levels>,
+    ringer: Cell<Option<Box<dyn FnOnce()>>>,
     context: ContextRc,
     _loop: LoopRc,
     watch: RefCell<Option<SourceId>>,
@@ -244,6 +251,7 @@ impl Audio {
             mixer: RefCell::default(),
             sounds: Sounds::new(),
             levels: RefCell::default(),
+            ringer: Cell::new(None),
             context,
             _loop: pipewire_loop,
             watch: RefCell::new(Some(watch)),
@@ -260,6 +268,8 @@ impl Audio {
                         (Set::WatchLevels, Some(sender)) => shared.watch_levels(sender),
                         (Set::UnwatchLevels, Some(sender)) => shared.unwatch_levels(sender),
                         (Set::PlayFile(path), _) => shared.play_file(path),
+                        (Set::Ring(name), Some(sender)) => shared.ring(&name, sender),
+                        (Set::StopRinging, _) => shared.stop_ringing(),
                         (call, _) => shared.call(call),
                     }
                 }
@@ -379,13 +389,48 @@ impl Shared {
                     self.sounds.replay(mixer.core(), &name);
                 }
             }
-            Set::PlayFile(_) | Set::WatchLevels | Set::UnwatchLevels => {}
+            Set::PlayFile(_)
+            | Set::Ring(_)
+            | Set::StopRinging
+            | Set::WatchLevels
+            | Set::UnwatchLevels => {}
             Set::TestChannel(channel) => {
                 if let Some(&(_, position)) = POSITIONS.iter().find(|(name, _)| *name == channel) {
                     self.sounds.play_on(mixer.core(), position);
                 }
             }
         }
+    }
+
+    fn ring(self: &Rc<Self>, name: &str, sender: &str) {
+        let Some(core) = self.mixer.borrow().as_ref().map(Mixer::core).cloned() else {
+            tracing::warn!("no sound server to ring {name} on");
+            return;
+        };
+        self.sounds.ring(&core, name);
+        let weak = Rc::downgrade(self);
+        let watcher = gio::bus_watch_name_on_connection(
+            &self.connection,
+            sender,
+            BusNameWatcherFlags::NONE,
+            |_, _, _| {},
+            move |_, _| {
+                if let Some(shared) = weak.upgrade() {
+                    shared.stop_ringing();
+                }
+            },
+        );
+        let unwatch: Box<dyn FnOnce()> = Box::new(move || gio::bus_unwatch_name(watcher));
+        if let Some(before) = self.ringer.replace(Some(unwatch)) {
+            before();
+        }
+    }
+
+    fn stop_ringing(&self) {
+        if let Some(unwatch) = self.ringer.take() {
+            unwatch();
+        }
+        self.sounds.stop_ringing();
     }
 
     fn watch_levels(self: &Rc<Self>, sender: &str) {
