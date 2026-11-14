@@ -15,7 +15,10 @@ use std::{
         unix::fs::{MetadataExt, PermissionsExt},
     },
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -23,7 +26,7 @@ use std::{
 use glib::{prelude::*, variant::Handle};
 use meridian_dm::pin::{self, Pins};
 use meridian_testing::{
-    Client, Fake, Image, KeyAction, Locker, Locking, Reply, Request, Service, Session,
+    Client, Fake, Image, KeyAction, Locker, Locking, PATIENCE, Reply, Request, Service, Session,
     SessionBuilder, Window, wait_until,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -516,10 +519,14 @@ fn close_to(color: [u8; 3], expected: [u8; 3], tolerance: u8) -> bool {
         .all(|(&channel, wanted)| channel.abs_diff(wanted) <= tolerance)
 }
 
+const HOLD_INHIBIT: u8 = 1;
+const HOLDING_INHIBIT: u8 = 2;
+
 struct Daemon {
     locking: Setup,
     logind: Service,
     inhibitors: Arc<Mutex<Vec<OwnedFd>>>,
+    inhibit: Arc<AtomicU8>,
     daemon: Client,
     services: Vec<Service>,
 }
@@ -556,6 +563,8 @@ impl Daemon {
         )?;
         let inhibitors = Arc::new(Mutex::new(Vec::new()));
         let handed = Arc::clone(&inhibitors);
+        let inhibit = Arc::new(AtomicU8::new(0));
+        let held = Arc::clone(&inhibit);
         let logind = Service::builder(LOGIND)
             .object_passing_fds(MANAGER_PATH, MANAGER_XML, move |call| {
                 if call.method == "GetSession" {
@@ -570,6 +579,20 @@ impl Daemon {
                         value: None,
                         fds: Vec::new(),
                     });
+                }
+                if held
+                    .compare_exchange(
+                        HOLD_INHIBIT,
+                        HOLDING_INHIBIT,
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                    )
+                    .is_ok()
+                {
+                    let until = Instant::now() + PATIENCE + Duration::from_secs(10);
+                    while held.load(Ordering::SeqCst) == HOLDING_INHIBIT && Instant::now() < until {
+                        thread::sleep(Duration::from_millis(20));
+                    }
                 }
                 let (reader, writer) = rustix::pipe::pipe().unwrap();
                 handed.lock().unwrap().push(reader);
@@ -599,6 +622,7 @@ impl Daemon {
             locking,
             logind,
             inhibitors,
+            inhibit,
             daemon,
             services,
         };
@@ -833,6 +857,27 @@ fn it_locks_before_sleep_and_lets_sleep_go_only_then() {
     wait_until("the displays off once idle", || {
         !daemon.powered().contains(&true)
     });
+}
+
+#[test]
+fn the_lock_answers_while_logind_takes_its_time_on_waking() {
+    let Some(daemon) = Daemon::start(60, 0) else {
+        return;
+    };
+    let compositor = daemon.session.compositor();
+    daemon.prepare_for_sleep(true);
+    wait_until("sleep let go", || daemon.released());
+    daemon.inhibit.store(HOLD_INHIBIT, Ordering::SeqCst);
+    daemon.prepare_for_sleep(false);
+    wait_until("sleep asked to be held off again", || {
+        daemon.inhibit.load(Ordering::SeqCst) == HOLDING_INHIBIT
+    });
+    daemon.awake_screen(Screen::Locked);
+    compositor.settle();
+    daemon.enter(PASSWORD);
+    daemon.wait_screen(Screen::Desktop);
+    daemon.inhibit.store(0, Ordering::SeqCst);
+    wait_until("sleep held off again", || daemon.inhibits() == 2);
 }
 
 #[test]

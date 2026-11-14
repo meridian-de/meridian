@@ -59,7 +59,7 @@ struct Daemon {
     dark_wait: RefCell<Option<glib::SourceId>>,
     unused: Cell<bool>,
     players: Rc<Players>,
-    logind: Option<Rc<Logind>>,
+    logind: RefCell<Option<Rc<Logind>>>,
 }
 
 impl Locker {
@@ -180,23 +180,9 @@ impl Locker {
         if !idle.as_ref().is_some_and(|idle| idle.powers()) {
             tracing::warn!("the compositor cannot turn displays off, so they stay on when idle");
         }
-        let (lock, unlock, left, sleeping, woke) = (
-            Rc::downgrade(self),
-            Rc::downgrade(self),
-            Rc::downgrade(self),
-            Rc::downgrade(self),
-            Rc::downgrade(self),
-        );
-        let logind = Logind::start(logind::Handlers {
-            lock: Box::new(move || with(&lock, Self::lock)),
-            unlock: Box::new(move || with(&unlock, Self::unlock)),
-            left: Box::new(move || with(&left, Self::on_left)),
-            sleeping: Box::new(move || with(&sleeping, Self::on_sleeping)),
-            woke: Box::new(move || with_rc(&woke, Self::on_woke)),
-        });
         let weak = Rc::downgrade(self);
         let players = Players::watch(move || {
-            with(&weak, |locker| {
+            with_rc(&weak, |locker| {
                 locker.suspend_when_quiet();
                 locker.sleep_when_dark();
             });
@@ -214,15 +200,49 @@ impl Locker {
             dark_wait: RefCell::default(),
             unused: Cell::new(false),
             players,
-            logind,
+            logind: RefCell::default(),
         }));
+        self.take_up_logind();
         self.update_idle_timeout();
         self.update_suspend_timeout();
-        // The daemon before this one ended with the session locked, as one
-        // that crashed does and systemd starts again: the lock goes on.
-        if self.logind().is_some_and(|logind| logind.locked_hint()) {
-            self.lock();
-        }
+    }
+
+    fn take_up_logind(self: &Rc<Self>) {
+        let (lock, unlock, left, sleeping, woke) = (
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+        );
+        let handlers = logind::Handlers {
+            lock: Box::new(move || with(&lock, Self::lock)),
+            unlock: Box::new(move || with(&unlock, Self::unlock)),
+            left: Box::new(move || with(&left, Self::on_left)),
+            sleeping: Box::new(move || with(&sleeping, Self::on_sleeping)),
+            woke: Box::new(move || with_rc(&woke, Self::on_woke)),
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Some(logind) = Logind::start(handlers).await else {
+                return;
+            };
+            // The daemon before this one ended with the session locked, as
+            // one that crashed does and systemd starts again: the lock goes
+            // on.
+            let left_locked = logind.locked_hint().await;
+            with(&weak, |locker| {
+                if locker.locked.get() {
+                    logind.set_locked_hint(true);
+                }
+                locker.with_daemon(|daemon| {
+                    daemon.logind.replace(Some(logind));
+                });
+                if left_locked {
+                    locker.lock();
+                }
+            });
+        });
     }
 
     fn blank(&self) {
@@ -302,18 +322,37 @@ impl Locker {
         });
     }
 
-    fn sleep_when_dark(&self) {
+    fn sleep_when_dark(self: &Rc<Self>) {
         if !meridian_device::Device::current().handheld() {
             return;
         }
-        let due = self.daemon.borrow().as_ref().is_some_and(|daemon| {
-            daemon.dark_long.get()
-                && daemon.unused.get()
-                && !daemon.players.list().iter().any(|player| player.playing)
+        self.suspend_while(
+            |daemon| {
+                daemon.dark_long.get()
+                    && daemon.unused.get()
+                    && !daemon.players.list().iter().any(|player| player.playing)
+            },
+            |daemon| daemon.dark_long.set(false),
+        );
+    }
+
+    fn suspend_while(self: &Rc<Self>, due: fn(&Daemon) -> bool, asked: fn(&Daemon)) {
+        let due = move |locker: &Self| locker.daemon.borrow().as_ref().is_some_and(due);
+        let Some(logind) = self.logind().filter(|_| due(self)) else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            if !logind.may_suspend().await {
+                return;
+            }
+            with(&weak, |locker| {
+                if due(locker) {
+                    logind.suspend();
+                    locker.with_daemon(asked);
+                }
+            });
         });
-        if due && self.logind().is_some_and(|logind| logind.suspend()) {
-            self.with_daemon(|daemon| daemon.dark_long.set(false));
-        }
     }
 
     fn on_woke(self: &Rc<Self>) {
@@ -326,13 +365,14 @@ impl Locker {
         }
     }
 
-    fn suspend_when_quiet(&self) {
-        let quiet = self.daemon.borrow().as_ref().is_some_and(|daemon| {
-            daemon.suspend_due.get() && !daemon.players.list().iter().any(|player| player.playing)
-        });
-        if quiet && self.logind().is_some_and(|logind| logind.suspend()) {
-            self.set_suspend_due(false);
-        }
+    fn suspend_when_quiet(self: &Rc<Self>) {
+        self.suspend_while(
+            |daemon| {
+                daemon.suspend_due.get()
+                    && !daemon.players.list().iter().any(|player| player.playing)
+            },
+            |daemon| daemon.suspend_due.set(false),
+        );
     }
 
     fn update_suspend_timeout(&self) {
@@ -369,7 +409,7 @@ impl Locker {
         self.daemon
             .borrow()
             .as_ref()
-            .and_then(|daemon| daemon.logind.clone())
+            .and_then(|daemon| daemon.logind.borrow().clone())
     }
 
     fn update_idle_timeout(&self) {

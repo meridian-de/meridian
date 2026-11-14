@@ -1,7 +1,14 @@
 //! The login session as systemd-logind keeps it: requests to lock and
-//! unlock it, and a say in when the machine goes to sleep.
+//! unlock it, and a say in when the machine goes to sleep. Nothing waits
+//! for logind's answers: the lock is drawn by the same loop, and logind is
+//! slowest just as the machine wakes.
 
-use std::{cell::RefCell, collections::HashMap, os::fd::OwnedFd, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    os::fd::OwnedFd,
+    rc::Rc,
+};
 
 use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, SignalSubscription, prelude::*};
 use glib::{VariantTy, variant::Handle};
@@ -30,13 +37,15 @@ pub struct Logind {
     bus: DBusConnection,
     session: Option<String>,
     sleep_delay: RefCell<Option<OwnedFd>>,
+    delaying: Cell<bool>,
     subscriptions: RefCell<Vec<SignalSubscription>>,
 }
 
 impl Logind {
     /// None without a system bus, which is warned about.
-    pub fn start(handlers: Handlers) -> Option<Rc<Self>> {
-        let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+    pub async fn start(handlers: Handlers) -> Option<Rc<Self>> {
+        let bus = gio::bus_get_future(gio::BusType::System)
+            .await
             .inspect_err(|error| {
                 tracing::warn!("no system bus to hear about sleep or lock requests on: {error}");
             })
@@ -44,7 +53,7 @@ impl Logind {
         // "auto" is the caller's own session, or the user's graphical one
         // for a process started outside any.
         let session = bus
-            .call_sync(
+            .call_future(
                 Some(SERVICE),
                 MANAGER_PATH,
                 MANAGER,
@@ -53,8 +62,8 @@ impl Logind {
                 Some(VariantTy::new("(o)").expect("a valid type")),
                 DBusCallFlags::NONE,
                 -1,
-                gio::Cancellable::NONE,
             )
+            .await
             .inspect_err(|error| {
                 tracing::warn!("no login session to lock on request: {error}");
             })
@@ -64,6 +73,7 @@ impl Logind {
             bus,
             session,
             sleep_delay: RefCell::default(),
+            delaying: Cell::new(false),
             subscriptions: RefCell::default(),
         });
         logind.subscribe(Rc::new(handlers));
@@ -131,47 +141,51 @@ impl Logind {
         self.subscriptions.replace(subscriptions);
     }
 
-    fn delay_sleep(&self) {
-        if self.sleep_delay.borrow().is_some() {
+    fn delay_sleep(self: &Rc<Self>) {
+        if self.sleep_delay.borrow().is_some() || self.delaying.replace(true) {
             return;
         }
-        let taken = self
-            .bus
-            .call_with_unix_fd_list_sync(
-                Some(SERVICE),
-                MANAGER_PATH,
-                MANAGER,
-                "Inhibit",
-                Some(
-                    &(
-                        "sleep",
-                        "Meridian",
-                        &gettext("Lock the screen before the system sleeps"),
-                        "delay",
-                    )
-                        .to_variant(),
-                ),
-                Some(VariantTy::new("(h)").expect("a valid type")),
-                DBusCallFlags::NONE,
-                -1,
-                None::<&gio::UnixFDList>,
-                gio::Cancellable::NONE,
-            )
-            .and_then(|(reply, fds)| {
+        let asked = self.bus.call_with_unix_fd_list_future(
+            Some(SERVICE),
+            MANAGER_PATH,
+            MANAGER,
+            "Inhibit",
+            Some(
+                &(
+                    "sleep",
+                    "Meridian",
+                    &gettext("Lock the screen before the system sleeps"),
+                    "delay",
+                )
+                    .to_variant(),
+            ),
+            Some(VariantTy::new("(h)").expect("a valid type")),
+            DBusCallFlags::NONE,
+            -1,
+            None::<&gio::UnixFDList>,
+        );
+        let logind = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let taken = asked.await.and_then(|(reply, fds)| {
                 let Handle(index) = reply.child_value(0).get::<Handle>().unwrap_or(Handle(-1));
                 fds.ok_or_else(|| {
                     glib::Error::new(gio::IOErrorEnum::InvalidData, "no file descriptor passed")
                 })?
                 .get(index)
             });
-        match taken {
-            Ok(fd) => {
-                self.sleep_delay.replace(Some(fd));
+            let Some(logind) = logind.upgrade() else {
+                return;
+            };
+            logind.delaying.set(false);
+            match taken {
+                Ok(fd) => {
+                    logind.sleep_delay.replace(Some(fd));
+                }
+                Err(error) => {
+                    tracing::warn!("cannot hold sleep off until the screen is locked: {error}");
+                }
             }
-            Err(error) => {
-                tracing::warn!("cannot hold sleep off until the screen is locked: {error}");
-            }
-        }
+        });
     }
 
     pub fn allow_sleep(&self) {
@@ -180,24 +194,13 @@ impl Logind {
 
     /// Whether the session is left locked: set by a lock that ended without
     /// unlocking it, as one that crashed does.
-    pub fn locked_hint(&self) -> bool {
+    pub async fn locked_hint(&self) -> bool {
         let Some(session) = &self.session else {
             return false;
         };
-        self.bus
-            .call_sync(
-                Some(SERVICE),
-                session,
-                PROPERTIES,
-                "Get",
-                Some(&(SESSION, "LockedHint").to_variant()),
-                Some(VariantTy::new("(v)").expect("a valid type")),
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .ok()
-            .and_then(|reply| reply.child_value(0).as_variant()?.get::<bool>())
+        self.property(session, SESSION, "LockedHint")
+            .await
+            .and_then(|hint| hint.get::<bool>())
             .unwrap_or(false)
     }
 
@@ -219,54 +222,41 @@ impl Logind {
         );
     }
 
-    fn session_active(&self) -> bool {
-        let Some(session) = &self.session else {
-            return true;
-        };
-        self.bus
-            .call_sync(
-                Some(SERVICE),
-                session,
-                PROPERTIES,
-                "Get",
-                Some(&(SESSION, "Active").to_variant()),
-                Some(VariantTy::new("(v)").expect("a valid type")),
-                DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .ok()
-            .and_then(|reply| reply.child_value(0).as_variant()?.get::<bool>())
-            .unwrap_or(true)
+    /// Whether the machine may be suspended: not while something holds
+    /// idleness off through logind, as `systemd-inhibit --what=idle` does,
+    /// nor while the session is in the background, another one in front in
+    /// use. The session is taken as in front when logind cannot say.
+    pub async fn may_suspend(&self) -> bool {
+        if let Some(session) = &self.session
+            && !(self.property(session, SESSION, "Active").await)
+                .and_then(|active| active.get::<bool>())
+                .unwrap_or(true)
+        {
+            return false;
+        }
+        !(self.property(MANAGER_PATH, MANAGER, "BlockInhibited").await)
+            .and_then(|what| what.get::<String>())
+            .is_some_and(|what| what.split(':').any(|what| what == "idle"))
     }
 
-    /// Suspends the machine, unless something holds idleness off through
-    /// logind, as `systemd-inhibit --what=idle` does, or the session is in
-    /// the background: another one in front is in use. True when logind
-    /// was asked.
-    pub fn suspend(&self) -> bool {
-        if !self.session_active() {
-            return false;
-        }
-        let inhibited = self
-            .bus
-            .call_sync(
+    async fn property(&self, path: &str, interface: &str, name: &str) -> Option<glib::Variant> {
+        self.bus
+            .call_future(
                 Some(SERVICE),
-                MANAGER_PATH,
+                path,
                 PROPERTIES,
                 "Get",
-                Some(&(MANAGER, "BlockInhibited").to_variant()),
+                Some(&(interface, name).to_variant()),
                 Some(VariantTy::new("(v)").expect("a valid type")),
                 DBusCallFlags::NONE,
                 -1,
-                gio::Cancellable::NONE,
             )
+            .await
             .ok()
-            .and_then(|reply| reply.child_value(0).as_variant()?.get::<String>())
-            .is_some_and(|what| what.split(':').any(|what| what == "idle"));
-        if inhibited {
-            return false;
-        }
+            .and_then(|reply| reply.child_value(0).as_variant())
+    }
+
+    pub fn suspend(&self) {
         self.bus.call(
             Some(SERVICE),
             MANAGER_PATH,
@@ -283,6 +273,5 @@ impl Logind {
                 }
             },
         );
-        true
     }
 }
