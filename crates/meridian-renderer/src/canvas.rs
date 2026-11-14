@@ -11,8 +11,8 @@ use std::{cell::RefCell, time::Instant};
 
 use meridian_canvas::{
     Cap, Channel, Contrast as CanvasContrast, Drives, FillRule, Filter, Glass, Group, Icon, Image,
-    Join, NodeData, NodeId, Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Stroke,
-    Text, limits,
+    Join, NodeData, NodeId, Paint, Path, PathElement, Rect, Rectangle as Filled, Shadow, Sticky,
+    Stroke, Text, limits,
 };
 use meridian_vulkan::{Renderer, Texture};
 use tiny_skia_path::{LineCap, LineJoin, PathBuilder, PathSegment, PathStroker, StrokeDash};
@@ -348,6 +348,8 @@ fn built(
         surface,
         spinning: false,
         cuts: Vec::new(),
+        clips: Vec::new(),
+        stuck: Vec::new(),
         reach: Reach::new(canvas, painting.now, painting.drives),
     };
     let whole = Placing {
@@ -537,6 +539,8 @@ struct Over {
     within: Option<Rectangle<i32, Physical>>,
 }
 
+type Clipped = (f64, Rectangle<i32, Physical>);
+
 struct Building<'a, 'b> {
     canvas: &'a Model,
     resources: &'a Resources,
@@ -550,6 +554,8 @@ struct Building<'a, 'b> {
     surface: Rectangle<i32, Physical>,
     spinning: bool,
     cuts: Vec<Rectangle<i32, Physical>>,
+    clips: Vec<Clipped>,
+    stuck: Vec<(Id, usize)>,
     reach: Reach<'a>,
 }
 
@@ -565,6 +571,22 @@ impl Building<'_, '_> {
             .canvas
             .shown(id, &node.data, painting.now, painting.drives)
         {
+            NodeData::Group(group) if group.sticky.is_some() => {
+                // It shows wherever the clip it keeps in sight in does, over
+                // what is drawn in tiles kept there.
+                let shown_bounds = self.bounds;
+                let sticks_in = self.sticks_in();
+                if let Some(at) = sticks_in {
+                    self.bounds = self.clips[at].1;
+                }
+                let first = drawn.len();
+                self.group(id, group, placing, depth, drawn);
+                if let Some(at) = sticks_in {
+                    self.stuck
+                        .extend(drawn[first..].iter().map(|element| (element.id, at)));
+                }
+                self.bounds = shown_bounds;
+            }
             NodeData::Group(group) => self.group(id, group, placing, depth, drawn),
             NodeData::Rectangle(filled) => rectangle(drawn, ids, filled, placing, spot, painting),
             NodeData::Image(image) => {
@@ -800,21 +822,25 @@ impl Building<'_, '_> {
         &mut self,
         children: &[NodeId],
         placed: Placing,
-        (depth, within): (usize, Option<Rectangle<i32, Physical>>),
+        (depth, within, clip): (usize, Option<Rectangle<i32, Physical>>, Option<Clipped>),
         drawn: &mut Vec<OutputElement>,
     ) -> bool {
+        let clips = self.clips.len();
+        self.clips.extend(clip);
         let panes = self.glass.len();
         let spinning = std::mem::take(&mut self.spinning);
         let shown_bounds = self.bounds;
-        if let Some(within) = within {
-            self.bounds = within;
-            for &child in children {
-                if self.within_bounds(child, placed) {
-                    self.node(child, placed, depth + 1, drawn);
-                }
+        // With nothing of it to draw, the sticky groups in it are drawn all
+        // the same: they show in the bounds of the clip they keep in sight
+        // in, over its tiles, wherever they lie.
+        self.bounds = within.unwrap_or_default();
+        for &child in children {
+            if self.within_bounds(child, placed) || self.reach.sticks(child) {
+                self.node(child, placed, depth + 1, drawn);
             }
         }
         self.bounds = shown_bounds;
+        self.clips.truncate(clips);
         let held = self.glass.len() == panes && !self.spinning;
         self.spinning |= spinning;
         held
@@ -859,6 +885,7 @@ impl Building<'_, '_> {
         // What its blur and shadows spread into sight is drawn too.
         let within = match &kept {
             Some((_, missing)) => missing.iter().copied().reduce(Rectangle::merge),
+            None if bounds.is_empty() => None,
             None => Some(
                 tiles
                     .and_then(|(origin, cut)| layer::tiles_cover(origin, cut, bounds))
@@ -891,6 +918,9 @@ impl Building<'_, '_> {
     }
 
     fn within_bounds(&self, id: NodeId, placing: Placing) -> bool {
+        if self.bounds.is_empty() {
+            return false;
+        }
         if placing.scale.0 <= 0.0 || placing.scale.1 <= 0.0 {
             return true;
         }
@@ -935,9 +965,11 @@ impl Building<'_, '_> {
         let resize = self.resize(id, group, placing);
         // Its picture is kept to the canvas rather than to what shows of it,
         // which changes with the scale, for it to be drawn only once.
-        let (placed, bounds) = match resize {
-            Some((rest, _)) => (rest, self.surface),
-            None => (self.spot.snapped(placing.within(group)), self.bounds),
+        let (placed, bounds) = if let Some((rest, _)) = resize {
+            (rest, self.surface)
+        } else {
+            let within = self.kept_in_sight(placing.within(group), group.sticky, placing);
+            (self.spot.snapped(within), self.bounds)
         };
         let cut = group
             .clip
@@ -958,7 +990,11 @@ impl Building<'_, '_> {
         // What is in it goes straight into `drawn`, so that an element is
         // not copied again at every group above it.
         let (first, cuts) = (drawn.len(), self.cuts.len());
-        let held = self.children(node.children(), placed, (depth, within), drawn);
+        let (stuck_before, clips) = (self.stuck.len(), self.clips.len());
+        let clip = cut.map(|(clip, _)| (placed.rect(clip.rect).loc.y, bounds));
+        let held = self.children(node.children(), placed, (depth, within, clip), drawn);
+        let cut_to = cut.map(|(_, cut)| cut);
+        let stuck = self.take_stuck(drawn, (first, stuck_before, clips), cut_to, group.opacity);
         if let Some((_, resize)) = resize {
             for pane in &mut self.glass[panes_before..] {
                 resize.pane(pane);
@@ -994,6 +1030,7 @@ impl Building<'_, '_> {
                     element.opaque.clear();
                 }
             }
+            drawn.extend(stuck);
             return;
         }
         // Glass blurs what is under it, which a picture of the group that
@@ -1028,6 +1065,57 @@ impl Building<'_, '_> {
                 }
                 drawn.push(pane);
             }
+        }
+        drawn.extend(stuck);
+    }
+
+    fn take_stuck(
+        &mut self,
+        drawn: &mut Vec<OutputElement>,
+        (first, stuck_before, at): (usize, usize, usize),
+        cut: Option<Rectangle<i32, Physical>>,
+        opacity: f32,
+    ) -> Vec<OutputElement> {
+        let Some(cut) = cut.filter(|_| self.stuck.len() > stuck_before) else {
+            return Vec::new();
+        };
+        let ids: Vec<Id> = self.stuck[stuck_before..]
+            .iter()
+            .map(|&(id, _)| id)
+            .collect();
+        self.stuck.retain(|&(_, sticks_in)| sticks_in < at);
+        let (mut stuck, kept): (Vec<_>, Vec<_>) = drawn
+            .drain(first..)
+            .partition(|element| ids.contains(&element.id));
+        drawn.extend(kept);
+        for element in &mut stuck {
+            element.clip_to(cut);
+            element.alpha *= opacity;
+            element.opaque.clear();
+        }
+        stuck
+    }
+
+    fn sticks_in(&self) -> Option<usize> {
+        (0..self.clips.len())
+            .rev()
+            .max_by(|&a, &b| self.clips[a].0.total_cmp(&self.clips[b].0))
+    }
+
+    fn kept_in_sight(&self, within: Placing, sticky: Option<Sticky>, placing: Placing) -> Placing {
+        let (Some(sticky), Some(at)) = (sticky, self.sticks_in()) else {
+            return within;
+        };
+        let top = self.clips[at].0;
+        let highest = top + f64::from(sticky.top) * placing.scale.1;
+        let until = placing.offset.1 + f64::from(sticky.until) * placing.scale.1;
+        let y = within.offset.1;
+        if y >= highest {
+            return within;
+        }
+        Placing {
+            offset: (within.offset.0, highest.min(until).max(y)),
+            ..within
         }
     }
 
@@ -2100,6 +2188,124 @@ mod tests {
         assert!(
             shown(&mut gpu, last) == shown(&mut gpu, expected),
             "scrolled, it shows what it shows drawn there at once"
+        );
+    }
+
+    fn headed(scrolled_by: f32, until: f32) -> Model {
+        let mut model = scrolled(scrolled_by);
+        let edits = [
+            meridian_canvas::Edit::Node {
+                id: node_id(50),
+                node: NodeData::Group(Group {
+                    sticky: Some(Sticky { top: 0.0, until }),
+                    ..Group::default()
+                }),
+            },
+            meridian_canvas::Edit::Node {
+                id: node_id(51),
+                node: NodeData::Rectangle(Filled {
+                    rect: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 300.0,
+                        height: 30.0,
+                    },
+                    radii: [0.0; 4],
+                    color: [1.0, 0.0, 0.0, 1.0],
+                    bottom: None,
+                    border: None,
+                }),
+            },
+            meridian_canvas::Edit::Children {
+                group: node_id(50),
+                children: vec![node_id(51)],
+            },
+            meridian_canvas::Edit::Children {
+                group: node_id(2),
+                children: vec![node_id(40), node_id(50)],
+            },
+        ];
+        for edit in edits {
+            model.tree.apply(edit, &mut Vec::new()).expect("applied");
+        }
+        model
+    }
+
+    #[test]
+    fn a_sticky_heading_stays_at_the_top_of_its_scroll_view_until_its_part_goes_by() {
+        let mut gpu = Gpu::any().expect("a GPU");
+        let drawing = (Glyphs::default(), Icons::default(), RefCell::default());
+        let painting = painting_at(Instant::now(), &drawing);
+        let resources = Resources::default();
+        // The view's top is 50 down; red there is the heading.
+        let red_at_top = |pixels: &[u8]| {
+            let at = (60 * DISPLAY.0 as usize + 150) * 4;
+            pixels[at..at + 3] == [255, 0, 0]
+        };
+        let mut model = headed(0.0, 600.0);
+        // Drawn again as it was, every tile kept, it still shows.
+        for _ in 0..2 {
+            let still = elements(
+                &mut model,
+                &resources,
+                &mut gpu.renderer,
+                at_one(),
+                painting,
+            );
+            assert!(
+                red_at_top(&shown(&mut gpu, still)),
+                "the heading left with its tiles kept"
+            );
+        }
+        let mut seen = Vec::new();
+        let mut last = Vec::new();
+        for step in 0..12 {
+            let moved = meridian_canvas::Edit::Node {
+                id: node_id(2),
+                node: NodeData::Group(content(40.0 + step as f32 * 7.5)),
+            };
+            model.tree.apply(moved, &mut Vec::new()).expect("applied");
+            last = elements(
+                &mut model,
+                &resources,
+                &mut gpu.renderer,
+                at_one(),
+                painting,
+            );
+            seen.push(pictures(&last));
+        }
+        assert!(
+            red_at_top(&shown(&mut gpu, last)),
+            "the heading left the top"
+        );
+        // The tiles the content is drawn in are shown again as the heading
+        // moves over them.
+        let drawn_again: usize = seen
+            .windows(2)
+            .map(|pair| {
+                pair[1]
+                    .iter()
+                    .filter(|picture| !pair[0].contains(picture))
+                    .count()
+            })
+            .sum();
+        assert!(
+            drawn_again <= 2,
+            "{drawn_again} pictures drawn again in 11 steps"
+        );
+        let mut past = headed(700.0, 600.0);
+        let gone = elements(&mut past, &resources, &mut gpu.renderer, at_one(), painting);
+        assert!(
+            !red_at_top(&shown(&mut gpu, gone)),
+            "the heading outstayed its part"
+        );
+        // Far from where it lies, past the tiles in sight, it shows all the
+        // same.
+        let mut far = headed(1200.0, 1500.0);
+        let kept = elements(&mut far, &resources, &mut gpu.renderer, at_one(), painting);
+        assert!(
+            red_at_top(&shown(&mut gpu, kept)),
+            "the heading was left out far down"
         );
     }
 

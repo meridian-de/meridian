@@ -4,7 +4,7 @@ use meridian_canvas::{
     Animation, Border, Cap, Channel, Clip, Contrast, Curve, Decoder, Driver, DropShadow, Edit,
     Effect, FillRule, Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Invalid, Join,
     NodeData, NodeId, Paint, Path, PathElement, Point, Rect, Rectangle, Shadow, Sine, Spinner,
-    Stroke, Text, Tree, limits,
+    Sticky, Stroke, Text, Tree, limits,
 };
 
 fn id(n: u32) -> NodeId {
@@ -72,6 +72,10 @@ fn every_kind() -> Vec<Edit> {
                 blur: 3.0,
                 color: [0.0, 0.0, 0.0, 0.5],
             }],
+            sticky: Some(Sticky {
+                top: 52.0,
+                until: 340.0,
+            }),
         }),
         rectangle(),
         NodeData::Shadow(Shadow {
@@ -356,6 +360,10 @@ fn past_their_limits() -> Vec<Edit> {
                 };
                 limits::SHADOWS + 3
             ],
+            sticky: Some(Sticky {
+                top: nan,
+                until: 1.0e9,
+            }),
         }),
         NodeData::Rectangle(Rectangle {
             rect,

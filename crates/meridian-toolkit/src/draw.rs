@@ -134,6 +134,7 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
             },
         }),
         shadows: look.drop_shadows.clone(),
+        sticky: None,
     })
 }
 

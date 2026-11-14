@@ -7,8 +7,8 @@ use std::num::NonZeroU32;
 use crate::{
     Animation, Border, Cap, Channel, Clip, Color, Contrast, Curve, Driver, DropShadow, Edit,
     FillRule, Filter, FontId, Glass, Glyph, Group, Icon, Image, ImageId, Join, NodeData, NodeId,
-    Paint, Path, PathElement, Point, Radii, Rect, Rectangle, Shadow, Sine, Spinner, Stroke, Text,
-    limits,
+    Paint, Path, PathElement, Point, Radii, Rect, Rectangle, Shadow, Sine, Spinner, Sticky, Stroke,
+    Text, limits,
 };
 
 const SIZE: u8 = 1;
@@ -367,6 +367,11 @@ impl Writer<'_> {
                     self.point(shadow.offset);
                     self.blur(shadow.blur);
                     self.color(shadow.color);
+                }
+                self.bool(group.sticky.is_some());
+                if let Some(sticky) = group.sticky {
+                    self.coordinate(sticky.top);
+                    self.coordinate(sticky.until);
                 }
             }
             NodeData::Rectangle(rectangle) => {
@@ -1015,6 +1020,14 @@ impl Reader<'_, '_> {
                 })
             })
             .collect::<Read<_>>()?;
+        let sticky = if self.bool()? {
+            Some(Sticky {
+                top: self.coordinate()?,
+                until: self.coordinate()?,
+            })
+        } else {
+            None
+        };
         Ok(Group {
             translation,
             scale,
@@ -1022,6 +1035,7 @@ impl Reader<'_, '_> {
             clip,
             filter,
             shadows,
+            sticky,
         })
     }
 

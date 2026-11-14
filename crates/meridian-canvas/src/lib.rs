@@ -14,6 +14,13 @@
 //! itself, so a group's values change without its children being sent
 //! again.
 //!
+//! A sticky group stays in sight in the nearest group above it with a
+//! clip, as a section's heading does while its section scrolls: it is
+//! moved down as far as it takes to keep it no higher than its top below
+//! that clip's top, but never past its until, the most its translation
+//! goes down to in the group it is in. It is drawn over what is in that
+//! clipped group outside its composited picture.
+//!
 //! Colors are sRGB with straight alpha, each channel from 0 to 1. Radii
 //! round the corners top left, top right, bottom right, bottom left.
 //!
@@ -55,7 +62,7 @@
 //! | 3 | destroy | id |
 //! | 4 | children | group's id, list of ids |
 //! | 5 | animate | id, channel `u8`, target, velocity option, curve, cookie `u32` |
-//! | 16 | group | id, translation x y, scale x y, opacity, clip option (rectangle, radii, fade across, fade down), filter option (blur, brightness, saturation), list of shadows (x, y, blur, color) |
+//! | 16 | group | id, translation x y, scale x y, opacity, clip option (rectangle, radii, fade across, fade down), filter option (blur, brightness, saturation), list of shadows (x, y, blur, color), sticky option (top, until) |
 //! | 17 | rectangle | id, rectangle, radii, color, bottom color option, border option (width, color) |
 //! | 18 | shadow | id, rectangle, radii, x, y, blur, spread, color, inset `u8` |
 //! | 19 | glass | id, rectangle, radii, opacity, contrast `u8`, frost `u8` |
@@ -183,6 +190,16 @@ pub struct Group {
     pub filter: Option<Filter>,
     /// Cast by what the group draws, under it.
     pub shadows: Vec<DropShadow>,
+    pub sticky: Option<Sticky>,
+}
+
+/// How a sticky group keeps in sight: no higher than `top` below the clip
+/// of the nearest group above it with one, moved down to no further than
+/// a translation of `until` down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sticky {
+    pub top: f32,
+    pub until: f32,
 }
 
 impl Default for Group {
@@ -194,6 +211,7 @@ impl Default for Group {
             clip: None,
             filter: None,
             shadows: Vec::new(),
+            sticky: None,
         }
     }
 }

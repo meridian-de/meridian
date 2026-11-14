@@ -46,6 +46,27 @@ impl<'a> Reach<'a> {
         self.moving.contains(&id)
     }
 
+    /// Whether `id` is a sticky group or holds one: drawn wherever the
+    /// clip it keeps in sight in shows, whatever of it shows where it lies.
+    pub fn sticks(&self, id: NodeId) -> bool {
+        let Ok(node) = self.canvas.tree.get(id) else {
+            return false;
+        };
+        if let Some((changed, kept)) = node.attached.sticks.get()
+            && changed == node.changed()
+        {
+            return kept;
+        }
+        let sticks = match &node.data {
+            NodeData::Group(group) => {
+                group.sticky.is_some() || node.children().iter().any(|&child| self.sticks(child))
+            }
+            _ => false,
+        };
+        node.attached.sticks.set(Some((node.changed(), sticks)));
+        sticks
+    }
+
     /// What `id` may draw over, in the coordinates of the group it is in;
     /// none when it draws nothing.
     pub fn of(&self, id: NodeId) -> Option<Rect> {

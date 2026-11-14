@@ -166,6 +166,9 @@ pub struct Drawn {
     /// What it may draw over, as worked out when the tree had taken that
     /// many edits.
     pub reach: Cell<Option<(u64, Option<Rect>)>>,
+    /// Whether it is a sticky group or holds one, as worked out when the
+    /// tree had taken that many edits.
+    pub sticks: Cell<Option<(u64, bool)>>,
 }
 
 /// A canvas' tree, the animations running on it, and what is kept from
