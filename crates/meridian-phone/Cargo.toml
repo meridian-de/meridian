@@ -1,0 +1,17 @@
+[package]
+name = "meridian-phone"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Calls and text messages of the Meridian session, as its phone daemon makes and takes them"
+repository.workspace = true
+publish = false
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

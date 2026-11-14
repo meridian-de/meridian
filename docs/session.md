@@ -38,6 +38,7 @@ crash in one never takes the others down, and systemd brings it back.
 | `meridian-keyring` | The secret store and ssh agent; started by its sockets |
 | `meridian-daemon` | Sound, the desktop's sounds and display brightness, over D-Bus; started when first asked |
 | `meridian-book` | The contacts, the calls made and taken and the messages sent and received, over D-Bus; started when first asked |
+| `meridian-phone` | Rings for calls, answers them and takes text messages in through ModemManager, with no app open, over D-Bus; waits while there is no modem |
 | `meridian-portal` | `xdg-desktop-portal-meridian`, the portal backend; started when first asked |
 
 `meridian-dmem` is a system service rather than a part of the session: it is

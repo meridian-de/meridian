@@ -1,0 +1,7 @@
+[Unit]
+Description=Meridian calls and text messages
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=@libexecdir@/meridian-phone

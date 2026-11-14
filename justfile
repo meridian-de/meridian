@@ -35,7 +35,7 @@ schema_dir := "target/schemas"
 check_dir := "target/check"
 programs := "mdm meridian meridian-greeter meridian-lock meridian-recorder meridian-settings meridian-shell meridian-stream"
 pam_module := "libpam_meridian_keyring.so"
-helpers := "meridian-book meridian-daemon meridian-dmem meridian-keyboard meridian-keyring meridian-polkit-agent xdg-desktop-portal-meridian"
+helpers := "meridian-book meridian-daemon meridian-dmem meridian-keyboard meridian-keyring meridian-phone meridian-polkit-agent xdg-desktop-portal-meridian"
 # Cursor themes beside Meridian's icon theme, which holds the graphite cursors.
 cursor_themes := "Meridian-Light Meridian-Classic Meridian-Colour"
 # Fills in where the programs are installed, for the files that start them.
@@ -158,12 +158,12 @@ install:
     install -Dm644 data/60-meridian-uinput.rules {{sysconfdir}}/udev/rules.d/60-meridian-uinput.rules
     mkdir -p {{datadir}}/wayland-sessions {{datadir}}/applications {{datadir}}/dbus-1/services
     # Started with the session, binding graphical-session.target, and with it
-    # the shell, the locker and the agent; the daemon and the portal when D-Bus
-    # first asks for them. systemd watches every part and starts it again.
+    # the shell, the locker, the agent and the phone; the daemon and the
+    # portal when D-Bus first asks for them. systemd watches every part and starts it again.
     install -Dm644 data/meridian-session.target {{userunitdir}}/meridian-session.target
     install -Dm644 data/meridian-.service.d/part.conf {{userunitdir}}/meridian-.service.d/part.conf
     install -Dm644 'data/session-meridian\x2dapplets.slice' '{{userunitdir}}/session-meridian\x2dapplets.slice'
-    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-book meridian-portal meridian-stream; do {{paths}} data/$part.service.in > {{userunitdir}}/$part.service; done
+    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-book meridian-phone meridian-portal meridian-stream; do {{paths}} data/$part.service.in > {{userunitdir}}/$part.service; done
     # Autostart entries an earlier install left would start them twice.
     rm -f {{sysconfdir}}/xdg/autostart/meridian-shell.desktop {{sysconfdir}}/xdg/autostart/meridian-lock.desktop {{sysconfdir}}/xdg/autostart/meridian-polkit-agent.desktop
     # The keyring, started by the session, by the login handing it the
@@ -204,6 +204,7 @@ install:
     # Contacts, calls and messages go through the book, which D-Bus starts
     # when first asked.
     {{paths}} data/org.meridian.Book.service.in > {{datadir}}/dbus-1/services/org.meridian.Book.service
+    {{paths}} data/org.meridian.Phone.service.in > {{datadir}}/dbus-1/services/org.meridian.Phone.service
     {{paths}} data/org.freedesktop.impl.portal.desktop.meridian.service.in > {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     for lang in $(cat po/LINGUAS); do install -d {{datadir}}/locale/$lang/LC_MESSAGES; msgfmt -o {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo po/$lang.po; done
     for lang in $(cat {{toolkit_po}}/LINGUAS); do install -d {{datadir}}/locale/$lang/LC_MESSAGES; msgfmt -o {{datadir}}/locale/$lang/LC_MESSAGES/meridian-toolkit.mo {{toolkit_po}}/$lang.po; done
@@ -244,10 +245,10 @@ uninstall:
     rm -rf {{datadir}}/sounds/Meridian
     rm -f {{userunitdir}}/meridian-session.target {{userunitdir}}/meridian-.service.d/part.conf
     rm -f '{{userunitdir}}/session-meridian\x2dapplets.slice'
-    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-book meridian-portal meridian-stream; do rm -f {{userunitdir}}/$part.service; done
+    for part in meridian-shell meridian-lock meridian-polkit-agent meridian-keyboard meridian-daemon meridian-book meridian-phone meridian-portal meridian-stream; do rm -f {{userunitdir}}/$part.service; done
     rm -f {{userunitdir}}/meridian-keyring.service
     for socket in meridian-keyring meridian-keyring-ssh; do rm -f {{userunitdir}}/$socket.socket {{userunitdir}}/sockets.target.wants/$socket.socket; done
-    rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.meridian.Book.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
+    rm -f {{datadir}}/dbus-1/services/org.meridian.Daemon.service {{datadir}}/dbus-1/services/org.meridian.Book.service {{datadir}}/dbus-1/services/org.meridian.Phone.service {{datadir}}/dbus-1/services/org.freedesktop.impl.portal.desktop.meridian.service
     for lang in $(cat po/LINGUAS); do rm -f {{datadir}}/locale/$lang/LC_MESSAGES/meridian.mo; done
     for lang in $(cat {{toolkit_po}}/LINGUAS); do rm -f {{datadir}}/locale/$lang/LC_MESSAGES/meridian-toolkit.mo; done
     glib-compile-schemas {{datadir}}/glib-2.0/schemas || true

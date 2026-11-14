@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.meridian.Phone
+Exec=@libexecdir@/meridian-phone
+SystemdService=meridian-phone.service

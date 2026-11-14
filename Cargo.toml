@@ -55,6 +55,7 @@ meridian-modem = { path = "crates/meridian-modem" }
 meridian-motion = { path = "crates/meridian-motion", version = "0.1.0" }
 meridian-paired = { path = "crates/meridian-paired" }
 meridian-pages = { path = "crates/meridian-pages" }
+meridian-phone = { path = "crates/meridian-phone" }
 meridian-protocols = { path = "crates/meridian-protocols", version = "0.1.0" }
 meridian-realtime = { path = "crates/meridian-realtime" }
 meridian-renderer = { path = "crates/meridian-renderer", version = "0.1.0" }

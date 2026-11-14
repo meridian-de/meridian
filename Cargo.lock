@@ -3043,6 +3043,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-phone"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "thiserror",
+]
+
+[[package]]
+name = "meridian-phone-service"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gio",
+ "glib",
+ "meridian-book",
+ "meridian-malloc",
+ "meridian-phone",
+ "meridian-testing",
+ "meridian-watchdog",
+ "pipewire",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "meridian-polkit-agent"
 version = "0.1.0"
 dependencies = [
