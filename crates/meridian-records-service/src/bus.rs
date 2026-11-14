@@ -13,7 +13,7 @@ use std::{
 use gio::{DBusConnection, DBusMethodInvocation, IOErrorEnum, prelude::*};
 use glib::Variant;
 use meridian_records::{
-    ACCOUNTS, CALENDARS, CALLS, CONTACTS, INTROSPECTION, MESSAGES, PATH, State, Way,
+    ACCOUNTS, CALENDARS, CALLS, CONTACTS, INTROSPECTION, MESSAGES, PATH, State, Way, refused,
 };
 
 use crate::{
@@ -410,8 +410,7 @@ impl Records {
                     glib::spawn_future_local(async move {
                         match records.add_account(&name, &url, &user, &password).await {
                             Ok(id) => invocation.return_value(Some(&(id,).to_variant())),
-                            Err(why) => invocation
-                                .return_gerror(glib::Error::new(gio::DBusError::Failed, &why)),
+                            Err((name, why)) => invocation.return_dbus_error(name, &why),
                         }
                     });
                 }
@@ -463,12 +462,19 @@ impl Records {
         url: &str,
         user: &str,
         password: &str,
-    ) -> Result<String, String> {
+    ) -> Result<String, (&'static str, String)> {
         let url = dav::with_scheme(url);
         let found = dav::Dav::new(user, password)
             .discover(&url)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| {
+                let name = match error {
+                    dav::Error::Refused => refused::PASSWORD,
+                    dav::Error::NothingFound(_) => refused::NOTHING_FOUND,
+                    _ => refused::UNREACHABLE,
+                };
+                (name, error.to_string())
+            })?;
         let id = glib::uuid_string_random().to_string();
         let name = if name.trim().is_empty() {
             glib::Uri::parse(&url, glib::UriFlags::NONE)
@@ -481,14 +487,17 @@ impl Records {
         self.keyring
             .keep(&id, &format!("{name} ({user})"), password)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| (refused::KEYRING, error.to_string()))?;
         let kept = self
             .store
             .add_account(&id, &name, &url, user)
             .and_then(|()| self.store.keep_collections(&id, &found));
         if let Err(error) = kept {
             let _ = self.keyring.forget(&id).await;
-            return Err(format!("the account could not be kept: {error:?}"));
+            return Err((
+                "org.freedesktop.DBus.Error.Failed",
+                format!("the account could not be kept: {error:?}"),
+            ));
         }
         self.told(ACCOUNTS, None);
         self.told(CONTACTS, None);

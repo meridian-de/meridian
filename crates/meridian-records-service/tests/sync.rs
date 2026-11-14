@@ -291,8 +291,10 @@ fn an_account_s_calendars_and_contacts_sync_both_ways_until_it_is_removed() {
                     told => Some(told),
                 }
             });
-            let refused = refused.unwrap_err().to_string();
-            assert!(refused.contains("did not take"), "{refused}");
+            assert_eq!(
+                refused.unwrap_err().refusal(),
+                Some(meridian_records::Refusal::Password)
+            );
             assert!(kept.lock().unwrap().is_none());
 
             let account = context

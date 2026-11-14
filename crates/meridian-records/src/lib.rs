@@ -163,6 +163,28 @@ pub const INTROSPECTION: &str = r#"<node>
   </interface>
 </node>"#;
 
+/// The D-Bus errors adding an account answers with, by why it was not
+/// added.
+pub mod refused {
+    /// The server did not take the user name and password.
+    pub const PASSWORD: &str = "org.meridian.Records.Error.Password";
+    /// The server could not be reached, or did not answer as one.
+    pub const UNREACHABLE: &str = "org.meridian.Records.Error.Unreachable";
+    /// The server has no address books or calendars.
+    pub const NOTHING_FOUND: &str = "org.meridian.Records.Error.NothingFound";
+    /// The password could not be kept in the keyring.
+    pub const KEYRING: &str = "org.meridian.Records.Error.Keyring";
+}
+
+/// Why an account was not added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    Password,
+    Unreachable,
+    NothingFound,
+    Keyring,
+}
+
 /// Why the records could not be asked.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -170,6 +192,22 @@ pub enum Error {
     Bus(#[from] glib::Error),
     #[error("the records service answered {method} with {got}")]
     Reply { method: &'static str, got: String },
+}
+
+impl Error {
+    /// Why an account was not added, as the service told it.
+    pub fn refusal(&self) -> Option<Refusal> {
+        let Self::Bus(error) = self else {
+            return None;
+        };
+        match gio::DBusError::remote_error(error)?.as_str() {
+            refused::PASSWORD => Some(Refusal::Password),
+            refused::UNREACHABLE => Some(Refusal::Unreachable),
+            refused::NOTHING_FOUND => Some(Refusal::NothingFound),
+            refused::KEYRING => Some(Refusal::Keyring),
+            _ => None,
+        }
+    }
 }
 
 /// One address book's card for someone.
