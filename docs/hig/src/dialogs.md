@@ -23,6 +23,13 @@ title in the middle. How the dialog is left depends on what it asks:
 A dialog of preferences is {{#include values.txt:preferences-width}} wide.
 With more than one page, a view switcher over it chooses among them.
 
+A window narrower than a dialog, with {{#include values.txt:dialog-room}}
+to spare on each side, has no room for it in the middle. There the dialog
+lies along the window's bottom instead, on glass,
+{{#include values.txt:bottom-inset}} from the window's sides and bottom and
+{{#include values.txt:bottom-radius}} round, where a thumb reaches it. It
+keeps its header and everything in it, and takes the window's width.
+
 ## Alerts
 
 An alert asks one question that has to be answered before going on, or tells
@@ -40,6 +47,10 @@ width. The first answer has the focus.
 - The answers say what they do. Cancel stands first; the answer that loses
   something is destructive, the one most asked for is suggested. An alert
   never answers Yes or No.
+- In a window too narrow for it, an alert lies along the bottom as a dialog
+  does, its answers one over another, each
+  {{#include values.txt:bottom-answer}} tall and as wide as the alert. The
+  answer that loses something is in red letters there, the others filled.
 - An alert is for what cannot be taken back. Something that can be undone is
   done at once and told with a toast offering Undo.
 

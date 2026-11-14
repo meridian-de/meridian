@@ -333,6 +333,26 @@ fn containers(cited: &mut Cited) {
         "How wide an alert is",
         px(dialog::ALERT_WIDTH),
     );
+    cited.value(
+        "dialog-room",
+        "The room a dialog keeps on each side before it lies along the bottom",
+        px(dialog::DIALOG_ROOM),
+    );
+    cited.value(
+        "bottom-inset",
+        "How far a sheet along the bottom keeps from the window's edges",
+        px(dialog::BOTTOM_INSET),
+    );
+    cited.value(
+        "bottom-radius",
+        "How round a sheet along the bottom is",
+        px(dialog::BOTTOM_RADIUS),
+    );
+    cited.value(
+        "bottom-answer",
+        "How tall an alert's answer along the bottom is",
+        px(dialog::BOTTOM_ANSWER),
+    );
     cited.value("toast", "How tall a toast is", px(dialog::TOAST));
     cited.value(
         "toast-bottom",

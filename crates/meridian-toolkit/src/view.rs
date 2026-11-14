@@ -162,6 +162,13 @@ pub(crate) struct Layout {
     pub(crate) collapses: bool,
 }
 
+pub(crate) struct Narrower {
+    pub(crate) below: f32,
+    pub(crate) layout: Layout,
+    pub(crate) look: Look,
+    pub(crate) styling: Vec<Styling>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Corner {
     pub(crate) at: (f32, f32),
@@ -497,6 +504,7 @@ pub(crate) struct Columns<M> {
 
 pub(crate) struct Stack<M> {
     pub(crate) shown: Key,
+    pub(crate) narrow: Option<f32>,
     pub(crate) crossfade: Option<Spring>,
     pub(crate) children: Vec<View<M>>,
 }
@@ -614,6 +622,12 @@ impl<M: 'static> View<M> {
             styling(&mut self.look, style);
         }
         self.look.in_style(style);
+        if let Some(narrower) = &mut self.narrower {
+            for styling in std::mem::take(&mut narrower.styling) {
+                styling(&mut narrower.look, style);
+            }
+            narrower.look.in_style(style);
+        }
         let style = *style;
         let paint = |paint: &mut Option<Paint>| *paint = paint.map(|paint| paint.in_style(&style));
         match &mut self.kind {
@@ -1064,6 +1078,7 @@ pub struct View<M> {
     pub(crate) handlers: Handlers<M>,
     pub(crate) popover: Option<Popover<M>>,
     pub(crate) popover_options: PopoverOptions<M>,
+    pub(crate) narrower: Option<Box<Narrower>>,
 }
 
 pub(crate) type Styling = Box<dyn FnOnce(&mut Look, &Style)>;
@@ -1089,6 +1104,7 @@ fn view<M>(kind: Kind<M>) -> View<M> {
         handlers: Handlers::default(),
         popover: None,
         popover_options: PopoverOptions::default(),
+        narrower: None,
     }
 }
 
@@ -1225,10 +1241,26 @@ pub fn stack<M>(
 ) -> widgets::Stack<M> {
     widgets::Stack(view(Kind::Stack(Stack {
         shown: Key::of(shown),
+        narrow: None,
         crossfade: None,
         children: children.into_iter().map(Into::into).collect(),
     })))
 }
+
+/// `narrow` while the surface it shows on is narrower than `below`, else
+/// `wide`: a part that takes another shape on a phone or in a narrow
+/// window.
+pub fn by_width<M>(below: f32, narrow: impl Into<View<M>>, wide: impl Into<View<M>>) -> View<M> {
+    view(Kind::Stack(Stack {
+        shown: Key::of(WIDE),
+        narrow: Some(below),
+        crossfade: None,
+        children: vec![narrow.into().key(NARROW), wide.into().key(WIDE)],
+    }))
+}
+
+pub(crate) const NARROW: &str = "narrow";
+pub(crate) const WIDE: &str = "wide";
 
 /// `content` scrolled along `axis`, cut to the room it is given.
 pub fn scroll<M>(axis: Axis, content: impl Into<View<M>>) -> widgets::Scroll<M> {
@@ -2637,6 +2669,24 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     fn on_focus(self, focused: impl Fn(bool) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
             view.handlers.focus = Some(Rc::new(focused));
+            view
+        })
+    }
+
+    /// Has it laid out and painted as `shape` is while the surface it shows
+    /// on is narrower than `below`, what `shape` shows and does aside: a
+    /// part that takes another shape on a phone or in a narrow window,
+    /// keeping what is in it.
+    #[must_use]
+    fn narrower(self, below: f32, shape: impl Into<View<Self::Message>>) -> Self {
+        let shape = shape.into();
+        self.with_view(move |mut view| {
+            view.narrower = Some(Box::new(Narrower {
+                below,
+                layout: shape.layout,
+                look: shape.look,
+                styling: shape.styling,
+            }));
             view
         })
     }

@@ -1,8 +1,8 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    About, Anchor, App, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions,
-    ShortcutSection, Surface, about_dialog, action_row, banner, layer, preferences_dialog,
-    preferences_group, preferences_page, shortcuts_dialog,
+    About, Anchor, Answer, App, Component, Context, Display, KeyboardInteractivity, Layer,
+    LayerOptions, ShortcutSection, Surface, about_dialog, action_row, alert, banner, layer,
+    preferences_dialog, preferences_group, preferences_page, shortcuts_dialog,
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -13,12 +13,12 @@ fn run_until(what: &str, mut done: impl FnMut() -> bool) {
     });
 }
 
-fn options() -> LayerOptions {
+fn options(width: u32) -> LayerOptions {
     LayerOptions {
         layer: Layer::Overlay,
         anchor: Anchor::Top | Anchor::Left,
         keyboard: KeyboardInteractivity::Exclusive,
-        size: (600, 600),
+        size: (width, 600),
         namespace: "test".to_owned(),
         ..LayerOptions::default()
     }
@@ -30,10 +30,12 @@ enum Told {
     Open(String),
     Retry,
     Show(usize),
+    Answer(usize),
 }
 
 struct Shown {
     which: &'static str,
+    width: u32,
     told: Vec<Told>,
 }
 
@@ -81,9 +83,18 @@ impl Component for Shown {
                 Told::Show,
                 Told::Close,
             ),
+            "alert" => alert(
+                "Delete the file?",
+                "It cannot be brought back.",
+                None,
+                vec![
+                    ("Cancel".to_owned(), Answer::Plain, Told::Answer(0)),
+                    ("Delete".to_owned(), Answer::Destructive, Told::Answer(1)),
+                ],
+            ),
             _ => banner("Offline", Some(("Retry".to_owned(), Told::Retry))),
         };
-        vec![layer("shown", options(), shown)]
+        vec![layer("shown", options(self.width), shown)]
     }
 }
 
@@ -93,15 +104,20 @@ fn pressed(which: &'static str, tabs: usize) -> Vec<Told> {
     let context = glib::MainContext::new();
     context
         .with_thread_default(|| {
-            let bare = compositor.screenshot().pixel(300, 300);
+            let bare = compositor.screenshot();
             let display =
                 Display::from_socket(compositor.connect()).expect("the session's display");
             let app = App::new(&display, |_| Shown {
                 which,
+                width: 600,
                 told: Vec::new(),
             });
+            // In the middle, or along the bottom for one wider than that.
             run_until("the dialog", || {
-                compositor.screenshot().pixel(300, 300) != bare
+                let shown = compositor.screenshot();
+                [300, 585]
+                    .iter()
+                    .any(|&y| shown.pixel(300, y) != bare.pixel(300, y))
             });
             for _ in 0..tabs {
                 compositor.tap("Tab");
@@ -141,4 +157,55 @@ fn a_banner_tells_its_action() {
 fn a_preferences_dialog_shows_the_page_chosen() {
     assert_eq!(pressed("preferences", 1), [Told::Close]);
     assert_eq!(pressed("preferences", 3), [Told::Show(1)]);
+}
+
+fn alert_shown(width: u32, at: Option<(i32, i32)>) -> ([bool; 2], Vec<Told>) {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    let middle = i32::try_from(width / 2).expect("a narrow surface");
+    context
+        .with_thread_default(|| {
+            let bare = compositor.screenshot();
+            let display =
+                Display::from_socket(compositor.connect()).expect("the session's display");
+            let app = App::new(&display, |_| Shown {
+                which: "alert",
+                width,
+                told: Vec::new(),
+            });
+            run_until("the alert", || {
+                let shown = compositor.screenshot();
+                [300, 585]
+                    .iter()
+                    .any(|&y| shown.pixel(middle, y) != bare.pixel(middle, y))
+            });
+            let shown = compositor.screenshot();
+            let covers = [60, 585].map(|y| shown.pixel(middle, y) != bare.pixel(middle, y));
+            if let Some((x, y)) = at {
+                compositor.click(x, y);
+                run_until("an answer", || app.with(|shown| !shown.told.is_empty()));
+            }
+            (covers, app.with(|shown| shown.told.clone()))
+        })
+        .expect("the thread's own loop")
+}
+
+#[test]
+fn an_alert_in_a_narrow_window_lies_along_its_bottom_answers_one_over_another() {
+    // The last answer's middle: over the sheet's inset, the answers' margin
+    // and half an answer from the bottom.
+    let last = 600 - 8 - 24 - 25;
+    let (covers, told) = alert_shown(360, Some((180, last)));
+    assert_eq!(covers, [false, true]);
+    assert_eq!(told, [Told::Answer(1)]);
+
+    let (_, told) = alert_shown(360, Some((180, last - 50 - 10)));
+    assert_eq!(told, [Told::Answer(0)]);
+}
+
+#[test]
+fn an_alert_in_a_wide_window_shows_in_its_middle() {
+    let (covers, _) = alert_shown(600, None);
+    assert_eq!(covers, [false, false]);
 }

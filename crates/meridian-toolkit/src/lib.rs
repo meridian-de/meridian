@@ -109,9 +109,10 @@ pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
     Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, LARGE_TITLE_FONT, Lifting,
     Modifiers, Paint, Phase, Placed, Pose, Pulled, SMALL_FONT, Secret, Segment, Side, Sides, Swipe,
-    TITLE_FONT, Touch, Trace, View, Widget, WindowControl, centred_row, column, columns, empty,
-    entry, gio_icon, grid, icon, image, image_part, kept, label, lazy_grid, marquee, overlay,
-    pages, path, picture, row, scroll, secret_entry, spinner, stack, themed_icon, with_style,
+    TITLE_FONT, Touch, Trace, View, Widget, WindowControl, by_width, centred_row, column, columns,
+    empty, entry, gio_icon, grid, icon, image, image_part, kept, label, lazy_grid, marquee,
+    overlay, pages, path, picture, row, scroll, secret_entry, spinner, stack, themed_icon,
+    with_style,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Pages, Row, Scroll, Stack};

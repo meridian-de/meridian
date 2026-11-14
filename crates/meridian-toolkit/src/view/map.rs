@@ -29,6 +29,7 @@ impl<M: 'static> View<M> {
                 root: Box::new(popover.root.mapped(told)),
             }),
             popover_options: popover_options(self.popover_options, told),
+            narrower: self.narrower,
         }
     }
 }
@@ -99,6 +100,7 @@ fn kind<M: 'static, N: 'static>(kind: Kind<M>, told: &Told<M, N>) -> Kind<N> {
         }),
         Kind::Stack(stack) => Kind::Stack(Stack {
             shown: stack.shown,
+            narrow: stack.narrow,
             crossfade: stack.crossfade,
             children: views(stack.children, told),
         }),

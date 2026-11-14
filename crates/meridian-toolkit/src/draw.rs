@@ -1785,6 +1785,7 @@ mod tests {
         ids: Ids,
         root: Node<()>,
         gone: Vec<Node<()>>,
+        width: f32,
     }
 
     impl Canvas {
@@ -1795,6 +1796,7 @@ mod tests {
                 ids: Ids::default(),
                 root: Node::new(view.styled_in(&Style::new(Choices::default()))),
                 gone: Vec::new(),
+                width: 200.0,
             }
         }
 
@@ -1811,10 +1813,10 @@ mod tests {
             let place = Place {
                 x: 0.0,
                 y: 0.0,
-                width: 200.0,
+                width: self.width,
                 height: 100.0,
             };
-            self.root.allocate(place, &mut self.typesetter);
+            self.root.allocate_root(place, &mut self.typesetter);
             let mut edits = Vec::new();
             let mut drawing = Drawing {
                 typesetter: &mut self.typesetter,
@@ -3514,6 +3516,33 @@ mod tests {
             for edit in canvas.draw(Some(card(shadowed))) {
                 tree.apply(edit, &mut Vec::new()).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn a_view_taking_another_shape_on_a_narrow_surface_stays_whole_on_the_canvas() {
+        let sheet = || -> View<()> {
+            let answers = crate::view::by_width(300.0, label("Narrow"), label("Wide"));
+            crate::overlay![crate::column![
+                label("Asked").key("asked"),
+                answers.key("answers")
+            ]]
+            .radius(15.0)
+            .clip()
+            .fill([1.0, 1.0, 1.0, 1.0])
+            .narrower(300.0, empty().radius(20.0).clip().dialog())
+        };
+        let mut canvas = Canvas::new(sheet());
+        let mut tree = Tree::<()>::default();
+        let mut apply = |edits: Vec<Edit>| {
+            for edit in edits {
+                tree.apply(edit, &mut Vec::new()).unwrap();
+            }
+        };
+        for width in [200.0, 400.0, 200.0, 400.0] {
+            canvas.width = width;
+            apply(canvas.draw(Some(sheet())));
+            apply(canvas.draw(None));
         }
     }
 }

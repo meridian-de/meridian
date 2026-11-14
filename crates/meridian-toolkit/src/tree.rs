@@ -16,10 +16,12 @@ use crate::{
     draw::DrawnFrom,
     entry::Field,
     view::{
-        Axis, Handlers, Icon, Key, Kind, Label, Layout, Leap, Look, Path, Pictured, Placed,
-        PopoverOptions, ScrollTo, Side, Slide, View, Wave,
+        Axis, Handlers, Icon, Key, Kind, Label, Layout, Leap, Look, Narrower, Path, Pictured,
+        Placed, PopoverOptions, ScrollTo, Side, Slide, View, Wave,
     },
 };
+
+pub(crate) type Measured = (Axis, Option<f32>, u32, (f32, f32));
 
 pub(crate) type Build<M> = Rc<dyn Fn(usize) -> View<M>>;
 
@@ -49,6 +51,7 @@ pub(crate) enum Shown<M> {
     },
     Stack {
         shown: Key,
+        narrow: Option<f32>,
         crossfade: Option<Spring>,
     },
     Scroll(Scrolled),
@@ -117,9 +120,11 @@ impl<M> Shown<M> {
             (Self::Scroll(scrolled), Self::Scroll(other)) => scrolled.axis == other.axis,
             (Self::Marquee(widest), Self::Marquee(other)) => widest.to_bits() == other.to_bits(),
             (Self::LazyGrid(lazy), Self::LazyGrid(other)) => lazy.lays_out_as(other),
+            (Self::Stack { narrow, .. }, Self::Stack { narrow: other, .. }) => {
+                narrow.map(f32::to_bits) == other.map(f32::to_bits)
+            }
             (Self::Overlay, Self::Overlay)
             | (Self::Centred, Self::Centred)
-            | (Self::Stack { .. }, Self::Stack { .. })
             | (Self::Entry(_), Self::Entry(_))
             | (Self::Picture(_), Self::Picture(_))
             | (Self::Spinner, Self::Spinner)
@@ -427,6 +432,7 @@ pub(crate) struct Holds {
     pub(crate) asks: bool,
     pub(crate) anchors: bool,
     pub(crate) seeks: bool,
+    pub(crate) breaks: bool,
 }
 
 impl Holds {
@@ -435,8 +441,15 @@ impl Holds {
             asks: self.asks || other.asks,
             anchors: self.anchors || other.anchors,
             seeks: self.seeks || other.seeks,
+            breaks: self.breaks || other.breaks,
         }
     }
+}
+
+pub(crate) struct Shapes {
+    pub(crate) below: f32,
+    pub(crate) other: (Layout, Look),
+    pub(crate) narrowed: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -521,14 +534,14 @@ pub(crate) struct Node<M> {
     pub(crate) glide: Option<(Curve, Option<[f32; 4]>, u32)>,
     /// A lazy grid's cells let go of since it was last drawn.
     pub(crate) dropped: Vec<Node<M>>,
-    /// Its measures since it or what is in it last changed: along which
-    /// axis, given how much room the other way, the least and natural
-    /// room it takes.
-    pub(crate) measured: Vec<(Axis, Option<f32>, (f32, f32))>,
-    pub(crate) laid_in: Option<[u32; 2]>,
+    /// Its measures since it or what is in it last changed, the surface's
+    /// width 0 where no view in it is shaped by that.
+    pub(crate) measured: Vec<Measured>,
+    pub(crate) laid_in: Option<[u32; 3]>,
     pub(crate) restless: bool,
     pub(crate) touched_within: bool,
     pub(crate) holds: Holds,
+    pub(crate) shapes: Option<Box<Shapes>>,
     pub(crate) told_size: Option<(f32, f32)>,
     pub(crate) left_out: bool,
     pub(crate) told_left_out: Option<Vec<usize>>,
@@ -671,11 +684,19 @@ impl<M> Node<M> {
         };
         let (shown, children) = split(kind);
         let left_out = view.layout.for_left_out;
+        let shapes = view.narrower.map(|narrower| {
+            Box::new(Shapes {
+                below: narrower.below,
+                other: (narrower.layout, narrower.look),
+                narrowed: false,
+            })
+        });
         let mut node = Self {
             key: view.key,
             shown,
             layout: view.layout,
             look: view.look,
+            shapes,
             handlers: view.handlers,
             children: children.into_iter().map(Self::new).collect(),
             place: Place::default(),
@@ -724,6 +745,14 @@ impl<M> Node<M> {
             asks: self.focus_asked,
             anchors: self.popover.is_some() || self.tooltip.is_some(),
             seeks,
+            breaks: self.shapes.is_some()
+                || matches!(
+                    self.shown,
+                    Shown::Stack {
+                        narrow: Some(_),
+                        ..
+                    }
+                ),
         }
     }
 
@@ -791,13 +820,47 @@ impl<M> Node<M> {
         self.sum();
     }
 
+    /// Takes on `layout` and `look`, and `narrower` for a narrow surface,
+    /// keeping the one of them it has now: whether that is laid out
+    /// otherwise than it was.
+    fn reshape(&mut self, layout: Layout, look: Look, narrower: Option<Box<Narrower>>) -> bool {
+        let on_narrow = self.shapes.as_ref().is_some_and(|shapes| shapes.narrowed);
+        let (layout, look, shapes) = match narrower {
+            Some(narrower) if on_narrow => (
+                narrower.layout,
+                narrower.look,
+                Some(Box::new(Shapes {
+                    below: narrower.below,
+                    other: (layout, look),
+                    narrowed: on_narrow,
+                })),
+            ),
+            Some(narrower) => (
+                layout,
+                look,
+                Some(Box::new(Shapes {
+                    below: narrower.below,
+                    other: (narrower.layout, narrower.look),
+                    narrowed: on_narrow,
+                })),
+            ),
+            None => (layout, look, None),
+        };
+        let below =
+            |shapes: &Option<Box<Shapes>>| shapes.as_ref().map(|shapes| shapes.below.to_bits());
+        let changed = self.layout != layout || below(&self.shapes) != below(&shapes);
+        self.layout = layout;
+        self.look = look;
+        self.shapes = shapes;
+        changed
+    }
+
+    #[expect(clippy::too_many_lines, reason = "an update for each kind of view")]
     pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
         self.sent.drawn_from = None;
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
-        let mut changed = self.layout != view.layout;
-        self.layout = view.layout;
-        self.look = view.look;
+        let mut changed = self.reshape(view.layout, view.look, view.narrower);
         if let (Some(was), Some(now)) = (self.handlers.take_focus, view.handlers.take_focus)
             && was != now
         {
@@ -868,6 +931,23 @@ impl<M> Node<M> {
                     scrolled: lazy.scrolled,
                     ..*new
                 };
+            }
+            // Which of a stack by width shows is the layout's to say.
+            (
+                Shown::Stack {
+                    narrow: Some(below),
+                    crossfade,
+                    ..
+                },
+                Shown::Stack {
+                    narrow: Some(new_below),
+                    crossfade: new_crossfade,
+                    ..
+                },
+            ) => {
+                changed |= below.to_bits() != new_below.to_bits();
+                *below = new_below;
+                *crossfade = new_crossfade;
             }
             (shown, new) => {
                 changed |= !shown.lays_out_as(&new);
@@ -1062,6 +1142,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Stack(stack) => (
             Shown::Stack {
                 shown: stack.shown,
+                narrow: stack.narrow,
                 crossfade: stack.crossfade,
             },
             stack.children,

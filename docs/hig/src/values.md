@@ -63,6 +63,10 @@ Meridian's widgets are drawn with, so the two never differ.
 | `preferences-width` | 640 px | How wide a dialog of settings is |
 | `alert-radius` | 18 px | How round an alert is |
 | `alert-width` | 372 px | How wide an alert is |
+| `dialog-room` | 24 px | The room a dialog keeps on each side before it lies along the bottom |
+| `bottom-inset` | 8 px | How far a sheet along the bottom keeps from the window's edges |
+| `bottom-radius` | 20 px | How round a sheet along the bottom is |
+| `bottom-answer` | 50 px | How tall an alert's answer along the bottom is |
 | `toast` | 40 px | How tall a toast is |
 | `toast-bottom` | 24 px | How far a toast is from the window's bottom |
 | `banner` | 48 px | How tall a banner of one line is |

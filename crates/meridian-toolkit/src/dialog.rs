@@ -1,7 +1,8 @@
 //! What a window shows over what is in it for a moment: a dialog on a
 //! sheet, an alert asking for an answer, and a toast telling of something
 //! done, and a choice of colors, with the shade dimming the window under
-//! all but the toast.
+//! all but the toast. In a window too narrow for them, dialogs and alerts
+//! lie along its bottom.
 
 use crate::Widget;
 use crate::i18n::gettext;
@@ -12,8 +13,8 @@ use crate::paint;
 use crate::access::Role;
 use crate::button::button;
 use crate::view::{
-    Align, HEADING_FONT, Keysym, Paint, Sides, TITLE_FONT, View, column, empty, entry, grid, icon,
-    label, overlay, row,
+    Align, HEADING_FONT, Keysym, Paint, Sides, TITLE_FONT, View, by_width, column, empty, entry,
+    grid, icon, label, overlay, row,
 };
 
 pub(crate) const SHEET_RADIUS: f32 = 15.0;
@@ -22,6 +23,11 @@ pub(crate) const ALERT_WIDTH: f32 = 372.0;
 pub(crate) const ALERT_SIDES: f32 = 24.0;
 pub(crate) const ALERT_TOP: f32 = 32.0;
 pub(crate) const ANSWER_SPACING: f32 = 12.0;
+pub(crate) const DIALOG_ROOM: f32 = 24.0;
+pub(crate) const BOTTOM_INSET: f32 = 8.0;
+pub(crate) const BOTTOM_RADIUS: f32 = 20.0;
+pub(crate) const BOTTOM_ANSWER: f32 = 50.0;
+pub(crate) const BOTTOM_ANSWER_SPACING: f32 = 10.0;
 pub(crate) const DIALOG_HEADER: f32 = 47.0;
 pub(crate) const CLOSE: f32 = 24.0;
 pub(crate) const TOAST: f32 = 40.0;
@@ -70,14 +76,28 @@ pub fn shade<M: Clone>(dismissed: Option<M>) -> View<M> {
     }
 }
 
-fn sheet<M>(radius: f32, content: View<M>) -> View<M> {
+fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
+    let along_bottom = empty()
+        .radius(BOTTOM_RADIUS)
+        .clip()
+        .dialog()
+        .align(Align::Fill, Align::End)
+        .margin(Sides {
+            top: BOTTOM_INSET,
+            right: BOTTOM_INSET,
+            bottom: BOTTOM_INSET,
+            left: BOTTOM_INSET,
+        });
     crate::overlay![content]
+        .least(width, 0.0)
+        .most_across(width)
         .radius(radius)
         .clip()
         .fill(paint::WINDOW)
         .foreground(paint::ON_WINDOW)
         .solid()
         .align(Align::Center, Align::Center)
+        .narrower(width + 2.0 * DIALOG_ROOM, along_bottom)
 }
 
 pub(crate) const BANNER_HEIGHT: f32 = 48.0;
@@ -123,10 +143,8 @@ pub fn dialog<M: Clone>(
     .key("header");
     sheet(
         SHEET_RADIUS,
-        crate::column![header, content.expand(true, true).key("content")]
-            .least(width, 0.0)
-            .most_across(width)
-            .into(),
+        width,
+        crate::column![header, content.expand(true, true).key("content")].into(),
     )
     .role(Role::Dialog)
     .accessible_name(title)
@@ -177,10 +195,8 @@ pub fn form_dialog<M: Clone>(
     .key("header");
     sheet(
         SHEET_RADIUS,
-        crate::column![header, content.expand(true, true).key("content")]
-            .least(width, 0.0)
-            .most_across(width)
-            .into(),
+        width,
+        crate::column![header, content.expand(true, true).key("content")].into(),
     )
     .role(Role::Dialog)
     .accessible_name(title)
@@ -223,28 +239,46 @@ pub fn alert<M: Clone>(
         bottom: 9.0,
         left: ALERT_SIDES,
     });
-    let answers = row(answers
-        .into_iter()
+    let answer = |at: usize, (text, look, pressed): (String, Answer, M), along_bottom: bool| {
+        let button = button(text).large();
+        let button = match look {
+            Answer::Plain => button,
+            Answer::Suggested => button.suggested(),
+            Answer::Destructive if along_bottom => button.foreground(paint::DESTRUCTIVE_TEXT),
+            Answer::Destructive => button.destructive(),
+        };
+        let button = if along_bottom {
+            button
+                .on_glass()
+                .least(0.0, BOTTOM_ANSWER)
+                .radius(BOTTOM_ANSWER / 2.0)
+        } else {
+            button
+        }
+        .on_press(pressed)
+        .expand(true, false)
+        .key(("answer", at));
+        if at == 0 {
+            button.take_focus("answer")
+        } else {
+            button
+        }
+    };
+    let beside = row(answers
+        .iter()
+        .cloned()
         .enumerate()
-        .map(|(at, (text, look, pressed))| {
-            let button = button(text).large();
-            let button = match look {
-                Answer::Plain => button,
-                Answer::Suggested => button.suggested(),
-                Answer::Destructive => button.destructive(),
-            }
-            .on_press(pressed)
-            .expand(true, false)
-            .key(("answer", at));
-            if at == 0 {
-                button.take_focus("answer")
-            } else {
-                button
-            }
-        }))
+        .map(|(at, said)| answer(at, said, false)))
     .homogeneous()
-    .spacing(ANSWER_SPACING)
-    .margin(Sides {
+    .spacing(ANSWER_SPACING);
+    let stacked = column(
+        answers
+            .into_iter()
+            .enumerate()
+            .map(|(at, said)| answer(at, said, true)),
+    )
+    .spacing(BOTTOM_ANSWER_SPACING);
+    let answers = by_width(ALERT_WIDTH + 2.0 * DIALOG_ROOM, stacked, beside).margin(Sides {
         top: 12.0,
         right: ALERT_SIDES,
         bottom: ALERT_SIDES,
@@ -252,10 +286,8 @@ pub fn alert<M: Clone>(
     });
     sheet(
         ALERT_RADIUS,
-        crate::column![message.key("message"), answers.key("answers")]
-            .least(ALERT_WIDTH, 0.0)
-            .most_across(ALERT_WIDTH)
-            .into(),
+        ALERT_WIDTH,
+        crate::column![message.key("message"), answers.key("answers")].into(),
     )
     .role(Role::AlertDialog)
     .accessible_name(said.0)

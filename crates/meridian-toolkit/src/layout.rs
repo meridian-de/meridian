@@ -1,14 +1,14 @@
 //! Laying views out: each asked how much room it takes, then given its
 //! place, a width first and the height it takes at that width.
 
-use std::time::Instant;
+use std::{cell::Cell as Shared, time::Instant};
 
 use meridian_text::{Breaks, Justify, Set, Typesetter};
 
 use crate::{
     entry::{self, Field},
     tree::{Lazy, Node, Place, Scrolled, Shown, Text},
-    view::{Align, Axis, Cell, Corner, Label, ScrollTo, Slide},
+    view::{Align, Axis, Cell, Corner, Key, Label, ScrollTo, Slide},
 };
 
 const MEASURES: usize = 4;
@@ -20,6 +20,22 @@ const SPINNER: f32 = 16.0;
 /// slides.
 const SLIDE_SPEED: f32 = 30.0;
 const SLIDES_PAST: f32 = 0.5;
+
+thread_local! {
+    static SURFACE_WIDTH: Shared<f32> = const { Shared::new(f32::INFINITY) };
+}
+
+fn surface_width() -> f32 {
+    SURFACE_WIDTH.with(Shared::get)
+}
+
+fn shown_by_width(below: f32) -> Key {
+    Key::of(if surface_width() < below {
+        crate::view::NARROW
+    } else {
+        crate::view::WIDE
+    })
+}
 
 fn index(axis: Axis) -> usize {
     match axis {
@@ -36,11 +52,10 @@ impl<M> Node<M> {
         typesetter: &mut Typesetter,
     ) -> (f32, f32) {
         let asked = for_size.map(f32::to_bits);
-        if let Some(&(_, _, measure)) = self
-            .measured
-            .iter()
-            .find(|(along, given, _)| *along == axis && given.map(f32::to_bits) == asked)
-        {
+        let surface = self.surface_laid_out();
+        if let Some(&(_, _, _, measure)) = self.measured.iter().find(|(along, given, on, _)| {
+            *along == axis && given.map(f32::to_bits) == asked && *on == surface
+        }) {
             return measure;
         }
         let margin = self.layout.margin;
@@ -80,7 +95,7 @@ impl<M> Node<M> {
         if self.measured.len() == MEASURES {
             self.measured.remove(0);
         }
-        self.measured.push((axis, for_size, measure));
+        self.measured.push((axis, for_size, surface, measure));
         measure
     }
 
@@ -124,6 +139,18 @@ impl<M> Node<M> {
                 let size = lines as f32 * lazy.cell[at]
                     + lines.saturating_sub(1) as f32 * lazy.spacing[at];
                 (size, size)
+            }
+            // A stack by width takes the room of the one it shows.
+            &mut Shown::Stack {
+                narrow: Some(below),
+                ..
+            } => {
+                let shown = shown_by_width(below);
+                self.children
+                    .iter_mut()
+                    .filter(|child| child.key == Some(shown))
+                    .map(|child| child.measure(axis, for_size, typesetter))
+                    .fold((0.0, 0.0), largest)
             }
             Shown::Overlay | Shown::Stack { .. } => self
                 .children
@@ -592,6 +619,7 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn allocate(&mut self, given: Place, typesetter: &mut Typesetter) {
+        self.take_shape();
         if let Some(corner) = self.layout.corner {
             self.allocate_at(corner, given, typesetter);
             return;
@@ -686,8 +714,36 @@ impl<M> Node<M> {
         self.lay_out_content(typesetter);
     }
 
+    fn surface_laid_out(&self) -> u32 {
+        if self.holds.breaks {
+            surface_width().to_bits()
+        } else {
+            0
+        }
+    }
+
+    fn take_shape(&mut self) {
+        let Some(shapes) = &mut self.shapes else {
+            return;
+        };
+        let narrowed = surface_width() < shapes.below;
+        if narrowed != shapes.narrowed {
+            std::mem::swap(&mut self.layout, &mut shapes.other.0);
+            std::mem::swap(&mut self.look, &mut shapes.other.1);
+            shapes.narrowed = narrowed;
+            self.measured.clear();
+            self.laid_in = None;
+            self.sent.drawn_from = None;
+        }
+    }
+
     fn lay_out_content(&mut self, typesetter: &mut Typesetter) {
-        let size = [self.place.width.to_bits(), self.place.height.to_bits()];
+        let surface = self.surface_laid_out();
+        let size = [
+            self.place.width.to_bits(),
+            self.place.height.to_bits(),
+            surface,
+        ];
         if !self.restless && self.laid_in == Some(size) {
             return;
         }
@@ -705,6 +761,7 @@ impl<M> Node<M> {
     pub(crate) fn allocate_root(&mut self, given: Place, typesetter: &mut Typesetter) {
         #[cfg(debug_assertions)]
         assert!(self.sums_cover(), "a view holds what its sums miss");
+        let outer = SURFACE_WIDTH.replace(given.width);
         self.allocate(given, typesetter);
         #[cfg(debug_assertions)]
         {
@@ -721,6 +778,7 @@ impl<M> Node<M> {
                 moved.map(|at| (laid[at], afresh[at]))
             );
         }
+        SURFACE_WIDTH.set(outer);
     }
 
     fn unlay(&mut self) {
@@ -781,6 +839,14 @@ impl<M> Node<M> {
             Shown::Label(text) => text.fit(width, typesetter),
             Shown::Entry(field) => field.follow_caret(width, height, typesetter),
             Shown::Overlay | Shown::Stack { .. } => {
+                if let Shown::Stack {
+                    shown,
+                    narrow: Some(below),
+                    ..
+                } = &mut self.shown
+                {
+                    *shown = shown_by_width(*below);
+                }
                 for child in &mut self.children {
                     child.allocate(whole, typesetter);
                 }
@@ -1495,8 +1561,8 @@ mod tests {
     use crate::{
         tree::{Node, Place},
         view::{
-            Align, Axis, Placed, Sides, centred_row, column, columns, empty, grid, kept, label,
-            lazy_grid, row, scroll, stack,
+            Align, Axis, Placed, Sides, by_width, centred_row, column, columns, empty, grid, kept,
+            label, lazy_grid, row, scroll, stack,
         },
     };
 
@@ -1546,6 +1612,40 @@ mod tests {
         let held = &node.children[0];
         assert_eq!(held.place.height, 300.0);
         assert_eq!(places(held)[1], (0.0, 100.0, 200.0, 200.0));
+    }
+
+    #[test]
+    fn a_view_takes_its_narrow_shape_while_its_surface_is_narrow_whatever_its_own_room() {
+        let shaped = empty::<()>()
+            .least(20.0, 20.0)
+            .align(Align::Start, Align::Start)
+            .narrower(
+                300.0,
+                empty().least(20.0, 20.0).align(Align::End, Align::End),
+            );
+        let switched = by_width(300.0, empty(), empty());
+        // Held to one size, it is laid out at that size on any surface.
+        let held = crate::overlay![shaped, switched]
+            .least(100.0, 100.0)
+            .most_across(100.0);
+        let mut node = Node::new(crate::row![empty().expand(true, false), held].into());
+        let mut typesetter = Typesetter::default();
+        let mut on = |width: f32| {
+            let whole = Place {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height: 100.0,
+            };
+            node.allocate_root(whole, &mut typesetter);
+            let held = &node.children[1];
+            let switched = &held.children[1];
+            let narrow = switched.shown.shows(&switched.children[0]);
+            (held.children[0].place.x, narrow)
+        };
+        assert_eq!(on(400.0), (0.0, false));
+        assert_eq!(on(200.0), (80.0, true));
+        assert_eq!(on(400.0), (0.0, false));
     }
 
     #[test]
