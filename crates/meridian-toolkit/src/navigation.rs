@@ -19,7 +19,9 @@ use crate::{
 const BACK_ROOM: f32 = 8.0;
 /// From this wide on, a split view shows its list beside what is open.
 pub const SPLIT_WIDTH: f32 = 720.0;
-const LIST_WIDTH: f32 = 340.0;
+const LIST_SHARE: f32 = 0.25;
+const LIST_LEAST: f32 = 320.0;
+const LIST_MOST: f32 = 400.0;
 const LIST_ROOM: f32 = 8.0;
 const LIST_RADIUS: f32 = 7.0;
 const STATUS_ICON: f32 = 64.0;
@@ -79,7 +81,8 @@ pub fn navigation<M: 'static>(
 }
 
 /// A list and what is open in it: side by side on a window `width` wide
-/// from [`SPLIT_WIDTH`] on, the list floating on a card of its own;
+/// from [`SPLIT_WIDTH`] on, the list floating on a card of its own, a
+/// quarter of the window wide within bounds;
 /// narrower, what is open pushed over the list as [`navigation`] pushes
 /// it, its back button telling `back`.
 pub fn split_view<M: Clone + 'static>(
@@ -92,8 +95,10 @@ pub fn split_view<M: Clone + 'static>(
         let stacked = std::iter::once(list.into()).chain(open);
         return navigation(stacked, move |_| back.clone());
     }
+    let list_width = (width * LIST_SHARE).clamp(LIST_LEAST, LIST_MOST);
     let list = crate::overlay![list]
-        .least(LIST_WIDTH, 0.0)
+        .least(list_width, 0.0)
+        .most_across(list_width)
         .expand(false, true)
         .radius(LIST_RADIUS)
         .clip()
@@ -346,8 +351,23 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
 
 #[cfg(test)]
 mod tests {
-    use super::window_title;
-    use crate::{draw::drawn, tree::Shown};
+    use super::{LIST_LEAST, LIST_MOST, split_view, window_title};
+    use crate::{draw::drawn, tree::Shown, view::label};
+
+    #[test]
+    #[expect(clippy::float_cmp, reason = "layout on whole pixels gives exact sizes")]
+    fn a_split_views_list_takes_a_share_of_the_window_whatever_it_holds() {
+        let width = |window: f32, text: &str| {
+            let list = label::<()>(text).ellipsize();
+            let root = drawn(split_view(window, list, None, ()), window, 600.0);
+            root.children[0].place.width
+        };
+        let long = "A line far wider than the list ".repeat(4);
+        assert_eq!(width(900.0, "Short"), LIST_LEAST);
+        assert_eq!(width(900.0, &long), LIST_LEAST);
+        assert_eq!(width(1440.0, &long), 360.0);
+        assert_eq!(width(1800.0, "Short"), LIST_MOST);
+    }
 
     #[test]
     fn a_subtitle_goes_under_the_title_only_when_there_is_one() {
