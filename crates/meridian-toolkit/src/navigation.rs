@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-const BACK_ROOM: f32 = 8.0;
+pub(crate) const CORNER_ROOM: f32 = 8.0;
 /// From this wide on, a split view shows its list beside what is open.
 pub const SPLIT_WIDTH: f32 = 720.0;
 const LIST_SHARE: f32 = 0.25;
@@ -27,7 +27,7 @@ const LIST_RADIUS: f32 = 7.0;
 const STATUS_ICON: f32 = 64.0;
 const STATUS_SPACING: f32 = 12.0;
 const STATUS_WIDTH: f32 = 360.0;
-const CAPSULE_ROOM: f32 = 4.0;
+pub(crate) const CAPSULE_ROOM: f32 = 4.0;
 const CAPSULE_RADIUS: f32 = crate::button::REGULAR / 2.0 + CAPSULE_ROOM;
 const TAB_HEIGHT: f32 = crate::button::REGULAR;
 const TAB_LEAST: f32 = 120.0;
@@ -59,7 +59,7 @@ pub fn navigation<M: 'static>(
                 .pill()
                 .on_press(back(at))
                 .align(Align::Start, Align::Start)
-                .margin(Sides::all(BACK_ROOM));
+                .margin(Sides::all(CORNER_ROOM));
             crate::overlay![page, button]
         })
         .collect();

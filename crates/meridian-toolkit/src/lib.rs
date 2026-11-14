@@ -7,6 +7,7 @@ mod about;
 pub mod accelerator;
 mod access;
 mod app;
+mod app_window;
 mod avatar;
 mod button;
 mod carry;
@@ -53,6 +54,7 @@ mod view;
 mod widgets;
 
 pub use about::{About, about_dialog};
+pub use app_window::{AppWindow, AppWindowMessage};
 pub use access::Role;
 pub use app::{
     App, Component, Context, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
