@@ -81,7 +81,7 @@ use crate::{
     display::Heard,
     image::{Dmabuf, Pixels},
     outputs,
-    surface::Shared as Told,
+    surface::{Seen, Shared as Told},
 };
 
 const CLEAR: [f32; 4] = [0.0; 4];
@@ -373,7 +373,7 @@ impl OwnDrawing {
             drawn: Cell::new(None),
             history: RefCell::default(),
             buffers: RefCell::default(),
-            framed: Arc::new(AtomicBool::new(true)),
+            framed: Seen::new(),
             due: Cell::new(false),
             presented: Arc::default(),
             aiming: Cell::new(None),
@@ -496,7 +496,7 @@ pub(crate) struct OwnCanvas {
     drawn: Cell<Option<(Size<i32, Physical>, u32)>>,
     history: RefCell<History>,
     buffers: RefCell<Vec<CanvasBuffer>>,
-    framed: Arc<AtomicBool>,
+    framed: Arc<Seen>,
     /// It changed since it was last drawn.
     due: Cell<bool>,
     presented: Arc<Mutex<presented::Shown>>,
@@ -543,7 +543,15 @@ impl OwnCanvas {
     /// Whether the compositor showed what was last committed, so that a
     /// new draw is not one it would have to drop.
     pub(crate) fn framed(&self) -> bool {
-        self.framed.load(Ordering::Relaxed)
+        self.framed.shown()
+    }
+
+    pub(crate) fn take_frame(&self) -> bool {
+        self.framed.take_shown()
+    }
+
+    pub(crate) fn await_frame(&self) {
+        self.framed.await_shown();
     }
 
     pub(crate) fn draw(&self, now: Instant) {
@@ -569,7 +577,7 @@ impl OwnCanvas {
         if self.shown && self.told().suspended() {
             return self.settle_unseen(now);
         }
-        if !self.shown || !self.framed() || self.told().awaits_commit() {
+        if !self.shown || !self.framed() || self.framed.awaited() || self.told().awaits_commit() {
             return false;
         }
         let rescaled = self.attached.get()
@@ -1007,9 +1015,7 @@ impl OwnCanvas {
             self.surface
                 .damage_buffer(rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);
         }
-        self.framed.store(false, Ordering::Relaxed);
-        self.surface
-            .frame(&self.drawing.handle, Arc::clone(&self.framed));
+        self.framed.ask(&self.surface, &self.drawing.handle);
         if let (Some((presentation, clock)), Some(aiming)) =
             (&self.drawing.bound.presentation, self.aiming.take())
             && let Some(&clock) = clock.get()

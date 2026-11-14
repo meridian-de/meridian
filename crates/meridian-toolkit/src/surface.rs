@@ -8,7 +8,10 @@ use std::{
     io,
     os::{fd::AsFd, unix::fs::FileExt},
     rc::Rc,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
@@ -202,6 +205,51 @@ impl Told {
 
 pub(crate) type Shared = Arc<Mutex<Told>>;
 
+#[derive(Debug)]
+pub(crate) struct Seen {
+    shown: AtomicBool,
+    awaited: AtomicBool,
+}
+
+impl Seen {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            shown: AtomicBool::new(true),
+            awaited: AtomicBool::new(false),
+        })
+    }
+
+    pub(crate) fn shown(&self) -> bool {
+        self.shown.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn take_shown(&self) -> bool {
+        let shown = self.shown();
+        if shown {
+            self.awaited.store(false, Ordering::Relaxed);
+        }
+        shown
+    }
+
+    pub(crate) fn awaited(&self) -> bool {
+        self.awaited.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn ask(self: &Arc<Self>, surface: &WlSurface, handle: &QueueHandle<Heard>) {
+        self.shown.store(false, Ordering::Relaxed);
+        surface.frame(handle, Arc::clone(self));
+    }
+
+    pub(crate) fn await_shown(&self) {
+        self.awaited.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn told_shown(&self) -> bool {
+        self.shown.store(true, Ordering::Relaxed);
+        self.awaited()
+    }
+}
+
 pub(crate) fn close_menus_beside(heard: &mut Heard, surface: &WlSurface) -> bool {
     let pressed = surface
         .data::<Shared>()
@@ -237,6 +285,8 @@ struct Painted {
     surface: WlSurface,
     canvas: Option<Canvas>,
     told: Shared,
+    seen: Arc<Seen>,
+    shown: bool,
 }
 
 enum Canvas {
@@ -261,6 +311,25 @@ impl Painted {
             surface,
             canvas: None,
             told,
+            seen: Seen::new(),
+            shown: true,
+        }
+    }
+
+    /// Whether the compositor showed what it last committed, so that what
+    /// is drawn now is not held behind that: the frame then taken for the
+    /// component to draw.
+    fn take_frame(&self) -> bool {
+        match &self.canvas {
+            Some(Canvas::Own(canvas)) => canvas.take_frame(),
+            _ => self.seen.take_shown(),
+        }
+    }
+
+    fn await_frame(&self) {
+        match &self.canvas {
+            Some(Canvas::Own(canvas)) => canvas.await_frame(),
+            _ => self.seen.await_shown(),
         }
     }
 
@@ -275,6 +344,7 @@ impl Painted {
     }
 
     fn paint_shown(&mut self, shown: bool) {
+        self.shown = shown;
         let shared = self.display.shared();
         self.canvas = Some(match &shared.globals.canvases {
             Canvases::Compositor(manager) => Canvas::Compositor(manager.get_canvas(
@@ -372,6 +442,10 @@ impl Painted {
                 for chunk in bytes.chunks(CHUNK) {
                     canvas.edit(chunk.to_vec());
                 }
+                // One never shown never hears of a frame.
+                if self.shown {
+                    self.seen.ask(&self.surface, &self.display.shared().handle);
+                }
             }
             Some(Canvas::Own(canvas)) => {
                 let now = Instant::now();
@@ -417,6 +491,8 @@ pub(crate) trait Showing {
     fn take_input(&self) -> Vec<(Input, Instant)>;
     fn put_back(&self, input: Vec<(Input, Instant)>);
     fn edit(&self, edits: &[Edit]);
+    fn take_frame(&self) -> bool;
+    fn await_frame(&self);
     fn wl_surface(&self) -> &WlSurface;
     fn want_cursor(&self, cursor: Option<Cursor>);
     fn launch_from(&self, _serial: u32, _icon: [f32; 4]) {}
@@ -455,6 +531,14 @@ macro_rules! showing {
             fn edit(&self, edits: &[Edit]) {
                 self.painted
                     .edit(edits, |serial| self.$ack.ack_configure(serial));
+            }
+
+            fn take_frame(&self) -> bool {
+                self.painted.take_frame()
+            }
+
+            fn await_frame(&self) {
+                self.painted.await_frame();
             }
 
             fn wl_surface(&self) -> &WlSurface {
@@ -753,6 +837,14 @@ impl Showing for WindowSurface {
         }
         self.painted
             .edit(edits, |serial| self.xdg.ack_configure(serial));
+    }
+
+    fn take_frame(&self) -> bool {
+        self.painted.take_frame()
+    }
+
+    fn await_frame(&self) {
+        self.painted.await_frame();
     }
 
     fn wl_surface(&self) -> &WlSurface {
@@ -1075,6 +1167,14 @@ impl Showing for IconSurface {
         self.painted.edit(edits, |_| {});
     }
 
+    fn take_frame(&self) -> bool {
+        self.painted.take_frame()
+    }
+
+    fn await_frame(&self) {
+        self.painted.await_frame();
+    }
+
     fn wl_surface(&self) -> &WlSurface {
         &self.painted.surface
     }
@@ -1269,6 +1369,14 @@ impl Showing for CopySurface {
 
     fn edit(&self, edits: &[Edit]) {
         self.painted.edit(edits, |_| {});
+    }
+
+    fn take_frame(&self) -> bool {
+        self.painted.take_frame()
+    }
+
+    fn await_frame(&self) {
+        self.painted.await_frame();
     }
 
     fn wl_surface(&self) -> &WlSurface {

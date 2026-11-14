@@ -18,7 +18,7 @@ use meridian_toolkit::{
     canvas::Point,
     column, copy, empty, entry, grid, icon, image, image_part, label, layer, layer as layer_of,
     lazy_grid, lock_surface, overlay, pages, paint, picture, row, scroll, secret_entry, slider,
-    stack,
+    spinner, stack,
     style::{self, Scheme, Style},
     switch_row, window,
 };
@@ -119,6 +119,77 @@ fn a_view_pressed_tells_its_component() {
 
             compositor.tap_touch(50, 20);
             run_until("tapped", || app.with(|counter| counter.presses) == 2);
+        })
+        .unwrap();
+}
+
+#[derive(Default)]
+struct Widening {
+    number: u32,
+    laid: Vec<f32>,
+}
+
+#[derive(Clone)]
+enum Widened {
+    To(u32),
+    Laid(f32),
+}
+
+impl Component for Widening {
+    type Message = Widened;
+
+    fn update(&mut self, widened: Widened) {
+        match widened {
+            Widened::To(number) => self.number = number,
+            Widened::Laid(width) => self.laid.push(width),
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Widened>> {
+        vec![layer(
+            "widening",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            empty()
+                .least(10.0 + self.number as f32, 40.0)
+                .fill(RED)
+                .on_sized(|width, _| Widened::Laid(width)),
+        )]
+    }
+}
+
+#[test]
+fn a_surface_is_drawn_once_a_frame_whatever_it_is_told_meanwhile() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Widening::default());
+            let red = |x: i32| compositor.screenshot().pixel(x, 3) == [0xFF, 0, 0];
+            run_until("shown", || red(9) && !red(10));
+            compositor.settle();
+            // Away, nothing drawn is shown and surfaces draw once a second.
+            compositor.fake(Fake::Away(true));
+            let before = app.with(|widening| widening.laid.len());
+            for number in 1..=21 {
+                app.sender().send(Widened::To(number));
+                while context.iteration(false) {}
+                display.roundtrip();
+                while context.iteration(false) {}
+            }
+            let drawn = app.with(|widening| widening.laid.len()) - before;
+            assert!(drawn <= 2, "drawn {drawn} times");
+            compositor.fake(Fake::Away(false));
+            run_until("the last told drawn", || {
+                app.with(|widening| widening.laid.last() == Some(&31.0))
+            });
+            run_until("and shown", || red(30) && !red(31));
         })
         .unwrap();
 }
@@ -2119,6 +2190,58 @@ impl Component for Pictured {
     }
 }
 
+struct CopiedPicture {
+    path: std::path::PathBuf,
+    copied: Option<Result<Pixels, CopyError>>,
+}
+
+impl Component for CopiedPicture {
+    type Message = Result<Pixels, CopyError>;
+
+    fn update(&mut self, copied: Result<Pixels, CopyError>) {
+        self.copied = Some(copied);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Result<Pixels, CopyError>>> {
+        if self.copied.is_some() {
+            return Vec::new();
+        }
+        vec![copy(
+            "picture",
+            (10, 10),
+            1.0,
+            picture(&self.path),
+            |pixels| pixels,
+        )]
+    }
+}
+
+#[test]
+fn a_picture_read_from_a_file_is_copied_once_it_is_drawn() {
+    let folder = tempfile::tempdir().unwrap();
+    let green = folder.path().join("green.png");
+    write_png(&green, 10, 10, |_| [0, 0xFF, 0, 0xFF]);
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            // Read after the canvas is first drawn, the picture is drawn on
+            // it again before it is copied, though it is never shown.
+            let app = App::new(&display, |_| CopiedPicture {
+                path: green.clone(),
+                copied: None,
+            });
+            run_until("copied", || app.with(|copied| copied.copied.is_some()));
+            app.with(|copied| {
+                let pixels = copied.copied.as_ref().unwrap().as_ref().unwrap();
+                assert_eq!(rgba(pixels, 5, 5), [0, 0xFF, 0, 0xFF]);
+            });
+        })
+        .unwrap();
+}
+
 #[test]
 fn a_picture_read_from_a_file_covers_its_place_cut_round() {
     let folder = tempfile::tempdir().unwrap();
@@ -3792,6 +3915,7 @@ struct Fields {
     first: String,
     second: String,
     entered: u32,
+    opens: bool,
 }
 
 impl Component for Fields {
@@ -3815,17 +3939,20 @@ impl Component for Fields {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            column![
-                entry(&self.first)
+            column(
+                [entry(&self.first)
                     .autofocus()
                     .on_input(Onward::First)
                     .on_submit(Onward::Entered)
-                    .least(200.0, 30.0),
-                entry(&self.second)
-                    .take_focus(self.entered)
-                    .on_input(Onward::Second)
-                    .least(200.0, 30.0),
-            ]
+                    .least(200.0, 30.0)]
+                .into_iter()
+                .chain((!self.opens || self.entered > 0).then(|| {
+                    entry(&self.second)
+                        .take_focus(self.entered)
+                        .on_input(Onward::Second)
+                        .least(200.0, 30.0)
+                })),
+            )
             .fill(WHITE)
             .foreground([0.0, 0.0, 0.0, 1.0]),
         )]
@@ -3851,6 +3978,63 @@ fn keys_after_one_that_moves_the_focus_go_where_it_went() {
             compositor.type_text("cd");
             run_until("both typed", || app.with(|fields| fields.second == "cd"));
             assert_eq!(app.with(|fields| fields.first.clone()), "ab");
+        })
+        .unwrap();
+}
+
+#[test]
+fn keys_typed_after_the_focus_moved_go_there_before_it_is_shown_moved() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Fields::default());
+            run_until("the fields", || {
+                compositor.screenshot().pixel(100, 25) == [0xFF, 0xFF, 0xFF]
+            });
+            compositor.settle();
+            // Away, surfaces draw once a second: what Enter changed is not
+            // drawn by when the next keys come.
+            compositor.fake(Fake::Away(true));
+            compositor.type_text("ab");
+            compositor.tap("Return");
+            run_until("Enter heard", || app.with(|fields| fields.entered == 1));
+            compositor.type_text("cd");
+            run_until("both typed", || app.with(|fields| fields.second == "cd"));
+            assert_eq!(app.with(|fields| fields.first.clone()), "ab");
+            compositor.fake(Fake::Away(false));
+        })
+        .unwrap();
+}
+
+#[test]
+fn keys_typed_into_a_field_not_drawn_yet_wait_for_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Fields {
+                opens: true,
+                ..Fields::default()
+            });
+            run_until("the field", || {
+                compositor.screenshot().pixel(100, 15) == [0xFF, 0xFF, 0xFF]
+            });
+            compositor.settle();
+            // Away, the field Enter opens is not drawn by when the next
+            // keys come.
+            compositor.fake(Fake::Away(true));
+            compositor.type_text("ab");
+            compositor.tap("Return");
+            run_until("Enter heard", || app.with(|fields| fields.entered == 1));
+            compositor.type_text("cd");
+            run_until("both typed", || app.with(|fields| fields.second == "cd"));
+            assert_eq!(app.with(|fields| fields.first.clone()), "ab");
+            compositor.fake(Fake::Away(false));
         })
         .unwrap();
 }
@@ -4943,6 +5127,77 @@ impl Component for GlassPane {
         });
         vec![window("main", options, content)]
     }
+}
+
+#[derive(Default)]
+struct Spinning {
+    told: bool,
+}
+
+impl Component for Spinning {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {
+        self.told = true;
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        let options = WindowOptions {
+            title: "Spinning".to_owned(),
+            app_id: "org.example.Spinning".to_owned(),
+            size: (240, 160),
+            ..WindowOptions::default()
+        };
+        let content = row![
+            empty()
+                .least(100.0, 100.0)
+                .fill(if self.told { BLUE } else { RED }),
+            spinner(),
+        ]
+        .fill(WHITE);
+        vec![window("main", options, content)]
+    }
+}
+
+#[test]
+fn a_window_drawing_itself_shows_what_changes_while_a_spinner_turns() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let directory = tempfile::tempdir().unwrap();
+    let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let boxed = Display::from_socket(sandbox.connect()).unwrap();
+            let app = App::new(&boxed, |_| Spinning::default());
+            let mut id = None;
+            run_until("the window", || {
+                id = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == "org.example.Spinning")
+                    .map(|window| window.id);
+                id.is_some()
+            });
+            let id = id.unwrap();
+            let block = || {
+                let at = compositor.window(id);
+                compositor.screenshot().pixel(at.x + 50, at.y + 50)
+            };
+            run_until("red", || block() == [0xFF, 0, 0]);
+            // The spinner draws a frame of its own each refresh, and what
+            // the block was told is drawn in one of them.
+            app.sender().send(());
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let context = glib::MainContext::ref_thread_default();
+            let mut pixel = block();
+            while pixel != [0, 0, 0xFF] && Instant::now() < deadline {
+                while context.iteration(false) {}
+                pixel = block();
+            }
+            assert_eq!(pixel, [0, 0, 0xFF], "blue while the spinner turns");
+        })
+        .unwrap();
 }
 
 #[test]

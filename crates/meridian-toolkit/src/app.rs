@@ -24,7 +24,7 @@ use crate::{
     controls,
     display::Display,
     draw::{Drawing, Fade, Ids},
-    focus::{Clip, Focus},
+    focus::{self, Clip, Focus},
     haptics::Feel,
     image::Pixels,
     input::{self, Fingers, Frame, Lift, WindowAsk},
@@ -901,6 +901,17 @@ struct Drawn {
     hovered_open: Option<NodeId>,
     sent: bool,
     style: Option<Style>,
+    keys: KeysHeld,
+}
+
+/// Keys put back for a view the focus may go to that came since the
+/// surface was drawn.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum KeysHeld {
+    #[default]
+    No,
+    ForDrawing,
+    Drawn,
 }
 
 struct Popup {
@@ -1137,29 +1148,48 @@ impl<C: Component + 'static> Running<C> {
             carrying.follow();
             carrying.draw(&self.display, &mut state.typesetter, &style);
         }
-        let mut moved = false;
-        for shown in &mut state.shown {
-            shown.draw(&self.display, &mut state.typesetter, &style);
-            if !shown.drawn_once && shown.drawn.root.is_some() {
-                shown.drawn_once = true;
-                told.extend(shown.told_shown.take());
-            }
-            told.extend(shown.copied(&self.display));
-            if shown.leaving.is_none() && !shown.hidden {
-                moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
-                shown.root.tell_laid_out(&mut told);
-                told.extend(shown.output_told(&self.display));
-                told.extend(shown.covered_told());
-                told.extend(shown.measured_told().into_iter().flatten());
-                shown.tell_access();
-            }
-        }
+        let again = self.draw_due(state, &style, &mut told);
+        self.display.redraw_due();
         let hid = leave(&mut state.shown, &mut told);
         self.drawn(&state.shown);
-        if moved || more || hid || !told.is_empty() {
+        if again || more || hid || !told.is_empty() {
             self.inbox.borrow_mut().append(&mut told);
             schedule(self);
         }
+    }
+
+    /// Draws each surface the compositor showed what it last committed, the
+    /// rest once it has, telling the component in `told` what came of it:
+    /// whether input is to be taken again, the focus moved since it was
+    /// marked or keys held for drawing.
+    fn draw_due(&self, state: &mut State<C>, style: &Style, told: &mut Vec<C::Message>) -> bool {
+        let mut again = false;
+        for shown in &mut state.shown {
+            let held = shown.drawn.keys_held();
+            let draws = shown.draws_now();
+            if draws {
+                shown.draw(&self.display, &mut state.typesetter, style);
+                again |= held && !shown.drawn.keys_held();
+                if !shown.drawn_once && shown.drawn.root.is_some() {
+                    shown.drawn_once = true;
+                    told.extend(shown.told_shown.take());
+                }
+            }
+            told.extend(shown.copied(&self.display));
+            if shown.leaving.is_none() && !shown.hidden {
+                if draws {
+                    again |= shown.drawn.tell_focus(&mut shown.root, told);
+                    shown.root.tell_laid_out(told);
+                }
+                told.extend(shown.output_told(&self.display));
+                told.extend(shown.covered_told());
+                if draws {
+                    told.extend(shown.measured_told().into_iter().flatten());
+                    shown.tell_access();
+                }
+            }
+        }
+        again
     }
 
     fn drawn(&self, shown: &[Shown<C::Message>]) {
@@ -1851,6 +1881,24 @@ impl<M: 'static> Shown<M> {
         })
     }
 
+    /// Whether it is drawn now: the compositor showed what it last
+    /// committed, it was never drawn, it has something to commit at once,
+    /// or keys wait for it. Otherwise the component wakes once the
+    /// compositor has shown that, and draws it then.
+    fn draws_now(&self) -> bool {
+        let showing = self.surface.showing();
+        if showing.take_frame()
+            || !self.drawn_once
+            || showing.closed()
+            || showing.pending()
+            || self.drawn.keys_held()
+        {
+            return true;
+        }
+        showing.await_frame();
+        false
+    }
+
     fn draw(&mut self, display: &Display, typesetter: &mut Typesetter, style: &Style) {
         if self.surface.closed() {
             return;
@@ -2133,7 +2181,16 @@ impl Drawn {
             }
         }
         let mut inputs = self.keys_to_menu(surface.take_input()).into_iter();
+        let drawn_for_keys = std::mem::take(&mut self.keys) == KeysHeld::Drawn;
         while let Some((input, at)) = inputs.next() {
+            if matches!(input, Input::Key(_) | Input::Composed { .. })
+                && !drawn_for_keys
+                && focus::awaits_drawing(root)
+            {
+                surface.put_back(std::iter::once((input, at)).chain(inputs).collect());
+                self.keys = KeysHeld::ForDrawing;
+                break;
+            }
             let telling = heard.told.len();
             let Some(closed) = self.menu_bar(root, &input, heard.told) else {
                 continue;
@@ -2196,6 +2253,11 @@ impl Drawn {
         let held = self.fingers.tick(root, heard.now, heard.told);
         heard.wakes.extend(held);
         heard.felt.append(&mut self.fingers.felt);
+        self.take_popups(root, heard);
+        settled
+    }
+
+    fn take_popups<M: Clone>(&mut self, root: &mut Node<M>, heard: &mut Heard<'_, M>) {
         for popup in &mut self.popups {
             if let Some(popover) = popover(root, popup.anchor) {
                 // Escape closes a menu, as a press beside it does.
@@ -2223,7 +2285,10 @@ impl Drawn {
                 }
             }
         }
-        settled
+    }
+
+    fn keys_held(&self) -> bool {
+        self.keys == KeysHeld::ForDrawing || self.popups.iter().any(|popup| popup.drawn.keys_held())
     }
 
     fn take_sent(&mut self) -> bool {
@@ -2262,6 +2327,9 @@ impl Drawn {
         style: &Style,
     ) -> bool {
         let (width, height) = on.size;
+        if self.keys == KeysHeld::ForDrawing {
+            self.keys = KeysHeld::Drawn;
+        }
         self.focus.allocate(root, on.content, typesetter);
         if let Some(layer) = on.solid {
             let mut solid = Vec::new();

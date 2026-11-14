@@ -649,6 +649,12 @@ impl Display {
         self.tell();
     }
 
+    pub(crate) fn redraw_due(&self) {
+        if let Canvases::Own(drawing) = &self.0.globals.canvases {
+            self.redraw_own(drawing);
+        }
+    }
+
     fn redraw_own(&self, drawing: &OwnDrawing) {
         let settled = drawing.redraw(Instant::now());
         self.flush();
@@ -871,6 +877,23 @@ impl Dispatch<WlCallback, Arc<AtomicBool>> for Heard {
     ) {
         if let wl_callback::Event::Done { .. } = event {
             answered.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Dispatch<WlCallback, Arc<crate::surface::Seen>> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        seen: &Arc<crate::surface::Seen>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event
+            && seen.told_shown()
+        {
+            heard.changed = true;
         }
     }
 }

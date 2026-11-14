@@ -511,6 +511,25 @@ fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
     }
 }
 
+/// Whether a view the focus may go to on `root` came since it was drawn:
+/// drawn as no node yet, keys cannot reach it.
+pub(crate) fn awaits_drawing<M>(root: &Node<M>) -> bool {
+    undrawn_focusable(scope(root))
+}
+
+fn undrawn_focusable<M>(node: &Node<M>) -> bool {
+    if node.handlers.insensitive {
+        return false;
+    }
+    let takes = node.focusable() || node.handlers.autofocus || node.focus_asked;
+    (takes && id_of(node).is_none())
+        || node
+            .children
+            .iter()
+            .filter(|child| node.shown.shows(child))
+            .any(undrawn_focusable)
+}
+
 fn autofocused<M>(node: &Node<M>) -> Option<NodeId> {
     if node.handlers.insensitive {
         return None;
