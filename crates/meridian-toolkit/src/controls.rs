@@ -296,12 +296,13 @@ pub fn slider<M: 'static>(
     held: bool,
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
-    track_and_knob(value, Some(1.0), None, paint::KNOB, held, slid)
+    track_and_knob(value, Some(1.0), None, None, paint::KNOB, held, slid)
 }
 
 /// Where something is set between two ends, `value` from one to the
 /// other, as [`slider`] is but with its track not filled and its middle
-/// marked under it, as a balance between left and right is.
+/// marked under it, as a balance between left and right is. Slid near its
+/// middle, it rests there.
 pub fn balance_slider<M: 'static>(
     value: f32,
     held: bool,
@@ -312,7 +313,7 @@ pub fn balance_slider<M: 'static>(
         .fill(Paint::Current(0.3))
         .align(Align::Center, Align::End);
     crate::overlay![
-        track_and_knob(value, None, None, paint::KNOB, held, slid),
+        track_and_knob(value, None, None, Some(0.5), paint::KNOB, held, slid),
         middle,
     ]
 }
@@ -335,6 +336,7 @@ pub fn volume_slider<M: 'static>(
         value / top,
         Some(1.0 / top),
         Some(level / top),
+        None,
         paint::KNOB,
         held,
         move |share, held| slid(share * top, held),
@@ -356,6 +358,7 @@ pub fn card_slider<M: 'static>(
         value / top,
         Some(1.0 / top),
         None,
+        None,
         Paint::Color(WHITE),
         held,
         move |share, held| slid(share * top, held),
@@ -366,6 +369,7 @@ fn track_and_knob<M: 'static>(
     value: f32,
     normal: Option<f32>,
     level: Option<f32>,
+    parks: Option<f32>,
     knob: Paint,
     held: bool,
     slid: impl Fn(f32, bool) -> M + 'static,
@@ -463,22 +467,28 @@ fn track_and_knob<M: 'static>(
     let slider = crate::overlay![track, rail]
         .on_touch(move |touch| {
             let held = matches!(touch.phase, Phase::Down | Phase::Moved);
-            Some(slid(share_at(&touch), held))
+            Some(slid(share_at(&touch, parks), held))
         })
-        .feels_touch(|touch| {
-            let share = share_at(touch);
-            (share <= 0.0 || share >= 1.0).then_some(Feel::Control)
+        .feels_touch(move |touch| {
+            let share = share_at(touch, parks);
+            (share <= 0.0 || share >= 1.0 || Some(share) == parks).then_some(Feel::Control)
         });
     adjusted(slider, value, move |share| set(share, false))
 }
 
-fn share_at(touch: &Touch) -> f32 {
+fn share_at(touch: &Touch, parks: Option<f32>) -> f32 {
     // The knob's middle goes from one end of the track to the other but
     // for its own width, less how far it reaches past them.
     let ends = SLIDER_SIDES + KNOB / 2.0 - KNOB_PAST;
     let along = (touch.width - 2.0 * ends).max(f32::EPSILON);
-    ((touch.x - ends) / along).clamp(0.0, 1.0)
+    let share = ((touch.x - ends) / along).clamp(0.0, 1.0);
+    match parks {
+        Some(park) if ((share - park) * along).abs() <= PARK => park,
+        _ => share,
+    }
 }
+
+const PARK: f32 = 8.0;
 
 fn adjusted<M: 'static>(slider: View<M>, value: f32, set: impl Fn(f32) -> M + 'static) -> View<M> {
     slider.role(Role::Slider).focusable(true).adjustable(
@@ -728,6 +738,27 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_balance_slid_near_its_middle_rests_there() {
+        let at = |x: f32| {
+            super::share_at(
+                &crate::view::Touch {
+                    finger: crate::view::Finger::Pointer,
+                    phase: crate::view::Phase::Moved,
+                    x,
+                    y: 10.0,
+                    width: 220.0,
+                    height: 20.0,
+                },
+                Some(0.5),
+            )
+        };
+        assert_eq!(at(110.0 + super::PARK - 1.0), 0.5, "near the middle");
+        assert_eq!(at(110.0 - super::PARK + 1.0), 0.5);
+        assert!(at(110.0 + super::PARK + 2.0) > 0.5, "slid on past it");
+        assert!(at(110.0 - super::PARK - 2.0) < 0.5);
     }
 
     #[test]
