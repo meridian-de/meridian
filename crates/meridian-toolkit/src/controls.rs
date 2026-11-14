@@ -651,9 +651,23 @@ pub(crate) fn control(look: &mut Look, style: &Style, on_glass: bool) {
 
 pub(crate) fn signal(look: &mut Look, fill: Color, on: Color) {
     look.fill = Some(fill.into());
-    look.hovered = Some(fill.into());
-    look.pressed = Some(fill.into());
+    look.hovered = Some(mixed(fill, on, SIGNAL_HOVER).into());
+    look.pressed = Some(mixed(fill, [0.0, 0.0, 0.0, 1.0], SIGNAL_PRESSED).into());
     look.foreground = Some(on.into());
+}
+
+const SIGNAL_HOVER: f32 = 0.1;
+const SIGNAL_PRESSED: f32 = 0.15;
+
+fn mixed(color: Color, toward: Color, share: f32) -> Color {
+    let [red, green, blue, alpha] = color;
+    let mix = |from: f32, to: f32| from + (to - from) * share;
+    [
+        mix(red, toward[0]),
+        mix(green, toward[1]),
+        mix(blue, toward[2]),
+        alpha,
+    ]
 }
 
 pub(crate) fn flat(look: &mut Look, style: &Style) {

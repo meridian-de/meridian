@@ -228,6 +228,19 @@ mod tests {
     }
 
     #[test]
+    fn a_suggested_or_destructive_button_changes_under_the_pointer_and_pressed() {
+        for made in [
+            button::<()>("Save").suggested(),
+            button("Delete").destructive(),
+        ] {
+            let look = View::from(made).styled_in(&style()).look;
+            let (fill, hovered, pressed) = (look.fill, look.hovered, look.pressed);
+            assert!(hovered.is_some() && hovered != fill, "{hovered:?}");
+            assert!(pressed.is_some() && pressed != fill && pressed != hovered);
+        }
+    }
+
+    #[test]
     fn a_fill_said_of_a_button_wins_over_its_kind_told_before_or_after() {
         let red = [1.0, 0.0, 0.0, 1.0];
         assert_eq!(fill(button("Go").fill(red).suggested()), Some(red.into()));
