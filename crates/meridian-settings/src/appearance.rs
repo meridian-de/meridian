@@ -44,7 +44,7 @@ const SWATCH_SPACING: f32 = 6.0;
 const ACCENT_ENDS: f32 = 15.0;
 
 const RIGHT_BUTTONS: [&str; 3] = ["close", "minimize,close", "minimize,maximize,close"];
-const LEFT_BUTTONS: [&str; 3] = ["close", "close,minimize", "close,minimize,maximize"];
+const LEFT_BUTTONS: [&str; 3] = ["close", "close,minimize", "close,maximize,minimize"];
 const KEPT_BUTTONS: &str = "kept-button-layout";
 
 const SCHEDULE: &str = "dark-schedule";

@@ -2,10 +2,11 @@
 [org.gnome.desktop.sound:meridian]
 theme-name='Meridian'
 
-# Minimize and maximize beside close, the maximize button being where snap
-# layouts open.
+# Close, maximize and minimize at the window's left, read from its edge as
+# the buttons on the right are; the maximize button is where snap layouts
+# open.
 [org.gnome.desktop.wm.preferences:meridian]
-button-layout='appmenu:minimize,maximize,close'
+button-layout='close,maximize,minimize:appmenu'
 
 # In a Meridian session, Meridian's icons and cursors unless the user picks others.
 [org.gnome.desktop.interface:meridian]

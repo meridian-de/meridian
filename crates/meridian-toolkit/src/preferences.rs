@@ -61,7 +61,7 @@ pub struct ButtonLayout {
 
 impl Default for ButtonLayout {
     fn default() -> Self {
-        Self::parse("appmenu:minimize,maximize,close")
+        Self::parse("close,maximize,minimize:appmenu")
     }
 }
 
