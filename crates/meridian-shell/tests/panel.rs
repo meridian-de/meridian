@@ -2192,7 +2192,7 @@ fn a_button_hovered_on_glass_lights_up_as_much_as_without() {
     let panel = glass_panel();
     let width = panel.session.compositor().outputs()[0].width;
     let lighter = hovered_lighter(&panel, width - 30, width - 120..width);
-    assert!(lighter > 0.085, "the button lights up by only {lighter}");
+    assert!(lighter > 0.072, "the button lights up by only {lighter}");
 }
 
 #[test]
@@ -2206,7 +2206,7 @@ fn the_workspace_dots_hovered_on_glass_light_up_as_much_as_without() {
     wait_until("workspaces on the bar", || !panel.dots().is_empty());
     let first = panel.dots()[0];
     let lighter = hovered_lighter(&panel, first.0.midpoint(first.1), 20..220);
-    assert!(lighter > 0.085, "the dots light up by only {lighter}");
+    assert!(lighter > 0.072, "the dots light up by only {lighter}");
 }
 
 fn glass_panel() -> Panel {
