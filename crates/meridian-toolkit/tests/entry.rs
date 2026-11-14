@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions, Surface,
-    Widget, column, empty, entry, layer,
+    Anchor, App, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions, Sides,
+    Surface, Widget, column, empty, entry, layer, overlay,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -88,6 +88,80 @@ fn lines_typed_grow_the_field_and_ctrl_enter_sends_them() {
             compositor.chord(&["Control_L", "Return"]);
             run_until("the lines sent", || {
                 app.with(|writing| writing.sent == ["first\nsecond"])
+            });
+        })
+        .unwrap();
+}
+
+#[derive(Default)]
+struct Framed {
+    first: String,
+    second: String,
+}
+
+impl Component for Framed {
+    type Message = (bool, String);
+
+    fn update(&mut self, (second, typed): (bool, String)) {
+        if second {
+            self.second = typed;
+        } else {
+            self.first = typed;
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<(bool, String)>> {
+        vec![layer(
+            "framed",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                size: (300, 300),
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            column![
+                entry(&self.first)
+                    .on_input(|typed| (false, typed))
+                    .least(300.0, 40.0),
+                overlay![
+                    entry(&self.second)
+                        .on_input(|typed| (true, typed))
+                        .margin(Sides::all(14.0))
+                ]
+                .least(300.0, 48.0)
+                .fill(GREEN)
+                .focus_within(),
+            ],
+        )]
+    }
+}
+
+#[test]
+fn a_press_on_a_fields_frame_beside_its_text_gives_it_the_focus() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Framed::default());
+            run_until("the frame", || {
+                compositor.screenshot().pixel(150, 44) == [0, 0xFF, 0]
+            });
+            compositor.click(150, 20);
+            compositor.settle();
+            compositor.type_text("a");
+            run_until("typed in the first", || {
+                app.with(|framed| framed.first == "a")
+            });
+            // Above the second field's text, in its frame.
+            compositor.click(150, 44);
+            compositor.settle();
+            compositor.type_text("b");
+            run_until("typed in the second", || {
+                app.with(|framed| framed.second == "b" && framed.first == "a")
             });
         })
         .unwrap();

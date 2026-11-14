@@ -720,7 +720,7 @@ pub(crate) fn id_of<M>(node: &Node<M>) -> Option<NodeId> {
     node.sent.group.as_ref().map(|(id, _)| *id)
 }
 
-fn find<M>(node: &Node<M>, id: NodeId, parent: Frame) -> Option<(&Node<M>, Frame)> {
+pub(crate) fn find<M>(node: &Node<M>, id: NodeId, parent: Frame) -> Option<(&Node<M>, Frame)> {
     let frame = parent.of(node);
     if id_of(node) == Some(id) {
         return Some((node, frame));
@@ -953,7 +953,9 @@ fn press_target<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
 
 fn backdrop<M>(root: &Node<M>, at: (f32, f32)) -> Option<NodeId> {
     let text = deepest(root, Frame::SURFACE, at, &|node| {
-        node.handlers.cursor.is_some() || matches!(node.shown, Shown::Entry(_))
+        node.handlers.cursor.is_some()
+            || node.look.focus_within
+            || matches!(node.shown, Shown::Entry(_))
     });
     id_of(root).filter(|_| root.handlers.backdrop && text.is_none())
 }

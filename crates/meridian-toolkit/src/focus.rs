@@ -7,7 +7,7 @@ use meridian_text::Typesetter;
 
 use crate::{
     entry::{Composed, Field, Secret, Struck},
-    input::{Frame, deepest, id_of},
+    input::{Frame, deepest, find, id_of},
     tree::{Node, Place, Shown},
     view::{Handlers, Keystroke, Keysym},
 };
@@ -59,15 +59,20 @@ impl Focus {
         typesetter: &mut Typesetter,
     ) -> bool {
         let at = (x, y);
-        let Some(id) = deepest(root, Frame::SURFACE, at, &|node| node.focusable()) else {
-            return false;
+        let focusable = deepest(root, Frame::SURFACE, at, &|node| node.focusable());
+        let id = match (framed_field(root, at, focusable), focusable) {
+            (Some(field), _) => field,
+            (None, Some(id)) => {
+                let declined = deepest(root, Frame::SURFACE, at, &|node| {
+                    node.focusable() || node.handlers.focusable == Some(false)
+                });
+                if declined != Some(id) {
+                    return false;
+                }
+                id
+            }
+            (None, None) => return false,
         };
-        let declined = deepest(root, Frame::SURFACE, at, &|node| {
-            node.focusable() || node.handlers.focusable == Some(false)
-        });
-        if declined != Some(id) {
-            return false;
-        }
         self.node = Some(id);
         self.visible = false;
         let Some((field, place)) = entry(root, id) else {
@@ -515,6 +520,30 @@ impl Framed {
 
     pub(crate) fn down(self, y: f32) -> f32 {
         (y - self.frame.y) / self.frame.scale.max(f32::MIN_POSITIVE)
+    }
+}
+
+fn framed_field<M>(root: &Node<M>, at: (f32, f32), focusable: Option<NodeId>) -> Option<NodeId> {
+    let frame = deepest(root, Frame::SURFACE, at, &|node| node.look.focus_within)?;
+    let inside = focusable.is_none_or(|focusable| {
+        find(root, focusable, Frame::SURFACE)
+            .is_some_and(|(node, frame_of)| find(node, frame, frame_of).is_some())
+    });
+    let (node, _) = find(root, frame, Frame::SURFACE).filter(|_| inside)?;
+    let mut fields = Vec::new();
+    fields_in(node, &mut fields);
+    match fields[..] {
+        [field] => Some(field),
+        _ => None,
+    }
+}
+
+fn fields_in<M>(node: &Node<M>, fields: &mut Vec<NodeId>) {
+    if matches!(node.shown, Shown::Entry(_)) {
+        fields.extend(id_of(node));
+    }
+    for child in &node.children {
+        fields_in(child, fields);
     }
 }
 
