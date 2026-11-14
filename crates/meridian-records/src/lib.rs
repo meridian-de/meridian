@@ -4,6 +4,7 @@
 //! every app and part reads over the session bus.
 
 pub mod access;
+pub mod ics;
 pub mod number;
 pub mod vcard;
 

@@ -257,7 +257,7 @@ impl Property {
     }
 }
 
-fn unfold(text: &str) -> Vec<String> {
+pub(crate) fn unfold(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for line in text.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
@@ -270,7 +270,7 @@ fn unfold(text: &str) -> Vec<String> {
     lines
 }
 
-fn fold(line: &str, written: &mut String) {
+pub(crate) fn fold(line: &str, written: &mut String) {
     let mut start = 0;
     let mut first = true;
     while start < line.len() {
@@ -288,7 +288,7 @@ fn fold(line: &str, written: &mut String) {
     }
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         match character {
@@ -303,7 +303,7 @@ fn escape(text: &str) -> String {
     escaped
 }
 
-fn unescape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
     let mut unescaped = String::with_capacity(text.len());
     let mut characters = text.chars();
     while let Some(character) = characters.next() {
