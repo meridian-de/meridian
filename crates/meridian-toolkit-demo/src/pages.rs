@@ -4,9 +4,9 @@ use meridian_toolkit::{
     Align, Crumb, DEFAULT_FONT, HEADING_FONT, LARGE_TITLE_FONT, Paint, SMALL_FONT, Sides, Steps,
     TITLE_FONT, TableColumn, View, Widget, action_row, avatar, banner, boxed_list, button, capsule,
     check, column, columns, combo_row, entry, entry_row, expander_row, icon, icon_button, label,
-    overlay, paint, path_bar, preferences_group, progress, radio, row, search_entry, secret_entry,
-    slider, spin_button, spin_row, spinner, status_page, switch_row, tab_bar, table, toggle_group,
-    view_switcher,
+    list_section, overlay, paint, path_bar, preferences_group, progress, radio, row, search_entry,
+    secret_entry, slider, spin_button, spin_row, spinner, status_page, switch_row, tab_bar, table,
+    toggle_group, view_switcher,
 };
 
 use crate::{Demo, Message, Page, SIDES};
@@ -219,6 +219,17 @@ impl Demo {
                     }
                 }),
         );
+        let sections = [
+            ("A", ["Ada Moreno", "Alma Ruiz", "Amir Haddad", "Ana Lima"]),
+            ("B", ["Bea Santos", "Ben Okafor", "Bruno Costa", "Bui Lan"]),
+            ("C", ["Carla Mendes", "Chen Wei", "Clinic", "Cora Diaz"]),
+        ]
+        .map(|(letter, names)| {
+            list_section(
+                letter,
+                names.map(|name| action_row(name, "", [avatar(36.0, name, None)], [], None)),
+            )
+        });
         vec![
             group("Rows", "", [plain]),
             group("Rows Holding Controls", "", [holding]),
@@ -226,6 +237,11 @@ impl Demo {
                 "Choosing",
                 "What can be done with the rows chosen floats at the bottom",
                 [choosing],
+            ),
+            group(
+                "Sections",
+                "A section's heading stays at the top as its rows scroll by",
+                [column(sections).spacing(18.0).into()],
             ),
         ]
     }

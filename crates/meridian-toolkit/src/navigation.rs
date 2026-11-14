@@ -158,6 +158,37 @@ pub fn index_bar<M: 'static>(
         .into()
 }
 
+/// A section of a long list, as the contacts under one letter: `title`
+/// over `rows` in a boxed list. Its heading stays at the top of the list
+/// as the list scrolls, on the window's own color so the rows going by
+/// under it are hidden, until the section's last row goes past it.
+pub fn list_section<M: 'static>(
+    title: impl Into<String>,
+    rows: impl IntoIterator<Item = View<M>>,
+) -> View<M> {
+    let title: String = title.into();
+    let heading = crate::overlay![
+        label(title.clone())
+            .font(crate::view::HEADING_FONT)
+            .ellipsize()
+            .align(Align::Start, Align::Center)
+            .margin(Sides {
+                bottom: crate::preferences::GROUP_SPACING,
+                ..Sides::default()
+            })
+    ]
+    .least(
+        0.0,
+        crate::preferences::SINGLE_LINE_HEADER + crate::preferences::GROUP_SPACING,
+    )
+    .fill(paint::WINDOW)
+    .sticky();
+    crate::column![heading, crate::boxed_list(false, None, rows)]
+        .role(Role::Group)
+        .accessible_name(title)
+        .into()
+}
+
 /// A page's title, large, at the top of its first page.
 pub fn large_title<M>(title: impl Into<String>) -> View<M> {
     label(title)

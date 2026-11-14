@@ -84,8 +84,8 @@ pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;
 pub use navigation::{
-    Crumb, PillAction, action_pill, capsule, index_bar, large_title, navigation, path_bar,
-    status_page, tab_bar, view_switcher,
+    Crumb, PillAction, action_pill, capsule, index_bar, large_title, list_section, navigation,
+    path_bar, status_page, tab_bar, view_switcher,
 };
 pub use outputs::Output;
 pub use picture::KeptPicture;

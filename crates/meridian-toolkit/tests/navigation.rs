@@ -1,8 +1,8 @@
 use meridian_testing::{Fake, Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, Component, Context, Crumb, Display, KeyboardInteractivity, Layer, LayerOptions,
-    PillAction, Surface, Widget, action_pill, column, empty, index_bar, layer, navigation,
-    path_bar, scroll, tab_bar, view_switcher,
+    PillAction, Surface, Widget, action_pill, column, empty, index_bar, layer, list_section,
+    navigation, path_bar, scroll, tab_bar, view_switcher,
 };
 
 const COLORS: [[f32; 4]; 3] = [
@@ -425,6 +425,58 @@ fn a_parts_heading_stays_at_the_top_of_the_list_until_the_next_part_comes() {
             run_until("the second heading at the top", || {
                 compositor.scroll(0.0, 3.0);
                 top() == [0xFF, 0xFF, 0]
+            });
+        })
+        .unwrap();
+}
+
+struct Sections;
+
+impl Component for Sections {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        let section = |title: &str| {
+            let rows = (0..20).map(|row| empty().fill(COLORS[1]).least(0.0, 50.0).key(row));
+            list_section(title, rows).key(title.to_owned())
+        };
+        let options = LayerOptions {
+            size: (300, 400),
+            ..options()
+        };
+        vec![layer(
+            "sections",
+            options,
+            scroll(
+                meridian_toolkit::Axis::Down,
+                column![section("A"), section("B")],
+            ),
+        )]
+    }
+}
+
+#[test]
+fn a_sections_heading_hides_the_rows_going_by_under_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| Sections);
+            let green = [0, 0xFF, 0];
+            let pixel = |y| compositor.screenshot().pixel(150, y);
+            run_until("the first rows", || pixel(100) == green);
+            let heading = pixel(20);
+            assert_ne!(heading, green);
+            compositor.move_pointer(150, 200);
+            for _ in 0..5 {
+                compositor.scroll(0.0, 1.0);
+            }
+            run_until("rows scrolled under the heading", || {
+                pixel(20) == heading && pixel(60) == green && pixel(100) == green
             });
         })
         .unwrap();

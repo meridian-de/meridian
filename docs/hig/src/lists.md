@@ -73,6 +73,10 @@ A long list sorted by name, as contacts, can have an index down its side:
 short marks such as the first letters of its sections. Pressing a mark, or
 sliding a finger along them, jumps to its section.
 
+The heading of the section at the top stays there as the list scrolls,
+under the toolbar, on the window's colour so the rows going by are hidden
+under it. The next section's heading pushes it up and out as it comes.
+
 A list that has nothing in it yet shows a status page in its place: an icon
 {{#include values.txt:status-icon}} across, large and dim, a title, and what
 to do about it, in lines no wider than
