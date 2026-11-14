@@ -18,11 +18,13 @@ fn run_until(what: &str, mut done: impl FnMut() -> bool) {
 enum Told {
     Window(AppWindowMessage),
     Close,
+    Typed(String),
 }
 
 struct Kit {
     window: AppWindow,
     closes: usize,
+    typed: String,
 }
 
 impl Kit {
@@ -36,6 +38,7 @@ impl Kit {
         Self {
             window: AppWindow::new(display, about, sender, Told::Window),
             closes: 0,
+            typed: String::new(),
         }
     }
 }
@@ -47,6 +50,7 @@ impl Component for Kit {
         match told {
             Told::Window(message) => self.window.update(message),
             Told::Close => self.closes += 1,
+            Told::Typed(text) => self.typed.push_str(&text),
         }
     }
 
@@ -58,9 +62,14 @@ impl Component for Kit {
             ..WindowOptions::default()
         };
         let page = Page::new(empty().fill(GREEN).expand(true, true));
+        let body = Body::page(page).keys(|keystroke| {
+            let held = keystroke.modifiers;
+            (keystroke.pressed && !held.control && !held.alt && !keystroke.text.is_empty())
+                .then(|| Told::Typed(keystroke.text.clone()))
+        });
         vec![
             self.window
-                .window("main", options, Body::page(page), Told::Window, Told::Close),
+                .window("main", options, body, Told::Window, Told::Close),
         ]
     }
 }
@@ -93,6 +102,10 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
             // 700, and right of where the shortcuts' 520 reach.
             let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
             run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
+            compositor.type_text("42");
+            run_until("typed with nothing focused", || {
+                app.with(|kit| kit.typed == "42")
+            });
 
             compositor.chord(&["Control_L", "w"]);
             compositor.chord(&["Control_L", "q"]);

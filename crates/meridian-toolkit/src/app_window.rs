@@ -26,7 +26,10 @@ use crate::{
     preferences::{ButtonLayout, WindowButton},
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
-    view::{Align, Axis, Fill, Paint, Side, Sides, TITLE_FONT, View, Widget, empty, label, scroll},
+    view::{
+        Align, Axis, Fill, Keystroke, Paint, Side, Sides, TITLE_FONT, View, Widget, empty, label,
+        scroll,
+    },
     window_buttons::window_buttons,
 };
 
@@ -175,7 +178,11 @@ pub struct Body<M> {
     page: Option<Page<M>>,
     menu: Vec<Vec<MenuItem<M>>>,
     over: Vec<View<M>>,
+    actions: Vec<View<M>>,
+    keys: Option<Keys<M>>,
 }
+
+type Keys<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
 
 impl<M> Body<M> {
     /// `page` alone.
@@ -185,6 +192,8 @@ impl<M> Body<M> {
             page: Some(page),
             menu: Vec::new(),
             over: Vec::new(),
+            actions: Vec::new(),
+            keys: None,
         }
     }
 
@@ -196,6 +205,8 @@ impl<M> Body<M> {
             page: Some(page),
             menu: Vec::new(),
             over: Vec::new(),
+            actions: Vec::new(),
+            keys: None,
         }
     }
 
@@ -211,6 +222,8 @@ impl<M> Body<M> {
             page: open,
             menu: Vec::new(),
             over: Vec::new(),
+            actions: Vec::new(),
+            keys: None,
         }
     }
 
@@ -227,6 +240,22 @@ impl<M> Body<M> {
     #[must_use]
     pub fn over(mut self, views: impl IntoIterator<Item = View<M>>) -> Self {
         self.over.extend(views);
+        self
+    }
+
+    /// `button` on the panel's top row, after those before it, on one
+    /// capsule with the main menu.
+    #[must_use]
+    pub fn action(mut self, button: Button<M>) -> Self {
+        self.actions.push(button.flat().small().into());
+        self
+    }
+
+    /// What `struck` makes of each key no view with the focus takes, as a
+    /// keypad typing wherever the focus is.
+    #[must_use]
+    pub fn keys(mut self, struck: impl Fn(&Keystroke) -> Option<M> + 'static) -> Self {
+        self.keys = Some(Rc::new(struck));
         self
     }
 }
@@ -256,6 +285,7 @@ struct Chrome<'a, M> {
     told: Told<M>,
     close: M,
     menu: RefCell<Vec<Vec<MenuItem<M>>>>,
+    actions: RefCell<Vec<View<M>>>,
 }
 
 impl<M: Clone + 'static> Chrome<'_, M> {
@@ -319,6 +349,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let buttons = sidebar
             .then(|| self.sidebar_button())
             .into_iter()
+            .chain(self.actions.take())
             .chain([self.menu_button()]);
         crate::row![
             ..self.start(),
@@ -647,12 +678,15 @@ impl AppWindow {
             page,
             menu,
             over,
+            actions,
+            keys,
         } = body;
         let chrome = Chrome {
             window: self,
             told: Rc::clone(&told),
             close: close.clone(),
             menu: RefCell::new(menu),
+            actions: RefCell::new(actions),
         };
         self.has_sidebar
             .set(matches!(panel, Some(Panel::Sidebar(_))));
@@ -705,20 +739,7 @@ impl AppWindow {
                 }
             }
         };
-        let dialog = self.shown.map(|shown| {
-            let dismissed = told(AppWindowMessage::Dismissed);
-            let opening = Rc::clone(&told);
-            let dialog = match shown {
-                Shown::About => about_dialog(&self.about, dismissed.clone(), move |uri| {
-                    opening(AppWindowMessage::Open(uri))
-                }),
-                Shown::Shortcuts => shortcuts_dialog(&self.all_shortcuts(), dismissed.clone()),
-            };
-            crate::overlay![
-                shade(Some(dismissed.clone())),
-                dialog.shortcut("Escape", dismissed),
-            ]
-        });
+        let dialog = self.dialog(&told);
         let sized = Rc::clone(&told);
         let root = crate::overlay![shown, ..over, ..dialog]
             .on_sized(move |width, _| sized(AppWindowMessage::Sized(width)))
@@ -730,12 +751,33 @@ impl AppWindow {
         } else {
             root
         };
+        let root = match keys {
+            Some(keys) => root.on_key(move |keystroke| keys(keystroke)),
+            None => root,
+        };
         let state = Rc::clone(&told);
         let mobile = Rc::clone(&told);
         window(key, options, root)
             .on_close(close)
             .on_window_state(move |changed| state(AppWindowMessage::State(changed)))
             .on_mobile(move |on| mobile(AppWindowMessage::Mobile(on)))
+    }
+
+    fn dialog<M: Clone + 'static>(&self, told: &Told<M>) -> Option<View<M>> {
+        self.shown.map(|shown| {
+            let dismissed = told(AppWindowMessage::Dismissed);
+            let opening = Rc::clone(told);
+            let dialog = match shown {
+                Shown::About => about_dialog(&self.about, dismissed.clone(), move |uri| {
+                    opening(AppWindowMessage::Open(uri))
+                }),
+                Shown::Shortcuts => shortcuts_dialog(&self.all_shortcuts(), dismissed.clone()),
+            };
+            crate::overlay![
+                shade(Some(dismissed.clone())),
+                dialog.shortcut("Escape", dismissed),
+            ]
+        })
     }
 
     fn all_shortcuts(&self) -> Vec<ShortcutSection> {
