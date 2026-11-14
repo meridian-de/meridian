@@ -10,6 +10,6 @@
 - [A list of contacts](contacts-list.md)
 - [Sections and the letter index](contacts-sections.md)
 - [Adding and editing a contact](contacts-editing.md)
-- [Searching]()
+- [Searching](contacts-search.md)
 - [Removing, with a way back]()
 - [Keeping the contacts in a file]()
