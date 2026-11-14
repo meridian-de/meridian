@@ -1334,7 +1334,12 @@ impl Text {
                         0.0
                     }
                 } else if self.label.wrap {
-                    typesetter.narrowest(&self.label.text, &self.font)
+                    let breaks = if self.label.whole_words {
+                        Breaks::BetweenWords
+                    } else {
+                        Breaks::Anywhere
+                    };
+                    typesetter.narrowest(&self.label.text, &self.font, breaks)
                 } else {
                     natural
                 };

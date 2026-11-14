@@ -78,10 +78,11 @@ pub fn action_row<M>(
         .map(|prefix| prefix.align(Align::Center, Align::Center))
         .collect();
     parts.push(titles(title.clone(), subtitle.clone()));
+    // One that expands, as a slider does, fills the room it is given.
     parts.extend(
         suffixes
             .into_iter()
-            .map(|suffix| suffix.align(Align::Center, Align::Center)),
+            .map(|suffix| suffix.align(Align::Fill, Align::Center)),
     );
     let pressed_row = pressed.is_some();
     let line = line(row(parts).spacing(ROW_SPACING).into(), pressed);
@@ -96,7 +97,13 @@ pub fn action_row<M>(
 }
 
 fn titles<M>(title: String, subtitle: String) -> View<M> {
-    let mut titles = vec![label(title).wrap().align(Align::Start, Align::Center)];
+    // Broken only between words, the title takes the room of its longest
+    // word before what follows it does.
+    let mut titles = vec![
+        label(title)
+            .whole_words()
+            .align(Align::Start, Align::Center),
+    ];
     if !subtitle.is_empty() {
         titles.push(
             label(subtitle)
@@ -798,6 +805,44 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_rows_title_keeps_its_words_whole_beside_a_slider_that_gives_way() {
+        use crate::Widget;
+        let laid = |width: f32| {
+            let slider = crate::empty::<()>()
+                .least(96.0, 10.0)
+                .most_across(280.0)
+                .expand(true, false)
+                .key("slider");
+            let row = super::action_row("Volume", "", [], [slider], None);
+            let node = drawn(row, width, 60.0);
+            let title = keyed(&node, Key::of("titles")).expect("titles").place.width;
+            let slider = keyed(&node, Key::of("slider")).expect("slider").place.width;
+            (title, slider)
+        };
+        let (title, slider) = laid(260.0);
+        let mut typesetter = meridian_text::Typesetter::default();
+        let word = typesetter
+            .set(
+                "Volume",
+                &meridian_text::Font::from_description(crate::view::DEFAULT_FONT),
+                None,
+            )
+            .width;
+        assert!(title >= word.floor(), "{title} for a word {word} wide");
+        assert!(slider > 96.0, "the slider takes what is left: {slider}");
+        assert!((laid(800.0).1 - 280.0).abs() < 0.5, "no wider than it asks");
+
+        let wide = crate::empty::<()>().least(280.0, 10.0);
+        let row = super::action_row("Volume", "", [], [wide], None);
+        let node = drawn(row, 260.0, 60.0);
+        let title = keyed(&node, Key::of("titles")).expect("titles").place.width;
+        assert!(
+            title >= word.floor(),
+            "{title} beside one that does not give way"
+        );
     }
 
     #[test]

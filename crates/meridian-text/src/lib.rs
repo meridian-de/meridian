@@ -611,12 +611,13 @@ impl Typesetter {
         glyphs.peek().is_some() && glyphs.all(|glyph| glyph.id != 0)
     }
 
-    /// The least room `text` wraps in, as wide as the widest of what it
-    /// cannot be broken between.
-    pub fn narrowest(&mut self, text: &str, font: &Font) -> f32 {
+    /// The least room `text` wraps in where it breaks as `breaks` says, as
+    /// wide as the widest of what it cannot be broken between: a glyph
+    /// where it breaks anywhere, a word where only between words.
+    pub fn narrowest(&mut self, text: &str, font: &Font, breaks: Breaks) -> f32 {
         text.split('\n')
             .map(|paragraph| {
-                self.lay_out(paragraph, font, None)
+                self.lay_out_breaking(paragraph, font, None, breaks)
                     .calculate_content_widths()
                     .min
             })
