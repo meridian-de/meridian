@@ -89,7 +89,7 @@ pub use outputs::Output;
 pub use picture::KeptPicture;
 pub use preferences::{
     ButtonLayout, HEADER_BAR, WindowButton, header_bar, preferences_dialog, preferences_group,
-    preferences_page, sidebar, sidebar_item, sidebar_title,
+    preferences_groups, preferences_page, sidebar, sidebar_item, sidebar_title,
 };
 pub use program::Program;
 pub use rows::{

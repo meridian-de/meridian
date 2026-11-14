@@ -264,18 +264,28 @@ pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -
 const PREFERENCES_DIALOG_WIDTH: f32 = 640.0;
 const PREFERENCES_DIALOG_MOST: f32 = 600.0;
 
+/// A page's `groups` one under another, in a column a wide window does
+/// not stretch, for a [`crate::Page::scrolled`] to scroll under its
+/// toolbar.
+pub fn preferences_groups<M>(groups: impl IntoIterator<Item = View<M>>) -> View<M> {
+    crate::overlay![column(groups).spacing(PAGE_SPACING).margin(Sides {
+        top: 0.0,
+        right: PAGE_SIDES,
+        bottom: PAGE_ENDS,
+        left: PAGE_SIDES,
+    })]
+    .clamp(PAGE_MOST, PAGE_TIGHTENING)
+}
+
 /// A page of `groups` one under another, scrolled when they do not fit,
 /// in a column a wide window does not stretch.
 pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> crate::Scroll<M> {
     scroll(
         Axis::Down,
-        crate::overlay![column(groups).spacing(PAGE_SPACING).margin(Sides {
+        preferences_groups(groups).margin(Sides {
             top: PAGE_ENDS,
-            right: PAGE_SIDES,
-            bottom: PAGE_ENDS,
-            left: PAGE_SIDES,
-        })]
-        .clamp(PAGE_MOST, PAGE_TIGHTENING),
+            ..Sides::default()
+        }),
     )
 }
 
