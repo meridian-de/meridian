@@ -107,7 +107,7 @@ impl Page for Mouse {
                 group(
                     gettext("Touchpad"),
                     "",
-                    [
+                    vec![
                         switch_between(
                             touchpad,
                             "send-events",
