@@ -53,3 +53,7 @@ and install it, how to use it, how its parts fit together, and how to extend it.
   refresh rates and puts the app in use first.
 - [Development](development.md): the source tree, the tests and how they
   run, translations, and Meridian's own Wayland protocols.
+- [Human interface guidelines](hig/src/introduction.md): how Meridian's own
+  parts and the apps written on its toolkit look and behave, with the values
+  they are drawn with. They are an mdBook site; `mdbook build docs/hig` writes
+  it to `target/hig`.

@@ -27,6 +27,9 @@ behave, and how it tells of what happened.
 
 **Controls** describe each control and when to use it.
 
+**Meridian's parts** describe the panel, the dock, the Control Center, the
+lock screen and the shell on a phone.
+
 **Reference** lists every value by name.
 
 The pictures show the toolkit's demo app in the light and the dark style,
