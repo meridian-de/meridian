@@ -10,10 +10,16 @@ pub fn sandboxed(pid: u32) -> bool {
 }
 
 fn sandboxed_at(process: &Path) -> bool {
-    // A root that cannot be looked into is not taken for the session's.
     match process.join("root").try_exists() {
         Ok(true) => process.join("root/.flatpak-info").exists(),
-        _ => true,
+        // Its root cannot be looked into, as for a process that keeps
+        // itself from being inspected because it holds a password: the
+        // scope it runs in tells, Flatpak giving each app one of its own.
+        // An app reaching the bus itself, not through Flatpak's filtering
+        // proxy, has been given the whole session bus anyway. One gone is
+        // not taken for the session's.
+        _ => std::fs::read_to_string(process.join("cgroup"))
+            .map_or(true, |cgroup| cgroup.contains("/app-flatpak-")),
     }
 }
 
@@ -28,6 +34,25 @@ mod tests {
         std::fs::create_dir(process.path().join("root")).unwrap();
         assert!(!sandboxed_at(process.path()));
         std::fs::write(process.path().join("root/.flatpak-info"), "[Application]\n").unwrap();
+        assert!(sandboxed_at(process.path()));
+    }
+
+    #[test]
+    fn a_process_not_to_be_looked_into_is_told_by_its_scope() {
+        let process = tempfile::tempdir().unwrap();
+        let cgroup = process.path().join("cgroup");
+        std::fs::write(
+            &cgroup,
+            "0::/user.slice/user-1000.slice/user@1000.service/session.slice/meridian-lock.service\n",
+        )
+        .unwrap();
+        assert!(!sandboxed_at(process.path()));
+        std::fs::write(
+            &cgroup,
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/\
+             app-flatpak-org.example.App-3625.scope\n",
+        )
+        .unwrap();
         assert!(sandboxed_at(process.path()));
         assert!(sandboxed_at(&process.path().join("gone")));
     }
