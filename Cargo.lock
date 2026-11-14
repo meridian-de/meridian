@@ -3322,6 +3322,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-toolkit-demo"
+version = "0.1.0"
+dependencies = [
+ "glib",
+ "meridian-testing",
+ "meridian-toolkit",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "meridian-typing"
 version = "0.1.0"
 dependencies = [

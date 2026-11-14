@@ -70,6 +70,10 @@ schemas:
 run *args: schemas
     GSETTINGS_SCHEMA_DIR={{schema_dir}} cargo run --locked -p meridian -- {{args}}
 
+# Run the toolkit's demo uninstalled, in the session it is started from: every widget and pattern on a page of its kind.
+demo: schemas
+    GSETTINGS_SCHEMA_DIR={{schema_dir}} cargo run --locked -p meridian-toolkit-demo
+
 # Formatting, clippy, the schemas and the settings app's desktop entry.
 check:
     cargo fmt --all --check
