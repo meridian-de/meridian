@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    About, App, AppWindow, AppWindowMessage, Body, Component, Context, Display, Page, Sender,
-    Surface, Widget, WindowOptions, empty,
+    About, App, AppWindow, AppWindowMessage, Body, Component, Context, Display, Page, Placed,
+    Sender, Surface, Widget, WindowOptions, empty,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -362,6 +362,88 @@ fn on_a_phone_a_page_opens_under_its_title_large_which_goes_onto_the_toolbar_scr
             });
             compositor.scroll(0.0, -3.0);
             run_until("the large title back alone", rested);
+        })
+        .expect("the test's own loop");
+}
+
+#[derive(Clone, Debug)]
+enum Pinning {
+    Window(AppWindowMessage),
+    Placed(Placed),
+}
+
+/// A tall green page with a blue strip pinned under its toolbar, and where
+/// its scroll was last placed.
+struct Pinned {
+    window: AppWindow,
+    placed: Option<Placed>,
+}
+
+impl Component for Pinned {
+    type Message = Pinning;
+
+    fn update(&mut self, pinning: Pinning) {
+        match pinning {
+            Pinning::Window(message) => self.window.update(message),
+            Pinning::Placed(placed) => self.placed = Some(placed),
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Pinning>> {
+        let options = WindowOptions {
+            title: "Pinned".to_owned(),
+            app_id: "org.example.Pinned".to_owned(),
+            size: (500, 600),
+            ..WindowOptions::default()
+        };
+        let page = Page::scrolled(empty().fill(GREEN).least(0.0, 3000.0))
+            .title("Pinned")
+            .pinned(Some(empty().fill(BLUE).least(0.0, 40.0)))
+            .on_placed(Pinning::Placed);
+        vec![self.window.window(
+            "main",
+            options,
+            Body::page(page),
+            Pinning::Window,
+            Pinning::Window(AppWindowMessage::Dismissed),
+        )]
+    }
+}
+
+#[test]
+fn a_page_keeps_a_view_pinned_under_its_toolbar_and_tells_where_its_scroll_is() {
+    let session = Session::builder().size(1000, 800).start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display =
+                Display::from_socket(compositor.connect()).expect("a connection to the session");
+            let app = App::new(&display, |sender| Pinned {
+                window: AppWindow::new(&display, About::default(), &sender, Pinning::Window),
+                placed: None,
+            });
+            run_until("the window", || !compositor.windows().is_empty());
+            let id = compositor.windows()[0].id;
+            let pixel = |x: i32, y: i32| {
+                let at = compositor.window(id);
+                compositor.screenshot().pixel(at.x + x, at.y + y)
+            };
+            // The toolbar is 52 tall; the strip is 40 under it.
+            run_until("the strip under the toolbar", || {
+                blue(pixel(250, 72)) && green(pixel(250, 300))
+            });
+            let placed = app.with(|pinned| pinned.placed).expect("the scroll placed");
+            assert!(
+                placed.height >= 590.0 && placed.width >= 490.0,
+                "{placed:?}"
+            );
+            let at = compositor.window(id);
+            compositor.move_pointer(at.x + 250, at.y + 400);
+            compositor.scroll(0.0, 3.0);
+            run_until("the strip still there scrolled", || {
+                blue(pixel(250, 72)) && green(pixel(250, 300))
+            });
         })
         .expect("the test's own loop");
 }

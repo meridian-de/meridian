@@ -27,13 +27,14 @@ use crate::{
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
     view::{
-        Align, Axis, Fill, Keystroke, Paint, Side, Sides, TITLE_FONT, View, Widget, empty, label,
-        scroll,
+        Align, Axis, Fill, Keystroke, Paint, Placed, Side, Sides, TITLE_FONT, View, Widget, empty,
+        label, scroll,
     },
     window_buttons::window_buttons,
 };
 
-const TOOLBAR: f32 = 52.0;
+/// How tall the toolbar over a page is.
+pub const TOOLBAR: f32 = 52.0;
 const FADE: f32 = 12.0;
 /// How far down a page's content starts, to be clear of the toolbar while
 /// the page rests at its top.
@@ -106,6 +107,8 @@ pub struct Page<M> {
     back: Option<M>,
     middle: Option<View<M>>,
     actions: Vec<View<M>>,
+    pinned: Option<View<M>>,
+    placed: Option<Rc<dyn Fn(Placed) -> M>>,
 }
 
 impl<M> Page<M> {
@@ -119,6 +122,8 @@ impl<M> Page<M> {
             back: None,
             middle: None,
             actions: Vec::new(),
+            pinned: None,
+            placed: None,
         }
     }
 
@@ -152,6 +157,23 @@ impl<M> Page<M> {
     #[must_use]
     pub fn middle(mut self, view: impl Into<View<M>>) -> Self {
         self.middle = Some(view.into());
+        self
+    }
+
+    /// `view` kept under the toolbar over what scrolls, as a group's header
+    /// kept in sight while its rows still are.
+    #[must_use]
+    pub fn pinned(mut self, view: Option<View<M>>) -> Self {
+        self.pinned = view;
+        self
+    }
+
+    /// What `placed` makes of where the page's scrolled view is laid out,
+    /// told as it shows and each time that changes: the frame the places
+    /// of what scrolls in it are measured against.
+    #[must_use]
+    pub fn on_placed(mut self, placed: impl Fn(Placed) -> M + 'static) -> Self {
+        self.placed = Some(Rc::new(placed));
         self
     }
 
@@ -450,25 +472,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .title
             .clone()
             .filter(|_| page.scrolled && self.window.mobile);
-        let title: View<M> = match page.title.clone() {
-            Some(title) if large.is_some() => {
-                let under = self.window.title_under.as_ref() == Some(&title);
-                label(title)
-                    .font(TITLE_FONT)
-                    .ellipsize()
-                    .opacity(if under { 1.0 } else { 0.0 })
-                    .animate(Spring::QUICK)
-                    .hidden_from_access()
-                    .align(Align::Start, Align::Center)
-                    .into()
-            }
-            Some(title) => label(title)
-                .font(TITLE_FONT)
-                .ellipsize()
-                .align(Align::Start, Align::Center)
-                .into(),
-            None => empty(),
-        };
+        let title = self.title(page.title.clone(), large.is_some());
         let centred = |view: View<M>| view.align(Align::Start, Align::Center);
         let bar = crate::row![
             ..start.map(centred),
@@ -498,7 +502,17 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         } else {
             page.content
         };
-        let shown = crate::overlay![content.expand(true, true), band(), bar]
+        let content = match page.placed {
+            Some(placed) => content.on_placed(move |at| placed(at)),
+            None => content,
+        };
+        let pinned = page.pinned.map(|pinned| {
+            pinned.align(Align::Fill, Align::Start).margin(Sides {
+                top: TOOLBAR,
+                ..Sides::default()
+            })
+        });
+        let shown = crate::overlay![content.expand(true, true), ..pinned, band(), bar]
             .expand(true, true)
             .clip()
             .fill(paint::WINDOW);
@@ -512,6 +526,25 @@ impl<M: Clone + 'static> Chrome<'_, M> {
 }
 
 impl<M: Clone + 'static> Chrome<'_, M> {
+    fn title(&self, title: Option<String>, large: bool) -> View<M> {
+        let Some(title) = title else {
+            return empty();
+        };
+        let under = self.window.title_under.as_ref() == Some(&title);
+        let title = label(title)
+            .font(TITLE_FONT)
+            .ellipsize()
+            .align(Align::Start, Align::Center);
+        if !large {
+            return title.into();
+        }
+        title
+            .opacity(if under { 1.0 } else { 0.0 })
+            .animate(Spring::QUICK)
+            .hidden_from_access()
+            .into()
+    }
+
     fn scrolled(&self, content: View<M>, title: Option<String>, large: Option<String>) -> View<M> {
         let top = if large.is_some() {
             TOOLBAR

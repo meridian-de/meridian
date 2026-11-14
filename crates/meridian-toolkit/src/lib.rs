@@ -59,7 +59,7 @@ pub use access::Role;
 pub use app::{
     App, Component, Context, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
 };
-pub use app_window::{AppWindow, AppWindowMessage, Body, Page, UNDER_TOOLBAR};
+pub use app_window::{AppWindow, AppWindowMessage, Body, Page, TOOLBAR, UNDER_TOOLBAR};
 pub use avatar::avatar;
 pub use button::{Button, button, icon_button};
 pub use controls::{
