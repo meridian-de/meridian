@@ -21,7 +21,7 @@ use crate::{
     display::Display,
     i18n::gettext,
     menu::{MenuItem, menu},
-    navigation::{SPLIT_WIDTH, large_title, small_capsule},
+    navigation::{SPLIT_WIDTH, capsule, large_title},
     paint,
     preferences::{ButtonLayout, WindowButton},
     shortcuts::{ShortcutSection, shortcuts_dialog},
@@ -41,7 +41,7 @@ const LARGE_TITLE: f32 = 48.0;
 /// The share of the toolbar the page's color covers whole before it fades.
 const SOLID: f32 = 0.6;
 const VEIL: f32 = 0.7;
-const CAPSULE: f32 = crate::button::SMALL + 2.0 * crate::navigation::SMALL_CAPSULE_ROOM;
+const CAPSULE: f32 = crate::button::SMALL + 2.0 * crate::navigation::CAPSULE_ROOM;
 const TOOLBAR_SIDES: f32 = 12.0;
 const TOOLBAR_SPACING: f32 = 8.0;
 const INSET: f32 = 5.0;
@@ -323,7 +323,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         crate::row![
             ..self.start(),
             empty().expand(true, false),
-            small_capsule(buttons).align(Align::Start, Align::Center),
+            capsule(buttons).align(Align::Start, Align::Center),
             ..end,
         ]
         .spacing(TOOLBAR_SPACING)
@@ -400,7 +400,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .into_iter()
             .chain(menu.then(|| self.menu_button()))
             .collect();
-        let grouped = |buttons: Vec<View<M>>| (!buttons.is_empty()).then(|| small_capsule(buttons));
+        let grouped = |buttons: Vec<View<M>>| (!buttons.is_empty()).then(|| capsule(buttons));
         let large = page
             .title
             .clone()

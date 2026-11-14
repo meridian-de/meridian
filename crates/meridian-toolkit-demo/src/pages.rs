@@ -469,10 +469,16 @@ fn buttons() -> Vec<View<Message>> {
         capsule([
             pressed(
                 "Search",
-                icon_button("system-search-symbolic", "Search").flat(),
+                icon_button("system-search-symbolic", "Search")
+                    .flat()
+                    .small(),
             ),
-            pressed("Copy", icon_button("edit-copy-symbolic", "Copy").flat(),),
-        ]),
+            pressed(
+                "Copy",
+                icon_button("edit-copy-symbolic", "Copy").flat().small()
+            ),
+        ])
+        .align(Align::Start, Align::Center),
     ]
     .spacing(12.0);
     vec![

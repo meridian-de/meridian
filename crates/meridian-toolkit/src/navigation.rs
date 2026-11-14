@@ -27,9 +27,9 @@ const LIST_RADIUS: f32 = 7.0;
 const STATUS_ICON: f32 = 64.0;
 const STATUS_SPACING: f32 = 12.0;
 const STATUS_WIDTH: f32 = 360.0;
-pub(crate) const CAPSULE_ROOM: f32 = 4.0;
-pub(crate) const SMALL_CAPSULE_ROOM: f32 = 3.0;
-const CAPSULE_RADIUS: f32 = crate::button::REGULAR / 2.0 + CAPSULE_ROOM;
+const TABS_ROOM: f32 = 4.0;
+const TABS_RADIUS: f32 = crate::button::REGULAR / 2.0 + TABS_ROOM;
+pub(crate) const CAPSULE_ROOM: f32 = 3.0;
 const TAB_HEIGHT: f32 = crate::button::REGULAR;
 const TAB_LEAST: f32 = 120.0;
 const TAB_MOST: f32 = 220.0;
@@ -209,16 +209,11 @@ pub fn large_title<M>(title: impl Into<String>) -> View<M> {
         .into()
 }
 
-/// Buttons together on a capsule of glass, floating over a page.
+/// Small buttons together on a capsule of glass floating over a page, as
+/// on a window's toolbar: as tall as a button at the regular size.
 pub fn capsule<M>(buttons: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
     crate::overlay![crate::row(buttons).margin(Sides::all(CAPSULE_ROOM))]
-        .radius(CAPSULE_RADIUS)
-        .part(Tier::Bar)
-}
-
-pub(crate) fn small_capsule<M>(buttons: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
-    crate::overlay![crate::row(buttons).margin(Sides::all(SMALL_CAPSULE_ROOM))]
-        .radius(crate::button::SMALL / 2.0 + SMALL_CAPSULE_ROOM)
+        .radius(crate::button::SMALL / 2.0 + CAPSULE_ROOM)
         .part(Tier::Bar)
 }
 
@@ -243,7 +238,10 @@ pub fn view_switcher<M: 'static>(
                 .into()
         })
         .collect();
-    capsule(tabs).role(Role::TabList)
+    // Its tabs are buttons at the regular size.
+    capsule(tabs)
+        .radius(crate::button::REGULAR / 2.0 + CAPSULE_ROOM)
+        .role(Role::TabList)
 }
 
 /// Documents open side by side as tabs on a capsule along the top, each
@@ -300,9 +298,9 @@ pub fn tab_bar<M: Clone + 'static>(
         })
         .collect();
     crate::overlay![
-        scroll(Axis::Across, crate::row(tabs).spacing(4.0)).margin(Sides::all(CAPSULE_ROOM))
+        scroll(Axis::Across, crate::row(tabs).spacing(4.0)).margin(Sides::all(TABS_ROOM))
     ]
-    .radius(CAPSULE_RADIUS)
+    .radius(TABS_RADIUS)
     .part(Tier::Bar)
     .role(Role::TabList)
     .align(Align::Fill, Align::Start)
@@ -344,9 +342,9 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
             Axis::Across,
             crate::row(steps).spacing(2.0).reveals(last, generation)
         )
-        .margin(Sides::all(CAPSULE_ROOM))
+        .margin(Sides::all(TABS_ROOM))
     ]
-    .radius(CAPSULE_RADIUS)
+    .radius(TABS_RADIUS)
     .part(Tier::Bar)
     .accessible_name(gettext("Location"))
 }
