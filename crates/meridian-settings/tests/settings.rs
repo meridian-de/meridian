@@ -2295,10 +2295,18 @@ mod behaviour {
     const CPU: i32 = 1214;
     const VRAM: i32 = 1269;
 
+    fn wait_priority_rows(settings: &Settings) {
+        const ON: [u8; 3] = [0x35, 0x84, 0xE4];
+        wait_until("the CPU and VRAM rows", || {
+            settings.pixel(SWITCH_X - 12, CPU) == ON
+        });
+    }
+
     #[test]
     fn cpu_not_prioritized_for_the_focused_app() {
         let settings = Settings::start(Session::builder().size(1600, 1400).cgroups()).tall(1370);
         settings.open(Page::Behaviour);
+        wait_priority_rows(&settings);
         settings.click(SWITCH_X, CPU);
         settings.wait_value(BEHAVIOUR, "cpu-for-focused-app", "false");
     }
@@ -2307,6 +2315,7 @@ mod behaviour {
     fn vram_not_prioritized_for_the_focused_app() {
         let settings = Settings::start(Session::builder().size(1600, 1400).cgroups()).tall(1370);
         settings.open(Page::Behaviour);
+        wait_priority_rows(&settings);
         settings.click(SWITCH_X, VRAM);
         settings.wait_value(BEHAVIOUR, "vram-for-focused-app", "false");
     }
