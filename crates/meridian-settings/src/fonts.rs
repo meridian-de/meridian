@@ -304,12 +304,10 @@ impl Page for Fonts {
             row![
                 button(gettext("Cancel"))
                     .large()
-                    .pill()
                     .on_press(Shown::Fonts(Message::Cancel))
                     .key("cancel"),
                 button(gettext("Select"))
                     .large()
-                    .pill()
                     .suggested()
                     .on_press(Shown::Fonts(Message::Choose))
                     .key("select"),

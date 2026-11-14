@@ -26,7 +26,7 @@ enum Kind {
 }
 
 /// A button, from [`button`] or [`icon_button`]: plain, at the regular
-/// size, with rounded corners, until told otherwise.
+/// size and with round ends until told otherwise.
 #[must_use]
 pub struct Button<M> {
     view: View<M>,
@@ -34,7 +34,7 @@ pub struct Button<M> {
     on_glass: bool,
     large: bool,
     small: bool,
-    pill: bool,
+    rounded: bool,
     square: bool,
 }
 
@@ -71,7 +71,7 @@ impl<M> Button<M> {
             on_glass: false,
             large: false,
             small: false,
-            pill: false,
+            rounded: false,
             square,
         }
         .shaped()
@@ -134,9 +134,14 @@ impl<M> Button<M> {
         .shaped()
     }
 
-    /// Its ends round, as a capsule or, showing a symbol, a circle.
-    pub fn pill(self) -> Self {
-        Self { pill: true, ..self }.shaped()
+    /// Its corners rounded short of its ends, as a rounded rectangle or,
+    /// showing a symbol, a rounded square.
+    pub fn rounded(self) -> Self {
+        Self {
+            rounded: true,
+            ..self
+        }
+        .shaped()
     }
 
     fn shaped(self) -> Self {
@@ -147,7 +152,7 @@ impl<M> Button<M> {
         } else {
             (REGULAR, REGULAR_RADIUS)
         };
-        let radius = if self.pill { height / 2.0 } else { radius };
+        let radius = if self.rounded { radius } else { height / 2.0 };
         let square = self.square;
         let width = if square { height } else { 0.0 };
         let shaped = self.least(width, height).radius(radius);
@@ -230,12 +235,14 @@ mod tests {
     }
 
     #[test]
-    fn a_large_pill_has_round_ends_and_a_symbol_s_button_is_square() {
-        let pill = View::from(button::<()>("Call").large().pill());
-        assert_eq!(pill.layout.least[1], 44.0);
-        assert_eq!(pill.look.radii, [22.0; 4]);
+    fn a_button_has_round_ends_unless_rounded_short_of_them() {
+        let large = View::from(button::<()>("Call").large());
+        assert_eq!(large.layout.least[1], 44.0);
+        assert_eq!(large.look.radii, [22.0; 4]);
         let symbol = View::from(icon_button::<()>("edit-symbolic", "Edit"));
         assert_eq!(symbol.layout.least, [34.0, 34.0]);
-        assert_eq!(symbol.look.radii, [9.0; 4]);
+        assert_eq!(symbol.look.radii, [17.0; 4]);
+        let rounded = View::from(icon_button::<()>("edit-symbolic", "Edit").rounded());
+        assert_eq!(rounded.look.radii, [9.0; 4]);
     }
 }

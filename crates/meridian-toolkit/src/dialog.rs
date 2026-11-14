@@ -459,7 +459,7 @@ pub fn banner<M>(text: impl Into<String>, action: Option<(String, M)>) -> View<M
                 .wrap()
                 .align(Align::Start, Align::Center)
                 .expand(true, false),
-            ..action.map(|(text, pressed)| button(text).pill().on_press(pressed).key("action")),
+            ..action.map(|(text, pressed)| button(text).on_press(pressed).key("action")),
         ]
         .spacing(12.0)
         .margin(Sides {

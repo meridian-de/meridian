@@ -391,7 +391,6 @@ impl Card {
         }
         let deny = button(self.deny.clone())
             .large()
-            .pill()
             .on_glass()
             .on_press(Message::Answer(id, false))
             // A question about what an app may do opens on the answer that
@@ -401,7 +400,6 @@ impl Card {
         let grantable = self.grantable();
         let grant = button(self.grant.clone())
             .large()
-            .pill()
             .on_glass()
             .suggested()
             .sensitive(grantable)

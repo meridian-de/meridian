@@ -275,13 +275,11 @@ impl Card {
         let typing = question.typed != Typed::Nothing;
         let cancel = button(cancel_text)
             .large()
-            .pill()
             .on_glass()
             .on_press(Message::Leave(asked.clone()))
             .key("cancel");
         let answer = button(answer_text)
             .large()
-            .pill()
             .on_glass()
             .on_press(Message::Answer(asked.clone()))
             .key("answer");

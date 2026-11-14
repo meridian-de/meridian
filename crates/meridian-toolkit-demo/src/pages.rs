@@ -219,7 +219,6 @@ impl Demo {
             if self.revealed { "Hide" } else { "Show" },
         )
         .flat()
-        .pill()
         .on_press(Message::Reveal);
         let fields = boxed_list(
             false,
@@ -449,43 +448,30 @@ fn buttons() -> Vec<View<Message>> {
         ],
     )
     .grid_spacing(12.0, 12.0);
-    let shapes = columns(
+    let sizes = columns(
         2,
         [
-            pressed("Pill", button("Pill").pill()),
-            pressed("Large", button("Large").large()),
-            pressed(
-                "Large pill",
-                button("Large Pill").large().pill().suggested(),
-            ),
+            pressed("Small", button("Small").small()),
+            pressed("Regular", button("Regular")),
+            pressed("Large", button("Large").large().suggested()),
             button("Insensitive").sensitive(false).into(),
         ],
     )
     .grid_spacing(12.0, 12.0);
     let symbols = row![
-        pressed("Edit", icon_button("document-edit-symbolic", "Edit").pill()),
-        pressed("Add", icon_button("list-add-symbolic", "Add").pill()),
-        pressed(
-            "Send",
-            icon_button("go-up-symbolic", "Send").suggested().pill()
-        ),
+        pressed("Edit", icon_button("document-edit-symbolic", "Edit")),
+        pressed("Add", icon_button("list-add-symbolic", "Add")),
+        pressed("Send", icon_button("go-up-symbolic", "Send").suggested()),
         pressed(
             "Remove",
-            icon_button("user-trash-symbolic", "Remove")
-                .destructive()
-                .pill()
+            icon_button("user-trash-symbolic", "Remove").destructive()
         ),
         capsule([
             pressed(
                 "Search",
-                icon_button("system-search-symbolic", "Search")
-                    .flat()
-                    .pill(),
+                icon_button("system-search-symbolic", "Search").flat(),
             ),
-            pressed(
-                "Copy",
-                icon_button("edit-copy-symbolic", "Copy").flat().pill(),
-            ),
+            pressed("Copy", icon_button("edit-copy-symbolic", "Copy").flat(),),
         ]),
     ]
     .spacing(12.0);
@@ -495,7 +481,7 @@ fn buttons() -> Vec<View<Message>> {
             "The suggested button is the one most asked for; the destructive one loses something.",
             [kinds.into()],
         ),
-        group("Shapes and Sizes", "", [shapes.into()]),
+        group("Sizes", "", [sizes.into()]),
         group(
             "Symbols",
             "A symbol alone, or several together on a capsule floating over a page.",

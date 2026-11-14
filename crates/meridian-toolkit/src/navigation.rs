@@ -57,7 +57,6 @@ pub fn navigation<M: 'static>(
                 return page;
             }
             let button = icon_button("go-previous-symbolic", gettext("Back"))
-                .pill()
                 .on_press(back(at))
                 .align(Align::Start, Align::Start)
                 .margin(Sides::all(CORNER_ROOM));
@@ -235,7 +234,7 @@ pub fn view_switcher<M: 'static>(
         .enumerate()
         .map(|(at, name)| {
             let name: String = name.into();
-            let tab = button(name.clone()).pill().on_press(choose(at));
+            let tab = button(name.clone()).on_press(choose(at));
             let tab = if at == chosen { tab } else { tab.flat() };
             tab.role(Role::Tab)
                 .accessible_name(name)
@@ -265,7 +264,6 @@ pub fn tab_bar<M: Clone + 'static>(
             let title: String = title.into();
             let closing = icon_button("window-close-symbolic", gettext("Close"))
                 .flat()
-                .pill()
                 .least(TAB_CLOSE, TAB_CLOSE)
                 .on_press(close(at))
                 .align(Align::End, Align::Center);
@@ -339,7 +337,7 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
             _ => button(crumb.name.clone()),
         };
         let step = if at == last { step } else { step.flat() };
-        steps.push(step.pill().on_press(crumb.open).key(at).into());
+        steps.push(step.on_press(crumb.open).key(at).into());
     }
     crate::overlay![
         scroll(

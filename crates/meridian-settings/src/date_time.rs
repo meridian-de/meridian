@@ -539,7 +539,6 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
         time.key("time"),
         button(gettext("Set"))
             .large()
-            .pill()
             .suggested()
             .on_press(Shown::DateTime(Message::Set))
             .key("set"),

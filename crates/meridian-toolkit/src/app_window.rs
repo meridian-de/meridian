@@ -156,7 +156,7 @@ impl<M> Page<M> {
     /// capsule with them and the main menu where that is beside them.
     #[must_use]
     pub fn action(mut self, button: Button<M>) -> Self {
-        self.actions.push(button.flat().pill().small().into());
+        self.actions.push(button.flat().small().into());
         self
     }
 }
@@ -278,7 +278,6 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     fn sidebar_button(&self) -> View<M> {
         icon_button("sidebar-show-symbolic", gettext("Show Sidebar"))
             .flat()
-            .pill()
             .small()
             .on_press((self.told)(AppWindowMessage::Sidebar))
             .key("sidebar")
@@ -289,7 +288,6 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let told = &self.told;
         let button = icon_button("open-menu-symbolic", gettext("Main Menu"))
             .flat()
-            .pill()
             .small()
             .on_press(told(AppWindowMessage::Menu(true)))
             .key("menu");
@@ -387,7 +385,6 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let back_button = back.clone().map(|back| {
             icon_button("go-previous-symbolic", gettext("Back"))
                 .flat()
-                .pill()
                 .small()
                 .on_press(back)
                 .key("back")

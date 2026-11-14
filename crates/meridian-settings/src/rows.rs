@@ -355,7 +355,6 @@ pub fn pill(text: String, kind: Pill) -> View<Message> {
 pub fn row_button(icon: &str, tooltip: &str, pressed: Message) -> View<Message> {
     icon_button(icon, tooltip)
         .flat()
-        .pill()
         .on_press(pressed)
         .key(icon.to_owned())
         .into()

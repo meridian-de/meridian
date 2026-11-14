@@ -232,7 +232,6 @@ pub fn button(
 ) -> View<Message> {
     let button = meridian_toolkit::button(text)
         .large()
-        .pill()
         .on_glass()
         .sensitive(sensitive)
         .on_press(pressed);
