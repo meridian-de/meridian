@@ -787,6 +787,7 @@ fn place(
                     .radii
                     .map(|radius| f64::from(radius) * stretch.0.min(stretch.1)),
                 opacity: shape.opacity * alpha,
+                fade: 0.0,
             }
         })
         .collect();
@@ -840,7 +841,7 @@ fn encode(
             size,
             (0.0, 0.0),
             (size.w, size.h),
-            [0.0; 4],
+            ([0.0; 4], 0.0),
             Contrast::None,
             0.0,
             1.0,

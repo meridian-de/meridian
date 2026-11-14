@@ -25,7 +25,7 @@ use crate::{
     preferences::{ButtonLayout, WindowButton},
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
-    view::{Align, Fill, Side, Sides, TITLE_FONT, View, Widget, empty, label},
+    view::{Align, Fill, Paint, Side, Sides, TITLE_FONT, View, Widget, empty, label},
     window_buttons::window_buttons,
 };
 
@@ -36,6 +36,7 @@ const FADE: f32 = 12.0;
 pub const UNDER_TOOLBAR: f32 = TOOLBAR + FADE;
 /// The share of the toolbar the page's color covers whole before it fades.
 const SOLID: f32 = 0.6;
+const VEIL: f32 = 0.7;
 const CAPSULE: f32 = crate::button::SMALL + 2.0 * crate::navigation::SMALL_CAPSULE_ROOM;
 const TOOLBAR_SIDES: f32 = 12.0;
 const TOOLBAR_SPACING: f32 = 8.0;
@@ -425,21 +426,37 @@ impl<M: Clone + 'static> Chrome<'_, M> {
 }
 
 fn band<M>() -> View<M> {
-    crate::column![
-        empty().least(0.0, TOOLBAR * SOLID).fill(paint::WINDOW),
-        empty()
-            .least(0.0, TOOLBAR * (1.0 - SOLID) + FADE)
-            .styled(|look, style| {
-                let page = style.dialog.background;
-                look.fill = Some(Fill::Gradient {
-                    top: page,
-                    bottom: alpha(page, 0.0),
+    let height = TOOLBAR + FADE;
+    let veiled = |style: &meridian_style::Style| if style.glass { VEIL } else { 1.0 };
+    crate::overlay![
+        empty().least(0.0, height).styled(move |look, style| {
+            if style.glass {
+                look.glass = Some(crate::view::Glass {
+                    fade: height - TOOLBAR * SOLID,
+                    ..controls::tier_glass(style, Tier::Bar)
                 });
-            }),
+            }
+        }),
+        crate::column![
+            empty()
+                .least(0.0, TOOLBAR * SOLID)
+                .styled(move |look, style| {
+                    let page = style.dialog.background;
+                    look.fill = Some(Fill::Paint(Paint::Color(alpha(page, veiled(style)))));
+                }),
+            empty()
+                .least(0.0, TOOLBAR * (1.0 - SOLID) + FADE)
+                .styled(move |look, style| {
+                    let page = style.dialog.background;
+                    look.fill = Some(Fill::Gradient {
+                        top: alpha(page, veiled(style)),
+                        bottom: alpha(page, 0.0),
+                    });
+                }),
+        ],
     ]
     .align(Align::Fill, Align::Start)
     .hidden_from_access()
-    .into()
 }
 
 impl AppWindow {

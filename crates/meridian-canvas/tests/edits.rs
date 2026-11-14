@@ -89,6 +89,7 @@ fn every_kind() -> Vec<Edit> {
             opacity: 1.0,
             contrast: Contrast::Light,
             frost: 6,
+            fade: 12.0,
         }),
         NodeData::Text(Text {
             origin: Point { x: 10.0, y: 20.0 },
@@ -378,6 +379,7 @@ fn past_their_limits() -> Vec<Edit> {
             opacity: -1.0,
             contrast: Contrast::Dark,
             frost: 0,
+            fade: nan,
         }),
         NodeData::Text(Text {
             origin: Point { x: nan, y: nan },

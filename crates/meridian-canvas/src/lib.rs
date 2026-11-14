@@ -278,6 +278,9 @@ pub struct Glass {
     pub contrast: Contrast,
     /// From 1, a little blurred, to [`limits::FROST`].
     pub frost: u8,
+    /// How far up from its bottom edge it fades out, so that what is under
+    /// it shows sharp again below; 0 for a sharp edge.
+    pub fade: f32,
 }
 
 /// What goes over glass, which what shows through is kept apart from.

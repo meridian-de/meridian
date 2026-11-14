@@ -169,6 +169,7 @@ impl Resize {
         let least = self.times.0.min(self.times.1);
         pane.placed.rect = self.exact(pane.placed.rect);
         pane.placed.radii = pane.placed.radii.map(|radius| radius * least);
+        pane.placed.fade *= self.times.1;
         let rect = pane.shape.rect.to_f64();
         pane.shape.rect = Rectangle::<f64, Logical>::new(
             (
@@ -412,6 +413,7 @@ fn stretched(
     for pane in &mut canvas.glass {
         pane.placed.rect = resize.exact(pane.placed.rect);
         pane.placed.radii = pane.placed.radii.map(|radius| radius * least);
+        pane.placed.fade *= stretch.y;
     }
     let margin = crate::scene::texel_margin((stretch.x, stretch.y));
     let look = Look {
@@ -1381,6 +1383,7 @@ fn pane(id: Id, glass: &Glass, placing: Placing, spot: Spot) -> Option<GlassPane
                 radii.bottom_left,
             ],
             opacity: glass.opacity,
+            fade: f64::from(glass.fade) * placing.scale.1 * spot.scale.y,
         },
         contrast: match glass.contrast {
             CanvasContrast::None => Contrast::None,
@@ -2744,6 +2747,7 @@ mod tests {
             opacity: 1.0,
             contrast: meridian_canvas::Contrast::None,
             frost: 1,
+            fade: 0.0,
         });
         let start = Instant::now();
         let mut spinning = card(0.0, vec![(60, spinner)]);

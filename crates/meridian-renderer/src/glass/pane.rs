@@ -60,6 +60,9 @@ pub struct Placed {
     /// flares out past the side along the edge above or below it.
     pub radii: [f64; 4],
     pub opacity: f32,
+    /// How far up from its bottom edge it fades out, in the output's
+    /// pixels.
+    pub fade: f64,
 }
 
 impl Placed {
@@ -81,7 +84,8 @@ impl Placed {
         let left = (rect.loc.x + top_left.max(bottom_left)).ceil();
         let top = (rect.loc.y + top_left.max(top_right)).ceil();
         let right = (rect.loc.x + rect.size.w - top_right.max(bottom_right)).floor();
-        let bottom = (rect.loc.y + rect.size.h - bottom_left.max(bottom_right)).floor();
+        let bottom =
+            (rect.loc.y + rect.size.h - bottom_left.max(bottom_right).max(self.fade)).floor();
         (right > left && bottom > top).then(|| {
             Rectangle::new(
                 (left as i32, top as i32).into(),
@@ -122,7 +126,7 @@ impl Pane {
             self.area.size.to_f64(),
             (origin.x, origin.y),
             (size.w, size.h),
-            self.shape.radii,
+            (self.shape.radii, self.shape.fade),
             self.contrast,
             self.clarity,
             self.white,
@@ -180,13 +184,13 @@ impl Pane {
 }
 
 /// What glass.frag takes, all in the blur's pixels: its size, where the
-/// shape is on it and how its corners round; how clear it is, and where SDR
-/// white is in its light.
+/// shape is on it, how its corners round and how far up it fades out; how
+/// clear it is, and where SDR white is in its light.
 pub fn pane_params(
     blur: crate::geometry::Size<f64, Physical>,
     origin: (f64, f64),
     size: (f64, f64),
-    radii: [f64; 4],
+    (radii, fade): ([f64; 4], f64),
     contrast: Contrast,
     clarity: f32,
     white: f32,
@@ -201,6 +205,7 @@ pub fn pane_params(
         shape_origin: [origin.0 as f32, origin.1 as f32],
         shape_size: [size.0 as f32, size.1 as f32],
         radii: radii.map(|radius| radius as f32),
+        fade: fade as f32,
         contrast,
         clarity,
         white,
@@ -216,6 +221,7 @@ mod tests {
             rect: Rectangle::new((0.0, 0.0).into(), (size, size).into()),
             radii: [radius; 4],
             opacity,
+            fade: 0.0,
         }
     }
 
@@ -225,6 +231,7 @@ mod tests {
             rect: Rectangle::new((100.0, 0.0).into(), (400.0, 32.0).into()),
             radii: [-12.0, -12.0, 12.0, 12.0],
             opacity: 1.0,
+            fade: 0.0,
         };
         assert_eq!(
             flared.extent(),
@@ -242,6 +249,7 @@ mod tests {
             rect: Rectangle::new((10.5, 20.0).into(), (400.0, 300.0).into()),
             radii: [24.0, 24.0, 0.0, 0.0],
             opacity: 1.0,
+            fade: 0.0,
         };
         let inside = shape.inside().expect("an inside");
         // Rounded at the top, square below: in by the top corners at the
@@ -255,6 +263,7 @@ mod tests {
             rect: Rectangle::new((100.0, 0.0).into(), (400.0, 32.0).into()),
             radii: [-12.0, -12.0, 12.0, 12.0],
             opacity: 1.0,
+            fade: 0.0,
         };
         // Flared at the top, its top corners are square.
         assert_eq!(

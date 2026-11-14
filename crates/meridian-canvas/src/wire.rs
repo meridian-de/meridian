@@ -414,6 +414,7 @@ impl Writer<'_> {
                 } else {
                     glass.frost
                 });
+                self.length(glass.fade);
             }
             NodeData::Text(text) => {
                 self.u8(TEXT);
@@ -1043,12 +1044,14 @@ impl Reader<'_, '_> {
         if !(1..=limits::FROST).contains(&frost) {
             return Err("a frost is out of bounds");
         }
+        let fade = self.length()?;
         Ok(Glass {
             rect,
             radii,
             opacity,
             contrast,
             frost,
+            fade,
         })
     }
 

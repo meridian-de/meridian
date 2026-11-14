@@ -303,6 +303,9 @@ pub struct Glass {
     pub frost: u8,
     pub contrast: Contrast,
     pub opacity: f32,
+    /// How far up from its bottom edge it fades out, so that what is under
+    /// it shows sharp again below; 0 for a sharp edge.
+    pub fade: f32,
 }
 
 /// A shadow of a view's rounded rectangle, as CSS's box-shadow has it.

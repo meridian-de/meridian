@@ -591,6 +591,7 @@ pub(crate) fn tier_glass(style: &Style, tier: Tier) -> Glass {
         frost: style.glass(tier).frost,
         contrast: contrast(style),
         opacity: 1.0,
+        fade: 0.0,
     }
 }
 

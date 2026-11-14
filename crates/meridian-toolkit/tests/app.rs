@@ -4939,6 +4939,7 @@ impl Component for GlassPane {
             frost: 4,
             contrast: meridian_toolkit::canvas::Contrast::Light,
             opacity: 1.0,
+            fade: 0.0,
         });
         vec![window("main", options, content)]
     }
@@ -5007,6 +5008,7 @@ impl Component for GlassOverHalves {
                 frost: 3,
                 contrast: meridian_toolkit::canvas::Contrast::None,
                 opacity: 1.0,
+                fade: 0.0,
             });
         let content = overlay![
             row![

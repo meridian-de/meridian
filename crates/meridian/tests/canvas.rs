@@ -1395,6 +1395,7 @@ fn pane() -> NodeData {
         opacity: 1.0,
         contrast: Contrast::None,
         frost: 4,
+        fade: 0.0,
     })
 }
 

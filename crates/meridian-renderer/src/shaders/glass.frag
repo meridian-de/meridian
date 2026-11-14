@@ -13,6 +13,8 @@ uniform vec2 shape_size;
 // Top left, top right, bottom right, bottom left. A negative one flares out
 // past the side along the edge above or below it.
 uniform vec4 radii;
+// How far up from its bottom edge it fades out; 0 for a sharp edge.
+uniform float fade;
 // 0 for none, 1 for dark, 2 for light.
 uniform float contrast;
 // How clear the glass is, from 0 for frosted to 1 for as clear as it gets.
@@ -112,7 +114,9 @@ void main() {
     // Clear of the corners: all is glass.
     color = to_encoded(color) * alpha;
 #else
-    color = to_encoded(color) * alpha * shape_coverage(pixel - shape_origin);
+    vec2 p = pixel - shape_origin;
+    float faded = fade > 0.0 ? smoothstep(0.0, fade, shape_size.y - p.y) : 1.0;
+    color = to_encoded(color) * alpha * shape_coverage(p) * faded;
 #endif
 
     gl_FragColor = dithered(debug_tinted(color));

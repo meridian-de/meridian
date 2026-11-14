@@ -872,6 +872,7 @@ impl Drawing<'_> {
                 opacity: glass.opacity,
                 contrast: glass.contrast,
                 frost: glass.frost,
+                fade: glass.fade,
             })
         });
         let background =
@@ -1872,6 +1873,7 @@ mod tests {
                 frost: 3,
                 contrast: Contrast::None,
                 opacity: 1.0,
+                fade: 0.0,
             })
             .box_shadow(BoxShadow {
                 offset: Point { x: 0.0, y: 2.0 },
