@@ -793,12 +793,29 @@ impl Drawing<'_> {
         let folds = Folds::of(node, drawn);
         let glided = self.scroll(node);
         if cuts(node) {
+            // What its own group held goes into the cut one: a node is in
+            // one group at a time.
+            if node.sent.cut.is_none()
+                && !node.sent.children.is_empty()
+                && let Some((group, _)) = node.sent.group
+            {
+                self.edits.push(Edit::Children {
+                    group,
+                    children: Vec::new(),
+                });
+                node.sent.children.clear();
+            }
             let own = cut.len();
             self.children(node, drawn, &folds, &mut cut);
             self.departing(node, own, &folds, &mut cut);
             children.push(self.cut(node, cut));
             self.bar(node, glided, children);
         } else {
+            // A cut group it no longer has lets go of what it held.
+            if let Some((id, _)) = node.sent.cut.take() {
+                node.sent.cut_children.clear();
+                self.destroy(id);
+            }
             let own = children.len();
             self.children(node, drawn, &folds, children);
             self.departing(node, own, &folds, children);
@@ -3475,5 +3492,28 @@ mod tests {
             tree.get(group).unwrap().children(),
             canvas.root.sent.children
         );
+    }
+
+    #[test]
+    fn a_clipped_view_keeps_what_it_holds_as_its_shadow_comes_and_goes() {
+        // Cut and casting a shadow, it holds what it cuts in a group of its
+        // own; without the shadow, in its own group.
+        let card = |shadowed: bool| -> View<()> {
+            let card = crate::overlay![label("Held").key("held")]
+                .radius(15.0)
+                .clip();
+            if shadowed {
+                card.dialog()
+            } else {
+                card.fill([1.0; 4])
+            }
+        };
+        let mut canvas = Canvas::new(card(true));
+        let mut tree = Tree::<()>::default();
+        for shadowed in [true, false, true, false] {
+            for edit in canvas.draw(Some(card(shadowed))) {
+                tree.apply(edit, &mut Vec::new()).unwrap();
+            }
+        }
     }
 }
