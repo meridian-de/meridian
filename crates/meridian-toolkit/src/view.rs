@@ -321,6 +321,7 @@ pub(crate) struct Look {
     pub(crate) fill: Option<Fill>,
     pub(crate) hovered: Option<Fill>,
     pub(crate) pressed: Option<Fill>,
+    pub(crate) hovered_foreground: Option<Paint>,
     pub(crate) focused: Option<Fill>,
     pub(crate) focus_within: bool,
     pub(crate) ringless: bool,
@@ -366,6 +367,7 @@ impl Default for Look {
             foreground: None,
             fill: None,
             hovered: None,
+            hovered_foreground: None,
             pressed: None,
             focused: None,
             focus_within: false,
@@ -575,6 +577,7 @@ impl<M: 'static> Making<M> for InStyle<M> {
 impl Look {
     fn in_style(&mut self, style: &Style) {
         self.foreground = self.foreground.map(|paint| paint.in_style(style));
+        self.hovered_foreground = self.hovered_foreground.map(|paint| paint.in_style(style));
         for fill in [
             &mut self.fill,
             &mut self.hovered,
@@ -955,6 +958,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) cursor: Option<Cursor>,
     pub(crate) moves_window: bool,
     pub(crate) backdrop: bool,
+    pub(crate) reach: Sides,
     pub(crate) shut_by: Option<Swipe>,
     pub(crate) opens: Vec<(Swipe, Pulled)>,
     pub(crate) window: Option<WindowControl>,
@@ -1013,6 +1017,7 @@ impl<M> Default for Handlers<M> {
             cursor: None,
             moves_window: false,
             backdrop: false,
+            reach: Sides::default(),
             shut_by: None,
             opens: Vec::new(),
             window: None,
@@ -1840,6 +1845,16 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
+    /// What its labels and symbols are drawn in while the pointer is over
+    /// it, and while it is pressed.
+    #[must_use]
+    fn hovered_foreground(self, paint: impl Into<Paint>) -> Self {
+        self.with_view(move |view| {
+            let paint = paint.into();
+            view.looks(move |look| look.hovered_foreground = Some(paint))
+        })
+    }
+
     /// Its fill while it shows the focus.
     #[must_use]
     fn focused_fill(self, fill: impl Into<Fill>) -> Self {
@@ -2372,6 +2387,16 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     fn inert(self) -> Self {
         self.with_view(move |mut view| {
             view.handlers.inert = true;
+            view
+        })
+    }
+
+    /// Takes the pointer and presses `beyond` its edges as well, for a
+    /// target smaller than a pointer or a finger is sure to hit.
+    #[must_use]
+    fn reach(self, beyond: Sides) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.reach = beyond;
             view
         })
     }

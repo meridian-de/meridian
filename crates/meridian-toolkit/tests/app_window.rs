@@ -102,8 +102,19 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
             run_until("closed by its keys", || app.with(|kit| kit.closes) == 2);
             let room = app.with(|kit| kit.window.room());
             assert!(room.right > 0.0, "no buttons at the window's end");
-            // Its close button is last, in the corner.
-            compositor.click(50 + 700 - 8 - 4 - 17, 50 + 8 + 4 + 17);
+            // Its close button is last, in the corner: a circle 14 wide in
+            // a row 28 tall, 8 in from the window's edges.
+            let close = (700 - 8 - 7, 8 + 14);
+            compositor.move_pointer(50 + close.0, 50 + close.1);
+            run_until("close turning red under the pointer", || {
+                let [red, green, blue] = pixel(close.0 + 4, close.1 - 3);
+                red > green.saturating_add(80) && red > blue.saturating_add(80)
+            });
+            run_until("its symbol white under the pointer", || {
+                pixel(close.0, close.1).iter().all(|&channel| channel > 200)
+            });
+            // Taken a little below the circle, in the row it stands in.
+            compositor.click(50 + close.0, 50 + close.1 + 10);
             run_until("closed by its button", || app.with(|kit| kit.closes) == 3);
 
             compositor.chord(&["Control_L", "Shift_L", "slash"]);

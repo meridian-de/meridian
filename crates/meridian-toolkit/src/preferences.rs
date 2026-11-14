@@ -3,17 +3,14 @@
 //! measured as apps' own windows of settings are.
 
 use crate::Widget;
-use crate::i18n::gettext;
 use gio::prelude::*;
 use meridian_style::DIM;
 
 use crate::paint;
 
 use crate::access::Role;
-use crate::surface::WindowState;
 use crate::view::{
-    Align, Axis, HEADING_FONT, Paint, Sides, View, WindowControl, column, empty, icon, label, row,
-    scroll,
+    Align, Axis, HEADING_FONT, Paint, Sides, View, column, empty, icon, label, row, scroll,
 };
 
 const WM_PREFERENCES: &str = "org.gnome.desktop.wm.preferences";
@@ -25,9 +22,6 @@ const PORTAL_SETTINGS: &str = "org.freedesktop.portal.Settings";
 /// How tall a header bar is, and how far its buttons are from its ends.
 pub const HEADER_BAR: f32 = 47.0;
 const HEADER_SIDES: f32 = 12.0;
-const WINDOW_BUTTON: f32 = 24.0;
-const WINDOW_BUTTONS_SPACING: f32 = 13.0;
-const WINDOW_BUTTON_ICON: f32 = 16.0;
 
 /// A page in the sidebar: this tall, this round, this far apart and from
 /// the sidebar's sides; its icon this far in and its title after it.
@@ -153,50 +147,6 @@ impl ButtonLayout {
             }
         });
     }
-}
-
-/// The window's `buttons`, closing it telling `close`; the maximize button
-/// shows that it restores while the window is maximized, and is left out
-/// where the compositor offers no maximizing.
-pub fn window_buttons<M: Clone>(
-    buttons: &[WindowButton],
-    state: WindowState,
-    close: &M,
-) -> View<M> {
-    let shown = buttons
-        .iter()
-        .filter(|&&button| button != WindowButton::Maximize || !state.no_maximize);
-    row(shown.map(|&button| {
-        let (name, called, pressed) = match button {
-            WindowButton::Minimize => ("window-minimize-symbolic", gettext("Minimize"), None),
-            WindowButton::Maximize if state.maximized => {
-                ("window-restore-symbolic", gettext("Restore"), None)
-            }
-            WindowButton::Maximize => ("window-maximize-symbolic", gettext("Maximize"), None),
-            WindowButton::Close => (
-                "window-close-symbolic",
-                gettext("Close"),
-                Some(close.clone()),
-            ),
-        };
-        let shown =
-            crate::overlay![icon(name, WINDOW_BUTTON_ICON).align(Align::Center, Align::Center)]
-                .accessible_name(called)
-                .least(WINDOW_BUTTON, WINDOW_BUTTON)
-                .radius(WINDOW_BUTTON / 2.0)
-                .fill(Paint::Current(0.1))
-                .hovered_fill(Paint::Current(0.15))
-                .pressed_fill(Paint::Current(0.3))
-                .align(Align::Center, Align::Center)
-                .key(name);
-        match (button, pressed) {
-            (_, Some(pressed)) => shown.on_press(pressed),
-            (WindowButton::Minimize, None) => shown.on_press_window(WindowControl::Minimize),
-            _ => shown.on_press_window(WindowControl::Maximize),
-        }
-    }))
-    .spacing(WINDOW_BUTTONS_SPACING)
-    .into()
 }
 
 /// A bar across the top of a pane that moves the window: `title` in its

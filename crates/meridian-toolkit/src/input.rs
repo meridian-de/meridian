@@ -633,8 +633,12 @@ impl Frame {
     }
 
     fn covers<M>(self, node: &Node<M>, at: (f32, f32)) -> bool {
+        let reach = node.handlers.reach;
         self.local(at).is_some_and(|(x, y)| {
-            x >= 0.0 && y >= 0.0 && x < node.place.width && y < node.place.height
+            x >= -reach.left
+                && y >= -reach.top
+                && x < node.place.width + reach.right
+                && y < node.place.height + reach.bottom
         })
     }
 

@@ -7,16 +7,17 @@ use std::{hash::Hash, rc::Rc};
 use crate::{
     about::{About, about_dialog},
     app::{Sender, Surface, window},
-    button::{REGULAR, icon_button},
+    button::icon_button,
     dialog::shade,
     display::Display,
     i18n::gettext,
     menu::{MenuItem, menu},
-    navigation::{CAPSULE_ROOM, CORNER_ROOM, capsule},
+    navigation::CORNER_ROOM,
     preferences::{ButtonLayout, WindowButton},
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
-    view::{Align, Side, Sides, View, Widget, WindowControl},
+    view::{Align, Side, Sides, View, Widget},
+    window_buttons::{CIRCLE, window_buttons},
 };
 
 /// What an app's window is told of, through the message of the app's own
@@ -115,7 +116,7 @@ impl AppWindow {
         let room = |buttons: &[WindowButton]| match self.shown_of(buttons).count() {
             0 => 0.0,
             #[expect(clippy::cast_precision_loss, reason = "at most three buttons")]
-            count => count as f32 * REGULAR + 2.0 * (CAPSULE_ROOM + CORNER_ROOM),
+            count => count as f32 * (CIRCLE + CORNER_ROOM) + 2.0 * CORNER_ROOM,
         };
         Sides {
             left: room(&self.layout.start),
@@ -176,12 +177,8 @@ impl AppWindow {
     ) -> Surface<M> {
         let told: Rc<dyn Fn(AppWindowMessage) -> M> = Rc::new(told);
         let corner = |buttons: &[WindowButton], align: Align| {
-            let shown: Vec<View<M>> = self
-                .shown_of(buttons)
-                .map(|button| self.window_button(button, &close))
-                .collect();
-            (!shown.is_empty()).then(|| {
-                capsule(shown)
+            (self.shown_of(buttons).next().is_some()).then(|| {
+                window_buttons(buttons, self.state, &close)
                     .align(align, Align::Start)
                     .margin(Sides::all(CORNER_ROOM))
             })
@@ -213,23 +210,6 @@ impl AppWindow {
         window(key, options, root)
             .on_close(close)
             .on_window_state(move |changed| state(AppWindowMessage::State(changed)))
-    }
-
-    fn window_button<M: Clone + 'static>(&self, button: WindowButton, close: &M) -> View<M> {
-        let (name, called) = match button {
-            WindowButton::Minimize => ("window-minimize-symbolic", gettext("Minimize")),
-            WindowButton::Maximize if self.state.maximized => {
-                ("window-restore-symbolic", gettext("Restore"))
-            }
-            WindowButton::Maximize => ("window-maximize-symbolic", gettext("Maximize")),
-            WindowButton::Close => ("window-close-symbolic", gettext("Close")),
-        };
-        let shown = icon_button(name, called).flat().pill().key(name);
-        match button {
-            WindowButton::Minimize => shown.on_press_window(WindowControl::Minimize).into(),
-            WindowButton::Maximize => shown.on_press_window(WindowControl::Maximize).into(),
-            WindowButton::Close => shown.on_press(close.clone()).into(),
-        }
     }
 
     fn all_shortcuts(&self) -> Vec<ShortcutSection> {

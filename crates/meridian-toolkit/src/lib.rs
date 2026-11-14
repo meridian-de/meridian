@@ -52,13 +52,14 @@ mod text_input;
 mod tree;
 mod view;
 mod widgets;
+mod window_buttons;
 
 pub use about::{About, about_dialog};
-pub use app_window::{AppWindow, AppWindowMessage};
 pub use access::Role;
 pub use app::{
     App, Component, Context, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
 };
+pub use app_window::{AppWindow, AppWindowMessage};
 pub use avatar::avatar;
 pub use button::{Button, button, icon_button};
 pub use controls::{
@@ -88,7 +89,7 @@ pub use outputs::Output;
 pub use picture::KeptPicture;
 pub use preferences::{
     ButtonLayout, HEADER_BAR, WindowButton, header_bar, preferences_dialog, preferences_group,
-    preferences_page, sidebar, sidebar_item, sidebar_title, window_buttons,
+    preferences_page, sidebar, sidebar_item, sidebar_title,
 };
 pub use program::Program;
 pub use rows::{
@@ -112,3 +113,4 @@ pub use view::{
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Pages, Row, Scroll, Stack};
+pub use window_buttons::window_buttons;

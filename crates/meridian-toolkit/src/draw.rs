@@ -16,7 +16,7 @@ use meridian_text::{FontData, Set, Spot, Typesetter};
 use crate::{
     entry::Field,
     tree::{self, Node, Place, Shown, Touched},
-    view::{self, Align, Axis, Look, Pictured, Segment, Slide, Trace},
+    view::{self, Align, Axis, Look, Paint, Pictured, Segment, Slide, Trace},
 };
 
 pub(crate) trait Fonts {
@@ -341,9 +341,7 @@ impl Drawing<'_> {
         }
         let group = *group;
         let inherited = self.foreground;
-        self.foreground = node
-            .look
-            .foreground
+        self.foreground = own_foreground(&node.look, node.touched)
             .map_or(inherited, |paint| paint.over(inherited));
         for child in node.children.iter_mut().filter(|child| child.sent.listed) {
             self.node(child, None);
@@ -649,7 +647,7 @@ impl Drawing<'_> {
             self.forget(dropped);
         }
         let inherited = self.foreground;
-        let own = node.look.foreground;
+        let own = own_foreground(&node.look, node.touched);
         self.foreground = own.map_or(inherited, |own| own.over(inherited));
         let mark = self.edits.len();
         let drawn = node.sent.group.is_some();
@@ -1364,6 +1362,12 @@ fn covered((width, height): (u32, u32), place: Place) -> Rect {
         width: shown_width,
         height: shown_height,
     }
+}
+
+fn own_foreground(look: &Look, touched: Touched) -> Option<Paint> {
+    look.hovered_foreground
+        .filter(|_| touched.hovered || touched.pressed)
+        .or(look.foreground)
 }
 
 fn filter(look: &Look, touched: Touched) -> Option<Filter> {
