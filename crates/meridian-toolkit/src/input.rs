@@ -113,6 +113,7 @@ pub(crate) struct Fingers {
     wheeled: Option<(NodeId, Vec<(Instant, f32)>)>,
     notched: (f32, f32),
     browsing: Option<Instant>,
+    rests: bool,
     clicked: Option<(Instant, (f32, f32))>,
     tapped: Option<(NodeId, Instant, (f32, f32))>,
     pub(crate) asks: Vec<WindowAsk>,
@@ -185,12 +186,18 @@ impl Fingers {
             _ => return None,
         };
         let scrolled = matches!(input, Input::Scroll { .. } | Input::ScrollEnded);
-        if left_tooltips(root, Frame::SURFACE, self.pointer) && !scrolled {
-            self.browsing = Some(now + TOOLTIP_BROWSING);
+        if self.rests {
+            let (showed, rests) = left_tooltips(root, Frame::SURFACE, self.pointer);
+            self.rests = rests;
+            if showed && !scrolled {
+                self.browsing = Some(now + TOOLTIP_BROWSING);
+            }
+        } else {
+            debug_assert!(!resting_in(root), "a view rests unknown to its surface");
         }
         let browsing = self.browsing.is_some_and(|until| now < until);
         let resting = Resting {
-            pointer: self.pointer,
+            at: self.pointer?,
             pressed,
             now,
             since: if browsing {
@@ -199,7 +206,11 @@ impl Fingers {
                 now
             },
         };
-        rested(root, Frame::SURFACE, &resting)
+        rested(root, Frame::SURFACE, &resting, &mut self.rests)
+    }
+
+    pub(crate) fn rests(&self) -> bool {
+        self.rests
     }
 
     fn respond<M: Clone>(
@@ -559,7 +570,7 @@ impl Fingers {
                 Held::Gesture { long, .. } => long,
                 _ => None,
             })
-            .chain(rested_long(root, now))
+            .chain(self.rests.then(|| rested_long(root, now)).flatten())
             .chain(
                 self.springing
                     .as_ref()
@@ -1628,46 +1639,69 @@ fn pointed<M>(node: &Node<M>, parent: Frame, pointer: Option<(f32, f32)>, told: 
     }
 }
 
-fn left_tooltips<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>) -> bool {
+fn left_tooltips<M>(
+    node: &mut Node<M>,
+    parent: Frame,
+    pointer: Option<(f32, f32)>,
+) -> (bool, bool) {
     let frame = parent.of(node);
     let mut showed = false;
     if node.handlers.tooltip.is_some() && !pointer.is_some_and(|at| frame.covers(node, at)) {
         showed = node.tooltip.take().is_some();
         node.rest = None;
     }
+    let mut rests = node.rest.is_some() || node.tooltip.is_some();
     let inner = frame.within(node);
     for child in &mut node.children {
-        showed |= left_tooltips(child, inner, pointer);
+        let (child_showed, child_rests) = left_tooltips(child, inner, pointer);
+        showed |= child_showed;
+        rests |= child_rests;
     }
-    showed
+    (showed, rests)
+}
+
+fn resting_in<M>(node: &Node<M>) -> bool {
+    node.rest.is_some() || node.tooltip.is_some() || node.children.iter().any(resting_in)
 }
 
 struct Resting {
-    pointer: Option<(f32, f32)>,
+    at: (f32, f32),
     pressed: bool,
     now: Instant,
     since: Instant,
 }
 
-fn rested<M>(node: &mut Node<M>, parent: Frame, resting: &Resting) -> Option<Instant> {
+fn rested<M>(
+    node: &mut Node<M>,
+    parent: Frame,
+    resting: &Resting,
+    rests: &mut bool,
+) -> Option<Instant> {
     let frame = parent.of(node);
+    if !frame.may_hold(node, resting.at) {
+        return None;
+    }
     let mut due = None;
-    if node.handlers.tooltip.is_some() && resting.pointer.is_some_and(|at| frame.covers(node, at)) {
+    if node.handlers.tooltip.is_some() && frame.covers(node, resting.at) {
         if resting.pressed {
             node.rest = Some(Rest::Pressed);
         } else if node.rest.is_none() {
             node.rest = Some(Rest::Since(resting.since));
             due = Some((resting.since + TOOLTIP_WAIT).max(resting.now));
         }
+        *rests = true;
     }
     let inner = frame.within(node);
     node.children
         .iter_mut()
-        .filter_map(|child| rested(child, inner, resting))
+        .filter_map(|child| rested(child, inner, resting, rests))
         .chain(due)
         .min()
 }
 
+/// Has the bars in `node` take `now`, `over` the one under the pointer:
+/// when the first still showing goes. A scroll view moves of its own
+/// accord, so only views laid out holding such a view are looked in.
 fn rest_bars<M>(node: &mut Node<M>, over: Option<NodeId>, now: Instant) -> Option<Instant> {
     let id = id_of(node);
     let mut due = None;
@@ -1694,9 +1728,24 @@ fn rest_bars<M>(node: &mut Node<M>, over: Option<NodeId>, now: Instant) -> Optio
     }
     node.children
         .iter_mut()
+        .filter(|child| {
+            debug_assert!(
+                child.restless || !bar_in(child),
+                "a scroll bar shows in a view laid out as settled"
+            );
+            child.restless
+        })
         .filter_map(|child| rest_bars(child, over, now))
         .chain(due)
         .min()
+}
+
+fn bar_in<M>(node: &Node<M>) -> bool {
+    matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.bar.until.is_some()
+        || scrolled.bar.hovered
+        || scrolled.bar.held
+        || scrolled.bar.gliding)
+        || node.children.iter().any(bar_in)
 }
 
 fn rested_long<M>(node: &mut Node<M>, now: Instant) -> Option<Instant> {

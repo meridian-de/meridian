@@ -2396,6 +2396,12 @@ impl Drawn {
         faded
     }
 
+    fn tooltips<M: 'static>(&self, root: &mut Node<M>, style: &Style) {
+        if self.fingers.rests() {
+            tooltips(root, style);
+        }
+    }
+
     fn popovers<M: 'static>(
         &mut self,
         parent: Option<Parent<'_>>,
@@ -2409,7 +2415,7 @@ impl Drawn {
             self.popups.clear();
             return;
         };
-        tooltips(root, style);
+        self.tooltips(root, style);
         let mut anchors = Vec::new();
         let frame = Frame {
             x: origin.0,
