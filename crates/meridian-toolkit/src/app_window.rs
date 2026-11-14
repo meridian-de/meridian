@@ -69,8 +69,8 @@ pub enum AppWindowMessage {
     /// Which of the window's buttons go at its start and its end.
     Layout(ButtonLayout),
     State(WindowState),
-    /// How wide the window is laid out.
-    Sized(f32),
+    /// How wide and tall the window is laid out.
+    Sized(f32, f32),
     /// The sidebar button, or its key, was pressed.
     Sidebar,
     /// The sidebar shown over the page was done with: a row picked, or a
@@ -305,6 +305,7 @@ pub struct AppWindow {
     layout: ButtonLayout,
     state: WindowState,
     width: Option<f32>,
+    height: Option<f32>,
     sidebar_hidden: bool,
     sidebar_out: bool,
     has_sidebar: Cell<bool>,
@@ -631,6 +632,7 @@ impl AppWindow {
             layout: ButtonLayout::of_session(),
             state: WindowState::default(),
             width: None,
+            height: None,
             sidebar_hidden: false,
             sidebar_out: false,
             has_sidebar: Cell::new(false),
@@ -652,8 +654,9 @@ impl AppWindow {
         match message {
             AppWindowMessage::Layout(layout) => self.layout = layout,
             AppWindowMessage::State(state) => self.state = state,
-            AppWindowMessage::Sized(width) => {
+            AppWindowMessage::Sized(width, height) => {
                 self.width = Some(width);
+                self.height = Some(height);
                 if !self.narrow() {
                     self.sidebar_out = false;
                 }
@@ -694,6 +697,12 @@ impl AppWindow {
     #[must_use]
     pub fn narrow(&self) -> bool {
         self.width.is_some_and(|width| width < SPLIT_WIDTH)
+    }
+
+    /// How tall the window was last laid out.
+    #[must_use]
+    pub fn height(&self) -> Option<f32> {
+        self.height
     }
 
     fn shown_of<'a>(&self, buttons: &'a [WindowButton]) -> impl Iterator<Item = WindowButton> + 'a {
@@ -790,7 +799,7 @@ impl AppWindow {
         let dialog = self.dialog(&told);
         let sized = Rc::clone(&told);
         let root = crate::overlay![shown, ..over, ..dialog]
-            .on_sized(move |width, _| sized(AppWindowMessage::Sized(width)))
+            .on_sized(move |width, height| sized(AppWindowMessage::Sized(width, height)))
             .shortcut("<Control>w", close.clone())
             .shortcut("<Control>q", close.clone())
             .shortcut("<Control>question", told(AppWindowMessage::Shortcuts));
