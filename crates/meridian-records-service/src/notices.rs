@@ -54,7 +54,7 @@ pub fn follow(
     follow: impl Fn(u32, bool) + 'static,
 ) -> gio::SignalSubscription {
     bus.subscribe_to_signal(
-        Some(NOTIFICATIONS),
+        None,
         Some(NOTIFICATIONS),
         None,
         Some(NOTIFICATIONS_PATH),
@@ -76,22 +76,34 @@ pub fn follow(
     )
 }
 
-/// Opens the message `mail` in the Mail app, or the app alone for none.
+/// Opens the message `mail` in the Mail app, or the app alone for none,
+/// bringing its window forward.
 pub fn open_mail(bus: &gio::DBusConnection, mail: Option<i64>) {
-    let platform = HashMap::<&str, Variant>::new();
-    let (method, parameters) = match mail {
-        Some(mail) => (
-            "ActivateAction",
-            (OPEN_MAIL, vec![mail.to_variant()], platform).to_variant(),
-        ),
-        None => ("Activate", (platform,).to_variant()),
-    };
+    if let Some(mail) = mail {
+        let opened = (
+            OPEN_MAIL,
+            vec![mail.to_variant()],
+            HashMap::<&str, Variant>::new(),
+        )
+            .to_variant();
+        application(bus, "ActivateAction", &opened);
+    }
+    // Calls on one connection arrive in order: the message is open as the
+    // window comes forward.
+    application(
+        bus,
+        "Activate",
+        &(HashMap::<&str, Variant>::new(),).to_variant(),
+    );
+}
+
+fn application(bus: &gio::DBusConnection, method: &str, parameters: &Variant) {
     bus.call(
         Some(MAIL_APP),
         MAIL_APP_PATH,
         "org.freedesktop.Application",
         method,
-        Some(&parameters),
+        Some(parameters),
         None,
         gio::DBusCallFlags::NONE,
         -1,

@@ -3,8 +3,6 @@
 //! and the text of recent mail kept here. Also what reads a message kept
 //! here, and what writes one to send.
 
-use std::borrow::Cow;
-
 use gio::prelude::*;
 use imap_proto::BodyStructure;
 use mail_parser::{MessageParser, MimeHeaders};
@@ -254,15 +252,19 @@ pub async fn fetch_text(
 
 fn keep_text(store: &Store, mail: i64, raw: &[u8]) -> Result<(), Error> {
     let message = MessageParser::default().parse(raw);
-    let text = message
-        .as_ref()
-        .and_then(|message| message.body_text(0))
-        .unwrap_or_default();
+    let text = message.as_ref().map(text_of).unwrap_or_default();
     let attached = message
         .as_ref()
         .is_some_and(|message| message.attachment_count() > 0);
     store.keep_text(mail, raw, &snippet(&text), &text, attached)?;
     Ok(())
+}
+
+fn text_of(message: &mail_parser::Message<'_>) -> String {
+    message
+        .body_text(0)
+        .map(|text| text.replace("\r\n", "\n"))
+        .unwrap_or_default()
 }
 
 fn snippet(text: &str) -> String {
@@ -444,10 +446,7 @@ pub fn letter(store: &Store, mail: i64, mailbox: &str) -> Result<WireLetter, Err
         message
             .date()
             .map_or(0, mail_parser::DateTime::to_timestamp),
-        message
-            .body_text(0)
-            .map(Cow::into_owned)
-            .unwrap_or_default(),
+        text_of(&message),
         attachments,
         message.message_id().unwrap_or("").to_owned(),
         references,
@@ -592,6 +591,13 @@ mod tests {
         );
         assert!(internal_date(" 1-Jan-2026 00:00:00 +0000").is_some());
         assert_eq!(internal_date("garbage"), None);
+    }
+
+    #[test]
+    fn a_message_s_text_ends_its_lines_as_this_machine_does() {
+        let raw = b"Subject: Hi\r\nContent-Type: text/plain\r\n\r\nOne\r\n\r\nTwo\r\n";
+        let message = mail_parser::MessageParser::default().parse(raw).unwrap();
+        assert_eq!(super::text_of(&message), "One\n\nTwo\n");
     }
 
     #[test]
