@@ -1,10 +1,12 @@
 //! Syncing an account: its address books and calendars found again on its
-//! server, then each one's changes sent and the server's taken in.
+//! server, then each one's changes sent and the server's taken in; and its
+//! mail.
 
 use std::collections::HashMap;
 
 use crate::{
     dav::{self, Dav, Over, Sent},
+    mail,
     secret::{self, Keyring},
     store::{Collection, Dirty, Kind, Refused, Store},
 };
@@ -13,10 +15,13 @@ const TOKEN: &str = "sync:";
 const TAG: &str = "ctag:";
 
 /// What a sync changed here.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Synced {
     pub contacts: bool,
     pub calendars: bool,
+    pub mail: bool,
+    /// Mail come into the inbox since the last sync, unseen.
+    pub arrived: Vec<i64>,
 }
 
 /// Why an account could not be synced, as Settings shows it.
@@ -28,6 +33,8 @@ pub enum Problem {
     NoPassword,
     #[error("{0}")]
     Server(#[from] dav::Error),
+    #[error("{0}")]
+    Mail(#[from] mail::Error),
     #[error("the records could not be read or written: {0}")]
     Store(String),
 }
@@ -41,28 +48,40 @@ impl From<Refused> for Problem {
     }
 }
 
-/// Syncs the account `account`, its password read from `keyring`.
-pub async fn account(store: &Store, keyring: &Keyring, account: &str) -> Result<Synced, Problem> {
+/// Syncs the account `account`, its password read from `keyring`: its
+/// address books and calendars, and its mail, or only its inbox when
+/// `inbox_only`.
+pub async fn account(
+    store: &Store,
+    keyring: &Keyring,
+    account: &str,
+    inbox_only: bool,
+) -> Result<Synced, Problem> {
     let (url, user) = store.account(account)?;
     let password = keyring
         .password(account)
         .await?
         .ok_or(Problem::NoPassword)?;
-    let dav = Dav::new(&user, &password);
-    let found = dav.discover(&url).await?;
     let mut synced = Synced::default();
-    if store.keep_collections(account, &found)? {
-        synced = Synced {
-            contacts: true,
-            calendars: true,
-        };
-    }
-    for collection in store.collections(account)? {
-        let changed = self::collection(&dav, store, &collection).await?;
-        match collection.kind {
-            Kind::Book => synced.contacts |= changed,
-            Kind::Calendar => synced.calendars |= changed,
+    if !url.is_empty() && !inbox_only {
+        let dav = Dav::new(&user, &password);
+        let found = dav.discover(&url).await?;
+        if store.keep_collections(account, &found)? {
+            synced.contacts = true;
+            synced.calendars = true;
         }
+        for collection in store.collections(account)? {
+            let changed = self::collection(&dav, store, &collection).await?;
+            match collection.kind {
+                Kind::Book => synced.contacts |= changed,
+                Kind::Calendar => synced.calendars |= changed,
+            }
+        }
+    }
+    if let Some(settings) = store.mail_account(account)? {
+        let read = mail::account(store, &settings, &password, account, inbox_only).await?;
+        synced.mail = read.changed;
+        synced.arrived = read.arrived;
     }
     Ok(synced)
 }

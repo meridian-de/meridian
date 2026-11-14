@@ -1,0 +1,180 @@
+//! Sending mail by SMTP submission (RFC 6409): logged in, over a connection
+//! of `net`.
+
+use crate::net::{self, Line, Security, Server};
+
+/// Why mail could not be sent.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    Net(#[from] net::Error),
+    #[error("the server turned the user name or password down: {0}")]
+    Refused(String),
+    #[error("the server did not take the message: {0}")]
+    NotTaken(String),
+    #[error("the server offers no way to log in that is known here")]
+    NoLogin,
+}
+
+struct Reply {
+    code: u16,
+    text: String,
+}
+
+pub struct Smtp {
+    line: Line,
+    offered: Vec<String>,
+}
+
+impl Smtp {
+    /// Connects and logs in to `server` as `user`.
+    ///
+    /// # Errors
+    /// When it cannot be reached, or turns the login down.
+    pub async fn login(server: &Server, user: &str, password: &str) -> Result<Self, Error> {
+        let mut smtp = Self {
+            line: Line::connect(server).await?,
+            offered: Vec::new(),
+        };
+        smtp.expect(220).await?;
+        smtp.hello().await?;
+        if server.security == Security::StartTls {
+            smtp.say("STARTTLS").await?;
+            smtp.expect(220).await?;
+            smtp.line.start_tls().await?;
+            smtp.hello().await?;
+        }
+        let ways = smtp
+            .offered
+            .iter()
+            .find_map(|line| {
+                let upper = line.to_ascii_uppercase();
+                upper.strip_prefix("AUTH").map(|ways| {
+                    ways.trim_start_matches([' ', '='])
+                        .split(' ')
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+            })
+            .unwrap_or_default();
+        let reply = if ways.iter().any(|way| way == "PLAIN") {
+            let plain = glib::base64_encode(format!("\0{user}\0{password}").as_bytes());
+            smtp.say(&format!("AUTH PLAIN {plain}")).await?;
+            smtp.reply().await?
+        } else if ways.iter().any(|way| way == "LOGIN") {
+            smtp.say("AUTH LOGIN").await?;
+            smtp.expect(334).await?;
+            smtp.say(&glib::base64_encode(user.as_bytes())).await?;
+            smtp.expect(334).await?;
+            smtp.say(&glib::base64_encode(password.as_bytes())).await?;
+            smtp.reply().await?
+        } else {
+            return Err(Error::NoLogin);
+        };
+        if reply.code != 235 {
+            return Err(Error::Refused(reply.text));
+        }
+        Ok(smtp)
+    }
+
+    async fn hello(&mut self) -> Result<(), Error> {
+        self.say("EHLO localhost").await?;
+        let reply = self.reply().await?;
+        if reply.code != 250 {
+            return Err(Error::NotTaken(reply.text));
+        }
+        self.offered = reply.text.lines().skip(1).map(str::to_owned).collect();
+        Ok(())
+    }
+
+    async fn say(&self, command: &str) -> Result<(), Error> {
+        Ok(self.line.send(format!("{command}\r\n").as_bytes()).await?)
+    }
+
+    async fn reply(&mut self) -> Result<Reply, Error> {
+        let mut text = Vec::new();
+        loop {
+            let line = self.line.line().await?;
+            let code = line
+                .get(..3)
+                .and_then(|code| code.parse().ok())
+                .unwrap_or(0);
+            text.push(line.get(4..).unwrap_or("").to_owned());
+            if line.as_bytes().get(3) != Some(&b'-') {
+                return Ok(Reply {
+                    code,
+                    text: text.join("\n"),
+                });
+            }
+        }
+    }
+
+    async fn expect(&mut self, code: u16) -> Result<Reply, Error> {
+        let reply = self.reply().await?;
+        if reply.code == code {
+            Ok(reply)
+        } else {
+            Err(Error::NotTaken(format!("{} {}", reply.code, reply.text)))
+        }
+    }
+
+    /// Sends `message` from `from` to each of `to`.
+    ///
+    /// # Errors
+    /// When the server takes the message or a recipient not.
+    pub async fn send(&mut self, from: &str, to: &[String], message: &[u8]) -> Result<(), Error> {
+        self.say(&format!("MAIL FROM:<{from}>")).await?;
+        self.expect(250).await?;
+        for address in to {
+            self.say(&format!("RCPT TO:<{address}>")).await?;
+            let reply = self.reply().await?;
+            if !(250..=251).contains(&reply.code) {
+                return Err(Error::NotTaken(format!("{address}: {}", reply.text)));
+            }
+        }
+        self.say("DATA").await?;
+        self.expect(354).await?;
+        self.line.send(&dot_stuffed(message)).await?;
+        self.expect(250).await?;
+        Ok(())
+    }
+
+    pub async fn quit(mut self) {
+        if self.say("QUIT").await.is_ok() {
+            let _ = self.reply().await;
+        }
+        self.line.close().await;
+    }
+}
+
+fn dot_stuffed(message: &[u8]) -> Vec<u8> {
+    let mut stuffed = Vec::with_capacity(message.len() + 64);
+    for line in message.split(|&byte| byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.first() == Some(&b'.') {
+            stuffed.push(b'.');
+        }
+        stuffed.extend_from_slice(line);
+        stuffed.extend_from_slice(b"\r\n");
+    }
+    // The split leaves an empty line after a message that ends with one.
+    if message.ends_with(b"\n") {
+        stuffed.truncate(stuffed.len() - 2);
+    }
+    stuffed.extend_from_slice(b".\r\n");
+    stuffed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dot_stuffed;
+
+    #[test]
+    fn a_line_starting_with_a_dot_is_carried_whole() {
+        assert_eq!(
+            dot_stuffed(b"Hi\n.hidden\r\nend\r\n"),
+            b"Hi\r\n..hidden\r\nend\r\n.\r\n"
+        );
+        assert_eq!(dot_stuffed(b"no end"), b"no end\r\n.\r\n");
+    }
+}

@@ -153,9 +153,9 @@ impl Event {
                 continue;
             }
             let block = event_block(line, &mut lines)?;
-            let moved = block.iter().any(|line| {
-                property(line).is_some_and(|(name, _, _)| name == "RECURRENCE-ID")
-            });
+            let moved = block
+                .iter()
+                .any(|line| property(line).is_some_and(|(name, _, _)| name == "RECURRENCE-ID"));
             if moved {
                 pieces.push(Piece::Moved(block));
             } else if main.is_none() {
@@ -180,7 +180,10 @@ impl Event {
         let mut depth = 0;
         for line in inner {
             let parsed = property(line);
-            match parsed.as_ref().map(|(name, _, value)| (name.as_str(), value)) {
+            match parsed
+                .as_ref()
+                .map(|(name, _, value)| (name.as_str(), value))
+            {
                 Some(("BEGIN", _)) => depth += 1,
                 Some(("END", _)) => depth -= 1,
                 _ => {}
@@ -236,7 +239,10 @@ impl Event {
         let Ok(time) = glib::DateTime::from_unix_utc(start) else {
             return;
         };
-        let zone = self.read_start.as_ref().map_or(Zone::Floating, |read| read.2.clone());
+        let zone = self
+            .read_start
+            .as_ref()
+            .map_or(Zone::Floating, |read| read.2.clone());
         let line = match &zone {
             Zone::Day => time
                 .to_local()
@@ -268,7 +274,11 @@ impl Event {
             _ => Some(written_moment("DTEND", self.end)),
         };
         let reshaped = !self.start_kept() || self.repeat != self.read_repeat;
-        let changed_times = reshaped || self.read_end.as_ref().is_none_or(|(end, _)| *end != self.end);
+        let changed_times = reshaped
+            || self
+                .read_end
+                .as_ref()
+                .is_none_or(|(end, _)| *end != self.end);
         let mut event = vec!["BEGIN:VEVENT".to_owned(), format!("UID:{}", self.uid)];
         if let Ok(now) = glib::DateTime::now_utc()
             && let Ok(stamp) = now.format("DTSTAMP:%Y%m%dT%H%M%SZ")
@@ -293,7 +303,11 @@ impl Event {
             }
         }
         if let Some(sequence) = self.sequence {
-            let sequence = if changed_times { sequence + 1 } else { sequence };
+            let sequence = if changed_times {
+                sequence + 1
+            } else {
+                sequence
+            };
             event.push(format!("SEQUENCE:{sequence}"));
         }
         event.extend(self.kept.iter().cloned());
@@ -325,7 +339,10 @@ impl Event {
     }
 }
 
-fn event_block(begin: String, lines: &mut impl Iterator<Item = String>) -> Result<Vec<String>, Error> {
+fn event_block(
+    begin: String,
+    lines: &mut impl Iterator<Item = String>,
+) -> Result<Vec<String>, Error> {
     let mut block = vec![begin];
     let mut depth = 0;
     for line in lines {
@@ -412,7 +429,8 @@ fn moment(params: &str, value: &str) -> Option<(When, Zone)> {
     } else {
         (glib::TimeZone::local(), Zone::Floating)
     };
-    let time = glib::DateTime::new(&zone, year, month, day, hour, minute, f64::from(second)).ok()?;
+    let time =
+        glib::DateTime::new(&zone, year, month, day, hour, minute, f64::from(second)).ok()?;
     Some((When::At(time.to_unix()), kept))
 }
 
@@ -526,7 +544,10 @@ mod tests {
             assert!(written.contains(kept), "{kept:?} not in {written}");
         }
         assert!(written.contains("SUMMARY:Standup\\nin the hall\r\n"));
-        assert!(!written.contains("20261001T080000Z"), "the stamp is renewed");
+        assert!(
+            !written.contains("20261001T080000Z"),
+            "the stamp is renewed"
+        );
         let again = Event::parse(&written).unwrap();
         assert_eq!(again.summary, event.summary);
         assert_eq!((again.start, again.end), (event.start, event.end));

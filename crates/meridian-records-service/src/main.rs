@@ -4,8 +4,14 @@
 
 mod bus;
 mod dav;
+mod discover;
+mod imap;
+mod mail;
+mod net;
+mod notices;
 mod occur;
 mod secret;
+mod smtp;
 mod store;
 mod sync;
 

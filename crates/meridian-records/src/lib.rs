@@ -5,12 +5,20 @@
 
 pub mod access;
 pub mod ics;
+mod mail;
 pub mod number;
 pub mod vcard;
 
 use glib::{Variant, variant::ToVariant};
 
-pub use crate::{number::same_number, vcard::Card};
+pub use crate::{
+    mail::{
+        Attachment, Flag, Letter, Mail, Mailbox, Outgoing, WireLetter, WireMail, WireMailbox,
+        WireOutgoing,
+    },
+    number::same_number,
+    vcard::Card,
+};
 
 /// The records service's name on the session bus.
 pub const NAME: &str = "org.meridian.Records";
@@ -21,6 +29,8 @@ pub const CALLS: &str = "org.meridian.Records.Calls";
 pub const MESSAGES: &str = "org.meridian.Records.Messages";
 pub const CALENDARS: &str = "org.meridian.Records.Calendars";
 pub const ACCOUNTS: &str = "org.meridian.Records.Accounts";
+pub const MAIL: &str = "org.meridian.Records.Mail";
+const SERVER_WAIT_MS: i32 = 180_000;
 /// The address book kept on this device alone.
 pub const LOCAL_BOOK: &str = "local";
 /// The calendar kept on this device alone.
@@ -145,7 +155,7 @@ pub const INTROSPECTION: &str = r#"<node>
   </interface>
   <interface name="org.meridian.Records.Accounts">
     <method name="Accounts">
-      <arg name="accounts" type="a(sssssx)" direction="out"/>
+      <arg name="accounts" type="a(sssssxssss)" direction="out"/>
     </method>
     <method name="Add">
       <arg name="name" type="s" direction="in"/>
@@ -154,11 +164,59 @@ pub const INTROSPECTION: &str = r#"<node>
       <arg name="password" type="s" direction="in"/>
       <arg name="id" type="s" direction="out"/>
     </method>
+    <method name="AddMail">
+      <arg name="name" type="s" direction="in"/>
+      <arg name="address" type="s" direction="in"/>
+      <arg name="sender" type="s" direction="in"/>
+      <arg name="user" type="s" direction="in"/>
+      <arg name="password" type="s" direction="in"/>
+      <arg name="imap" type="s" direction="in"/>
+      <arg name="smtp" type="s" direction="in"/>
+      <arg name="id" type="s" direction="out"/>
+    </method>
     <method name="Remove">
       <arg name="id" type="s" direction="in"/>
     </method>
     <method name="Sync">
       <arg name="id" type="s" direction="in"/>
+    </method>
+    <signal name="Changed"/>
+  </interface>
+  <interface name="org.meridian.Records.Mail">
+    <method name="Mailboxes">
+      <arg name="mailboxes" type="a(ssssuu)" direction="out"/>
+    </method>
+    <method name="Mail">
+      <arg name="mailbox" type="s" direction="in"/>
+      <arg name="before" type="x" direction="in"/>
+      <arg name="most" type="u" direction="in"/>
+      <arg name="mail" type="a(xssssxbbbs)" direction="out"/>
+    </method>
+    <method name="Search">
+      <arg name="words" type="s" direction="in"/>
+      <arg name="most" type="u" direction="in"/>
+      <arg name="mail" type="a(xssssxbbbs)" direction="out"/>
+    </method>
+    <method name="Letter">
+      <arg name="id" type="x" direction="in"/>
+      <arg name="letter" type="(xssasasssxsa(sst)ss)" direction="out"/>
+    </method>
+    <method name="Attachment">
+      <arg name="id" type="x" direction="in"/>
+      <arg name="index" type="u" direction="in"/>
+      <arg name="path" type="s" direction="out"/>
+    </method>
+    <method name="Mark">
+      <arg name="ids" type="ax" direction="in"/>
+      <arg name="flag" type="s" direction="in"/>
+      <arg name="on" type="b" direction="in"/>
+    </method>
+    <method name="Move">
+      <arg name="ids" type="ax" direction="in"/>
+      <arg name="role" type="s" direction="in"/>
+    </method>
+    <method name="Send">
+      <arg name="outgoing" type="(sasasasssxas)" direction="in"/>
     </method>
     <signal name="Changed"/>
   </interface>
@@ -171,7 +229,8 @@ pub mod refused {
     pub const PASSWORD: &str = "org.meridian.Records.Error.Password";
     /// The server could not be reached, or did not answer as one.
     pub const UNREACHABLE: &str = "org.meridian.Records.Error.Unreachable";
-    /// The server has no address books or calendars.
+    /// The server has no address books or calendars, or no mail servers
+    /// were found for the address.
     pub const NOTHING_FOUND: &str = "org.meridian.Records.Error.NothingFound";
     /// The password could not be kept in the keyring.
     pub const KEYRING: &str = "org.meridian.Records.Error.Keyring";
@@ -410,17 +469,26 @@ pub struct Occurrence {
     pub color: String,
 }
 
-/// An online account that address books and calendars are synced with.
+/// An online account that address books, calendars or mail are synced
+/// with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub id: String,
     pub name: String,
+    /// The server of its address books and calendars, empty for none.
     pub url: String,
     pub user: String,
     /// What went wrong in its last sync, empty for nothing.
     pub problem: String,
     /// When it was last synced, seconds since the epoch, 0 for never.
     pub synced: i64,
+    /// Its mail address, and the name mail sent from it goes out under;
+    /// empty for an account without mail.
+    pub address: String,
+    pub sender: String,
+    /// Its mail servers, as `imaps://host:993` and `smtp://host:587`.
+    pub imap: String,
+    pub smtp: String,
 }
 
 /// What a client is told changed.
@@ -435,6 +503,8 @@ pub enum Changed {
     Calendars,
     /// The accounts, or how their syncing goes.
     Accounts,
+    /// The mail, or the mailboxes.
+    Mail,
 }
 
 /// A person as the bus carries them: their id and each entry's id,
@@ -457,8 +527,19 @@ pub type WireCalendar = (String, String, String, String, bool);
 /// end, all day, color.
 pub type WireOccurrence = (String, String, String, i64, i64, bool, String);
 /// An account as the bus carries it: id, name, server, user, problem, when
-/// last synced.
-pub type WireAccount = (String, String, String, String, String, i64);
+/// last synced, address, sender, IMAP and SMTP servers.
+pub type WireAccount = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    String,
+    String,
+    String,
+    String,
+);
 
 fn account_of(account: String) -> Option<String> {
     (!account.is_empty()).then_some(account)
@@ -508,6 +589,11 @@ impl Records {
         method: &'static str,
         parameters: Option<Variant>,
     ) -> Result<Variant, Error> {
+        // What the service asks a mail or calendar server first can take
+        // longer than the bus's own 25 s, finding an address's servers most.
+        let reaches_server = (interface == ACCOUNTS && method.starts_with("Add"))
+            || (interface == MAIL && matches!(method, "Letter" | "Send"));
+        let timeout = if reaches_server { SERVER_WAIT_MS } else { -1 };
         Ok(self
             .connection
             .call_future(
@@ -518,7 +604,7 @@ impl Records {
                 parameters.as_ref(),
                 None,
                 gio::DBusCallFlags::NONE,
-                -1,
+                timeout,
             )
             .await?)
     }
@@ -758,14 +844,20 @@ impl Records {
         let (accounts,): (Vec<WireAccount>,) = self.ask(ACCOUNTS, "Accounts", None).await?;
         Ok(accounts
             .into_iter()
-            .map(|(id, name, url, user, problem, synced)| Account {
-                id,
-                name,
-                url,
-                user,
-                problem,
-                synced,
-            })
+            .map(
+                |(id, name, url, user, problem, synced, address, sender, imap, smtp)| Account {
+                    id,
+                    name,
+                    url,
+                    user,
+                    problem,
+                    synced,
+                    address,
+                    sender,
+                    imap,
+                    smtp,
+                },
+            )
             .collect())
     }
 
@@ -785,6 +877,30 @@ impl Records {
     ) -> Result<String, Error> {
         let parameters = (name, url, user, password).to_variant();
         let (id,): (String,) = self.ask(ACCOUNTS, "Add", Some(parameters)).await?;
+        Ok(id)
+    }
+
+    /// Adds the mail account of `address`, mail sent from it going out
+    /// under `sender`, once `user` and `password` log in to its servers;
+    /// gives back its id. Servers left empty are looked for from the
+    /// address's domain.
+    ///
+    /// # Errors
+    /// When the service cannot be asked, no servers are found, or they
+    /// cannot be reached or do not take the password.
+    #[expect(clippy::too_many_arguments, reason = "what an account is made of")]
+    pub async fn add_mail_account(
+        &self,
+        name: &str,
+        address: &str,
+        sender: &str,
+        user: &str,
+        password: &str,
+        imap: &str,
+        smtp: &str,
+    ) -> Result<String, Error> {
+        let parameters = (name, address, sender, user, password, imap, smtp).to_variant();
+        let (id,): (String,) = self.ask(ACCOUNTS, "AddMail", Some(parameters)).await?;
         Ok(id)
     }
 
@@ -958,6 +1074,7 @@ impl Records {
                     },
                     CALENDARS => Changed::Calendars,
                     ACCOUNTS => Changed::Accounts,
+                    MAIL => Changed::Mail,
                     _ => return,
                 };
                 changed(told);

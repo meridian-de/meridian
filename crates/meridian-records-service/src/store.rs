@@ -4,6 +4,7 @@
 //! iCalendar text, with when it can be on.
 
 mod events;
+mod mail;
 mod remote;
 
 use std::{
@@ -12,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use mail::{Header, MailAccount};
 use meridian_records::{
     Card, LOCAL_BOOK, State, Way, WireCall, WireConversation, WirePerson, WireText, number,
 };
@@ -130,6 +132,54 @@ const SCHEMA: &[&str] = &[
         WHERE kind NOT IN ('VEVENT', 'VTODO', 'VJOURNAL') AND href IS NOT NULL AND NOT dirty;
     UPDATE calendars SET token = NULL WHERE url IS NOT NULL;
 ",
+    "
+    ALTER TABLE accounts ADD COLUMN address TEXT NOT NULL DEFAULT '';
+    ALTER TABLE accounts ADD COLUMN sender TEXT NOT NULL DEFAULT '';
+    ALTER TABLE accounts ADD COLUMN imap TEXT NOT NULL DEFAULT '';
+    ALTER TABLE accounts ADD COLUMN smtp TEXT NOT NULL DEFAULT '';
+    CREATE TABLE mailboxes (
+        id TEXT PRIMARY KEY,
+        account TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT '',
+        validity INTEGER,
+        modseq INTEGER,
+        UNIQUE (account, name)
+    );
+    CREATE TABLE mail (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        mailbox TEXT NOT NULL REFERENCES mailboxes (id) ON DELETE CASCADE,
+        uid INTEGER NOT NULL,
+        message_id TEXT NOT NULL DEFAULT '',
+        subject TEXT NOT NULL DEFAULT '',
+        sender TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        people TEXT NOT NULL DEFAULT '',
+        at INTEGER NOT NULL DEFAULT 0,
+        size INTEGER NOT NULL DEFAULT 0,
+        seen INTEGER NOT NULL DEFAULT 0,
+        flagged INTEGER NOT NULL DEFAULT 0,
+        answered INTEGER NOT NULL DEFAULT 0,
+        attached INTEGER NOT NULL DEFAULT 0,
+        snippet TEXT NOT NULL DEFAULT '',
+        kept INTEGER NOT NULL DEFAULT 0,
+        leaving INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (mailbox, uid)
+    );
+    CREATE INDEX mail_by_time ON mail (mailbox, at);
+    CREATE VIRTUAL TABLE mail_words USING fts5 (
+        subject, people, body,
+        content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER mail_gone AFTER DELETE ON mail BEGIN
+        DELETE FROM mail_words WHERE rowid = old.id;
+    END;
+    CREATE TABLE mail_changes (
+        id INTEGER PRIMARY KEY,
+        mail INTEGER NOT NULL REFERENCES mail (id) ON DELETE CASCADE,
+        change TEXT NOT NULL
+    );
+",
 ];
 
 /// The folder the records are kept in.
@@ -139,6 +189,7 @@ pub fn folder() -> PathBuf {
 
 pub struct Store {
     database: Connection,
+    folder: PathBuf,
 }
 
 impl Store {
@@ -169,7 +220,10 @@ impl Store {
             transaction.pragma_update(None, "user_version", version + 1)?;
             transaction.commit()?;
         }
-        Ok(Self { database })
+        Ok(Self {
+            database,
+            folder: folder.to_owned(),
+        })
     }
 
     /// Everyone in the address books shown, each person's entries by the

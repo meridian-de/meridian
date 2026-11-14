@@ -1,0 +1,196 @@
+//! Finding the mail servers of an address: its domain's SRV records (RFC
+//! 6186), then the autoconfig file its provider serves, then the names
+//! servers usually have. Each finds candidates; logging in tells which
+//! hold.
+
+use soup::prelude::*;
+
+use crate::net::{Security, Server};
+
+/// The servers that may be the address's, IMAP and SMTP, the likeliest
+/// first, and the user name the autoconfig file says, if any.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Candidates {
+    pub imap: Vec<Server>,
+    pub smtp: Vec<Server>,
+    pub user: Option<String>,
+}
+
+impl Candidates {
+    fn add(&mut self, other: Candidates) {
+        for server in other.imap {
+            if !self.imap.contains(&server) {
+                self.imap.push(server);
+            }
+        }
+        for server in other.smtp {
+            if !self.smtp.contains(&server) {
+                self.smtp.push(server);
+            }
+        }
+        if self.user.is_none() {
+            self.user = other.user;
+        }
+    }
+}
+
+/// The candidates for `address`.
+pub async fn candidates(address: &str) -> Candidates {
+    let Some((_, domain)) = address.rsplit_once('@') else {
+        return Candidates::default();
+    };
+    let domain = domain.trim().to_lowercase();
+    let mut found = Candidates::default();
+    found.add(by_srv(&domain).await);
+    found.add(by_autoconfig(address, &domain).await);
+    found.add(Candidates {
+        imap: vec![
+            server(&format!("imap.{domain}"), 993, Security::Tls),
+            server(&format!("mail.{domain}"), 993, Security::Tls),
+        ],
+        smtp: vec![
+            server(&format!("smtp.{domain}"), 465, Security::Tls),
+            server(&format!("smtp.{domain}"), 587, Security::StartTls),
+            server(&format!("mail.{domain}"), 465, Security::Tls),
+            server(&format!("mail.{domain}"), 587, Security::StartTls),
+        ],
+        user: None,
+    });
+    found
+}
+
+fn server(host: &str, port: u16, security: Security) -> Server {
+    Server {
+        host: host.trim_end_matches('.').to_owned(),
+        port,
+        security,
+    }
+}
+
+async fn by_srv(domain: &str) -> Candidates {
+    let resolver = gio::Resolver::default();
+    let mut found = Candidates::default();
+    for (service, security, imap) in [
+        ("imaps", Security::Tls, true),
+        ("imap", Security::StartTls, true),
+        ("submissions", Security::Tls, false),
+        ("submission", Security::StartTls, false),
+    ] {
+        let Ok(targets) = resolver.lookup_service_future(service, "tcp", domain).await else {
+            continue;
+        };
+        for mut target in targets {
+            let host = target.hostname();
+            if host.as_str() == "." || host.is_empty() {
+                continue;
+            }
+            let server = server(&host, target.port(), security);
+            if imap {
+                found.imap.push(server);
+            } else {
+                found.smtp.push(server);
+            }
+        }
+    }
+    found
+}
+
+async fn by_autoconfig(address: &str, domain: &str) -> Candidates {
+    let query = glib::Uri::escape_string(address, None, false);
+    for url in [
+        format!("https://autoconfig.{domain}/mail/config-v1.1.xml?emailaddress={query}"),
+        format!("https://{domain}/.well-known/autoconfig/mail/config-v1.1.xml"),
+    ] {
+        if let Some(text) = fetch(&url).await {
+            let found = autoconfig(&text, address);
+            if !found.imap.is_empty() || !found.smtp.is_empty() {
+                return found;
+            }
+        }
+    }
+    Candidates::default()
+}
+
+async fn fetch(url: &str) -> Option<String> {
+    let session = soup::Session::new();
+    session.set_timeout(10);
+    let message = soup::Message::new("GET", url).ok()?;
+    let body = session
+        .send_and_read_future(&message, glib::Priority::DEFAULT)
+        .await
+        .inspect_err(|error| tracing::debug!("{url}: {error}"))
+        .ok()?;
+    let status = glib::translate::IntoGlib::into_glib(message.status());
+    (status == 200).then(|| String::from_utf8_lossy(&body).into_owned())
+}
+
+fn autoconfig(text: &str, address: &str) -> Candidates {
+    let mut found = Candidates::default();
+    let Ok(document) = roxmltree::Document::parse(text) else {
+        return found;
+    };
+    let local = address.split('@').next().unwrap_or(address);
+    for node in document.descendants() {
+        let (imap, wanted) = match node.tag_name().name() {
+            "incomingServer" => (true, "imap"),
+            "outgoingServer" => (false, "smtp"),
+            _ => continue,
+        };
+        if node.attribute("type") != Some(wanted) {
+            continue;
+        }
+        let child = |name: &str| {
+            node.children()
+                .find(|child| child.tag_name().name() == name)
+                .and_then(|child| child.text())
+                .map(str::trim)
+        };
+        let (Some(host), Some(port)) = (
+            child("hostname"),
+            child("port").and_then(|port| port.parse().ok()),
+        ) else {
+            continue;
+        };
+        let security = match child("socketType") {
+            Some("SSL") => Security::Tls,
+            Some("STARTTLS") => Security::StartTls,
+            _ => continue,
+        };
+        let host = host.replace("%EMAILDOMAIN%", address.rsplit('@').next().unwrap_or(""));
+        let server = server(&host, port, security);
+        if imap {
+            found.imap.push(server);
+            if found.user.is_none() {
+                found.user = child("username").map(|user| {
+                    user.replace("%EMAILADDRESS%", address)
+                        .replace("%EMAILLOCALPART%", local)
+                });
+            }
+        } else {
+            found.smtp.push(server);
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::autoconfig;
+    use crate::net::Security;
+
+    #[test]
+    fn an_autoconfig_file_names_servers_that_keep_the_password_private() {
+        let file = r#"<clientConfig version="1.1"><emailProvider id="example.org">
+            <incomingServer type="pop3"><hostname>pop.example.org</hostname><port>995</port><socketType>SSL</socketType></incomingServer>
+            <incomingServer type="imap"><hostname>imap.%EMAILDOMAIN%</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILLOCALPART%</username></incomingServer>
+            <outgoingServer type="smtp"><hostname>smtp.example.org</hostname><port>587</port><socketType>STARTTLS</socketType></outgoingServer>
+            <outgoingServer type="smtp"><hostname>plain.example.org</hostname><port>25</port><socketType>plain</socketType></outgoingServer>
+        </emailProvider></clientConfig>"#;
+        let found = autoconfig(file, "ada@example.org");
+        assert_eq!(found.imap.len(), 1);
+        assert_eq!(found.imap[0].host, "imap.example.org");
+        assert_eq!(found.smtp.len(), 1);
+        assert_eq!(found.smtp[0].security, Security::StartTls);
+        assert_eq!(found.user.as_deref(), Some("ada"));
+    }
+}

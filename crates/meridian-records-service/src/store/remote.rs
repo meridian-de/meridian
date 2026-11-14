@@ -99,7 +99,8 @@ impl Store {
 
     pub fn accounts(&self) -> Done<Vec<WireAccount>> {
         let mut query = self.database.prepare(
-            "SELECT id, name, url, user, problem, synced FROM accounts ORDER BY name, id",
+            "SELECT id, name, url, user, problem, synced, address, sender, imap, smtp
+                 FROM accounts ORDER BY name, id",
         )?;
         Ok(query
             .query_map([], |row| {
@@ -110,6 +111,10 @@ impl Store {
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
                 ))
             })?
             .collect::<Result<_, _>>()?)

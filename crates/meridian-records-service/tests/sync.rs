@@ -1,5 +1,6 @@
-//! An account synced with a real `CardDAV` and `CalDAV` server, Radicale, run by
-//! the test with a keyring standing in for the session's.
+//! Accounts synced with real servers run by the test: `CardDAV` and `CalDAV`
+//! by Radicale, IMAP by Dovecot and SMTP by aiosmtpd, with a keyring and
+//! notifications standing in for the session's.
 
 #![expect(
     clippy::unwrap_used,
@@ -402,6 +403,444 @@ fn an_account_s_calendars_and_contacts_sync_both_ways_until_it_is_removed() {
             assert_eq!(calendars.len(), 1, "only this device's calendar is left");
             let people = context.block_on(records.people()).unwrap();
             assert!(people.is_empty());
+        })
+        .unwrap();
+}
+
+struct Dovecot {
+    port: u16,
+    mail: PathBuf,
+    config: PathBuf,
+    process: Child,
+}
+
+impl Dovecot {
+    fn start(folder: &Path) -> Self {
+        let port = free_port();
+        let user = String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
+        let (run, mail) = (folder.join("dovecot"), folder.join("mail"));
+        std::fs::create_dir_all(&run).unwrap();
+        let config = folder.join("dovecot.conf");
+        std::fs::write(
+            &config,
+            format!(
+                "dovecot_config_version = 2.4.0
+dovecot_storage_version = 2.4.0
+base_dir = {run}
+state_dir = {run}
+log_path = {run}/log
+protocols = imap
+listen = 127.0.0.1
+default_internal_user = {user}
+default_internal_group = {user}
+default_login_user = {user}
+ssl = no
+auth_allow_cleartext = yes
+mail_driver = maildir
+mail_path = {mail}/%{{user}}
+mail_home = {mail}/%{{user}}
+namespace inbox {{
+  inbox = yes
+  mailbox Sent {{
+    special_use = \\Sent
+    auto = create
+  }}
+  mailbox Trash {{
+    special_use = \\Trash
+    auto = create
+  }}
+}}
+passdb static {{
+  password = secret
+}}
+userdb static {{
+  fields {{
+    uid = {user}
+    gid = {user}
+  }}
+}}
+service imap-login {{
+  chroot =
+  inet_listener imap {{
+    port = {port}
+  }}
+  inet_listener imaps {{
+    port = 0
+  }}
+}}
+service anvil {{
+  chroot =
+}}
+service stats {{
+  chroot =
+}}
+",
+                run = run.display(),
+                mail = mail.display(),
+            ),
+        )
+        .unwrap();
+        let process = Command::new("dovecot")
+            .args(["-F", "-c"])
+            .arg(&config)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("Dovecot runs: dovecot");
+        meridian_testing::wait_until("Dovecot to listen", || {
+            TcpStream::connect(("127.0.0.1", port)).is_ok()
+        });
+        Self {
+            port,
+            mail,
+            config,
+            process,
+        }
+    }
+
+    fn deliver(&self, folder: &str, name: &str, message: &str) {
+        let mailbox = self.mailbox(folder);
+        for part in ["cur", "new", "tmp"] {
+            std::fs::create_dir_all(mailbox.join(part)).unwrap();
+        }
+        let written = mailbox.join("tmp").join(name);
+        std::fs::write(&written, message.replace('\n', "\r\n")).unwrap();
+        std::fs::rename(&written, mailbox.join("new").join(name)).unwrap();
+    }
+
+    fn mailbox(&self, folder: &str) -> PathBuf {
+        let ada = self.mail.join("ada");
+        if folder.is_empty() {
+            ada
+        } else {
+            ada.join(format!(".{folder}"))
+        }
+    }
+
+    fn messages(&self, folder: &str) -> Vec<(String, String)> {
+        let mailbox = self.mailbox(folder);
+        ["cur", "new"]
+            .iter()
+            .filter_map(|part| std::fs::read_dir(mailbox.join(part)).ok())
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                Some((
+                    path.file_name()?.to_str()?.to_owned(),
+                    std::fs::read_to_string(&path).ok()?,
+                ))
+            })
+            .collect()
+    }
+
+    fn url(&self) -> String {
+        format!("imap+plain://127.0.0.1:{}", self.port)
+    }
+}
+
+impl Drop for Dovecot {
+    fn drop(&mut self) {
+        let _ = Command::new("dovecot")
+            .arg("-c")
+            .arg(&self.config)
+            .arg("stop")
+            .status();
+        let _ = self.process.wait();
+    }
+}
+
+fn smtp_server(folder: &Path) -> (u16, Killed) {
+    let port = free_port();
+    std::fs::create_dir_all(folder).unwrap();
+    let script = r#"
+import os, signal, sys
+from aiosmtpd.controller import Controller
+from aiosmtpd.smtp import AuthResult, LoginPassword
+
+port, out = int(sys.argv[1]), sys.argv[2]
+
+class Handler:
+    async def handle_DATA(self, server, session, envelope):
+        n = len([name for name in os.listdir(out) if name.endswith(".eml")])
+        with open(os.path.join(out, f"{n}.to"), "w") as to:
+            to.write("\n".join(envelope.rcpt_tos))
+        with open(os.path.join(out, f"{n}.tmp"), "wb") as message:
+            message.write(envelope.original_content)
+        os.rename(os.path.join(out, f"{n}.tmp"), os.path.join(out, f"{n}.eml"))
+        return "250 OK"
+
+def authenticate(server, session, envelope, mechanism, data):
+    taken = isinstance(data, LoginPassword) and data.login == b"ada" and data.password == b"secret"
+    return AuthResult(success=taken)
+
+Controller(Handler(), hostname="127.0.0.1", port=port, authenticator=authenticate,
+           auth_require_tls=False, auth_required=True).start()
+signal.pause()
+"#;
+    let process = Killed(
+        Command::new("python3")
+            .args(["-c", script, &port.to_string()])
+            .arg(folder)
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("aiosmtpd runs: python3 -m aiosmtpd"),
+    );
+    meridian_testing::wait_until("the SMTP server to listen", || {
+        TcpStream::connect(("127.0.0.1", port)).is_ok()
+    });
+    (port, process)
+}
+
+fn has_flag(name: &str, flag: char) -> bool {
+    name.split_once(":2,")
+        .is_some_and(|(_, flags)| flags.contains(flag))
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn notifications(bus: &Bus) -> Service {
+    Service::builder("org.freedesktop.Notifications")
+        .object(
+            "/org/freedesktop/Notifications",
+            r#"<node><interface name="org.freedesktop.Notifications">
+  <method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method>
+</interface></node>"#,
+            |_| Ok(Some((7u32,).to_variant())),
+        )
+        .start(bus.address())
+}
+
+fn message(id: &str, date: &str, subject: &str, body: &str) -> String {
+    format!(
+        "From: Grace Hopper <grace@example.org>\nTo: Ada <ada@example.org>\nSubject: {subject}\nDate: {date}\nMessage-ID: <{id}@example.org>\nContent-Type: text/plain; charset=utf-8\n\n{body}\n"
+    )
+}
+
+fn date_now() -> String {
+    glib::DateTime::now_utc()
+        .unwrap()
+        .format("%a, %d %b %Y %H:%M:%S +0000")
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one mail account's life, from adding it to removing it"
+)]
+fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
+    let folder: TempDir = tempfile::tempdir().unwrap();
+    let dovecot = Dovecot::start(folder.path());
+    let (smtp_port, _smtp) = smtp_server(&folder.path().join("sent"));
+    dovecot.deliver(
+        "",
+        "1.old",
+        &message(
+            "old",
+            "Mon, 2 Mar 2020 09:00:00 +0000",
+            "Engines",
+            "The old plans.",
+        ),
+    );
+    dovecot.deliver(
+        "",
+        "2.new",
+        &format!(
+            "From: Grace Hopper <grace@example.org>\nTo: Ada <ada@example.org>\nSubject: Compilers\nDate: {}\nMessage-ID: <new@example.org>\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\nA first compiler, attached.\n--b\nContent-Type: text/plain; name=a0.txt\nContent-Disposition: attachment; filename=a0.txt\n\nPRINT 1\n--b--\n",
+            date_now()
+        ),
+    );
+    let bus = Bus::start(&folder.path().join("bus"));
+    let (_keyring, kept) = keyring(&bus);
+    let notified = notifications(&bus);
+    let _service = Killed(
+        Command::new(SERVICE)
+            .env("DBUS_SESSION_BUS_ADDRESS", bus.address())
+            .env("MERIDIAN_RECORDS_DIR", folder.path().join("records"))
+            .env("XDG_CACHE_HOME", folder.path().join("cache"))
+            .spawn()
+            .unwrap(),
+    );
+    let smtp = format!("smtp+plain://127.0.0.1:{smtp_port}");
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let records = Records::on(&bus.connect());
+            let records = &records;
+            let refused = until(&context, "the service", || {
+                match context.block_on(records.add_mail_account(
+                    "",
+                    "ada@example.org",
+                    "Ada Lovelace",
+                    "ada",
+                    "wrong",
+                    &dovecot.url(),
+                    &smtp,
+                )) {
+                    Err(meridian_records::Error::Bus(error))
+                        if error.matches(gio::DBusError::ServiceUnknown) =>
+                    {
+                        None
+                    }
+                    told => Some(told),
+                }
+            });
+            assert_eq!(
+                refused.unwrap_err().refusal(),
+                Some(meridian_records::Refusal::Password)
+            );
+            assert!(kept.lock().unwrap().is_none());
+
+            let account = context
+                .block_on(records.add_mail_account(
+                    "",
+                    "ada@example.org",
+                    "Ada Lovelace",
+                    "ada",
+                    "secret",
+                    &dovecot.url(),
+                    &smtp,
+                ))
+                .unwrap();
+            let accounts = context.block_on(records.accounts()).unwrap();
+            assert_eq!(accounts[0].name, "example.org");
+            assert_eq!(accounts[0].address, "ada@example.org");
+
+            let mailboxes = until(&context, "the mailboxes", || {
+                let mailboxes = context.block_on(records.mailboxes()).unwrap();
+                (mailboxes.len() == 3 && mailboxes[0].total == 2).then_some(mailboxes)
+            });
+            let roles: Vec<&str> = mailboxes
+                .iter()
+                .map(|mailbox| mailbox.role.as_str())
+                .collect();
+            assert_eq!(roles, ["inbox", "sent", "trash"]);
+            let inbox = mailboxes[0].id.clone();
+            assert_eq!(mailboxes[0].unread, 2);
+            let listed = context.block_on(records.mail(&inbox, 0, 50)).unwrap();
+            let subjects: Vec<&str> = listed.iter().map(|mail| mail.subject.as_str()).collect();
+            assert_eq!(subjects, ["Compilers", "Engines"]);
+            let (new, old) = (listed[0].clone(), listed[1].clone());
+            assert_eq!(new.sender, "Grace Hopper");
+            assert!(new.attached);
+            assert_eq!(new.snippet, "A first compiler, attached.");
+            assert!(old.snippet.is_empty(), "old mail's text waits to be opened");
+
+            let letter = context.block_on(records.letter(old.id)).unwrap();
+            assert_eq!(letter.text.trim(), "The old plans.");
+            assert_eq!(letter.from, "Grace Hopper <grace@example.org>");
+            let letter = context.block_on(records.letter(new.id)).unwrap();
+            assert_eq!(letter.attachments.len(), 1);
+            assert_eq!(letter.attachments[0].name, "a0.txt");
+            let path = context.block_on(records.attachment(new.id, 0)).unwrap();
+            assert!(path.starts_with(folder.path().join("cache").to_str().unwrap()));
+            assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "PRINT 1");
+            let found = context.block_on(records.search_mail("compil", 10)).unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].id, new.id);
+
+            context
+                .block_on(records.mark(&[old.id], meridian_records::Flag::Seen, true))
+                .unwrap();
+            until(&context, "the old mail marked seen on the server", || {
+                dovecot
+                    .messages("")
+                    .iter()
+                    .any(|(name, text)| text.contains("old plans") && has_flag(name, 'S'))
+                    .then_some(())
+            });
+
+            // No sync is asked: the server tells of the new mail itself.
+            dovecot.deliver(
+                "",
+                "3.lunch",
+                &message("lunch", &date_now(), "Lunch?", "Tomorrow at noon."),
+            );
+            let lunch = until(&context, "the mail come in", || {
+                context
+                    .block_on(records.mail(&inbox, 0, 50))
+                    .unwrap()
+                    .into_iter()
+                    .find(|mail| mail.subject == "Lunch?")
+            });
+            until(&context, "the mail told", || {
+                notified
+                    .calls_to("Notify")
+                    .iter()
+                    .any(|call| {
+                        call.parameters.child_value(3).str() == Some("Grace Hopper")
+                            && call.parameters.child_value(4).str() == Some("Lunch?")
+                    })
+                    .then_some(())
+            });
+
+            context
+                .block_on(records.send(&meridian_records::Outgoing {
+                    account: account.clone(),
+                    to: vec!["Grace Hopper <grace@example.org>".to_owned()],
+                    bcc: vec!["babbage@example.org".to_owned()],
+                    subject: "Re: Lunch?".to_owned(),
+                    text: "Yes, gladly.".to_owned(),
+                    replying: Some(lunch.id),
+                    ..meridian_records::Outgoing::default()
+                }))
+                .unwrap();
+            let sent_folder = folder.path().join("sent");
+            let sent = std::fs::read_to_string(sent_folder.join("0.eml")).unwrap();
+            let to = std::fs::read_to_string(sent_folder.join("0.to")).unwrap();
+            assert_eq!(to, "grace@example.org\nbabbage@example.org");
+            assert!(!sent.contains("babbage"), "Bcc is never written: {sent}");
+            assert!(sent.contains("In-Reply-To: <lunch@example.org>"), "{sent}");
+            assert!(
+                sent.contains("From: \"Ada Lovelace\" <ada@example.org>"),
+                "{sent}"
+            );
+            let kept_sent = dovecot.messages("Sent");
+            assert_eq!(kept_sent.len(), 1);
+            assert!(has_flag(&kept_sent[0].0, 'S'), "{}", kept_sent[0].0);
+            until(&context, "the mail answered marked on the server", || {
+                dovecot
+                    .messages("")
+                    .iter()
+                    .any(|(name, text)| text.contains("Tomorrow at noon") && has_flag(name, 'R'))
+                    .then_some(())
+            });
+            until(&context, "the sent mail listed", || {
+                let mailboxes = context.block_on(records.mailboxes()).unwrap();
+                (mailboxes[1].total == 1).then_some(())
+            });
+
+            context
+                .block_on(records.move_mail(&[new.id], "trash"))
+                .unwrap();
+            let listed = context.block_on(records.mail(&inbox, 0, 50)).unwrap();
+            assert!(
+                listed.iter().all(|mail| mail.id != new.id),
+                "moved at once here"
+            );
+            until(&context, "the mail moved on the server", || {
+                (dovecot.messages("Trash").len() == 1 && dovecot.messages("").len() == 2)
+                    .then_some(())
+            });
+
+            context.block_on(records.remove_account(&account)).unwrap();
+            until(&context, "the password forgotten", || {
+                kept.lock().unwrap().is_none().then_some(())
+            });
+            assert!(context.block_on(records.mailboxes()).unwrap().is_empty());
+            let files =
+                std::fs::read_dir(folder.path().join("records/mail")).map_or(0, Iterator::count);
+            assert_eq!(files, 0, "the mail kept here goes with the account");
         })
         .unwrap();
 }
