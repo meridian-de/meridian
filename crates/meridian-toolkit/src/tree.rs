@@ -396,6 +396,7 @@ pub(crate) struct Sent {
     pub(crate) wave: Option<Wave>,
     pub(crate) slide: Option<Slide>,
     pub(crate) arrival: Option<Key>,
+    pub(crate) transition: Option<(Key, Option<std::time::Instant>)>,
     pub(crate) sunk: bool,
     pub(crate) pulse: Option<[f32; 4]>,
     pub(crate) drive: Option<Drive>,

@@ -2299,6 +2299,7 @@ impl Drawn {
                 bar_glass: style
                     .glass
                     .then(|| crate::controls::tier_glass(style, meridian_style::Tier::Bar)),
+                transition: None,
                 afresh: self.style.replace(*style) != Some(*style),
             };
             for node in gone.drain(..) {

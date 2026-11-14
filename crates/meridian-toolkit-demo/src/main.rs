@@ -5,8 +5,9 @@ mod pages;
 
 use meridian_toolkit::{
     About, Align, Answer, AppWindow, AppWindowMessage, Body, Component, Context, Display, Program,
-    Secret, Sender, Sides, Sorted, Surface, View, Widget, WindowOptions, alert, button, column,
-    dialog, label, overlay, shade, sidebar, sidebar_item, sidebar_title, toast,
+    Secret, Sender, Sides, Sorted, Surface, TITLE_FONT, View, Widget, WindowOptions, alert, button,
+    column, dialog, icon, icon_button, label, overlay, shade, sidebar, sidebar_item, sidebar_title,
+    toast,
 };
 
 const ID: &str = "org.meridian.ToolkitDemo";
@@ -234,6 +235,29 @@ impl Demo {
     }
 }
 
+impl Demo {
+    fn details(&self) -> View<Message> {
+        let kind = if PARTS.contains(&self.open) {
+            "A part every app is made of"
+        } else {
+            "A pattern parts make together"
+        };
+        column![
+            icon(self.open.icon(), 64.0).align(Align::Center, Align::Start),
+            label(self.open.title())
+                .font(TITLE_FONT)
+                .align(Align::Center, Align::Start),
+            label(kind)
+                .wrap()
+                .opacity(meridian_toolkit::style::DIM)
+                .align(Align::Center, Align::Start),
+        ]
+        .spacing(12.0)
+        .margin(Sides::all(SIDES))
+        .into()
+    }
+}
+
 impl Component for Demo {
     type Message = Message;
 
@@ -289,8 +313,14 @@ impl Component for Demo {
         if self.closed {
             return Vec::new();
         }
-        let page = meridian_toolkit::Page::scrolled(self.page(self.open)).title(self.open.title());
-        let body = Body::sidebar(self.sidebar(), page).over(self.over());
+        let details = icon_button("sidebar-show-right-symbolic", "Show Details")
+            .on_press(Message::Window(AppWindowMessage::Info));
+        let page = meridian_toolkit::Page::scrolled(self.page(self.open))
+            .title(self.open.title())
+            .action(details);
+        let body = Body::sidebar(self.sidebar(), page)
+            .info(self.details())
+            .over(self.over());
         let options = WindowOptions {
             title: "Toolkit Demo".to_owned(),
             app_id: ID.to_owned(),
@@ -340,12 +370,12 @@ mod tests {
                 });
                 let id = id.unwrap();
                 compositor.move_window(id, 50, 30);
-                // A column down the page beside the list, which each page
-                // fills with something of its own.
+                // A column down the page between the sidebars, which each
+                // page fills with something of its own.
                 let page = || {
                     let shot = compositor.screenshot();
                     (0..60)
-                        .map(|step| shot.pixel(50 + 700, 30 + 100 + step * 8))
+                        .map(|step| shot.pixel(50 + 450, 30 + 100 + step * 8))
                         .collect::<Vec<_>>()
                 };
                 let mut shown = Vec::new();
@@ -363,7 +393,7 @@ mod tests {
 
                 compositor.resize_window(id, 500, 640);
                 run_until("narrow", || app.with(|demo| demo.window.narrow()));
-                compositor.chord(&["Control_L", "Alt_L", "s"]);
+                compositor.tap("F9");
                 // Buttons, the first page, under the sidebar's top row and
                 // the first section's title, in the window as it was put
                 // after resizing.

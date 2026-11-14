@@ -147,6 +147,7 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
 }
 
 const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
 #[derive(Clone, Debug)]
 enum Shown {
@@ -158,6 +159,7 @@ enum Shown {
 struct Sided {
     window: AppWindow,
     list: bool,
+    info: bool,
     open: bool,
     new: u32,
 }
@@ -188,6 +190,11 @@ impl Component for Sided {
             Body::sidebar(side, page())
         }
         .shortcut("<Control>n", Shown::New);
+        let body = if self.info {
+            body.info(empty().fill(RED).expand(true, true))
+        } else {
+            body
+        };
         vec![
             self.window
                 .window("main", options, body, Shown::Window, Shown::Back),
@@ -195,7 +202,7 @@ impl Component for Sided {
     }
 }
 
-fn sided(list: bool, check: impl FnOnce(&meridian_testing::Compositor, &App<Sided>)) {
+fn sided(list: bool, info: bool, check: impl FnOnce(&meridian_testing::Compositor, &App<Sided>)) {
     let session = Session::builder().size(1200, 800).start();
     let compositor = session.compositor();
     let context = glib::MainContext::new();
@@ -206,6 +213,7 @@ fn sided(list: bool, check: impl FnOnce(&meridian_testing::Compositor, &App<Side
             let app = App::new(&display, |sender| Sided {
                 window: AppWindow::new(&display, About::default(), &sender, Shown::Window),
                 list,
+                info,
                 open: true,
                 new: 0,
             });
@@ -230,7 +238,7 @@ fn blue([red, green, blue]: [u8; 3]) -> bool {
 
 #[test]
 fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
-    sided(false, |compositor, app| {
+    sided(false, false, |compositor, app| {
         let side = |window: &meridian_testing::WindowInfo| {
             compositor
                 .screenshot()
@@ -239,9 +247,9 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
         let id = compositor.windows()[0].id;
         let at = compositor.window(id);
         run_until("the sidebar beside the page", || blue(side(&at)));
-        compositor.chord(&["Control_L", "Alt_L", "s"]);
+        compositor.tap("F9");
         run_until("the sidebar put away", || green(side(&at)));
-        compositor.chord(&["Control_L", "Alt_L", "s"]);
+        compositor.tap("F9");
         run_until("the sidebar back", || blue(side(&at)));
         // Its button is beside the main menu, last on a small capsule 4 in
         // from the end of the sidebar's top row, the panel a quarter of the
@@ -250,23 +258,63 @@ fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
         let button = (5 + panel - 4 - 3 - 28 - 14, 26);
         compositor.click(at.x + button.0, at.y + button.1);
         run_until("the sidebar put away by its button", || green(side(&at)));
-        compositor.chord(&["Control_L", "Alt_L", "s"]);
+        compositor.tap("F9");
         run_until("the sidebar back again", || blue(side(&at)));
 
         compositor.resize_window(id, 600, 600);
         run_until("narrow", || app.with(|sided| sided.window.narrow()));
         let at = compositor.window(id);
         run_until("the sidebar hidden", || green(side(&at)));
-        compositor.chord(&["Control_L", "Alt_L", "s"]);
+        compositor.tap("F9");
         run_until("the sidebar over the page", || blue(side(&at)));
         compositor.tap("Escape");
         run_until("the sidebar gone again", || !blue(side(&at)));
     });
 }
 
+fn red([red, green, blue]: [u8; 3]) -> bool {
+    red > green.saturating_add(60) && red > blue.saturating_add(60)
+}
+
+#[test]
+fn an_info_sidebar_docks_at_the_other_side_hides_by_its_key_and_floats_over_a_narrow_window() {
+    sided(false, true, |compositor, app| {
+        let id = compositor.windows()[0].id;
+        let pixel = |x: i32, y: i32| {
+            let at = compositor.window(id);
+            compositor.screenshot().pixel(at.x + x, at.y + y)
+        };
+        let width = compositor.window(id).width;
+        run_until("both sidebars beside the page", || {
+            blue(pixel(100, 300)) && red(pixel(width - 100, 300)) && green(pixel(width / 2, 300))
+        });
+        compositor.tap("F8");
+        run_until("the info sidebar put away", || {
+            green(pixel(width - 100, 300))
+        });
+        assert!(blue(pixel(100, 300)), "the sidebar stays");
+        compositor.tap("F8");
+        run_until("the info sidebar back", || red(pixel(width - 100, 300)));
+
+        compositor.resize_window(id, 600, 600);
+        run_until("narrow", || app.with(|sided| sided.window.narrow()));
+        run_until("the info sidebar hidden", || green(pixel(500, 300)));
+        compositor.tap("F8");
+        run_until("the info sidebar over the page", || red(pixel(500, 300)));
+        compositor.tap("F9");
+        run_until("the sidebar over the page in its place", || {
+            blue(pixel(100, 300)) && !red(pixel(500, 300))
+        });
+        compositor.tap("Escape");
+        run_until("both gone again", || {
+            !blue(pixel(100, 300)) && !red(pixel(500, 300))
+        });
+    });
+}
+
 #[test]
 fn a_list_is_a_narrow_windows_first_page_and_what_opens_goes_back_to_it_keeping_shortcuts() {
-    sided(true, |compositor, app| {
+    sided(true, false, |compositor, app| {
         let id = compositor.windows()[0].id;
         let pixel = |x: i32, y: i32| {
             let at = compositor.window(id);

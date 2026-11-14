@@ -343,6 +343,7 @@ pub(crate) struct Look {
     pub(crate) drawn_at: Option<Point>,
     pub(crate) scale: f32,
     pub(crate) spring: Option<Spring>,
+    pub(crate) transition: Option<(Spring, Key)>,
     pub(crate) recolor: Option<Spring>,
     pub(crate) refusals: u32,
     pub(crate) leap: Option<Leap>,
@@ -390,6 +391,7 @@ impl Default for Look {
             drawn_at: None,
             scale: 1.0,
             spring: None,
+            transition: None,
             recolor: None,
             refusals: 0,
             leap: None,
@@ -1440,6 +1442,12 @@ impl<M> View<M> {
         if let Kind::Scroll(_, _, grows, ..) = &mut self.kind {
             *grows = Some(most);
         }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn transition(mut self, spring: Spring, transition: impl Hash) -> Self {
+        self.look.transition = Some((spring, Key::of(transition)));
         self
     }
 

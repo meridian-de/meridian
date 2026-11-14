@@ -330,6 +330,7 @@ pub(crate) struct Drawing<'a> {
     pub(crate) selection: Color,
     pub(crate) link: Color,
     pub(crate) bar_glass: Option<view::Glass>,
+    pub(crate) transition: Option<Spring>,
     pub(crate) afresh: bool,
 }
 
@@ -679,8 +680,9 @@ impl Drawing<'_> {
         self.foreground = own.map_or(inherited, |own| own.over(inherited));
         let mark = self.edits.len();
         let drawn = node.sent.group.is_some();
+        let inherited_transition = self.enter_transition(node, drawn);
         let (look, place) = (&node.look, node.place);
-        let spring = look.spring;
+        let spring = look.spring.or(self.transition);
         let whole = Rect {
             x: 0.0,
             y: 0.0,
@@ -767,6 +769,7 @@ impl Drawing<'_> {
             node.sent.children = children;
         }
         self.foreground = inherited;
+        self.transition = inherited_transition;
         (group, faded)
     }
 
@@ -784,6 +787,23 @@ impl Drawing<'_> {
             self.children(node, drawn, &folds, children);
             self.departing(node, own, &folds, children);
         }
+    }
+
+    fn enter_transition<M>(&mut self, node: &mut Node<M>, drawn: bool) -> Option<Spring> {
+        let inherited = self.transition;
+        if let Some((spring, key)) = node.look.transition {
+            let now = std::time::Instant::now();
+            let began = match node.sent.transition {
+                Some((was, began)) if was == key => began,
+                _ => drawn.then_some(now),
+            };
+            node.sent.transition = Some((key, began));
+            let settling = std::time::Duration::from_millis(spring.settled_millis());
+            if began.is_some_and(|began| now.duration_since(began) < settling) {
+                self.transition = Some(spring);
+            }
+        }
+        inherited
     }
 
     fn go_on<M>(&mut self, node: &mut Node<M>, target: [f32; 4], moved: bool) {
@@ -886,7 +906,8 @@ impl Drawing<'_> {
     }
 
     fn own<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) {
-        let (look, place, spring) = (&node.look, node.place, node.look.spring);
+        let (look, place) = (&node.look, node.place);
+        let spring = look.spring.or(self.transition);
         let whole = Rect {
             x: 0.0,
             y: 0.0,
@@ -1065,6 +1086,7 @@ impl Drawing<'_> {
         let cut_spring = node
             .look
             .spring
+            .or(self.transition)
             .filter(|_| matches!(node.shown, Shown::Scroll(_)));
         let Node {
             shown,
@@ -1174,7 +1196,8 @@ impl Drawing<'_> {
             }),
             ..Group::default()
         });
-        let id = self.send_moving(&mut node.sent.cut, group, node.look.spring);
+        let spring = node.look.spring.or(self.transition);
+        let id = self.send_moving(&mut node.sent.cut, group, spring);
         if node.sent.cut_children != children {
             self.edits.push(Edit::Children {
                 group: id,
@@ -1661,6 +1684,7 @@ fn sent<M: 'static>(
         selection: [0.0, 0.0, 1.0, 0.3],
         link: [0.0, 0.0, 1.0, 1.0],
         bar_glass: None,
+        transition: None,
         afresh: false,
     }
     .root(&mut node, None);
@@ -1759,6 +1783,7 @@ mod tests {
                 selection: [0.0, 0.0, 1.0, 0.3],
                 link: [0.0, 0.0, 1.0, 1.0],
                 bar_glass: None,
+                transition: None,
                 afresh: false,
             };
             for node in gone {
@@ -3159,6 +3184,54 @@ mod tests {
         };
         // A sixth of the content is hidden, but the thumb stays short.
         assert_eq!(fill.rect.width, 64.0);
+    }
+
+    #[test]
+    fn what_is_in_a_transition_glides_to_its_new_place_each_time_it_is_another() {
+        let laid =
+            |transition: u32, left: f32| -> View<()> {
+                crate::overlay![empty().key(1).fill([1.0, 0.0, 0.0, 1.0]).margin(
+                    crate::view::Sides {
+                        left,
+                        ..crate::view::Sides::default()
+                    }
+                )]
+                .transition(Spring::QUICK, transition)
+            };
+        let mut canvas = Canvas::new(laid(0, 0.0));
+        canvas.draw(None);
+        let moved = group_of(&canvas.root.children[0]);
+        let edits = canvas.draw(Some(laid(1, 50.0)));
+        let glided: Vec<_> = animations(&edits)
+            .into_iter()
+            .filter(|animation| animation.node == moved)
+            .map(|animation| (animation.channel, animation.target[0], animation.curve))
+            .collect();
+        assert_eq!(
+            glided,
+            [(Channel::Translation, 50.0, super::curve(Spring::QUICK))],
+            "{edits:?}"
+        );
+        let edits = canvas.draw(Some(laid(1, 80.0)));
+        let glided: Vec<_> = animations(&edits)
+            .into_iter()
+            .filter(|animation| animation.node == moved)
+            .map(|animation| (animation.channel, animation.target[0]))
+            .collect();
+        assert_eq!(
+            glided,
+            [(Channel::Translation, 80.0)],
+            "jumped while the transition still glides"
+        );
+        if let Some((_, began)) = &mut canvas.root.sent.transition {
+            *began = began.and_then(|began| began.checked_sub(std::time::Duration::from_secs(1)));
+        }
+        let edits = canvas.draw(Some(laid(1, 100.0)));
+        assert_eq!(
+            animations(&edits),
+            [],
+            "glided in a transition that had settled"
+        );
     }
 
     #[test]

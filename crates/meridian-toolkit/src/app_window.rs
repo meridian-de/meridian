@@ -1,7 +1,8 @@
 //! What every app's main window is: a panel floating inset at its side
-//! when it has a sidebar or a list, its page under a toolbar floating over
-//! it, the window's own buttons, a main menu with the app's keyboard
-//! shortcuts and its about dialog, and the keys that close it.
+//! when it has a sidebar or a list, and one at its other side for details
+//! of what the page shows, its page under a toolbar floating over it, the
+//! window's own buttons, a main menu with the app's keyboard shortcuts and
+//! its about dialog, and the keys that close it.
 
 use std::{
     cell::{Cell, RefCell},
@@ -61,7 +62,9 @@ const SIDEBAR_MOST: f32 = 280.0;
 const LIST_SHARE: f32 = 0.3;
 const LIST_LEAST: f32 = 280.0;
 const LIST_MOST: f32 = 380.0;
-const SIDEBAR_KEY: &str = "<Control><Alt>s";
+const PAGE_LEAST: f32 = 400.0;
+const SIDEBAR_KEY: &str = "F9";
+const INFO_KEY: &str = "F8";
 
 /// What an app's window is told of, through the message of the app's own
 /// that carries it.
@@ -77,6 +80,10 @@ pub enum AppWindowMessage {
     /// The sidebar shown over the page was done with: a row picked, or a
     /// press beside it.
     SidebarAway,
+    /// The info sidebar's key was pressed, or a button an app has for it.
+    Info,
+    /// The info sidebar shown over the page was done with.
+    InfoAway,
     /// The main menu opened, or closed.
     Menu(bool),
     About,
@@ -205,6 +212,7 @@ pub struct Body<M> {
     actions: Vec<View<M>>,
     keys: Option<Keys<M>>,
     shortcuts: Vec<(String, M)>,
+    info: Option<View<M>>,
 }
 
 type Keys<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
@@ -220,6 +228,7 @@ impl<M> Body<M> {
             actions: Vec::new(),
             keys: None,
             shortcuts: Vec::new(),
+            info: None,
         }
     }
 
@@ -234,6 +243,7 @@ impl<M> Body<M> {
             actions: Vec::new(),
             keys: None,
             shortcuts: Vec::new(),
+            info: None,
         }
     }
 
@@ -252,7 +262,18 @@ impl<M> Body<M> {
             actions: Vec::new(),
             keys: None,
             shortcuts: Vec::new(),
+            info: None,
         }
+    }
+
+    /// `info`, details of what the page shows, in a sidebar at the
+    /// window's other side: docked beside the page while there is room,
+    /// else floating over it from that edge once shown. F8 hides and shows
+    /// it, as does [`AppWindowMessage::Info`].
+    #[must_use]
+    pub fn info(mut self, info: impl Into<View<M>>) -> Self {
+        self.info = Some(info.into());
+        self
     }
 
     /// `items` of the app's own in its main menu, over Keyboard Shortcuts
@@ -309,11 +330,24 @@ pub struct AppWindow {
     height: Option<f32>,
     sidebar_hidden: bool,
     sidebar_out: bool,
+    info_hidden: bool,
+    info_out: bool,
     has_sidebar: Cell<bool>,
+    has_info: Cell<bool>,
+    left_room: Cell<f32>,
     menu: bool,
     shown: Option<Shown>,
     mobile: bool,
     title_under: Option<String>,
+}
+
+struct Rooms {
+    sidebar: f32,
+    left: f32,
+    right: f32,
+    info_docked: bool,
+    info_shown: bool,
+    info_out: bool,
 }
 
 type Told<M> = Rc<dyn Fn(AppWindowMessage) -> M>;
@@ -324,6 +358,7 @@ struct Chrome<'a, M> {
     close: M,
     menu: RefCell<Vec<Vec<MenuItem<M>>>>,
     actions: RefCell<Vec<View<M>>>,
+    end_on_info: bool,
 }
 
 impl<M: Clone + 'static> Chrome<'_, M> {
@@ -340,7 +375,26 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 
     fn end(&self) -> Option<View<M>> {
-        self.circles(&self.window.layout.end)
+        (!self.end_on_info)
+            .then(|| self.circles(&self.window.layout.end))
+            .flatten()
+    }
+
+    fn info_top(&self) -> Option<View<M>> {
+        let end = self
+            .end_on_info
+            .then(|| self.circles(&self.window.layout.end))
+            .flatten()?;
+        Some(
+            crate::row![empty().expand(true, false), end]
+                .margin(Sides {
+                    right: PANEL_SIDES,
+                    ..Sides::default()
+                })
+                .least(0.0, PANEL_ROW)
+                .moves_window()
+                .into(),
+        )
     }
 
     fn sidebar_button(&self) -> View<M> {
@@ -406,8 +460,14 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         .into()
     }
 
-    fn panel_of(top: View<M>, content: View<M>, width: f32, floating: bool) -> View<M> {
-        let panel: View<M> = crate::column![top, content.expand(true, true)]
+    fn panel_of(
+        top: Option<View<M>>,
+        content: View<M>,
+        width: f32,
+        floating: bool,
+        start: bool,
+    ) -> View<M> {
+        let panel: View<M> = crate::column![..top, content.expand(true, true)]
             .least(width, 0.0)
             .most_across(width)
             .expand(false, true)
@@ -423,11 +483,11 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             })
             .margin(Sides {
                 top: INSET,
-                right: 0.0,
+                right: if start { 0.0 } else { INSET },
                 bottom: INSET,
-                left: INSET,
+                left: if start { INSET } else { 0.0 },
             })
-            .align(Align::Start, Align::Fill)
+            .align(if start { Align::Start } else { Align::End }, Align::Fill)
     }
 
     fn page(
@@ -475,13 +535,17 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .clone()
             .filter(|_| page.scrolled && self.window.mobile);
         let title = self.title(page.title.clone(), large.is_some());
-        let centred = |view: View<M>| view.align(Align::Start, Align::Center);
+        // Keyed, each part glides from where it was as the page widens or
+        // narrows, whichever parts come and go beside it.
+        let centred = |key: &'static str| {
+            move |view: View<M>| view.align(Align::Start, Align::Center).key(key)
+        };
         let bar = crate::row![
-            ..start.map(centred),
-            ..grouped(leading).map(centred),
-            title.expand(true, false),
-            ..grouped(trailing).map(centred),
-            ..end.map(centred),
+            ..start.map(centred("start")),
+            ..grouped(leading).map(centred("leading")),
+            title.expand(true, false).key("title"),
+            ..grouped(trailing).map(centred("trailing")),
+            ..end.map(centred("end")),
         ]
         .spacing(TOOLBAR_SPACING)
         .margin(Sides {
@@ -528,6 +592,91 @@ impl<M: Clone + 'static> Chrome<'_, M> {
 }
 
 impl<M: Clone + 'static> Chrome<'_, M> {
+    /// `sidebar`, `width` wide, docked at the window's side taking
+    /// `left_room` of it, else on a `narrow` window floating over `page`
+    /// while it is `out`, and slid away otherwise.
+    fn with_sidebar(
+        &self,
+        sidebar: View<M>,
+        page: Page<M>,
+        width: f32,
+        left_room: f32,
+        narrow: bool,
+        out: bool,
+    ) -> View<M> {
+        let docked = left_room > 0.0;
+        let away = (self.told)(AppWindowMessage::SidebarAway);
+        let top = self.top_row(true, PANEL_ROW, PANEL_SIDES, false);
+        let rows = if narrow {
+            sidebar.on_pick_within(away.clone())
+        } else {
+            sidebar
+        };
+        let panel = Self::panel_of(Some(top), rows, width, narrow, true);
+        let panel = slid(panel, docked || out, -(width + INSET));
+        let panel = if out {
+            panel.shortcut("Escape", away.clone())
+        } else {
+            panel
+        };
+        let page = self.page(page, !docked, !docked, None, false);
+        crate::overlay![
+            page.margin(Sides {
+                left: left_room,
+                ..Sides::default()
+            })
+            .key("page"),
+            faded_shade(out, away).key("shade"),
+            panel.key("sidebar"),
+        ]
+    }
+
+    fn with_list(
+        &self,
+        list: View<M>,
+        page: Option<Page<M>>,
+        back: M,
+        narrow: bool,
+        width: f32,
+    ) -> View<M> {
+        match (narrow, page) {
+            (true, Some(page)) => self.page(page, true, false, Some(back), false),
+            (true, None) => crate::column![
+                self.top_row(false, TOOLBAR, INSET + PANEL_SIDES, true),
+                list.expand(true, true),
+            ]
+            .fill(paint::WINDOW)
+            .into(),
+            (false, page) => {
+                let top = self.top_row(false, PANEL_ROW, PANEL_SIDES, false);
+                let page = page.unwrap_or_else(|| Page::new(empty()));
+                beside(
+                    Self::panel_of(Some(top), list, width, false, true),
+                    self.page(page, false, false, None, false),
+                )
+            }
+        }
+    }
+
+    fn info_sidebar(
+        &self,
+        info: View<M>,
+        width: f32,
+        docked: bool,
+        shown: bool,
+        out: bool,
+    ) -> [View<M>; 2] {
+        let away = (self.told)(AppWindowMessage::InfoAway);
+        let panel = Self::panel_of(self.info_top(), info, width, !docked, false);
+        let panel = slid(panel, shown, width + INSET);
+        let panel = if out {
+            panel.shortcut("Escape", away.clone())
+        } else {
+            panel
+        };
+        [faded_shade(out, away).key("info shade"), panel.key("info")]
+    }
+
     fn title(&self, title: Option<String>, large: bool) -> View<M> {
         let Some(title) = title else {
             return empty();
@@ -638,7 +787,11 @@ impl AppWindow {
             height: None,
             sidebar_hidden: false,
             sidebar_out: false,
+            info_hidden: false,
+            info_out: false,
             has_sidebar: Cell::new(false),
+            has_info: Cell::new(false),
+            left_room: Cell::new(0.0),
             menu: false,
             shown: None,
             mobile,
@@ -663,16 +816,30 @@ impl AppWindow {
                 if !self.narrow() {
                     self.sidebar_out = false;
                 }
+                if self.info_docks() {
+                    self.info_out = false;
+                }
             }
             AppWindowMessage::Sidebar => {
                 if self.narrow() {
                     self.sidebar_out = !self.sidebar_out;
+                    self.info_out = false;
                 } else {
                     self.sidebar_hidden = !self.sidebar_hidden;
                     self.sidebar_out = false;
                 }
             }
             AppWindowMessage::SidebarAway => self.sidebar_out = false,
+            AppWindowMessage::Info => {
+                if self.info_docks() {
+                    self.info_hidden = !self.info_hidden;
+                    self.info_out = false;
+                } else {
+                    self.info_out = !self.info_out;
+                    self.sidebar_out = false;
+                }
+            }
+            AppWindowMessage::InfoAway => self.info_out = false,
             AppWindowMessage::Menu(open) => self.menu = open,
             AppWindowMessage::About => self.show(Shown::About),
             AppWindowMessage::Shortcuts => self.show(Shown::Shortcuts),
@@ -693,7 +860,46 @@ impl AppWindow {
     fn show(&mut self, shown: Shown) {
         self.menu = false;
         self.sidebar_out = false;
+        self.info_out = false;
         self.shown = Some(shown);
+    }
+
+    fn rooms<M>(&self, width: f32, panel: Option<&Panel<M>>) -> Rooms {
+        let narrow = self.narrow();
+        let sidebar = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST);
+        let left = match panel {
+            Some(Panel::Sidebar(_)) if !narrow && !self.sidebar_hidden => sidebar + INSET,
+            Some(Panel::List { .. }) if !narrow => {
+                (width * LIST_SHARE).clamp(LIST_LEAST, LIST_MOST) + INSET
+            }
+            _ => 0.0,
+        };
+        self.left_room.set(left);
+        let info_docked = info_docks(width, left);
+        let info_out = !info_docked && self.info_out;
+        let info_shown = if info_docked {
+            !self.info_hidden
+        } else {
+            info_out
+        };
+        let right = if self.has_info.get() && info_docked && info_shown {
+            sidebar + INSET
+        } else {
+            0.0
+        };
+        Rooms {
+            sidebar,
+            left,
+            right,
+            info_docked,
+            info_shown,
+            info_out,
+        }
+    }
+
+    fn info_docks(&self) -> bool {
+        self.width
+            .is_none_or(|width| info_docks(width, self.left_room.get()))
     }
 
     /// Whether the window is too narrow for a panel beside its page.
@@ -740,65 +946,56 @@ impl AppWindow {
             actions,
             keys,
             shortcuts,
+            info,
         } = body;
+        self.has_sidebar
+            .set(matches!(panel, Some(Panel::Sidebar(_))));
+        self.has_info.set(info.is_some());
+        let Rooms {
+            sidebar: sidebar_width,
+            left: left_room,
+            right: right_room,
+            info_docked,
+            info_shown,
+            info_out,
+        } = self.rooms(width, panel.as_ref());
         let chrome = Chrome {
             window: self,
             told: Rc::clone(&told),
             close: close.clone(),
             menu: RefCell::new(menu),
             actions: RefCell::new(actions),
+            end_on_info: right_room > 0.0,
         };
-        self.has_sidebar
-            .set(matches!(panel, Some(Panel::Sidebar(_))));
-        let shown = match panel {
+        let sidebar_out = narrow && self.sidebar_out;
+        let main = match panel {
             None => {
                 let page = page.unwrap_or_else(|| Page::new(empty()));
                 chrome.page(page, true, false, None, true)
             }
             Some(Panel::Sidebar(sidebar)) => {
                 let page = page.unwrap_or_else(|| Page::new(empty()));
-                let panel_width = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST);
-                if narrow || self.sidebar_hidden {
-                    let away = told(AppWindowMessage::SidebarAway);
-                    let floating = self.sidebar_out.then(|| {
-                        let top = chrome.top_row(true, PANEL_ROW, PANEL_SIDES, false);
-                        let rows = sidebar.on_pick_within(away.clone());
-                        crate::overlay![
-                            shade(Some(away.clone())),
-                            Chrome::panel_of(top, rows, panel_width, true)
-                                .shortcut("Escape", away.clone()),
-                        ]
-                    });
-                    crate::overlay![chrome.page(page, true, true, None, false), ..floating]
-                } else {
-                    let top = chrome.top_row(true, PANEL_ROW, PANEL_SIDES, false);
-                    beside(
-                        Chrome::panel_of(top, sidebar, panel_width, false),
-                        chrome.page(page, false, false, None, false),
-                    )
-                }
+                chrome.with_sidebar(sidebar, page, sidebar_width, left_room, narrow, sidebar_out)
             }
             Some(Panel::List { list, back }) => {
-                let panel_width = (width * LIST_SHARE).clamp(LIST_LEAST, LIST_MOST);
-                match (narrow, page) {
-                    (true, Some(page)) => chrome.page(page, true, false, Some(back), false),
-                    (true, None) => crate::column![
-                        chrome.top_row(false, TOOLBAR, INSET + PANEL_SIDES, true),
-                        list.expand(true, true),
-                    ]
-                    .fill(paint::WINDOW)
-                    .into(),
-                    (false, page) => {
-                        let top = chrome.top_row(false, PANEL_ROW, PANEL_SIDES, false);
-                        let page = page.unwrap_or_else(|| Page::new(empty()));
-                        beside(
-                            Chrome::panel_of(top, list, panel_width, false),
-                            chrome.page(page, false, false, None, false),
-                        )
-                    }
-                }
+                chrome.with_list(list, page, back, narrow, left_room - INSET)
             }
         };
+        let main = main
+            .margin(Sides {
+                right: right_room,
+                ..Sides::default()
+            })
+            .key("main");
+        let info = info.map(|info| {
+            chrome.info_sidebar(info, sidebar_width, info_docked, info_shown, info_out)
+        });
+        // The sidebars slide and fade as they are put away and come back,
+        // the page widening and narrowing with them.
+        let shown = crate::overlay![main, ..info.into_iter().flatten()].transition(
+            Spring::QUICK,
+            (left_room > 0.0, sidebar_out, right_room > 0.0, info_out),
+        );
         let dialog = self.dialog(&told);
         let sized = Rc::clone(&told);
         let root = crate::overlay![shown, ..over, ..dialog]
@@ -808,6 +1005,11 @@ impl AppWindow {
             .shortcut("<Control>question", told(AppWindowMessage::Shortcuts));
         let root = if self.has_sidebar.get() {
             root.shortcut(SIDEBAR_KEY, told(AppWindowMessage::Sidebar))
+        } else {
+            root
+        };
+        let root = if self.has_info.get() {
+            root.shortcut(INFO_KEY, told(AppWindowMessage::Info))
         } else {
             root
         };
@@ -854,6 +1056,15 @@ impl AppWindow {
             (gettext("Close Window"), vec!["<Control>w".to_owned()]),
             (gettext("Quit"), vec!["<Control>q".to_owned()]),
         ];
+        if self.has_info.get() {
+            shortcuts.insert(
+                1,
+                (
+                    gettext("Show or Hide the Info Sidebar"),
+                    vec![INFO_KEY.to_owned()],
+                ),
+            );
+        }
         if self.has_sidebar.get() {
             shortcuts.insert(
                 1,
@@ -871,6 +1082,28 @@ impl AppWindow {
             .chain(self.shortcuts.iter().cloned())
             .collect()
     }
+}
+
+fn info_docks(width: f32, left_room: f32) -> bool {
+    let info = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST) + INSET;
+    width - left_room - info >= PAGE_LEAST
+}
+
+fn slid<M>(panel: View<M>, shown: bool, away: f32) -> View<M> {
+    if shown {
+        return panel;
+    }
+    panel
+        .offset(away, 0.0)
+        .opacity(0.0)
+        .sensitive(false)
+        .hidden_from_access()
+}
+
+fn faded_shade<M: Clone>(shown: bool, away: M) -> View<M> {
+    shade(Some(away))
+        .opacity(if shown { 1.0 } else { 0.0 })
+        .sensitive(shown)
 }
 
 fn beside<M>(panel: View<M>, page: View<M>) -> View<M> {
