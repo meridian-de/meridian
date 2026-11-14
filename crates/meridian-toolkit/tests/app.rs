@@ -194,6 +194,96 @@ fn a_surface_is_drawn_once_a_frame_whatever_it_is_told_meanwhile() {
         .unwrap();
 }
 
+#[derive(Default)]
+struct Moving {
+    aside: bool,
+    slow: Cell<bool>,
+    placed: Option<Placed>,
+    pressed: Vec<Option<Placed>>,
+}
+
+#[derive(Clone)]
+enum Shift {
+    Aside,
+    Placed(Placed),
+    Pressed,
+}
+
+impl Component for Moving {
+    type Message = Shift;
+
+    fn update(&mut self, shift: Shift) {
+        match shift {
+            Shift::Aside => {
+                self.aside = true;
+                self.slow.set(true);
+            }
+            Shift::Placed(placed) => self.placed = Some(placed),
+            Shift::Pressed => self.pressed.push(self.placed),
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Shift>> {
+        if self.slow.take() {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        let left = if self.aside { 110.0 } else { 10.0 };
+        vec![layer(
+            "moving",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            overlay![
+                empty()
+                    .least(40.0, 40.0)
+                    .fill(RED)
+                    .align(Align::Start, Align::Start)
+                    .margin(meridian_toolkit::Sides {
+                        left,
+                        top: 10.0,
+                        ..meridian_toolkit::Sides::default()
+                    })
+                    .on_placed(Shift::Placed)
+                    .on_press(Shift::Pressed)
+            ]
+            .least(200.0, 60.0),
+        )]
+    }
+}
+
+#[test]
+fn a_view_pressed_where_it_was_just_drawn_knows_it_is_there() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Moving::default());
+            run_until("laid out", || app.with(|moving| moving.placed.is_some()));
+            compositor.settle();
+            app.sender().send(Shift::Aside);
+            // Pressed where it goes while it is drawn there, the press is
+            // taken after that drawing.
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(150));
+                    compositor.press(130, 30);
+                    compositor.release();
+                });
+                run_until("the press", || {
+                    app.with(|moving| !moving.pressed.is_empty())
+                });
+            });
+            let knew = app.with(|moving| moving.pressed[0]);
+            assert_eq!(knew.map(|placed| placed.x), Some(110.0));
+        })
+        .unwrap();
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Step {
     Up,

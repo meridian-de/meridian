@@ -621,6 +621,7 @@ struct State<C: Component> {
     described: bool,
     shown: Vec<Shown<C::Message>>,
     carrying: Vec<Carrying<C::Message>>,
+    told: Vec<C::Message>,
     typesetter: Typesetter,
 }
 
@@ -973,6 +974,7 @@ impl<C: Component + 'static> App<C> {
                     described: false,
                     shown: Vec::new(),
                     carrying: Vec::new(),
+                    told: Vec::new(),
                     typesetter: Typesetter::default(),
                 }),
                 sender,
@@ -1072,7 +1074,7 @@ impl<C: Component + 'static> Running<C> {
     fn render(self: &Rc<Self>) {
         let state = &mut *self.state.borrow_mut();
         let now = Instant::now();
-        let mut messages = Vec::new();
+        let mut messages = std::mem::take(&mut state.told);
         let mut wakes = Vec::new();
         let mut clips = Vec::new();
         let mut lifts = Vec::new();
@@ -1152,8 +1154,9 @@ impl<C: Component + 'static> Running<C> {
         self.display.redraw_due();
         let hid = leave(&mut state.shown, &mut told);
         self.drawn(&state.shown);
-        if again || more || hid || !told.is_empty() {
-            self.inbox.borrow_mut().append(&mut told);
+        let telling = !told.is_empty();
+        state.told.append(&mut told);
+        if again || more || hid || telling {
             schedule(self);
         }
     }
