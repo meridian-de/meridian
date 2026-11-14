@@ -44,6 +44,10 @@ const HELD: Duration = Duration::from_millis(500);
 /// play it as changed.
 const PREVIEW_AFTER: Duration = Duration::from_millis(300);
 const PREVIEW_SOUND: &str = "message-new-instant";
+/// How wide the sliders are at most: a device's, the balance's, an app's;
+/// and the button an app's device is picked with. A narrow window narrows
+/// a device's slider and the balance's down to the least.
+const SLIDER_LEAST: f32 = 96.0;
 const VOLUME: f32 = 280.0;
 const BALANCE: f32 = 220.0;
 const APP_VOLUME: f32 = 180.0;
@@ -396,7 +400,9 @@ impl Sound {
                 Shown::Sound(Message::Slide(Slid::Volume(output), f64::from(value), held))
             },
         )
-        .least(VOLUME, 0.0);
+        .least(SLIDER_LEAST, 0.0)
+        .most_across(VOLUME)
+        .expand(true, false);
         rows.push(
             action_row(
                 gettext("Volume"),
@@ -466,7 +472,9 @@ impl Sound {
                                 held,
                             ))
                         })
-                        .least(BALANCE, 0.0),
+                        .least(SLIDER_LEAST, 0.0)
+                        .most_across(BALANCE)
+                        .expand(true, false),
                         side(gettext("Right")),
                     ]
                     .spacing(6.0)
