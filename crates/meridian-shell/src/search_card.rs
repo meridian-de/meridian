@@ -697,6 +697,7 @@ impl Card {
             right: FIELD_SIDES,
             ..Sides::default()
         })
+        .key("field")
         .into()
     }
 

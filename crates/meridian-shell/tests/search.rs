@@ -778,6 +778,26 @@ fn mobile() -> Searching {
     ))
 }
 
+#[test]
+fn every_key_typed_on_a_mobile_display_reaches_the_field() {
+    let searching = mobile();
+    let compositor = searching.session.compositor();
+    compositor.chord(&["Super_L", "x"]);
+    wait_until("the sheet", || sheet(&searching).is_some());
+    compositor.settle();
+    compositor.type_text("2+3*4");
+    compositor.settle();
+    compositor.key("Return", KeyAction::Tap);
+    let mut pasted = Vec::new();
+    wait_until("a sum on the clipboard", || {
+        let mut paste = searching.session.command("wl-paste");
+        paste.arg("--no-newline");
+        pasted = paste.output().map(|out| out.stdout).unwrap_or_default();
+        !pasted.is_empty()
+    });
+    assert_eq!(String::from_utf8_lossy(&pasted), "14");
+}
+
 fn mobile_with_starts() -> Searching {
     let searching = Searching::start_in(
         Session::builder()
