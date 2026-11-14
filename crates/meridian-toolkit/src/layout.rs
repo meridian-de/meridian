@@ -432,13 +432,70 @@ impl<M> Node<M> {
             .filter(|child| is_in(child))
             .map(|child| child.measure(along, across, typesetter))
             .collect();
-        let expand: Vec<bool> = self
+        let expand: Vec<Grows> = self
             .children
-            .iter()
+            .iter_mut()
             .filter(|child| is_in(child))
-            .map(|child| child.expands(along))
+            .map(|child| {
+                if child.expands(along) {
+                    child
+                        .grows_to(along, across, typesetter)
+                        .map_or(Grows::Freely, Grows::UpTo)
+                } else {
+                    Grows::Not
+                }
+            })
             .collect();
         share(free, &measures, &expand)
+    }
+
+    fn grows_to(
+        &mut self,
+        axis: Axis,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> Option<f32> {
+        let (least, natural) = self.measure(axis, for_size, typesetter);
+        let margin = self.layout.margin.along(axis);
+        let clamped = self
+            .layout
+            .clamp
+            .filter(|_| axis == Axis::Across)
+            .map(|(most, _)| most);
+        if let Some(most) = self.layout.most[index(axis)].or(clamped) {
+            return Some((most + margin).max(least));
+        }
+        if !self.expands(axis) {
+            return Some(natural);
+        }
+        if self.layout.expand[index(axis)].is_some() || self.layout.share.is_some() {
+            return None;
+        }
+        let summed = match self.shown {
+            Shown::Boxed {
+                axis: along,
+                spacing,
+                homogeneous: false,
+            } if along == axis => Some(spacing),
+            Shown::Boxed { .. } | Shown::Overlay | Shown::Stack { .. } => None,
+            _ => return None,
+        };
+        let inner = for_size.map(|size| (size - self.layout.margin.along(axis.other())).max(0.0));
+        let mut taken = Vec::new();
+        for child in self
+            .children
+            .iter_mut()
+            .filter(|child| !child.layout.for_left_out)
+        {
+            taken.push(child.grows_to(axis, inner.filter(|_| summed.is_none()), typesetter)?);
+        }
+        let content = match summed {
+            Some(spacing) => {
+                taken.iter().sum::<f32>() + spacing * taken.len().saturating_sub(1) as f32
+            }
+            None => taken.into_iter().fold(0.0, f32::max),
+        };
+        Some((content + margin).max(least))
     }
 
     /// A grid's columns or rows along `axis`, each child measured given
@@ -1012,14 +1069,27 @@ impl Lines {
             .copied()
             .zip(self.natural.iter().copied())
             .collect();
-        share(free, &measures, &self.expand)
+        let expand: Vec<Grows> = self
+            .expand
+            .iter()
+            .map(|&expand| if expand { Grows::Freely } else { Grows::Not })
+            .collect();
+        share(free, &measures, &expand)
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Grows {
+    Not,
+    UpTo(f32),
+    Freely,
 }
 
 /// Room `free` shared among things measured as `measures`: each its least,
 /// then what is left shared toward each natural size, none given more
-/// than it lacks, then the rest shared by those that `expand`.
-fn share(free: f32, measures: &[(f32, f32)], expand: &[bool]) -> Vec<f32> {
+/// than it lacks, then the rest shared by those that `expand`, each as
+/// far as it grows.
+fn share(free: f32, measures: &[(f32, f32)], expand: &[Grows]) -> Vec<f32> {
     let count = measures.len();
     let mut sizes: Vec<f32> = measures.iter().map(|&(least, _)| least).collect();
     let mut extra = (free - sizes.iter().sum::<f32>()).max(0.0);
@@ -1031,11 +1101,29 @@ fn share(free: f32, measures: &[(f32, f32)], expand: &[bool]) -> Vec<f32> {
         sizes[at] += share;
         extra -= share;
     }
-    let expanding = expand.iter().filter(|&&expand| expand).count();
-    if expanding > 0 && extra > 0.0 {
-        let share = extra / expanding as f32;
-        for (size, _) in sizes.iter_mut().zip(expand).filter(|(_, expand)| **expand) {
-            *size += share;
+    // Those that reach the most they take leave the rest to the others.
+    let mut growing: Vec<usize> = (0..count)
+        .filter(|&at| !matches!(expand[at], Grows::Not))
+        .collect();
+    while !growing.is_empty() && extra > 0.0 {
+        let share = extra / growing.len() as f32;
+        let before = growing.len();
+        growing.retain(|&at| {
+            let Grows::UpTo(most) = expand[at] else {
+                return true;
+            };
+            if sizes[at] + share < most {
+                return true;
+            }
+            extra -= (most - sizes[at]).max(0.0);
+            sizes[at] = sizes[at].max(most);
+            false
+        });
+        if growing.len() == before {
+            for &at in &growing {
+                sizes[at] += share;
+            }
+            break;
         }
     }
     sizes
@@ -1103,7 +1191,7 @@ fn centred(room: f32, measures: &[(f32, f32)]) -> Vec<(f32, f32)> {
     let middle_at = if start.1 + end.1 <= sides {
         ((room - middle_width) / 2.0).clamp(start.1, room - end.1 - middle_width)
     } else {
-        share(sides, &[start, end], &[false, false])[0]
+        share(sides, &[start, end], &[Grows::Not, Grows::Not])[0]
     }
     .round();
     let middle_end = (middle_at + middle_width).round();
@@ -1623,6 +1711,33 @@ mod tests {
             10.0,
         );
         assert_eq!(places(&node)[1], (70.0, 0.0, 30.0, 10.0));
+    }
+
+    #[test]
+    fn what_expands_only_so_far_leaves_the_rest_to_what_expands_further() {
+        let node = laid_out(
+            crate::row![
+                empty().least(10.0, 10.0).expand(true, false),
+                empty()
+                    .least(10.0, 10.0)
+                    .most_across(20.0)
+                    .expand(true, false),
+                crate::row![
+                    empty().least(10.0, 10.0),
+                    crate::overlay![empty().expand(true, false)].most_across(15.0),
+                ],
+            ],
+            100.0,
+            10.0,
+        );
+        assert_eq!(
+            places(&node),
+            [
+                (0.0, 0.0, 55.0, 10.0),
+                (55.0, 0.0, 20.0, 10.0),
+                (75.0, 0.0, 25.0, 10.0)
+            ]
+        );
     }
 
     #[test]
