@@ -356,9 +356,10 @@ impl Display {
         rendering: &meridian_style::Rendering,
         glass: [f32; 4],
         accent: u32,
+        clarity: f32,
     ) {
         if let Canvases::Own(drawing) = &self.0.globals.canvases
-            && drawing.set_look(drawing::Look::of(rendering, glass, accent))
+            && drawing.set_look(drawing::Look::of(rendering, glass, accent, clarity))
         {
             self.redraw_own(drawing);
         }

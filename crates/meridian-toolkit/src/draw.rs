@@ -876,12 +876,14 @@ impl Drawing<'_> {
         });
         let background =
             background(look, touched, shown, place, self.foreground).map(NodeData::Rectangle);
-        // An inset shadow goes over the fill, as CSS draws it.
+        // An inset shadow goes over the fill, as CSS draws it. An outer one
+        // only shows outside the view, so it goes over the view's glass,
+        // which blurs what is under it.
         let inset = look.box_shadow.is_some_and(|shadow| shadow.inset);
+        self.send_some(&mut node.sent.glass, glass, spring, ids);
         if !inset {
             self.send_some(&mut node.sent.shadow, shadow.clone(), spring, ids);
         }
-        self.send_some(&mut node.sent.glass, glass, spring, ids);
         let bounds = |slot: &Slot| {
             slot.as_ref()
                 .and_then(|(_, sent)| sent.channel(Channel::Bounds))
@@ -1882,12 +1884,12 @@ mod tests {
     }
 
     #[test]
-    fn a_shadow_goes_under_the_glass_and_an_inset_one_over_the_fill() {
+    fn a_shadow_goes_over_the_glass_it_is_cast_round_and_an_inset_one_over_the_fill() {
         let mut canvas = Canvas::new(looked(false));
         let edits = canvas.draw(None);
         assert_eq!(
             root_children(&canvas, &edits),
-            ["shadow", "glass", "rectangle"]
+            ["glass", "shadow", "rectangle"]
         );
         let mut canvas = Canvas::new(looked(true));
         let edits = canvas.draw(None);

@@ -1403,7 +1403,7 @@ fn mixed(color: [u8; 3]) -> bool {
 }
 
 #[test]
-fn glass_shows_what_is_behind_the_canvas_blurred_under_all_it_draws() {
+fn glass_blurs_what_the_canvas_draws_under_it_with_what_is_behind() {
     let (session, _clients, mut painted) = over_red_and_blue(
         vec![
             (1, group(Group::default())),
@@ -1421,20 +1421,27 @@ fn glass_shows_what_is_behind_the_canvas_blurred_under_all_it_draws() {
     }]);
     session.settle();
     let shot = session.screenshot();
-    // As a surface's glass, it goes under all the canvas draws: what
-    // shows is the blur of what is behind the canvas, red and blue mixed
-    // where they meet, and the green drawn before it over it.
+    // What shows is the blur of what is under it, in the canvas and behind
+    // it: red and blue mixed where they meet, and the green drawn before
+    // it spread out past where it is drawn.
     let middle = shot.pixel(400, 200);
-    assert!(mixed(middle) && middle[1] < 0x80, "{middle:?}");
+    assert!(mixed(middle), "{middle:?}");
     let green = shot.pixel(310, 200);
-    assert!(green[1] > 0x60 && green[0] < 0xB0, "{green:?}");
+    assert!(green[1] < 0x80, "{green:?}");
+    let spread = shot.pixel(340, 200);
+    assert!(spread[1] > 0x2C, "{spread:?}");
     assert_eq!(shot.pixel(100, 200), [0xE0, 0x20, 0x20]);
+    // Drawn after it, the green goes over the glass as it is.
     painted.edit(&[Edit::Children {
         group: id(1),
         children: vec![id(3), id(2)],
     }]);
     session.settle();
-    assert_eq!(session.screenshot().pixel(310, 200), green);
+    let shot = session.screenshot();
+    let green = shot.pixel(310, 200);
+    assert!(green[1] > 0x80, "{green:?}");
+    let beside = shot.pixel(340, 200);
+    assert!(beside[1] < 0x28, "{beside:?}");
 }
 
 #[test]

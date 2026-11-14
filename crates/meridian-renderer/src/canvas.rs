@@ -188,7 +188,7 @@ impl Resize {
 
 /// A pane of glass of a canvas, as it was last drawn: its element, which
 /// draws nothing, marks where among an output's elements the blur of what
-/// is behind the canvas goes, under all the canvas draws.
+/// is under it goes.
 #[derive(Debug, Clone, Copy)]
 pub struct GlassPane {
     pub id: Id,
@@ -268,6 +268,7 @@ pub fn elements(
         display: painting.display,
     });
     canvas.pictures.drawn = Some(painting.now);
+    canvas.window = painting.shape.map(|(rect, _)| rect);
     let surface = spot.physical(whole(canvas));
     let Some(bounds) = painting
         .area
@@ -357,15 +358,9 @@ fn built(
         tint.placed = Some(spot.exact(tint.rect));
     }
     if !glass.is_empty() || canvas.gauge.is_some() || canvas.tint.is_some() {
-        // As a surface's glass does, the blur of what is behind the canvas
-        // goes under all it draws, its panes in the order they come.
-        let (panes, over): (Vec<_>, Vec<_>) = drawn
-            .into_iter()
-            .partition(|element| glass.iter().any(|pane| pane.id == element.id));
-        drawn = std::iter::once(marker(canvas.floor, surface.loc))
-            .chain(panes)
-            .chain(over)
-            .collect();
+        // What is behind the canvas starts under its floor. Its panes stay
+        // where they are among what it draws: glass blurs what is under it.
+        drawn.insert(0, marker(canvas.floor, surface.loc));
     }
     canvas.glass = glass;
     canvas.spinning = spinning;
@@ -404,8 +399,9 @@ fn stretched(
         unstretched,
         (all, all),
     );
-    let (mut kept, mut inner): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|element| {
-        element.id == canvas.floor || canvas.glass.iter().any(|pane| pane.id == element.id)
+    let floor = canvas.floor;
+    let runs = runs(drawn, |element| {
+        element.id == floor || canvas.glass.iter().any(|pane| pane.id == element.id)
     });
     let resize = Resize {
         times: (stretch.x, stretch.y),
@@ -417,21 +413,7 @@ fn stretched(
         pane.placed.rect = resize.exact(pane.placed.rect);
         pane.placed.radii = pane.placed.radii.map(|radius| radius * least);
     }
-    for element in &mut kept {
-        element.geometry = resize.physical(element.geometry);
-        element.alpha *= spot.alpha;
-        if spot.alpha < 1.0 {
-            element.opaque.clear();
-        }
-    }
     let margin = crate::scene::texel_margin((stretch.x, stretch.y));
-    let opaque: Vec<_> = inner
-        .iter()
-        .flat_map(|element| element.opaque.iter())
-        .filter(|_| spot.alpha >= 1.0)
-        .filter_map(|&rect| crate::scene::opaque_within(resize.exact(rect.to_f64()), margin))
-        .collect();
-    inner.reverse();
     let look = Look {
         clip: None,
         blur: (0.0, 0.0),
@@ -442,28 +424,52 @@ fn stretched(
         opacity: 1.0,
     };
     canvas.pictures.stretched_used = Some(painting.now);
-    match (canvas.pictures.stretched).elements(renderer, inner, &look, all, true) {
-        Ok(mut elements) => {
-            elements.reverse();
-            for element in &mut elements {
-                element.geometry = resize.physical(element.geometry);
-                element.alpha *= spot.alpha;
-                element.opaque = opaque
-                    .iter()
-                    .filter_map(|rect| rect.intersection(element.geometry))
-                    .collect();
+    canvas
+        .pictures
+        .stretched
+        .resize_with(runs.len(), Layer::default);
+    let mut kept = Vec::new();
+    for ((mut inner, mark), layer) in runs.into_iter().zip(&mut canvas.pictures.stretched) {
+        let opaque: Vec<_> = inner
+            .iter()
+            .flat_map(|element| element.opaque.iter())
+            .filter(|_| spot.alpha >= 1.0)
+            .filter_map(|&rect| crate::scene::opaque_within(resize.exact(rect.to_f64()), margin))
+            .collect();
+        inner.reverse();
+        match layer.elements(renderer, inner, &look, all, true) {
+            Ok(mut elements) => {
+                elements.reverse();
+                for element in &mut elements {
+                    element.geometry = resize.physical(element.geometry);
+                    element.alpha *= spot.alpha;
+                    element.opaque = opaque
+                        .iter()
+                        .filter_map(|rect| rect.intersection(element.geometry))
+                        .collect();
+                }
+                kept.extend(elements);
             }
-            kept.extend(elements);
+            Err(error) => {
+                tracing::warn!("cannot draw a canvas stretched as one picture: {error}");
+            }
         }
-        Err(error) => tracing::warn!("cannot draw a canvas stretched as one picture: {error}"),
+        if let Some(mut mark) = mark {
+            mark.geometry = resize.physical(mark.geometry);
+            mark.alpha *= spot.alpha;
+            if spot.alpha < 1.0 {
+                mark.opaque.clear();
+            }
+            kept.push(mark);
+        }
     }
     kept
 }
 
 /// `drawn`, bottom first, faded to `alpha` as one picture, for what
 /// overlaps within it not to show through: drawn into it only where it
-/// changed, so a fade costs a picture a frame. The glass shows what is
-/// behind the canvas and fades on its own under the picture.
+/// changed, so a fade costs a picture a frame. Its glass fades on its own,
+/// between the picture of what is under each pane and of what is over it.
 fn faded(
     canvas: &mut Model,
     renderer: &mut Renderer,
@@ -471,14 +477,10 @@ fn faded(
     alpha: f32,
     bounds: Rectangle<i32, Physical>,
 ) -> Vec<OutputElement> {
-    let (mut kept, mut inner): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|element| {
-        element.id == canvas.floor || canvas.glass.iter().any(|pane| pane.id == element.id)
+    let floor = canvas.floor;
+    let runs = runs(drawn, |element| {
+        element.id == floor || canvas.glass.iter().any(|pane| pane.id == element.id)
     });
-    for element in &mut kept {
-        element.alpha *= alpha;
-        element.opaque.clear();
-    }
-    inner.reverse();
     let look = Look {
         clip: None,
         blur: (0.0, 0.0),
@@ -488,12 +490,25 @@ fn faded(
         fade: [0.0; 4],
         opacity: alpha,
     };
-    match (canvas.pictures.faded).elements(renderer, inner, &look, bounds, false) {
-        Ok(mut elements) => {
-            elements.reverse();
-            kept.extend(elements);
+    canvas
+        .pictures
+        .faded
+        .resize_with(runs.len(), Layer::default);
+    let mut kept = Vec::new();
+    for ((mut inner, mark), layer) in runs.into_iter().zip(&mut canvas.pictures.faded) {
+        inner.reverse();
+        match layer.elements(renderer, inner, &look, bounds, false) {
+            Ok(mut elements) => {
+                elements.reverse();
+                kept.extend(elements);
+            }
+            Err(error) => tracing::warn!("cannot fade a canvas as one picture: {error}"),
         }
-        Err(error) => tracing::warn!("cannot fade a canvas as one picture: {error}"),
+        if let Some(mut mark) = mark {
+            mark.alpha *= alpha;
+            mark.opaque.clear();
+            kept.push(mark);
+        }
     }
     kept
 }
@@ -817,8 +832,9 @@ impl Building<'_, '_> {
         let source = tiles
             .filter(|_| !self.reach.moves(id))
             .map(|_| self.source(node.changed(), placed));
+        // Only a group without glass, pictured in one run, keeps its tiles.
         let kept = source.zip(tiles).and_then(|(source, (origin, cut))| {
-            let layer = self.layers.of(id, self.painting.now);
+            let layer = self.layers.of(id, 0, self.painting.now);
             Some((
                 layer.kept_from(&source)?,
                 layer.missing(origin, cut, bounds),
@@ -964,43 +980,71 @@ impl Building<'_, '_> {
             }
             return;
         }
-        // Glass shows what is behind the surface, which a picture of the
-        // group cannot hold: its panes go under the picture, faded and cut
-        // square with it.
-        let (mut panes, mut inner): (Vec<_>, Vec<_>) = drawn
-            .drain(first..)
-            .partition(|element| self.glass.iter().any(|pane| pane.id == element.id));
-        for pane in &mut panes {
-            pane.alpha *= group.opacity;
-            if let Some((_, resize)) = resize {
-                pane.geometry = resize.physical(pane.geometry);
+        // Glass blurs what is under it, which a picture of the group that
+        // held what is over it too would hide: what is in it is pictured in
+        // runs, each pane between what is under it and what is over it,
+        // faded and cut square with the group. Its shadows are cast from
+        // the lowest run that draws anything.
+        let runs = runs(drawn.drain(first..).collect(), |element| {
+            self.glass.iter().any(|pane| pane.id == element.id)
+        });
+        let casting = runs.iter().position(|(inner, _)| !inner.is_empty());
+        let tiled = tiles
+            .filter(|_| pictured)
+            .map(|(origin, _)| (origin, source.filter(|_| held)));
+        let resize = resize.map(|(_, resize)| resize);
+        self.rasterize();
+        for (run, (mut inner, pane)) in runs.into_iter().enumerate() {
+            inner.reverse();
+            let look = if Some(run) == casting {
+                look.clone()
+            } else {
+                Look {
+                    shadows: Vec::new(),
+                    ..look.clone()
+                }
+            };
+            drawn.extend(self.picture((id, run), inner, &look, tiled.as_ref(), bounds, resize));
+            if let Some(mut pane) = pane {
+                pane.alpha *= group.opacity;
+                if let Some(resize) = resize {
+                    pane.geometry = resize.physical(pane.geometry);
+                }
+                drawn.push(pane);
             }
         }
-        drawn.append(&mut panes);
-        inner.reverse();
-        self.rasterize();
-        let layer = self.layers.of(id, self.painting.now);
-        let elements = match tiles.filter(|_| pictured) {
-            Some((origin, _)) => layer.tiled(
-                self.renderer,
-                &inner,
-                &look,
-                (origin, bounds),
-                source.filter(|_| held),
-            ),
-            None => layer.elements(self.renderer, inner, &look, bounds, resize.is_some()),
+    }
+
+    fn picture(
+        &mut self,
+        (id, run): (NodeId, usize),
+        inner: Vec<OutputElement>,
+        look: &Look,
+        tiled: Option<&(Point<i32, Physical>, Option<layer::Source>)>,
+        bounds: Rectangle<i32, Physical>,
+        resize: Option<Resize>,
+    ) -> Vec<OutputElement> {
+        let layer = self.layers.of(id, run, self.painting.now);
+        let elements = match tiled {
+            Some(&(origin, source)) => {
+                layer.tiled(self.renderer, &inner, look, (origin, bounds), source)
+            }
+            None => layer.elements(self.renderer, inner, look, bounds, resize.is_some()),
         };
         match elements {
             Ok(mut elements) => {
                 elements.reverse();
-                if let Some((_, resize)) = resize {
+                if let Some(resize) = resize {
                     for element in &mut elements {
                         element.geometry = resize.physical(element.geometry);
                     }
                 }
-                drawn.extend(elements);
+                elements
             }
-            Err(error) => tracing::warn!("cannot draw a canvas group on its own: {error}"),
+            Err(error) => {
+                tracing::warn!("cannot draw a canvas group on its own: {error}");
+                Vec::new()
+            }
         }
     }
 }
@@ -1012,8 +1056,12 @@ fn cut_to(
     shape: (Rectangle<f64, Physical>, Radii),
     bounds: Rectangle<i32, Physical>,
 ) -> Vec<OutputElement> {
-    let (mut kept, mut inner): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|element| {
-        element.id == canvas.floor || canvas.glass.iter().any(|pane| pane.id == element.id)
+    for pane in &mut canvas.glass {
+        pane.placed.radii = within_corners(&pane.placed, shape);
+    }
+    let floor = canvas.floor;
+    let runs = runs(drawn, |element| {
+        element.id == floor || canvas.glass.iter().any(|pane| pane.id == element.id)
     });
     let look = Look {
         clip: Some(shape),
@@ -1024,7 +1072,6 @@ fn cut_to(
         fade: [0.0; 4],
         opacity: 1.0,
     };
-    inner.reverse();
     let whole = shape.0.to_i32_round();
     // Only the corners cover pixels in part where the shape lies on whole
     // pixels; anywhere else its edges do too.
@@ -1035,39 +1082,93 @@ fn cut_to(
     } else {
         (vec![whole], Vec::new())
     };
-    let mut cut = Vec::new();
-    for (index, layer) in canvas.pictures.shaped.iter_mut().enumerate() {
-        let Some(corner) = pictured
-            .get(index)
-            .and_then(|corner| corner.intersection(bounds))
-        else {
-            let _ = layer.elements(renderer, Vec::new(), &look, bounds, false);
-            continue;
-        };
-        let under = inner
-            .iter()
-            .filter(|element| element.area().is_some_and(|area| area.overlaps(corner)))
-            .cloned()
-            .collect();
-        match layer.elements(renderer, under, &look, corner, false) {
-            Ok(elements) => cut.extend(elements),
-            Err(error) => tracing::warn!("cannot round a canvas window: {error}"),
+    canvas
+        .pictures
+        .shaped
+        .resize_with(runs.len(), Default::default);
+    let mut kept = Vec::new();
+    for ((mut inner, mark), layers) in runs.into_iter().zip(&mut canvas.pictures.shaped) {
+        inner.reverse();
+        let mut cut = Vec::new();
+        for (index, layer) in layers.iter_mut().enumerate() {
+            let Some(corner) = pictured
+                .get(index)
+                .and_then(|corner| corner.intersection(bounds))
+            else {
+                let _ = layer.elements(renderer, Vec::new(), &look, bounds, false);
+                continue;
+            };
+            let under = inner
+                .iter()
+                .filter(|element| element.area().is_some_and(|area| area.overlaps(corner)))
+                .cloned()
+                .collect();
+            match layer.elements(renderer, under, &look, corner, false) {
+                Ok(elements) => cut.extend(elements),
+                Err(error) => tracing::warn!("cannot round a canvas window: {error}"),
+            }
+        }
+        for element in inner {
+            let Some(area) = element.area() else {
+                continue;
+            };
+            cut.extend(
+                within
+                    .iter()
+                    .filter(|rect| rect.overlaps(area))
+                    .map(|&rect| element.clone().clipped(rect)),
+            );
+        }
+        cut.reverse();
+        kept.extend(cut);
+        kept.extend(mark);
+    }
+    kept
+}
+
+fn within_corners(placed: &Placed, (window, radii): (Rectangle<f64, Physical>, Radii)) -> [f64; 4] {
+    let rect = placed.rect;
+    let left = rect.loc.x - window.loc.x;
+    let top = rect.loc.y - window.loc.y;
+    let right = window.loc.x + window.size.w - rect.loc.x - rect.size.w;
+    let bottom = window.loc.y + window.size.h - rect.loc.y - rect.size.h;
+    let rounds = [
+        (radii.top_left, left.max(top)),
+        (radii.top_right, right.max(top)),
+        (radii.bottom_right, right.max(bottom)),
+        (radii.bottom_left, left.max(bottom)),
+    ];
+    std::array::from_fn(|corner| {
+        let own = placed.radii[corner];
+        let (round, inset) = rounds[corner];
+        // A flare reaches out past the side, as no corner of a window does.
+        if own < 0.0 {
+            own
+        } else {
+            own.max(round - inset)
+        }
+    })
+}
+
+/// `drawn`, bottom first, in runs split where `marks` an element: each run,
+/// bottom first, with the element marking its top, the last with none.
+/// Glass blurs what is under it, so a picture holds what is under a pane of
+/// glass or what is over it, never both.
+fn runs(
+    drawn: Vec<OutputElement>,
+    marks: impl Fn(&OutputElement) -> bool,
+) -> Vec<(Vec<OutputElement>, Option<OutputElement>)> {
+    let mut runs = Vec::new();
+    let mut run = Vec::new();
+    for element in drawn {
+        if marks(&element) {
+            runs.push((std::mem::take(&mut run), Some(element)));
+        } else {
+            run.push(element);
         }
     }
-    for element in inner {
-        let Some(area) = element.area() else {
-            continue;
-        };
-        cut.extend(
-            within
-                .iter()
-                .filter(|rect| rect.overlaps(area))
-                .map(|&rect| element.clone().clipped(rect)),
-        );
-    }
-    cut.reverse();
-    kept.extend(cut);
-    kept
+    runs.push((run, None));
+    runs
 }
 
 fn faded_sides(

@@ -31,6 +31,7 @@ use meridian_renderer::{
     },
     face::Face,
     geometry::{Buffer, Physical, Point, Rectangle, Scale, Size, Transform},
+    glass::{SLACK, backdrop::Backdrop, evened, grown, pane::Pane, reach, thinned},
     gpu,
     icon::Icons,
     raster::Rasterizer,
@@ -94,10 +95,16 @@ pub(crate) struct Look {
     pub(crate) accent: u32,
     pub(crate) pace: Pace,
     pub(crate) glass: [f32; 4],
+    pub(crate) clarity: f32,
 }
 
 impl Look {
-    pub(crate) fn of(rendering: &meridian_style::Rendering, glass: [f32; 4], accent: u32) -> Self {
+    pub(crate) fn of(
+        rendering: &meridian_style::Rendering,
+        glass: [f32; 4],
+        accent: u32,
+        clarity: f32,
+    ) -> Self {
         let icon_theme = if rendering.icon_theme.is_empty() {
             Self::default().icon_theme
         } else {
@@ -117,6 +124,7 @@ impl Look {
                 reduced: rendering.reduced_motion,
             },
             glass: [glass[0], glass[1], glass[2], 1.0],
+            clarity,
         }
     }
 }
@@ -129,6 +137,7 @@ impl Default for Look {
             accent: meridian_style::Choices::default().accent,
             pace: Pace::default(),
             glass: [1.0; 4],
+            clarity: 0.0,
         }
     }
 }
@@ -375,6 +384,7 @@ impl OwnDrawing {
             blurred: RefCell::default(),
             synced: RefCell::default(),
             bases: RefCell::default(),
+            frosted: RefCell::default(),
         });
         let mut canvases = self.canvases.borrow_mut();
         canvases.retain(|canvas| canvas.strong_count() > 0);
@@ -498,6 +508,12 @@ pub(crate) struct OwnCanvas {
     blurred: RefCell<Vec<Bounds>>,
     synced: RefCell<Option<WpLinuxDrmSyncobjSurfaceV1>>,
     bases: RefCell<HashMap<Id, Id>>,
+    frosted: RefCell<HashMap<Id, Frosted>>,
+}
+
+struct Frosted {
+    backdrop: Backdrop,
+    inside: Id,
 }
 
 type Bounds = (i32, i32, i32, i32);
@@ -737,6 +753,8 @@ impl OwnCanvas {
             let resources = drawing.resources.borrow();
             canvas::elements(model, &resources, renderer, spot, painting)
         };
+        let window = shape.map_or(Rectangle::from_size(size), |(rect, _)| rect.to_i32_round());
+        self.frost(&mut elements, &model.glass, renderer, window);
         elements.extend(self.glass(&model.glass, spot.scale));
         if let Some(frame) = frame {
             let painting = Painting {
@@ -760,6 +778,97 @@ impl OwnCanvas {
         let made = gpu::texture_of(renderer, "canvas", DrmFourcc::Argb8888, (size.w, size.h))?;
         self.tracker.borrow_mut().reset();
         Ok(target.insert(made).clone())
+    }
+
+    /// Puts the blur of what the canvas draws under each of `panes` in
+    /// place of the pane's mark among `elements`, the lowest pane first, so
+    /// that one over another blurs it too. Only what is within `window`,
+    /// and within the cut of the group a pane is in, is blurred, and the
+    /// blur runs on at their edges as it is there: what is round them is
+    /// not behind the glass. A pane with nothing of the canvas under it
+    /// shows what is behind the surface alone.
+    fn frost(
+        &self,
+        elements: &mut Vec<meridian_renderer::OutputElement>,
+        panes: &[canvas::GlassPane],
+        renderer: &mut Renderer,
+        window: Rectangle<i32, Physical>,
+    ) {
+        let clarity = self.drawing.look.borrow().clarity;
+        let mut frosted = self.frosted.borrow_mut();
+        frosted.retain(|pane, _| panes.iter().any(|shown| shown.id == *pane));
+        for pane in panes {
+            let Some(index) = elements.iter().position(|element| element.id == pane.id) else {
+                continue;
+            };
+            let blur = thinned(pane.frost, f64::from(clarity));
+            let Some(window) = elements[index]
+                .clip
+                .map_or(Some(window), |cut| cut.intersection(window))
+            else {
+                continue;
+            };
+            let needed = grown(pane.placed.extent().to_i32_up(), reach(blur.0))
+                .intersection(window)
+                .filter(|needed| {
+                    elements[index + 1..]
+                        .iter()
+                        .filter_map(meridian_renderer::OutputElement::area)
+                        .any(|area| area.overlaps(*needed))
+                });
+            let Some(needed) = needed else {
+                frosted.remove(&pane.id);
+                continue;
+            };
+            let fits = frosted.get(&pane.id).is_some_and(|kept| {
+                let backdrop = &kept.backdrop;
+                (backdrop.halvings, backdrop.spread) == blur && backdrop.area.contains_rect(needed)
+            });
+            if !fits {
+                let area = grown(needed, SLACK).intersection(window).unwrap_or(needed);
+                match Backdrop::new(renderer, evened(area, 1 << blur.0, window), blur) {
+                    Ok(backdrop) => {
+                        let inside = frosted
+                            .remove(&pane.id)
+                            .map_or_else(Id::new, |kept| kept.inside);
+                        frosted.insert(pane.id, Frosted { backdrop, inside });
+                    }
+                    Err(error) => {
+                        tracing::warn!("cannot blur under glass: {error}");
+                        continue;
+                    }
+                }
+            }
+            let Some(kept) = frosted.get_mut(&pane.id) else {
+                continue;
+            };
+            if let Err(error) = kept
+                .backdrop
+                .update(renderer, &elements[index + 1..], CLEAR)
+            {
+                tracing::warn!("cannot blur under glass: {error}");
+                continue;
+            }
+            let backdrop = &kept.backdrop;
+            let mut glass = Pane {
+                id: pane.id,
+                inside_id: kept.inside,
+                blur: backdrop.blurred().clone(),
+                history: backdrop.history.clone(),
+                area: backdrop.area,
+                shape: pane.placed,
+                contrast: pane.contrast,
+                clarity,
+                white: 1.0,
+            }
+            .elements();
+            // What the canvas draws under it may leave some of the blur
+            // clear, where what is behind the surface shows.
+            for element in &mut glass {
+                element.opaque.clear();
+            }
+            elements.splice(index..=index, glass);
+        }
     }
 
     fn glass(

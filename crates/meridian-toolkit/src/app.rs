@@ -1031,6 +1031,7 @@ impl<C: Component + 'static> Running<C> {
             &self.session.rendering(),
             style.glass(meridian_style::Tier::Card).fill,
             choices.accent,
+            choices.glass_clarity,
         );
         let (interface, scale) = self.session.text();
         if state.typesetter.follow_session(&interface, scale) {

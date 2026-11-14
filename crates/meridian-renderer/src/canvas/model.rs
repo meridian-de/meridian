@@ -179,8 +179,11 @@ pub struct Model {
     sight: Option<Sight>,
     apart: Vec<(Sight, Pictures)>,
     /// Its panes of glass as last drawn, and the element under all it
-    /// draws, which what is behind it starts under and its panes go over.
+    /// draws, which what is behind it starts under.
     pub glass: Vec<GlassPane>,
+    /// Where the window it shows lay when it was last drawn, if it shows
+    /// one: its glass blurs only what is within it.
+    pub window: Option<Rectangle<f64, Physical>>,
     /// Where what is behind it is measured.
     pub gauge: Option<Marked>,
     /// Where the color of the window shown at it is told.
@@ -201,6 +204,7 @@ impl Default for Model {
             sight: None,
             apart: Vec::new(),
             glass: Vec::new(),
+            window: None,
             gauge: None,
             tint: None,
             floor: Id::new(),
@@ -243,15 +247,17 @@ pub struct Pictures {
     pub shapes: Shapes,
     /// What it draws in the window's corners, each corner a picture cut to
     /// the window's rounded shape; or all it draws as the first, when the
-    /// shape does not lie on whole pixels.
-    pub shaped: [Layer; 4],
-    /// All it draws but its glass in one picture, while it fades as one,
-    /// and when it last did.
-    pub faded: Layer,
+    /// shape does not lie on whole pixels. A set for each run between its
+    /// panes of glass, as the pictures below.
+    pub shaped: Vec<[Layer; 4]>,
+    /// All it draws in one picture for each run between its panes of
+    /// glass, while it fades as one, and when it last did.
+    pub faded: Vec<Layer>,
     pub faded_used: Option<Instant>,
-    /// All it draws but its glass in one picture at its own scale, while it
-    /// is drawn stretched, and when it last was.
-    pub stretched: Layer,
+    /// All it draws in one picture at its own scale for each run between
+    /// its panes of glass, while it is drawn stretched, and when it last
+    /// was.
+    pub stretched: Vec<Layer>,
     pub stretched_used: Option<Instant>,
     /// When it was last drawn through, while they are kept from then.
     pub drawn: Option<Instant>,
@@ -274,15 +280,15 @@ impl Pictures {
         if gone(self.drawn) {
             self.layers = Layers::default();
             self.shapes = Shapes::default();
-            self.shaped = Default::default();
+            self.shaped = Vec::new();
             self.drawn = None;
         }
         if self.drawn.is_none() || gone(self.faded_used) {
-            self.faded = Layer::default();
+            self.faded = Vec::new();
             self.faded_used = None;
         }
         if self.drawn.is_none() || gone(self.stretched_used) {
-            self.stretched = Layer::default();
+            self.stretched = Vec::new();
             self.stretched_used = None;
         }
         self.layers.let_go(now, PICTURES_KEPT_FOR);

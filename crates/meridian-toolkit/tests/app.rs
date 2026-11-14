@@ -4984,6 +4984,124 @@ fn a_sandboxed_app_veils_the_blur_meridian_draws_behind_its_glass() {
         .unwrap();
 }
 
+struct GlassOverHalves;
+
+impl Component for GlassOverHalves {
+    type Message = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self, _: &Context) -> Vec<Surface<()>> {
+        let options = WindowOptions {
+            title: "Halves".to_owned(),
+            app_id: "org.example.Halves".to_owned(),
+            size: (240, 160),
+            ..WindowOptions::default()
+        };
+        let pane = empty()
+            .least(120.0, 60.0)
+            .most_across(120.0)
+            .most_down(60.0)
+            .align(Align::Center, Align::Center)
+            .glass(Glass {
+                frost: 3,
+                contrast: meridian_toolkit::canvas::Contrast::None,
+                opacity: 1.0,
+            });
+        let content = overlay![
+            row![
+                empty().fill(RED).expand(true, true),
+                empty().fill(BLUE).expand(true, true),
+            ],
+            pane,
+        ];
+        vec![window("main", options, content)]
+    }
+}
+
+#[test]
+fn glass_blurs_what_the_window_draws_under_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| GlassOverHalves);
+            let mut id = None;
+            run_until("the window", || {
+                id = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == "org.example.Halves")
+                    .map(|window| window.id);
+                id.is_some()
+            });
+            let id = id.unwrap();
+            compositor.move_window(id, 300, 200);
+            // Either side of where the halves meet, under the glass, both
+            // colors show; outside it each half stays as it is.
+            let mixed = |[red, _, blue]: [u8; 3]| red > 0x30 && blue > 0x30;
+            let mut shown = None;
+            run_until("the halves blurred together", || {
+                let at = compositor.window(id);
+                let shot = compositor.screenshot();
+                let pixels = [
+                    shot.pixel(at.x + 116, at.y + 80),
+                    shot.pixel(at.x + 124, at.y + 80),
+                    shot.pixel(at.x + 116, at.y + 20),
+                    shot.pixel(at.x + 124, at.y + 20),
+                ];
+                shown = Some(pixels);
+                mixed(pixels[0]) && mixed(pixels[1])
+            });
+            let [.., left, right] = shown.unwrap();
+            assert_eq!((left, right), ([0xFF, 0, 0], [0, 0, 0xFF]));
+        })
+        .unwrap();
+}
+
+#[test]
+fn glass_blurs_what_a_window_drawing_itself_draws_under_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let directory = tempfile::tempdir().unwrap();
+    let sandbox = Sandbox::new(compositor.connect(), &directory.path().join("boxed.sock"));
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let boxed = Display::from_socket(sandbox.connect()).unwrap();
+            let _app = App::new(&boxed, |_| GlassOverHalves);
+            let mut id = None;
+            run_until("the window", || {
+                id = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == "org.example.Halves")
+                    .map(|window| window.id);
+                id.is_some()
+            });
+            let id = id.unwrap();
+            compositor.move_window(id, 300, 200);
+            let mixed = |[red, _, blue]: [u8; 3]| red > 0x30 && blue > 0x30;
+            run_until("the halves blurred together", || {
+                let at = compositor.window(id);
+                let shot = compositor.screenshot();
+                mixed(shot.pixel(at.x + 116, at.y + 80)) && mixed(shot.pixel(at.x + 124, at.y + 80))
+            });
+            let at = compositor.window(id);
+            let shot = compositor.screenshot();
+            assert_eq!(
+                (
+                    shot.pixel(at.x + 116, at.y + 20),
+                    shot.pixel(at.x + 124, at.y + 20)
+                ),
+                ([0xFF, 0, 0], [0, 0, 0xFF])
+            );
+        })
+        .unwrap();
+}
+
 struct Stepping {
     app_id: &'static str,
     step: u16,

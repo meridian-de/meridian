@@ -284,6 +284,7 @@ struct Found {
     glass: Glass,
     placed: Vec<Placed>,
     room: Option<Rectangle<i32, Physical>>,
+    within: Option<Rectangle<i32, Physical>>,
     walled: bool,
 }
 
@@ -596,8 +597,16 @@ fn glaze(
         placed,
         walled,
         room,
+        within,
     }: Found,
 ) -> usize {
+    // A window's glass blurs only what is within the window, and glass in
+    // a group that cuts what is in it only what is within the cut: what is
+    // round them is not behind it, and the blur runs on at their edges as
+    // it is there.
+    let whole = within
+        .and_then(|within| within.intersection(whole))
+        .unwrap_or(whole);
     let key = elements[index].id;
     // Cut as its surface is, as while its workspace slides.
     let clip = elements[index].clip;
@@ -692,18 +701,20 @@ fn find_in_canvas(surface: &WlSurface, output: &Output, elements: &[OutputElemen
         .is_some_and(|layer| layer.namespace() == WALLED);
     with_states(surface, |states| {
         with_canvas(states, |canvas| {
-            let Some(floor) = at(canvas.model.floor) else {
-                return Vec::new();
-            };
             canvas
                 .model
                 .glass
                 .iter()
                 .filter_map(|pane| {
                     let index = at(pane.id)?;
+                    let window = canvas.model.window.map(Rectangle::to_i32_round);
+                    let within = match (window, elements[index].clip) {
+                        (Some(window), Some(cut)) => window.intersection(cut),
+                        (window, cut) => window.or(cut),
+                    };
                     Some(Found {
                         index,
-                        behind: floor + 1,
+                        behind: index + 1,
                         glass: Glass {
                             shapes: Vec::new(),
                             contrast: pane.contrast,
@@ -714,6 +725,7 @@ fn find_in_canvas(surface: &WlSurface, output: &Output, elements: &[OutputElemen
                             ..pane.placed
                         }],
                         room: None,
+                        within,
                         walled,
                     })
                 })
@@ -784,6 +796,7 @@ fn place(
         glass,
         placed,
         room: None,
+        within: None,
         walled: false,
     })
 }

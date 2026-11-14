@@ -25,6 +25,11 @@ pub fn choices(interface: Option<&gio::Settings>, appearance: Option<&gio::Setti
         .map_or(0.0, |appearance| {
             meridian_accent::glass_tint(appearance.double("glass-tint-strength"))
         });
+    let glass_clarity = appearance
+        .filter(|appearance| has_key(appearance, "glass-clarity"))
+        .map_or(defaults.glass_clarity, |appearance| {
+            appearance.double("glass-clarity") as f32
+        });
     let shell_dark = appearance
         .filter(|appearance| has_key(appearance, "shell-dark"))
         .is_some_and(|appearance| appearance.boolean("shell-dark"));
@@ -33,6 +38,7 @@ pub fn choices(interface: Option<&gio::Settings>, appearance: Option<&gio::Setti
         accent: meridian_accent::from_settings(interface, appearance),
         glass,
         glass_tint,
+        glass_clarity,
         shell_dark,
     }
 }
@@ -64,7 +70,7 @@ pub struct Rendering {
 
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const APPEARANCE: &str = "org.freedesktop.appearance";
-const LOOK_KEYS: [&str; 15] = [
+const LOOK_KEYS: [&str; 16] = [
     "color-scheme",
     "accent-color",
     "accent-from-wallpaper",
@@ -72,6 +78,7 @@ const LOOK_KEYS: [&str; 15] = [
     "glass",
     "glass-tint",
     "glass-tint-strength",
+    "glass-clarity",
     "shell-dark",
     "font-name",
     "text-scaling-factor",

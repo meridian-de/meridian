@@ -103,6 +103,9 @@ pub struct Choices {
     pub glass: bool,
     /// How far glass' tints are mixed with the accent, 0 for not at all.
     pub glass_tint: f32,
+    /// How clear glass is, from 0, frosted, to 1, as clear as keeps what is
+    /// over it readable.
+    pub glass_clarity: f32,
     /// Whether the shell stays in the dark style whichever the session's
     /// is.
     pub shell_dark: bool,
@@ -142,6 +145,7 @@ impl Default for Choices {
             accent: meridian_accent::NAMED[0].color,
             glass: true,
             glass_tint: 0.0,
+            glass_clarity: 0.0,
             shell_dark: false,
         }
     }

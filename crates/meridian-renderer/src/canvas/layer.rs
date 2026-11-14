@@ -138,15 +138,19 @@ impl Cast {
     }
 }
 
-/// The pictures of a canvas' groups, by node, and when each was last
-/// drawn through.
+/// The pictures of a canvas' groups, by node and run, and when each was
+/// last drawn through. A group with glass in it is pictured in runs, what
+/// is under each pane apart from what is over it.
 #[derive(Debug, Default)]
-pub struct Layers(HashMap<NodeId, (Layer, Instant)>);
+pub struct Layers(HashMap<(NodeId, usize), (Layer, Instant)>);
 
 impl Layers {
-    /// The picture of the group `id`, drawn through `now`.
-    pub fn of(&mut self, id: NodeId, now: Instant) -> &mut Layer {
-        let (layer, used) = self.0.entry(id).or_insert_with(|| (Layer::default(), now));
+    /// The picture of run `run` of the group `id`, drawn through `now`.
+    pub fn of(&mut self, id: NodeId, run: usize, now: Instant) -> &mut Layer {
+        let (layer, used) = self
+            .0
+            .entry((id, run))
+            .or_insert_with(|| (Layer::default(), now));
         *used = now;
         layer
     }
