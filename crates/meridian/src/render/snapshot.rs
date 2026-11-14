@@ -44,6 +44,53 @@ impl Snapshot {
         blocked: bool,
         scale: f64,
     ) -> Result<Self, VulkanError> {
+        Self::glazed(renderer, assets, look, window, blocked, scale, |_, _, _| {})
+    }
+
+    /// As [`Snapshot::take`], unblocked, its glass showing what the window
+    /// draws under it among `glass`'s surfaces with glass and canvases,
+    /// blurred as clear as `glass` says.
+    ///
+    /// # Errors
+    /// When the renderer cannot make or draw into the texture.
+    pub fn alone(
+        renderer: &mut Renderer,
+        assets: &Assets,
+        look: (&Look, &Typesetter),
+        window: &mut Window,
+        scale: f64,
+        glass: (&[WlSurface], &[WlSurface], f64),
+    ) -> Result<Self, VulkanError> {
+        let (glazed, canvases, clarity) = glass;
+        Self::glazed(
+            renderer,
+            assets,
+            look,
+            window,
+            false,
+            scale,
+            |renderer, size, elements| {
+                super::glass::frost_alone(
+                    renderer,
+                    &Target::SDR,
+                    size,
+                    (glazed, canvases),
+                    clarity,
+                    elements,
+                );
+            },
+        )
+    }
+
+    fn glazed(
+        renderer: &mut Renderer,
+        assets: &Assets,
+        look: (&Look, &Typesetter),
+        window: &mut Window,
+        blocked: bool,
+        scale: f64,
+        glaze: impl FnOnce(&mut Renderer, Size<i32, Physical>, &mut Vec<OutputElement>),
+    ) -> Result<Self, VulkanError> {
         let pose = window.rest_pose();
         let frame = window.frame();
         let area = drawn_area(window);
@@ -55,7 +102,8 @@ impl Snapshot {
         };
         let mut painter = Painter::new(renderer, assets, look, &Target::SDR, place, Instant::now());
         painter.window(window, pose, f32::from(u8::from(blocked)));
-        let elements = painter.finished();
+        let mut elements = painter.finished();
+        glaze(renderer, size, &mut elements);
         Ok(Self {
             id: Id::new(),
             texture: draw(renderer, size, elements)?,

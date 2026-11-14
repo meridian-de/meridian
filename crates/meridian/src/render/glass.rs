@@ -321,7 +321,7 @@ pub fn frost(
     (output, target): (&Output, &Target),
     (glazed, canvases): (&[WlSurface], &[WlSurface]),
     pictured: &[Pictured<'_>],
-    mut wallpaper: usize,
+    wallpaper: usize,
     clear: [f32; 4],
     clarity: f64,
     panes: &mut Panes,
@@ -331,10 +331,15 @@ pub fn frost(
         return;
     };
     let whole = Rectangle::from_size(output.current_transform().transform_size(size));
-    let mut found: Vec<Found> = glazed
+    let walled = |surface: &WlSurface| {
+        map_of(output)
+            .layer_of(surface)
+            .is_some_and(|layer| layer.namespace() == WALLED)
+    };
+    let found: Vec<Found> = glazed
         .iter()
         .filter(|surface| surface.is_alive())
-        .filter_map(|surface| find(surface, output, elements))
+        .filter_map(|surface| find(surface, walled(surface), elements))
         .chain(
             pictured
                 .iter()
@@ -344,9 +349,63 @@ pub fn frost(
             canvases
                 .iter()
                 .filter(|surface| surface.is_alive())
-                .flat_map(|surface| find_in_canvas(surface, output, elements)),
+                .flat_map(|surface| find_in_canvas(surface, walled(surface), elements)),
         )
         .collect();
+    glaze_all(
+        renderer,
+        (target, whole),
+        found,
+        wallpaper,
+        (clear, clarity),
+        panes,
+        elements,
+    );
+}
+
+/// As [`frost`], the elements of a window drawn alone into a picture
+/// `size` large, on nothing: its glass shows what the window draws under
+/// it, and nothing past it.
+pub fn frost_alone(
+    renderer: &mut Renderer,
+    target: &Target,
+    size: Size<i32, Physical>,
+    (glazed, canvases): (&[WlSurface], &[WlSurface]),
+    clarity: f64,
+    elements: &mut Vec<OutputElement>,
+) {
+    let found: Vec<Found> = glazed
+        .iter()
+        .filter(|surface| surface.is_alive())
+        .filter_map(|surface| find(surface, false, elements))
+        .chain(
+            canvases
+                .iter()
+                .filter(|surface| surface.is_alive())
+                .flat_map(|surface| find_in_canvas(surface, false, elements)),
+        )
+        .collect();
+    let wallpaper = elements.len();
+    glaze_all(
+        renderer,
+        (target, Rectangle::from_size(size)),
+        found,
+        wallpaper,
+        ([0.0; 4], clarity),
+        &mut Panes::default(),
+        elements,
+    );
+}
+
+fn glaze_all(
+    renderer: &mut Renderer,
+    (target, whole): (&Target, Rectangle<i32, Physical>),
+    mut found: Vec<Found>,
+    mut wallpaper: usize,
+    (clear, clarity): ([f32; 4], f64),
+    panes: &mut Panes,
+    elements: &mut Vec<OutputElement>,
+) {
     found.sort_by_key(|found| std::cmp::Reverse(found.index));
     let now = Instant::now();
     let gone: Vec<Id> = panes
@@ -676,14 +735,11 @@ fn glaze(
     added
 }
 
-fn find(surface: &WlSurface, output: &Output, elements: &[OutputElement]) -> Option<Found> {
+fn find(surface: &WlSurface, walled: bool, elements: &[OutputElement]) -> Option<Found> {
     let glass = glass_of(surface)?;
     let id = scene::surface_id(surface);
     let index = elements.iter().position(|element| element.id == id)?;
     let view = scene::view(surface)?;
-    let walled = map_of(output)
-        .layer_of(surface)
-        .is_some_and(|layer| layer.namespace() == WALLED);
     place(
         index,
         &elements[index],
@@ -694,11 +750,8 @@ fn find(surface: &WlSurface, output: &Output, elements: &[OutputElement]) -> Opt
     .map(|found| Found { walled, ..found })
 }
 
-fn find_in_canvas(surface: &WlSurface, output: &Output, elements: &[OutputElement]) -> Vec<Found> {
+fn find_in_canvas(surface: &WlSurface, walled: bool, elements: &[OutputElement]) -> Vec<Found> {
     let at = |id: Id| elements.iter().position(|element| element.id == id);
-    let walled = map_of(output)
-        .layer_of(surface)
-        .is_some_and(|layer| layer.namespace() == WALLED);
     with_states(surface, |states| {
         with_canvas(states, |canvas| {
             canvas

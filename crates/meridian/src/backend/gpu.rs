@@ -532,13 +532,13 @@ impl Gpu {
     ) -> Option<(Image, Rectangle<i32, Physical>)> {
         let scale = largest_scale(shell);
         let window = shell.windows.iter_mut().find(|window| window.id == id)?;
-        let snapshot = Snapshot::take(
+        let snapshot = Snapshot::alone(
             &mut self.renderer,
             &self.assets,
             (&shell.desktop.look, &shell.typesetter),
             window,
-            false,
             scale,
+            (&shell.glazed, &shell.canvases, shell.desktop.glass_clarity),
         )
         .inspect_err(|error| tracing::warn!("could not picture a window: {error}"))
         .ok()?;

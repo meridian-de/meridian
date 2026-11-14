@@ -398,6 +398,18 @@ impl Compositor {
         }
     }
 
+    /// The window `id` drawn alone, whole, on nothing, and where its frame
+    /// is in the picture: left, top, width and height.
+    pub fn screenshot_alone(&self, id: WindowId) -> (Image, [i32; 4]) {
+        match self.request(Request::Screenshot(Shot::WindowAlone(id))) {
+            Response::Screenshot {
+                image,
+                frame: Some(frame),
+            } => (image, frame),
+            other => panic!("screenshot of window {id:?} alone: {other:?}"),
+        }
+    }
+
     /// The screen, or None while there is nothing to take, such as with
     /// every output off.
     pub fn try_screenshot(&self) -> Option<Image> {

@@ -5409,6 +5409,46 @@ fn glass_blurs_what_the_window_draws_under_it() {
 }
 
 #[test]
+fn a_window_pictured_alone_shows_what_it_draws_under_its_glass_blurred() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let _app = App::new(&display, |_| GlassOverHalves);
+            let mut id = None;
+            run_until("the window", || {
+                id = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == "org.example.Halves")
+                    .map(|window| window.id);
+                id.is_some()
+            });
+            let id = id.unwrap();
+            let mixed = |[red, _, blue]: [u8; 3]| red > 0x30 && blue > 0x30;
+            run_until("the halves blurred together on screen", || {
+                let at = compositor.window(id);
+                mixed(compositor.screenshot().pixel(at.x + 116, at.y + 80))
+            });
+            let (alone, [left, top, ..]) = compositor.screenshot_alone(id);
+            let pixels = [
+                alone.pixel(left + 116, top + 80),
+                alone.pixel(left + 124, top + 80),
+                alone.pixel(left + 116, top + 20),
+                alone.pixel(left + 124, top + 20),
+            ];
+            assert!(
+                mixed(pixels[0]) && mixed(pixels[1]),
+                "not blurred under the glass: {pixels:?}"
+            );
+            assert_eq!((pixels[2], pixels[3]), ([0xFF, 0, 0], [0, 0, 0xFF]));
+        })
+        .unwrap();
+}
+
+#[test]
 fn glass_blurs_what_a_window_drawing_itself_draws_under_it() {
     let session = Session::start();
     let compositor = session.compositor();
