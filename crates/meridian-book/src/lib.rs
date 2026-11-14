@@ -160,6 +160,23 @@ impl Person {
     }
 }
 
+/// The person of `people` that `number` belongs to: one with every digit
+/// alike before one with the last nine alike.
+pub fn owner<'a>(people: &'a [Person], number: &str) -> Option<&'a Person> {
+    let digits = number::digits(number);
+    let whole = |person: &&Person| {
+        person
+            .entries
+            .iter()
+            .flat_map(|entry| &entry.card.phones)
+            .any(|phone| !digits.is_empty() && number::digits(&phone.number) == digits)
+    };
+    people
+        .iter()
+        .find(whole)
+        .or_else(|| people.iter().find(|person| person.has_number(number)))
+}
+
 /// Who a number belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Named {
