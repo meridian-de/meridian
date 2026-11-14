@@ -125,9 +125,11 @@ impl State {
             })
             .max()
             .unwrap_or(0);
+        let handset = self.shell.desktop.behaviour.mobile_layout
+            && meridian_displays::is_built_in(&output.name());
         let scale = output
             .current_mode()
-            .map(|mode| starting_scale(mode.size, output.physical_properties().size));
+            .map(|mode| starting_scale(mode.size, output.physical_properties().size, handset));
         output.change_current_state(None, None, scale, Some((x, 0).into()));
         info!(name = output.name(), "output added");
         // A window on another compositor is shown as that one paces it.
@@ -560,9 +562,17 @@ fn identity(output: &Output) -> Identity {
     }
 }
 
-fn starting_scale(pixels: Size<i32, Physical>, millimetres: Size<i32, Raw>) -> f64 {
+/// The scale a display of `pixels` over `millimetres` starts at until one is
+/// kept for it. A phone's own panel, a `handset`, is held close and touched,
+/// so it is scaled to [`HANDSET_DENSITY`], in quarters. Any other display
+/// starts at twice when it is dense enough for whole pixels to make text too
+/// small, and large enough to keep room at that.
+fn starting_scale(pixels: Size<i32, Physical>, millimetres: Size<i32, Raw>, handset: bool) -> f64 {
     const DENSE: f64 = 192.0;
     const LEAST_ROOM: i32 = 1200;
+    if handset {
+        return handset_scale(pixels, millimetres);
+    }
     let (width, height) = (millimetres.w, millimetres.h);
     // Projectors and televisions give their shape here, not their size.
     let shape_only = matches!(
@@ -579,6 +589,19 @@ fn starting_scale(pixels: Size<i32, Physical>, millimetres: Size<i32, Raw>) -> f
     } else {
         1.0
     }
+}
+
+const HANDSET_DENSITY: f64 = 160.0;
+
+fn handset_scale(pixels: Size<i32, Physical>, millimetres: Size<i32, Raw>) -> f64 {
+    const NARROW_SIDE: f64 = 70.0;
+    let across = f64::from(pixels.w.min(pixels.h));
+    let millimetres = match (millimetres.w, millimetres.h) {
+        (width, height) if width > 0 && height > 0 => f64::from(width.min(height)),
+        _ => NARROW_SIDE,
+    };
+    let density = across * 25.4 / millimetres;
+    ((density / HANDSET_DENSITY * 4.0).round() / 4.0).max(1.0)
 }
 
 fn kept_setting(output: &Output, kept: &Kept) -> Setting {
@@ -614,20 +637,67 @@ mod tests {
     #[test]
     fn dense_displays_start_at_twice_and_others_as_they_are() {
         // A tablet, a 4K laptop, a 4K 27-inch monitor and a 1080p laptop.
-        assert_eq!(starting_scale((1800, 2880).into(), (148, 237).into()), 2.0);
-        assert_eq!(starting_scale((3840, 2160).into(), (344, 194).into()), 2.0);
-        assert_eq!(starting_scale((3840, 2160).into(), (597, 336).into()), 1.0);
-        assert_eq!(starting_scale((1920, 1080).into(), (294, 165).into()), 1.0);
+        assert_eq!(
+            starting_scale((1800, 2880).into(), (148, 237).into(), false),
+            2.0
+        );
+        assert_eq!(
+            starting_scale((3840, 2160).into(), (344, 194).into(), false),
+            2.0
+        );
+        assert_eq!(
+            starting_scale((3840, 2160).into(), (597, 336).into(), false),
+            1.0
+        );
+        assert_eq!(
+            starting_scale((1920, 1080).into(), (294, 165).into(), false),
+            1.0
+        );
     }
 
     #[test]
     fn a_display_of_unknown_or_shape_only_size_starts_as_it_is() {
-        assert_eq!(starting_scale((3840, 2160).into(), (0, 0).into()), 1.0);
-        assert_eq!(starting_scale((3840, 2160).into(), (160, 90).into()), 1.0);
+        assert_eq!(
+            starting_scale((3840, 2160).into(), (0, 0).into(), false),
+            1.0
+        );
+        assert_eq!(
+            starting_scale((3840, 2160).into(), (160, 90).into(), false),
+            1.0
+        );
     }
 
     #[test]
     fn a_small_dense_display_keeps_its_room() {
-        assert_eq!(starting_scale((1080, 1920).into(), (62, 110).into()), 1.0);
+        assert_eq!(
+            starting_scale((1080, 1920).into(), (62, 110).into(), false),
+            1.0
+        );
+    }
+
+    #[test]
+    fn a_phone_s_panel_starts_at_a_finger_s_size_in_quarters() {
+        // 1200x2608 over 73 mm, 720x1440 over 68 mm, 1080x2400 over 67 mm.
+        assert_eq!(
+            starting_scale((1200, 2608).into(), (73, 158).into(), true),
+            2.5
+        );
+        assert_eq!(
+            starting_scale((720, 1440).into(), (68, 136).into(), true),
+            1.75
+        );
+        assert_eq!(
+            starting_scale((2400, 1080).into(), (149, 67).into(), true),
+            2.5
+        );
+        // Told no size, it is taken as a phone's width.
+        assert_eq!(
+            starting_scale((1080, 2400).into(), (0, 0).into(), true),
+            2.5
+        );
+        assert_eq!(
+            starting_scale((480, 800).into(), (60, 100).into(), true),
+            1.25
+        );
     }
 }
