@@ -506,6 +506,8 @@ pub(crate) struct Node<M> {
     /// axis, given how much room the other way, the least and natural
     /// room it takes.
     pub(crate) measured: Vec<(Axis, Option<f32>, (f32, f32))>,
+    pub(crate) laid_in: Option<[u32; 2]>,
+    pub(crate) restless: bool,
     pub(crate) told_size: Option<(f32, f32)>,
     pub(crate) left_out: bool,
     pub(crate) told_left_out: Option<Vec<usize>>,
@@ -673,6 +675,8 @@ impl<M> Node<M> {
             glide: None,
             dropped: Vec::new(),
             measured: Vec::new(),
+            laid_in: None,
+            restless: false,
             told_size: None,
             left_out,
             told_left_out: None,
@@ -700,6 +704,7 @@ impl<M> Node<M> {
 
     pub(crate) fn retypeset(&mut self) {
         self.measured.clear();
+        self.laid_in = None;
         self.sent.drawn_from = None;
         match &mut self.shown {
             Shown::Label(text) => {
@@ -819,6 +824,7 @@ impl<M> Node<M> {
         }
         if changed {
             self.measured.clear();
+            self.laid_in = None;
         }
         changed
     }

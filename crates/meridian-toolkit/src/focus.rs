@@ -377,7 +377,7 @@ impl Focus {
             }
         };
         reveal(root, true);
-        root.allocate(place, typesetter);
+        root.allocate_root(place, typesetter);
         // One in no scroll view would go on asking.
         reveal(root, false);
     }

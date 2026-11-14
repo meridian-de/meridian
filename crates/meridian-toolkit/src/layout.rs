@@ -260,6 +260,8 @@ impl<M> Node<M> {
 
     fn allocate_centred(&mut self, whole: Place, typesetter: &mut Typesetter) {
         for child in &mut self.children {
+            // Rows deep in it may leave out other views than they did.
+            child.unlay();
             let mut rows = Vec::new();
             child.giving_rows(&mut rows);
             for row in rows {
@@ -652,7 +654,7 @@ impl<M> Node<M> {
             };
             self.window = Some((axis, start - moved, end - moved));
         }
-        self.allocate_content(typesetter);
+        self.lay_out_content(typesetter);
         self.place.height = height;
     }
 
@@ -681,7 +683,54 @@ impl<M> Node<M> {
             width: (width - margin.along(Axis::Across)).max(0.0),
             height: (height - margin.along(Axis::Down)).max(0.0),
         };
+        self.lay_out_content(typesetter);
+    }
+
+    fn lay_out_content(&mut self, typesetter: &mut Typesetter) {
+        let size = [self.place.width.to_bits(), self.place.height.to_bits()];
+        if !self.restless && self.laid_in == Some(size) {
+            return;
+        }
         self.allocate_content(typesetter);
+        self.laid_in = Some(size);
+        self.restless = matches!(
+            self.shown,
+            Shown::Scroll(_) | Shown::Entry(_) | Shown::LazyGrid(_)
+        ) || self.children.iter().any(|child| child.restless);
+    }
+
+    pub(crate) fn allocate_root(&mut self, given: Place, typesetter: &mut Typesetter) {
+        self.allocate(given, typesetter);
+        #[cfg(debug_assertions)]
+        {
+            let mut laid = Vec::new();
+            self.places_in(&mut laid);
+            self.unlay();
+            self.allocate(given, typesetter);
+            let mut afresh = Vec::new();
+            self.places_in(&mut afresh);
+            let moved = laid.iter().zip(&afresh).position(|(was, is)| was != is);
+            assert!(
+                laid.len() == afresh.len() && moved.is_none(),
+                "views passed over as laid out moved: {:?}",
+                moved.map(|at| (laid[at], afresh[at]))
+            );
+        }
+    }
+
+    fn unlay(&mut self) {
+        self.laid_in = None;
+        for child in &mut self.children {
+            child.unlay();
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn places_in(&self, places: &mut Vec<(Place, bool)>) {
+        places.push((self.place, self.left_out));
+        for child in &self.children {
+            child.places_in(places);
+        }
     }
 
     #[expect(clippy::too_many_lines, reason = "a place for each kind of view")]
