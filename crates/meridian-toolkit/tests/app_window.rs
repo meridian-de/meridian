@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    About, Align, App, AppWindow, AppWindowMessage, Component, Context, Display, Sender, Sides,
-    Surface, Widget, WindowOptions, capsule, empty,
+    About, App, AppWindow, AppWindowMessage, Body, Component, Context, Display, Page, Sender,
+    Surface, Widget, WindowOptions, empty,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -57,13 +57,10 @@ impl Component for Kit {
             size: (700, 500),
             ..WindowOptions::default()
         };
-        let menu = capsule([self.window.menu_button(Vec::new(), Told::Window)])
-            .align(Align::Start, Align::Start)
-            .margin(Sides::all(8.0));
-        let page = meridian_toolkit::overlay![empty().fill(GREEN).expand(true, true), menu];
+        let page = Page::new(empty().fill(GREEN).expand(true, true));
         vec![
             self.window
-                .window("main", options, page, Told::Window, Told::Close),
+                .window("main", options, Body::page(page), Told::Window, Told::Close),
         ]
     }
 }
@@ -100,11 +97,9 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
             compositor.chord(&["Control_L", "w"]);
             compositor.chord(&["Control_L", "q"]);
             run_until("closed by its keys", || app.with(|kit| kit.closes) == 2);
-            let room = app.with(|kit| kit.window.room());
-            assert!(room.right > 0.0, "no buttons at the window's end");
-            // Its close button is last, in the corner: a circle 14 wide in
-            // a row 28 tall, 8 in from the window's edges.
-            let close = (700 - 8 - 7, 8 + 14);
+            // The window's buttons end its toolbar, 52 tall, close last: a
+            // circle 14 wide, 18 in from the window's edge.
+            let close = (700 - 18 - 7, 26);
             compositor.move_pointer(50 + close.0, 50 + close.1);
             run_until("close turning red under the pointer", || {
                 let [red, green, blue] = pixel(close.0 + 4, close.1 - 3);
@@ -124,8 +119,10 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
             compositor.tap("Escape");
             run_until("the shortcuts gone", || pixel(120, 200) == [0, 0xFF, 0]);
 
-            compositor.click(50 + 8 + 4 + 17, 50 + 8 + 4 + 17);
-            run_until("the menu", || pixel(100, 80) != [0, 0xFF, 0]);
+            // The main menu's capsule, 34 wide, before the window's three
+            // buttons, 60 wide, and the room between them.
+            compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
+            run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
             compositor.tap("Down");
             compositor.tap("Return");
             run_until("about shown", || {
@@ -134,4 +131,139 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
             });
         })
         .unwrap();
+}
+
+const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+#[derive(Clone, Debug)]
+enum Shown {
+    Window(AppWindowMessage),
+    Back,
+}
+
+struct Sided {
+    window: AppWindow,
+    list: bool,
+    open: bool,
+}
+
+impl Component for Sided {
+    type Message = Shown;
+
+    fn update(&mut self, shown: Shown) {
+        match shown {
+            Shown::Window(message) => self.window.update(message),
+            Shown::Back => self.open = false,
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Shown>> {
+        let options = WindowOptions {
+            title: "Sided".to_owned(),
+            app_id: "org.example.Sided".to_owned(),
+            size: (1000, 600),
+            ..WindowOptions::default()
+        };
+        let side = empty().fill(BLUE).expand(true, true);
+        let page = || Page::new(empty().fill(GREEN).expand(true, true)).title("Open");
+        let body = if self.list {
+            Body::list(side, self.open.then(page), Shown::Back)
+        } else {
+            Body::sidebar(side, page())
+        };
+        vec![
+            self.window
+                .window("main", options, body, Shown::Window, Shown::Back),
+        ]
+    }
+}
+
+fn sided(list: bool, check: impl FnOnce(&meridian_testing::Compositor, &App<Sided>)) {
+    let session = Session::builder().size(1200, 800).start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display =
+                Display::from_socket(compositor.connect()).expect("a connection to the session");
+            let app = App::new(&display, |sender| Sided {
+                window: AppWindow::new(&display, About::default(), &sender, Shown::Window),
+                list,
+                open: true,
+            });
+            let mut id = None;
+            run_until("the window", || {
+                id = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == "org.example.Sided")
+                    .map(|window| window.id);
+                id.is_some()
+            });
+            compositor.move_window(id.expect("the window"), 50, 50);
+            check(compositor, &app);
+        })
+        .expect("the test's own loop");
+}
+
+fn blue([red, green, blue]: [u8; 3]) -> bool {
+    blue > red.saturating_add(60) && blue > green.saturating_add(60)
+}
+
+#[test]
+fn a_sidebar_hides_by_its_key_and_floats_over_a_narrow_window() {
+    sided(false, |compositor, app| {
+        let side = |window: &meridian_testing::WindowInfo| {
+            compositor
+                .screenshot()
+                .pixel(window.x + 100, window.y + 300)
+        };
+        let id = compositor.windows()[0].id;
+        let at = compositor.window(id);
+        run_until("the sidebar beside the page", || blue(side(&at)));
+        compositor.chord(&["Control_L", "Alt_L", "s"]);
+        run_until("the sidebar put away", || green(side(&at)));
+        compositor.chord(&["Control_L", "Alt_L", "s"]);
+        run_until("the sidebar back", || blue(side(&at)));
+        // Its button is beside the main menu, last on a small capsule 4 in
+        // from the end of the sidebar's top row, the panel a quarter of the
+        // window wide and 5 in from its edge.
+        let panel = (at.width / 4).clamp(200, 280);
+        let button = (5 + panel - 4 - 3 - 28 - 14, 26);
+        compositor.click(at.x + button.0, at.y + button.1);
+        run_until("the sidebar put away by its button", || green(side(&at)));
+        compositor.chord(&["Control_L", "Alt_L", "s"]);
+        run_until("the sidebar back again", || blue(side(&at)));
+
+        compositor.resize_window(id, 600, 600);
+        run_until("narrow", || app.with(|sided| sided.window.narrow()));
+        let at = compositor.window(id);
+        run_until("the sidebar hidden", || green(side(&at)));
+        compositor.chord(&["Control_L", "Alt_L", "s"]);
+        run_until("the sidebar over the page", || blue(side(&at)));
+        compositor.tap("Escape");
+        run_until("the sidebar gone again", || !blue(side(&at)));
+    });
+}
+
+#[test]
+fn a_list_is_a_narrow_windows_first_page_and_what_opens_goes_back_to_it() {
+    sided(true, |compositor, app| {
+        let id = compositor.windows()[0].id;
+        let pixel = |x: i32, y: i32| {
+            let at = compositor.window(id);
+            compositor.screenshot().pixel(at.x + x, at.y + y)
+        };
+        run_until("the list beside what is open", || {
+            blue(pixel(100, 300)) && green(pixel(700, 300))
+        });
+        compositor.resize_window(id, 600, 600);
+        run_until("what is open over the list", || {
+            app.with(|sided| sided.window.narrow()) && green(pixel(100, 300))
+        });
+        compositor.tap("Escape");
+        run_until("back at the list", || {
+            !app.with(|sided| sided.open) && blue(pixel(100, 300))
+        });
+    });
 }

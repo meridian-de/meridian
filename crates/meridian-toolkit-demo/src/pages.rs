@@ -2,16 +2,15 @@
 
 use meridian_toolkit::{
     Align, Axis, Crumb, DEFAULT_FONT, HEADING_FONT, LARGE_TITLE_FONT, Paint, SMALL_FONT, Sides,
-    Steps, TITLE_FONT, TableColumn, View, Widget, action_row, avatar, banner, boxed_list, button,
-    capsule, check, column, columns, combo_row, entry, entry_row, expander_row, icon, icon_button,
-    label, large_title, overlay, paint, path_bar, preferences_group, progress, radio, row, scroll,
-    search_entry, secret_entry, slider, spin_button, spin_row, spinner, status_page, switch_row,
-    tab_bar, table, toggle_group, view_switcher,
+    Steps, TITLE_FONT, TableColumn, UNDER_TOOLBAR, View, Widget, action_row, avatar, banner,
+    boxed_list, button, capsule, check, column, columns, combo_row, entry, entry_row, expander_row,
+    icon, icon_button, label, overlay, paint, path_bar, preferences_group, progress, radio, row,
+    scroll, search_entry, secret_entry, slider, spin_button, spin_row, spinner, status_page,
+    switch_row, tab_bar, table, toggle_group, view_switcher,
 };
 
-use crate::{Demo, Message, Page, SIDES, beyond};
+use crate::{Demo, Message, Page, SIDES};
 
-const UNDER_BACK: f32 = 56.0;
 const SYMBOL: f32 = 16.0;
 const COLOURS: [&str; 4] = ["Blue", "Green", "Orange", "Purple"];
 const VIEWS: [&str; 3] = ["Day", "Week", "Month"];
@@ -43,7 +42,7 @@ fn toasting(text: &str) -> Message {
 }
 
 impl Demo {
-    pub(crate) fn page(&self, page: Page, narrow: bool) -> View<Message> {
+    pub(crate) fn page(&self, page: Page) -> View<Message> {
         let groups = match page {
             Page::Buttons => buttons(),
             Page::Controls => self.controls(),
@@ -53,14 +52,10 @@ impl Demo {
             Page::Feedback => self.feedback(),
             Page::Tables => self.tables(),
         };
-        let title = large_title(page.title()).margin(Sides {
-            right: beyond(self.room().right),
-            ..Sides::default()
-        });
-        let content = column(std::iter::once(title).chain(groups))
+        let content = column(groups)
             .spacing(24.0)
             .margin(Sides {
-                top: if narrow { UNDER_BACK } else { SIDES },
+                top: UNDER_TOOLBAR,
                 ..Sides::all(SIDES)
             })
             .clamp(640.0, 400.0);

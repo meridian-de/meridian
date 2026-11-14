@@ -1,24 +1,57 @@
-//! What every app's main window has around its pages: the window's own
-//! buttons in a capsule at its corner, a main menu with the app's keyboard
+//! What every app's main window is: a panel floating inset at its side
+//! when it has a sidebar or a list, its page under a toolbar floating over
+//! it, the window's own buttons, a main menu with the app's keyboard
 //! shortcuts and its about dialog, and the keys that close it.
 
-use std::{hash::Hash, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    hash::Hash,
+    rc::Rc,
+};
+
+use meridian_style::{Tier, alpha};
 
 use crate::{
     about::{About, about_dialog},
     app::{Sender, Surface, window},
-    button::icon_button,
+    button::{Button, icon_button},
+    controls,
     dialog::shade,
     display::Display,
     i18n::gettext,
     menu::{MenuItem, menu},
-    navigation::CORNER_ROOM,
+    navigation::{SPLIT_WIDTH, small_capsule},
+    paint,
     preferences::{ButtonLayout, WindowButton},
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
-    view::{Align, Side, Sides, View, Widget},
-    window_buttons::{CIRCLE, window_buttons},
+    view::{Align, Fill, Side, Sides, TITLE_FONT, View, Widget, empty, label},
+    window_buttons::window_buttons,
 };
+
+const TOOLBAR: f32 = 52.0;
+const FADE: f32 = 12.0;
+/// How far down a page's content starts, to be clear of the toolbar while
+/// the page rests at its top.
+pub const UNDER_TOOLBAR: f32 = TOOLBAR + FADE;
+/// The share of the toolbar the page's color covers whole before it fades.
+const SOLID: f32 = 0.6;
+const CAPSULE: f32 = crate::button::SMALL + 2.0 * crate::navigation::SMALL_CAPSULE_ROOM;
+const TOOLBAR_SIDES: f32 = 12.0;
+const TOOLBAR_SPACING: f32 = 8.0;
+const INSET: f32 = 5.0;
+const PANEL_RADIUS: f32 = 15.0;
+/// The panel's top row: as tall as puts the window's buttons on the
+/// toolbar's line, and room before them.
+const PANEL_ROW: f32 = TOOLBAR - 2.0 * INSET;
+const PANEL_SIDES: f32 = 13.0;
+const SIDEBAR_SHARE: f32 = 0.25;
+const SIDEBAR_LEAST: f32 = 200.0;
+const SIDEBAR_MOST: f32 = 280.0;
+const LIST_SHARE: f32 = 0.3;
+const LIST_LEAST: f32 = 280.0;
+const LIST_MOST: f32 = 380.0;
+const SIDEBAR_KEY: &str = "<Control><Alt>s";
 
 /// What an app's window is told of, through the message of the app's own
 /// that carries it.
@@ -27,6 +60,13 @@ pub enum AppWindowMessage {
     /// Which of the window's buttons go at its start and its end.
     Layout(ButtonLayout),
     State(WindowState),
+    /// How wide the window is laid out.
+    Sized(f32),
+    /// The sidebar button, or its key, was pressed.
+    Sidebar,
+    /// The sidebar shown over the page was done with: a row picked, or a
+    /// press beside it.
+    SidebarAway,
     /// The main menu opened, or closed.
     Menu(bool),
     About,
@@ -43,6 +83,131 @@ enum Shown {
     Shortcuts,
 }
 
+/// A page of an app's window: what it shows, under a toolbar holding its
+/// title, a back button when it was opened from another page, and its
+/// actions at the end.
+pub struct Page<M> {
+    content: View<M>,
+    title: Option<String>,
+    back: Option<M>,
+    middle: Option<View<M>>,
+    actions: Vec<View<M>>,
+}
+
+impl<M> Page<M> {
+    /// A page showing `content`, which starts [`UNDER_TOOLBAR`] down to be
+    /// clear of the toolbar while it rests at its top.
+    pub fn new(content: impl Into<View<M>>) -> Self {
+        Self {
+            content: content.into(),
+            title: None,
+            back: None,
+            middle: None,
+            actions: Vec::new(),
+        }
+    }
+
+    /// What the page is, never the app's name: a page that is all the app
+    /// shows has none.
+    #[must_use]
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// A back button telling `back`, which Escape and Alt+Left tell too.
+    #[must_use]
+    pub fn back(mut self, back: M) -> Self {
+        self.back = Some(back);
+        self
+    }
+
+    /// `view` in the middle of the toolbar, as a view switcher.
+    #[must_use]
+    pub fn middle(mut self, view: impl Into<View<M>>) -> Self {
+        self.middle = Some(view.into());
+        self
+    }
+
+    /// `button` at the toolbar's end, after those before it, on one
+    /// capsule with them and the main menu where that is beside them.
+    #[must_use]
+    pub fn action(mut self, button: Button<M>) -> Self {
+        self.actions.push(button.flat().pill().small().into());
+        self
+    }
+}
+
+enum Panel<M> {
+    Sidebar(View<M>),
+    List {
+        list: View<M>,
+        back: M,
+    },
+}
+
+/// What an app's window shows.
+pub struct Body<M> {
+    panel: Option<Panel<M>>,
+    page: Option<Page<M>>,
+    menu: Vec<Vec<MenuItem<M>>>,
+    over: Vec<View<M>>,
+}
+
+impl<M> Body<M> {
+    /// `page` alone.
+    pub fn page(page: Page<M>) -> Self {
+        Self {
+            panel: None,
+            page: Some(page),
+            menu: Vec::new(),
+            over: Vec::new(),
+        }
+    }
+
+    /// `sidebar`, the app's areas, at the window's side, and `page` beside
+    /// it.
+    pub fn sidebar(sidebar: impl Into<View<M>>, page: Page<M>) -> Self {
+        Self {
+            panel: Some(Panel::Sidebar(sidebar.into())),
+            page: Some(page),
+            menu: Vec::new(),
+            over: Vec::new(),
+        }
+    }
+
+    /// `list` at the window's side, and `open`, what is open from it,
+    /// beside it. On a narrow window the list is its first page, and what
+    /// is open is pushed over it with a back button telling `back`.
+    pub fn list(list: impl Into<View<M>>, open: Option<Page<M>>, back: M) -> Self {
+        Self {
+            panel: Some(Panel::List {
+                list: list.into(),
+                back,
+            }),
+            page: open,
+            menu: Vec::new(),
+            over: Vec::new(),
+        }
+    }
+
+    /// `items` of the app's own in its main menu, over Keyboard Shortcuts
+    /// and About.
+    #[must_use]
+    pub fn menu(mut self, items: Vec<Vec<MenuItem<M>>>) -> Self {
+        self.menu = items;
+        self
+    }
+
+    /// `views` over all of the window, under the dialogs of the window's
+    /// own: an alert, a dialog, a toast.
+    #[must_use]
+    pub fn over(mut self, views: impl IntoIterator<Item = View<M>>) -> Self {
+        self.over.extend(views);
+        self
+    }
+}
+
 /// The main window of an app, as every app has it, kept by the app's
 /// component and told what its message carries.
 pub struct AppWindow {
@@ -51,8 +216,230 @@ pub struct AppWindow {
     shortcuts: Vec<ShortcutSection>,
     layout: ButtonLayout,
     state: WindowState,
+    width: Option<f32>,
+    sidebar_hidden: bool,
+    sidebar_out: bool,
+    has_sidebar: Cell<bool>,
     menu: bool,
     shown: Option<Shown>,
+}
+
+type Told<M> = Rc<dyn Fn(AppWindowMessage) -> M>;
+
+struct Chrome<'a, M> {
+    window: &'a AppWindow,
+    told: Told<M>,
+    close: M,
+    menu: RefCell<Vec<Vec<MenuItem<M>>>>,
+}
+
+impl<M: Clone + 'static> Chrome<'_, M> {
+    fn circles(&self, buttons: &[WindowButton]) -> Option<View<M>> {
+        self.window
+            .shown_of(buttons)
+            .next()
+            .is_some()
+            .then(|| window_buttons(buttons, self.window.state, &self.close))
+    }
+
+    fn start(&self) -> Option<View<M>> {
+        self.circles(&self.window.layout.start)
+    }
+
+    fn end(&self) -> Option<View<M>> {
+        self.circles(&self.window.layout.end)
+    }
+
+    fn sidebar_button(&self) -> View<M> {
+        icon_button("sidebar-show-symbolic", gettext("Show Sidebar"))
+            .flat()
+            .pill()
+            .small()
+            .on_press((self.told)(AppWindowMessage::Sidebar))
+            .key("sidebar")
+            .into()
+    }
+
+    fn menu_button(&self) -> View<M> {
+        let told = &self.told;
+        let button = icon_button("open-menu-symbolic", gettext("Main Menu"))
+            .flat()
+            .pill()
+            .small()
+            .on_press(told(AppWindowMessage::Menu(true)))
+            .key("menu");
+        if !self.window.menu {
+            return button.into();
+        }
+        let about = gettext("About {name}").replace("{name}", &self.window.about.name);
+        let mut sections = self.menu.take();
+        sections.push(vec![
+            MenuItem::new(
+                gettext("Keyboard Shortcuts"),
+                told(AppWindowMessage::Shortcuts),
+            ),
+            MenuItem::new(about, told(AppWindowMessage::About)),
+        ]);
+        button
+            .popover(Side::Bottom, menu(sections))
+            .on_popover_dismissed(told(AppWindowMessage::Menu(false)))
+            .into()
+    }
+
+    fn top_row(&self, sidebar: bool, height: f32, left: f32, end: bool) -> View<M> {
+        let end = end.then(|| self.end()).flatten();
+        let right = if end.is_some() {
+            INSET + PANEL_SIDES
+        } else {
+            (height - CAPSULE) / 2.0
+        };
+        let buttons = sidebar
+            .then(|| self.sidebar_button())
+            .into_iter()
+            .chain([self.menu_button()]);
+        crate::row![
+            ..self.start(),
+            empty().expand(true, false),
+            small_capsule(buttons).align(Align::Start, Align::Center),
+            ..end,
+        ]
+        .spacing(TOOLBAR_SPACING)
+        .margin(Sides {
+            right,
+            left,
+            ..Sides::default()
+        })
+        .least(0.0, height)
+        .moves_window()
+        .into()
+    }
+
+    fn panel_of(top: View<M>, content: View<M>, width: f32, floating: bool) -> View<M> {
+        let panel: View<M> = crate::column![top, content.expand(true, true)]
+            .least(width, 0.0)
+            .most_across(width)
+            .expand(false, true)
+            .radius(PANEL_RADIUS)
+            .clip()
+            .into();
+        panel
+            .styled(move |look, style| {
+                controls::part(look, style, Tier::Card, style.sidebar);
+                if !floating {
+                    look.glass = None;
+                }
+            })
+            .margin(Sides {
+                top: INSET,
+                right: 0.0,
+                bottom: INSET,
+                left: INSET,
+            })
+            .align(Align::Start, Align::Fill)
+    }
+
+    fn page(
+        &self,
+        page: Page<M>,
+        start: bool,
+        sidebar: bool,
+        back: Option<M>,
+        menu: bool,
+    ) -> View<M> {
+        let start = start.then(|| self.start()).flatten();
+        let left = if start.is_some() {
+            INSET + PANEL_SIDES
+        } else {
+            TOOLBAR_SIDES
+        };
+        let end = self.end();
+        let right = if end.is_some() {
+            INSET + PANEL_SIDES
+        } else {
+            TOOLBAR_SIDES
+        };
+        let back = page.back.or(back);
+        let back_button = back.clone().map(|back| {
+            icon_button("go-previous-symbolic", gettext("Back"))
+                .flat()
+                .pill()
+                .small()
+                .on_press(back)
+                .key("back")
+                .into()
+        });
+        let leading: Vec<View<M>> = sidebar
+            .then(|| self.sidebar_button())
+            .into_iter()
+            .chain(back_button)
+            .collect();
+        let trailing: Vec<View<M>> = page
+            .actions
+            .into_iter()
+            .chain(menu.then(|| self.menu_button()))
+            .collect();
+        let grouped = |buttons: Vec<View<M>>| (!buttons.is_empty()).then(|| small_capsule(buttons));
+        let title: View<M> = match page.title {
+            Some(title) => label(title)
+                .font(TITLE_FONT)
+                .ellipsize()
+                .align(Align::Start, Align::Center)
+                .into(),
+            None => empty(),
+        };
+        let centred = |view: View<M>| view.align(Align::Start, Align::Center);
+        let bar = crate::row![
+            ..start.map(centred),
+            ..grouped(leading).map(centred),
+            title.expand(true, false),
+            ..grouped(trailing).map(centred),
+            ..end.map(centred),
+        ]
+        .spacing(TOOLBAR_SPACING)
+        .margin(Sides {
+            right,
+            left,
+            ..Sides::default()
+        })
+        .least(0.0, TOOLBAR);
+        let bar = crate::overlay![
+            bar,
+            ..page
+                .middle
+                .map(|middle| middle.align(Align::Center, Align::Center)),
+        ]
+        .moves_window()
+        .align(Align::Fill, Align::Start)
+        .key("toolbar");
+        let shown = crate::overlay![page.content.expand(true, true), band(), bar]
+            .expand(true, true)
+            .clip()
+            .fill(paint::WINDOW);
+        match back {
+            Some(back) => shown
+                .shortcut("Escape", back.clone())
+                .shortcut("<Alt>Left", back),
+            None => shown,
+        }
+    }
+}
+
+fn band<M>() -> View<M> {
+    crate::column![
+        empty().least(0.0, TOOLBAR * SOLID).fill(paint::WINDOW),
+        empty()
+            .least(0.0, TOOLBAR * (1.0 - SOLID) + FADE)
+            .styled(|look, style| {
+                let page = style.dialog.background;
+                look.fill = Some(Fill::Gradient {
+                    top: page,
+                    bottom: alpha(page, 0.0),
+                });
+            }),
+    ]
+    .align(Align::Fill, Align::Start)
+    .hidden_from_access()
+    .into()
 }
 
 impl AppWindow {
@@ -73,6 +460,10 @@ impl AppWindow {
             shortcuts: Vec::new(),
             layout: ButtonLayout::of_session(),
             state: WindowState::default(),
+            width: None,
+            sidebar_hidden: false,
+            sidebar_out: false,
+            has_sidebar: Cell::new(false),
             menu: false,
             shown: None,
         }
@@ -89,6 +480,21 @@ impl AppWindow {
         match message {
             AppWindowMessage::Layout(layout) => self.layout = layout,
             AppWindowMessage::State(state) => self.state = state,
+            AppWindowMessage::Sized(width) => {
+                self.width = Some(width);
+                if !self.narrow() {
+                    self.sidebar_out = false;
+                }
+            }
+            AppWindowMessage::Sidebar => {
+                if self.narrow() {
+                    self.sidebar_out = !self.sidebar_out;
+                } else {
+                    self.sidebar_hidden = !self.sidebar_hidden;
+                    self.sidebar_out = false;
+                }
+            }
+            AppWindowMessage::SidebarAway => self.sidebar_out = false,
             AppWindowMessage::Menu(open) => self.menu = open,
             AppWindowMessage::About => self.show(Shown::About),
             AppWindowMessage::Shortcuts => self.show(Shown::Shortcuts),
@@ -104,25 +510,14 @@ impl AppWindow {
 
     fn show(&mut self, shown: Shown) {
         self.menu = false;
+        self.sidebar_out = false;
         self.shown = Some(shown);
     }
 
-    /// How far in from the window's start and its end its buttons reach
-    /// along its top, with the gap after them: the least a page touching
-    /// a top corner of the window keeps clear there, none where there are
-    /// no buttons.
+    /// Whether the window is too narrow for a panel beside its page.
     #[must_use]
-    pub fn room(&self) -> Sides {
-        let room = |buttons: &[WindowButton]| match self.shown_of(buttons).count() {
-            0 => 0.0,
-            #[expect(clippy::cast_precision_loss, reason = "at most three buttons")]
-            count => count as f32 * (CIRCLE + CORNER_ROOM) + 2.0 * CORNER_ROOM,
-        };
-        Sides {
-            left: room(&self.layout.start),
-            right: room(&self.layout.end),
-            ..Sides::default()
-        }
+    pub fn narrow(&self) -> bool {
+        self.width.is_some_and(|width| width < SPLIT_WIDTH)
     }
 
     fn shown_of<'a>(&self, buttons: &'a [WindowButton]) -> impl Iterator<Item = WindowButton> + 'a {
@@ -133,55 +528,84 @@ impl AppWindow {
             .filter(move |&button| button != WindowButton::Maximize || !no_maximize)
     }
 
-    /// The main menu's button, for the capsule at the top of the app's
-    /// first page: `items` of the app's own over Keyboard Shortcuts and
-    /// About, each telling what `told` makes of it.
-    pub fn menu_button<M: Clone + 'static>(
-        &self,
-        items: Vec<Vec<MenuItem<M>>>,
-        told: impl Fn(AppWindowMessage) -> M,
-    ) -> View<M> {
-        let button = icon_button("open-menu-symbolic", gettext("Main Menu"))
-            .flat()
-            .pill()
-            .on_press(told(AppWindowMessage::Menu(true)));
-        if !self.menu {
-            return button.into();
-        }
-        let about = gettext("About {name}").replace("{name}", &self.about.name);
-        let mut sections = items;
-        sections.push(vec![
-            MenuItem::new(
-                gettext("Keyboard Shortcuts"),
-                told(AppWindowMessage::Shortcuts),
-            ),
-            MenuItem::new(about, told(AppWindowMessage::About)),
-        ]);
-        button
-            .popover(Side::Bottom, menu(sections))
-            .on_popover_dismissed(told(AppWindowMessage::Menu(false)))
-            .into()
-    }
-
     /// The main window, known by `key` among the component's surfaces and
-    /// made as `options` say: `root` under the window's buttons and the
-    /// dialog shown. `close` is told as it is asked to close, by its
-    /// button, Ctrl+W, Ctrl+Q or the compositor.
+    /// made as `options` say, showing `body` with the dialog shown over it.
+    /// `close` is told as it is asked to close, by its button, Ctrl+W,
+    /// Ctrl+Q or the compositor.
     pub fn window<M: Clone + 'static>(
         &self,
         key: impl Hash,
         options: WindowOptions,
-        root: impl Into<View<M>>,
+        body: Body<M>,
         told: impl Fn(AppWindowMessage) -> M + 'static,
         close: M,
     ) -> Surface<M> {
-        let told: Rc<dyn Fn(AppWindowMessage) -> M> = Rc::new(told);
-        let corner = |buttons: &[WindowButton], align: Align| {
-            (self.shown_of(buttons).next().is_some()).then(|| {
-                window_buttons(buttons, self.state, &close)
-                    .align(align, Align::Start)
-                    .margin(Sides::all(CORNER_ROOM))
-            })
+        let told: Told<M> = Rc::new(told);
+        #[expect(clippy::cast_precision_loss, reason = "a window's width")]
+        let width = self.width.unwrap_or(options.size.0 as f32);
+        let narrow = self.narrow();
+        let Body {
+            panel,
+            page,
+            menu,
+            over,
+        } = body;
+        let chrome = Chrome {
+            window: self,
+            told: Rc::clone(&told),
+            close: close.clone(),
+            menu: RefCell::new(menu),
+        };
+        self.has_sidebar
+            .set(matches!(panel, Some(Panel::Sidebar(_))));
+        let shown = match panel {
+            None => {
+                let page = page.unwrap_or_else(|| Page::new(empty()));
+                chrome.page(page, true, false, None, true)
+            }
+            Some(Panel::Sidebar(sidebar)) => {
+                let page = page.unwrap_or_else(|| Page::new(empty()));
+                let panel_width = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST);
+                if narrow || self.sidebar_hidden {
+                    let away = told(AppWindowMessage::SidebarAway);
+                    let floating = self.sidebar_out.then(|| {
+                        let top = chrome.top_row(true, PANEL_ROW, PANEL_SIDES, false);
+                        let rows = sidebar.on_pick_within(away.clone());
+                        crate::overlay![
+                            shade(Some(away.clone())),
+                            Chrome::panel_of(top, rows, panel_width, true)
+                                .shortcut("Escape", away.clone()),
+                        ]
+                    });
+                    crate::overlay![chrome.page(page, true, true, None, false), ..floating]
+                } else {
+                    let top = chrome.top_row(true, PANEL_ROW, PANEL_SIDES, false);
+                    beside(
+                        Chrome::panel_of(top, sidebar, panel_width, false),
+                        chrome.page(page, false, false, None, false),
+                    )
+                }
+            }
+            Some(Panel::List { list, back }) => {
+                let panel_width = (width * LIST_SHARE).clamp(LIST_LEAST, LIST_MOST);
+                match (narrow, page) {
+                    (true, Some(page)) => chrome.page(page, true, false, Some(back), false),
+                    (true, None) => crate::column![
+                        chrome.top_row(false, TOOLBAR, INSET + PANEL_SIDES, true),
+                        list.expand(true, true),
+                    ]
+                    .fill(paint::WINDOW)
+                    .into(),
+                    (false, page) => {
+                        let top = chrome.top_row(false, PANEL_ROW, PANEL_SIDES, false);
+                        let page = page.unwrap_or_else(|| Page::new(empty()));
+                        beside(
+                            Chrome::panel_of(top, list, panel_width, false),
+                            chrome.page(page, false, false, None, false),
+                        )
+                    }
+                }
+            }
         };
         let dialog = self.shown.map(|shown| {
             let dismissed = told(AppWindowMessage::Dismissed);
@@ -197,15 +621,17 @@ impl AppWindow {
                 dialog.shortcut("Escape", dismissed),
             ]
         });
-        let root = crate::overlay![
-            root.into(),
-            ..corner(&self.layout.start, Align::Start),
-            ..corner(&self.layout.end, Align::End),
-            ..dialog,
-        ]
-        .shortcut("<Control>w", close.clone())
-        .shortcut("<Control>q", close.clone())
-        .shortcut("<Control>question", told(AppWindowMessage::Shortcuts));
+        let sized = Rc::clone(&told);
+        let root = crate::overlay![shown, ..over, ..dialog]
+            .on_sized(move |width, _| sized(AppWindowMessage::Sized(width)))
+            .shortcut("<Control>w", close.clone())
+            .shortcut("<Control>q", close.clone())
+            .shortcut("<Control>question", told(AppWindowMessage::Shortcuts));
+        let root = if self.has_sidebar.get() {
+            root.shortcut(SIDEBAR_KEY, told(AppWindowMessage::Sidebar))
+        } else {
+            root
+        };
         let state = Rc::clone(&told);
         window(key, options, root)
             .on_close(close)
@@ -213,19 +639,33 @@ impl AppWindow {
     }
 
     fn all_shortcuts(&self) -> Vec<ShortcutSection> {
+        let mut shortcuts = vec![
+            (
+                gettext("Keyboard Shortcuts"),
+                vec!["<Control>question".to_owned()],
+            ),
+            (gettext("Close Window"), vec!["<Control>w".to_owned()]),
+            (gettext("Quit"), vec!["<Control>q".to_owned()]),
+        ];
+        if self.has_sidebar.get() {
+            shortcuts.insert(
+                1,
+                (
+                    gettext("Show or Hide the Sidebar"),
+                    vec![SIDEBAR_KEY.to_owned()],
+                ),
+            );
+        }
         let general = ShortcutSection {
             title: gettext("General"),
-            shortcuts: vec![
-                (
-                    gettext("Keyboard Shortcuts"),
-                    vec!["<Control>question".to_owned()],
-                ),
-                (gettext("Close Window"), vec!["<Control>w".to_owned()]),
-                (gettext("Quit"), vec!["<Control>q".to_owned()]),
-            ],
+            shortcuts,
         };
         std::iter::once(general)
             .chain(self.shortcuts.iter().cloned())
             .collect()
     }
+}
+
+fn beside<M>(panel: View<M>, page: View<M>) -> View<M> {
+    crate::row![panel, page.expand(true, true)].into()
 }

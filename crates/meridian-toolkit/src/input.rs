@@ -1491,10 +1491,23 @@ fn ended<M: Clone>(
             }
             if told.len() > telling {
                 felt.extend(node.handlers.feel);
+                picked_within(root, press.target, told);
             }
         }
         Held::Gesture { .. } | Held::Lifted(_) | Held::Scroll { .. } => {}
     }
+}
+
+fn picked_within<M: Clone>(node: &Node<M>, target: NodeId, told: &mut Vec<M>) -> bool {
+    let holds = id_of(node) == Some(target)
+        || node
+            .children
+            .iter()
+            .any(|child| picked_within(child, target, told));
+    if holds {
+        told.extend(node.handlers.picked.clone());
+    }
+    holds
 }
 
 fn pointed<M>(node: &Node<M>, parent: Frame, pointer: Option<(f32, f32)>, told: &mut Vec<M>) {

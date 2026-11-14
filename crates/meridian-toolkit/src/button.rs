@@ -12,6 +12,8 @@ pub(crate) const REGULAR: f32 = 34.0;
 const REGULAR_RADIUS: f32 = 9.0;
 const LARGE: f32 = 44.0;
 const LARGE_RADIUS: f32 = 12.0;
+pub(crate) const SMALL: f32 = 28.0;
+const SMALL_RADIUS: f32 = 7.0;
 const SIDES: f32 = 10.0;
 const SYMBOL: f32 = 16.0;
 
@@ -31,6 +33,7 @@ pub struct Button<M> {
     kind: Kind,
     on_glass: bool,
     large: bool,
+    small: bool,
     pill: bool,
     square: bool,
 }
@@ -67,6 +70,7 @@ impl<M> Button<M> {
             kind: Kind::Plain,
             on_glass: false,
             large: false,
+            small: false,
             pill: false,
             square,
         }
@@ -120,6 +124,16 @@ impl<M> Button<M> {
         .shaped()
     }
 
+    /// As small as those on a window's toolbar, beside the window's own
+    /// small buttons.
+    pub fn small(self) -> Self {
+        Self {
+            small: true,
+            ..self
+        }
+        .shaped()
+    }
+
     /// Its ends round, as a capsule or, showing a symbol, a circle.
     pub fn pill(self) -> Self {
         Self { pill: true, ..self }.shaped()
@@ -128,6 +142,8 @@ impl<M> Button<M> {
     fn shaped(self) -> Self {
         let (height, radius) = if self.large {
             (LARGE, LARGE_RADIUS)
+        } else if self.small {
+            (SMALL, SMALL_RADIUS)
         } else {
             (REGULAR, REGULAR_RADIUS)
         };

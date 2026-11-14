@@ -4,15 +4,15 @@
 mod pages;
 
 use meridian_toolkit::{
-    About, Align, Answer, AppWindow, AppWindowMessage, Axis, Component, Context, Display, Program,
-    SPLIT_WIDTH, Secret, Sender, Sides, Sorted, Surface, View, Widget, WindowOptions, action_row,
-    alert, boxed_list, button, capsule, column, dialog, icon, label, large_title, overlay, row,
-    scroll, shade, split_view, toast,
+    About, Align, Answer, AppWindow, AppWindowMessage, Body, Component, Context, Display, Program,
+    Secret, Sender, Sides, Sorted, Surface, View, Widget, WindowOptions, alert, button, column,
+    dialog, label, overlay, shade, sidebar, sidebar_item, sidebar_title, toast,
 };
 
 const ID: &str = "org.meridian.ToolkitDemo";
 const SIDES: f32 = 16.0;
-const ROW_ICON: f32 = 16.0;
+const PARTS: [Page; 4] = [Page::Buttons, Page::Controls, Page::Lists, Page::Text];
+const PATTERNS: [Page; 3] = [Page::Navigation, Page::Feedback, Page::Tables];
 
 fn main() -> glib::ExitCode {
     tracing_subscriber::fmt()
@@ -39,16 +39,6 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 7] = [
-        Self::Buttons,
-        Self::Controls,
-        Self::Lists,
-        Self::Text,
-        Self::Navigation,
-        Self::Feedback,
-        Self::Tables,
-    ];
-
     fn title(self) -> &'static str {
         match self {
             Self::Buttons => "Buttons",
@@ -58,18 +48,6 @@ impl Page {
             Self::Navigation => "Navigation",
             Self::Feedback => "Feedback",
             Self::Tables => "Tables",
-        }
-    }
-
-    fn told(self) -> &'static str {
-        match self {
-            Self::Buttons => "Kinds, shapes and symbols",
-            Self::Controls => "Switches, choices and values",
-            Self::Lists => "Rows and what they hold",
-            Self::Text => "Fields, search and type",
-            Self::Navigation => "Views, tabs and paths",
-            Self::Feedback => "Toasts, dialogs and status",
-            Self::Tables => "Columns sorted by a title",
         }
     }
 
@@ -89,8 +67,6 @@ impl Page {
 #[derive(Debug, Clone)]
 pub enum Message {
     Open(Page),
-    Back,
-    Sized(f32, f32),
     Close,
     Window(AppWindowMessage),
     Switched,
@@ -126,8 +102,7 @@ pub enum Message {
 /// What every page shows, as it was last left.
 pub struct Demo {
     window: AppWindow,
-    width: f32,
-    open: Option<Page>,
+    open: Page,
     closed: bool,
     told: Option<String>,
     asking: bool,
@@ -167,8 +142,7 @@ impl Demo {
         };
         Self {
             window: AppWindow::new(display, about, sender, Message::Window),
-            width: 900.0,
-            open: None,
+            open: Page::Buttons,
             closed: false,
             told: None,
             asking: false,
@@ -200,46 +174,25 @@ impl Demo {
         }
     }
 
-    pub(crate) fn room(&self) -> Sides {
-        self.window.room()
-    }
-
-    fn list(&self, shown: Option<Page>, narrow: bool) -> View<Message> {
-        let room = self.window.room();
-        let menu = self.window.menu_button(Vec::new(), Message::Window);
-        let head = row![large_title("Toolkit").expand(true, false), capsule([menu])]
-            .spacing(12.0)
-            .margin(Sides {
-                left: beyond(room.left),
-                right: if narrow { beyond(room.right) } else { 0.0 },
-                ..Sides::default()
-            });
-        let rows: Vec<View<Message>> = Page::ALL
-            .iter()
-            .map(|&page| {
-                action_row(
-                    page.title(),
-                    page.told(),
-                    [icon(page.icon(), ROW_ICON).into()],
-                    [icon("go-next-symbolic", ROW_ICON).opacity(0.5).into()],
-                    Some(Message::Open(page)),
-                )
-                .list_item(shown == Some(page))
-                .key(page.title())
-            })
-            .collect();
-        column![
-            head,
-            scroll(
-                Axis::Down,
-                boxed_list(false, None, rows).align(Align::Fill, Align::Start)
-            )
-            .expand(true, true),
-        ]
-        .spacing(12.0)
-        .margin(Sides::all(SIDES))
-        .expand(true, true)
-        .into()
+    fn sidebar(&self) -> View<Message> {
+        let rows = |pages: &[Page]| -> Vec<View<Message>> {
+            pages
+                .iter()
+                .map(|&page| {
+                    sidebar_item(
+                        page.icon(),
+                        page.title(),
+                        page == self.open,
+                        Message::Open(page),
+                    )
+                    .key(page.title())
+                })
+                .collect()
+        };
+        sidebar([
+            (sidebar_title("Parts").key("parts"), rows(&PARTS)),
+            (sidebar_title("Patterns").key("patterns"), rows(&PATTERNS)),
+        ])
     }
 
     fn over(&self) -> Vec<View<Message>> {
@@ -286,9 +239,7 @@ impl Component for Demo {
 
     fn update(&mut self, message: Message) {
         match message {
-            Message::Open(page) => self.open = Some(page),
-            Message::Back => self.open = None,
-            Message::Sized(width, _) => self.width = width,
+            Message::Open(page) => self.open = page,
             Message::Close => self.closed = true,
             Message::Window(message) => self.window.update(message),
             Message::Switched => self.switched = !self.switched,
@@ -338,13 +289,8 @@ impl Component for Demo {
         if self.closed {
             return Vec::new();
         }
-        let narrow = self.width < SPLIT_WIDTH;
-        // Wide, a page always shows beside the list: the first until one
-        // is chosen.
-        let shown = self.open.or((!narrow).then_some(Page::Buttons));
-        let page = shown.map(|page| self.page(page, narrow));
-        let pages = split_view(self.width, self.list(shown, narrow), page, Message::Back);
-        let root = overlay![pages, ..self.over()].on_sized(Message::Sized);
+        let page = meridian_toolkit::Page::new(self.page(self.open)).title(self.open.title());
+        let body = Body::sidebar(self.sidebar(), page).over(self.over());
         let options = WindowOptions {
             title: "Toolkit Demo".to_owned(),
             app_id: ID.to_owned(),
@@ -354,21 +300,17 @@ impl Component for Demo {
         };
         vec![
             self.window
-                .window("demo", options, root, Message::Window, Message::Close),
+                .window("demo", options, body, Message::Window, Message::Close),
         ]
     }
-}
-
-pub(crate) fn beyond(room: f32) -> f32 {
-    (room - SIDES).max(0.0)
 }
 
 #[cfg(test)]
 mod tests {
     use meridian_testing::{Session, wait_until};
-    use meridian_toolkit::{App, Display, SPLIT_WIDTH};
+    use meridian_toolkit::{App, Display};
 
-    use super::{Demo, ID, Message, Page};
+    use super::{Demo, ID, Message, PARTS, PATTERNS, Page};
 
     fn run_until(what: &str, mut done: impl FnMut() -> bool) {
         let context = glib::MainContext::ref_thread_default();
@@ -379,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn every_page_shows_and_escape_goes_back_from_one_when_narrow() {
+    fn every_page_shows_and_a_narrow_window_picks_one_from_its_sidebar() {
         let session = Session::builder().size(1000, 700).start();
         let compositor = session.compositor();
         let context = glib::MainContext::new();
@@ -407,7 +349,7 @@ mod tests {
                         .collect::<Vec<_>>()
                 };
                 let mut shown = Vec::new();
-                for chosen in Page::ALL {
+                for chosen in PARTS.into_iter().chain(PATTERNS) {
                     app.sender().send(Message::Open(chosen));
                     run_until(chosen.title(), || {
                         let now = page();
@@ -419,10 +361,17 @@ mod tests {
                     });
                 }
 
-                compositor.resize_window(id, 400, 640);
-                run_until("narrow", || app.with(|demo| demo.width) < SPLIT_WIDTH);
-                compositor.tap("Escape");
-                run_until("back at the list", || app.with(|demo| demo.open).is_none());
+                compositor.resize_window(id, 500, 640);
+                run_until("narrow", || app.with(|demo| demo.window.narrow()));
+                compositor.chord(&["Control_L", "Alt_L", "s"]);
+                // Buttons, the first page, under the sidebar's top row and
+                // the first section's title, in the window as it was put
+                // after resizing.
+                let window = compositor.window(id);
+                compositor.click(window.x + 51, window.y + 104);
+                run_until("Buttons picked from the sidebar", || {
+                    app.with(|demo| demo.open) == Page::Buttons
+                });
             })
             .unwrap();
     }

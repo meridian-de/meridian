@@ -196,8 +196,8 @@ pub fn sidebar_title<M>(title: impl Into<String>) -> View<M> {
     .least(0.0, SIDEBAR_TITLE)
 }
 
-/// A page in a sidebar, by its `icon` and `title`, filled while it is the
-/// one `chosen`, telling `pressed` when pressed.
+/// A page in a sidebar, by its `icon` and `title`, telling `pressed` when
+/// pressed. The one `chosen` is filled, its icon and title in the accent.
 pub fn sidebar_item<M>(
     icon_name: impl Into<String>,
     title: impl Into<String>,
@@ -205,30 +205,34 @@ pub fn sidebar_item<M>(
     pressed: M,
 ) -> View<M> {
     let title: String = title.into();
-    let item = crate::overlay![
-        crate::row![
-            icon(icon_name, SIDEBAR_ICON).align(Align::Center, Align::Center),
-            label(title.clone())
-                .ellipsize()
-                .align(Align::Start, Align::Center)
-                .expand(true, false),
-        ]
-        .spacing(SIDEBAR_ICON_SPACING)
-        .margin(Sides {
-            top: 0.0,
-            right: SIDEBAR_ITEM_SIDES,
-            bottom: 0.0,
-            left: SIDEBAR_ITEM_SIDES,
-        })
+    let shown = crate::row![
+        icon(icon_name, SIDEBAR_ICON).align(Align::Center, Align::Center),
+        label(title.clone())
+            .ellipsize()
+            .align(Align::Start, Align::Center)
+            .expand(true, false),
     ]
-    .least(0.0, SIDEBAR_ITEM)
-    .radius(SIDEBAR_ITEM_RADIUS)
-    .hovered_fill(paint::LIST_ROW_HOVER)
-    .pressed_fill(paint::LIST_ROW_PRESSED)
-    .on_press(pressed)
-    .role(Role::Tab)
-    .accessible_name(title)
-    .selected(chosen);
+    .spacing(SIDEBAR_ICON_SPACING)
+    .margin(Sides {
+        top: 0.0,
+        right: SIDEBAR_ITEM_SIDES,
+        bottom: 0.0,
+        left: SIDEBAR_ITEM_SIDES,
+    });
+    let shown = if chosen {
+        shown.foreground(paint::ACCENT_TEXT)
+    } else {
+        shown
+    };
+    let item = crate::overlay![shown]
+        .least(0.0, SIDEBAR_ITEM)
+        .radius(SIDEBAR_ITEM_RADIUS)
+        .hovered_fill(paint::LIST_ROW_HOVER)
+        .pressed_fill(paint::LIST_ROW_PRESSED)
+        .on_press(pressed)
+        .role(Role::Tab)
+        .accessible_name(title)
+        .selected(chosen);
     if chosen {
         item.fill(Paint::Current(0.1))
     } else {

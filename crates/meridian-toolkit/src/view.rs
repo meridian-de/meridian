@@ -916,6 +916,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) link: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) holds_presses: bool,
     pub(crate) press_within: Option<Rc<dyn Fn(f32, f32) -> M>>,
+    pub(crate) picked: Option<M>,
     pub(crate) solid: bool,
     pub(crate) long_press: Option<M>,
     pub(crate) held_by_fingers: bool,
@@ -975,6 +976,7 @@ impl<M> Default for Handlers<M> {
             link: None,
             holds_presses: false,
             press_within: None,
+            picked: None,
             solid: false,
             long_press: None,
             held_by_fingers: false,
@@ -2100,6 +2102,17 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     fn on_press_within(self, pressed: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
             view.handlers.press_within = Some(Rc::new(pressed));
+            view
+        })
+    }
+
+    /// Has the component told `picked` each time a view in it is pressed
+    /// and tells what it does, after that: a list put away once a row of it
+    /// is picked.
+    #[must_use]
+    fn on_pick_within(self, picked: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.picked = Some(picked);
             view
         })
     }

@@ -162,6 +162,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         link: handlers.link.map(|link| owned(link, told)),
         holds_presses: handlers.holds_presses,
         press_within: handlers.press_within.map(|within| two(within, told)),
+        picked: message(handlers.picked),
         solid: handlers.solid,
         long_press: message(handlers.long_press),
         held_by_fingers: handlers.held_by_fingers,

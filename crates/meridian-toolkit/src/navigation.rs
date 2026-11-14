@@ -28,6 +28,7 @@ const STATUS_ICON: f32 = 64.0;
 const STATUS_SPACING: f32 = 12.0;
 const STATUS_WIDTH: f32 = 360.0;
 pub(crate) const CAPSULE_ROOM: f32 = 4.0;
+pub(crate) const SMALL_CAPSULE_ROOM: f32 = 3.0;
 const CAPSULE_RADIUS: f32 = crate::button::REGULAR / 2.0 + CAPSULE_ROOM;
 const TAB_HEIGHT: f32 = crate::button::REGULAR;
 const TAB_LEAST: f32 = 120.0;
@@ -213,6 +214,12 @@ pub fn large_title<M>(title: impl Into<String>) -> View<M> {
 pub fn capsule<M>(buttons: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
     crate::overlay![crate::row(buttons).margin(Sides::all(CAPSULE_ROOM))]
         .radius(CAPSULE_RADIUS)
+        .part(Tier::Bar)
+}
+
+pub(crate) fn small_capsule<M>(buttons: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
+    crate::overlay![crate::row(buttons).margin(Sides::all(SMALL_CAPSULE_ROOM))]
+        .radius(crate::button::SMALL / 2.0 + SMALL_CAPSULE_ROOM)
         .part(Tier::Bar)
 }
 
