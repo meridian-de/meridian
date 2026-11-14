@@ -1657,6 +1657,7 @@ fn left_tooltips<M>(
         showed |= child_showed;
         rests |= child_rests;
     }
+    node.sum();
     (showed, rests)
 }
 
@@ -1764,7 +1765,12 @@ fn rested_long<M>(node: &mut Node<M>, now: Instant) -> Option<Instant> {
         .min()
 }
 
-fn mark<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, presses: &[Press]) {
+fn mark<M>(
+    node: &mut Node<M>,
+    parent: Frame,
+    pointer: Option<(f32, f32)>,
+    presses: &[Press],
+) -> bool {
     let frame = parent.of(node);
     node.touched.hovered = pointer.is_some_and(|at| frame.covers(node, at));
     node.touched.pressed = id_of(node).is_some_and(|id| {
@@ -1780,10 +1786,17 @@ fn mark<M>(node: &mut Node<M>, parent: Frame, pointer: Option<(f32, f32)>, press
                 && frame.covers(node, press.at)
         })
     });
-    let inner = frame.within(node);
-    for child in &mut node.children {
-        mark(child, inner, pointer, presses);
+    let reached = pointer.is_some_and(|at| frame.may_hold(node, at))
+        || presses.iter().any(|press| frame.may_hold(node, press.at));
+    let mut within = false;
+    if reached || node.touched_within {
+        let inner = frame.within(node);
+        for child in &mut node.children {
+            within |= mark(child, inner, pointer, presses);
+        }
     }
+    node.touched_within = within;
+    node.touched.hovered || node.touched.pressed || within
 }
 
 #[cfg(test)]
@@ -1921,6 +1934,36 @@ mod tests {
             x,
             y,
         }
+    }
+
+    #[test]
+    fn what_the_pointer_left_is_no_longer_marked_under_it() {
+        let nested = |press: u8| {
+            crate::row![empty().least(50.0, 50.0).on_press(Told::Pressed(press))]
+                .least(100.0, 100.0)
+        };
+        let mut surface = Surface::new(crate::row![nested(1), nested(2)].into());
+        let hovered = |surface: &Surface| -> Vec<bool> {
+            let sides = &surface.root.children;
+            [
+                &sides[0],
+                &sides[0].children[0],
+                &sides[1],
+                &sides[1].children[0],
+            ]
+            .iter()
+            .map(|node| node.touched.hovered)
+            .collect()
+        };
+        surface.take(&pointer_to(20.0, 20.0));
+        surface.fingers.mark(&mut surface.root);
+        assert_eq!(hovered(&surface), [true, true, false, false]);
+        surface.take(&pointer_to(170.0, 80.0));
+        surface.fingers.mark(&mut surface.root);
+        assert_eq!(hovered(&surface), [false, false, true, false]);
+        surface.take(&Input::Left);
+        surface.fingers.mark(&mut surface.root);
+        assert_eq!(hovered(&surface), [false; 4]);
     }
 
     #[test]

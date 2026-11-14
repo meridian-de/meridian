@@ -2578,9 +2578,13 @@ fn tooltips<M: 'static>(node: &mut Node<M>, style: &Style) {
     for child in &mut node.children {
         tooltips(child, style);
     }
+    node.sum();
 }
 
 fn anchored<M>(node: &Node<M>, parent: Frame, anchors: &mut Vec<(NodeId, Bounds)>) {
+    if !node.holds.anchors {
+        return;
+    }
     let frame = parent.of(node);
     if let (true, Some((id, _))) = (
         node.popover.is_some() || node.tooltip.is_some(),

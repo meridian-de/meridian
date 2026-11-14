@@ -420,6 +420,25 @@ pub(crate) struct Drive {
     pub(crate) to: [[f32; 4]; 3],
 }
 
+/// What a view or one in it holds that a walk of the tree each frame
+/// looks for, so that the walk goes only where it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Holds {
+    pub(crate) asks: bool,
+    pub(crate) anchors: bool,
+    pub(crate) seeks: bool,
+}
+
+impl Holds {
+    fn with(self, other: Self) -> Self {
+        Self {
+            asks: self.asks || other.asks,
+            anchors: self.anchors || other.anchors,
+            seeks: self.seeks || other.seeks,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Touched {
     pub(crate) hovered: bool,
@@ -508,6 +527,8 @@ pub(crate) struct Node<M> {
     pub(crate) measured: Vec<(Axis, Option<f32>, (f32, f32))>,
     pub(crate) laid_in: Option<[u32; 2]>,
     pub(crate) restless: bool,
+    pub(crate) touched_within: bool,
+    pub(crate) holds: Holds,
     pub(crate) told_size: Option<(f32, f32)>,
     pub(crate) left_out: bool,
     pub(crate) told_left_out: Option<Vec<usize>>,
@@ -677,6 +698,8 @@ impl<M> Node<M> {
             measured: Vec::new(),
             laid_in: None,
             restless: false,
+            touched_within: false,
+            holds: Holds::default(),
             told_size: None,
             left_out,
             told_left_out: None,
@@ -688,18 +711,56 @@ impl<M> Node<M> {
         if let Some((key, _)) = node.handlers.reveals {
             node.reveal_keyed(key);
         }
+        node.sum();
         node
     }
 
+    fn holds_itself(&self) -> Holds {
+        let seeks = self.reveal
+            || self.revealed
+            || matches!(&self.shown, Shown::LazyGrid(lazy)
+                if lazy.scroll_to.is_some_and(|(generation, _)| lazy.scrolled != Some(generation)));
+        Holds {
+            asks: self.focus_asked,
+            anchors: self.popover.is_some() || self.tooltip.is_some(),
+            seeks,
+        }
+    }
+
+    pub(crate) fn sum(&mut self) {
+        self.holds = self
+            .children
+            .iter()
+            .fold(self.holds_itself(), |holds, child| holds.with(child.holds));
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn sums_cover(&self) -> bool {
+        let afresh = self
+            .children
+            .iter()
+            .fold(self.holds_itself(), |holds, child| holds.with(child.holds));
+        let covers = |kept: bool, held: bool| kept || !held;
+        covers(self.holds.asks, afresh.asks)
+            && covers(self.holds.anchors, afresh.anchors)
+            && covers(self.holds.seeks, afresh.seeks)
+            && self.children.iter().all(Self::sums_cover)
+    }
+
     fn reveal_keyed(&mut self, key: Key) -> bool {
-        self.children.iter_mut().any(|child| {
+        let found = self.children.iter_mut().any(|child| {
             if child.key == Some(key) {
                 child.revealed = true;
+                child.sum();
                 true
             } else {
                 child.reveal_keyed(key)
             }
-        })
+        });
+        if found {
+            self.sum();
+        }
+        found
     }
 
     pub(crate) fn retypeset(&mut self) {
@@ -727,6 +788,7 @@ impl<M> Node<M> {
         for child in &mut self.children {
             child.arrived();
         }
+        self.sum();
     }
 
     pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
@@ -826,6 +888,7 @@ impl<M> Node<M> {
             self.measured.clear();
             self.laid_in = None;
         }
+        self.sum();
         changed
     }
 

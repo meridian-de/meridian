@@ -697,9 +697,14 @@ impl<M> Node<M> {
             self.shown,
             Shown::Scroll(_) | Shown::Entry(_) | Shown::LazyGrid(_)
         ) || self.children.iter().any(|child| child.restless);
+        // The cells a lazy grid made, and what a scroll view brought into
+        // sight.
+        self.sum();
     }
 
     pub(crate) fn allocate_root(&mut self, given: Place, typesetter: &mut Typesetter) {
+        #[cfg(debug_assertions)]
+        assert!(self.sums_cover(), "a view holds what its sums miss");
         self.allocate(given, typesetter);
         #[cfg(debug_assertions)]
         {
@@ -996,6 +1001,15 @@ fn place_scrolled<M>(
 
 impl<M> Node<M> {
     fn scroll_target(&mut self, axis: Axis) -> Option<(f32, f32, bool)> {
+        if !self.holds.seeks {
+            return None;
+        }
+        let target = self.sought(axis);
+        self.sum();
+        target
+    }
+
+    fn sought(&mut self, axis: Axis) -> Option<(f32, f32, bool)> {
         let revealed = std::mem::take(&mut self.revealed);
         if std::mem::take(&mut self.reveal) || revealed {
             let length = match axis {

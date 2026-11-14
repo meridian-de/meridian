@@ -379,15 +379,14 @@ impl Focus {
         typesetter: &mut Typesetter,
     ) {
         let revealed = self.node.filter(|_| std::mem::take(&mut self.revealing));
-        let reveal = |root: &mut Node<M>, on: bool| {
-            if let Some((node, _)) = revealed.and_then(|id| find_mut(root, id, Frame::SURFACE)) {
-                node.reveal = on;
-            }
-        };
-        reveal(root, true);
+        if let Some(id) = revealed {
+            reveal(root, id, true);
+        }
         root.allocate_root(place, typesetter);
         // One in no scroll view would go on asking.
-        reveal(root, false);
+        if let Some(id) = revealed {
+            reveal(root, id, false);
+        }
     }
 
     pub(crate) fn mark<M>(&mut self, root: &mut Node<M>) {
@@ -424,8 +423,21 @@ impl Focus {
     }
 }
 
+fn reveal<M>(node: &mut Node<M>, id: NodeId, on: bool) -> bool {
+    let found = if id_of(node) == Some(id) {
+        node.reveal = on;
+        true
+    } else {
+        node.children.iter_mut().any(|child| reveal(child, id, on))
+    };
+    if found {
+        node.sum();
+    }
+    found
+}
+
 fn take_asked<M>(node: &mut Node<M>, asked: &mut Option<NodeId>) {
-    if node.handlers.insensitive {
+    if node.handlers.insensitive || !node.holds.asks {
         return;
     }
     if node.focus_asked
@@ -446,6 +458,7 @@ fn take_asked<M>(node: &mut Node<M>, asked: &mut Option<NodeId>) {
             take_asked(child, asked);
         }
     }
+    node.sum();
 }
 
 fn edited<M>(handlers: &Handlers<M>, text: &Secret, told: &mut Vec<M>) {
