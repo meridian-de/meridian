@@ -46,6 +46,7 @@ mod seat;
 mod selection;
 mod shortcuts;
 mod surface;
+mod table;
 mod text_input;
 mod tree;
 mod view;
@@ -98,6 +99,7 @@ pub use surface::{
     Anchor, CopyError, KeyboardInteractivity, Layer, LayerOptions, LayerSurface, WindowOptions,
     WindowState,
 };
+pub use table::{Sorted, TableColumn, table};
 pub use view::{
     Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
     Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, LARGE_TITLE_FONT, Lifting,
