@@ -9,6 +9,7 @@ use meridian_style::Tier;
 use crate::{
     access::Role,
     button::{button, icon_button},
+    controls,
     i18n::gettext,
     view::{
         Align, Axis, LARGE_TITLE_FONT, Paint, Sides, TITLE_FONT, View, Widget, icon, label, pages,
@@ -212,9 +213,17 @@ pub fn large_title<M>(title: impl Into<String>) -> View<M> {
 /// Small buttons together on a capsule of glass floating over a page, as
 /// on a window's toolbar: as tall as a button at the regular size.
 pub fn capsule<M>(buttons: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
-    crate::overlay![crate::row(buttons).margin(Sides::all(CAPSULE_ROOM))]
-        .radius(crate::button::SMALL / 2.0 + CAPSULE_ROOM)
-        .part(Tier::Bar)
+    over_page(crate::overlay![
+        crate::row(buttons).margin(Sides::all(CAPSULE_ROOM))
+    ])
+    .radius(crate::button::SMALL / 2.0 + CAPSULE_ROOM)
+}
+
+fn over_page<M>(bar: impl Into<View<M>>) -> View<M> {
+    bar.into().styled(|look, style| {
+        controls::part(look, style, Tier::Bar, style.card);
+        look.box_shadow = None;
+    })
 }
 
 /// A page's views as tabs on a capsule floating over it, `chosen` of
@@ -297,11 +306,10 @@ pub fn tab_bar<M: Clone + 'static>(
             }
         })
         .collect();
-    crate::overlay![
+    over_page(crate::overlay![
         scroll(Axis::Across, crate::row(tabs).spacing(4.0)).margin(Sides::all(TABS_ROOM))
-    ]
+    ])
     .radius(TABS_RADIUS)
-    .part(Tier::Bar)
     .role(Role::TabList)
     .align(Align::Fill, Align::Start)
 }
@@ -337,22 +345,52 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
         let step = if at == last { step } else { step.flat() };
         steps.push(step.on_press(crumb.open).key(at).into());
     }
-    crate::overlay![
+    over_page(crate::overlay![
         scroll(
             Axis::Across,
             crate::row(steps).spacing(2.0).reveals(last, generation)
         )
         .margin(Sides::all(TABS_ROOM))
-    ]
+    ])
     .radius(TABS_RADIUS)
-    .part(Tier::Bar)
     .accessible_name(gettext("Location"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LIST_LEAST, LIST_MOST, split_view, window_title};
-    use crate::{draw::drawn, tree::Shown, view::label};
+    use meridian_style::{Choices, Style};
+
+    use super::{
+        Crumb, LIST_LEAST, LIST_MOST, capsule, path_bar, split_view, tab_bar, window_title,
+    };
+    use crate::{
+        draw::drawn,
+        tree::Shown,
+        view::{View, empty, label},
+    };
+
+    #[test]
+    fn bars_over_a_page_are_glass_casting_no_shadow() {
+        let style = Style::new(Choices {
+            glass: true,
+            ..Choices::default()
+        });
+        let crumb = Crumb {
+            icon: None,
+            name: "Home".to_owned(),
+            open: (),
+        };
+        let bars: [View<()>; 3] = [
+            capsule([empty::<()>()]),
+            tab_bar(["One"], 0, |_| (), |_| ()),
+            path_bar(vec![crumb]),
+        ];
+        for bar in bars {
+            let look = bar.styled_in(&style).look;
+            assert!(look.glass.is_some());
+            assert_eq!(look.box_shadow, None);
+        }
+    }
 
     #[test]
     #[expect(clippy::float_cmp, reason = "layout on whole pixels gives exact sizes")]
