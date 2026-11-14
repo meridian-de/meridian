@@ -3301,6 +3301,7 @@ dependencies = [
  "glib-unix",
  "glycin",
  "icu_normalizer",
+ "meridian-accent",
  "meridian-canvas",
  "meridian-i18n",
  "meridian-motion",

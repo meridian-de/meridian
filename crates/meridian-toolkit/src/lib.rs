@@ -22,6 +22,8 @@ mod export;
 pub mod files;
 mod focus;
 mod haptics;
+#[cfg(test)]
+mod hig;
 mod i18n;
 mod image;
 mod input;

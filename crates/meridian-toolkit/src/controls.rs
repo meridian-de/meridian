@@ -16,26 +16,26 @@ use crate::view::{
     icon, label, overlay, path, row, stack,
 };
 
-const RADIO: f32 = 20.0;
-const RADIO_DOT: f32 = 6.0;
-const RING: f32 = 1.5;
-const RADIO_RING: f32 = 0.12;
-const CHECK_TICK: f32 = 14.0;
+pub(crate) const RADIO: f32 = 20.0;
+pub(crate) const RADIO_DOT: f32 = 6.0;
+pub(crate) const RING: f32 = 1.5;
+pub(crate) const RADIO_RING: f32 = 0.12;
+pub(crate) const CHECK_TICK: f32 = 14.0;
 const SWATCH_RING: Color = [1.0, 1.0, 1.0, 0.18];
-const LEVEL: f32 = 6.0;
-const LEVEL_TRACK: f32 = 0.15;
+pub(crate) const LEVEL: f32 = 6.0;
+pub(crate) const LEVEL_TRACK: f32 = 0.15;
 const BATTERY_BODY: (f32, f32) = (1.45, 0.72);
-const BATTERY_WRITTEN_ACROSS: f32 = 2.0;
+pub(crate) const BATTERY_WRITTEN_ACROSS: f32 = 2.0;
 const BATTERY_NUB: (f32, f32) = (0.1, 0.3);
-const BATTERY_INSET: f32 = 2.0;
-const BATTERY_OUTLINE: f32 = 0.5;
-const BATTERY_UNDER_WRITING: f32 = 0.45;
+pub(crate) const BATTERY_INSET: f32 = 2.0;
+pub(crate) const BATTERY_OUTLINE: f32 = 0.5;
+pub(crate) const BATTERY_UNDER_WRITING: f32 = 0.45;
 const BATTERY_FONT: &str = "Adwaita Sans Bold 8";
 /// How tall a progress bar is, how wide at least, and how much of the
 /// color drawn on it its track is.
-const PROGRESS: f32 = 8.0;
-const PROGRESS_LEAST: f32 = 150.0;
-const PROGRESS_TRACK: f32 = 0.15;
+pub(crate) const PROGRESS: f32 = 8.0;
+pub(crate) const PROGRESS_LEAST: f32 = 150.0;
+pub(crate) const PROGRESS_TRACK: f32 = 0.15;
 
 /// A patch of `color`, ringed faintly so that it shows on a card of much
 /// the same color. Its corners are its own.
@@ -258,8 +258,8 @@ pub fn check<M>(checked: bool) -> View<M> {
     }
 }
 
-const TOOLTIP: f32 = 28.0;
-const TOOLTIP_SIDES: f32 = 10.0;
+pub(crate) const TOOLTIP: f32 = 28.0;
+pub(crate) const TOOLTIP_SIDES: f32 = 10.0;
 
 pub(crate) fn tooltip<M>(text: &str) -> View<M> {
     crate::overlay![
@@ -277,11 +277,11 @@ pub(crate) fn tooltip<M>(text: &str) -> View<M> {
     .part(Tier::Menu)
 }
 
-const SLIDER: f32 = 34.0;
-const SLIDER_SIDES: f32 = 12.0;
-const TRACK: f32 = 4.0;
-const KNOB_PAST: f32 = 8.0;
-const HELD_KNOB: f32 = 1.3;
+pub(crate) const SLIDER: f32 = 34.0;
+pub(crate) const SLIDER_SIDES: f32 = 12.0;
+pub(crate) const TRACK: f32 = 4.0;
+pub(crate) const KNOB_PAST: f32 = 8.0;
+pub(crate) const HELD_KNOB: f32 = 1.3;
 const LEVEL_LIGHT: Color = [1.0, 1.0, 1.0, 0.55];
 const HOVERED_KNOB: Color = WHITE;
 const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
@@ -318,7 +318,7 @@ pub fn balance_slider<M: 'static>(
     ]
 }
 
-const MARK: f32 = 6.0;
+pub(crate) const MARK: f32 = 6.0;
 
 /// A volume's slider, `value` from none to `top`: the track past 1 filled
 /// in the destructive color, louder than normal, and lit over it up to
@@ -488,7 +488,7 @@ fn share_at(touch: &Touch, parks: Option<f32>) -> f32 {
     }
 }
 
-const PARK: f32 = 8.0;
+pub(crate) const PARK: f32 = 8.0;
 
 fn adjusted<M: 'static>(slider: View<M>, value: f32, set: impl Fn(f32) -> M + 'static) -> View<M> {
     slider.role(Role::Slider).focusable(true).adjustable(
@@ -503,9 +503,9 @@ fn adjusted<M: 'static>(slider: View<M>, value: f32, set: impl Fn(f32) -> M + 's
     )
 }
 
-const KNOB: f32 = 20.0;
-const KNOB_INSET: f32 = 3.0;
-const LIST_RADIUS: f32 = 12.0;
+pub(crate) const KNOB: f32 = 20.0;
+pub(crate) const KNOB_INSET: f32 = 3.0;
+pub(crate) const LIST_RADIUS: f32 = 12.0;
 
 /// On or off: a knob at one end of its track, in the accent while on,
 /// sliding to the other end on [`Spring::SWIFT`] as it flips.
@@ -666,8 +666,8 @@ pub(crate) fn signal(look: &mut Look, fill: Color, on: Color) {
     look.foreground = Some(on.into());
 }
 
-const SIGNAL_HOVER: f32 = 0.1;
-const SIGNAL_PRESSED: f32 = 0.15;
+pub(crate) const SIGNAL_HOVER: f32 = 0.1;
+pub(crate) const SIGNAL_PRESSED: f32 = 0.15;
 
 fn mixed(color: Color, toward: Color, share: f32) -> Color {
     let [red, green, blue, alpha] = color;

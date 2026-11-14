@@ -9,14 +9,14 @@ use crate::surface::WindowState;
 use crate::view::{Align, Paint, Sides, View, WindowControl, icon, row};
 
 pub(crate) const CIRCLE: f32 = 14.0;
-const SYMBOL: f32 = 8.0;
-const SPACING: f32 = 9.0;
-const REACH_ACROSS: f32 = SPACING / 2.0;
-const ROW: f32 = 28.0;
-const AT_REST: f32 = 0.55;
-const UNFOCUSED: f32 = 0.3;
-const FILL: f32 = 0.2;
-const RIM: f32 = 0.15;
+pub(crate) const SYMBOL: f32 = 8.0;
+pub(crate) const SPACING: f32 = 9.0;
+pub(crate) const REACH_ACROSS: f32 = SPACING / 2.0;
+pub(crate) const ROW: f32 = 28.0;
+pub(crate) const AT_REST: f32 = 0.55;
+pub(crate) const UNFOCUSED: f32 = 0.3;
+pub(crate) const FILL: f32 = 0.2;
+pub(crate) const RIM: f32 = 0.15;
 
 /// The window's `buttons` in a row as the session orders them, closing it
 /// telling `close`. Maximize shows restoring while the window is

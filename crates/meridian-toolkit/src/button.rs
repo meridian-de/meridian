@@ -9,13 +9,13 @@ use crate::{
 };
 
 pub(crate) const REGULAR: f32 = 34.0;
-const REGULAR_RADIUS: f32 = 9.0;
-const LARGE: f32 = 44.0;
-const LARGE_RADIUS: f32 = 12.0;
+pub(crate) const REGULAR_RADIUS: f32 = 9.0;
+pub(crate) const LARGE: f32 = 44.0;
+pub(crate) const LARGE_RADIUS: f32 = 12.0;
 pub(crate) const SMALL: f32 = 28.0;
-const SMALL_RADIUS: f32 = 7.0;
-const SIDES: f32 = 10.0;
-const SYMBOL: f32 = 16.0;
+pub(crate) const SMALL_RADIUS: f32 = 7.0;
+pub(crate) const SIDES: f32 = 10.0;
+pub(crate) const SYMBOL: f32 = 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {

@@ -1,0 +1,71 @@
+# Values
+
+Every number these pages give is one of these, written from the values
+Meridian's widgets are drawn with, so the two never differ.
+
+| Name | Value | What it is |
+| --- | --- | --- |
+| `accent-default` | `#3584e4` | The accent a session starts with |
+| `dim` | 55% | How much of its colour secondary text is |
+| `disabled` | 50% | How much of its colour what cannot be used is |
+| `focus-ring-width` | 2 px | The focus ring's width |
+| `focus-ring-accent` | 50% | How much of the accent the focus ring is |
+| `selection-accent` | 30% | How much of the accent selected text is drawn over |
+| `avatar-colours` | 14 | How many colours avatars without a picture are painted in |
+| `glass-rim-light` | `#000000` at 8% | The rim inside light glass |
+| `glass-rim-dark` | `#ffffff` at 12% | The rim inside dark glass |
+| `glass-chosen` | 75% | How much of the accent a chosen control set into glass is |
+| `window-radius` | 15 px | How round a window's corners are |
+| `tile-on-light` | 32% | How much of the accent a tile that is on is, light |
+| `tile-on-dark` | 42% | How much of the accent a tile that is on is, dark |
+| `lit` | 85% | How much of the accent what is lit on glass is |
+| `shake` | 450 ms | How long a shake lasts, as a wrong password shakes its field |
+| `spring-loading` | 600 ms | How long what is dragged rests over a place before it opens |
+| `toolbar` | 52 px | How tall a page's toolbar is |
+| `toolbar-fade` | 12 px | How far under the toolbar content fades in |
+| `toolbar-sides` | 12 px | Room at the toolbar's ends |
+| `toolbar-spacing` | 8 px | Room between what is on the toolbar |
+| `large-title` | 48 px | How tall a root page's large title row is |
+| `split-width` | 720 px | From how wide a window shows its panel beside its page |
+| `panel-inset` | 5 px | How far the side panel floats in from the window's edges |
+| `panel-radius` | 15 px | How round the side panel is |
+| `page-least` | 400 px | How wide a page stays beside a docked info sidebar |
+| `corner-room` | 8 px | How far what floats in a window's corner is from it |
+| `capsule-room` | 3 px | Room inside a capsule round its buttons |
+| `content-most` | 600 px | How wide a page's column of groups grows at most |
+| `group-spacing` | 24 px | Room between a page's groups, and at its top and bottom |
+| `page-sides` | 12 px | Room at a narrow page's sides |
+| `in-group-spacing` | 6 px | Room between what is in a group |
+| `button-sides` | 10 px | Room beside a button's words |
+| `button-symbol` | 16 px | A button's symbol |
+| `row` | 50 px | How tall a row is at least |
+| `row-sides` | 14 px | Room at a row's sides |
+| `row-spacing` | 12 px | Room between what is side by side in a row |
+| `list-radius` | 12 px | How round a boxed list's corners are |
+| `switch-knob` | 20 px | A switch's knob |
+| `switch-inset` | 3 px | How far a switch's knob is inside its track |
+| `check` | 20 px | A check box or a radio |
+| `check-ring` | 1.5 px | The ring of one not chosen |
+| `slider` | 34 px | How tall a slider is |
+| `slider-track` | 4 px | A slider's track |
+| `slider-held` | 1.3× | How much larger a slider's knob grows while held |
+| `progress` | 8 px | How tall a progress bar is |
+| `level` | 6 px | How tall a level is |
+| `tooltip` | 28 px | How tall a tooltip is |
+| `toggle` | 34 px | How tall and wide a toggle of a toggle group is at least |
+| `toggle-room` | 3 px | Room inside a toggle group round its toggles |
+| `window-button` | 14 px | A window's own button |
+| `window-button-spacing` | 9 px | Room between a window's own buttons |
+| `sheet-radius` | 15 px | How round a dialog is |
+| `dialog-header` | 47 px | How tall a dialog's header is |
+| `preferences-width` | 640 px | How wide a dialog of settings is |
+| `alert-radius` | 18 px | How round an alert is |
+| `alert-width` | 372 px | How wide an alert is |
+| `toast` | 40 px | How tall a toast is |
+| `toast-bottom` | 24 px | How far a toast is from the window's bottom |
+| `banner` | 48 px | How tall a banner of one line is |
+| `menu-radius` | 36 px | How round a menu is |
+| `menu-item` | 32 px | How tall a menu's item is |
+| `menu-room` | 12 px | Room inside a menu round its items |
+| `status-icon` | 64 px | A status page's icon |
+| `status-width` | 360 px | How wide a status page's words run at most |

@@ -18,20 +18,20 @@ use crate::{
 };
 
 pub(crate) const CORNER_ROOM: f32 = 8.0;
-const STATUS_ICON: f32 = 64.0;
-const STATUS_SPACING: f32 = 12.0;
-const STATUS_WIDTH: f32 = 360.0;
-const TABS_ROOM: f32 = 4.0;
-const TABS_RADIUS: f32 = crate::button::REGULAR / 2.0 + TABS_ROOM;
+pub(crate) const STATUS_ICON: f32 = 64.0;
+pub(crate) const STATUS_SPACING: f32 = 12.0;
+pub(crate) const STATUS_WIDTH: f32 = 360.0;
+pub(crate) const TABS_ROOM: f32 = 4.0;
+pub(crate) const TABS_RADIUS: f32 = crate::button::REGULAR / 2.0 + TABS_ROOM;
 pub(crate) const CAPSULE_ROOM: f32 = 3.0;
-const TAB_HEIGHT: f32 = crate::button::REGULAR;
-const TAB_LEAST: f32 = 120.0;
-const TAB_MOST: f32 = 220.0;
-const TAB_CLOSE: f32 = 26.0;
+pub(crate) const TAB_HEIGHT: f32 = crate::button::REGULAR;
+pub(crate) const TAB_LEAST: f32 = 120.0;
+pub(crate) const TAB_MOST: f32 = 220.0;
+pub(crate) const TAB_CLOSE: f32 = 26.0;
 /// A mark of an index bar: how wide, and how tall at least.
-const INDEX_WIDTH: f32 = 20.0;
-const INDEX_MARK: f32 = 16.0;
-const CRUMB_ARROW: f32 = 12.0;
+pub(crate) const INDEX_WIDTH: f32 = 20.0;
+pub(crate) const INDEX_MARK: f32 = 16.0;
+pub(crate) const CRUMB_ARROW: f32 = 12.0;
 
 /// `stacked` pages shown one over another, the last on top. Each one
 /// pushed has a back button at its top left; it, a finger or the pointer

@@ -1,0 +1,283 @@
+ANCHOR: accents
+| Accent | Colour |
+| --- | --- |
+| Blue | `#3584e4` |
+| Teal | `#2190a4` |
+| Green | `#3a944a` |
+| Yellow | `#c88800` |
+| Orange | `#ed5b00` |
+| Red | `#e62d42` |
+| Pink | `#d56199` |
+| Purple | `#9141ac` |
+| Slate | `#6f8396` |
+ANCHOR_END: accents
+ANCHOR: accent-default
+`#3584e4`
+ANCHOR_END: accent-default
+ANCHOR: signals
+| Colour | Light fill | Light, standing alone | Dark fill | Dark, standing alone |
+| --- | --- | --- | --- | --- |
+| Destructive | `#e01b24` | `#c30000` | `#c01c28` | `#ff938c` |
+| Success | `#2ec27e` | `#007c3d` | `#26a269` | `#78e9ab` |
+| Warning | `#e5a50a` | `#905400` | `#cd9309` | `#ffc252` |
+| Error | `#e01b24` | `#c30000` | `#c01c28` | `#ff938c` |
+ANCHOR_END: signals
+ANCHOR: surfaces
+| Surface | Light | Dark |
+| --- | --- | --- |
+| Window, dialog | `#fafafb`, text `#000006` at 80% | `#222226`, text `#ffffff` |
+| Card | `#ffffff`, text `#1c1c20` | `#36363a`, text `#ffffff` |
+| Boxed list | `#ffffff`, text `#000006` at 80% | `#ffffff` at 8%, text `#ffffff` |
+| Sidebar | `#ebebed`, text `#000006` at 80% | `#2e2e32`, text `#ffffff` |
+ANCHOR_END: surfaces
+ANCHOR: dim
+55%
+ANCHOR_END: dim
+ANCHOR: disabled
+50%
+ANCHOR_END: disabled
+ANCHOR: control-shades
+| State | Control on a page | Control on glass | Row of a boxed list |
+| --- | --- | --- | --- |
+| At rest | 6% | 4% | 0% |
+| Under the pointer | 12% | 10% | 4% |
+| Pressed | 18% | 16% | 8% |
+ANCHOR_END: control-shades
+ANCHOR: focus-ring-width
+2 px
+ANCHOR_END: focus-ring-width
+ANCHOR: focus-ring-accent
+50%
+ANCHOR_END: focus-ring-accent
+ANCHOR: selection-accent
+30%
+ANCHOR_END: selection-accent
+ANCHOR: avatar-colours
+14
+ANCHOR_END: avatar-colours
+ANCHOR: glass-tiers
+| Tier | Frost | Light fill | Dark fill |
+| --- | --- | --- | --- |
+| Bar, dock, pill | 3 | `#fbfbfd` at 5% | `#1c1c20` at 15% |
+| Card | 4 | `#fbfbfd` at 5% | `#1c1c20` at 15% |
+| Menu, tooltip | 4 | `#fbfbfd` at 5% | `#1c1c20` at 15% |
+| Dialog | 4 | `#fbfbfd` at 70% | `#1c1c20` at 55% |
+| All of the screen | 6 | `#fbfbfd` at 8% | `#101014` at 25% |
+ANCHOR_END: glass-tiers
+ANCHOR: glass-rim-light
+`#000000` at 8%
+ANCHOR_END: glass-rim-light
+ANCHOR: glass-rim-dark
+`#ffffff` at 12%
+ANCHOR_END: glass-rim-dark
+ANCHOR: glass-chosen
+75%
+ANCHOR_END: glass-chosen
+ANCHOR: shadows
+| Casts | Down | Blur | Black |
+| --- | --- | --- | --- |
+| Bar | 2 px | 8 px | 20% |
+| Card | 4 px | 16 px | 20% |
+| Menu | 2 px | 6 px | 25% |
+| Dialog | 16 px | 48 px | 30% |
+ANCHOR_END: shadows
+ANCHOR: window-radius
+15 px
+ANCHOR_END: window-radius
+ANCHOR: window-shadow
+| Window | Grown by | Blurred by | Black |
+| --- | --- | --- | --- |
+| With the focus | 2 px | 2.2 px | 9.4% |
+| With the focus | 7 px | 5.6 px | 12% |
+| Without it | 7.6 px | 3.2 px | 3.9% |
+| Without it | -4.7 px | 6.6 px | 12.9% |
+ANCHOR_END: window-shadow
+ANCHOR: tile-on-light
+32%
+ANCHOR_END: tile-on-light
+ANCHOR: tile-on-dark
+42%
+ANCHOR_END: tile-on-dark
+ANCHOR: lit
+85%
+ANCHOR_END: lit
+ANCHOR: fonts
+| Text | Font |
+| --- | --- |
+| Body text | Adwaita Sans 11 |
+| Headings, a group's title | Adwaita Sans Bold 11 |
+| A page's or a card's title | Adwaita Sans ExtraBold 15 |
+| A root page's large title | Adwaita Sans ExtraBold 26 |
+| Captions, a row's subtitle | Adwaita Sans 9 |
+ANCHOR_END: fonts
+ANCHOR: springs
+| Spring | Response | Settled | For |
+| --- | --- | --- | --- |
+| Quick | 200 ms | 212 ms | Hovering, pressing, a small thing changing |
+| Swift | 300 ms | 318 ms | Menus, popovers and what leaves |
+| Smooth | 400 ms | 424 ms | Windows, cards, pages |
+| Slow | 600 ms | 636 ms | What takes the whole screen |
+ANCHOR_END: springs
+ANCHOR: shake
+450 ms
+ANCHOR_END: shake
+ANCHOR: spring-loading
+600 ms
+ANCHOR_END: spring-loading
+ANCHOR: toolbar
+52 px
+ANCHOR_END: toolbar
+ANCHOR: toolbar-fade
+12 px
+ANCHOR_END: toolbar-fade
+ANCHOR: toolbar-sides
+12 px
+ANCHOR_END: toolbar-sides
+ANCHOR: toolbar-spacing
+8 px
+ANCHOR_END: toolbar-spacing
+ANCHOR: large-title
+48 px
+ANCHOR_END: large-title
+ANCHOR: split-width
+720 px
+ANCHOR_END: split-width
+ANCHOR: panel-inset
+5 px
+ANCHOR_END: panel-inset
+ANCHOR: panel-radius
+15 px
+ANCHOR_END: panel-radius
+ANCHOR: panel-widths
+| Panel | Share of the window | Least | Most |
+| --- | --- | --- | --- |
+| Sidebar | 25% | 200 px | 280 px |
+| List | 30% | 280 px | 380 px |
+ANCHOR_END: panel-widths
+ANCHOR: page-least
+400 px
+ANCHOR_END: page-least
+ANCHOR: corner-room
+8 px
+ANCHOR_END: corner-room
+ANCHOR: capsule-room
+3 px
+ANCHOR_END: capsule-room
+ANCHOR: content-most
+600 px
+ANCHOR_END: content-most
+ANCHOR: group-spacing
+24 px
+ANCHOR_END: group-spacing
+ANCHOR: page-sides
+12 px
+ANCHOR_END: page-sides
+ANCHOR: in-group-spacing
+6 px
+ANCHOR_END: in-group-spacing
+ANCHOR: buttons
+| Button | Height | Corners, when not round |
+| --- | --- | --- |
+| Small | 28 px | 7 px |
+| Regular | 34 px | 9 px |
+| Large | 44 px | 12 px |
+ANCHOR_END: buttons
+ANCHOR: button-sides
+10 px
+ANCHOR_END: button-sides
+ANCHOR: button-symbol
+16 px
+ANCHOR_END: button-symbol
+ANCHOR: row
+50 px
+ANCHOR_END: row
+ANCHOR: row-sides
+14 px
+ANCHOR_END: row-sides
+ANCHOR: row-spacing
+12 px
+ANCHOR_END: row-spacing
+ANCHOR: list-radius
+12 px
+ANCHOR_END: list-radius
+ANCHOR: switch-knob
+20 px
+ANCHOR_END: switch-knob
+ANCHOR: switch-inset
+3 px
+ANCHOR_END: switch-inset
+ANCHOR: check
+20 px
+ANCHOR_END: check
+ANCHOR: check-ring
+1.5 px
+ANCHOR_END: check-ring
+ANCHOR: slider
+34 px
+ANCHOR_END: slider
+ANCHOR: slider-track
+4 px
+ANCHOR_END: slider-track
+ANCHOR: slider-held
+1.3×
+ANCHOR_END: slider-held
+ANCHOR: progress
+8 px
+ANCHOR_END: progress
+ANCHOR: level
+6 px
+ANCHOR_END: level
+ANCHOR: tooltip
+28 px
+ANCHOR_END: tooltip
+ANCHOR: toggle
+34 px
+ANCHOR_END: toggle
+ANCHOR: toggle-room
+3 px
+ANCHOR_END: toggle-room
+ANCHOR: window-button
+14 px
+ANCHOR_END: window-button
+ANCHOR: window-button-spacing
+9 px
+ANCHOR_END: window-button-spacing
+ANCHOR: sheet-radius
+15 px
+ANCHOR_END: sheet-radius
+ANCHOR: dialog-header
+47 px
+ANCHOR_END: dialog-header
+ANCHOR: preferences-width
+640 px
+ANCHOR_END: preferences-width
+ANCHOR: alert-radius
+18 px
+ANCHOR_END: alert-radius
+ANCHOR: alert-width
+372 px
+ANCHOR_END: alert-width
+ANCHOR: toast
+40 px
+ANCHOR_END: toast
+ANCHOR: toast-bottom
+24 px
+ANCHOR_END: toast-bottom
+ANCHOR: banner
+48 px
+ANCHOR_END: banner
+ANCHOR: menu-radius
+36 px
+ANCHOR_END: menu-radius
+ANCHOR: menu-item
+32 px
+ANCHOR_END: menu-item
+ANCHOR: menu-room
+12 px
+ANCHOR_END: menu-room
+ANCHOR: status-icon
+64 px
+ANCHOR_END: status-icon
+ANCHOR: status-width
+360 px
+ANCHOR_END: status-width

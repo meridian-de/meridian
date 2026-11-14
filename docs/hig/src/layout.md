@@ -1,0 +1,51 @@
+# Sizes and layout
+
+Sizes on these pages are logical pixels. A display's scale turns them into
+the screen's own pixels, so a button is as large to the finger on a phone at
+scale 2.5 as it is to the pointer on a desktop at scale 1.
+
+## Narrow and wide
+
+A window narrower than {{#include values.txt:split-width}} is laid out as a
+phone: one page at a time, a list's page pushed over the list. From that
+width on, the list or the sidebar stands beside the page as a panel at the
+window's side. The panel takes a share of the window's width within bounds,
+wider for a list than for a sidebar:
+
+{{#include values.txt:panel-widths}}
+
+A page keeps at least {{#include values.txt:page-least}} beside an info
+sidebar at the window's other end; narrower, the info sidebar floats over the
+page instead of standing beside it.
+
+## A page's column
+
+On a wide window, a page's content does not stretch across it: groups of
+settings, a form or a contact's details stand in a column that grows to
+{{#include values.txt:content-most}} at most and stays in the middle. On a
+narrow window the column takes the whole width, less
+{{#include values.txt:page-sides}} at each side.
+
+Groups stand {{#include values.txt:group-spacing}} apart, with the same room
+at the page's top and bottom; what is inside a group, its title, its
+description and its list, stands {{#include values.txt:in-group-spacing}}
+apart.
+
+## The toolbar
+
+The toolbar over a page is {{#include values.txt:toolbar}} tall, with
+{{#include values.txt:toolbar-sides}} at its ends and
+{{#include values.txt:toolbar-spacing}} between what is on it. A capsule
+holding small buttons keeps {{#include values.txt:capsule-room}} round them.
+
+## Touch
+
+Buttons come in three heights:
+
+{{#include values.txt:buttons}}
+
+Regular buttons are the default. Large ones are a dialog's answers and a
+page's main action, and small ones are for toolbars and capsules, where they
+sit beside the window's own buttons. Rows are at least
+{{#include values.txt:row}} tall, which keeps them easy to hit with a
+finger.

@@ -36,33 +36,33 @@ use crate::{
 
 /// How tall the toolbar over a page is.
 pub const TOOLBAR: f32 = 52.0;
-const SPLIT_WIDTH: f32 = 720.0;
-const FADE: f32 = 12.0;
+pub(crate) const SPLIT_WIDTH: f32 = 720.0;
+pub(crate) const FADE: f32 = 12.0;
 /// How far down a page's content starts, to be clear of the toolbar while
 /// the page rests at its top.
 pub const UNDER_TOOLBAR: f32 = TOOLBAR + FADE;
 /// How tall the row of a page's large title is on a phone, which is how
 /// far the page scrolls before the title goes onto the toolbar.
-const LARGE_TITLE: f32 = 48.0;
+pub(crate) const LARGE_TITLE: f32 = 48.0;
 /// The share of the toolbar the page's color covers whole before it fades.
-const SOLID: f32 = 0.6;
-const VEIL: f32 = 0.7;
-const CAPSULE: f32 = crate::button::SMALL + 2.0 * crate::navigation::CAPSULE_ROOM;
-const TOOLBAR_SIDES: f32 = 12.0;
-const TOOLBAR_SPACING: f32 = 8.0;
-const INSET: f32 = 5.0;
-const PANEL_RADIUS: f32 = 15.0;
+pub(crate) const SOLID: f32 = 0.6;
+pub(crate) const VEIL: f32 = 0.7;
+pub(crate) const CAPSULE: f32 = crate::button::SMALL + 2.0 * crate::navigation::CAPSULE_ROOM;
+pub(crate) const TOOLBAR_SIDES: f32 = 12.0;
+pub(crate) const TOOLBAR_SPACING: f32 = 8.0;
+pub(crate) const INSET: f32 = 5.0;
+pub(crate) const PANEL_RADIUS: f32 = 15.0;
 /// The panel's top row: as tall as puts the window's buttons on the
 /// toolbar's line, and room before them.
-const PANEL_ROW: f32 = TOOLBAR - 2.0 * INSET;
-const PANEL_SIDES: f32 = 13.0;
-const SIDEBAR_SHARE: f32 = 0.25;
-const SIDEBAR_LEAST: f32 = 200.0;
-const SIDEBAR_MOST: f32 = 280.0;
-const LIST_SHARE: f32 = 0.3;
-const LIST_LEAST: f32 = 280.0;
-const LIST_MOST: f32 = 380.0;
-const PAGE_LEAST: f32 = 400.0;
+pub(crate) const PANEL_ROW: f32 = TOOLBAR - 2.0 * INSET;
+pub(crate) const PANEL_SIDES: f32 = 13.0;
+pub(crate) const SIDEBAR_SHARE: f32 = 0.25;
+pub(crate) const SIDEBAR_LEAST: f32 = 200.0;
+pub(crate) const SIDEBAR_MOST: f32 = 280.0;
+pub(crate) const LIST_SHARE: f32 = 0.3;
+pub(crate) const LIST_LEAST: f32 = 280.0;
+pub(crate) const LIST_MOST: f32 = 380.0;
+pub(crate) const PAGE_LEAST: f32 = 400.0;
 const SIDEBAR_KEY: &str = "F9";
 const INFO_KEY: &str = "F8";
 

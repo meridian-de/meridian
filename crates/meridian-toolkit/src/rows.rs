@@ -21,31 +21,31 @@ use crate::{
 
 /// How tall what is in a row is at least, and how far it is from the
 /// row's top and bottom, and from its sides.
-const ROW: f32 = 50.0;
-const ROW_ENDS: f32 = 2.0;
-const ROW_SIDES: f32 = 14.0;
-const ROW_SPACING: f32 = 12.0;
+pub(crate) const ROW: f32 = 50.0;
+pub(crate) const ROW_ENDS: f32 = 2.0;
+pub(crate) const ROW_SIDES: f32 = 14.0;
+pub(crate) const ROW_SPACING: f32 = 12.0;
 /// What goes after an entry row's field: icons this large, in a box
 /// this large.
-const SUFFIX_ICON: f32 = 16.0;
-const SUFFIX: f32 = 34.0;
-const FLOATED_TOP: f32 = 6.0;
-const FIELD_TOP: f32 = 24.0;
+pub(crate) const SUFFIX_ICON: f32 = 16.0;
+pub(crate) const SUFFIX: f32 = 34.0;
+pub(crate) const FLOATED_TOP: f32 = 6.0;
+pub(crate) const FIELD_TOP: f32 = 24.0;
 /// A toggle group: how wide and tall a toggle is at least, how round the
 /// group, and how far its toggles are inside it.
-const TOGGLE: f32 = 34.0;
-const TOGGLE_RADIUS: f32 = 9.0;
-const TOGGLE_PADDING: f32 = 3.0;
+pub(crate) const TOGGLE: f32 = 34.0;
+pub(crate) const TOGGLE_RADIUS: f32 = 9.0;
+pub(crate) const TOGGLE_PADDING: f32 = 3.0;
 /// Either side of what a toggle shows: a 16 px icon fills the least
 /// width, and text gets as much room.
-const TOGGLE_SIDES: f32 = 9.0;
-const MENU_RADIUS: f32 = 12.0;
-const MENU_WIDTH: f32 = 120.0;
-const SEARCHED_MENU_WIDTH: f32 = 280.0;
-const MENU_PADDING: f32 = 6.0;
-const MENU_ROW: f32 = 37.0;
-const MENU_ROW_SIDES: f32 = 12.0;
-const MENU_ROW_RADIUS: f32 = 6.0;
+pub(crate) const TOGGLE_SIDES: f32 = 9.0;
+pub(crate) const MENU_RADIUS: f32 = 12.0;
+pub(crate) const MENU_WIDTH: f32 = 120.0;
+pub(crate) const SEARCHED_MENU_WIDTH: f32 = 280.0;
+pub(crate) const MENU_PADDING: f32 = 6.0;
+pub(crate) const MENU_ROW: f32 = 37.0;
+pub(crate) const MENU_ROW_SIDES: f32 = 12.0;
+pub(crate) const MENU_ROW_RADIUS: f32 = 6.0;
 
 fn line<M>(content: View<M>, pressed: Option<M>) -> View<M> {
     let line = crate::overlay![content.least(0.0, ROW).margin(Sides {
@@ -307,7 +307,7 @@ pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) ->
 }
 
 /// How tall the list of a combo row with a search is at most.
-const SEARCHED_LIST: f32 = 300.0;
+pub(crate) const SEARCHED_LIST: f32 = 300.0;
 
 /// A choice in a combo row with a search: its icon, if it has one, and
 /// its name, which the search finds it by.
@@ -316,7 +316,7 @@ pub struct Choice {
     pub name: String,
 }
 
-const CHOICE_ICON: f32 = 24.0;
+pub(crate) const CHOICE_ICON: f32 = 24.0;
 
 /// A combo row as [`combo_row`] is, each choice with an icon, and a field
 /// over the menu's list that keeps only those named with `search` in it,
@@ -421,10 +421,10 @@ pub fn search_combo_row<M: Clone + 'static>(
     }
 }
 
-const SPIN_FIELD: f32 = 48.0;
-const SPIN_BUTTON: f32 = 30.0;
-const SPIN_SPACING: f32 = 10.0;
-const NESTED: f32 = 0.04;
+pub(crate) const SPIN_FIELD: f32 = 48.0;
+pub(crate) const SPIN_BUTTON: f32 = 30.0;
+pub(crate) const SPIN_SPACING: f32 = 10.0;
+pub(crate) const NESTED: f32 = 0.04;
 
 /// The steps a spin row's value is kept within and moved by; past one
 /// end, a value that wraps comes round to the other.
@@ -542,10 +542,10 @@ fn step_name(icon: &str) -> String {
     }
 }
 
-const SPIN_BUTTON_HEIGHT: f32 = 34.0;
-const SPIN_BUTTON_RADIUS: f32 = 9.0;
-const SPIN_BUTTON_STEP: f32 = 32.0;
-const SPIN_BUTTON_TEXT: f32 = 9.0;
+pub(crate) const SPIN_BUTTON_HEIGHT: f32 = 34.0;
+pub(crate) const SPIN_BUTTON_RADIUS: f32 = 9.0;
+pub(crate) const SPIN_BUTTON_STEP: f32 = 32.0;
+pub(crate) const SPIN_BUTTON_TEXT: f32 = 9.0;
 
 /// A number in a field, `text`, with a button down and a button up a step
 /// after it, all on one pill: typed in, it tells `edited`, and once Enter

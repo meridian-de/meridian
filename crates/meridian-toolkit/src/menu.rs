@@ -8,22 +8,22 @@ use crate::Widget;
 use crate::access::Role;
 use crate::view::{Align, HEADING_FONT, Paint, Side, Sides, View, column, empty, icon, label};
 
-const RADIUS: f32 = 36.0;
+pub(crate) const RADIUS: f32 = 36.0;
 pub const PADDING: f32 = 12.0;
 /// How tall an item is inside its padding, and how far its label is from
 /// its ends and from its edges.
-const ITEM: f32 = 32.0;
-const ITEM_ENDS: f32 = 6.0;
-const ITEM_SIDES: f32 = 12.0;
+pub(crate) const ITEM: f32 = 32.0;
+pub(crate) const ITEM_ENDS: f32 = 6.0;
+pub(crate) const ITEM_SIDES: f32 = 12.0;
 /// The mark of an item that is on, and the room kept for it before every
 /// label once one item is a toggle.
-const CHECK: f32 = 16.0;
-const SPACING: f32 = 6.0;
-const LINE: f32 = 0.12;
-const LINE_ENDS: f32 = 4.0;
+pub(crate) const CHECK: f32 = 16.0;
+pub(crate) const SPACING: f32 = 6.0;
+pub(crate) const LINE: f32 = 0.12;
+pub(crate) const LINE_ENDS: f32 = 4.0;
 const FROM_POINT: (f32, f32) = (12.0, 8.0);
-const LINE_SIDES: f32 = 6.0;
-const ARROW_OPACITY: f32 = 0.3;
+pub(crate) const LINE_SIDES: f32 = 6.0;
+pub(crate) const ARROW_OPACITY: f32 = 0.3;
 
 /// An item of a menu, telling its message as it is pressed.
 pub struct MenuItem<M> {

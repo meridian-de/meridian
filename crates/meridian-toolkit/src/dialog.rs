@@ -16,17 +16,17 @@ use crate::view::{
     label, overlay, row,
 };
 
-const SHEET_RADIUS: f32 = 15.0;
-const ALERT_RADIUS: f32 = 18.0;
-const ALERT_WIDTH: f32 = 372.0;
-const ALERT_SIDES: f32 = 24.0;
-const ALERT_TOP: f32 = 32.0;
-const ANSWER_SPACING: f32 = 12.0;
-const DIALOG_HEADER: f32 = 47.0;
-const CLOSE: f32 = 24.0;
-const TOAST: f32 = 40.0;
-const TOAST_BOTTOM: f32 = 24.0;
-const TOAST_SIDES: f32 = 12.0;
+pub(crate) const SHEET_RADIUS: f32 = 15.0;
+pub(crate) const ALERT_RADIUS: f32 = 18.0;
+pub(crate) const ALERT_WIDTH: f32 = 372.0;
+pub(crate) const ALERT_SIDES: f32 = 24.0;
+pub(crate) const ALERT_TOP: f32 = 32.0;
+pub(crate) const ANSWER_SPACING: f32 = 12.0;
+pub(crate) const DIALOG_HEADER: f32 = 47.0;
+pub(crate) const CLOSE: f32 = 24.0;
+pub(crate) const TOAST: f32 = 40.0;
+pub(crate) const TOAST_BOTTOM: f32 = 24.0;
+pub(crate) const TOAST_SIDES: f32 = 12.0;
 const PALETTE: [[u32; 5]; 9] = [
     [0x99c1f1, 0x62a0ea, 0x3584e4, 0x1c71d8, 0x1a5fb4],
     [0x8ff0a4, 0x57e389, 0x33d17a, 0x2ec27e, 0x26a269],
@@ -38,8 +38,8 @@ const PALETTE: [[u32; 5]; 9] = [
     [0xffffff, 0xf6f5f4, 0xdeddda, 0xc0bfbc, 0x9a9996],
     [0x77767b, 0x5e5c64, 0x3d3846, 0x241f31, 0x000000],
 ];
-const SWATCH: f32 = 36.0;
-const SWATCH_SPACING: f32 = 6.0;
+pub(crate) const SWATCH: f32 = 36.0;
+pub(crate) const SWATCH_SPACING: f32 = 6.0;
 
 /// How an alert's answer looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,7 +80,7 @@ fn sheet<M>(radius: f32, content: View<M>) -> View<M> {
         .align(Align::Center, Align::Center)
 }
 
-const BANNER_HEIGHT: f32 = 48.0;
+pub(crate) const BANNER_HEIGHT: f32 = 48.0;
 
 /// A dialog titled `title` over `content`, `width` wide, a button closing
 /// it telling `close`.

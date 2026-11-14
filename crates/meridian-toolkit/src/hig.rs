@@ -1,0 +1,711 @@
+//! The numbers the human interface guidelines give, written from the
+//! values the widgets use into `docs/hig/src/values.txt`, which their
+//! chapters include by name, and into the page listing them. The test fails
+//! while either file differs from what the code holds; run it with
+//! `MERIDIAN_HIG_WRITE=1` to write them again.
+
+use std::{fmt::Write as _, fs, path::Path};
+
+use meridian_motion::{SHAKE, SPRING_LOADING, Spring};
+use meridian_style::{
+    AVATARS, Choices, Color, DIM, DISABLED, Scheme, Shadow, Style, Tier, WINDOW_RADIUS,
+    WindowShadow,
+};
+
+use crate::{DEFAULT_FONT, HEADING_FONT, LARGE_TITLE_FONT, SMALL_FONT, TITLE_FONT};
+
+const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/hig/src");
+
+#[derive(Default)]
+struct Cited {
+    anchored: String,
+    listed: Vec<(&'static str, &'static str, String)>,
+}
+
+impl Cited {
+    fn value(&mut self, name: &'static str, what: &'static str, shown: String) {
+        self.anchor(name, &shown);
+        self.listed.push((name, what, shown));
+    }
+
+    fn table(&mut self, name: &'static str, head: &[&str], rows: &[Vec<String>]) {
+        let mut table = format!("| {} |\n", head.join(" | "));
+        let _ = writeln!(table, "|{}", " --- |".repeat(head.len()));
+        for row in rows {
+            let _ = writeln!(table, "| {} |", row.join(" | "));
+        }
+        self.anchor(name, table.trim_end());
+    }
+
+    fn anchor(&mut self, name: &str, shown: &str) {
+        let _ = writeln!(self.anchored, "ANCHOR: {name}\n{shown}\nANCHOR_END: {name}");
+    }
+
+    fn page(&self) -> String {
+        let mut page = String::from(
+            "# Values\n\n\
+             Every number these pages give is one of these, written from the values\n\
+             Meridian's widgets are drawn with, so the two never differ.\n\n\
+             | Name | Value | What it is |\n| --- | --- | --- |\n",
+        );
+        for (name, what, shown) in &self.listed {
+            let _ = writeln!(page, "| `{name}` | {shown} | {what} |");
+        }
+        page
+    }
+}
+
+fn px(value: f32) -> String {
+    format!("{} px", number(value))
+}
+
+fn share(value: f32) -> String {
+    format!("{}%", number(value * 100.0))
+}
+
+fn number(value: f32) -> String {
+    let rounded = (value * 100.0).round() / 100.0;
+    format!("{rounded}")
+}
+
+fn hex(color: Color) -> String {
+    let byte = |channel: f32| (channel * 255.0).round() as u8;
+    let shown = format!(
+        "`#{:02x}{:02x}{:02x}`",
+        byte(color[0]),
+        byte(color[1]),
+        byte(color[2])
+    );
+    if color[3] < 1.0 {
+        format!("{shown} at {}", share(color[3]))
+    } else {
+        shown
+    }
+}
+
+fn millis(spring: Spring) -> String {
+    format!("{} ms", number((spring.response * 1000.0) as f32))
+}
+
+fn cast(shadow: Shadow) -> Vec<String> {
+    vec![px(shadow.y), px(shadow.blur), share(shadow.color[3])]
+}
+
+fn style(scheme: Scheme) -> Style {
+    Style::new(Choices {
+        scheme,
+        ..Choices::default()
+    })
+}
+
+fn cited() -> Cited {
+    let (light, dark) = (style(Scheme::Light), style(Scheme::Dark));
+    let mut cited = Cited::default();
+    colour(&mut cited, &light, &dark);
+    glass(&mut cited, &light, &dark);
+    type_and_motion(&mut cited);
+    layout(&mut cited);
+    controls(&mut cited);
+    containers(&mut cited);
+    cited
+}
+
+fn layout(cited: &mut Cited) {
+    use crate::{app_window as window, navigation, preferences as page};
+    cited.value(
+        "toolbar",
+        "How tall a page's toolbar is",
+        px(window::TOOLBAR),
+    );
+    cited.value(
+        "toolbar-fade",
+        "How far under the toolbar content fades in",
+        px(window::FADE),
+    );
+    cited.value(
+        "toolbar-sides",
+        "Room at the toolbar's ends",
+        px(window::TOOLBAR_SIDES),
+    );
+    cited.value(
+        "toolbar-spacing",
+        "Room between what is on the toolbar",
+        px(window::TOOLBAR_SPACING),
+    );
+    cited.value(
+        "large-title",
+        "How tall a root page's large title row is",
+        px(window::LARGE_TITLE),
+    );
+    cited.value(
+        "split-width",
+        "From how wide a window shows its panel beside its page",
+        px(window::SPLIT_WIDTH),
+    );
+    cited.value(
+        "panel-inset",
+        "How far the side panel floats in from the window's edges",
+        px(window::INSET),
+    );
+    cited.value(
+        "panel-radius",
+        "How round the side panel is",
+        px(window::PANEL_RADIUS),
+    );
+    cited.table(
+        "panel-widths",
+        &["Panel", "Share of the window", "Least", "Most"],
+        &[
+            vec![
+                "Sidebar".to_owned(),
+                share(window::SIDEBAR_SHARE),
+                px(window::SIDEBAR_LEAST),
+                px(window::SIDEBAR_MOST),
+            ],
+            vec![
+                "List".to_owned(),
+                share(window::LIST_SHARE),
+                px(window::LIST_LEAST),
+                px(window::LIST_MOST),
+            ],
+        ],
+    );
+    cited.value(
+        "page-least",
+        "How wide a page stays beside a docked info sidebar",
+        px(window::PAGE_LEAST),
+    );
+    cited.value(
+        "corner-room",
+        "How far what floats in a window's corner is from it",
+        px(navigation::CORNER_ROOM),
+    );
+    cited.value(
+        "capsule-room",
+        "Room inside a capsule round its buttons",
+        px(navigation::CAPSULE_ROOM),
+    );
+    cited.value(
+        "content-most",
+        "How wide a page's column of groups grows at most",
+        px(page::PAGE_MOST),
+    );
+    cited.value(
+        "group-spacing",
+        "Room between a page's groups, and at its top and bottom",
+        px(page::PAGE_SPACING),
+    );
+    cited.value(
+        "page-sides",
+        "Room at a narrow page's sides",
+        px(page::PAGE_SIDES),
+    );
+    cited.value(
+        "in-group-spacing",
+        "Room between what is in a group",
+        px(page::GROUP_SPACING),
+    );
+}
+
+fn controls(cited: &mut Cited) {
+    use crate::{button, controls as control, rows};
+    cited.table(
+        "buttons",
+        &["Button", "Height", "Corners, when not round"],
+        &[
+            vec![
+                "Small".to_owned(),
+                px(button::SMALL),
+                px(button::SMALL_RADIUS),
+            ],
+            vec![
+                "Regular".to_owned(),
+                px(button::REGULAR),
+                px(button::REGULAR_RADIUS),
+            ],
+            vec![
+                "Large".to_owned(),
+                px(button::LARGE),
+                px(button::LARGE_RADIUS),
+            ],
+        ],
+    );
+    cited.value(
+        "button-sides",
+        "Room beside a button's words",
+        px(button::SIDES),
+    );
+    cited.value("button-symbol", "A button's symbol", px(button::SYMBOL));
+    cited.value("row", "How tall a row is at least", px(rows::ROW));
+    cited.value("row-sides", "Room at a row's sides", px(rows::ROW_SIDES));
+    cited.value(
+        "row-spacing",
+        "Room between what is side by side in a row",
+        px(rows::ROW_SPACING),
+    );
+    cited.value(
+        "list-radius",
+        "How round a boxed list's corners are",
+        px(control::LIST_RADIUS),
+    );
+    cited.value("switch-knob", "A switch's knob", px(control::KNOB));
+    cited.value(
+        "switch-inset",
+        "How far a switch's knob is inside its track",
+        px(control::KNOB_INSET),
+    );
+    cited.value("check", "A check box or a radio", px(control::RADIO));
+    cited.value(
+        "check-ring",
+        "The ring of one not chosen",
+        px(control::RING),
+    );
+    cited.value("slider", "How tall a slider is", px(control::SLIDER));
+    cited.value("slider-track", "A slider's track", px(control::TRACK));
+    cited.value(
+        "slider-held",
+        "How much larger a slider's knob grows while held",
+        format!("{}×", number(control::HELD_KNOB)),
+    );
+    cited.value(
+        "progress",
+        "How tall a progress bar is",
+        px(control::PROGRESS),
+    );
+    cited.value("level", "How tall a level is", px(control::LEVEL));
+    cited.value("tooltip", "How tall a tooltip is", px(control::TOOLTIP));
+    cited.value(
+        "toggle",
+        "How tall and wide a toggle of a toggle group is at least",
+        px(rows::TOGGLE),
+    );
+    cited.value(
+        "toggle-room",
+        "Room inside a toggle group round its toggles",
+        px(rows::TOGGLE_PADDING),
+    );
+    cited.value(
+        "window-button",
+        "A window's own button",
+        px(crate::window_buttons::CIRCLE),
+    );
+    cited.value(
+        "window-button-spacing",
+        "Room between a window's own buttons",
+        px(crate::window_buttons::SPACING),
+    );
+}
+
+fn containers(cited: &mut Cited) {
+    use crate::{dialog, menu, navigation, preferences};
+    cited.value(
+        "sheet-radius",
+        "How round a dialog is",
+        px(dialog::SHEET_RADIUS),
+    );
+    cited.value(
+        "dialog-header",
+        "How tall a dialog's header is",
+        px(dialog::DIALOG_HEADER),
+    );
+    cited.value(
+        "preferences-width",
+        "How wide a dialog of settings is",
+        px(preferences::PREFERENCES_DIALOG_WIDTH),
+    );
+    cited.value(
+        "alert-radius",
+        "How round an alert is",
+        px(dialog::ALERT_RADIUS),
+    );
+    cited.value(
+        "alert-width",
+        "How wide an alert is",
+        px(dialog::ALERT_WIDTH),
+    );
+    cited.value("toast", "How tall a toast is", px(dialog::TOAST));
+    cited.value(
+        "toast-bottom",
+        "How far a toast is from the window's bottom",
+        px(dialog::TOAST_BOTTOM),
+    );
+    cited.value(
+        "banner",
+        "How tall a banner of one line is",
+        px(dialog::BANNER_HEIGHT),
+    );
+    cited.value("menu-radius", "How round a menu is", px(menu::RADIUS));
+    cited.value("menu-item", "How tall a menu's item is", px(menu::ITEM));
+    cited.value(
+        "menu-room",
+        "Room inside a menu round its items",
+        px(menu::PADDING),
+    );
+    cited.value(
+        "status-icon",
+        "A status page's icon",
+        px(navigation::STATUS_ICON),
+    );
+    cited.value(
+        "status-width",
+        "How wide a status page's words run at most",
+        px(navigation::STATUS_WIDTH),
+    );
+}
+
+fn colour(cited: &mut Cited, light: &Style, dark: &Style) {
+    let accents: Vec<Vec<String>> = meridian_accent::NAMED
+        .iter()
+        .map(|preset| {
+            let mut name = preset.name.to_owned();
+            name[..1].make_ascii_uppercase();
+            vec![name, hex(rgb(preset.color))]
+        })
+        .collect();
+    cited.table("accents", &["Accent", "Colour"], &accents);
+    cited.value(
+        "accent-default",
+        "The accent a session starts with",
+        hex(light.accent.background),
+    );
+    signals_and_surfaces(cited, light, dark);
+    shades(cited, light);
+}
+
+fn signals_and_surfaces(cited: &mut Cited, light: &Style, dark: &Style) {
+    let signals = [
+        ("Destructive", light.destructive, dark.destructive),
+        ("Success", light.success, dark.success),
+        ("Warning", light.warning, dark.warning),
+        ("Error", light.error, dark.error),
+    ];
+    let signals: Vec<Vec<String>> = signals
+        .into_iter()
+        .map(|(name, light, dark)| {
+            vec![
+                name.to_owned(),
+                hex(light.background),
+                hex(light.color),
+                hex(dark.background),
+                hex(dark.color),
+            ]
+        })
+        .collect();
+    cited.table(
+        "signals",
+        &[
+            "Colour",
+            "Light fill",
+            "Light, standing alone",
+            "Dark fill",
+            "Dark, standing alone",
+        ],
+        &signals,
+    );
+    let surface = |name: &str, light: (Color, Color), dark: (Color, Color)| {
+        vec![
+            name.to_owned(),
+            format!("{}, text {}", hex(light.0), hex(light.1)),
+            format!("{}, text {}", hex(dark.0), hex(dark.1)),
+        ]
+    };
+    cited.table(
+        "surfaces",
+        &["Surface", "Light", "Dark"],
+        &[
+            surface(
+                "Window, dialog",
+                (light.dialog.background, light.dialog.foreground),
+                (dark.dialog.background, dark.dialog.foreground),
+            ),
+            surface(
+                "Card",
+                (light.card.background, light.card.foreground),
+                (dark.card.background, dark.card.foreground),
+            ),
+            surface(
+                "Boxed list",
+                (light.list.background, light.list.foreground),
+                (dark.list.background, dark.list.foreground),
+            ),
+            surface(
+                "Sidebar",
+                (light.sidebar.background, light.sidebar.foreground),
+                (dark.sidebar.background, dark.sidebar.foreground),
+            ),
+        ],
+    );
+}
+
+fn shades(cited: &mut Cited, light: &Style) {
+    cited.value(
+        "dim",
+        "How much of its colour secondary text is",
+        share(DIM),
+    );
+    cited.value(
+        "disabled",
+        "How much of its colour what cannot be used is",
+        share(DISABLED),
+    );
+    let (page, glass, row) = (
+        light.controls(false),
+        light.controls(true),
+        light.list_row(),
+    );
+    let shades = [
+        ("At rest", page.fill, glass.fill, row.fill),
+        ("Under the pointer", page.hover, glass.hover, row.hover),
+        ("Pressed", page.pressed, glass.pressed, row.pressed),
+    ];
+    let shades: Vec<Vec<String>> = shades
+        .into_iter()
+        .map(|(state, page, glass, row)| {
+            vec![state.to_owned(), share(page), share(glass), share(row)]
+        })
+        .collect();
+    cited.table(
+        "control-shades",
+        &[
+            "State",
+            "Control on a page",
+            "Control on glass",
+            "Row of a boxed list",
+        ],
+        &shades,
+    );
+    let (ring, width) = light.focus_ring();
+    cited.value("focus-ring-width", "The focus ring's width", px(width));
+    cited.value(
+        "focus-ring-accent",
+        "How much of the accent the focus ring is",
+        share(ring[3] / light.accent.color[3]),
+    );
+    cited.value(
+        "selection-accent",
+        "How much of the accent selected text is drawn over",
+        share(light.selection()[3]),
+    );
+    cited.value(
+        "avatar-colours",
+        "How many colours avatars without a picture are painted in",
+        AVATARS.len().to_string(),
+    );
+}
+
+fn glass(cited: &mut Cited, light: &Style, dark: &Style) {
+    let tiers = [
+        ("Bar, dock, pill", Tier::Bar),
+        ("Card", Tier::Card),
+        ("Menu, tooltip", Tier::Menu),
+        ("Dialog", Tier::Dialog),
+        ("All of the screen", Tier::Backdrop),
+    ];
+    let rows: Vec<Vec<String>> = tiers
+        .iter()
+        .map(|&(name, tier)| {
+            let (light, dark) = (light.glass(tier), dark.glass(tier));
+            vec![
+                name.to_owned(),
+                light.frost.to_string(),
+                hex(light.fill),
+                hex(dark.fill),
+            ]
+        })
+        .collect();
+    cited.table(
+        "glass-tiers",
+        &["Tier", "Frost", "Light fill", "Dark fill"],
+        &rows,
+    );
+    cited.value(
+        "glass-rim-light",
+        "The rim inside light glass",
+        hex(light.glass(Tier::Card).rim),
+    );
+    cited.value(
+        "glass-rim-dark",
+        "The rim inside dark glass",
+        hex(dark.glass(Tier::Card).rim),
+    );
+    cited.value(
+        "glass-chosen",
+        "How much of the accent a chosen control set into glass is",
+        share(light.glass(Tier::Card).accent[3]),
+    );
+    let shadows = &light.shadows;
+    let rows = [
+        ("Bar", shadows.bar),
+        ("Card", shadows.card),
+        ("Menu", shadows.menu),
+        ("Dialog", shadows.dialog),
+    ];
+    let rows: Vec<Vec<String>> = rows
+        .into_iter()
+        .map(|(name, shadow)| [vec![name.to_owned()], cast(shadow)].concat())
+        .collect();
+    cited.table("shadows", &["Casts", "Down", "Blur", "Black"], &rows);
+    cited.value(
+        "window-radius",
+        "How round a window's corners are",
+        px(WINDOW_RADIUS),
+    );
+    let layers = |name: &str, shadow: WindowShadow| -> Vec<Vec<String>> {
+        shadow
+            .layers
+            .iter()
+            .map(|layer| {
+                vec![
+                    name.to_owned(),
+                    px(layer.spread),
+                    px(layer.deviation),
+                    share(layer.alpha),
+                ]
+            })
+            .collect()
+    };
+    cited.table(
+        "window-shadow",
+        &["Window", "Grown by", "Blurred by", "Black"],
+        &[
+            layers("With the focus", WindowShadow::ACTIVE),
+            layers("Without it", WindowShadow::INACTIVE),
+        ]
+        .concat(),
+    );
+    let (on_light, on_dark) = (light.tile_on(), dark.tile_on());
+    cited.value(
+        "tile-on-light",
+        "How much of the accent a tile that is on is, light",
+        share(on_light.fill[3] / light.accent.color[3]),
+    );
+    cited.value(
+        "tile-on-dark",
+        "How much of the accent a tile that is on is, dark",
+        share(on_dark.fill[3] / dark.accent.color[3]),
+    );
+    let (lit, _) = light.lit();
+    cited.value(
+        "lit",
+        "How much of the accent what is lit on glass is",
+        share(lit.fill[3] / light.accent.color[3]),
+    );
+}
+
+fn type_and_motion(cited: &mut Cited) {
+    let fonts = [
+        ("Body text", DEFAULT_FONT),
+        ("Headings, a group's title", HEADING_FONT),
+        ("A page's or a card's title", TITLE_FONT),
+        ("A root page's large title", LARGE_TITLE_FONT),
+        ("Captions, a row's subtitle", SMALL_FONT),
+    ];
+    let fonts: Vec<Vec<String>> = fonts
+        .into_iter()
+        .map(|(use_, font)| vec![use_.to_owned(), font.to_owned()])
+        .collect();
+    cited.table("fonts", &["Text", "Font"], &fonts);
+    let springs = [
+        (
+            "Quick",
+            Spring::QUICK,
+            "Hovering, pressing, a small thing changing",
+        ),
+        ("Swift", Spring::SWIFT, "Menus, popovers and what leaves"),
+        ("Smooth", Spring::SMOOTH, "Windows, cards, pages"),
+        ("Slow", Spring::SLOW, "What takes the whole screen"),
+    ];
+    let springs: Vec<Vec<String>> = springs
+        .into_iter()
+        .map(|(name, spring, use_)| {
+            vec![
+                name.to_owned(),
+                millis(spring),
+                format!("{} ms", spring.settled_millis()),
+                use_.to_owned(),
+            ]
+        })
+        .collect();
+    cited.table(
+        "springs",
+        &["Spring", "Response", "Settled", "For"],
+        &springs,
+    );
+    cited.value(
+        "shake",
+        "How long a shake lasts, as a wrong password shakes its field",
+        format!("{} ms", SHAKE.as_millis()),
+    );
+    cited.value(
+        "spring-loading",
+        "How long what is dragged rests over a place before it opens",
+        format!("{} ms", SPRING_LOADING.as_millis()),
+    );
+}
+
+fn rgb(color: u32) -> Color {
+    let channel = |shift: u32| ((color >> shift) & 0xff) as f32 / 255.0;
+    [channel(16), channel(8), channel(0), 1.0]
+}
+
+fn included(pages: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut folders = vec![pages.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "md") {
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                for rest in text.split("values.txt:").skip(1) {
+                    let name: String = rest
+                        .chars()
+                        .take_while(|character| {
+                            character.is_ascii_alphanumeric() || *character == '-'
+                        })
+                        .collect();
+                    names.push(name);
+                }
+            }
+        }
+    }
+    names
+}
+
+#[test]
+fn the_guidelines_give_the_values_the_widgets_use() {
+    let cited = cited();
+    let pages = Path::new(PAGES);
+    let written = [
+        (pages.join("values.txt"), cited.anchored.clone()),
+        (pages.join("values.md"), cited.page()),
+    ];
+    if std::env::var_os("MERIDIAN_HIG_WRITE").is_some() {
+        for (path, text) in &written {
+            if fs::read_to_string(path).ok().as_ref() != Some(text) {
+                fs::write(path, text).expect("the guidelines' folder is writable");
+            }
+        }
+    }
+    for (path, text) in &written {
+        let kept = fs::read_to_string(path).unwrap_or_default();
+        assert!(
+            kept == *text,
+            "{} is not what the widgets use: run `MERIDIAN_HIG_WRITE=1 cargo test -p \
+             meridian-toolkit --lib hig` and commit it",
+            path.display()
+        );
+    }
+    let anchored: Vec<&str> = cited
+        .anchored
+        .lines()
+        .filter_map(|line| line.strip_prefix("ANCHOR: "))
+        .collect();
+    for name in included(pages) {
+        assert!(
+            anchored.contains(&name.as_str()),
+            "a chapter includes `{name}`, which values.txt does not hold"
+        );
+    }
+}

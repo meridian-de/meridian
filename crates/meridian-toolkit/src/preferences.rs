@@ -19,23 +19,23 @@ const PORTAL_SETTINGS: &str = "org.freedesktop.portal.Settings";
 
 /// A page in the sidebar: this tall, this round, this far apart and from
 /// the sidebar's sides; its icon this far in and its title after it.
-const SIDEBAR_ITEM: f32 = 40.0;
-const SIDEBAR_ITEM_RADIUS: f32 = 8.0;
-const SIDEBAR_SPACING: f32 = 4.0;
-const SIDEBAR_SIDES: f32 = 6.0;
-const SIDEBAR_ITEM_SIDES: f32 = 14.0;
-const SIDEBAR_ICON: f32 = 16.0;
-const SIDEBAR_ICON_SPACING: f32 = 12.0;
-const SIDEBAR_TITLE: f32 = 33.0;
-const SIDEBAR_SECTIONS: f32 = 11.0;
+pub(crate) const SIDEBAR_ITEM: f32 = 40.0;
+pub(crate) const SIDEBAR_ITEM_RADIUS: f32 = 8.0;
+pub(crate) const SIDEBAR_SPACING: f32 = 4.0;
+pub(crate) const SIDEBAR_SIDES: f32 = 6.0;
+pub(crate) const SIDEBAR_ITEM_SIDES: f32 = 14.0;
+pub(crate) const SIDEBAR_ICON: f32 = 16.0;
+pub(crate) const SIDEBAR_ICON_SPACING: f32 = 12.0;
+pub(crate) const SIDEBAR_TITLE: f32 = 33.0;
+pub(crate) const SIDEBAR_SECTIONS: f32 = 11.0;
 
-const PAGE_SPACING: f32 = 24.0;
-const PAGE_ENDS: f32 = 24.0;
-const PAGE_SIDES: f32 = 12.0;
-const PAGE_MOST: f32 = 600.0;
-const PAGE_TIGHTENING: f32 = 400.0;
-const GROUP_SPACING: f32 = 6.0;
-const SINGLE_LINE_HEADER: f32 = 34.0;
+pub(crate) const PAGE_SPACING: f32 = 24.0;
+pub(crate) const PAGE_ENDS: f32 = 24.0;
+pub(crate) const PAGE_SIDES: f32 = 12.0;
+pub(crate) const PAGE_MOST: f32 = 600.0;
+pub(crate) const PAGE_TIGHTENING: f32 = 400.0;
+pub(crate) const GROUP_SPACING: f32 = 6.0;
+pub(crate) const SINGLE_LINE_HEADER: f32 = 34.0;
 
 /// One of the window's own buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,8 +222,8 @@ pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -
 
 /// How wide a dialog of settings is, and how tall it grows before its
 /// page scrolls.
-const PREFERENCES_DIALOG_WIDTH: f32 = 640.0;
-const PREFERENCES_DIALOG_MOST: f32 = 600.0;
+pub(crate) const PREFERENCES_DIALOG_WIDTH: f32 = 640.0;
+pub(crate) const PREFERENCES_DIALOG_MOST: f32 = 600.0;
 
 /// A page's `groups` one under another, in a column a wide window does
 /// not stretch, for a [`crate::Page::scrolled`] to scroll under its

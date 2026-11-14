@@ -1,0 +1,10 @@
+[book]
+title = "Meridian Human Interface Guidelines"
+language = "en"
+
+[build]
+build-dir = "../../target/hig"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "coal"
