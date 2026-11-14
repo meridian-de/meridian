@@ -906,6 +906,8 @@ pub(crate) type Edited<M> = Rc<dyn Fn(&str) -> M>;
 
 pub(crate) type Focused<M> = Rc<dyn Fn(bool) -> M>;
 
+pub(crate) type Past<M> = (f32, Rc<dyn Fn(bool) -> M>);
+
 pub(crate) type Pointed<M> = Rc<dyn Fn(Option<(f32, f32)>) -> M>;
 
 pub(crate) type Rested<M> = Rc<dyn Fn(&Carried) -> Option<M>>;
@@ -950,6 +952,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) reveals: Option<(Key, Key)>,
     pub(crate) focus: Option<Focused<M>>,
     pub(crate) scrolled: Option<Rc<dyn Fn(f32) -> M>>,
+    pub(crate) scrolled_past: Option<Past<M>>,
     pub(crate) turned: Option<Rc<dyn Fn(usize) -> M>>,
     pub(crate) sized: Option<Rc<dyn Fn(f32, f32) -> M>>,
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
@@ -1010,6 +1013,7 @@ impl<M> Default for Handlers<M> {
             reveals: None,
             focus: None,
             scrolled: None,
+            scrolled_past: None,
             turned: None,
             sized: None,
             placed: None,
@@ -1523,6 +1527,12 @@ impl<M> View<M> {
     #[must_use]
     pub(crate) fn on_scrolled(mut self, scrolled: impl Fn(f32) -> M + 'static) -> Self {
         self.handlers.scrolled = Some(Rc::new(scrolled));
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn on_scrolled_past(mut self, at: f32, past: impl Fn(bool) -> M + 'static) -> Self {
+        self.handlers.scrolled_past = Some((at, Rc::new(past)));
         self
     }
 

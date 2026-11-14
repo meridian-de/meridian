@@ -9,6 +9,7 @@ use std::{
     rc::Rc,
 };
 
+use meridian_motion::Spring;
 use meridian_style::{Tier, alpha};
 
 use crate::{
@@ -20,12 +21,12 @@ use crate::{
     display::Display,
     i18n::gettext,
     menu::{MenuItem, menu},
-    navigation::{SPLIT_WIDTH, small_capsule},
+    navigation::{SPLIT_WIDTH, large_title, small_capsule},
     paint,
     preferences::{ButtonLayout, WindowButton},
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
-    view::{Align, Fill, Paint, Side, Sides, TITLE_FONT, View, Widget, empty, label},
+    view::{Align, Axis, Fill, Paint, Side, Sides, TITLE_FONT, View, Widget, empty, label, scroll},
     window_buttons::window_buttons,
 };
 
@@ -34,6 +35,9 @@ const FADE: f32 = 12.0;
 /// How far down a page's content starts, to be clear of the toolbar while
 /// the page rests at its top.
 pub const UNDER_TOOLBAR: f32 = TOOLBAR + FADE;
+/// How tall the row of a page's large title is on a phone, which is how
+/// far the page scrolls before the title goes onto the toolbar.
+const LARGE_TITLE: f32 = 48.0;
 /// The share of the toolbar the page's color covers whole before it fades.
 const SOLID: f32 = 0.6;
 const VEIL: f32 = 0.7;
@@ -76,6 +80,11 @@ pub enum AppWindowMessage {
     Dismissed,
     /// A link of the about dialog was pressed.
     Open(String),
+    /// Whether the window is on a display laid out as a phone's.
+    Mobile(bool),
+    /// The page of this title scrolled its large title under the toolbar,
+    /// or back out.
+    TitleUnder(String, bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +98,7 @@ enum Shown {
 /// actions at the end.
 pub struct Page<M> {
     content: View<M>,
+    scrolled: bool,
     title: Option<String>,
     back: Option<M>,
     middle: Option<View<M>>,
@@ -101,10 +111,22 @@ impl<M> Page<M> {
     pub fn new(content: impl Into<View<M>>) -> Self {
         Self {
             content: content.into(),
+            scrolled: false,
             title: None,
             back: None,
             middle: None,
             actions: Vec::new(),
+        }
+    }
+
+    /// A page scrolling `content`, which starts clear of the toolbar while
+    /// the page rests at its top. On a phone the page's title opens it,
+    /// large, and goes onto the toolbar as it scrolls under it. Each title
+    /// keeps a place of its own the page is scrolled to.
+    pub fn scrolled(content: impl Into<View<M>>) -> Self {
+        Self {
+            scrolled: true,
+            ..Self::new(content)
         }
     }
 
@@ -223,6 +245,8 @@ pub struct AppWindow {
     has_sidebar: Cell<bool>,
     menu: bool,
     shown: Option<Shown>,
+    mobile: bool,
+    title_under: Option<String>,
 }
 
 type Told<M> = Rc<dyn Fn(AppWindowMessage) -> M>;
@@ -380,7 +404,22 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .chain(menu.then(|| self.menu_button()))
             .collect();
         let grouped = |buttons: Vec<View<M>>| (!buttons.is_empty()).then(|| small_capsule(buttons));
-        let title: View<M> = match page.title {
+        let large = page
+            .title
+            .clone()
+            .filter(|_| page.scrolled && self.window.mobile);
+        let title: View<M> = match page.title.clone() {
+            Some(title) if large.is_some() => {
+                let under = self.window.title_under.as_ref() == Some(&title);
+                label(title)
+                    .font(TITLE_FONT)
+                    .ellipsize()
+                    .opacity(if under { 1.0 } else { 0.0 })
+                    .animate(Spring::QUICK)
+                    .hidden_from_access()
+                    .align(Align::Start, Align::Center)
+                    .into()
+            }
             Some(title) => label(title)
                 .font(TITLE_FONT)
                 .ellipsize()
@@ -412,7 +451,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         .moves_window()
         .align(Align::Fill, Align::Start)
         .key("toolbar");
-        let shown = crate::overlay![page.content.expand(true, true), band(), bar]
+        let content = if page.scrolled {
+            self.scrolled(page.content, page.title, large)
+        } else {
+            page.content
+        };
+        let shown = crate::overlay![content.expand(true, true), band(), bar]
             .expand(true, true)
             .clip()
             .fill(paint::WINDOW);
@@ -421,6 +465,37 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 .shortcut("Escape", back.clone())
                 .shortcut("<Alt>Left", back),
             None => shown,
+        }
+    }
+}
+
+impl<M: Clone + 'static> Chrome<'_, M> {
+    fn scrolled(&self, content: View<M>, title: Option<String>, large: Option<String>) -> View<M> {
+        let top = if large.is_some() {
+            TOOLBAR
+        } else {
+            UNDER_TOOLBAR
+        };
+        let heading = large.clone().map(|large| {
+            large_title(large).least(0.0, LARGE_TITLE).margin(Sides {
+                left: TOOLBAR_SIDES,
+                right: TOOLBAR_SIDES,
+                ..Sides::default()
+            })
+        });
+        let column = crate::column![..heading, content].margin(Sides {
+            top,
+            ..Sides::default()
+        });
+        let scrolled: View<M> = scroll(Axis::Down, column).key(("page", title)).into();
+        match large {
+            Some(large) => {
+                let told = Rc::clone(&self.told);
+                scrolled.on_scrolled_past(LARGE_TITLE, move |under| {
+                    told(AppWindowMessage::TitleUnder(large.clone(), under))
+                })
+            }
+            None => scrolled,
         }
     }
 }
@@ -471,6 +546,9 @@ impl AppWindow {
     ) -> Self {
         let sender = sender.clone();
         ButtonLayout::follow(move |layout| sender.send(told(AppWindowMessage::Layout(layout))));
+        // Until the window is on a display, as the only one there is.
+        let outputs = display.outputs();
+        let mobile = matches!(outputs.as_slice(), [only] if only.mobile);
         Self {
             display: display.clone(),
             about,
@@ -483,6 +561,8 @@ impl AppWindow {
             has_sidebar: Cell::new(false),
             menu: false,
             shown: None,
+            mobile,
+            title_under: None,
         }
     }
 
@@ -516,6 +596,10 @@ impl AppWindow {
             AppWindowMessage::About => self.show(Shown::About),
             AppWindowMessage::Shortcuts => self.show(Shown::Shortcuts),
             AppWindowMessage::Dismissed => self.shown = None,
+            AppWindowMessage::Mobile(mobile) => self.mobile = mobile,
+            AppWindowMessage::TitleUnder(title, under) => {
+                self.title_under = under.then_some(title);
+            }
             AppWindowMessage::Open(uri) => {
                 let context = self.display.launch_context();
                 if let Err(error) = gio::AppInfo::launch_default_for_uri(&uri, Some(&context)) {
@@ -650,9 +734,11 @@ impl AppWindow {
             root
         };
         let state = Rc::clone(&told);
+        let mobile = Rc::clone(&told);
         window(key, options, root)
             .on_close(close)
             .on_window_state(move |changed| state(AppWindowMessage::State(changed)))
+            .on_mobile(move |on| mobile(AppWindowMessage::Mobile(on)))
     }
 
     fn all_shortcuts(&self) -> Vec<ShortcutSection> {

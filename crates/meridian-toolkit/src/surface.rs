@@ -245,6 +245,10 @@ enum Canvas {
 }
 
 impl Painted {
+    fn output(&self) -> Option<WlOutput> {
+        self.told().entered.first().cloned()
+    }
+
     fn new(display: &Display) -> Self {
         let shared = display.shared();
         let told = Shared::default();
@@ -519,7 +523,7 @@ impl LayerSurface {
     }
 
     pub(crate) fn output(&self) -> Option<WlOutput> {
-        self.painted.told().entered.first().cloned()
+        self.painted.output()
     }
 
     /// The surface, its first commit sent: it has a size once the
@@ -766,6 +770,10 @@ impl Showing for WindowSurface {
 }
 
 impl WindowSurface {
+    pub(crate) fn output(&self) -> Option<WlOutput> {
+        self.painted.output()
+    }
+
     pub(crate) fn new(display: &Display, options: &WindowOptions, least: (u32, u32)) -> Self {
         let mut painted = Painted::new(display);
         let shared = display.shared();

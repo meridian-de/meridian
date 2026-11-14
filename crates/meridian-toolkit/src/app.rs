@@ -84,6 +84,7 @@ pub struct Surface<M> {
     shown: Option<M>,
     gone: Option<M>,
     output: Option<OnOutput<M>>,
+    mobile: Option<OnMobile<M>>,
     covered: Option<OnCovered<M>>,
     behind: Option<OnBehind<M>>,
     tint: Option<(u32, OnTint<M>)>,
@@ -103,6 +104,7 @@ type OnTakenBack<M> = Rc<dyn Fn(Modifiers) -> M>;
 type OnCopied<M> = Rc<dyn Fn(Result<Pixels, CopyError>) -> M>;
 
 type OnOutput<M> = Rc<dyn Fn(String) -> M>;
+type OnMobile<M> = Rc<dyn Fn(bool) -> M>;
 type OnCovered<M> = Rc<dyn Fn(bool) -> M>;
 type OnBehind<M> = Rc<dyn Fn(f32) -> M>;
 type OnTint<M> = Rc<dyn Fn(Option<meridian_style::Color>) -> M>;
@@ -198,6 +200,14 @@ impl<M> Surface<M> {
         self
     }
 
+    /// Has the component told whether the output the surface went on is
+    /// laid out as a phone's, once it is on one and each time that changes.
+    #[must_use]
+    pub fn on_mobile(mut self, went: impl Fn(bool) -> M + 'static) -> Self {
+        self.mobile = Some(Rc::new(went));
+        self
+    }
+
     /// Has the component told `message` when a window is asked to close,
     /// by the compositor or as the window it is a dialog of goes: it
     /// closes once no longer described.
@@ -246,6 +256,7 @@ pub fn layer<M>(key: impl Hash, options: LayerOptions, root: impl Into<View<M>>)
         shown: None,
         gone: None,
         output: None,
+        mobile: None,
         covered: None,
         behind: None,
         tint: None,
@@ -286,6 +297,7 @@ pub fn copy<M>(
         shown: None,
         gone: None,
         output: None,
+        mobile: None,
         covered: None,
         behind: None,
         tint: None,
@@ -329,6 +341,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl Into<View<M>
         shown: None,
         gone: None,
         output: None,
+        mobile: None,
         covered: None,
         behind: None,
         tint: None,
@@ -360,6 +373,7 @@ pub fn lock_surface<M>(
         shown: None,
         gone: None,
         output: None,
+        mobile: None,
         covered: None,
         behind: None,
         tint: None,
@@ -712,6 +726,8 @@ struct Shown<M> {
     told_gone: Option<M>,
     told_output: Option<OnOutput<M>>,
     output: Option<String>,
+    told_mobile: Option<OnMobile<M>>,
+    mobile: Option<bool>,
     told_covered: Option<OnCovered<M>>,
     covered: bool,
     /// Told how light what is behind a layer is, what it was told last,
@@ -1132,7 +1148,7 @@ impl<C: Component + 'static> Running<C> {
             if shown.leaving.is_none() && !shown.hidden {
                 moved |= shown.drawn.tell_focus(&mut shown.root, &mut told);
                 shown.root.tell_laid_out(&mut told);
-                told.extend(shown.went_on(&self.display));
+                told.extend(shown.output_told(&self.display));
                 told.extend(shown.covered_told());
                 told.extend(shown.measured_told().into_iter().flatten());
                 shown.tell_access();
@@ -1333,6 +1349,8 @@ fn describe<M: 'static>(
             told_gone: described.gone,
             told_output: described.output,
             output: None,
+            told_mobile: described.mobile,
+            mobile: None,
             told_covered: described.covered,
             covered: false,
             told_behind: described.behind,
@@ -1605,6 +1623,26 @@ impl<M: 'static> Shown<M> {
         Some(tell(name))
     }
 
+    fn output_told(&mut self, display: &Display) -> impl Iterator<Item = M> + use<M> {
+        let went = self.went_on(display);
+        went.into_iter().chain(self.mobile_told(display))
+    }
+
+    fn mobile_told(&mut self, display: &Display) -> Option<M> {
+        let tell = self.told_mobile.as_ref()?;
+        let output = match &self.surface {
+            Shell::Layer { surface, .. } => surface.output(),
+            Shell::Window { surface, .. } => surface.output(),
+            Shell::Lock { .. } | Shell::Copy { .. } => None,
+        }?;
+        let mobile = display.mobile(&output);
+        if self.mobile == Some(mobile) {
+            return None;
+        }
+        self.mobile = Some(mobile);
+        Some(tell(mobile))
+    }
+
     fn window_told(&mut self) -> Vec<M>
     where
         M: Clone,
@@ -1704,6 +1742,7 @@ impl<M: 'static> Shown<M> {
         }
         self.told_gone = described.gone;
         self.told_output = described.output;
+        self.told_mobile = described.mobile;
         self.told_covered = described.covered;
         self.told_behind = described.behind;
         self.told_tint = described.tint;

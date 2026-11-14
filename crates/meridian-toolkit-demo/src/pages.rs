@@ -1,12 +1,12 @@
 //! The pages of the demo, each showing one kind of widget at work.
 
 use meridian_toolkit::{
-    Align, Axis, Crumb, DEFAULT_FONT, HEADING_FONT, LARGE_TITLE_FONT, Paint, SMALL_FONT, Sides,
-    Steps, TITLE_FONT, TableColumn, UNDER_TOOLBAR, View, Widget, action_row, avatar, banner,
-    boxed_list, button, capsule, check, column, columns, combo_row, entry, entry_row, expander_row,
-    icon, icon_button, label, overlay, paint, path_bar, preferences_group, progress, radio, row,
-    scroll, search_entry, secret_entry, slider, spin_button, spin_row, spinner, status_page,
-    switch_row, tab_bar, table, toggle_group, view_switcher,
+    Align, Crumb, DEFAULT_FONT, HEADING_FONT, LARGE_TITLE_FONT, Paint, SMALL_FONT, Sides, Steps,
+    TITLE_FONT, TableColumn, View, Widget, action_row, avatar, banner, boxed_list, button, capsule,
+    check, column, columns, combo_row, entry, entry_row, expander_row, icon, icon_button, label,
+    overlay, paint, path_bar, preferences_group, progress, radio, row, search_entry, secret_entry,
+    slider, spin_button, spin_row, spinner, status_page, switch_row, tab_bar, table, toggle_group,
+    view_switcher,
 };
 
 use crate::{Demo, Message, Page, SIDES};
@@ -52,16 +52,13 @@ impl Demo {
             Page::Feedback => self.feedback(),
             Page::Tables => self.tables(),
         };
-        let content = column(groups)
+        column(groups)
             .spacing(24.0)
             .margin(Sides {
-                top: UNDER_TOOLBAR,
+                top: 0.0,
                 ..Sides::all(SIDES)
             })
-            .clamp(640.0, 400.0);
-        scroll(Axis::Down, content)
-            .expand(true, true)
-            .key(page.title())
+            .clamp(640.0, 400.0)
             .into()
     }
 

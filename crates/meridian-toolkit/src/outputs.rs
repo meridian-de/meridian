@@ -136,6 +136,18 @@ impl Outputs {
             .and_then(|bound| bound.told().current.as_ref().map(|told| told.name.clone()))
     }
 
+    pub(crate) fn mobile(&self, output: &WlOutput) -> bool {
+        !self.mobile.is_empty()
+            && self.bound.iter().any(|bound| {
+                bound.output == *output
+                    && bound
+                        .told()
+                        .current
+                        .as_ref()
+                        .is_some_and(|told| told.name == self.mobile)
+            })
+    }
+
     pub(crate) fn named(&self, name: &str) -> Option<WlOutput> {
         self.bound
             .iter()
@@ -226,6 +238,8 @@ impl Dispatch<MeridianLayoutV1, ()> for Heard {
         if heard.outputs.mobile != output {
             heard.outputs.mobile = output;
             heard.outputs_changed = true;
+            // For surfaces to be told whether their output is a phone's.
+            heard.changed = true;
         }
     }
 }

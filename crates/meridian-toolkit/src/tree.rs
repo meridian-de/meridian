@@ -381,6 +381,7 @@ pub(crate) struct Node<M> {
     pub(crate) told_size: Option<(f32, f32)>,
     pub(crate) left_out: bool,
     pub(crate) told_left_out: Option<Vec<usize>>,
+    pub(crate) told_past: Option<bool>,
     pub(crate) told_place: Option<Placed>,
     pub(crate) slide: Option<Slide>,
     pub(crate) kept: Option<Box<dyn Any>>,
@@ -481,6 +482,15 @@ impl<M> Node<M> {
             scrolled.told = Some(scrolled.offset);
             told.push(scrolled_to(scrolled.offset));
         }
+        if let (Shown::Scroll(scrolled), Some((at, past))) =
+            (&self.shown, &self.handlers.scrolled_past)
+        {
+            let beyond = scrolled.offset > *at;
+            if self.told_past != Some(beyond) {
+                self.told_past = Some(beyond);
+                told.push(past(beyond));
+            }
+        }
         if let (
             Shown::Scroll(Scrolled {
                 paged: Some(paged), ..
@@ -538,6 +548,7 @@ impl<M> Node<M> {
             told_size: None,
             left_out,
             told_left_out: None,
+            told_past: None,
             told_place: None,
             slide: None,
             kept,

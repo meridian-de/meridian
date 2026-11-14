@@ -443,6 +443,10 @@ impl Display {
         self.0.heard.borrow().outputs.name_of(output)
     }
 
+    pub(crate) fn mobile(&self, output: &WlOutput) -> bool {
+        self.0.heard.borrow().outputs.mobile(output)
+    }
+
     /// The connection, for a program to bind what else it needs of the
     /// compositor on it, on a queue of its own.
     pub fn connection(&self) -> &Connection {

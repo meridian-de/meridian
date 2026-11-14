@@ -289,7 +289,7 @@ impl Component for Demo {
         if self.closed {
             return Vec::new();
         }
-        let page = meridian_toolkit::Page::new(self.page(self.open)).title(self.open.title());
+        let page = meridian_toolkit::Page::scrolled(self.page(self.open)).title(self.open.title());
         let body = Body::sidebar(self.sidebar(), page).over(self.over());
         let options = WindowOptions {
             title: "Toolkit Demo".to_owned(),

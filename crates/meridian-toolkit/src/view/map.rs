@@ -204,6 +204,9 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         reveals: handlers.reveals,
         focus: handlers.focus.map(|focus| owned(focus, told)),
         scrolled: handlers.scrolled.map(|scrolled| owned(scrolled, told)),
+        scrolled_past: handlers
+            .scrolled_past
+            .map(|(at, past)| (at, owned(past, told))),
         turned: handlers.turned.map(|turned| owned(turned, told)),
         sized: handlers.sized.map(|sized| two(sized, told)),
         placed: handlers.placed.map(|placed| owned(placed, told)),

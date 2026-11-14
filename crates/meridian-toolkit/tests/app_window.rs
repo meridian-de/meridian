@@ -267,3 +267,79 @@ fn a_list_is_a_narrow_windows_first_page_and_what_opens_goes_back_to_it() {
         });
     });
 }
+
+struct Titled {
+    window: AppWindow,
+}
+
+impl Component for Titled {
+    type Message = AppWindowMessage;
+
+    fn update(&mut self, message: AppWindowMessage) {
+        self.window.update(message);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<AppWindowMessage>> {
+        let options = WindowOptions {
+            title: "Titled".to_owned(),
+            app_id: "org.example.Titled".to_owned(),
+            size: (400, 700),
+            ..WindowOptions::default()
+        };
+        let page = Page::scrolled(empty().fill(GREEN).least(0.0, 3000.0)).title("Titled");
+        vec![self.window.window(
+            "main",
+            options,
+            Body::page(page),
+            |message| message,
+            AppWindowMessage::Dismissed,
+        )]
+    }
+}
+
+fn dark_in(image: &meridian_testing::Image, (x, y): (i32, i32)) -> usize {
+    (x..x + 150)
+        .filter(|&x| image.pixel(x, y).iter().all(|&channel| channel < 110))
+        .count()
+}
+
+#[test]
+fn on_a_phone_a_page_opens_under_its_title_large_which_goes_onto_the_toolbar_scrolled_under_it() {
+    let session = Session::builder()
+        .size(412, 892)
+        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display =
+                Display::from_socket(compositor.connect()).expect("a connection to the session");
+            let _app = App::new(&display, |sender| Titled {
+                window: AppWindow::new(&display, About::default(), &sender, |message| message),
+            });
+            run_until("the window", || !compositor.windows().is_empty());
+            let id = compositor.windows()[0].id;
+            let shot = || (compositor.screenshot(), compositor.window(id));
+            // The large title's row, 48 tall, is under the 52 tall toolbar;
+            // the toolbar's own title is on its middle line.
+            let rested = || {
+                let (image, at) = shot();
+                let large = (at.y + 52..at.y + 100).map(|y| dark_in(&image, (at.x + 12, y)));
+                large.max().unwrap_or(0) > 10
+                    && dark_in(&image, (at.x + 12, at.y + 26)) == 0
+                    && green(image.pixel(at.x + 200, at.y + 110))
+            };
+            run_until("the page under its large title", rested);
+            let at = compositor.window(id);
+            compositor.move_pointer(at.x + 200, at.y + 400);
+            compositor.scroll(0.0, 3.0);
+            run_until("the title on the toolbar", || {
+                let (image, at) = shot();
+                (at.y + 14..at.y + 38).any(|y| dark_in(&image, (at.x + 12, y)) > 10)
+            });
+            compositor.scroll(0.0, -3.0);
+            run_until("the large title back alone", rested);
+        })
+        .expect("the test's own loop");
+}
