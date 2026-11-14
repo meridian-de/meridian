@@ -47,6 +47,9 @@ mod wayland;
 mod window_buttons;
 mod window_menu;
 
+#[cfg(test)]
+mod hig;
+
 use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::*;

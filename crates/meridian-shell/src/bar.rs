@@ -8,7 +8,7 @@
 mod applets;
 mod calendar;
 mod clock;
-mod control_center;
+pub(crate) mod control_center;
 pub(crate) mod dots;
 pub(crate) mod events;
 mod header;

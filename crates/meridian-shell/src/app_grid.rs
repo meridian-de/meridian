@@ -46,7 +46,7 @@ use crate::{
 pub use self::home::{Home, HomeCells};
 
 const OVERLAY: &str = "apps";
-const ICON_SIZE: f32 = 96.0;
+pub(crate) const ICON_SIZE: f32 = 96.0;
 const TILE_WIDTH: f32 = 168.0;
 const TILE_HEIGHT: f32 = 152.0;
 /// Kept clear beside the pages, at most and at least: a share of the

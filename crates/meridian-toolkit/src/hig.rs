@@ -692,7 +692,7 @@ fn included(pages: &Path) -> Vec<String> {
                 folders.push(path);
             } else if path.extension().is_some_and(|extension| extension == "md") {
                 let text = fs::read_to_string(&path).unwrap_or_default();
-                for rest in text.split("values.txt:").skip(1) {
+                for rest in text.split("{{#include values.txt:").skip(1) {
                     let name: String = rest
                         .chars()
                         .take_while(|character| {

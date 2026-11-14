@@ -24,6 +24,15 @@
 
 - [Controls](controls.md)
 
+# Meridian's parts
+
+- [The panel](panel.md)
+- [The dock](dock.md)
+- [The Control Center](control-center.md)
+- [The lock screen](lock.md)
+- [Phones](phone.md)
+
 # Reference
 
 - [Values](values.md)
+- [Values of the shell](shell-values.md)

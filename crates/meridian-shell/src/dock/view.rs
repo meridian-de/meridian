@@ -27,7 +27,7 @@ use crate::{
     wayland::Rect,
 };
 
-const PLATE_RADIUS: f32 = 24.0;
+pub(crate) const PLATE_RADIUS: f32 = 24.0;
 const POPOVER_GAP: f32 = 8.0;
 const DROP_TARGET_RADIUS: f32 = 16.0;
 const PRESSED: Filter = Filter {

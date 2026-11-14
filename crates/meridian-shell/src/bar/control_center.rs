@@ -10,10 +10,10 @@
 
 mod airplane;
 mod bluetooth;
-mod controls;
+pub(crate) mod controls;
 mod custom;
 mod edge_volume;
-mod editing;
+pub(crate) mod editing;
 mod hdr;
 mod media;
 mod network;
@@ -74,8 +74,8 @@ const CARD_PADDING: Sides = Sides {
     bottom: 15.0,
     left: 16.0,
 };
-const CARD_ACROSS: f32 = 380.0;
-const CARD_RADIUS: f32 = 32.0;
+pub(crate) const CARD_ACROSS: f32 = 380.0;
+pub(crate) const CARD_RADIUS: f32 = 32.0;
 const SPACING: f32 = 10.0;
 const TOP_SPACING: f32 = 7.0;
 const BATTERY_FONT: &str = "Adwaita Sans 11.25";

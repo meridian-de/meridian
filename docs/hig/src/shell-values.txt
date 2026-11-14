@@ -1,0 +1,51 @@
+ANCHOR: panel-height
+32 px, from 32 px to 64 px
+ANCHOR_END: panel-height
+ANCHOR: panel-width
+100%, from 30% to 100%
+ANCHOR_END: panel-width
+ANCHOR: dock-icons
+48 px, from 16 px to 128 px
+ANCHOR_END: dock-icons
+ANCHOR: dock-radius
+24 px
+ANCHOR_END: dock-radius
+ANCHOR: grid-icons
+96 px
+ANCHOR_END: grid-icons
+ANCHOR: card-width
+380 px
+ANCHOR_END: card-width
+ANCHOR: card-radius
+32 px
+ANCHOR_END: card-radius
+ANCHOR: card-columns
+4
+ANCHOR_END: card-columns
+ANCHOR: card-tile
+52 px
+ANCHOR_END: card-tile
+ANCHOR: card-circle
+34 px
+ANCHOR_END: card-circle
+ANCHOR: whole-tile
+72 px
+ANCHOR_END: whole-tile
+ANCHOR: card-rows
+4, from 2 to 6
+ANCHOR_END: card-rows
+ANCHOR: reset-armed
+3 s
+ANCHOR_END: reset-armed
+ANCHOR: notice-radius
+24 px
+ANCHOR_END: notice-radius
+ANCHOR: home-grid
+4 × 6
+ANCHOR_END: home-grid
+ANCHOR: home-dock
+5
+ANCHOR_END: home-dock
+ANCHOR: edge-band
+20 px
+ANCHOR_END: edge-band

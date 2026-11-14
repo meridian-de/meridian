@@ -74,9 +74,9 @@ const OPENER_SIDES: Sides = Sides {
 const TILE_TURN: Spring = Spring::SWIFT;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Tiles {
-    pub(super) height: f32,
-    icon: f32,
+pub(crate) struct Tiles {
+    pub(crate) height: f32,
+    pub(crate) icon: f32,
     pub(super) symbol: f32,
     small_symbol: f32,
     spacing: f32,
@@ -88,14 +88,14 @@ impl Tiles {
     }
 }
 
-const CARD_TILES: Tiles = Tiles {
+pub(crate) const CARD_TILES: Tiles = Tiles {
     height: 52.0,
     icon: 34.0,
     symbol: 18.0,
     small_symbol: 20.0,
     spacing: SPACING,
 };
-const WHOLE_TILES: Tiles = Tiles {
+pub(crate) const WHOLE_TILES: Tiles = Tiles {
     height: 72.0,
     icon: 40.0,
     symbol: 22.0,

@@ -43,7 +43,7 @@ const PILLS_ABOVE: f32 = 10.0;
 const JOINED: f32 = 0.6;
 /// How long Reset waits for its second click, and what its red fades in
 /// and out on.
-const ARMED: Duration = Duration::from_secs(3);
+pub(crate) const ARMED: Duration = Duration::from_secs(3);
 const ARMING: Spring = Spring::QUICK;
 /// How near the card's side the pointer turns the page with a tile held
 /// there, and how long it is held there before each.

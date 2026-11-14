@@ -15,7 +15,7 @@ mod refresh;
 mod shuffle;
 mod stack;
 mod trash;
-mod view;
+pub(crate) mod view;
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
