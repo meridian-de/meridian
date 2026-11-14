@@ -238,8 +238,11 @@ impl Book {
             }
             "MarkRead" => {
                 let (number,): (String,) = taken(method, parameters)?;
-                self.store.mark_read(&number)?;
-                changed(&number);
+                // Told only when something changed: an app marks what it
+                // shows read each time it reads it again.
+                if self.store.mark_read(&number)? {
+                    changed(&number);
+                }
                 None
             }
             "Conversations" => Some((self.store.conversations()?,).to_variant()),

@@ -383,12 +383,13 @@ impl Store {
             .ok_or_else(|| Refused::Asked(format!("no message {id}")))
     }
 
-    pub fn mark_read(&self, number: &str) -> Done<()> {
-        self.database.execute(
+    /// Marks the messages of `number` read: whether any was unread.
+    pub fn mark_read(&self, number: &str) -> Done<bool> {
+        let marked = self.database.execute(
             "UPDATE texts SET read = 1 WHERE number = ?1 AND read = 0",
             params![number],
         )?;
-        Ok(())
+        Ok(marked > 0)
     }
 
     /// Each number's newest message with how many of its messages are
@@ -585,8 +586,9 @@ mod tests {
             .map(|conversation| (conversation.2, conversation.6))
             .collect();
         assert_eq!(shown, [("there".to_owned(), 2), ("lunch?".to_owned(), 0)]);
-        store.mark_read("+1555").unwrap();
+        assert!(store.mark_read("+1555").unwrap());
         assert_eq!(store.conversations().unwrap()[0].6, 0);
+        assert!(!store.mark_read("+1555").unwrap(), "nothing left unread");
         assert_eq!(
             store.remove_texts(&[first, sent]).unwrap(),
             ["+1555", "+1666"]
