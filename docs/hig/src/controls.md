@@ -1,0 +1,154 @@
+# Controls
+
+## Buttons
+
+A button says what it does in a word or two, or shows a symbol. Its fill
+tells what kind of button it is:
+
+- A plain button is filled faintly. It is the default.
+- A flat button is filled only under the pointer and while pressed. It suits
+  a button among others in a bar or beside a field, where a row of filled
+  shapes would be heavy.
+- A suggested button is filled in the accent. It is the one action a view
+  most asks for, such as Save in a form, and a view has at most one.
+- A destructive button is filled in the destructive red. It is for an action
+  that loses something, such as deleting a contact or ending a call, and is
+  never the default answer.
+
+Buttons come in three heights:
+
+{{#include values.txt:buttons}}
+
+Their ends are round: a button with words is a capsule and one with a symbol
+a circle. Rounded short of its ends, it becomes a rounded rectangle, or a
+rounded square with a symbol, with the corners in the table. Words keep
+{{#include values.txt:button-sides}} clear at each side, and a symbol is
+{{#include values.txt:button-symbol}} across.
+
+On a toolbar, buttons are small, and a plain one is flat; a suggested or
+destructive one keeps its fill. A button set into a glass part, such as a
+capsule floating over a page, takes its fill from that glass.
+
+A button showing only a symbol has a name. The name is read out by assistive
+technologies and shown as the button's tooltip, so a symbol nobody
+recognises can still be learned.
+
+## Switches
+
+A switch turns one thing on or off, at once, with no Save to press after. Its
+knob, {{#include values.txt:switch-knob}} across and
+{{#include values.txt:switch-inset}} inside its track, sits at one end; the
+track is in the accent while it is on. Flipped, the knob slides to the other
+end on the swift spring.
+
+A switch nearly always sits at the end of a row whose title names what it
+turns on. Pressing anywhere on the row flips it, so the whole row is the
+target.
+
+## Checks and radios
+
+A check is one of a few things that may each be chosen; a radio is one choice
+among others, of which only one can be chosen. Both are
+{{#include values.txt:check}} across: a faint ring
+{{#include values.txt:check-ring}} wide while not chosen, and a disc in the
+accent with a tick or a dot in it while chosen.
+
+Use a switch for one setting that takes effect at once, checks for a list of
+things to include, and radios for a choice of two to five that are all worth
+seeing at once. A longer choice goes into a combo row.
+
+## Sliders
+
+A slider sets something along a range: a volume, a brightness, a size. It is
+{{#include values.txt:slider}} tall, with a track
+{{#include values.txt:slider-track}} thick, filled in the accent up to its
+knob. The knob grows {{#include values.txt:slider-held}} while it is held. A
+finger or the pointer landing anywhere on the slider sets it there, and
+moving slides it.
+
+Three sliders are made for their purpose:
+
+- A balance slider sets something between two ends, as sound between left
+  and right. Its track is not filled, its middle is marked, and slid near
+  the middle it rests there.
+- A volume slider can go past the normal top. What is past it is filled in
+  the destructive colour, as a warning that sound is louder than it was made
+  to be, and a light along the track shows how loud the sound playing is.
+- A card slider is a slider on a part with glass, as in the Control Center.
+  Its knob is white in either style.
+
+## Progress and levels
+
+A progress bar shows how far a task has got, as a fraction of the whole. It
+is a faint pill {{#include values.txt:progress}} tall filled from its start,
+in the accent, or in a signal's colour when the task has run into trouble.
+
+A level shows how full something is, as a battery or a disk. It is a pill
+{{#include values.txt:level}} tall filled in the colour of the text round
+it; where the level can go past full, as a sound louder than normal, what is past it
+is filled in the destructive colour. A level that changes glides to where it
+changes to.
+
+## Fields
+
+A field takes text from the keyboard, the on-screen keyboard or an input
+method. It keeps its edits to be undone, and its width comes from what it
+asks for, never from what is typed in it.
+
+- A field for a number asks for digits, so the on-screen keyboard shows a
+  number pad.
+- A field for a password shows a dot for each character. What it holds is
+  wiped from memory as it goes and is never copied out or handed to an input
+  method, even while it is shown as it is.
+- A field of several lines breaks where its text reaches its width and where
+  Enter is struck; Ctrl+Enter sends it.
+
+In a list, a field is an entry row. The row's title stands in the field
+while it is empty and does not have the focus; once it is typed in or
+focused, the title moves above the text, smaller. A pencil marks the row
+until it has the focus.
+
+A search field has a magnifier before it and a dimmed placeholder. It takes
+the focus as it shows, so typing starts the search at once.
+
+A number with steps, such as a count of minutes, is a spin row: a field with
+a button down and a button up a step after it. What is typed is read when
+Enter is struck or the field is left, and kept within its steps.
+
+## Combo rows
+
+A combo row is a choice of several, shown as the chosen one at the row's end
+with an arrow. Pressing the row opens the choices on a card under it, the
+chosen one ticked and focused, so the arrow keys move on from it. The card
+is {{#include values.txt:popover-radius}} round and its choices
+{{#include values.txt:popover-item}} tall.
+
+A long choice, such as the app that opens a kind of file, takes a combo row
+with a search: each choice has its icon, and a field over the list keeps
+only those named with what is typed. With one choice or none, the row shows
+that one and opens nothing.
+
+## Toggle groups
+
+A toggle group is a few choices side by side in a faint pill, the
+chosen one raised on a card, as the light or the dark style. Each toggle is at least
+{{#include values.txt:toggle}} wide and tall; the group is
+{{#include values.txt:toggle-radius}} round and keeps
+{{#include values.txt:toggle-room}} round its toggles. A toggle showing a
+symbol has a tooltip naming it.
+
+## Avatars
+
+An avatar stands for a person. It shows their picture when there is one,
+otherwise their initials, or a figure when there are none, on a colour
+their name picks, so the same person always has the same colour:
+
+{{#include values.txt:avatar-colours}}
+
+## Tooltips
+
+A tooltip names what a control does, in a few words on a glass pill
+{{#include values.txt:tooltip}} tall. It shows once the pointer has rested on
+the control for {{#include values.txt:tooltip-wait}}, and goes when the
+control is pressed. Only the pointer rests on a control, so a finger never
+sees a tooltip, and nothing is said only there.

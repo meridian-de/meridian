@@ -52,8 +52,10 @@ Meridian's widgets are drawn with, so the two never differ.
 | `progress` | 8 px | How tall a progress bar is |
 | `level` | 6 px | How tall a level is |
 | `tooltip` | 28 px | How tall a tooltip is |
+| `tooltip-wait` | 500 ms | How long the pointer rests before a tooltip shows |
 | `toggle` | 34 px | How tall and wide a toggle of a toggle group is at least |
 | `toggle-room` | 3 px | Room inside a toggle group round its toggles |
+| `toggle-radius` | 9 px | How round a toggle group is |
 | `window-button` | 14 px | A window's own button |
 | `window-button-spacing` | 9 px | Room between a window's own buttons |
 | `sheet-radius` | 15 px | How round a dialog is |
@@ -67,5 +69,9 @@ Meridian's widgets are drawn with, so the two never differ.
 | `menu-radius` | 36 px | How round a menu is |
 | `menu-item` | 32 px | How tall a menu's item is |
 | `menu-room` | 12 px | Room inside a menu round its items |
+| `popover-radius` | 12 px | How round the card of a combo row's or a button's choices is |
+| `popover-item` | 37 px | How tall a choice on that card is |
+| `popover-least` | 120 px | How wide that card is at least |
 | `status-icon` | 64 px | A status page's icon |
+| `tab-widths` | 120 px to 220 px | How wide a tab is, from its least to its most |
 | `status-width` | 360 px | How wide a status page's words run at most |

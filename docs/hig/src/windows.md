@@ -1,0 +1,94 @@
+# Windows and pages
+
+An app has one main window, laid out the same way in every app: a page
+under a toolbar, and for an app with more than one area, a panel at the
+window's side. The toolkit builds this window, so an app says what it shows
+and the window decides where it goes at each width.
+
+## Pages
+
+A page is what the window shows: a list of settings, a conversation, a
+document. Its toolbar holds, from start to end:
+
+- the window's own buttons, on the side the session puts them;
+- a back button, when the page was opened from another;
+- the page's title, which says what the page is and never the app's name (a
+  page that is all the app shows has no title);
+- the page's actions, then the main menu, together on one capsule.
+
+A plain button on the toolbar is flat and small; a suggested or destructive
+one keeps its fill. The toolbar can hold a view switcher in its middle.
+
+A page that scrolls starts its content clear of the toolbar, and what
+scrolls under the toolbar fades in over
+{{#include values.txt:toolbar-fade}}. A group's header can stay pinned under
+the toolbar while its rows are still in sight. Each page keeps where it was
+scrolled to.
+
+On a phone, a page that scrolls opens with its title large over its content,
+in a row {{#include values.txt:large-title}} tall. As the page scrolls that
+far, the title goes onto the toolbar.
+
+## The main menu
+
+The main menu opens from the menu button at the toolbar's end. It holds
+the app's own items over Keyboard Shortcuts and About, which every app has.
+Items that act on what the page shows belong on the page or the toolbar,
+where they can be seen; the main menu is for the app as a whole, such as
+Preferences.
+
+## Areas and lists
+
+An app with a few areas, as Settings has its pages, shows them in a
+**sidebar**. An app whose content is a list of things, as conversations or
+contacts, shows the list in a **list panel**, and what is open from it beside
+it. Either stands at the window's side as a panel
+{{#include values.txt:panel-radius}} round, floating
+{{#include values.txt:panel-inset}} in from the window's edges:
+
+{{#include values.txt:panel-widths}}
+
+A window narrower than {{#include values.txt:split-width}} has no room for
+the panel:
+
+- A sidebar is hidden, and the sidebar button on the toolbar shows it over
+  the page; picking a page puts it away again. F9 does the same.
+- A list becomes the window's first page, and what is opened from it is
+  pushed over it with a back button.
+
+In a sidebar, the area shown is filled, its icon and name in the accent.
+Areas can be put in sections under short titles.
+
+## The info sidebar
+
+Details of what the page shows, such as a file's properties or a contact's
+history, go into an info sidebar at the window's other side. It stands
+beside the page while the page keeps at least
+{{#include values.txt:page-least}}; narrower, it floats over the page from
+that edge. F8 shows and hides it, and so can a button the app gives it.
+
+## Going back
+
+A page pushed over another has a back button at its top left. Escape and
+Alt+Left go back as well. In a stack of pages pushed one over another, a
+finger or the pointer dragging the page to the right takes it back too.
+
+## Views and tabs
+
+A page with a few views of the same content, such as a dialog of settings
+with several pages, chooses among them with a view switcher: the views as
+tabs on a capsule over the page, the one shown marked.
+
+Documents open side by side are tabs on a capsule along the top. Each tab is
+as wide as its title, {{#include values.txt:tab-widths}}, and the tabs
+scroll across when they do not fit. A tab's close button, or the middle
+button of the pointer, closes it.
+
+Where a page is in a hierarchy, as a folder, can be shown as a path: the
+steps leading to it on a capsule, the last one the page itself.
+
+## Closing
+
+Ctrl+W and Ctrl+Q close the main window, as its close button does. Where
+windows are closed by other means, as on a phone, the window's own buttons
+are left out.

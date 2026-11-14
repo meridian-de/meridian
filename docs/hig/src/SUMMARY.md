@@ -13,6 +13,17 @@
 - [Motion](motion.md)
 - [Writing](writing.md)
 
+# Patterns
+
+- [Windows and pages](windows.md)
+- [Lists](lists.md)
+- [Dialogs and menus](dialogs.md)
+- [Feedback](feedback.md)
+
+# Controls
+
+- [Controls](controls.md)
+
 # Reference
 
 - [Values](values.md)

@@ -275,6 +275,11 @@ fn controls(cited: &mut Cited) {
     cited.value("level", "How tall a level is", px(control::LEVEL));
     cited.value("tooltip", "How tall a tooltip is", px(control::TOOLTIP));
     cited.value(
+        "tooltip-wait",
+        "How long the pointer rests before a tooltip shows",
+        format!("{} ms", crate::input::TOOLTIP_WAIT.as_millis()),
+    );
+    cited.value(
         "toggle",
         "How tall and wide a toggle of a toggle group is at least",
         px(rows::TOGGLE),
@@ -283,6 +288,11 @@ fn controls(cited: &mut Cited) {
         "toggle-room",
         "Room inside a toggle group round its toggles",
         px(rows::TOGGLE_PADDING),
+    );
+    cited.value(
+        "toggle-radius",
+        "How round a toggle group is",
+        px(rows::TOGGLE_RADIUS),
     );
     cited.value(
         "window-button",
@@ -342,9 +352,33 @@ fn containers(cited: &mut Cited) {
         px(menu::PADDING),
     );
     cited.value(
+        "popover-radius",
+        "How round the card of a combo row's or a button's choices is",
+        px(crate::rows::MENU_RADIUS),
+    );
+    cited.value(
+        "popover-item",
+        "How tall a choice on that card is",
+        px(crate::rows::MENU_ROW),
+    );
+    cited.value(
+        "popover-least",
+        "How wide that card is at least",
+        px(crate::rows::MENU_WIDTH),
+    );
+    cited.value(
         "status-icon",
         "A status page's icon",
         px(navigation::STATUS_ICON),
+    );
+    cited.value(
+        "tab-widths",
+        "How wide a tab is, from its least to its most",
+        format!(
+            "{} to {}",
+            px(navigation::TAB_LEAST),
+            px(navigation::TAB_MOST)
+        ),
     );
     cited.value(
         "status-width",

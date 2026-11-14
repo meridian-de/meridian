@@ -1,0 +1,66 @@
+# Dialogs and menus
+
+## Dialogs
+
+A dialog asks for something the page cannot hold: a few fields to fill in,
+a choice that needs room, a set of preferences. It is a sheet in the
+window's own colour, {{#include values.txt:sheet-radius}} round, over the
+window shaded under it. The shade takes presses meant for what is under it,
+so nothing behind a dialog is changed by accident.
+
+A dialog's header is {{#include values.txt:dialog-header}} tall, with its
+title in the middle. How the dialog is left depends on what it asks:
+
+- A dialog that shows or changes things at once has a close button at the
+  end of its header. Changes made in it are kept as they are made, so there
+  is nothing to confirm.
+- A dialog asking for something to be filled in, such as a new connection
+  or a contact, has Cancel at the start of its header and its confirming
+  action at the end, a suggested button named for what it does: Add, Save,
+  Connect. The confirming button cannot be pressed until what is needed is
+  filled in.
+
+A dialog of preferences is {{#include values.txt:preferences-width}} wide.
+With more than one page, a view switcher over it chooses among them.
+
+## Alerts
+
+An alert asks one question that has to be answered before going on, or tells
+of something that cannot wait. It is a card
+{{#include values.txt:alert-width}} wide and
+{{#include values.txt:alert-radius}} round: a heading, a sentence or two
+under it, and its answers side by side under those, large and of equal
+width. The first answer has the focus.
+
+- The heading asks the question or names what happened: "Remove Ana
+  Lima?", "Delete All Recordings?".
+- The answers say what they do. Cancel stands first; the answer that loses
+  something is destructive, the one most asked for is suggested. An alert
+  never answers Yes or No.
+- An alert is for what cannot be taken back. Something that can be undone is
+  done at once and told with a toast offering Undo.
+
+## Menus
+
+A menu holds actions on what it opened from, as a main menu, an icon's menu
+on the dock, or the menu of a file opened at the pointer. It is a glass card
+{{#include values.txt:menu-radius}} round with
+{{#include values.txt:menu-room}} round its items, each
+{{#include values.txt:menu-item}} tall.
+
+- Items are grouped in sections, a line between each, and a section with
+  nothing in it is left out.
+- An item can carry a check, for something that is on or off; then every
+  item leaves room for one so the labels line up.
+- An item can open a submenu, shown in the menu's place with an item going
+  back at its top. Left goes back too.
+- A label too long for the menu is cut short; a menu does not grow past its
+  width for one item.
+
+The first item has the focus as a menu opens, and it shows once the keyboard
+is used, so arrow keys move through the items at once. A menu opened at the
+pointer goes when something outside it is clicked or Escape is struck.
+
+The choices a combo row or a button opens are on a smaller card,
+{{#include values.txt:popover-radius}} round and at least
+{{#include values.txt:popover-least}} wide, beside what opened it.

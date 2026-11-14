@@ -6,8 +6,9 @@ Meridian sets text in five fonts, each for one kind of text:
 
 Sizes are in points at the display's scale.
 
-A page has one title. A root page's large title starts at the top of its
-content and moves onto the toolbar, in the title font, as the page scrolls.
+A page has one title. On a phone, a page that scrolls opens with its title
+large at the top of its content, and the title moves onto the toolbar, in
+the title font, as the page scrolls.
 A group of rows has a heading over it, and a row has a title and, under it,
 a subtitle in the small font at {{#include values.txt:dim}} of the text's
 colour.
