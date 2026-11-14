@@ -50,7 +50,7 @@ impl Component for Writing {
             column![
                 entry(&self.typed)
                     .multiline()
-                    .take_focus(0)
+                    .autofocus()
                     .on_input(Note::Typed)
                     .on_submit(Note::Sent),
                 empty().least(300.0, 10.0).fill(GREEN),
@@ -74,8 +74,6 @@ fn lines_typed_grow_the_field_and_ctrl_enter_sends_them() {
             };
             run_until("the bar", || bar().is_some());
             let one_line = bar().unwrap();
-            compositor.click(150, 5);
-            compositor.settle();
             compositor.type_text("first");
             compositor.tap("Return");
             compositor.type_text("second");

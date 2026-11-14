@@ -276,15 +276,23 @@ impl Focus {
         if order.is_empty() {
             return;
         }
+        let count = order.len();
         let at = self
             .node
             .and_then(|node| order.iter().position(|&id| id == node));
-        let count = order.len();
-        let next = match (at, back) {
-            (None, false) => 0,
-            (None, true) => count - 1,
-            (Some(at), false) => (at + 1) % count,
-            (Some(at), true) => (at + count - 1) % count,
+        // From a view outside the order, as one that asked for the focus
+        // without taking it, the next is the first after it.
+        let between = self.node.filter(|_| at.is_none()).and_then(|node| {
+            let mut before = 0;
+            preceding(scope(root), node, &mut before).then_some(before)
+        });
+        let next = match (at, between, back) {
+            (Some(at), _, false) => (at + 1) % count,
+            (Some(at), _, true) => (at + count - 1) % count,
+            (None, Some(before), false) => before % count,
+            (None, Some(before), true) => (before + count - 1) % count,
+            (None, None, false) => 0,
+            (None, None, true) => count - 1,
         };
         self.node = Some(order[next]);
         self.visible = true;
@@ -424,7 +432,11 @@ fn take_asked<M>(node: &mut Node<M>, asked: &mut Option<NodeId>) {
         && let Some(id) = id_of(node)
     {
         node.focus_asked = false;
-        asked.get_or_insert(id);
+        let mut within = Vec::new();
+        if !node.focusable() {
+            focusable(node, &mut within);
+        }
+        asked.get_or_insert(within.first().copied().unwrap_or(id));
     }
     let Node {
         shown, children, ..
@@ -509,6 +521,22 @@ fn focusable<M>(node: &Node<M>, order: &mut Vec<NodeId>) {
     for child in node.children.iter().filter(|child| node.shown.shows(child)) {
         focusable(child, order);
     }
+}
+
+fn preceding<M>(node: &Node<M>, id: NodeId, before: &mut usize) -> bool {
+    if id_of(node) == Some(id) {
+        return true;
+    }
+    if node.handlers.insensitive {
+        return false;
+    }
+    if node.focusable() && id_of(node).is_some() {
+        *before += 1;
+    }
+    node.children
+        .iter()
+        .filter(|child| node.shown.shows(child))
+        .any(|child| preceding(child, id, before))
 }
 
 /// Whether a view the focus may go to on `root` came since it was drawn:
@@ -1040,6 +1068,49 @@ mod tests {
         root.update(fields(1).into(), &mut Vec::new());
         focus.mark(&mut root);
         assert_eq!(focus.node, id_of(&root.children[0]), "asked once");
+    }
+
+    #[test]
+    fn a_view_asking_for_the_focus_hands_it_to_the_first_in_it_taking_it() {
+        let form = |generation: u8| {
+            crate::column![
+                empty::<Told>().least(10.0, 10.0).on_press(Told::Pressed(0)),
+                crate::row![empty().least(10.0, 10.0), entry("first"), entry("second")]
+                    .take_focus(generation),
+            ]
+        };
+        let mut root = drawn(form(0), 200.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.mark(&mut root);
+        root.update(form(1).into(), &mut Vec::new());
+        focus.mark(&mut root);
+        assert_eq!(focus.node, id_of(&root.children[1].children[1]));
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(focus.node, id_of(&root.children[1].children[2]));
+    }
+
+    #[test]
+    fn tab_from_a_view_not_taking_the_focus_goes_to_the_next_after_it() {
+        let form = crate::column![
+            empty::<Told>().least(10.0, 10.0).on_press(Told::Pressed(0)),
+            crate::row![empty().least(10.0, 10.0)].autofocus(),
+            entry("after"),
+        ];
+        let mut root = drawn(form, 200.0, 40.0);
+        let mut focus = Focus::default();
+        focus.keyboard(true);
+        focus.mark(&mut root);
+        assert_eq!(focus.node, id_of(&root.children[1]));
+        tap(&mut focus, &mut root, Keysym::Tab, false);
+        assert_eq!(focus.node, id_of(&root.children[2]));
+        focus.node = id_of(&root.children[1]);
+        tap(&mut focus, &mut root, Keysym::Tab, true);
+        assert_eq!(
+            focus.node,
+            id_of(&root.children[0]),
+            "and back, the one before"
+        );
     }
 
     #[test]
