@@ -914,7 +914,7 @@ mod tests {
             _ => None,
         });
         // Without glass, a control set into a part is filled as any other.
-        assert_eq!(fill, Some([1.0, 1.0, 1.0, 0.1]));
+        assert_eq!(fill, Some([1.0, 1.0, 1.0, 0.06]));
     }
 
     #[test]
@@ -939,7 +939,7 @@ mod tests {
             (fill, rimmed)
         };
         assert_eq!(drawn(false, false), (None, false));
-        assert_eq!(drawn(false, true), (Some([1.0, 1.0, 1.0, 0.22]), false));
+        assert_eq!(drawn(false, true), (Some([1.0, 1.0, 1.0, 0.18]), false));
         assert!(!drawn(true, false).1, "set into the glass at rest");
         assert!(drawn(true, true).1, "chosen, not set into the glass");
     }
@@ -960,8 +960,8 @@ mod tests {
                 _ => None,
             })
         };
-        assert_eq!(fill(false), Some([1.0, 1.0, 1.0, 0.1]));
-        assert_eq!(fill(true), Some([1.0, 1.0, 1.0, 0.22]));
+        assert_eq!(fill(false), Some([1.0, 1.0, 1.0, 0.06]));
+        assert_eq!(fill(true), Some([1.0, 1.0, 1.0, 0.18]));
     }
 
     #[test]

@@ -518,9 +518,9 @@ impl Style {
             }
         } else {
             Shades {
-                fill: 0.1,
-                hover: 0.16,
-                pressed: 0.22,
+                fill: 0.06,
+                hover: 0.12,
+                pressed: 0.18,
             }
         }
     }
@@ -722,7 +722,7 @@ mod tests {
     fn controls_set_into_glass_let_it_show() {
         let style = Style::new(Choices::default());
         assert_eq!(style.controls(true).fill, 0.04);
-        assert_eq!(style.controls(false).pressed, 0.22);
+        assert_eq!(style.controls(false).pressed, 0.18);
     }
 
     #[test]
