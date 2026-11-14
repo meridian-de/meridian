@@ -2684,6 +2684,7 @@ dependencies = [
  "lewton",
  "meridian-displays",
  "meridian-malloc",
+ "meridian-modem",
  "meridian-testing",
  "meridian-watchdog",
  "pipewire",

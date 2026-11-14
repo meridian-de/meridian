@@ -638,14 +638,18 @@ impl Bars {
         let privacy = &self.privacy;
         let mut icons = Vec::new();
         let symbol = privacy_icon;
-        if !privacy.recording.is_empty() {
-            icons.push(symbol(
-                "audio-input-microphone-symbolic",
-                gettext_f(
-                    "Microphone in use by {apps}",
-                    &[("apps", &privacy.recording.join(", "))],
-                ),
-            ));
+        let apps = privacy.recording.join(", ");
+        let microphone = match (privacy.calling, apps.is_empty()) {
+            (false, true) => None,
+            (false, false) => Some(gettext_f("Microphone in use by {apps}", &[("apps", &apps)])),
+            (true, true) => Some(gettext("Microphone in use by a phone call")),
+            (true, false) => Some(gettext_f(
+                "Microphone in use by a phone call and {apps}",
+                &[("apps", &apps)],
+            )),
+        };
+        if let Some(said) = microphone {
+            icons.push(symbol("audio-input-microphone-symbolic", said));
         }
         if privacy.filming {
             icons.push(symbol("camera-web-symbolic", gettext("Camera in use")));

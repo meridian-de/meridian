@@ -2954,6 +2954,7 @@ fn the_on_screen_keyboard_toggle_shows_while_there_are_keys_and_brings_them_up_a
 const PRIVACY_PATH: &str = "/org/meridian/Privacy";
 const PRIVACY_XML: &str = r#"<node><interface name="org.meridian.Privacy">
   <property name="Recording" type="as" access="read"/>
+  <property name="Calling" type="b" access="read"/>
   <property name="Filming" type="b" access="read"/>
   <property name="SharingScreen" type="b" access="read"/>
 </interface></node>"#;
@@ -2965,6 +2966,7 @@ fn privacy(panel: &Panel) -> Service {
             PRIVACY_XML,
             &[
                 ("Recording", Vec::<String>::new().to_variant()),
+                ("Calling", false.to_variant()),
                 ("Filming", false.to_variant()),
                 ("SharingScreen", false.to_variant()),
             ],
@@ -3008,6 +3010,36 @@ fn an_app_recording_sound_shows_beside_the_clock_until_it_stops() {
     daemon
         .properties(PRIVACY_PATH)
         .set("SharingScreen", false.to_variant());
+    wait_until("nothing beside the clock", || {
+        warning_columns(&panel).is_empty()
+    });
+}
+
+#[test]
+fn a_phone_call_shows_the_microphone_beside_the_clock_until_it_ends() {
+    let panel = Panel::start();
+    let daemon = privacy(&panel);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(warning_columns(&panel).is_empty());
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Calling", true.to_variant());
+    wait_until("the microphone beside the clock", || {
+        !warning_columns(&panel).is_empty()
+    });
+    let alone = warning_columns(&panel).len();
+    // An app recording too shares the one microphone.
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", vec!["Recorder"].to_variant());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(warning_columns(&panel).len(), alone);
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Recording", Vec::<String>::new().to_variant());
+    daemon
+        .properties(PRIVACY_PATH)
+        .set("Calling", false.to_variant());
     wait_until("nothing beside the clock", || {
         warning_columns(&panel).is_empty()
     });

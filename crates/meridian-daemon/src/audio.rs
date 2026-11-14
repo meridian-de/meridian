@@ -2,12 +2,12 @@
 //! volumes, and the apps playing sound with theirs, for the top bar, the
 //! volume keys and Settings; and the desktop's sounds, played as asked.
 //! How loud both are, told in `Levels` every moment to those who asked.
-//! org.meridian.Privacy: which apps record sound, and whether a camera films
-//! or the screen is shared, for the top bar to show. What changes is
-//! announced by `PropertiesChanged`.
+//! org.meridian.Privacy: which apps record sound, whether a phone call takes
+//! the microphone, and whether a camera films or the screen is shared, for
+//! the top bar to show. What changes is announced by `PropertiesChanged`.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     os::fd::AsRawFd,
     path::PathBuf,
@@ -105,12 +105,13 @@ const PRIVACY_INTROSPECTION: &str = r#"
 <node>
   <interface name="org.meridian.Privacy">
     <property name="Recording" type="as" access="read"/>
+    <property name="Calling" type="b" access="read"/>
     <property name="Filming" type="b" access="read"/>
     <property name="SharingScreen" type="b" access="read"/>
   </interface>
 </node>
 "#;
-const PRIVACY_PROPERTY_NAMES: [&str; 3] = ["Recording", "Filming", "SharingScreen"];
+const PRIVACY_PROPERTY_NAMES: [&str; 4] = ["Recording", "Calling", "Filming", "SharingScreen"];
 const MAX_VOLUME: f64 = 1.5;
 const LEVELS_EVERY: Duration = Duration::from_millis(50);
 /// How long to wait before trying PipeWire again.
@@ -208,6 +209,8 @@ struct Shared {
     registrations: RefCell<Vec<RegistrationId>>,
     sound: RefCell<Sound>,
     watched: RefCell<Watched>,
+    calling: Cell<bool>,
+    calls: RefCell<Option<Rc<meridian_modem::CallWatch>>>,
     mixer: RefCell<Option<Mixer>>,
     sounds: Sounds,
     levels: RefCell<Levels>,
@@ -236,6 +239,8 @@ impl Audio {
             registrations: RefCell::default(),
             sound: RefCell::default(),
             watched: RefCell::default(),
+            calling: Cell::new(false),
+            calls: RefCell::default(),
             mixer: RefCell::default(),
             sounds: Sounds::new(),
             levels: RefCell::default(),
@@ -281,8 +286,34 @@ impl Audio {
             .build()?;
         shared.registrations.borrow_mut().push(registration);
         connect(&shared);
+        follow_calls(&shared);
         Ok(Self { _shared: shared })
     }
+}
+
+fn follow_calls(shared: &Rc<Shared>) {
+    let weak = Rc::downgrade(shared);
+    glib::spawn_future_local(async move {
+        let system = match gio::bus_get_future(gio::BusType::System).await {
+            Ok(system) => system,
+            Err(error) => {
+                tracing::info!("no phone calls followed: {error}");
+                return;
+            }
+        };
+        let Some(shared) = weak.upgrade() else {
+            return;
+        };
+        let told = Rc::downgrade(&shared);
+        let calls = meridian_modem::CallWatch::start(&system, move |calling| {
+            if let Some(shared) = told.upgrade() {
+                shared.calling.set(calling);
+                let watched = shared.watched.borrow().clone();
+                shared.apply_watched(watched);
+            }
+        });
+        shared.calls.replace(Some(calls));
+    });
 }
 
 impl Shared {
@@ -434,6 +465,14 @@ impl Shared {
                 value_of(&self.sound.borrow(), name),
             )
         });
+        self.apply_watched(watched);
+    }
+
+    fn apply_watched(&self, watched: Watched) {
+        let watched = Watched {
+            calling: self.calling.get(),
+            ..watched
+        };
         let before = self.watched.replace(watched);
         self.announce(PRIVACY_PATH, PRIVACY, &PRIVACY_PROPERTY_NAMES, |name| {
             (
@@ -584,6 +623,7 @@ fn streams_value(streams: &[Stream]) -> Variant {
 fn privacy_value_of(watched: &Watched, name: &str) -> Variant {
     match name {
         "Recording" => watched.recording.to_variant(),
+        "Calling" => watched.calling.to_variant(),
         "Filming" => watched.filming.to_variant(),
         "SharingScreen" => watched.sharing_screen.to_variant(),
         _ => unreachable!("gio only asks for {PRIVACY}'s own properties, not {name}"),
