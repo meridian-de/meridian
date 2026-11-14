@@ -11,5 +11,5 @@
 - [Sections and the letter index](contacts-sections.md)
 - [Adding and editing a contact](contacts-editing.md)
 - [Searching](contacts-search.md)
-- [Removing, with a way back]()
+- [Removing, with a way back](contacts-remove.md)
 - [Keeping the contacts in a file]()
