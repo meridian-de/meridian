@@ -188,6 +188,11 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         touch_feel: handlers.touch_feel,
         pointer: handlers.pointer.map(|pointer| owned(pointer, told)),
         key: handlers.key.map(|key| maybe(key, told)),
+        shortcuts: handlers
+            .shortcuts
+            .into_iter()
+            .map(|(accelerator, message)| (accelerator, told(message)))
+            .collect(),
         input: handlers.input.map(|input| then(input, told)),
         submit: message(handlers.submit),
         focusable: handlers.focusable,

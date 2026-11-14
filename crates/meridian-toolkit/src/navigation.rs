@@ -11,8 +11,8 @@ use crate::{
     button::{button, icon_button},
     i18n::gettext,
     view::{
-        Align, Axis, Keysym, LARGE_TITLE_FONT, Paint, Sides, TITLE_FONT, View, Widget, icon, label,
-        pages, scroll,
+        Align, Axis, LARGE_TITLE_FONT, Paint, Sides, TITLE_FONT, View, Widget, icon, label, pages,
+        scroll,
     },
 };
 
@@ -72,11 +72,8 @@ pub fn navigation<M: 'static>(
         return shown.into();
     }
     shown
-        .on_key(move |struck| {
-            let going_back = struck.keysym == Keysym::Escape
-                || (struck.keysym == Keysym::Left && struck.modifiers.alt);
-            (struck.pressed && going_back).then(|| back(top))
-        })
+        .shortcut("Escape", back(top))
+        .shortcut("<Alt>Left", back(top))
         .into()
 }
 

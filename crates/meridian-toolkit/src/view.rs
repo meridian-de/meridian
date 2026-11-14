@@ -932,6 +932,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) touch_feel: Option<FeltTouch>,
     pub(crate) pointer: Option<Pointed<M>>,
     pub(crate) key: Option<KeyReader<M>>,
+    pub(crate) shortcuts: Vec<(String, M)>,
     pub(crate) input: Option<Edited<M>>,
     pub(crate) submit: Option<M>,
     pub(crate) focusable: Option<bool>,
@@ -989,6 +990,7 @@ impl<M> Default for Handlers<M> {
             touch_feel: None,
             pointer: None,
             key: None,
+            shortcuts: Vec::new(),
             input: None,
             submit: None,
             focusable: None,
@@ -2338,23 +2340,16 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 
     /// Tells `message` when `accelerator`, written as `<Control>q`, is
-    /// pressed while it or a view in it has the keyboard's focus, or nothing
-    /// in its surface has; a text field with the focus takes the keys it
-    /// edits with first. Other keys go on to what it said before.
+    /// pressed anywhere on its surface, unless the view with the keyboard's
+    /// focus or one it is in takes the key first, as a text field takes
+    /// the keys it edits with. Of several views saying the same, the one
+    /// the focus is in wins, then the one drawn on top; while a modal view
+    /// shows, only those in it count.
     #[must_use]
-    fn shortcut(self, accelerator: &str, message: Self::Message) -> Self
-    where
-        Self::Message: Clone + 'static,
-    {
+    fn shortcut(self, accelerator: &str, message: Self::Message) -> Self {
         let accelerator = accelerator.to_owned();
         self.with_view(move |mut view| {
-            let before = view.handlers.key.take();
-            view.handlers.key = Some(Rc::new(move |keystroke: &Keystroke| {
-                if keystroke.pressed && crate::accelerator::struck(keystroke, &accelerator) {
-                    return Some(message.clone());
-                }
-                before.as_ref().and_then(|before| before(keystroke))
-            }));
+            view.handlers.shortcuts.push((accelerator, message));
             view
         })
     }

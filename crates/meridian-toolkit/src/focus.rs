@@ -197,7 +197,7 @@ impl Focus {
                 self.select_taken(root, before);
             }
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if !keystroke.repeat => {
-                told.extend(pressing);
+                told.extend(pressing.or_else(|| self.shortcut(root, keystroke)));
             }
             (Keysym::space | Keysym::KP_Space, true) if !keystroke.repeat => {
                 self.spaced = self.node.filter(|_| pressing.is_some());
@@ -210,9 +210,25 @@ impl Focus {
             {
                 told.extend(pressing);
             }
-            _ => {}
+            _ => told.extend(self.shortcut(root, keystroke)),
         }
         None
+    }
+
+    fn shortcut<M: Clone>(&self, root: &Node<M>, keystroke: &Keystroke) -> Option<M> {
+        if !keystroke.pressed {
+            return None;
+        }
+        let scope = scope(root);
+        let mut path = Vec::new();
+        if let Some(id) = self.node {
+            holding(scope, id, &mut path);
+        }
+        path.iter()
+            .rev()
+            .find_map(|node| said(node, keystroke))
+            .or_else(|| topmost_shortcut(scope, keystroke))
+            .cloned()
     }
 
     pub(crate) fn paste<M>(
@@ -443,6 +459,26 @@ fn modal<M>(node: &Node<M>) -> Option<&Node<M>> {
         .or_else(|| node.handlers.modal.then_some(node))
 }
 
+fn said<'a, M>(node: &'a Node<M>, keystroke: &Keystroke) -> Option<&'a M> {
+    node.handlers
+        .shortcuts
+        .iter()
+        .find(|(accelerator, _)| crate::accelerator::struck(keystroke, accelerator))
+        .map(|(_, message)| message)
+}
+
+fn topmost_shortcut<'a, M>(node: &'a Node<M>, keystroke: &Keystroke) -> Option<&'a M> {
+    if node.handlers.insensitive || node.leaving.is_some() {
+        return None;
+    }
+    node.children
+        .iter()
+        .rev()
+        .filter(|child| node.shown.shows(child))
+        .find_map(|child| topmost_shortcut(child, keystroke))
+        .or_else(|| said(node, keystroke))
+}
+
 fn scope<M>(root: &Node<M>) -> &Node<M> {
     modal(root).unwrap_or(root)
 }
@@ -640,6 +676,30 @@ mod tests {
             .iter()
             .map(|child| child.touched.focused)
             .collect()
+    }
+
+    #[test]
+    fn a_shortcut_is_taken_with_nothing_focused_but_not_from_under_a_modal_view() {
+        let page = |modal: bool| -> View<Told> {
+            let deep = crate::column![
+                empty()
+                    .least(10.0, 10.0)
+                    .shortcut("Escape", Told::Pressed(1))
+            ];
+            let over = modal.then(|| empty().least(10.0, 10.0).on_press(Told::Pressed(2)).modal());
+            crate::overlay![deep, ..over]
+        };
+        for modal in [false, true] {
+            let mut root = drawn(page(modal), 10.0, 30.0);
+            let mut focus = Focus::default();
+            let told = tap(&mut focus, &mut root, Keysym::Escape, false);
+            let expected = if modal {
+                vec![]
+            } else {
+                vec![Told::Pressed(1)]
+            };
+            assert_eq!(told, expected, "modal: {modal}");
+        }
     }
 
     #[test]

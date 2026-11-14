@@ -195,9 +195,12 @@ impl AppWindow {
                 }),
                 Shown::Shortcuts => shortcuts_dialog(&self.all_shortcuts(), dismissed.clone()),
             };
-            crate::overlay![shade(Some(dismissed)), dialog]
+            crate::overlay![
+                shade(Some(dismissed.clone())),
+                dialog.shortcut("Escape", dismissed),
+            ]
         });
-        let mut root = crate::overlay![
+        let root = crate::overlay![
             root.into(),
             ..corner(&self.layout.start, Align::Start),
             ..corner(&self.layout.end, Align::End),
@@ -206,11 +209,6 @@ impl AppWindow {
         .shortcut("<Control>w", close.clone())
         .shortcut("<Control>q", close.clone())
         .shortcut("<Control>question", told(AppWindowMessage::Shortcuts));
-        // On the whole window, as what had the focus may be outside the
-        // dialog.
-        if self.shown.is_some() {
-            root = root.shortcut("Escape", told(AppWindowMessage::Dismissed));
-        }
         let state = Rc::clone(&told);
         window(key, options, root)
             .on_close(close)
