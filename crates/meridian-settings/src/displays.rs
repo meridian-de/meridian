@@ -20,7 +20,7 @@ use meridian_displays::{
 use meridian_i18n::{gettext, gettext_f, gettext_noop, ngettext_f};
 use meridian_toolkit::{
     Answer, Sender, Steps, Timer, View, action_row, alert, combo_row, preferences_group,
-    preferences_page, slider, spin_row, switch_row,
+    preferences_groups, slider, spin_row, switch_row,
 };
 
 use crate::{
@@ -223,13 +223,12 @@ impl Page for Displays {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(outputs) = &self.outputs else {
-            return preferences_page([preferences_group(
+            return preferences_groups([preferences_group(
                 "",
                 gettext("This session does not let applications set up displays."),
                 None,
                 [],
-            )])
-            .into();
+            )]);
         };
         let (heads, setups, primary) = {
             let outputs = outputs.borrow();
@@ -313,7 +312,7 @@ impl Page for Displays {
             groups.push(brightness_group(ui, settings));
             groups.push(night_light_group(ui, settings));
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

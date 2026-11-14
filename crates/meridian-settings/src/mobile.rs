@@ -4,7 +4,7 @@
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
-use meridian_toolkit::{Sender, View, preferences_page, switch_row};
+use meridian_toolkit::{Sender, View, preferences_groups, switch_row};
 
 use crate::{
     edge_style::{self, EdgeStyle, Keys},
@@ -83,7 +83,7 @@ impl Page for Mobile {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(mobile) = &self.mobile else {
-            return preferences_page(Vec::new()).into();
+            return preferences_groups(Vec::new());
         };
         let twenty_four = self.twenty_four_hours(mobile);
         let written = if twenty_four { "12h" } else { "24h" };
@@ -136,7 +136,7 @@ impl Page for Mobile {
             None,
         );
         let dock = self.dock_style.rows(ui);
-        preferences_page([
+        preferences_groups([
             group(
                 gettext("Bar"),
                 gettext(
@@ -158,7 +158,6 @@ impl Page for Mobile {
             .key("home"),
             group(gettext("Dock"), "", dock).key("dock"),
         ])
-        .into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

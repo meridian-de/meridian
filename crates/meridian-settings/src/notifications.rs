@@ -11,7 +11,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
     Sender, View, action_row, boxed_list, expander_row, gio_icon, preferences_group,
-    preferences_page, switch_row,
+    preferences_groups, switch_row,
 };
 
 use crate::{
@@ -110,7 +110,7 @@ impl Page for Notifications {
 
     fn view(&self, ui: &Ui) -> View<Message> {
         let Some(notifications) = &self.notifications else {
-            return preferences_page([]).into();
+            return preferences_groups([]);
         };
         let quiet = notifications.boolean("show-banners");
         let mut rows: Vec<View<Message>> = self
@@ -201,7 +201,7 @@ impl Page for Notifications {
                 .key("apps"),
             );
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 }
 

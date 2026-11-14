@@ -12,7 +12,8 @@ use meridian_dm::pin;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, action_row, alert, avatar, boxed_list, entry, entry_row,
-    form_dialog, preferences_group, preferences_page, secret_entry, switch, switch_row,
+    form_dialog, preferences_group, preferences_groups, preferences_page, secret_entry, switch,
+    switch_row,
 };
 use zeroize::Zeroizing;
 
@@ -1034,7 +1035,7 @@ impl Page for Users {
         if self.administrator() {
             groups.push(self.others());
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

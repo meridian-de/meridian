@@ -15,7 +15,8 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{AccessPoint, Generation, Gsm, Modem, Network, State};
 use meridian_toolkit::{
     Align, Secret, Sender, View, action_row, boxed_list, combo_row, dialog, entry, entry_row, icon,
-    label, preferences_group, preferences_page, row, secret_entry, spinner, switch_row,
+    label, preferences_group, preferences_groups, preferences_page, row, secret_entry, spinner,
+    switch_row,
 };
 
 use self::{access_points::AccessPoints, pin::Pins};
@@ -729,14 +730,13 @@ impl Page for MobileNetwork {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(modem) = self.modem(ui) else {
-            return preferences_page([preferences_group(
+            return preferences_groups([preferences_group(
                 gettext("Mobile Network"),
                 gettext("No modem"),
                 None,
                 None::<View<Shown>>,
             )
-            .key("none")])
-            .into();
+            .key("none")]);
         };
         let gsm = self.gsm(modem);
         let mut groups = Vec::new();
@@ -745,7 +745,7 @@ impl Page for MobileNetwork {
         groups.push(Self::network_group(ui, modem, gsm.as_ref()).key("network"));
         groups.extend(Self::sim_group(ui, modem).map(|group| group.key("sim")));
         groups.extend(Self::details_group(modem).map(|group| group.key("details")));
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

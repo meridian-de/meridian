@@ -11,7 +11,7 @@ use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Sender, Side, Sides, Steps, View, action_row, boxed_list, column, combo_row, entry,
     entry_row, expander_row, form_dialog, label, overlay, paint, popover_card, preferences_group,
-    preferences_page, spin_row, style::DIM, switch_row,
+    preferences_groups, preferences_page, spin_row, style::DIM, switch_row,
 };
 use serde::Deserialize;
 
@@ -430,7 +430,7 @@ impl Page for Rules {
 
     fn view(&self, _: &Ui) -> View<Shown> {
         let Some(settings) = &self.settings else {
-            return preferences_page([]).into();
+            return preferences_groups([]);
         };
         let rows: Vec<View<Shown>> = rules(settings)
             .into_iter()
@@ -457,7 +457,7 @@ impl Page for Rules {
             Shown::WindowRules(Message::Edit(None)),
         )
         .key("add");
-        preferences_page([preferences_group(
+        preferences_groups([preferences_group(
             gettext("Window Rules"),
             gettext(
                 "Where and how the windows of an app open; a later rule wins over an earlier one",
@@ -466,7 +466,6 @@ impl Page for Rules {
             (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
         )
         .key("rules")])
-        .into()
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]

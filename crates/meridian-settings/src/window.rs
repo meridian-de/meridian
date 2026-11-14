@@ -1,5 +1,5 @@
 //! A sidebar of pages beside the one that is open; on a narrow window the
-//! sidebar and the page take turns.
+//! sidebar floats over the page when it is shown.
 
 use meridian_toolkit::Widget;
 use std::{
@@ -12,10 +12,10 @@ use glib::Variant;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_modem::Modem;
 use meridian_toolkit::{
-    Align, Answer, Axis, ButtonLayout, Component, Context, Display, Keystroke, Keysym, Modifiers,
-    Output, Paint, Role, Secret, Sender, Sides, Surface, Timer, View, WindowOptions, WindowState,
-    WlSurface, alert, column, empty, header_bar, icon, label, overlay, paint, row, scroll,
-    secret_entry, shade, sidebar, sidebar_item, sidebar_title, toast, window, window_buttons,
+    About, Align, Answer, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display,
+    Keystroke, Keysym, Modifiers, Output, Paint, Placed, Role, Secret, Sender, Sides, Surface,
+    Timer, View, WindowOptions, WlSurface, alert, column, empty, icon, label, overlay, paint, row,
+    scroll, secret_entry, shade, sidebar, sidebar_item, sidebar_title, toast,
 };
 
 use crate::{
@@ -51,6 +51,16 @@ pub trait Page {
     /// shortcuts) during shortcut capture.
     fn keeps_keys(&self) -> bool {
         false
+    }
+
+    /// What it keeps under the toolbar over what scrolls.
+    fn pinned(&self) -> Option<View<Message>> {
+        None
+    }
+
+    /// What it makes of where the page's scrolled view is laid out.
+    fn on_placed(&self) -> Option<fn(Placed) -> Message> {
+        None
     }
 }
 
@@ -371,10 +381,6 @@ const SECTIONS: [(&str, &[Entry]); 5] = [
 /// Names pages went by before they were merged into others.
 const FORMER_NAMES: [(&str, &str); 1] = [("passwords", "privacy")];
 
-const NARROW: f32 = 640.0;
-const SIDEBAR_SHARE: f32 = 0.25;
-const SIDEBAR_LEAST: f32 = 180.0;
-const SIDEBAR_MOST: f32 = 280.0;
 const SIDEBAR_SIDES: f32 = 6.0;
 const SEARCH_HEIGHT: f32 = 34.0;
 const SEARCH_RADIUS: f32 = 9.0;
@@ -485,13 +491,10 @@ pub enum Message {
     Search(String),
     /// The page of this name at the row of this key, as the search found it.
     Found(&'static str, &'static str),
-    /// Back from the page to the sidebar, on a narrow window.
-    Back,
     Close,
     /// Its window made, which choosers go over.
     Made(WlSurface),
-    State(WindowState),
-    Sized(f32, f32),
+    Window(AppWindowMessage),
     /// Something a page shows changed.
     Refresh,
     Write(gio::Settings, &'static str, Variant),
@@ -531,7 +534,6 @@ pub enum Message {
     Outputs(Rc<[Output]>),
     Motor(bool),
     Modems(Rc<[Modem]>),
-    Buttons(ButtonLayout),
     Applets(applets::Owner, applets::Message),
     Sources(applet_sources::Message),
     Panel(edge_style::Message),
@@ -567,20 +569,17 @@ pub enum Message {
 }
 
 pub struct Settings {
+    window: AppWindow,
     sender: Sender<Message>,
     closed: bool,
     pages: Vec<Option<Box<dyn Page>>>,
     shown: usize,
-    page_shown: bool,
     ui: Ui,
     asked: Option<Rc<Asked>>,
     asked_secret: Secret,
     toast: Option<(u64, Rc<Toast>)>,
     toasts: u64,
     toast_timer: Option<Timer>,
-    buttons: ButtonLayout,
-    state: WindowState,
-    width: f32,
     search: String,
     found: Option<(&'static str, &'static str)>,
     found_count: u64,
@@ -605,12 +604,20 @@ impl Settings {
     }
 
     pub fn new(sender: Sender<Message>, display: Display) -> Self {
+        let about = About {
+            icon: "org.meridian.Settings".to_owned(),
+            name: gettext("Settings"),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            developer: "Meridian".to_owned(),
+            license: env!("CARGO_PKG_LICENSE").to_owned(),
+            ..About::default()
+        };
         let mut settings = Self {
+            window: AppWindow::new(&display, about, &sender, Message::Window),
             pages: in_order().map(|_| None).collect(),
             sender,
             closed: false,
             shown: 0,
-            page_shown: false,
             ui: Ui {
                 display: Some(display),
                 ..Ui::default()
@@ -620,17 +627,12 @@ impl Settings {
             toast: None,
             toasts: 0,
             toast_timer: None,
-            buttons: ButtonLayout::of_session(),
-            state: WindowState::default(),
-            width: 0.0,
             search: String::new(),
             found: None,
             found_count: 0,
         };
         settings.show(0);
         follow_modems(&settings.sender);
-        let sender = settings.sender.clone();
-        ButtonLayout::follow(move |buttons| sender.send(Message::Buttons(buttons)));
         settings
     }
 
@@ -661,30 +663,13 @@ impl Settings {
         }
     }
 
-    fn narrow(&self) -> bool {
-        self.width > 0.0 && self.width < NARROW
-    }
-
-    fn sidebar(&self, width: f32) -> View<Message> {
+    fn sidebar(&self) -> View<Message> {
         let list = if self.search.trim().is_empty() {
             self.pages_list().key("pages")
         } else {
             self.found_list().key("found")
         };
-        let start = (!self.buttons.start.is_empty())
-            .then(|| window_buttons(&self.buttons.start, self.state, &Message::Close));
-        let end = (self.narrow() && !self.buttons.end.is_empty())
-            .then(|| window_buttons(&self.buttons.end, self.state, &Message::Close));
-        column![
-            header_bar(gettext("Settings"), start, end).key("header"),
-            self.search_field().key("search"),
-            list.expand(true, true),
-        ]
-        .least(width, 0.0)
-        .expand(false, true)
-        .fill(paint::SIDEBAR)
-        .foreground(paint::ON_SIDEBAR)
-        .into()
+        column![self.search_field().key("search"), list.expand(true, true)].into()
     }
 
     fn search_field(&self) -> View<Message> {
@@ -733,7 +718,7 @@ impl Settings {
                         sidebar_item(
                             entry.icon,
                             gettext(entry.title),
-                            place == self.shown && !self.narrow(),
+                            place == self.shown,
                             Message::Show(entry.name.to_owned()),
                         )
                         .key(entry.name)
@@ -788,44 +773,21 @@ impl Settings {
         sidebar([(empty(), items)])
     }
 
-    fn page(&self) -> View<Message> {
+    fn page(&self) -> meridian_toolkit::Page<Message> {
         let entry = in_order().nth(self.shown).expect("a page shown");
-        let back = self.narrow().then(|| {
-            overlay![icon("go-previous-symbolic", 16.0).align(Align::Center, Align::Center)]
-                .least(34.0, 34.0)
-                .radius(8.0)
-                .hovered_fill(meridian_toolkit::Paint::Current(0.07))
-                .pressed_fill(meridian_toolkit::Paint::Current(0.16))
-                .on_press(Message::Back)
-                .key("back")
-        });
-        let start = if self.narrow() && !self.buttons.start.is_empty() {
-            Some(window_buttons(
-                &self.buttons.start,
-                self.state,
-                &Message::Close,
-            ))
-        } else {
-            None
-        };
-        let end = (!self.buttons.end.is_empty())
-            .then(|| window_buttons(&self.buttons.end, self.state, &Message::Close));
-        let content = match &self.pages[self.shown] {
-            Some(page) => page.view(&self.ui),
-            None => empty(),
-        };
+        let shown = self.pages[self.shown].as_ref();
+        let content = shown.map_or_else(empty, |page| page.view(&self.ui));
         let content = match self.found {
             Some((name, key)) if name == entry.name => content.reveals(key, self.found_count),
             _ => content,
         };
-        column![
-            header_bar(gettext(entry.title), start.into_iter().chain(back), end).key("header"),
-            content.expand(true, true).key(entry.name),
-        ]
-        .expand(true, true)
-        .fill(paint::WINDOW)
-        .foreground(paint::ON_WINDOW)
-        .into()
+        let page = meridian_toolkit::Page::scrolled(content.key(entry.name))
+            .title(gettext(entry.title))
+            .pinned(shown.and_then(|page| page.pinned()));
+        match shown.and_then(|page| page.on_placed()) {
+            Some(placed) => page.on_placed(placed),
+            None => page,
+        }
     }
 }
 
@@ -934,7 +896,6 @@ impl Component for Settings {
                     .unwrap_or(&name);
                 if let Some(at) = in_order().position(|entry| entry.name == name) {
                     self.show(at);
-                    self.page_shown = true;
                     self.found = None;
                 } else {
                     tracing::warn!("no page {name}");
@@ -946,7 +907,6 @@ impl Component for Settings {
                 self.found = Some((name, key));
                 self.found_count += 1;
             }
-            Message::Back => self.page_shown = false,
             Message::Close => {
                 if let Some(page) = self.pages[self.shown].as_mut() {
                     page.showing(false);
@@ -958,10 +918,9 @@ impl Component for Settings {
                     meridian_toolkit::files::over(move || display.export(&surface));
                 }
             }
-            Message::State(state) => self.state = state,
-            Message::Sized(width, height) => {
-                self.width = width;
-                self.ui.height = height;
+            Message::Window(message) => {
+                self.window.update(message);
+                self.ui.height = self.window.height().unwrap_or_default();
             }
             Message::Write(settings, key, value) => {
                 self.ui.open = None;
@@ -1023,7 +982,6 @@ impl Component for Settings {
             Message::Choose(choose) => choose(),
             Message::Outputs(outputs) => self.ui.outputs = outputs,
             Message::Motor(motor) => self.ui.motor = motor,
-            Message::Buttons(buttons) => self.buttons = buttons,
             Message::Modems(modems) => {
                 self.ui.modems = Rc::clone(&modems);
                 let message = Message::Modems(modems);
@@ -1076,54 +1034,29 @@ impl Component for Settings {
         if self.closed {
             return Vec::new();
         }
-        let width = self.width;
-        let content = if self.narrow() {
-            if self.page_shown {
-                self.page()
-            } else {
-                self.sidebar(width).expand(true, true)
-            }
-        } else {
-            let sidebar = (width * SIDEBAR_SHARE).clamp(SIDEBAR_LEAST, SIDEBAR_MOST);
-            row![
-                self.sidebar(sidebar - 1.0).key("sidebar"),
-                empty().least(1.0, 0.0).fill(paint::SIDEBAR_RIM).key("line"),
-                self.page().key("page"),
-            ]
-            .into()
-        };
-        let mut layers = vec![content.key("content")];
-        if let Some(lifted) = self.pages[self.shown]
-            .as_ref()
-            .and_then(|page| page.lifted())
-        {
-            layers.push(lifted);
-        }
-        if let Some(dialog) = self.pages[self.shown]
-            .as_ref()
-            .and_then(|page| page.dialog(&self.ui))
-        {
-            layers.push(shade(None).key("shade"));
-            layers.push(dialog.key("dialog"));
+        let shown = self.pages[self.shown].as_ref();
+        let mut over = Vec::new();
+        over.extend(shown.and_then(|page| page.lifted()));
+        if let Some(dialog) = shown.and_then(|page| page.dialog(&self.ui)) {
+            over.push(shade(None).key("shade"));
+            over.push(dialog.key("dialog"));
         }
         if let Some(asked) = &self.asked {
-            layers.push(shade(None).key("asked shade"));
-            layers.push(self.question(asked).key("asked"));
+            over.push(shade(None).key("asked shade"));
+            over.push(self.question(asked).key("asked"));
         }
         if let Some((count, shown)) = &self.toast {
             let action = (shown.action.as_ref())
                 .map(|(label, _)| (label.clone(), Message::ToastAction(*count)));
-            layers.push(
+            over.push(
                 toast(shown.text.clone(), action, Message::ToastGone(*count))
                     .key(("toast", *count)),
             );
         }
-        let keeps_keys = self.pages[self.shown]
-            .as_ref()
-            .is_some_and(|page| page.keeps_keys());
-        let root = overlay(layers)
-            .on_sized(Message::Sized)
-            .on_key(move |keystroke| {
+        let keeps_keys = shown.is_some_and(|page| page.keeps_keys());
+        let body = Body::sidebar(self.sidebar(), self.page())
+            .over(over)
+            .keys(move |keystroke| {
                 if keeps_keys {
                     Some(Message::Struck(keystroke.clone()))
                 } else {
@@ -1136,14 +1069,12 @@ impl Component for Settings {
             app_id: "org.meridian.Settings".to_owned(),
             size: (960, 680),
             least: (360, 294),
-            parent: None,
-            modal: false,
-            corners: 0,
+            ..WindowOptions::default()
         };
-        let window = window("settings", options, root)
-            .on_close(Message::Close)
-            .on_made(Message::Made)
-            .on_window_state(Message::State);
+        let window = self
+            .window
+            .window("settings", options, body, Message::Window, Message::Close)
+            .on_made(Message::Made);
         vec![if keeps_keys {
             window.keeps_shortcuts(Message::ShortcutsTakenBack)
         } else {

@@ -12,7 +12,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_modem::Gsm;
 use meridian_toolkit::{
-    Align, Sender, View, action_row, boxed_list, icon, preferences_group, preferences_page, row,
+    Align, Sender, View, action_row, boxed_list, icon, preferences_group, preferences_groups, row,
     switch,
 };
 
@@ -348,7 +348,7 @@ impl Page for Network {
         groups.extend(self.tailscale.group(ui));
         groups.extend(self.proxy.as_ref().map(|proxy| proxy.group(ui)));
         groups.extend(self.virtual_networks.group(ui));
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

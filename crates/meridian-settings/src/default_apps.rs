@@ -8,7 +8,7 @@ use std::{io, path::PathBuf, rc::Rc};
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
-use meridian_toolkit::{Choice, Sender, View, preferences_page, search_combo_row};
+use meridian_toolkit::{Choice, Sender, View, preferences_groups, search_combo_row};
 
 use crate::{
     rows::group,
@@ -187,12 +187,11 @@ impl Page for DefaultApps {
                 add(List::Terminal, gettext("Terminal"), terminals);
             }
         }
-        preferences_page([group(
+        preferences_groups([group(
             gettext("Default Apps"),
             gettext("The apps links, files and media open in"),
             rows,
         )])
-        .into()
     }
 }
 

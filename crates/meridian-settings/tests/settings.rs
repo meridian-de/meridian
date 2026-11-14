@@ -429,9 +429,9 @@ mod appearance {
     // In a window of the usual size, Show All four steps of the wheel
     // down, and three more down, the Dark toggle of the header kept at the
     // top, and the pair's tile.
-    const SCROLLED_SHOW_ALL: (i32, i32) = (597, 479);
-    const PINNED_DARK: (i32, i32) = (847, 71);
-    const SCROLLED_PAIR: (i32, i32) = (410, 301);
+    const SCROLLED_SHOW_ALL: (i32, i32) = (602, 457);
+    const PINNED_DARK: (i32, i32) = (848, 77);
+    const SCROLLED_PAIR: (i32, i32) = (410, 270);
     const PICTURE_DIFFERS: (i32, i32) = (840, 669);
     // In the Background group's header while the switch is on.
     const DARK_PICTURE: (i32, i32) = (849, 495);
@@ -1952,7 +1952,7 @@ mod dock {
     #[test]
     fn a_phone_s_dock_dodges_windows_until_set() {
         // On a phone the window fills the display, its rows further right.
-        const AUTO_HIDE_FILLING: (i32, i32) = (700, 371);
+        const AUTO_HIDE_FILLING: (i32, i32) = (700, 400);
         let settings = Settings::start(
             Session::builder()
                 .size(1600, 900)
@@ -2643,10 +2643,10 @@ Directories=stereo
 
     const OUTPUT_DEVICE: i32 = 136;
     const OUTPUT_PROFILE: i32 = 191;
-    const OUTPUT_VOLUME: (i32, i32) = (780, 246);
-    const OUTPUT_LEVEL: (i32, i32) = (580, 246);
-    const OUTPUT_TRACK: (i32, i32) = (555, 811);
-    const OUTPUT_MUTE: (i32, i32) = (848, 246);
+    const OUTPUT_VOLUME: (i32, i32) = (782, 240);
+    const OUTPUT_LEVEL: (i32, i32) = (582, 240);
+    const OUTPUT_TRACK: (i32, i32) = (557, 813);
+    const OUTPUT_MUTE: (i32, i32) = (850, 240);
     const BALANCE: (i32, i32) = (640, 301);
     const TEST: (i32, i32) = (835, 356);
     const FRONT_LEFT: (i32, i32) = (370, 866);
@@ -2690,7 +2690,7 @@ Directories=stereo
     #[test]
     fn on_a_phone_the_volume_slider_goes_to_the_left_edge() {
         // The window fills a phone's display, its rows to the right.
-        const VOLUME_SLIDER: (i32, i32) = (900, 1119);
+        const VOLUME_SLIDER: (i32, i32) = (900, 1148);
         let mut started = None;
         let settings = Settings::prepared(
             Session::builder().size(1600, 1700).setting(
@@ -2820,9 +2820,9 @@ Directories=stereo
     #[test]
     fn the_balance_is_marked_at_its_middle() {
         let (settings, _daemon) = open();
-        assert!(settings.pixel(716, 318)[0] < 200, "no mark");
+        assert!(settings.pixel(718, 310)[0] < 200, "no mark");
         assert!(
-            settings.pixel(720, 318)[0] > 240,
+            settings.pixel(722, 310)[0] > 240,
             "a mark beside the middle"
         );
     }
@@ -2977,11 +2977,11 @@ mod panel_applets {
     const PANEL: &str = "org.meridian.panel";
     const PANEL_PATH: &str = "org/meridian/panel";
     // In a window 1500 high.
-    const REMOVE_SEARCH: (i32, i32) = (845, 727);
-    const SEARCH_HANDLE: (i32, i32) = (343, 727);
+    const REMOVE_SEARCH: (i32, i32) = (845, 714);
+    const SEARCH_HANDLE: (i32, i32) = (346, 714);
     const ADD_TO_CENTER: (i32, i32) = (859, 905);
     // Once Search has left the left lane, which closes up after it.
-    const ABOVE_TRAY: (i32, i32) = (343, 1055);
+    const ABOVE_TRAY: (i32, i32) = (346, 1042);
     // In the list of applets to add.
     const PICK_CLOCK: (i32, i32) = (480, 552);
     const PICK_TRAY: (i32, i32) = (480, 662);
@@ -3006,7 +3006,7 @@ mod panel_applets {
 
     #[test]
     fn moving_one_to_a_lane_from_its_menu() {
-        const SEARCH_MENU: (i32, i32) = (803, 727);
+        const SEARCH_MENU: (i32, i32) = (803, 714);
         // In its menu.
         const MOVE_TO_END: (i32, i32) = (790, 956);
         let settings = settings();
@@ -3452,8 +3452,8 @@ mod panel_applets {
 
     #[test]
     fn adding_a_repository() {
-        const ADD_SOURCE: (i32, i32) = (859, 1312);
-        const ADD_REPOSITORY: (i32, i32) = (860, 1363);
+        const ADD_SOURCE: (i32, i32) = (859, 1296);
+        const ADD_REPOSITORY: (i32, i32) = (860, 1337);
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
             let origin = session.directory().join("origin");
             std::fs::create_dir_all(&origin).expect("the repository");
@@ -3486,8 +3486,8 @@ mod panel_applets {
 
     #[test]
     fn an_unencrypted_repository_is_added_after_a_warning() {
-        const ADD_SOURCE: (i32, i32) = (859, 1312);
-        const ADD_REPOSITORY: (i32, i32) = (860, 1363);
+        const ADD_SOURCE: (i32, i32) = (859, 1296);
+        const ADD_REPOSITORY: (i32, i32) = (860, 1337);
         const ADD_ANYWAY: (i32, i32) = (563, 828);
         const ADDRESS: &str = "http://example.org/weather";
         let session = Session::builder().size(1600, 1500).start();
@@ -3543,7 +3543,7 @@ mod panel_applets {
 
     #[test]
     fn a_program_set_as_its_manifest_says() {
-        const WEATHER_SETTINGS: (i32, i32) = (803, 727);
+        const WEATHER_SETTINGS: (i32, i32) = (803, 714);
         // In its settings, after its city and its units.
         const ALERTS: (i32, i32) = (640, 828);
         let settings = Settings::prepared(
@@ -3585,7 +3585,7 @@ mod panel_applets {
 
     #[test]
     fn a_program_removed_has_its_folders_deleted() {
-        const REMOVE_WEATHER: (i32, i32) = (845, 727);
+        const REMOVE_WEATHER: (i32, i32) = (845, 714);
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
@@ -3760,7 +3760,7 @@ mod panel_applets {
 </interface></node>"#;
         const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
         const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
-        const REMOVE_WEATHER: (i32, i32) = (845, 727);
+        const REMOVE_WEATHER: (i32, i32) = (845, 714);
         let path = |path: &str| ObjectPath::try_from(path).expect("a path");
         let mut keyring = None;
         let settings = Settings::prepared(
@@ -3826,7 +3826,7 @@ mod panel_applets {
 
     #[test]
     fn a_program_moved_to_the_dock_keeps_its_settings() {
-        const WEATHER_MENU: (i32, i32) = (761, 727);
+        const WEATHER_MENU: (i32, i32) = (761, 714);
         // In its menu.
         const MOVE_TO_DOCK: (i32, i32) = (749, 1009);
         let settings = Settings::prepared(
@@ -3876,7 +3876,7 @@ mod panel_applets {
 
     #[test]
     fn a_program_placed_elsewhere_moved_to_the_dock_is_copied() {
-        const WEATHER_MENU: (i32, i32) = (761, 727);
+        const WEATHER_MENU: (i32, i32) = (761, 714);
         const MOVE_TO_DOCK: (i32, i32) = (749, 1009);
         let settings = Settings::prepared(
             Session::builder()
@@ -3929,7 +3929,7 @@ mod panel_applets {
 
     #[test]
     fn an_instance_removed_but_placed_elsewhere_keeps_its_settings() {
-        const REMOVE_WEATHER: (i32, i32) = (845, 727);
+        const REMOVE_WEATHER: (i32, i32) = (845, 714);
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
@@ -3975,7 +3975,7 @@ mod panel_applets {
     #[test]
     fn a_program_s_own_icon_shows_on_its_row() {
         // Where the row of the applet placed is.
-        const ROW_Y: i32 = 727;
+        const ROW_Y: i32 = 714;
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
@@ -4092,7 +4092,7 @@ mod panel_applets {
         .tall(1500)
         .at(Page::Panel);
         let compositor = settings.session.compositor();
-        let not_found = band(&compositor.screenshot(), 705, 45);
+        let not_found = band(&compositor.screenshot(), 692, 45);
         settings.open(Page::Mouse);
         let folder = settings
             .session
@@ -4106,13 +4106,13 @@ mod panel_applets {
         .expect("the manifest");
         settings.open(Page::Panel);
         wait_until("the row naming the weather", || {
-            band(&compositor.screenshot(), 705, 45) != not_found
+            band(&compositor.screenshot(), 692, 45) != not_found
         });
     }
 
     #[test]
     fn a_program_s_file_setting_is_cleared() {
-        const PICTURE_SETTINGS: (i32, i32) = (803, 727);
+        const PICTURE_SETTINGS: (i32, i32) = (803, 714);
         // At the end of its row, in its settings.
         const CLEAR: (i32, i32) = (646, 772);
         let settings = Settings::prepared(
@@ -4178,7 +4178,7 @@ mod panel_applets {
         .tall(1500)
         .at(Page::Panel);
         let compositor = settings.session.compositor();
-        let not_found = band(&compositor.screenshot(), 705, 45);
+        let not_found = band(&compositor.screenshot(), 692, 45);
         let folder = settings
             .session
             .directory()
@@ -4190,7 +4190,7 @@ mod panel_applets {
         )
         .expect("the manifest");
         wait_until("the row naming the weather", || {
-            band(&compositor.screenshot(), 705, 45) != not_found
+            band(&compositor.screenshot(), 692, 45) != not_found
         });
     }
 
@@ -4199,10 +4199,10 @@ mod panel_applets {
         let settings = settings();
         let compositor = settings.session.compositor();
         // Workspaces, under Search.
-        let workspaces = band(&compositor.screenshot(), 760, 45);
+        let workspaces = band(&compositor.screenshot(), 747, 45);
         compositor.hold_dragged(SEARCH_HANDLE, ABOVE_TRAY);
         wait_until("Workspaces where Search was", || {
-            band(&compositor.screenshot(), 705, 45) == workspaces
+            band(&compositor.screenshot(), 692, 45) == workspaces
         });
         compositor.release();
     }
@@ -4212,10 +4212,10 @@ mod panel_applets {
         let settings = settings();
         let compositor = settings.session.compositor();
         let before = layout(&settings);
-        let search = band(&compositor.screenshot(), 705, 45);
+        let search = band(&compositor.screenshot(), 692, 45);
         compositor.drag(SEARCH_HANDLE, (1250, 400));
         wait_until("Search back in its place", || {
-            band(&compositor.screenshot(), 705, 45) == search
+            band(&compositor.screenshot(), 692, 45) == search
         });
         assert_eq!(layout(&settings), before);
     }
@@ -4224,7 +4224,7 @@ mod panel_applets {
     fn dragging_one_on_a_scrolled_page() {
         let settings = settings();
         let compositor = settings.session.compositor();
-        let search = band(&compositor.screenshot(), 705, 45);
+        let search = band(&compositor.screenshot(), 692, 45);
         let width = compositor.window(settings.window).width;
         compositor.resize_window(settings.window, width, 1100);
         compositor.settle();
@@ -4236,7 +4236,7 @@ mod panel_applets {
             top = (0..600).find(|&y| band(&image, y, 45) == search);
             top.is_some()
         });
-        let up = 705 - top.expect("Search's row");
+        let up = 692 - top.expect("Search's row");
         compositor.drag(
             (SEARCH_HANDLE.0, SEARCH_HANDLE.1 - up),
             (ABOVE_TRAY.0, ABOVE_TRAY.1 - up),
@@ -4257,11 +4257,11 @@ mod panel_applets {
         compositor.resize_window(settings.window, width, 1100);
         compositor.settle();
         let before = layout(&settings);
-        let search = band(&compositor.screenshot(), 705, 45);
+        let search = band(&compositor.screenshot(), 692, 45);
         let row = (SEARCH_HANDLE.0 + 200, SEARCH_HANDLE.1);
         compositor.touch_drag(&[(row, (row.0, row.1 - 300))], false);
         wait_until("the page scrolled", || {
-            band(&compositor.screenshot(), 705, 45) != search
+            band(&compositor.screenshot(), 692, 45) != search
         });
         compositor.settle();
         assert_eq!(layout(&settings), before);
@@ -4711,8 +4711,8 @@ mod screen_time {
     const YESTERDAY_X: i32 = 753;
     /// Up the chart, where a bar of two hours reaches and one of one does
     /// not.
-    const HIGH: i32 = 250;
-    const LOW: i32 = 320;
+    const HIGH: i32 = 243;
+    const LOW: i32 = 313;
     /// The second app's row, the page's background once there is none.
     const SECOND_APP: (i32, i32) = (400, 540);
     const EMPTY: (i32, i32) = (400, 640);
@@ -5359,8 +5359,8 @@ mod network {
     const TRUSTED_SWITCH: (i32, i32) = (640, 688);
     const FORGET_HEADPHONES: (i32, i32) = (478, 760);
     const TAILSCALE_SWITCH: (i32, i32) = (853, 471);
-    const EXIT_NODE: (i32, i32) = (830, 577);
-    const ROUTER_CHOICE: (i32, i32) = (832, 659);
+    const EXIT_NODE: (i32, i32) = (830, 570);
+    const ROUTER_CHOICE: (i32, i32) = (832, 652);
 
     const ADAPTER: &str = "/org/bluez/hci0";
     const HEADPHONES: &str = "/org/bluez/hci0/dev_00_11_22_33_44_55";
@@ -7069,14 +7069,14 @@ mod mobile {
     const SCHEMA: &str = "org.meridian.mobile";
     const UNDER_DOCK: (i32, i32) = (140, 891);
     const SWITCH_X: i32 = 1190;
-    const CLOCK: i32 = 170;
-    const BATTERY: i32 = 224;
-    const HEIGHT: (i32, i32) = (1114, 280);
-    const SIDE_ROOM: (i32, i32) = (1114, 334);
-    const SEARCH_FIELD: i32 = 453;
-    const HOME_GRID: (i32, i32) = (1150, 507);
-    const ICON_SIZE: (i32, i32) = (1150, 562);
-    const DOCK_STYLE: (i32, i32) = (1150, 680);
+    const CLOCK: i32 = 198;
+    const BATTERY: i32 = 252;
+    const HEIGHT: (i32, i32) = (1114, 308);
+    const SIDE_ROOM: (i32, i32) = (1114, 362);
+    const SEARCH_FIELD: i32 = 481;
+    const HOME_GRID: (i32, i32) = (1150, 535);
+    const ICON_SIZE: (i32, i32) = (1150, 590);
+    const DOCK_STYLE: (i32, i32) = (1150, 708);
 
     fn on_a_phone() -> Settings {
         on_a_phone_this_tall(900)

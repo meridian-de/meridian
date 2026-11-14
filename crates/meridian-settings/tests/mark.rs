@@ -9,8 +9,8 @@ const MARKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/icons/apps"
 
 // The near arc's left leg and a part of the tile clear of the arcs, with
 // the settings window in the top-left corner.
-const ARC: (i32, i32) = (576, 131);
-const TILE: (i32, i32) = (566, 146);
+const ARC: (i32, i32) = (578, 124);
+const TILE: (i32, i32) = (568, 139);
 
 fn near(pixel: [u8; 3], color: [u8; 3]) -> bool {
     pixel

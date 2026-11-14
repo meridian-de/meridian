@@ -1,7 +1,7 @@
 //! What Search finds besides the apps, which meridian-shell reads.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::{Sender, View, preferences_page};
+use meridian_toolkit::{Sender, View, preferences_groups};
 
 use crate::{
     rows::{group, installed_settings, switch},
@@ -46,6 +46,6 @@ impl Page for Search {
                 ],
             )
         });
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 }

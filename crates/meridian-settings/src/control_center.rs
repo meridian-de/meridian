@@ -7,7 +7,8 @@ use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Sender, Sides, Steps, View, action_row, boxed_list, entry, entry_row, form_dialog, icon,
-    label, preferences_group, preferences_page, spin_row, style::DIM, switch_row,
+    label, preferences_group, preferences_groups, preferences_page, spin_row, style::DIM,
+    switch_row,
 };
 
 use crate::{
@@ -289,7 +290,7 @@ impl Page for ControlCenter {
         .opacity(DIM)
         .key("description");
         let Some(settings) = &self.settings else {
-            return preferences_page([description.into()]).into();
+            return preferences_groups([description.into()]);
         };
         let rows: Vec<View<Shown>> = Self::tiles(settings)
             .into_iter()
@@ -319,7 +320,7 @@ impl Page for ControlCenter {
             Shown::ControlCenter(Message::Edit(None)),
         )
         .key("add");
-        preferences_page([
+        preferences_groups([
             description.into(),
             self.look(settings),
             preferences_group(
@@ -333,7 +334,6 @@ impl Page for ControlCenter {
             )
             .key("tiles"),
         ])
-        .into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

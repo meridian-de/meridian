@@ -19,7 +19,7 @@ use meridian_themes::{Theme, folders, sound_themes};
 use meridian_toolkit::{
     Align, Paint, Sender, Side, Sides, Steps, Timer, View, action_row, balance_slider, boxed_list,
     column, combo_row, dialog, empty, gio_icon, icon, label, overlay, popover_menu,
-    preferences_group, preferences_page, row, slider,
+    preferences_group, preferences_groups, preferences_page, row, slider,
     style::{DIM, DISABLED},
     volume_slider,
 };
@@ -976,7 +976,7 @@ impl Page for Sound {
             }
             groups.push(group(gettext("Volume Keys"), "", rows).key("keys"));
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

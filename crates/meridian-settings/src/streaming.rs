@@ -15,7 +15,8 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine, Quality, Size};
 use meridian_toolkit::{
     Align, Sender, TITLE_FONT, View, action_row, boxed_list, column, combo_row, dialog, entry,
-    entry_row, form_dialog, icon, label, preferences_group, preferences_page, style::DIM,
+    entry_row, form_dialog, icon, label, preferences_group, preferences_groups, preferences_page,
+    style::DIM,
 };
 
 use crate::{
@@ -927,7 +928,7 @@ impl Page for Streaming {
     }
 
     fn view(&self, _: &Ui) -> View<Shown> {
-        preferences_page([self.this_pc_group(), self.pcs_group()]).into()
+        preferences_groups([self.this_pc_group(), self.pcs_group()])
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

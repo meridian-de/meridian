@@ -8,7 +8,7 @@ use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, cursor_themes, folders, gtk_themes, icon_themes};
 use meridian_toolkit::{
     Align, Image, Paint, Sender, Sides, View, boxed_list, column, image, label, lazy_grid, overlay,
-    paint, preferences_group, preferences_page, row, style::DISABLED,
+    paint, preferences_group, preferences_groups, row, style::DISABLED,
 };
 
 use crate::{
@@ -186,7 +186,7 @@ impl Page for Themes {
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(interface) = &self.interface else {
-            return preferences_page([]).into();
+            return preferences_groups([]);
         };
         let listed = |themes: Option<&Vec<Theme>>| {
             themes
@@ -324,6 +324,6 @@ impl Page for Themes {
         ));
         let sizes =
             preferences_group("", "", None, [boxed_list(false, None, size_rows)]).key("size");
-        preferences_page([themes, cursor, sizes]).into()
+        preferences_groups([themes, cursor, sizes])
     }
 }

@@ -11,7 +11,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Answer, Sender, View, action_row, alert, boxed_list, gio_icon, icon, preferences_group,
-    preferences_page, style::DISABLED,
+    preferences_groups, style::DISABLED,
 };
 
 use crate::{
@@ -290,7 +290,7 @@ impl Page for Privacy {
             .key("remembered"),
         );
         groups.extend(passwords::groups(&self.keyrings));
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

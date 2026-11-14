@@ -6,7 +6,7 @@ use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Keystroke, Keysym, Modifiers, Sender, Sides, View, accelerator, action_row, boxed_list,
     column, dialog, entry, entry_row, form_dialog, icon, label, preferences_group,
-    preferences_page, row,
+    preferences_groups, preferences_page, row,
 };
 
 use crate::{
@@ -917,7 +917,7 @@ impl Page for Shortcuts {
             groups.push(self.custom_group());
             groups.extend(self.apps_group());
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

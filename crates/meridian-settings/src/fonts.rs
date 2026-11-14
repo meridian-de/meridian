@@ -9,7 +9,7 @@ use meridian_i18n::gettext;
 use meridian_text::Font;
 use meridian_toolkit::{
     Align, Axis, Keystroke, Keysym, Paint, Sender, Sides, Steps, View, action_row, boxed_list,
-    button, column, dialog, icon, label, lazy_grid, overlay, preferences_page, row, scroll,
+    button, column, dialog, icon, label, lazy_grid, overlay, preferences_groups, row, scroll,
     search_entry, spin_row,
 };
 
@@ -225,7 +225,7 @@ impl Page for Fonts {
                 .key("text"),
             );
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

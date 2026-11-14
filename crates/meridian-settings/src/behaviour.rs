@@ -8,7 +8,7 @@ use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use std::rc::Rc;
 
-use meridian_toolkit::{Sender, Steps, View, action_row, expander_row, preferences_page};
+use meridian_toolkit::{Sender, Steps, View, action_row, expander_row, preferences_groups};
 use serde::Deserialize;
 
 use crate::{
@@ -136,7 +136,7 @@ impl Page for Behaviour {
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(behaviour) = &self.behaviour else {
-            return preferences_page([]).into();
+            return preferences_groups([]);
         };
         let switch = |key, title: &str, subtitle: &str| {
             switch(behaviour, key, gettext(title), gettext(subtitle))
@@ -283,7 +283,7 @@ impl Page for Behaviour {
             )
             .key("keyboard"),
         );
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 }
 

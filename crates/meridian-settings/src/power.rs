@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Sender, View, action_row, boxed_list, preferences_group, preferences_page, radio, switch_row,
+    Sender, View, action_row, boxed_list, preferences_group, preferences_groups, radio, switch_row,
 };
 
 use crate::{
@@ -335,7 +335,7 @@ impl Page for Power {
                 );
             }
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 }
 

@@ -9,8 +9,8 @@ use std::{collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Sender, View, action_row, boxed_list, dialog, icon, preferences_group, preferences_page,
-    switch, switch_row,
+    Align, Sender, View, action_row, boxed_list, dialog, icon, preferences_group,
+    preferences_groups, preferences_page, switch, switch_row,
 };
 
 use crate::{
@@ -261,7 +261,7 @@ impl Page for Bluetooth {
                 .key("nearby"),
             );
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

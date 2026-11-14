@@ -12,7 +12,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Paint, Sender, Sides, View, action_row, alert, boxed_list, column, empty,
-    gio_icon, icon, label, level, overlay, paint, preferences_group, preferences_page, row,
+    gio_icon, icon, label, level, overlay, paint, preferences_group, preferences_groups, row,
     style::DIM, switch_row,
 };
 
@@ -108,7 +108,7 @@ impl Page for ScreenTime {
 
     fn view(&self, _: &Ui) -> View<Shown> {
         let Some(behaviour) = &self.behaviour else {
-            return preferences_page([]).into();
+            return preferences_groups([]);
         };
         let kept = behaviour.boolean("screen-time");
         let mut groups = vec![
@@ -135,7 +135,7 @@ impl Page for ScreenTime {
             );
             groups.push(self.day().key("day"));
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

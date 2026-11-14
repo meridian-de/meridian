@@ -8,7 +8,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Keysym, Paint, Sender, Sides, Steps, Timer, View, action_row, button, column,
-    dialog, grid, icon, label, overlay, paint, preferences_group, preferences_page, row, scroll,
+    dialog, grid, icon, label, overlay, paint, preferences_group, preferences_groups, row, scroll,
     search_entry, spin_button, switch_row,
 };
 
@@ -345,7 +345,7 @@ impl Page for DateTime {
             )
             .key("note"),
         );
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

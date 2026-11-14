@@ -13,7 +13,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Keysym, Paint, Sender, Sides, View, action_row, boxed_list, column, dialog,
-    expander_row, label, overlay, preferences_group, preferences_page, scroll, search_entry,
+    expander_row, label, overlay, preferences_group, preferences_groups, scroll, search_entry,
     slider,
 };
 use serde::Deserialize;
@@ -308,7 +308,7 @@ impl Page for Keyboard {
         if let Some(keyboard) = &self.on_screen {
             groups.extend(own_words_group(keyboard));
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

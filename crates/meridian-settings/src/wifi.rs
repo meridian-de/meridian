@@ -9,7 +9,8 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, action_row, boxed_list, combo_row, entry, entry_row,
-    form_dialog, icon, preferences_group, preferences_page, row, secret_entry, switch,
+    form_dialog, icon, preferences_group, preferences_groups, preferences_page, row, secret_entry,
+    switch,
 };
 
 use crate::{
@@ -205,7 +206,7 @@ impl Page for Wifi {
                 .key("known"),
             );
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn showing(&mut self, shown: bool) {

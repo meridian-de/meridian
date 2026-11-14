@@ -14,10 +14,10 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
-    Align, BoxShadow, CarryPhase, Dropped, HEADING_FONT, Paint, Placed, Sender, Sides, Steps, View,
-    action_row, boxed_list, canvas::Point, color_chooser, color_of, column, combo_row, empty,
-    expander_row, hex, icon, label, overlay, paint, parse_hex, picture, preferences_group,
-    preferences_page, row, slider, spin_button, style::DISABLED,
+    Align, BoxShadow, CarryPhase, Dropped, HEADING_FONT, Paint, Placed, Sender, Sides, Steps,
+    TOOLBAR, View, action_row, boxed_list, canvas::Point, color_chooser, color_of, column,
+    combo_row, empty, expander_row, hex, icon, label, overlay, paint, parse_hex, picture,
+    preferences_group, preferences_groups, row, slider, spin_button, style::DISABLED,
 };
 
 use crate::{
@@ -803,12 +803,13 @@ impl Appearance {
         )
     }
 
-    /// The Background group's header kept at the top of the page while
-    /// its own is scrolled away and its tiles are still in sight, so that
+    /// The Background group's header kept under the toolbar while its own
+    /// is scrolled under it and its tiles are still in sight, so that
     /// which style they change stays in sight too.
     fn pinned_header(&self) -> Option<View<Shown>> {
         let (page, group) = (self.page_at?, self.background_at?);
-        if group.y >= page.y || group.y + group.height <= page.y + PINNED_HEIGHT {
+        let top = page.y + TOOLBAR;
+        if group.y >= top || group.y + group.height <= top + PINNED_HEIGHT {
             return None;
         }
         let toggle = self.styles(self.differ())?;
@@ -1257,12 +1258,15 @@ impl Page for Appearance {
         if let Some(interface) = &self.interface {
             sections.push(self.motion_group(ui, interface));
         }
-        let page = preferences_page(sections)
-            .on_placed(|placed| Shown::Appearance(Message::PagePlaced(placed)));
-        overlay![
-            page.key("page"),
-            self.pinned_header().unwrap_or_else(empty).key("pinned"),
-        ]
+        preferences_groups(sections)
+    }
+
+    fn pinned(&self) -> Option<View<Shown>> {
+        self.pinned_header()
+    }
+
+    fn on_placed(&self) -> Option<fn(Placed) -> Shown> {
+        Some(|placed| Shown::Appearance(Message::PagePlaced(placed)))
     }
 
     fn showing(&mut self, shown: bool) {

@@ -13,8 +13,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Keysym, Paint, Sender, Sides, View, action_row, boxed_list, column, dialog,
-    gio_icon, icon, label, overlay, preferences_group, preferences_page, row, scroll, search_entry,
-    switch,
+    gio_icon, icon, label, overlay, preferences_group, preferences_groups, row, scroll,
+    search_entry, switch,
 };
 
 use crate::{
@@ -234,7 +234,7 @@ impl Page for Autostart {
                 .key("system"),
             );
         }
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

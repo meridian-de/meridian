@@ -4,7 +4,7 @@
 use meridian_applets::Lane;
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
-use meridian_toolkit::{Sender, View, boxed_list, preferences_group, preferences_page};
+use meridian_toolkit::{Sender, View, boxed_list, preferences_group, preferences_groups};
 
 use crate::{
     applet_sources::Sources,
@@ -136,7 +136,7 @@ impl Page for Panel {
             groups.push(sources.group(ui));
         }
         groups.extend(self.applets.approved_group());
-        preferences_page(groups).into()
+        preferences_groups(groups)
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
