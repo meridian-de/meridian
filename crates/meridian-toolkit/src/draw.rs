@@ -118,7 +118,7 @@ fn group_of<M>(node: &Node<M>, whole: Rect) -> NodeData {
         opacity,
         // A scroll view's content is cut in a group of its own, under its
         // bar; pages come and go whole.
-        clip: (look.clip
+        clip: (look.clip && !casts_out(node)
             || node.window.is_some()
             || matches!(node.shown, Shown::Entry(_) | Shown::Marquee(_))
             || matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.paged.is_some()))
@@ -172,7 +172,17 @@ fn thumb_placed(scrolled: &tree::Scrolled, place: Place) -> (Point, Rect) {
 }
 
 fn cuts<M>(node: &Node<M>) -> bool {
-    matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.paged.is_none())
+    matches!(&node.shown, Shown::Scroll(scrolled) if scrolled.paged.is_none()) || casts_out(node)
+}
+
+fn casts_out<M>(node: &Node<M>) -> bool {
+    node.look.clip
+        && node.look.box_shadow.is_some_and(|shadow| !shadow.inset)
+        && node.window.is_none()
+        && !matches!(
+            node.shown,
+            Shown::Scroll(_) | Shown::Entry(_) | Shown::Marquee(_)
+        )
 }
 
 fn unfolds<M>(node: &Node<M>) -> bool {
@@ -748,8 +758,8 @@ impl Drawing<'_> {
         node.sent.leap = node.look.leap;
         node.sent.slide = node.slide;
         let mut children = Vec::new();
-        self.own(node, &mut children);
-        self.inside(node, drawn, &mut children);
+        let cut = self.own_cut(node, &mut children);
+        self.inside(node, drawn, cut, &mut children);
         let ring = (node.touched.focused && !node.look.ringless).then(|| {
             let (color, width) = self.focus_ring;
             NodeData::Rectangle(Rectangle {
@@ -773,13 +783,19 @@ impl Drawing<'_> {
         (group, faded)
     }
 
-    fn inside<M>(&mut self, node: &mut Node<M>, drawn: bool, children: &mut Vec<NodeId>) {
+    fn inside<M>(
+        &mut self,
+        node: &mut Node<M>,
+        drawn: bool,
+        mut cut: Vec<NodeId>,
+        children: &mut Vec<NodeId>,
+    ) {
         let folds = Folds::of(node, drawn);
         let glided = self.scroll(node);
         if cuts(node) {
-            let mut cut = Vec::new();
+            let own = cut.len();
             self.children(node, drawn, &folds, &mut cut);
-            self.departing(node, 0, &folds, &mut cut);
+            self.departing(node, own, &folds, &mut cut);
             children.push(self.cut(node, cut));
             self.bar(node, glided, children);
         } else {
@@ -905,7 +921,16 @@ impl Drawing<'_> {
         self.go_along(&mut node.sent.group, Channel::Opacity, opacity, along);
     }
 
-    fn own<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) {
+    fn own_cut<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) -> Vec<NodeId> {
+        let content = self.own(node, ids);
+        if casts_out(node) {
+            ids.split_off(content)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn own<M>(&mut self, node: &mut Node<M>, ids: &mut Vec<NodeId>) -> usize {
         let (look, place) = (&node.look, node.place);
         let spring = look.spring.or(self.transition);
         let whole = Rect {
@@ -981,6 +1006,7 @@ impl Drawing<'_> {
         if inset {
             self.send_some(&mut node.sent.shadow, shadow, spring, ids);
         }
+        let before = ids.len();
         let content = self.content(node);
         let mut sent = std::mem::take(&mut node.sent.content).into_iter();
         for data in content {
@@ -991,6 +1017,7 @@ impl Drawing<'_> {
         for (id, _) in sent {
             self.destroy(id);
         }
+        before
     }
 
     fn content<M>(&mut self, node: &mut Node<M>) -> Vec<NodeData> {
@@ -1178,10 +1205,11 @@ impl Drawing<'_> {
                 x: SCROLL_FADE,
                 y: 0.0,
             },
-            _ => Point {
+            Shown::Scroll(_) => Point {
                 x: 0.0,
                 y: SCROLL_FADE,
             },
+            _ => Point::default(),
         };
         let group = NodeData::Group(Group {
             clip: Some(Clip {
@@ -2102,6 +2130,48 @@ mod tests {
         assert_eq!(
             root_children(&canvas, &edits),
             ["glass", "rectangle", "shadow"]
+        );
+    }
+
+    #[test]
+    fn a_view_cut_to_its_room_casts_its_shadow_outside_what_it_cuts() {
+        let cut: View<()> = crate::column![label("Cut").key(1)]
+            .radius(8.0)
+            .clip()
+            .box_shadow(BoxShadow {
+                offset: Point { x: 0.0, y: 1.0 },
+                blur: 3.0,
+                spread: 1.0,
+                color: [0.0, 0.0, 0.0, 0.1],
+                inset: false,
+            })
+            .fill([1.0; 4])
+            .into();
+        let mut canvas = Canvas::new(cut);
+        let edits = canvas.draw(None);
+        assert_eq!(
+            root_children(&canvas, &edits),
+            ["shadow", "rectangle", "group"]
+        );
+        let clip_of = |of: NodeId| {
+            edits
+                .iter()
+                .find_map(|edit| match edit {
+                    Edit::Node {
+                        id,
+                        node: NodeData::Group(group),
+                    } if *id == of => Some(group.clip),
+                    _ => None,
+                })
+                .expect("a group")
+        };
+        let root = canvas.root.sent.group.as_ref().expect("drawn").0;
+        assert!(clip_of(root).is_none(), "the shadow cut away");
+        let inner = canvas.root.sent.cut.as_ref().expect("cut").0;
+        assert!(clip_of(inner).is_some_and(|clip| clip.radii == [8.0; 4]));
+        assert_eq!(
+            canvas.root.sent.cut_children,
+            [group_of(&canvas.root.children[0])]
         );
     }
 

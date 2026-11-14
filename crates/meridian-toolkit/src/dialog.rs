@@ -5,7 +5,6 @@
 
 use crate::Widget;
 use crate::i18n::gettext;
-use meridian_canvas::Point;
 use meridian_style::{DISABLED, Scheme, Tier};
 
 use crate::paint;
@@ -13,8 +12,8 @@ use crate::paint;
 use crate::access::Role;
 use crate::button::button;
 use crate::view::{
-    Align, BoxShadow, HEADING_FONT, Keysym, Paint, Sides, TITLE_FONT, View, column, empty, entry,
-    grid, icon, label, overlay, row,
+    Align, HEADING_FONT, Keysym, Paint, Sides, TITLE_FONT, View, column, empty, entry, grid, icon,
+    label, overlay, row,
 };
 
 const SHEET_RADIUS: f32 = 15.0;
@@ -77,13 +76,6 @@ fn sheet<M>(radius: f32, content: View<M>) -> View<M> {
         .clip()
         .fill(paint::WINDOW)
         .foreground(paint::ON_WINDOW)
-        .box_shadow(BoxShadow {
-            offset: Point::default(),
-            blur: 14.0,
-            spread: 2.0,
-            color: [0.0, 0.0, 0.024, 0.13],
-            inset: false,
-        })
         .solid()
         .align(Align::Center, Align::Center)
 }

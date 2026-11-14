@@ -477,6 +477,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         panel
             .styled(move |look, style| {
                 controls::part(look, style, Tier::Card, style.sidebar);
+                // Nothing in a window casts a shadow.
+                look.box_shadow = None;
                 if !floating {
                     look.glass = None;
                 }
