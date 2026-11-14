@@ -1,0 +1,589 @@
+//! The Meridian session's book: the contacts, the calls made and taken and
+//! the messages sent and received, which the book service keeps and every
+//! app and part reads over the session bus.
+
+pub mod number;
+pub mod vcard;
+
+use glib::{Variant, variant::ToVariant};
+
+pub use crate::{number::same_number, vcard::Card};
+
+/// The book service's name on the session bus.
+pub const NAME: &str = "org.meridian.Book";
+/// The path of its one object.
+pub const PATH: &str = "/org/meridian/Book";
+pub const CONTACTS: &str = "org.meridian.Book.Contacts";
+pub const CALLS: &str = "org.meridian.Book.Calls";
+pub const MESSAGES: &str = "org.meridian.Book.Messages";
+/// The address book kept on this device alone.
+pub const LOCAL_BOOK: &str = "local";
+
+/// What the service's object answers to.
+pub const INTROSPECTION: &str = r#"<node>
+  <interface name="org.meridian.Book.Contacts">
+    <method name="People">
+      <arg name="people" type="a(sa(sss))" direction="out"/>
+    </method>
+    <method name="Save">
+      <arg name="entry" type="s" direction="in"/>
+      <arg name="book" type="s" direction="in"/>
+      <arg name="vcard" type="s" direction="in"/>
+      <arg name="saved" type="s" direction="out"/>
+    </method>
+    <method name="Remove">
+      <arg name="entry" type="s" direction="in"/>
+    </method>
+    <method name="Join">
+      <arg name="entries" type="as" direction="in"/>
+      <arg name="person" type="s" direction="out"/>
+    </method>
+    <method name="Part">
+      <arg name="entry" type="s" direction="in"/>
+    </method>
+    <method name="Suggested">
+      <arg name="groups" type="aas" direction="out"/>
+    </method>
+    <method name="Named">
+      <arg name="number" type="s" direction="in"/>
+      <arg name="found" type="b" direction="out"/>
+      <arg name="person" type="s" direction="out"/>
+      <arg name="name" type="s" direction="out"/>
+    </method>
+    <signal name="Changed"/>
+  </interface>
+  <interface name="org.meridian.Book.Calls">
+    <method name="Add">
+      <arg name="number" type="s" direction="in"/>
+      <arg name="way" type="u" direction="in"/>
+      <arg name="at" type="x" direction="in"/>
+      <arg name="talked" type="x" direction="in"/>
+      <arg name="id" type="x" direction="out"/>
+    </method>
+    <method name="Recent">
+      <arg name="most" type="u" direction="in"/>
+      <arg name="calls" type="a(xsxxu)" direction="out"/>
+    </method>
+    <method name="Remove">
+      <arg name="ids" type="ax" direction="in"/>
+    </method>
+    <method name="Clear"/>
+    <signal name="Changed"/>
+  </interface>
+  <interface name="org.meridian.Book.Messages">
+    <method name="Add">
+      <arg name="number" type="s" direction="in"/>
+      <arg name="body" type="s" direction="in"/>
+      <arg name="at" type="x" direction="in"/>
+      <arg name="state" type="u" direction="in"/>
+      <arg name="id" type="x" direction="out"/>
+      <arg name="added" type="b" direction="out"/>
+    </method>
+    <method name="SetState">
+      <arg name="id" type="x" direction="in"/>
+      <arg name="state" type="u" direction="in"/>
+    </method>
+    <method name="MarkRead">
+      <arg name="number" type="s" direction="in"/>
+    </method>
+    <method name="Conversations">
+      <arg name="conversations" type="a(xssxubu)" direction="out"/>
+    </method>
+    <method name="Texts">
+      <arg name="number" type="s" direction="in"/>
+      <arg name="texts" type="a(xssxub)" direction="out"/>
+    </method>
+    <method name="Remove">
+      <arg name="ids" type="ax" direction="in"/>
+    </method>
+    <signal name="Changed">
+      <arg name="number" type="s"/>
+    </signal>
+  </interface>
+</node>"#;
+
+/// Why the book could not be asked.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("the book service did not answer: {0}")]
+    Bus(#[from] glib::Error),
+    #[error("the book service answered {method} with {got}")]
+    Reply { method: &'static str, got: String },
+}
+
+/// One address book's card for someone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub id: String,
+    /// The address book it is kept in.
+    pub book: String,
+    pub card: Card,
+}
+
+/// Someone, from one or more entries the user joined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub id: String,
+    pub entries: Vec<Entry>,
+}
+
+impl Person {
+    /// What they are shown as: the first entry's name that has one.
+    pub fn shown_name(&self) -> &str {
+        self.entries
+            .iter()
+            .map(|entry| entry.card.shown_name())
+            .find(|name| !name.trim().is_empty())
+            .unwrap_or("")
+    }
+
+    /// Every number of theirs, each once.
+    pub fn phones(&self) -> Vec<&vcard::Phone> {
+        let mut phones: Vec<&vcard::Phone> = Vec::new();
+        for phone in self.entries.iter().flat_map(|entry| &entry.card.phones) {
+            if !phones
+                .iter()
+                .any(|kept| same_number(&kept.number, &phone.number))
+            {
+                phones.push(phone);
+            }
+        }
+        phones
+    }
+
+    /// Whether `number` is one of theirs.
+    pub fn has_number(&self, number: &str) -> bool {
+        self.entries
+            .iter()
+            .flat_map(|entry| &entry.card.phones)
+            .any(|phone| same_number(&phone.number, number))
+    }
+}
+
+/// Who a number belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub person: String,
+    pub name: String,
+}
+
+/// How a call went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Outgoing,
+    Incoming,
+    /// Rang here and was never answered.
+    Missed,
+}
+
+impl Way {
+    pub fn wire(self) -> u32 {
+        match self {
+            Way::Outgoing => 0,
+            Way::Incoming => 1,
+            Way::Missed => 2,
+        }
+    }
+
+    pub fn of(wire: u32) -> Self {
+        match wire {
+            1 => Way::Incoming,
+            2 => Way::Missed,
+            _ => Way::Outgoing,
+        }
+    }
+}
+
+/// A call made or taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub id: i64,
+    pub number: String,
+    /// Seconds since the epoch it began at.
+    pub at: i64,
+    /// Seconds it was talked for.
+    pub talked: i64,
+    pub way: Way,
+}
+
+/// Where a message is on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Received,
+    Sending,
+    Sent,
+    Failed,
+}
+
+impl State {
+    pub fn wire(self) -> u32 {
+        match self {
+            State::Received => 0,
+            State::Sending => 1,
+            State::Sent => 2,
+            State::Failed => 3,
+        }
+    }
+
+    pub fn of(wire: u32) -> Self {
+        match wire {
+            1 => State::Sending,
+            2 => State::Sent,
+            3 => State::Failed,
+            _ => State::Received,
+        }
+    }
+}
+
+/// A message, to or from `number`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Text {
+    pub id: i64,
+    pub number: String,
+    pub body: String,
+    /// Seconds since the epoch.
+    pub at: i64,
+    pub state: State,
+    pub read: bool,
+}
+
+/// The messages to and from one number: the newest, and how many are
+/// unread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    pub newest: Text,
+    pub unread: u32,
+}
+
+/// What a client is told changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changed {
+    Contacts,
+    Calls,
+    /// The messages to and from this number.
+    Messages(String),
+}
+
+/// A person as the bus carries them: their id and each entry's id,
+/// address book and vCard.
+pub type WirePerson = (String, Vec<(String, String, String)>);
+/// A call as the bus carries it: id, number, start, seconds talked, way.
+pub type WireCall = (i64, String, i64, i64, u32);
+/// A message as the bus carries it: id, number, body, time, state, read.
+pub type WireText = (i64, String, String, i64, u32, bool);
+/// A conversation as the bus carries it: its newest message, then how
+/// many are unread.
+pub type WireConversation = (i64, String, String, i64, u32, bool, u32);
+
+fn text((id, number, body, at, state, read): WireText) -> Text {
+    Text {
+        id,
+        number,
+        body,
+        at,
+        state: State::of(state),
+        read,
+    }
+}
+
+/// The book service, as a client asks it.
+#[derive(Debug, Clone)]
+pub struct Book {
+    connection: gio::DBusConnection,
+}
+
+/// Changes told while it is kept.
+pub struct Following(
+    #[expect(dead_code, reason = "unsubscribes as it drops")] gio::SignalSubscription,
+);
+
+impl Book {
+    /// The book on the session bus.
+    ///
+    /// # Errors
+    /// When there is no session bus.
+    pub async fn session() -> Result<Self, Error> {
+        Ok(Self::on(&gio::bus_get_future(gio::BusType::Session).await?))
+    }
+
+    /// The book on `connection`.
+    pub fn on(connection: &gio::DBusConnection) -> Self {
+        Self {
+            connection: connection.clone(),
+        }
+    }
+
+    async fn call(
+        &self,
+        interface: &str,
+        method: &'static str,
+        parameters: Option<Variant>,
+    ) -> Result<Variant, Error> {
+        Ok(self
+            .connection
+            .call_future(
+                Some(NAME),
+                PATH,
+                interface,
+                method,
+                parameters.as_ref(),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+            )
+            .await?)
+    }
+
+    async fn ask<T: glib::variant::FromVariant>(
+        &self,
+        interface: &str,
+        method: &'static str,
+        parameters: Option<Variant>,
+    ) -> Result<T, Error> {
+        let reply = self.call(interface, method, parameters).await?;
+        reply.get::<T>().ok_or_else(|| Error::Reply {
+            method,
+            got: reply.type_().to_string(),
+        })
+    }
+
+    /// Everyone in every address book, by the name they are shown by.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn people(&self) -> Result<Vec<Person>, Error> {
+        let (people,): (Vec<WirePerson>,) = self.ask(CONTACTS, "People", None).await?;
+        Ok(people
+            .into_iter()
+            .map(|(id, entries)| Person {
+                id,
+                entries: entries
+                    .into_iter()
+                    .filter_map(|(id, book, written)| {
+                        Some(Entry {
+                            id,
+                            book,
+                            card: Card::parse(&written).ok()?,
+                        })
+                    })
+                    .collect(),
+            })
+            .filter(|person| !person.entries.is_empty())
+            .collect())
+    }
+
+    /// Keeps `card` as the entry `entry`, or as a new one in the local
+    /// address book for none, giving back its id.
+    ///
+    /// # Errors
+    /// When the service cannot be asked or refuses the card.
+    pub async fn save(&self, entry: Option<&str>, card: &Card) -> Result<String, Error> {
+        let parameters = (entry.unwrap_or(""), LOCAL_BOOK, card.written()).to_variant();
+        let (saved,): (String,) = self.ask(CONTACTS, "Save", Some(parameters)).await?;
+        Ok(saved)
+    }
+
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn remove(&self, entry: &str) -> Result<(), Error> {
+        self.call(CONTACTS, "Remove", Some((entry,).to_variant()))
+            .await
+            .map(drop)
+    }
+
+    /// Makes one person of `entries`, giving back who.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn join(&self, entries: &[String]) -> Result<String, Error> {
+        let (person,): (String,) = self
+            .ask(CONTACTS, "Join", Some((entries.to_vec(),).to_variant()))
+            .await?;
+        Ok(person)
+    }
+
+    /// Makes `entry` a person of its own again.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn part(&self, entry: &str) -> Result<(), Error> {
+        self.call(CONTACTS, "Part", Some((entry,).to_variant()))
+            .await
+            .map(drop)
+    }
+
+    /// Entries of different people that share a number or an address, each
+    /// group a join to offer.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn suggested(&self) -> Result<Vec<Vec<String>>, Error> {
+        let (groups,): (Vec<Vec<String>>,) = self.ask(CONTACTS, "Suggested", None).await?;
+        Ok(groups)
+    }
+
+    /// Who `number` belongs to, if anyone.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn named(&self, number: &str) -> Result<Option<Named>, Error> {
+        let (found, person, name): (bool, String, String) = self
+            .ask(CONTACTS, "Named", Some((number,).to_variant()))
+            .await?;
+        Ok(found.then_some(Named { person, name }))
+    }
+
+    /// Keeps a call, giving back its id.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn add_call(
+        &self,
+        number: &str,
+        way: Way,
+        at: i64,
+        talked: i64,
+    ) -> Result<i64, Error> {
+        let (id,): (i64,) = self
+            .ask(
+                CALLS,
+                "Add",
+                Some((number, way.wire(), at, talked).to_variant()),
+            )
+            .await?;
+        Ok(id)
+    }
+
+    /// The calls kept, the newest first, up to `most`.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn recent_calls(&self, most: u32) -> Result<Vec<Call>, Error> {
+        let (calls,): (Vec<WireCall>,) = self
+            .ask(CALLS, "Recent", Some((most,).to_variant()))
+            .await?;
+        Ok(calls
+            .into_iter()
+            .map(|(id, number, at, talked, way)| Call {
+                id,
+                number,
+                at,
+                talked,
+                way: Way::of(way),
+            })
+            .collect())
+    }
+
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn remove_calls(&self, ids: &[i64]) -> Result<(), Error> {
+        self.call(CALLS, "Remove", Some((ids.to_vec(),).to_variant()))
+            .await
+            .map(drop)
+    }
+
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn clear_calls(&self) -> Result<(), Error> {
+        self.call(CALLS, "Clear", None).await.map(drop)
+    }
+
+    /// Keeps a message, giving back its id and whether it was kept just
+    /// now: one received that is kept already, as a modem gives one again,
+    /// gives back the one kept.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn add_text(
+        &self,
+        number: &str,
+        body: &str,
+        at: i64,
+        state: State,
+    ) -> Result<(i64, bool), Error> {
+        self.ask(
+            MESSAGES,
+            "Add",
+            Some((number, body, at, state.wire()).to_variant()),
+        )
+        .await
+    }
+
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn set_text_state(&self, id: i64, state: State) -> Result<(), Error> {
+        self.call(MESSAGES, "SetState", Some((id, state.wire()).to_variant()))
+            .await
+            .map(drop)
+    }
+
+    /// Marks every message from `number` read.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn mark_read(&self, number: &str) -> Result<(), Error> {
+        self.call(MESSAGES, "MarkRead", Some((number,).to_variant()))
+            .await
+            .map(drop)
+    }
+
+    /// Each number's conversation, the newest first.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn conversations(&self) -> Result<Vec<Conversation>, Error> {
+        let (conversations,): (Vec<WireConversation>,) =
+            self.ask(MESSAGES, "Conversations", None).await?;
+        Ok(conversations
+            .into_iter()
+            .map(|(id, number, body, at, state, read, unread)| Conversation {
+                newest: text((id, number, body, at, state, read)),
+                unread,
+            })
+            .collect())
+    }
+
+    /// The messages to and from `number`, oldest first.
+    ///
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn texts(&self, number: &str) -> Result<Vec<Text>, Error> {
+        let (texts,): (Vec<WireText>,) = self
+            .ask(MESSAGES, "Texts", Some((number,).to_variant()))
+            .await?;
+        Ok(texts.into_iter().map(text).collect())
+    }
+
+    /// # Errors
+    /// When the service cannot be asked.
+    pub async fn remove_texts(&self, ids: &[i64]) -> Result<(), Error> {
+        self.call(MESSAGES, "Remove", Some((ids.to_vec(),).to_variant()))
+            .await
+            .map(drop)
+    }
+
+    /// Tells `changed` what changed in the book, for as long as the
+    /// `Following` is kept.
+    pub fn follow(&self, changed: impl Fn(Changed) + 'static) -> Following {
+        Following(self.connection.subscribe_to_signal(
+            Some(NAME),
+            None,
+            Some("Changed"),
+            Some(PATH),
+            None,
+            gio::DBusSignalFlags::NONE,
+            move |signal| {
+                let told = match signal.interface_name {
+                    CONTACTS => Changed::Contacts,
+                    CALLS => Changed::Calls,
+                    MESSAGES => match signal.parameters.get::<(String,)>() {
+                        Some((number,)) => Changed::Messages(number),
+                        None => return,
+                    },
+                    _ => return,
+                };
+                changed(told);
+            },
+        ))
+    }
+}

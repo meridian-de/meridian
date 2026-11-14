@@ -1,0 +1,30 @@
+[package]
+name = "meridian-book-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Keeps the Meridian session's contacts, calls and messages, on D-Bus"
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "meridian-book"
+path = "src/main.rs"
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+meridian-book.workspace = true
+meridian-malloc.workspace = true
+meridian-watchdog.workspace = true
+rusqlite = { workspace = true, features = ["bundled"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+meridian-testing.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

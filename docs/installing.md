@@ -64,7 +64,7 @@ What gets installed:
 - the programs in the prefix's `bin`: `meridian` (the compositor and its
   command), `mdm` (the display manager), `meridian-greeter`, `meridian-lock`,
   `meridian-shell`, `meridian-settings` and `meridian-recorder`
-- the helpers in `libexec`: `meridian-daemon`, `meridian-dmem`,
+- the helpers in `libexec`: `meridian-book`, `meridian-daemon`, `meridian-dmem`,
   `meridian-keyboard`, `meridian-keyring`, `meridian-polkit-agent` and
   `xdg-desktop-portal-meridian`
 - the settings schemas, the portal configuration, the session's desktop entry
@@ -109,7 +109,7 @@ runs the debug build that way, with the settings schemas compiled into
 The parts of the session keep running the build they started with. A new
 build runs after the next login, or once each part is restarted:
 
-    systemctl --user restart meridian-shell meridian-polkit-agent meridian-keyboard meridian-daemon meridian-portal
+    systemctl --user restart meridian-shell meridian-polkit-agent meridian-keyboard meridian-daemon meridian-book meridian-portal
 
 `meridian-lock` and `meridian-keyring` are better left until the next login:
 restarting the keyring locks every keyring until it is unlocked again. The

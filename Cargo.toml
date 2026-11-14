@@ -37,6 +37,7 @@ meridian-accent = { path = "crates/meridian-accent", version = "0.1.0" }
 meridian-themes = { path = "crates/meridian-themes" }
 meridian-applets = { path = "crates/meridian-applets" }
 meridian-apps = { path = "crates/meridian-apps" }
+meridian-book = { path = "crates/meridian-book" }
 meridian-canvas = { path = "crates/meridian-canvas", version = "0.1.0" }
 meridian-control = { path = "crates/meridian-control" }
 meridian-device = { path = "crates/meridian-device" }
@@ -74,6 +75,7 @@ realfft = "3.5"
 reis = "0.7"
 resvg = { version = "0.48", default-features = false }
 roxmltree = "0.21"
+rusqlite = "0.37"
 rrule = "0.14"
 rustix = "1.1"
 serde = { version = "1.0", features = ["derive"] }
