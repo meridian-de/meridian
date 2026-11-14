@@ -12,4 +12,4 @@
 - [Adding and editing a contact](contacts-editing.md)
 - [Searching](contacts-search.md)
 - [Removing, with a way back](contacts-remove.md)
-- [Keeping the contacts in a file]()
+- [Keeping the contacts in a file](contacts-file.md)
