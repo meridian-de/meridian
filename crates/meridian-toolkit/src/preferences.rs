@@ -1,6 +1,6 @@
-//! What an app's window of settings is made of: header bars with the
-//! window's buttons, a sidebar of pages, and pages of groups of rows,
-//! measured as apps' own windows of settings are.
+//! What an app's window of settings is made of: the window's buttons, a
+//! sidebar of pages, and pages of groups of rows, measured as apps' own
+//! windows of settings are.
 
 use crate::Widget;
 use gio::prelude::*;
@@ -9,19 +9,13 @@ use meridian_style::DIM;
 use crate::paint;
 
 use crate::access::Role;
-use crate::view::{
-    Align, Axis, HEADING_FONT, Paint, Sides, View, column, empty, icon, label, row, scroll,
-};
+use crate::view::{Align, Axis, HEADING_FONT, Paint, Sides, View, column, icon, label, scroll};
 
 const WM_PREFERENCES: &str = "org.gnome.desktop.wm.preferences";
 const BUTTON_LAYOUT: &str = "button-layout";
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PORTAL_SETTINGS: &str = "org.freedesktop.portal.Settings";
-
-/// How tall a header bar is, and how far its buttons are from its ends.
-pub const HEADER_BAR: f32 = 47.0;
-const HEADER_SIDES: f32 = 12.0;
 
 /// A page in the sidebar: this tall, this round, this far apart and from
 /// the sidebar's sides; its icon this far in and its title after it.
@@ -51,8 +45,8 @@ pub enum WindowButton {
     Close,
 }
 
-/// Which of the window's buttons go at the start of its header bars and
-/// which at the end, as `button-layout` says: `appmenu:minimize,close`.
+/// Which of the window's buttons go at the start of a window and which at
+/// the end, as `button-layout` says: `appmenu:minimize,close`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ButtonLayout {
     pub start: Vec<WindowButton>,
@@ -147,39 +141,6 @@ impl ButtonLayout {
             }
         });
     }
-}
-
-/// A bar across the top of a pane that moves the window: `title` in its
-/// middle, `start` and `end` at its ends.
-pub fn header_bar<M>(
-    title: impl Into<String>,
-    start: impl IntoIterator<Item = View<M>>,
-    end: impl IntoIterator<Item = View<M>>,
-) -> View<M> {
-    let ends = row(start
-        .into_iter()
-        .map(|view| view.align(Align::Start, Align::Center))
-        .chain([empty().expand(true, false)])
-        .chain(
-            end.into_iter()
-                .map(|view| view.align(Align::End, Align::Center)),
-        ))
-    .spacing(6.0)
-    .margin(Sides {
-        top: 0.0,
-        right: HEADER_SIDES,
-        bottom: 0.0,
-        left: HEADER_SIDES,
-    });
-    crate::overlay![
-        ends,
-        label(title)
-            .font(HEADING_FONT)
-            .ellipsize()
-            .align(Align::Center, Align::Center),
-    ]
-    .least(0.0, HEADER_BAR)
-    .moves_window()
 }
 
 /// A section's `title` among a sidebar's pages.

@@ -21,7 +21,7 @@ use crate::{
     display::Display,
     i18n::gettext,
     menu::{MenuItem, menu},
-    navigation::{SPLIT_WIDTH, capsule, large_title},
+    navigation::{capsule, large_title},
     paint,
     preferences::{ButtonLayout, WindowButton},
     shortcuts::{ShortcutSection, shortcuts_dialog},
@@ -35,6 +35,7 @@ use crate::{
 
 /// How tall the toolbar over a page is.
 pub const TOOLBAR: f32 = 52.0;
+const SPLIT_WIDTH: f32 = 720.0;
 const FADE: f32 = 12.0;
 /// How far down a page's content starts, to be clear of the toolbar while
 /// the page rests at its top.

@@ -82,14 +82,14 @@ pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;
 pub use navigation::{
-    Crumb, SPLIT_WIDTH, capsule, index_bar, large_title, navigation, path_bar, split_view,
-    status_page, tab_bar, view_switcher, window_title,
+    Crumb, capsule, index_bar, large_title, navigation, path_bar, status_page, tab_bar,
+    view_switcher,
 };
 pub use outputs::Output;
 pub use picture::KeptPicture;
 pub use preferences::{
-    ButtonLayout, HEADER_BAR, WindowButton, header_bar, preferences_dialog, preferences_group,
-    preferences_groups, preferences_page, sidebar, sidebar_item, sidebar_title,
+    ButtonLayout, WindowButton, preferences_dialog, preferences_group, preferences_groups,
+    preferences_page, sidebar, sidebar_item, sidebar_title,
 };
 pub use program::Program;
 pub use rows::{

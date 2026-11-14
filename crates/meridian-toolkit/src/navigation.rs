@@ -18,13 +18,6 @@ use crate::{
 };
 
 pub(crate) const CORNER_ROOM: f32 = 8.0;
-/// From this wide on, a split view shows its list beside what is open.
-pub const SPLIT_WIDTH: f32 = 720.0;
-const LIST_SHARE: f32 = 0.25;
-const LIST_LEAST: f32 = 320.0;
-const LIST_MOST: f32 = 400.0;
-const LIST_ROOM: f32 = 8.0;
-const LIST_RADIUS: f32 = 7.0;
 const STATUS_ICON: f32 = 64.0;
 const STATUS_SPACING: f32 = 12.0;
 const STATUS_WIDTH: f32 = 360.0;
@@ -76,33 +69,6 @@ pub fn navigation<M: 'static>(
         .shortcut("Escape", back(top))
         .shortcut("<Alt>Left", back(top))
         .into()
-}
-
-/// A list and what is open in it: side by side on a window `width` wide
-/// from [`SPLIT_WIDTH`] on, the list floating on a card of its own, a
-/// quarter of the window wide within bounds;
-/// narrower, what is open pushed over the list as [`navigation`] pushes
-/// it, its back button telling `back`.
-pub fn split_view<M: Clone + 'static>(
-    width: f32,
-    list: impl Into<View<M>>,
-    open: Option<View<M>>,
-    back: M,
-) -> View<M> {
-    if width < SPLIT_WIDTH {
-        let stacked = std::iter::once(list.into()).chain(open);
-        return navigation(stacked, move |_| back.clone());
-    }
-    let list_width = (width * LIST_SHARE).clamp(LIST_LEAST, LIST_MOST);
-    let list = crate::overlay![list]
-        .least(list_width, 0.0)
-        .most_across(list_width)
-        .expand(false, true)
-        .radius(LIST_RADIUS)
-        .clip()
-        .part(Tier::Card)
-        .margin(Sides::all(LIST_ROOM));
-    crate::row![list, ..open.map(|open| open.expand(true, true))].into()
 }
 
 /// What a page shows in place of what it has none of: `icon_name` large
@@ -179,26 +145,6 @@ pub fn index_bar<M: 'static>(
             Some(pick(at))
         })
         .into()
-}
-
-/// A page's title and, when it has one, a subtitle under it, centered, as
-/// a header shows what a pushed page is about.
-pub fn window_title<M>(title: impl Into<String>, subtitle: impl Into<String>) -> View<M> {
-    let subtitle: String = subtitle.into();
-    crate::column![
-        label(title)
-            .font(crate::view::HEADING_FONT)
-            .ellipsize()
-            .align(Align::Center, Align::Center),
-        ..(!subtitle.is_empty()).then(|| label(subtitle)
-            .font(crate::view::SMALL_FONT)
-            .opacity(meridian_style::DIM)
-            .ellipsize()
-            .align(Align::Center, Align::Center)),
-    ]
-    .align(Align::Center, Align::Center)
-    .role(Role::Heading)
-    .into()
 }
 
 /// A page's title, large, at the top of its first page.
@@ -360,14 +306,8 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
 mod tests {
     use meridian_style::{Choices, Style};
 
-    use super::{
-        Crumb, LIST_LEAST, LIST_MOST, capsule, path_bar, split_view, tab_bar, window_title,
-    };
-    use crate::{
-        draw::drawn,
-        tree::Shown,
-        view::{View, empty, label},
-    };
+    use super::{Crumb, capsule, path_bar, tab_bar};
+    use crate::view::{View, empty};
 
     #[test]
     fn bars_over_a_page_are_glass_casting_no_shadow() {
@@ -390,33 +330,5 @@ mod tests {
             assert!(look.glass.is_some());
             assert_eq!(look.box_shadow, None);
         }
-    }
-
-    #[test]
-    #[expect(clippy::float_cmp, reason = "layout on whole pixels gives exact sizes")]
-    fn a_split_views_list_takes_a_share_of_the_window_whatever_it_holds() {
-        let width = |window: f32, text: &str| {
-            let list = label::<()>(text).ellipsize();
-            let root = drawn(split_view(window, list, None, ()), window, 600.0);
-            root.children[0].place.width
-        };
-        let long = "A line far wider than the list ".repeat(4);
-        assert_eq!(width(900.0, "Short"), LIST_LEAST);
-        assert_eq!(width(900.0, &long), LIST_LEAST);
-        assert_eq!(width(1440.0, &long), 360.0);
-        assert_eq!(width(1800.0, "Short"), LIST_MOST);
-    }
-
-    #[test]
-    fn a_subtitle_goes_under_the_title_only_when_there_is_one() {
-        let labels = |subtitle: &str| {
-            let root = drawn::<()>(window_title("Library", subtitle), 300.0, 60.0);
-            root.children
-                .iter()
-                .filter(|child| matches!(child.shown, Shown::Label(_)))
-                .count()
-        };
-        assert_eq!(labels("12 games"), 2);
-        assert_eq!(labels(""), 1);
     }
 }
