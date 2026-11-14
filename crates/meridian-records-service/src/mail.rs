@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 
+use gio::prelude::*;
 use imap_proto::BodyStructure;
 use mail_parser::{MessageParser, MimeHeaders};
 use meridian_records::{Outgoing, WireLetter};
@@ -15,7 +16,9 @@ use crate::{
     store::{Header, MailAccount, Refused, Store},
 };
 
-const TEXT_FOR: i64 = 30 * 86_400;
+/// How many days back the text of mail is kept here without its being
+/// opened, where the setting cannot be read.
+const TEXT_DAYS: u32 = 30;
 const HEADERS_AT_ONCE: usize = 200;
 const TEXTS_AT_ONCE: usize = 10;
 const HEADER_ITEMS: &str = "(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE \
@@ -199,7 +202,7 @@ async fn mailbox(
         }
     }
     store.set_mailbox_state(id, selected.validity, selected.modseq)?;
-    let since = glib::real_time() / 1_000_000 - TEXT_FOR;
+    let since = glib::real_time() / 1_000_000 - i64::from(text_days()) * 86_400;
     let wanting = store.wanting_text(id, since)?;
     for chunk in wanting.chunks(TEXTS_AT_ONCE) {
         let uids: Vec<u32> = chunk.iter().map(|(_, uid)| *uid).collect();
@@ -214,6 +217,19 @@ async fn mailbox(
         }
     }
     Ok(read)
+}
+
+fn text_days() -> u32 {
+    thread_local! {
+        static SETTINGS: Option<gio::Settings> = gio::SettingsSchemaSource::default()
+            .and_then(|source| source.lookup("org.meridian.records", true))
+            .map(|_| gio::Settings::new("org.meridian.records"));
+    }
+    SETTINGS.with(|settings| {
+        settings
+            .as_ref()
+            .map_or(TEXT_DAYS, |settings| settings.uint("mail-days"))
+    })
 }
 
 /// Fetches the whole of the message `mail` from its server and keeps it.

@@ -422,6 +422,13 @@ pub const PAGES: &[Page] = &[
         ],
     },
     Page {
+        name: "online-accounts",
+        title: gettext_noop("Online Accounts"),
+        icon: "network-server-symbolic",
+        keywords: "mail email imap smtp contacts calendars carddav caldav sync server",
+        rows: &[row(gettext_noop("Accounts"), "accounts")],
+    },
+    Page {
         name: "users",
         title: gettext_noop("Users"),
         icon: "system-users-symbolic",

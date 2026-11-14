@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="meridian">
+  <schema id="org.meridian.records" path="/org/meridian/records/">
+    <key name="mail-days" type="u">
+      <range min="0" max="365"/>
+      <default>30</default>
+      <summary>Days of mail kept whole</summary>
+      <description>The text and attachments of mail that came in within this many days are kept on this device to read without a network; older mail's are fetched as it is opened. The headers of all mail are kept whatever this says.</description>
+    </key>
+  </schema>
+</schemalist>
