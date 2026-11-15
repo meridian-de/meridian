@@ -493,7 +493,7 @@ impl Typesetter {
             Justify::Centre => text
                 .split('\n')
                 .map(|paragraph| {
-                    self.lay_out_breaking(paragraph, font, Some(width), breaks)
+                    self.lay_out_breaking(paragraph, font, Some(width), breaks, Alignment::Start)
                         .width()
                         .min(width)
                 })
@@ -535,10 +535,12 @@ impl Typesetter {
         } = *wrapping;
         let (mut rest, mut from) = (paragraph, at);
         loop {
-            let mut laid = self.lay_out_breaking(rest, font, Some(width), breaks);
-            if justify == Justify::Centre {
-                laid.align(Alignment::Center, AlignmentOptions::default());
-            }
+            let alignment = if justify == Justify::Centre {
+                Alignment::Center
+            } else {
+                Alignment::Start
+            };
+            let laid = self.lay_out_breaking(rest, font, Some(width), breaks, alignment);
             // A word kept whole that is wider than its line overhangs it.
             let over = laid.lines().position(|line| {
                 let metrics = line.metrics();
@@ -617,7 +619,7 @@ impl Typesetter {
     pub fn narrowest(&mut self, text: &str, font: &Font, breaks: Breaks) -> f32 {
         text.split('\n')
             .map(|paragraph| {
-                self.lay_out_breaking(paragraph, font, None, breaks)
+                self.lay_out_breaking(paragraph, font, None, breaks, Alignment::Start)
                     .calculate_content_widths()
                     .min
             })
@@ -799,7 +801,7 @@ impl Typesetter {
     }
 
     fn lay_out(&mut self, line: &str, font: &Font, width: Option<f32>) -> Layout<()> {
-        self.lay_out_breaking(line, font, width, Breaks::Anywhere)
+        self.lay_out_breaking(line, font, width, Breaks::Anywhere, Alignment::Start)
     }
 
     fn lay_out_breaking(
@@ -808,6 +810,7 @@ impl Typesetter {
         font: &Font,
         width: Option<f32>,
         breaks: Breaks,
+        alignment: Alignment,
     ) -> Layout<()> {
         let font = self.session.of(font);
         let mut builder = self
@@ -831,6 +834,7 @@ impl Typesetter {
             Breaks::BetweenWords => OverflowWrap::Normal,
         }));
         let mut layout = builder.build(line);
+        layout.set_alignment(alignment, AlignmentOptions::default());
         layout.break_all_lines(width);
         layout
     }
