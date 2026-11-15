@@ -1,6 +1,7 @@
 //! Mail as the records keep it: each account's mailboxes, the mail in
 //! them, a letter read whole, and mail to send.
 
+use gio::prelude::*;
 use glib::variant::ToVariant;
 
 use crate::{Error, MAIL, Records};
@@ -262,6 +263,37 @@ impl Records {
             .ask(MAIL, "Attachment", Some((id, index).to_variant()))
             .await?;
         Ok(path)
+    }
+
+    /// The attachment `index` of the message `id`, open for reading, for an
+    /// app that cannot see the files the service writes, as a sandboxed
+    /// one cannot.
+    ///
+    /// # Errors
+    /// When the service cannot be asked, or passes no file.
+    pub async fn open_attachment(&self, id: i64, index: u32) -> Result<std::fs::File, Error> {
+        let method = "OpenAttachment";
+        let (reply, files) = self
+            .connection
+            .call_with_unix_fd_list_future(
+                Some(crate::NAME),
+                crate::PATH,
+                MAIL,
+                method,
+                Some(&(id, index).to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+                None::<&gio::UnixFDList>,
+            )
+            .await?;
+        let unreadable = || Error::Reply {
+            method,
+            got: reply.type_().to_string(),
+        };
+        let (glib::variant::Handle(at),) = reply.get().ok_or_else(unreadable)?;
+        let file = files.ok_or_else(unreadable)?.get(at)?;
+        Ok(std::fs::File::from(file))
     }
 
     /// Sets `flag` of the messages `ids`, or clears it.

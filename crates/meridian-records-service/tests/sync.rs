@@ -745,6 +745,15 @@ fn mail_is_read_kept_marked_moved_sent_and_told_as_it_comes() {
             let path = context.block_on(records.attachment(new.id, 0)).unwrap();
             assert!(path.starts_with(folder.path().join("cache").to_str().unwrap()));
             assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "PRINT 1");
+            let mut opened = String::new();
+            std::io::Read::read_to_string(
+                &mut context
+                    .block_on(records.open_attachment(new.id, 0))
+                    .unwrap(),
+                &mut opened,
+            )
+            .unwrap();
+            assert_eq!(opened.trim(), "PRINT 1");
             let found = context.block_on(records.search_mail("compil", 10)).unwrap();
             assert_eq!(found.len(), 1);
             assert_eq!(found[0].id, new.id);

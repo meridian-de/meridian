@@ -213,6 +213,11 @@ pub const INTROSPECTION: &str = r#"<node>
       <arg name="index" type="u" direction="in"/>
       <arg name="path" type="s" direction="out"/>
     </method>
+    <method name="OpenAttachment">
+      <arg name="id" type="x" direction="in"/>
+      <arg name="index" type="u" direction="in"/>
+      <arg name="file" type="h" direction="out"/>
+    </method>
     <method name="Mark">
       <arg name="ids" type="ax" direction="in"/>
       <arg name="flag" type="s" direction="in"/>

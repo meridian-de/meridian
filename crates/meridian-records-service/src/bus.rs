@@ -946,6 +946,20 @@ impl Records {
 
     fn mail(self: &Rc<Self>, method: &str, parameters: &Variant, invocation: DBusMethodInvocation) {
         match method {
+            "OpenAttachment" => {
+                match taken::<(i64, u32)>(method, parameters)
+                    .and_then(|(id, index)| self.open_attachment(id, index))
+                {
+                    Ok(file) => {
+                        let files = gio::UnixFDList::from_array([std::os::fd::OwnedFd::from(file)]);
+                        invocation.return_value_with_unix_fd_list(
+                            Some(&(glib::variant::Handle(0),).to_variant()),
+                            Some(&files),
+                        );
+                    }
+                    Err(refused) => answer(Err(refused), MAIL, method, invocation),
+                }
+            }
             "Letter" => match taken::<(i64,)>(method, parameters) {
                 Ok((id,)) => {
                     let records = Rc::clone(self);
@@ -982,6 +996,13 @@ impl Records {
             },
             _ => answer(self.mail_kept(method, parameters), MAIL, method, invocation),
         }
+    }
+
+    fn open_attachment(&self, id: i64, index: u32) -> Result<std::fs::File, Refused> {
+        let path = mail::save_attachment(&self.store, id, index, &attachments())
+            .map_err(|error| Refused::Asked(error.to_string()))?;
+        std::fs::File::open(&path)
+            .map_err(|error| Refused::Asked(format!("cannot open {}: {error}", path.display())))
     }
 
     fn mail_kept(
