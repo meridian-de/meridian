@@ -9,9 +9,8 @@ use glib::{Variant, VariantDict};
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Insets, Sender, Side, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
-    boxed_list, column, combo_row, entry, entry_row, expander_row, form_dialog, label, list_row,
-    overlay, paint, popover_card, preferences_group, preferences_groups, preferences_page,
-    spin_row, style::DIM, switch_row,
+    card_list, column, combo_row, entry, entry_row, expander_row, form_dialog, label, list_row,
+    overlay, paint, popover_card, section, sections, spin_row, style::DIM, switch_row,
 };
 use serde::Deserialize;
 
@@ -430,7 +429,7 @@ impl Page for Rules {
 
     fn view(&self, _: &Ui) -> View<Shown> {
         let Some(settings) = &self.settings else {
-            return preferences_groups([]);
+            return sections(Vec::<View<_>>::new()).into();
         };
         let rows: Vec<View<Shown>> = rules(settings)
             .into_iter()
@@ -455,15 +454,14 @@ impl Page for Rules {
             Shown::WindowRules(Message::Edit(None)),
         )
         .key("add");
-        preferences_groups([preferences_group(
-            gettext("Window Rules"),
-            gettext(
+        sections([section(gettext("Window Rules"))
+            .description(gettext(
                 "Where and how the windows of an app open; a later rule wins over an earlier one",
-            ),
-            Some(add),
-            (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
-        )
-        .key("rules")])
+            ))
+            .suffix(add)
+            .contents((!rows.is_empty()).then(|| card_list(rows)))
+            .key("rules")])
+        .into()
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
@@ -552,162 +550,133 @@ impl Page for Rules {
         let large = Steps::new(1.0, 16384.0, 10.0);
         let along = Steps::new(0.0, 16384.0, 10.0);
         let groups = vec![
-            preferences_group(
-                "",
-                gettext("Windows matching all three; leave one empty to match any"),
-                None,
-                [boxed_list(
-                    false,
-                    None,
-                    [
-                        field(
-                            Field::AppId,
-                            gettext("App ID"),
-                            &rule.app_id,
-                            Some(pick.key("pick")),
-                        ),
-                        field(Field::Title, gettext("Title Contains"), &rule.title, None),
-                        field(Field::Tag, gettext("Tag"), &rule.tag, None),
-                    ],
-                )],
-            )
-            .key("match"),
-            preferences_group(
-                gettext("Opens"),
-                "",
-                None,
-                [boxed_list(
-                    false,
-                    None,
-                    [
-                        number(
-                            Number::Workspace,
-                            gettext("On Workspace"),
-                            gettext("0 for the one shown"),
-                            i32::try_from(rule.workspace).unwrap_or(0),
-                            Steps::new(0.0, 36.0, 1.0),
-                        ),
-                        pair(
-                            Flag::Size,
-                            gettext("Size"),
-                            String::new(),
-                            rule.size.is_some(),
-                            [
-                                number(
-                                    Number::Width,
-                                    gettext("Width"),
-                                    String::new(),
-                                    form.size.0,
-                                    large,
-                                ),
-                                number(
-                                    Number::Height,
-                                    gettext("Height"),
-                                    String::new(),
-                                    form.size.1,
-                                    large,
-                                ),
-                            ],
-                        )
-                        .into(),
-                        pair(
-                            Flag::Position,
-                            gettext("Position"),
-                            gettext("From the top left of the display"),
-                            rule.position.is_some(),
-                            [
-                                number(
-                                    Number::X,
-                                    gettext("Across"),
-                                    String::new(),
-                                    form.position.0,
-                                    along,
-                                ),
-                                number(
-                                    Number::Y,
-                                    gettext("Down"),
-                                    String::new(),
-                                    form.position.1,
-                                    along,
-                                ),
-                            ],
-                        )
-                        .into(),
-                    ],
-                )],
-            )
-            .key("opens"),
-            preferences_group(
-                gettext("Kept"),
-                "",
-                None,
-                [boxed_list(
-                    false,
-                    None,
-                    [
-                        flag(
-                            Flag::Maximized,
-                            gettext("Maximized"),
-                            String::new(),
-                            rule.maximized,
-                        ),
-                        flag(
-                            Flag::Above,
-                            gettext("Always on Top"),
-                            String::new(),
-                            rule.above,
-                        ),
-                        flag(
-                            Flag::Sticky,
-                            gettext("On Every Workspace"),
-                            String::new(),
-                            rule.sticky,
-                        ),
-                        number(
-                            Number::Opacity,
-                            gettext("Opacity"),
-                            gettext("Percent"),
-                            i32::try_from(rule.opacity).unwrap_or(100),
-                            Steps::new(10.0, 100.0, 5.0),
-                        ),
-                        either(
-                            ui,
-                            "rule:titlebar",
-                            gettext("Titlebar"),
-                            gettext("Always or never, the desktop draws the window's frame"),
-                            gettext("As the App Asks"),
-                            rule.titlebar,
-                            Message::Titlebar,
-                        ),
-                        either(
-                            ui,
-                            "rule:shadow",
-                            gettext("Shadow and Corners"),
-                            gettext("Always or never, the desktop rounds and shades it"),
-                            gettext("As the Window Looks"),
-                            rule.shadow,
-                            Message::Shadow,
-                        ),
-                    ],
-                )],
-            )
-            .key("kept"),
-            preferences_group(
-                gettext("Privacy"),
-                "",
-                None,
-                [boxed_list(
-                    false,
-                    None,
-                    [flag(
-                        Flag::Hidden,
-                        gettext("Hidden From Screen Captures"),
-                        gettext("Black in screenshots, recordings and screen sharing"),
-                        rule.hidden_from_captures,
-                    )],
-                )],
-            )
-            .key("privacy"),
+            section("")
+                .description(gettext(
+                    "Windows matching all three; leave one empty to match any",
+                ))
+                .rows([
+                    field(
+                        Field::AppId,
+                        gettext("App ID"),
+                        &rule.app_id,
+                        Some(pick.key("pick")),
+                    ),
+                    field(Field::Title, gettext("Title Contains"), &rule.title, None),
+                    field(Field::Tag, gettext("Tag"), &rule.tag, None),
+                ])
+                .key("match"),
+            section(gettext("Opens"))
+                .rows([
+                    number(
+                        Number::Workspace,
+                        gettext("On Workspace"),
+                        gettext("0 for the one shown"),
+                        i32::try_from(rule.workspace).unwrap_or(0),
+                        Steps::new(0.0, 36.0, 1.0),
+                    ),
+                    pair(
+                        Flag::Size,
+                        gettext("Size"),
+                        String::new(),
+                        rule.size.is_some(),
+                        [
+                            number(
+                                Number::Width,
+                                gettext("Width"),
+                                String::new(),
+                                form.size.0,
+                                large,
+                            ),
+                            number(
+                                Number::Height,
+                                gettext("Height"),
+                                String::new(),
+                                form.size.1,
+                                large,
+                            ),
+                        ],
+                    )
+                    .into(),
+                    pair(
+                        Flag::Position,
+                        gettext("Position"),
+                        gettext("From the top left of the display"),
+                        rule.position.is_some(),
+                        [
+                            number(
+                                Number::X,
+                                gettext("Across"),
+                                String::new(),
+                                form.position.0,
+                                along,
+                            ),
+                            number(
+                                Number::Y,
+                                gettext("Down"),
+                                String::new(),
+                                form.position.1,
+                                along,
+                            ),
+                        ],
+                    )
+                    .into(),
+                ])
+                .key("opens"),
+            section(gettext("Kept"))
+                .rows([
+                    flag(
+                        Flag::Maximized,
+                        gettext("Maximized"),
+                        String::new(),
+                        rule.maximized,
+                    ),
+                    flag(
+                        Flag::Above,
+                        gettext("Always on Top"),
+                        String::new(),
+                        rule.above,
+                    ),
+                    flag(
+                        Flag::Sticky,
+                        gettext("On Every Workspace"),
+                        String::new(),
+                        rule.sticky,
+                    ),
+                    number(
+                        Number::Opacity,
+                        gettext("Opacity"),
+                        gettext("Percent"),
+                        i32::try_from(rule.opacity).unwrap_or(100),
+                        Steps::new(10.0, 100.0, 5.0),
+                    ),
+                    either(
+                        ui,
+                        "rule:titlebar",
+                        gettext("Titlebar"),
+                        gettext("Always or never, the desktop draws the window's frame"),
+                        gettext("As the App Asks"),
+                        rule.titlebar,
+                        Message::Titlebar,
+                    ),
+                    either(
+                        ui,
+                        "rule:shadow",
+                        gettext("Shadow and Corners"),
+                        gettext("Always or never, the desktop rounds and shades it"),
+                        gettext("As the Window Looks"),
+                        rule.shadow,
+                        Message::Shadow,
+                    ),
+                ])
+                .key("kept"),
+            section(gettext("Privacy"))
+                .rows([flag(
+                    Flag::Hidden,
+                    gettext("Hidden From Screen Captures"),
+                    gettext("Black in screenshots, recordings and screen sharing"),
+                    rule.hidden_from_captures,
+                )])
+                .key("privacy"),
         ];
         let (title, confirm) = if form.editing.is_some() {
             (gettext("Edit Rule"), gettext("Save"))
@@ -722,7 +691,9 @@ impl Page for Rules {
                 confirm,
                 can_save(rule).then_some(Shown::WindowRules(Message::Save)),
             ),
-            preferences_page(groups).max_content_size(ui.dialog_room()),
+            sections(groups)
+                .scrolled()
+                .max_content_size(ui.dialog_room()),
         ))
     }
 }

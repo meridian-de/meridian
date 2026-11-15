@@ -14,8 +14,8 @@ use gio::prelude::*;
 use glib::{Variant, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Sender, View, Widget, WidgetLayout, WidgetLook, boxed_list, label, list_row,
-    preferences_group, style::DIM,
+    Align, Sender, View, Widget, WidgetLayout, WidgetLook, card_list, label, list_row, section,
+    style::DIM,
 };
 
 use crate::{privacy::Message, rows::row_button, window::Message as Shown};
@@ -358,14 +358,9 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
         .map(Into::into)
         .collect();
     let mut groups = vec![
-        preferences_group(
-            gettext("Keyrings"),
-            gettext(
+        section(gettext("Keyrings")).description(gettext(
                 "Each keyring keeps its passwords under a password of its own. The login keyring opens when you log in.",
-            ),
-            None,
-            (!keyrings.is_empty()).then(|| boxed_list(false, None, keyrings)),
-        )
+            )).contents((!keyrings.is_empty()).then(|| card_list(keyrings)))
         .key("keyrings"),
     ];
     let description = match (&read.saved, read.login_locked) {
@@ -382,13 +377,10 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
     };
     let saved: Vec<View<Shown>> = read.saved.iter().flatten().map(saved_row).collect();
     groups.push(
-        preferences_group(
-            gettext("Saved Passwords"),
-            description,
-            None,
-            (!saved.is_empty()).then(|| boxed_list(false, None, saved)),
-        )
-        .key("saved"),
+        section(gettext("Saved Passwords"))
+            .description(description)
+            .contents((!saved.is_empty()).then(|| card_list(saved)))
+            .key("saved"),
     );
     if !read.keys.is_empty() {
         let keys = read.keys.iter().map(|key| {
@@ -415,18 +407,13 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
                 .key(key.path.clone())
         });
         groups.push(
-            preferences_group(
-                gettext("SSH Keys"),
-                gettext(
+            section(gettext("SSH Keys")).description(gettext(
                     "The keys in your .ssh folder. Each is unlocked the first time ssh uses it, and stays unlocked until you log out or lock it here.",
-                ),
-                None,
-                [boxed_list(false, None, keys)],
-            )
+                )).rows(keys)
             .key("keys"),
         );
     }
-    groups
+    groups.into_iter().map(Into::into).collect()
 }
 
 fn saved_row(saved: &Saved) -> View<Shown> {

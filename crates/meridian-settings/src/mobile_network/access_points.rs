@@ -9,8 +9,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_modem::{AccessPoint, Sim};
 use meridian_toolkit::{
-    Secret, Sender, View, boxed_list, column, dialog, form_dialog, icon, list_row,
-    preferences_group, preferences_page, row,
+    Secret, Sender, View, card_list, column, dialog, form_dialog, icon, list_row, row, section,
+    sections,
 };
 
 use super::{DIALOG_WIDTH, secret_field, text_field};
@@ -286,26 +286,22 @@ impl AccessPoints {
         }
         let mut lists = Vec::new();
         if !rows.is_empty() {
-            lists.push(boxed_list(false, None, rows).key("points"));
+            lists.push(card_list(rows).key("points"));
         }
         lists.push(
-            boxed_list(
-                false,
+            card_list([button_row(
                 None,
-                [button_row(
-                    None,
-                    gettext("Add Access Point…"),
-                    told(Message::Add),
-                )],
-            )
+                gettext("Add Access Point…"),
+                told(Message::Add),
+            )])
             .key("add"),
         );
-        let content = preferences_page([preferences_group(
-            "",
-            gettext("What mobile data goes through to reach the internet"),
-            None,
-            [column(lists).spacing(12.0).into()],
-        )])
+        let content = sections([section("")
+            .description(gettext(
+                "What mobile data goes through to reach the internet",
+            ))
+            .content(column(lists).spacing(12.0))])
+        .scrolled()
         .max_content_size(ui.dialog_room());
         dialog(
             gettext("Access Points"),
@@ -356,12 +352,12 @@ impl AccessPoints {
                 false,
             ),
         ];
-        let content = preferences_page([preferences_group(
-            "",
-            gettext("As the operator gives them; most need the APN alone"),
-            None,
-            [boxed_list(false, None, rows)],
-        )])
+        let content = sections([section("")
+            .description(gettext(
+                "As the operator gives them; most need the APN alone",
+            ))
+            .rows(rows)])
+        .scrolled()
         .max_content_size(ui.dialog_room());
         let title = if form.editing.is_some() {
             gettext("Access Point")

@@ -7,9 +7,8 @@ use glib::Variant;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Align, Insets, IntoView, Paint, Sender, Steps, View, Widget, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, boxed_list, column, combo_row, entry, entry_row, icon, icon_button,
-    label, list_row, overlay, paint, preferences_group, row, slider, spin_button, spin_row,
-    switch_row,
+    WidgetLook, WidgetMaterial, column, combo_row, entry, entry_row, icon, icon_button, label,
+    list_row, overlay, paint, row, section, slider, spin_button, spin_row, switch_row,
 };
 
 use crate::window::{Message, Ui};
@@ -76,14 +75,14 @@ pub fn switch_between(
     .into()
 }
 
-/// A group of `rows` in a boxed list, under its `title` and `description`
+/// A section of `rows` on a card list, under its `title` and `description`
 /// where they are not empty.
 pub fn group(
     title: impl Into<String>,
     description: impl Into<String>,
     rows: impl IntoIterator<Item = impl IntoView<Message>>,
 ) -> View<Message> {
-    preferences_group(title, description, None, [boxed_list(false, None, rows)])
+    section(title).description(description).rows(rows).into()
 }
 
 /// A spin row over the number `key` holds, kept within `steps`.

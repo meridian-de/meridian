@@ -9,8 +9,8 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Answer, Sender, View, Widget, WidgetInput, WidgetLook, alert, boxed_list, gio_icon, icon,
-    list_row, preferences_group, preferences_groups, style::DISABLED,
+    Answer, Sender, View, Widget, WidgetInput, WidgetLook, alert, card_list, gio_icon, icon,
+    list_row, section, sections, style::DISABLED,
 };
 
 use crate::{
@@ -340,16 +340,14 @@ impl Page for Privacy {
             )
         };
         groups.push(
-            preferences_group(
-                gettext("Remembered Sharing"),
-                description,
-                None,
-                (!remembered.is_empty()).then(|| boxed_list(false, None, remembered)),
-            )
-            .key("remembered"),
+            section(gettext("Remembered Sharing"))
+                .description(description)
+                .contents((!remembered.is_empty()).then(|| card_list(remembered)))
+                .key("remembered")
+                .into(),
         );
         groups.extend(passwords::groups(&self.keyrings));
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

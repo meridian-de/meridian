@@ -205,12 +205,12 @@ fn layout(cited: &mut Cited) {
     );
     cited.value(
         "content-most",
-        "How wide a page's column of groups grows at most",
+        "How wide a page's column of sections grows at most",
         px(page::PAGE_MOST),
     );
     cited.value(
-        "group-spacing",
-        "Room between a page's groups, and at its top and bottom",
+        "section-spacing",
+        "Room between a page's sections, and at its top and bottom",
         px(page::PAGE_SPACING),
     );
     cited.value(
@@ -219,9 +219,9 @@ fn layout(cited: &mut Cited) {
         px(page::PAGE_SIDES),
     );
     cited.value(
-        "in-group-spacing",
-        "Room between what is in a group",
-        px(page::GROUP_SPACING),
+        "in-section-spacing",
+        "Room between what is in a section",
+        px(page::SECTION_SPACING),
     );
 }
 
@@ -277,7 +277,7 @@ fn roundness(cited: &mut Cited) {
         ("A dialog", dialog::SHEET_RADIUS),
         ("An alert", dialog::ALERT_RADIUS),
         ("A sheet along a window's bottom", dialog::BOTTOM_RADIUS),
-        ("A boxed list", control::LIST_RADIUS),
+        ("A card list", control::LIST_RADIUS),
         (
             "A large button rounded short of its ends",
             button::LARGE_RADIUS,
@@ -344,7 +344,7 @@ fn controls(cited: &mut Cited) {
     );
     cited.value(
         "list-radius",
-        "How round a boxed list's corners are",
+        "How round a card list's corners are",
         px(control::LIST_RADIUS),
     );
     cited.value("switch-knob", "A switch's knob", px(control::KNOB));
@@ -454,7 +454,7 @@ fn containers(cited: &mut Cited) {
     cited.value(
         "preferences-width",
         "How wide a dialog of settings is",
-        px(preferences::PREFERENCES_DIALOG_WIDTH),
+        px(preferences::SETTINGS_DIALOG_WIDTH),
     );
     cited.value(
         "alert-radius",
@@ -705,7 +705,7 @@ fn signals_and_surfaces(cited: &mut Cited, light: &Style, dark: &Style) {
                 (dark.card.background, dark.card.foreground),
             ),
             surface(
-                "Boxed list",
+                "Card list",
                 (light.list.background, light.list.foreground),
                 (dark.list.background, dark.list.foreground),
             ),
@@ -751,7 +751,7 @@ fn shades(cited: &mut Cited, light: &Style) {
             "State",
             "Control on a page",
             "Control on glass",
-            "Row of a boxed list",
+            "Row of a card list",
         ],
         &shades,
     );
@@ -876,7 +876,7 @@ fn glass(cited: &mut Cited, light: &Style, dark: &Style) {
 fn type_and_motion(cited: &mut Cited) {
     let fonts = [
         ("Body text", Font::BODY),
-        ("Headings, a group's title", Font::HEADING),
+        ("Headings, a section's title", Font::HEADING),
         ("A page's or a card's title", Font::TITLE),
         ("A root page's large title", Font::LARGE_TITLE),
         ("Captions, a row's subtitle", Font::SMALL),

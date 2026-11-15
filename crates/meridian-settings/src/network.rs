@@ -11,8 +11,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_modem::Gsm;
 use meridian_toolkit::{
-    Align, Sender, View, Widget, WidgetInput, WidgetLayout, boxed_list, icon, list_row,
-    preferences_group, preferences_groups, row, switch,
+    Align, Sender, View, Widget, WidgetInput, WidgetLayout, card_list, icon, list_row, row,
+    section, sections, switch,
 };
 
 use crate::{
@@ -291,36 +291,26 @@ impl Page for Network {
                     || !ui.modems().iter().any(|modem| modem.path == link.udi)
             })
             .collect();
-        let mut groups = Vec::new();
+        let mut groups: Vec<View<_>> = Vec::new();
         if let Some(behaviour) = &self.behaviour {
             groups.push(
-                preferences_group(
-                    "",
-                    "",
-                    None,
-                    [boxed_list(
-                        false,
-                        None,
-                        [rows::switch(
-                            behaviour,
-                            "airplane-mode",
-                            gettext("Airplane Mode"),
-                            gettext("Wi-Fi, Bluetooth and mobile networks off together"),
-                        )],
-                    )],
-                )
-                .key("airplane"),
+                section("")
+                    .rows([rows::switch(
+                        behaviour,
+                        "airplane-mode",
+                        gettext("Airplane Mode"),
+                        gettext("Wi-Fi, Bluetooth and mobile networks off together"),
+                    )])
+                    .key("airplane")
+                    .into(),
             );
         }
         if !links.is_empty() {
             groups.push(
-                preferences_group(
-                    "",
-                    "",
-                    None,
-                    [boxed_list(false, None, links.into_iter().map(link_row))],
-                )
-                .key("links"),
+                section("")
+                    .rows(links.into_iter().map(link_row))
+                    .key("links")
+                    .into(),
             );
         }
         if !snapshot.vpns.is_empty() || self.imports {
@@ -334,20 +324,22 @@ impl Page for Network {
                 .key("import")
             });
             groups.push(
-                preferences_group(
-                    gettext("VPN"),
-                    "",
-                    import,
+                match import {
+                    Some(import) => section(gettext("VPN")).suffix(import),
+                    None => section(gettext("VPN")),
+                }
+                .contents(
                     (!snapshot.vpns.is_empty())
-                        .then(|| boxed_list(false, None, snapshot.vpns.iter().map(vpn_row))),
+                        .then(|| card_list(snapshot.vpns.iter().map(vpn_row))),
                 )
-                .key("vpn"),
+                .key("vpn")
+                .into(),
             );
         }
         groups.extend(self.tailscale.group(ui));
         groups.extend(self.proxy.as_ref().map(|proxy| proxy.group(ui)));
         groups.extend(self.virtual_networks.group(ui));
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

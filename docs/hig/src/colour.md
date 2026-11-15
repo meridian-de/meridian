@@ -33,8 +33,8 @@ needs attention soon, and success what was done.
 
 {{#include values.txt:surfaces}}
 
-A window and its dialogs share a background. Boxed lists and cards stand on
-it, lighter in the light style and lifted by a lighter fill in the dark one.
+A window and its dialogs share a background. Card lists and other cards stand
+on it, lighter in the light style and lifted by a lighter fill in the dark one.
 A window's sidebar is a shade apart from its page.
 
 ## Quieter text
@@ -48,7 +48,7 @@ answer the pointer.
 
 A control is filled with a share of the colour drawn on it, and the share
 grows under the pointer and as it is pressed. A control set into glass is
-filled more lightly, for the glass to show through; a row of a boxed list is
+filled more lightly, for the glass to show through; a row of a card list is
 not filled at all until the pointer is over it:
 
 {{#include values.txt:control-shades}}

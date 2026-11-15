@@ -13,9 +13,9 @@ use glib::variant::ObjectPath;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{AccessPoint, Generation, Gsm, Modem, Network, State};
 use meridian_toolkit::{
-    Align, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, boxed_list,
-    combo_row, dialog, entry, entry_row, icon, label, list_row, password_entry, preferences_group,
-    preferences_groups, preferences_page, row, spinner, switch_row,
+    Align, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, combo_row, dialog,
+    entry, entry_row, icon, label, list_row, password_entry, row, section, sections, spinner,
+    switch_row,
 };
 
 use self::{access_points::AccessPoints, pin::Pins};
@@ -687,13 +687,9 @@ impl MobileNetwork {
                     .key(network.code.clone())
             })),
         }
-        let content = preferences_page([preferences_group(
-            "",
-            "",
-            None,
-            [boxed_list(false, None, rows)],
-        )])
-        .max_content_size(ui.dialog_room());
+        let content = sections([section("").rows(rows)])
+            .scrolled()
+            .max_content_size(ui.dialog_room());
         dialog(
             gettext("Operator"),
             DIALOG_WIDTH,
@@ -720,13 +716,11 @@ impl Page for MobileNetwork {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(modem) = self.modem(ui) else {
-            return preferences_groups([preferences_group(
-                gettext("Mobile Network"),
-                gettext("No modem"),
-                None,
-                None::<View<Shown>>,
-            )
-            .key("none")]);
+            return sections([section(gettext("Mobile Network"))
+                .description(gettext("No modem"))
+                .contents(None::<View<Shown>>)
+                .key("none")])
+            .into();
         };
         let gsm = self.gsm(modem);
         let mut groups = Vec::new();
@@ -735,7 +729,7 @@ impl Page for MobileNetwork {
         groups.push(Self::network_group(ui, modem, gsm.as_ref()).key("network"));
         groups.extend(Self::sim_group(ui, modem).map(|group| group.key("sim")));
         groups.extend(Self::details_group(modem).map(|group| group.key("details")));
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

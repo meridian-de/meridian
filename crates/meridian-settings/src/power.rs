@@ -8,9 +8,7 @@ use std::collections::HashMap;
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
-use meridian_toolkit::{
-    Sender, View, boxed_list, list_row, preferences_group, preferences_groups, radio, switch_row,
-};
+use meridian_toolkit::{Sender, View, list_row, radio, section, sections, switch_row};
 
 use crate::{
     rows::{Choice, choices, describe_seconds, follow, installed_settings, property_row, switch},
@@ -164,64 +162,45 @@ impl Page for Power {
                         .on_press(Shown::Power(Message::SetMode(mode)))
                         .key(mode)
                 });
-            groups.push(
-                preferences_group(
-                    gettext("Power Mode"),
-                    "",
-                    None,
-                    [boxed_list(false, None, rows)],
-                )
-                .key("mode"),
-            );
+            groups.push(section(gettext("Power Mode")).rows(rows).key("mode"));
         }
         if let Some(charge) = &self.battery {
             groups.push(
-                preferences_group(
-                    gettext("Battery"),
-                    "",
-                    None,
-                    [boxed_list(false, None, self.battery_rows(ui, charge))],
-                )
-                .key("battery"),
+                section(gettext("Battery"))
+                    .rows(self.battery_rows(ui, charge))
+                    .key("battery"),
             );
             if let Some(behaviour) = &self.behaviour {
                 groups.push(
-                    preferences_group(
-                        gettext("Low Battery"),
-                        gettext("While the computer runs on its battery"),
-                        None,
-                        [boxed_list(
-                            false,
-                            None,
-                            [
-                                choices(
-                                    ui,
-                                    behaviour,
-                                    "low-battery-level",
-                                    gettext("Low At"),
-                                    gettext("A notification warns of it"),
-                                    percentages(&LOW_LEVELS),
-                                    Some(describe_percentage),
-                                ),
-                                switch(
-                                    behaviour,
-                                    "low-battery-power-saver",
-                                    gettext("Power Saver When Low"),
-                                    gettext("Until the computer is plugged in"),
-                                ),
-                                choices(
-                                    ui,
-                                    behaviour,
-                                    "critical-battery-level",
-                                    gettext("Critical At"),
-                                    gettext("A notification warns again"),
-                                    percentages(&CRITICAL_LEVELS),
-                                    Some(describe_percentage),
-                                ),
-                            ],
-                        )],
-                    )
-                    .key("low"),
+                    section(gettext("Low Battery"))
+                        .description(gettext("While the computer runs on its battery"))
+                        .rows([
+                            choices(
+                                ui,
+                                behaviour,
+                                "low-battery-level",
+                                gettext("Low At"),
+                                gettext("A notification warns of it"),
+                                percentages(&LOW_LEVELS),
+                                Some(describe_percentage),
+                            ),
+                            switch(
+                                behaviour,
+                                "low-battery-power-saver",
+                                gettext("Power Saver When Low"),
+                                gettext("Until the computer is plugged in"),
+                            ),
+                            choices(
+                                ui,
+                                behaviour,
+                                "critical-battery-level",
+                                gettext("Critical At"),
+                                gettext("A notification warns again"),
+                                percentages(&CRITICAL_LEVELS),
+                                Some(describe_percentage),
+                            ),
+                        ])
+                        .key("low"),
                 );
             }
         }
@@ -232,25 +211,17 @@ impl Page for Power {
                 &[60, 120, 180, 240, 300, 480, 600, 720, 900, 0]
             };
             groups.push(
-                preferences_group(
-                    gettext("Screen"),
-                    "",
-                    None,
-                    [boxed_list(
-                        false,
-                        None,
-                        [choices(
-                            ui,
-                            session,
-                            "idle-delay",
-                            gettext("Blank Screen Delay"),
-                            gettext("How long without input before the screen turns off"),
-                            seconds(delays),
-                            Some(describe_seconds),
-                        )],
-                    )],
-                )
-                .key("blank"),
+                section(gettext("Screen"))
+                    .rows([choices(
+                        ui,
+                        session,
+                        "idle-delay",
+                        gettext("Blank Screen Delay"),
+                        gettext("How long without input before the screen turns off"),
+                        seconds(delays),
+                        Some(describe_seconds),
+                    )])
+                    .key("blank"),
             );
         }
         if let Some(behaviour) = &self.behaviour {
@@ -277,62 +248,45 @@ impl Page for Power {
                 Some(describe_seconds),
             ));
             groups.push(
-                preferences_group(
-                    gettext("Automatic Suspend"),
-                    gettext("How long without input before the computer suspends"),
-                    None,
-                    [boxed_list(false, None, rows)],
-                )
-                .key("suspend"),
+                section(gettext("Automatic Suspend"))
+                    .description(gettext(
+                        "How long without input before the computer suspends",
+                    ))
+                    .rows(rows)
+                    .key("suspend"),
             );
             // A phone's or a tablet's button turns the screen off and on.
             if meridian_device::Device::current().handheld() {
                 groups.push(
-                    preferences_group(
-                        "",
-                        "",
-                        None,
-                        [boxed_list(
-                            false,
-                            None,
-                            [switch(
-                                behaviour,
-                                "double-tap-to-wake",
-                                gettext("Double Tap to Wake"),
-                                gettext("Two quick taps on the dark screen turn it on"),
-                            )],
-                        )],
-                    )
-                    .key("wake"),
+                    section("")
+                        .rows([switch(
+                            behaviour,
+                            "double-tap-to-wake",
+                            gettext("Double Tap to Wake"),
+                            gettext("Two quick taps on the dark screen turn it on"),
+                        )])
+                        .key("wake"),
                 );
             } else {
                 groups.push(
-                    preferences_group(
-                        "",
-                        "",
-                        None,
-                        [boxed_list(
-                            false,
+                    section("")
+                        .rows([choices(
+                            ui,
+                            behaviour,
+                            "power-button",
+                            gettext("Power Button"),
+                            gettext("What pressing it does"),
+                            vec![
+                                Choice::new("power-off", gettext("Power Off")),
+                                Choice::new("suspend", gettext("Suspend")),
+                            ],
                             None,
-                            [choices(
-                                ui,
-                                behaviour,
-                                "power-button",
-                                gettext("Power Button"),
-                                gettext("What pressing it does"),
-                                vec![
-                                    Choice::new("power-off", gettext("Power Off")),
-                                    Choice::new("suspend", gettext("Suspend")),
-                                ],
-                                None,
-                            )],
-                        )],
-                    )
-                    .key("button"),
+                        )])
+                        .key("button"),
                 );
             }
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 }
 

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, ngettext_f};
-use meridian_toolkit::{Sender, View, combo_row, preferences_groups};
+use meridian_toolkit::{Sender, View, combo_row, sections};
 
 use crate::{
     rows::{Choice, choices, group, installed_settings, scale, switch, switch_between},
@@ -153,7 +153,7 @@ impl Page for Mouse {
                 .key("touchpad"),
             );
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 }
 

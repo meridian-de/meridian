@@ -26,7 +26,7 @@ pub const ON_SIDEBAR: Paint = Paint::styled(|style| Paint::Color(style.sidebar.f
 /// The line along a sidebar's side.
 pub const SIDEBAR_RIM: Paint = Paint::styled(|style| Paint::Color(style.sidebar.rim));
 
-/// A boxed list's rows, and the line between two.
+/// A card list's rows, and the line between two.
 pub const LIST: Paint = Paint::styled(|style| Paint::Color(style.list.background));
 pub const ON_LIST: Paint = Paint::styled(|style| Paint::Color(style.list.foreground));
 pub const LIST_SEPARATOR: Paint = Paint::styled(|style| Paint::Color(style.list.separator));
@@ -79,7 +79,7 @@ pub const GLASS_CONTROL_PRESSED: Paint =
 
 /// A row of a list under the pointer.
 pub const ROW_HOVER: Paint = Paint::styled(|style| Paint::Foreground(style.row_hover()));
-/// A row of a boxed list that does something, under the pointer and
+/// A row of a card list that does something, under the pointer and
 /// pressed.
 pub const LIST_ROW_HOVER: Paint = Paint::styled(|style| Paint::Foreground(style.list_row().hover));
 pub const LIST_ROW_PRESSED: Paint =

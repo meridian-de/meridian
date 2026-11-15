@@ -7,8 +7,8 @@ use std::rc::Rc;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_modem::{Lock, Modem};
 use meridian_toolkit::{
-    Align, Answer, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, boxed_list,
-    form_dialog, list_row, preferences_group, preferences_page,
+    Align, Answer, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, form_dialog, list_row,
+    section, sections,
 };
 
 use super::{DIALOG_WIDTH, ask_modem, secret_field};
@@ -237,13 +237,9 @@ impl Pins {
                 false,
             ),
         ];
-        let content = preferences_page([preferences_group(
-            "",
-            description,
-            None,
-            [boxed_list(false, None, rows)],
-        )])
-        .max_content_size(ui.dialog_room());
+        let content = sections([section("").description(description).rows(rows)])
+            .scrolled()
+            .max_content_size(ui.dialog_room());
         Some(form_dialog(
             title,
             DIALOG_WIDTH,
@@ -292,16 +288,11 @@ pub fn locked_group(modem: &Modem) -> Option<View<Shown>> {
             .align(Align::Center, Align::Center)
             .key("unlock")
     });
-    Some(preferences_group(
-        "",
-        "",
-        None,
-        [boxed_list(
-            false,
-            None,
-            [list_row(title).subtitle(subtitle).suffixes(unlock)],
-        )],
-    ))
+    Some(
+        section("")
+            .rows([list_row(title).subtitle(subtitle).suffixes(unlock)])
+            .into(),
+    )
 }
 
 fn ask_pin(heading: String, body: String, answer: String, told: fn(Secret) -> Message) -> Shown {

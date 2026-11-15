@@ -8,7 +8,7 @@ use glib::Variant;
 use meridian_i18n::gettext;
 use meridian_keyring::sys::Locked;
 use meridian_toolkit::{
-    Insets, Secret, View, Widget, WidgetInput, WidgetLayout, boxed_list, column, paint, switch_row,
+    Insets, Secret, View, Widget, WidgetInput, WidgetLayout, card_list, column, paint, switch_row,
 };
 
 use crate::overlay::{
@@ -219,7 +219,7 @@ impl Dialog {
                 },
             )
         };
-        let mut lists = Vec::new();
+        let mut lists: Vec<View<_>> = Vec::new();
         if form.kind == Some(Kind::Password) {
             let mut rows = vec![row(Field::Password, gettext("Password"), &form.password)];
             if let Some(confirmation) = &form.confirmation {
@@ -229,16 +229,23 @@ impl Dialog {
                     confirmation,
                 ));
             }
-            lists.push(boxed_list(true, Some(LIST_RADIUS), rows).key("passwords"));
+            lists.push(
+                card_list(rows)
+                    .on_glass()
+                    .radius(LIST_RADIUS)
+                    .key("passwords")
+                    .into(),
+            );
         }
         if let Some((choice, on)) = &form.choice {
             lists.push(
-                boxed_list(
-                    true,
-                    Some(LIST_RADIUS),
-                    [switch_row(choice.clone(), *on, to.said(Said::Flipped)).enabled(sensitive)],
-                )
-                .key("choice"),
+                card_list([
+                    switch_row(choice.clone(), *on, to.said(Said::Flipped)).enabled(sensitive)
+                ])
+                .on_glass()
+                .radius(LIST_RADIUS)
+                .key("choice")
+                .into(),
             );
         }
         lists

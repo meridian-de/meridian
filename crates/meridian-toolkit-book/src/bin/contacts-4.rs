@@ -2,9 +2,9 @@
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{
     About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
-    Page, Program, Sender, Surface, View, WindowOptions, avatar, boxed_list, button, column, entry,
-    entry_row, icon_button, index_bar, list_row, overlay, preferences_group, preferences_groups,
-    scroll, search_entry, status_page,
+    Page, Program, Sender, Surface, View, WindowOptions, avatar, button, card_list, column, entry,
+    entry_row, icon_button, index_bar, list_row, overlay, scroll, search_entry, section, sections,
+    status_page,
 };
 
 const ID: &str = "com.example.AddressBook";
@@ -194,9 +194,11 @@ impl AddressBook {
         let letters: Vec<String> = sections.iter().map(|(letter, _)| letter.clone()).collect();
         // ANCHOR: groups
         let (jumped, jumps) = &self.jumped;
-        let groups = column(sections.into_iter().map(|(letter, rows)| {
-            preferences_group(letter.clone(), "", None, [boxed_list(false, None, rows)]).key(letter)
-        }))
+        let groups = column(
+            sections
+                .into_iter()
+                .map(|(letter, rows)| section(letter.clone()).rows(rows).key(letter)),
+        )
         .spacing(18.0)
         .margin(Insets {
             top: 0.0,
@@ -225,9 +227,9 @@ impl AddressBook {
 // ANCHOR: details
 fn details(contact: &Contact) -> Page<Message> {
     let phone = list_row(contact.phone.clone()).subtitle("Mobile");
-    let content = preferences_groups([
+    let content = sections([
         avatar(96.0, &contact.name, None).align(Align::Center, Align::Start),
-        preferences_group("Phone", "", None, [boxed_list(false, None, [phone])]),
+        section("Phone").rows([phone]).into(),
     ]);
     Page::scrolled(content)
         .title(contact.name.clone())
@@ -290,7 +292,7 @@ impl Draft {
             .suggested()
             .on_press(Message::Save)
             .enabled(!self.name.trim().is_empty());
-        let page = Page::scrolled(preferences_groups([boxed_list(false, None, rows)])).title(title);
+        let page = Page::scrolled(sections([card_list(rows)])).title(title);
         let page = if narrow {
             page
         } else {

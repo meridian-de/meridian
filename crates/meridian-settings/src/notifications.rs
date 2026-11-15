@@ -10,8 +10,7 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
-    Sender, View, boxed_list, expander_row, gio_icon, list_row, preferences_group,
-    preferences_groups, switch_row,
+    Sender, View, expander_row, gio_icon, list_row, section, sections, switch_row,
 };
 
 use crate::{
@@ -110,7 +109,7 @@ impl Page for Notifications {
 
     fn view(&self, ui: &Ui) -> View<Message> {
         let Some(notifications) = &self.notifications else {
-            return preferences_groups([]);
+            return sections(Vec::<View<_>>::new()).into();
         };
         let quiet = notifications.boolean("show-banners");
         let mut rows: Vec<View<Message>> = self
@@ -186,16 +185,14 @@ impl Page for Notifications {
             let own = self.own.as_ref();
             let apps = self.apps.iter().map(|app| app_row(ui, app, own));
             groups.push(
-                preferences_group(
-                    gettext("Apps"),
-                    gettext("Each app that has sent a notification"),
-                    None,
-                    [boxed_list(false, None, apps)],
-                )
-                .key("apps"),
+                section(gettext("Apps"))
+                    .description(gettext("Each app that has sent a notification"))
+                    .rows(apps)
+                    .key("apps")
+                    .into(),
             );
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 }
 

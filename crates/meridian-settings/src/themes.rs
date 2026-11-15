@@ -7,8 +7,8 @@ use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, cursor_themes, folders, gtk_themes, icon_themes};
 use meridian_toolkit::{
     Align, Image, Insets, Paint, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, boxed_list, column, image, label, lazy_grid, overlay, paint, preferences_group,
-    preferences_groups, row, style::DISABLED,
+    WidgetLook, column, image, label, lazy_grid, overlay, paint, row, section, sections,
+    style::DISABLED,
 };
 
 use crate::{
@@ -186,7 +186,7 @@ impl Page for Themes {
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(interface) = &self.interface else {
-            return preferences_groups([]);
+            return sections(Vec::<View<_>>::new()).into();
         };
         let listed = |themes: Option<&Vec<Theme>>| {
             themes
@@ -205,30 +205,22 @@ impl Page for Themes {
                     row.enabled(false).opacity(DISABLED)
                 }
             };
-        let themes = preferences_group(
-            "",
-            "",
-            None,
-            [boxed_list(
-                false,
-                None,
-                [
-                    row_of(
-                        "icon-theme",
-                        gettext("Icons"),
-                        String::new(),
-                        found.map(|found| &found.icons),
-                    ),
-                    row_of(
-                        "gtk-theme",
-                        gettext("GTK 3 Apps"),
-                        gettext("Newer apps keep their own look"),
-                        found.map(|found| &found.gtk),
-                    ),
-                ],
-            )],
-        )
-        .key("themes");
+        let themes = section("")
+            .rows([
+                row_of(
+                    "icon-theme",
+                    gettext("Icons"),
+                    String::new(),
+                    found.map(|found| &found.icons),
+                ),
+                row_of(
+                    "gtk-theme",
+                    gettext("GTK 3 Apps"),
+                    gettext("Newer apps keep their own look"),
+                    found.map(|found| &found.gtk),
+                ),
+            ])
+            .key("themes");
         let (light, dark) = self.kept(interface);
         let differ = light != dark;
         let chosen = if self.dark.editing_dark(differ) == Some(true) {
@@ -273,20 +265,19 @@ impl Page for Themes {
         .fit_columns(2, 8)
         .spacing(TILE_SPACING)
         .arrow_navigation();
-        let cursor = preferences_group(
-            gettext("Cursor"),
-            "",
-            self.dark.styles(
-                differ,
-                [
-                    gettext("The cursor of the light style"),
-                    gettext("The cursor of the dark style"),
-                ],
-                |dark| Shown::Themes(Message::Shown(dark)),
-            ),
-            [grid.key("cursors").into()],
-        )
-        .key("cursor");
+        let cursor = section(gettext("Cursor"));
+        let cursor = match self.dark.styles(
+            differ,
+            [
+                gettext("The cursor of the light style"),
+                gettext("The cursor of the dark style"),
+            ],
+            |dark| Shown::Themes(Message::Shown(dark)),
+        ) {
+            Some(styles) => cursor.suffix(styles),
+            None => cursor,
+        };
+        let cursor = cursor.content(grid.key("cursors")).key("cursor");
         let mut size_rows = Vec::new();
         if self.appearance.is_some() {
             size_rows.push(
@@ -322,8 +313,7 @@ impl Page for Themes {
                 )
             }),
         ));
-        let sizes =
-            preferences_group("", "", None, [boxed_list(false, None, size_rows)]).key("size");
-        preferences_groups([themes, cursor, sizes])
+        let sizes = section("").rows(size_rows).key("size");
+        sections([themes, cursor, sizes]).into()
     }
 }

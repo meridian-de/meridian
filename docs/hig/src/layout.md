@@ -20,15 +20,15 @@ page instead of standing beside it.
 
 ## A page's column
 
-On a wide window, a page's content does not stretch across it: groups of
+On a wide window, a page's content does not stretch across it: sections of
 settings, a form or a contact's details stand in a column that grows to
 {{#include values.txt:content-most}} at most and stays in the middle. On a
 narrow window the column takes the whole width, less
 {{#include values.txt:page-sides}} at each side.
 
-Groups stand {{#include values.txt:group-spacing}} apart, with the same room
-at the page's top and bottom; what is inside a group, its title, its
-description and its list, stands {{#include values.txt:in-group-spacing}}
+Sections stand {{#include values.txt:section-spacing}} apart, with the same
+room at the page's top and bottom; what is inside a section, its title, its
+description and its list, stands {{#include values.txt:in-section-spacing}}
 apart.
 
 ## Roundness

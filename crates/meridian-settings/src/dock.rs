@@ -5,8 +5,8 @@ use gio::prelude::*;
 use meridian_applets::Lane;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
-    Sender, View, Widget, WidgetInput, WidgetLook, boxed_list, list_row, preferences_group,
-    preferences_groups, style::DISABLED,
+    Sender, View, Widget, WidgetInput, WidgetLook, card_list, list_row, section, sections,
+    style::DISABLED,
 };
 
 use crate::{
@@ -109,7 +109,7 @@ impl Page for Dock {
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(dock) = &self.dock else {
-            return preferences_groups(Vec::new());
+            return sections(Vec::<View<_>>::new()).into();
         };
         let hiding = meridian_device::value(dock, "visibility");
         let hiding = hiding.str().unwrap_or_default();
@@ -210,13 +210,8 @@ impl Page for Dock {
             .key("dock"),
         ];
         groups.push(
-            preferences_group(
-                gettext("Applets"),
-                gettext("Everything on the dock, in order. Drag one to move it, within its part or to another."),
-                Some(self.applets.reset_button()),
-                [],
-            )
-            .key("applets"),
+            section(gettext("Applets")).description(gettext("Everything on the dock, in order. Drag one to move it, within its part or to another.")).suffix(self.applets.reset_button())
+            .key("applets").into(),
         );
         let titles = [gettext("Start"), gettext("Center"), gettext("End")];
         let lanes = Lane::ALL
@@ -224,15 +219,12 @@ impl Page for Dock {
             .zip(self.applets.groups(ui))
             .zip(titles)
             .map(|((lane, rows), title)| {
-                let content = (!rows.is_empty()).then(|| boxed_list(false, None, rows));
-                let lane_group = preferences_group(
-                    title,
-                    "",
-                    Some(self.applets.add_button(Some(lane))),
-                    content,
-                );
+                let content = (!rows.is_empty()).then(|| card_list(rows));
+                let lane_group = section(title)
+                    .suffix(self.applets.add_button(Some(lane)))
+                    .contents(content);
                 self.applets
-                    .placed_group(lane.index(), lane_group)
+                    .placed_group(lane.index(), lane_group.into())
                     .key(("lane", lane.index()))
             })
             .collect();
@@ -280,16 +272,14 @@ impl Page for Dock {
                 .key("add-folder"),
             );
             groups.push(
-                preferences_group(
-                    gettext("Folders"),
-                    gettext("Folders dropped on the dock are listed here too"),
-                    None,
-                    [boxed_list(false, None, rows)],
-                )
-                .key("folders"),
+                section(gettext("Folders"))
+                    .description(gettext("Folders dropped on the dock are listed here too"))
+                    .rows(rows)
+                    .key("folders")
+                    .into(),
             );
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

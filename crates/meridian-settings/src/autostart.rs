@@ -12,8 +12,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, boxed_list, column, dialog, gio_icon, icon, label, list_row, overlay,
-    preferences_group, preferences_groups, row, scroll, search_entry, switch,
+    WidgetLayout, WidgetLook, card_list, column, dialog, gio_icon, icon, label, list_row, overlay,
+    row, scroll, search_entry, section, sections, switch,
 };
 
 use crate::{
@@ -213,27 +213,26 @@ impl Page for Autostart {
             gettext("Apps started each time you log in")
         };
         let rows = |entries: Vec<&Entry>| {
-            (!entries.is_empty())
-                .then(|| boxed_list(false, None, entries.into_iter().map(entry_row)))
+            (!entries.is_empty()).then(|| card_list(entries.into_iter().map(entry_row)))
         };
         let mut groups = vec![
-            preferences_group(gettext("Added by You"), description, Some(add), rows(added))
+            section(gettext("Added by You"))
+                .description(description)
+                .suffix(add)
+                .contents(rows(added))
                 .key("added"),
         ];
         if !system.is_empty() {
             groups.push(
-                preferences_group(
-                    gettext("From Installed Apps"),
-                    gettext(
+                section(gettext("From Installed Apps"))
+                    .description(gettext(
                         "What apps and the system start at login, turned off here for you alone",
-                    ),
-                    None,
-                    rows(system),
-                )
-                .key("system"),
+                    ))
+                    .contents(rows(system))
+                    .key("system"),
             );
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

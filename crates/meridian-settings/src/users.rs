@@ -11,8 +11,8 @@ use meridian_dm::pin;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, alert,
-    avatar, boxed_list, entry, entry_row, form_dialog, list_row, password_entry, preferences_group,
-    preferences_groups, preferences_page, switch, switch_row,
+    avatar, entry, entry_row, form_dialog, list_row, password_entry, section, sections, switch,
+    switch_row,
 };
 use zeroize::Zeroizing;
 
@@ -708,13 +708,10 @@ impl Users {
             )
             .key("add"),
         );
-        preferences_group(
-            gettext("Other Accounts"),
-            "",
-            None,
-            [boxed_list(false, None, rows)],
-        )
-        .key("others")
+        section(gettext("Other Accounts"))
+            .rows(rows)
+            .key("others")
+            .into()
     }
 
     fn pin_form(ui: &Ui, form: &PinForm, changing: bool) -> View<Shown> {
@@ -904,13 +901,9 @@ fn form_view(
     rows: Vec<View<Shown>>,
     ready: bool,
 ) -> View<Shown> {
-    let content = preferences_page([preferences_group(
-        "",
-        about,
-        None,
-        [boxed_list(false, None, rows)],
-    )])
-    .max_content_size(ui.dialog_room());
+    let content = sections([section("").description(about).rows(rows)])
+        .scrolled()
+        .max_content_size(ui.dialog_room());
     form_dialog(
         title,
         DIALOG_WIDTH,
@@ -1000,31 +993,26 @@ impl Page for Users {
     }
 
     fn view(&self, ui: &Ui) -> View<Shown> {
-        let mut groups = vec![
-            preferences_group(
-                gettext("Your Account"),
-                "",
-                None,
-                [boxed_list(false, None, self.own_rows(ui))],
-            )
-            .key("account"),
+        let mut groups: Vec<View<_>> = vec![
+            section(gettext("Your Account"))
+                .rows(self.own_rows(ui))
+                .key("account")
+                .into(),
         ];
         let pins = self.pin_rows();
         if !pins.is_empty() {
             groups.push(
-                preferences_group(
-                    gettext("PIN"),
-                    gettext("Unlocks the screen in place of the password"),
-                    None,
-                    [boxed_list(false, None, pins)],
-                )
-                .key("pin"),
+                section(gettext("PIN"))
+                    .description(gettext("Unlocks the screen in place of the password"))
+                    .rows(pins)
+                    .key("pin")
+                    .into(),
             );
         }
         if self.administrator() {
             groups.push(self.others());
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

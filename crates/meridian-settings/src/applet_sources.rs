@@ -12,8 +12,8 @@ use meridian_applets::{
 };
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Answer, Sender, Side, View, Widget, WidgetLayout, boxed_list, icon, list_row, popover_menu,
-    preferences_group, spinner,
+    Answer, Sender, Side, View, Widget, WidgetLayout, card_list, icon, list_row, popover_menu,
+    section, spinner,
 };
 
 use crate::{
@@ -327,13 +327,14 @@ impl Sources {
                 )
                 .on_popover_dismissed(Shown::Dismiss);
         }
-        preferences_group(
-            gettext("Sources"),
-            gettext("Where applets are found besides the applets folder in your data folder"),
-            Some(add.key("add-source")),
-            (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
-        )
-        .key("sources")
+        section(gettext("Sources"))
+            .description(gettext(
+                "Where applets are found besides the applets folder in your data folder",
+            ))
+            .suffix(add.key("add-source"))
+            .contents((!rows.is_empty()).then(|| card_list(rows)))
+            .key("sources")
+            .into()
     }
 }
 

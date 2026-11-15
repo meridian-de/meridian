@@ -4,7 +4,7 @@
 use meridian_displays::arrangement::Setup;
 use meridian_toolkit::{
     Align, Drag, DragPhase, Insets, Placed, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
-    boxed_list, empty, label, overlay, paint,
+    card_list, empty, label, overlay, paint,
 };
 
 use crate::window::Message as Shown;
@@ -221,13 +221,10 @@ impl Arrangement {
                     .key(("display", setup.head.name.clone())),
             );
         }
-        boxed_list(
-            false,
-            None,
-            [overlay(displays)
-                .min_size(0.0, HEIGHT)
-                .on_placed(move |placed| told(Message::Placed(placed)))],
-        )
+        card_list([overlay(displays)
+            .min_size(0.0, HEIGHT)
+            .on_placed(move |placed| told(Message::Placed(placed)))])
+        .into()
     }
 }
 

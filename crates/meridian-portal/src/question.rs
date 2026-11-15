@@ -11,8 +11,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, Context, Display, Font, Insets, Keysym, Surface, View, Widget,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WindowOptions, boxed_list, button,
-    check, column, combo_row, icon, label, list_row, overlay, radio, row, scroll,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WindowOptions, button, card_list, check,
+    column, combo_row, icon, label, list_row, overlay, radio, row, scroll,
     style::{DIM, Style},
     switch, switch_row, window,
 };
@@ -373,7 +373,7 @@ impl Card {
             content.push(label(self.body.clone()).font(Font::BODY).centered().into());
         }
         if !self.choices.is_empty() {
-            content.push(boxed_list(true, None, self.choice_rows()));
+            content.push(card_list(self.choice_rows()).on_glass().into());
         }
         match &self.extra {
             Extra::Nothing => {}
@@ -384,7 +384,7 @@ impl Card {
                         .map_or_else(|| label(gettext("No shortcut")).opacity(DIM), label);
                     list_row(description.clone()).suffix(keys)
                 });
-                content.push(boxed_list(true, None, rows));
+                content.push(card_list(rows).on_glass().into());
             }
             Extra::Sources(sources) => content.extend(self.sources(sources)),
         }
@@ -495,14 +495,14 @@ impl Card {
                 None => groups.push((source.group.clone(), vec![line.into()])),
             }
         }
-        let mut shown = Vec::new();
+        let mut shown: Vec<View<_>> = Vec::new();
         if !groups.is_empty() {
             let lists = groups.into_iter().map(|(group, lines)| {
                 column![
                     label(group)
                         .font(Font::HEADING)
                         .align(Align::Start, Align::Center),
-                    boxed_list(true, None, lines),
+                    card_list(lines).on_glass(),
                 ]
                 .spacing(6.0)
             });
@@ -515,15 +515,13 @@ impl Card {
         }
         if let Some(meaning) = &sources.remember {
             shown.push(
-                boxed_list(
-                    true,
-                    None,
-                    [list_row(gettext("Remember this selection"))
-                        .subtitle(meaning.clone())
-                        .suffix(switch(self.remembered))
-                        .on_press(Message::Remember(id))],
-                )
-                .key("remember"),
+                card_list([list_row(gettext("Remember this selection"))
+                    .subtitle(meaning.clone())
+                    .suffix(switch(self.remembered))
+                    .on_press(Message::Remember(id))])
+                .on_glass()
+                .key("remember")
+                .into(),
             );
         }
         shown

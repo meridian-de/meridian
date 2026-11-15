@@ -32,10 +32,10 @@ Meridian's widgets are drawn with, so the two never differ.
 | `page-least` | 400 px | How wide a page stays beside a docked info sidebar |
 | `corner-room` | 8 px | How far what floats in a window's corner is from it |
 | `capsule-room` | 3 px | Room inside a capsule round its buttons |
-| `content-most` | 600 px | How wide a page's column of groups grows at most |
-| `group-spacing` | 24 px | Room between a page's groups, and at its top and bottom |
+| `content-most` | 600 px | How wide a page's column of sections grows at most |
+| `section-spacing` | 24 px | Room between a page's sections, and at its top and bottom |
 | `page-sides` | 12 px | Room at a narrow page's sides |
-| `in-group-spacing` | 6 px | Room between what is in a group |
+| `in-section-spacing` | 6 px | Room between what is in a section |
 | `panel-row-sides` | 13 px | Room at the ends of the side panel's top row |
 | `sidebar-slide` | the quick spring, 200 ms | The spring the sidebars slide and fade on |
 | `button-sides` | 10 px | Room beside a button's words |
@@ -43,7 +43,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `row` | 50 px | How tall a row is at least |
 | `row-sides` | 14 px | Room at a row's sides |
 | `row-spacing` | 12 px | Room between what is side by side in a row |
-| `list-radius` | 12 px | How round a boxed list's corners are |
+| `list-radius` | 12 px | How round a card list's corners are |
 | `switch-knob` | 20 px | A switch's knob |
 | `switch-inset` | 3 px | How far a switch's knob is inside its track |
 | `check` | 20 px | A check box or a radio |

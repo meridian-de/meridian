@@ -6,10 +6,9 @@ use meridian_text::Font;
 
 use crate::{
     WidgetLayout, WidgetLook, accelerator,
-    controls::boxed_list,
     dialog::dialog,
     i18n::gettext,
-    preferences::preferences_group,
+    preferences::section,
     rows::list_row,
     style::DIM,
     view::{Align, Axis, BoxShadow, Insets, Paint, View, Widget, column, label, row, scroll},
@@ -82,19 +81,13 @@ fn keycap<M>(key: String) -> View<M> {
 /// closing it telling `close`.
 #[track_caller]
 pub fn shortcuts_dialog<M: Clone + 'static>(sections: &[ShortcutSection], close: M) -> View<M> {
-    let groups = sections.iter().enumerate().map(|(at, section)| {
-        let rows = section.shortcuts.iter().map(|(what, accelerators)| {
+    let groups = sections.iter().enumerate().map(|(at, shortcuts)| {
+        let rows = shortcuts.shortcuts.iter().map(|(what, accelerators)| {
             list_row(what.clone())
                 .suffix(keycaps(accelerators))
                 .key(what.clone())
         });
-        preferences_group(
-            section.title.clone(),
-            "",
-            None,
-            [boxed_list(false, None, rows)],
-        )
-        .key(at)
+        section(shortcuts.title.clone()).rows(rows).key(at)
     });
     let content = scroll(
         Axis::Down,

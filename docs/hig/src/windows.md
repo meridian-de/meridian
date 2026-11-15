@@ -24,7 +24,7 @@ one keeps its fill. The toolbar can hold a view switcher in its middle.
 
 A page that scrolls starts its content clear of the toolbar, and what
 scrolls under the toolbar fades in over
-{{#include values.txt:toolbar-fade}}. A group's header can stay pinned under
+{{#include values.txt:toolbar-fade}}. A section's header can stay pinned under
 the toolbar while its rows are still in sight. Each page keeps where it was
 scrolled to.
 

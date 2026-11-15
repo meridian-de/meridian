@@ -161,7 +161,7 @@ pub fn index_bar<M: 'static>(
 }
 
 /// A section of a long list, as the contacts under one letter: `title`
-/// over `rows` in a boxed list. Its heading stays at the top of the list
+/// over `rows` in a card list. Its heading stays at the top of the list
 /// as the list scrolls, on the window's own color so the rows going by
 /// under it are hidden, until the section's last row goes past it.
 #[track_caller]
@@ -176,17 +176,17 @@ pub fn list_section<M: 'static>(
             .ellipsize()
             .align(Align::Start, Align::Center)
             .margin(Insets {
-                bottom: crate::preferences::GROUP_SPACING,
+                bottom: crate::preferences::SECTION_SPACING,
                 ..Insets::default()
             })
     ]
     .min_size(
         0.0,
-        crate::preferences::SINGLE_LINE_HEADER + crate::preferences::GROUP_SPACING,
+        crate::preferences::SINGLE_LINE_HEADER + crate::preferences::SECTION_SPACING,
     )
     .background(paint::WINDOW)
     .sticky();
-    crate::column![heading, crate::boxed_list(false, None, rows)]
+    crate::column![heading, crate::card_list(rows)]
         .role(Role::Group)
         .accessible_name(title)
         .into()

@@ -554,7 +554,7 @@ impl Style {
         0.06
     }
 
-    /// The shades of a row in a boxed list that does something pressed.
+    /// The shades of a row in a card list that does something pressed.
     pub fn list_row(&self) -> Shades {
         Shades {
             fill: 0.0,

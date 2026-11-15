@@ -11,8 +11,8 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Insets, Paint, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, alert, boxed_list, column, empty, gio_icon, icon, label, level_bar, list_row,
-    overlay, paint, preferences_group, preferences_groups, row, style::DIM, switch_row,
+    WidgetLook, alert, card_list, column, empty, gio_icon, icon, label, level_bar, list_row,
+    overlay, paint, row, section, sections, style::DIM, switch_row,
 };
 
 use crate::{
@@ -107,30 +107,25 @@ impl Page for ScreenTime {
 
     fn view(&self, _: &Ui) -> View<Shown> {
         let Some(behaviour) = &self.behaviour else {
-            return preferences_groups([]);
+            return sections(Vec::<View<_>>::new()).into();
         };
         let kept = behaviour.boolean("screen-time");
-        let mut groups = vec![
-            preferences_group(
-                "",
-                "",
-                None,
-                [boxed_list(false,
-                    None,
-                    [switch_row(gettext("Keep Screen Time"), kept, Shown::ScreenTime(Message::Keep(!kept))).subtitle(gettext(
+        let mut groups: Vec<View<_>> = vec![
+            section("").rows([switch_row(gettext("Keep Screen Time"), kept, Shown::ScreenTime(Message::Keep(!kept))).subtitle(gettext(
                             "How long the screen is on each day and each app is in front, kept on this computer for four weeks, and forgotten when turned off",
-                        ))],
-                )],
-            )
-            .key("keep"),
+                        ))])
+            .key("keep").into(),
         ];
         if kept {
             groups.push(
-                preferences_group(gettext("Last Seven Days"), "", None, [self.week()]).key("week"),
+                section(gettext("Last Seven Days"))
+                    .content(self.week())
+                    .key("week")
+                    .into(),
             );
             groups.push(self.day().key("day"));
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
@@ -210,14 +205,11 @@ impl ScreenTime {
             .expand_width()
             .key(day.clone())
         });
-        boxed_list(
-            false,
-            None,
-            [row(bars)
-                .homogeneous()
-                .spacing(6.0)
-                .margin(Insets::all(WEEK_PADDING))],
-        )
+        card_list([row(bars)
+            .homogeneous()
+            .spacing(6.0)
+            .margin(Insets::all(WEEK_PADDING))])
+        .into()
     }
 
     fn day(&self) -> View<Shown> {
@@ -263,8 +255,11 @@ impl ScreenTime {
                 app_row(app, seconds, share)
             })
             .collect();
-        let content = (!rows.is_empty()).then(|| boxed_list(false, None, rows));
-        preferences_group(title, description, None, content)
+        let content = (!rows.is_empty()).then(|| card_list(rows));
+        section(title)
+            .description(description)
+            .contents(content)
+            .into()
     }
 }
 

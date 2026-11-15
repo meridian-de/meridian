@@ -2,7 +2,7 @@
 //! sidebar of pages, and pages of groups of rows, measured as apps' own
 //! windows of settings are.
 
-use crate::Widget;
+use crate::{IntoView, Widget};
 use gio::prelude::*;
 use meridian_style::DIM;
 use meridian_text::Font;
@@ -38,7 +38,7 @@ pub(crate) const PAGE_ENDS: f32 = 24.0;
 pub(crate) const PAGE_SIDES: f32 = 12.0;
 pub(crate) const PAGE_MOST: f32 = 600.0;
 pub(crate) const PAGE_TIGHTENING: f32 = 400.0;
-pub(crate) const GROUP_SPACING: f32 = 6.0;
+pub(crate) const SECTION_SPACING: f32 = 6.0;
 pub(crate) const SINGLE_LINE_HEADER: f32 = 34.0;
 
 /// One of the window's own buttons.
@@ -229,34 +229,58 @@ pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -
 
 /// How wide a dialog of settings is, and how tall it grows before its
 /// page scrolls.
-pub(crate) const PREFERENCES_DIALOG_WIDTH: f32 = 640.0;
-pub(crate) const PREFERENCES_DIALOG_MOST: f32 = 600.0;
+pub(crate) const SETTINGS_DIALOG_WIDTH: f32 = 640.0;
+pub(crate) const SETTINGS_DIALOG_MOST: f32 = 600.0;
 
-/// A page's `groups` one under another, in a column a wide window does
-/// not stretch, for a [`crate::Page::scrolled`] to scroll under its
-/// toolbar.
+/// A page's sections one under another, from [`sections`], in a column a
+/// wide window does not stretch.
+#[must_use]
+pub struct Sections<M>(View<M>);
+
+/// `sections` one under another, in a column a wide window does not
+/// stretch, for a [`crate::Page::scrolled`] to scroll under its toolbar or
+/// to scroll themselves with [`Sections::scrolled`].
 #[track_caller]
-pub fn preferences_groups<M>(groups: impl IntoIterator<Item = View<M>>) -> View<M> {
-    crate::overlay![column(groups).spacing(PAGE_SPACING).margin(Insets {
-        top: 0.0,
-        right: PAGE_SIDES,
-        bottom: PAGE_ENDS,
-        left: PAGE_SIDES,
-    })]
-    .clamp(PAGE_MOST, PAGE_TIGHTENING)
+pub fn sections<M>(sections: impl IntoIterator<Item = impl IntoView<M>>) -> Sections<M> {
+    Sections(
+        crate::overlay![column(sections).spacing(PAGE_SPACING).margin(Insets {
+            top: 0.0,
+            right: PAGE_SIDES,
+            bottom: PAGE_ENDS,
+            left: PAGE_SIDES,
+        })]
+        .clamp(PAGE_MOST, PAGE_TIGHTENING),
+    )
 }
 
-/// A page of `groups` one under another, scrolled when they do not fit,
-/// in a column a wide window does not stretch.
-#[track_caller]
-pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> crate::Scroll<M> {
-    scroll(
-        Axis::Down,
-        preferences_groups(groups).margin(Insets {
-            top: PAGE_ENDS,
-            ..Insets::default()
-        }),
-    )
+impl<M> Sections<M> {
+    /// Them as a page of their own, scrolled when they do not fit.
+    #[track_caller]
+    pub fn scrolled(self) -> crate::Scroll<M> {
+        scroll(
+            Axis::Down,
+            self.0.margin(Insets {
+                top: PAGE_ENDS,
+                ..Insets::default()
+            }),
+        )
+    }
+}
+
+impl<M> From<Sections<M>> for View<M> {
+    fn from(sections: Sections<M>) -> Self {
+        sections.0
+    }
+}
+
+impl<M> IntoView<M> for Sections<M> {}
+
+impl<M> Widget for Sections<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self(change(self.0))
+    }
 }
 
 /// A dialog of settings titled `title`: the page shown of `pages`, each
@@ -264,7 +288,7 @@ pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> crate::
 /// several, telling what `show` makes of the index chosen; a button
 /// closing it telling `close`.
 #[track_caller]
-pub fn preferences_dialog<M: Clone + 'static>(
+pub fn settings_dialog<M: Clone + 'static>(
     title: impl Into<String>,
     pages: Vec<(String, crate::Scroll<M>)>,
     shown: usize,
@@ -276,7 +300,7 @@ pub fn preferences_dialog<M: Clone + 'static>(
     let page = pages
         .into_iter()
         .nth(shown)
-        .map(|(name, page)| page.max_content_size(PREFERENCES_DIALOG_MOST).key(name));
+        .map(|(name, page)| page.max_content_size(SETTINGS_DIALOG_MOST).key(name));
     let content = crate::column![
         ..several.then(|| crate::view_switcher(names, shown, show)
             .align(Align::Center, Align::Start)
@@ -286,67 +310,137 @@ pub fn preferences_dialog<M: Clone + 'static>(
             })),
         ..page,
     ];
-    crate::dialog::dialog(title, PREFERENCES_DIALOG_WIDTH, close, content)
+    crate::dialog::dialog(title, SETTINGS_DIALOG_WIDTH, close, content)
 }
 
-/// A group of settings: its `title` and `description` over `content`,
-/// each left out when empty, and `suffix` at the end of its title.
-#[track_caller]
-pub fn preferences_group<M>(
-    title: impl Into<String>,
-    description: impl Into<String>,
+/// A section of a page, from [`section`]: its title and a description
+/// under it, a view at the end of its title, and what it holds under
+/// them, rows on a card most often.
+#[must_use]
+pub struct Section<M> {
+    column: View<M>,
+    title: String,
+    description: String,
     suffix: Option<View<M>>,
-    content: impl IntoIterator<Item = View<M>>,
-) -> View<M> {
-    let (title, description) = (title.into(), description.into());
-    let said = (title.clone(), description.clone());
-    let mut parts: Vec<View<M>> = Vec::new();
-    if !title.is_empty() || !description.is_empty() || suffix.is_some() {
-        let mut titles = Vec::new();
-        if !title.is_empty() {
-            titles.push(
-                label(title)
-                    .font(Font::HEADING)
-                    .wrap()
-                    .align(Align::Start, Align::Center),
-            );
-        }
-        let single_line = description.is_empty();
-        if !single_line {
-            titles.push(
-                label(description)
-                    .wrap()
-                    .opacity(DIM)
-                    .align(Align::Start, Align::Center),
-            );
-        }
-        let titles = column(titles)
-            .spacing(GROUP_SPACING)
-            .align(Align::Fill, Align::Center)
-            .expand_width();
-        let header = crate::row![
-            titles,
-            ..suffix.map(|suffix| suffix.align(Align::End, Align::Center)),
-        ]
-        .spacing(GROUP_SPACING);
-        parts.push(if single_line {
-            header.min_size(0.0, SINGLE_LINE_HEADER).into()
-        } else {
-            header
-                .margin(Insets {
-                    bottom: GROUP_SPACING,
-                    ..Insets::default()
-                })
-                .into()
-        });
+    content: Vec<View<M>>,
+}
+
+/// A section titled `title`, with nothing in it yet; none shows while
+/// the title is empty.
+#[track_caller]
+pub fn section<M>(title: impl Into<String>) -> Section<M> {
+    Section {
+        column: column(Vec::<View<M>>::new()).into(),
+        title: title.into(),
+        description: String::new(),
+        suffix: None,
+        content: Vec::new(),
     }
-    parts.extend(content);
-    column(parts)
-        .spacing(GROUP_SPACING)
-        .role(Role::Group)
-        .accessible_name(said.0)
-        .accessible_description(said.1)
-        .into()
+}
+
+impl<M> Section<M> {
+    /// Its description, under its title; none while empty.
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
+    }
+
+    /// A view at the end of its title, such as a button that adds to it.
+    pub fn suffix(mut self, suffix: impl IntoView<M>) -> Self {
+        self.suffix = Some(suffix.into());
+        self
+    }
+
+    /// `rows` on a card, under what it holds already.
+    #[track_caller]
+    pub fn rows(mut self, rows: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
+        self.content.push(crate::card_list(rows).into());
+        self
+    }
+
+    /// A view under what it holds already.
+    pub fn content(mut self, content: impl IntoView<M>) -> Self {
+        self.content.push(content.into());
+        self
+    }
+
+    /// Views under what it holds already.
+    pub fn contents(mut self, contents: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
+        self.content.extend(contents.into_iter().map(Into::into));
+        self
+    }
+}
+
+impl<M> From<Section<M>> for View<M> {
+    fn from(section: Section<M>) -> Self {
+        let Section {
+            mut column,
+            title,
+            description,
+            suffix,
+            content,
+        } = section;
+        let access = column.handlers.access.get_or_insert_with(Box::default);
+        access.role.get_or_insert(Role::Group);
+        access.name.get_or_insert(title.clone());
+        access.description.get_or_insert(description.clone());
+        let mut parts: Vec<View<M>> = Vec::new();
+        if !title.is_empty() || !description.is_empty() || suffix.is_some() {
+            let mut titles = Vec::new();
+            if !title.is_empty() {
+                titles.push(
+                    label(title)
+                        .font(Font::HEADING)
+                        .wrap()
+                        .align(Align::Start, Align::Center),
+                );
+            }
+            let single_line = description.is_empty();
+            if !single_line {
+                titles.push(
+                    label(description)
+                        .wrap()
+                        .opacity(DIM)
+                        .align(Align::Start, Align::Center),
+                );
+            }
+            let titles = crate::column(titles)
+                .spacing(SECTION_SPACING)
+                .align(Align::Fill, Align::Center)
+                .expand_width();
+            let header = crate::row![
+                titles,
+                ..suffix.map(|suffix| suffix.align(Align::End, Align::Center)),
+            ]
+            .spacing(SECTION_SPACING);
+            parts.push(if single_line {
+                header.min_size(0.0, SINGLE_LINE_HEADER).into()
+            } else {
+                header
+                    .margin(Insets {
+                        bottom: SECTION_SPACING,
+                        ..Insets::default()
+                    })
+                    .into()
+            });
+        }
+        parts.extend(content);
+        column.kind = View::from(crate::column(parts).spacing(SECTION_SPACING)).kind;
+        column
+    }
+}
+
+impl<M> IntoView<M> for Section<M> {}
+
+impl<M> Widget for Section<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            column: change(self.column),
+            ..self
+        }
+    }
 }
 
 #[cfg(test)]

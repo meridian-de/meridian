@@ -1,13 +1,13 @@
 # Lists
 
-Settings, a contact's details and most forms are rows in boxed lists. A
-boxed list holds its rows together on one card
+Settings, a contact's details and most forms are rows in card lists. A
+card list holds its rows together on one card
 {{#include values.txt:list-radius}} round, with a line between each. On a
 part with glass, the list is set into that glass instead of being a card of
 its own.
 
-<img src="images/phone-light.png" alt="Two boxed lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the light style" width="49%">
-<img src="images/phone-dark.png" alt="Two boxed lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the dark style" width="49%">
+<img src="images/phone-light.png" alt="Two card lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the light style" width="49%">
+<img src="images/phone-dark.png" alt="Two card lists on a narrow window: plain rows, then rows holding a switch, a combo, a number and an expander, in the dark style" width="49%">
 
 ## Rows
 
@@ -38,15 +38,15 @@ under it applies at all, and it does not open while the switch is off.
 
 Each kind is described with its control in [Controls](controls.md).
 
-## Groups
+## Sections
 
-Rows are gathered in groups, each a boxed list under a title and, where
-needed, a description. Something that acts on the whole group, such as an
-Add button, goes at the end of its title. Groups stand
-{{#include values.txt:group-spacing}} apart, and a group's title, description
-and list {{#include values.txt:in-group-spacing}} apart.
+Rows are gathered in sections, each a card list under a title and, where
+needed, a description. Something that acts on the whole section, such as an
+Add button, goes at the end of its title. Sections stand
+{{#include values.txt:section-spacing}} apart, and a section's title,
+description and list {{#include values.txt:in-section-spacing}} apart.
 
-A page of groups stands in one column that grows to
+A page of sections stands in one column that grows to
 {{#include values.txt:content-most}} and no wider, so a wide window does not
 stretch a row's title away from its switch.
 

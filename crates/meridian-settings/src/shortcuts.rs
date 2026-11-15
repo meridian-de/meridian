@@ -4,9 +4,8 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Font, Insets, Keystroke, Keysym, Modifiers, Sender, View, Weight, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, accelerator, boxed_list, column, dialog, entry, entry_row,
-    form_dialog, icon, label, list_row, preferences_group, preferences_groups, preferences_page,
-    row,
+    WidgetLayout, WidgetLook, accelerator, card_list, column, dialog, entry, entry_row,
+    form_dialog, icon, label, list_row, row, section, sections,
 };
 
 use crate::{
@@ -576,13 +575,12 @@ impl Shortcuts {
             Shown::Shortcuts(Message::Edit(None)),
         )
         .key("add");
-        preferences_group(
-            gettext("Custom Shortcuts"),
-            gettext("Run a command of your own"),
-            Some(add),
-            (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
-        )
-        .key("custom")
+        section(gettext("Custom Shortcuts"))
+            .description(gettext("Run a command of your own"))
+            .suffix(add)
+            .contents((!rows.is_empty()).then(|| card_list(rows)))
+            .key("custom")
+            .into()
     }
 
     fn apps_group(&self) -> Option<View<Shown>> {
@@ -605,13 +603,11 @@ impl Shortcuts {
             .map(Into::into)
             .collect();
         (!rows.is_empty()).then(|| {
-            preferences_group(
-                gettext("Apps"),
-                gettext("Shortcuts apps were allowed to have in every app"),
-                None,
-                [boxed_list(false, None, rows)],
-            )
-            .key("apps")
+            section(gettext("Apps"))
+                .description(gettext("Shortcuts apps were allowed to have in every app"))
+                .rows(rows)
+                .key("apps")
+                .into()
         })
     }
 
@@ -719,24 +715,16 @@ impl Shortcuts {
         } else {
             (gettext("Add Shortcut"), gettext("Add"))
         };
-        let content = preferences_page([preferences_group(
-            "",
-            "",
-            None,
-            [boxed_list(
-                false,
-                None,
-                [
-                    field("name", gettext("Name"), &editing.name, Message::Name),
-                    field(
-                        "command",
-                        gettext("Command"),
-                        &editing.command,
-                        Message::Command,
-                    ),
-                ],
-            )],
-        )])
+        let content = sections([section("").rows([
+            field("name", gettext("Name"), &editing.name, Message::Name),
+            field(
+                "command",
+                gettext("Command"),
+                &editing.command,
+                Message::Command,
+            ),
+        ])])
+        .scrolled()
         .max_content_size(ui.dialog_room());
         form_dialog(
             title,
@@ -897,17 +885,15 @@ impl Page for Shortcuts {
                     .filter(|(_, action)| action.group == id)
                     .map(|(index, action)| self.action_row(index, action))
                     .collect();
-                (!rows.is_empty()).then(|| {
-                    preferences_group(gettext(title), "", None, [boxed_list(false, None, rows)])
-                        .key(id)
-                })
+                (!rows.is_empty()).then(|| section(gettext(title)).rows(rows).key(id))
             })
+            .map(Into::into)
             .collect();
         if self.meridian.is_some() {
             groups.push(self.custom_group());
             groups.extend(self.apps_group());
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

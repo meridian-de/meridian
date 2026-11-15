@@ -4,7 +4,7 @@
 use meridian_applets::Lane;
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
-use meridian_toolkit::{Sender, View, boxed_list, preferences_group, preferences_groups};
+use meridian_toolkit::{Sender, View, card_list, section, sections};
 
 use crate::{
     applet_sources::Sources,
@@ -101,13 +101,13 @@ impl Page for Panel {
         }
         if self.panel.is_some() {
             groups.push(
-                preferences_group(
-                    gettext("Applets"),
-                    gettext("Drag one to move it, within its part or to another"),
-                    Some(self.applets.reset_button()),
-                    [],
-                )
-                .key("applets"),
+                section(gettext("Applets"))
+                    .description(gettext(
+                        "Drag one to move it, within its part or to another",
+                    ))
+                    .suffix(self.applets.reset_button())
+                    .key("applets")
+                    .into(),
             );
             groups.extend(self.applets.display_group(ui));
             let mut lanes = Vec::new();
@@ -117,16 +117,13 @@ impl Page for Panel {
                 .zip(self.applets.groups(ui))
                 .zip(titles)
             {
-                let content = (!rows.is_empty()).then(|| boxed_list(false, None, rows));
-                let lane_group = preferences_group(
-                    title,
-                    "",
-                    Some(self.applets.add_button(Some(lane))),
-                    content,
-                );
+                let content = (!rows.is_empty()).then(|| card_list(rows));
+                let lane_group = section(title)
+                    .suffix(self.applets.add_button(Some(lane)))
+                    .contents(content);
                 lanes.push(
                     self.applets
-                        .placed_group(lane.index(), lane_group)
+                        .placed_group(lane.index(), lane_group.into())
                         .key(("lane", lane.index())),
                 );
             }
@@ -136,7 +133,7 @@ impl Page for Panel {
             groups.push(sources.group(ui));
         }
         groups.extend(self.applets.approved_group());
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

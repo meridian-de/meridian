@@ -8,8 +8,8 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    boxed_list, combo_row, entry, entry_row, form_dialog, icon, list_row, password_entry,
-    preferences_group, preferences_groups, preferences_page, row, switch,
+    card_list, combo_row, entry, entry_row, form_dialog, icon, list_row, password_entry, row,
+    section, sections, switch,
 };
 
 use crate::{
@@ -147,9 +147,7 @@ impl Page for Wifi {
         let mut lists = Vec::new();
         if shown && !snapshot.points.is_empty() {
             lists.push(
-                boxed_list(
-                    false,
-                    None,
+                card_list(
                     snapshot
                         .points
                         .iter()
@@ -160,47 +158,34 @@ impl Page for Wifi {
         }
         if shown {
             lists.push(
-                boxed_list(
-                    false,
+                card_list([button_row(
                     None,
-                    [button_row(
-                        None,
-                        gettext("Other Network…"),
-                        told(Message::Hidden),
-                    )],
-                )
+                    gettext("Other Network…"),
+                    told(Message::Hidden),
+                )])
                 .key("other"),
             );
         }
         let mut groups = vec![
-            preferences_group(
-                gettext("Wi-Fi"),
-                description,
-                Some(header),
-                [meridian_toolkit::column(lists).spacing(12.0).into()],
-            )
-            .key("wifi"),
+            section(gettext("Wi-Fi"))
+                .description(description)
+                .suffix(header)
+                .content(meridian_toolkit::column(lists).spacing(12.0))
+                .key("wifi"),
         ];
         if !snapshot.known.is_empty() {
             groups.push(
-                preferences_group(
-                    gettext("Known Networks"),
-                    gettext("Joined again whenever they are in reach"),
-                    None,
-                    [boxed_list(
-                        false,
-                        None,
-                        snapshot.known.iter().map(|known| {
-                            list_row(known.name.clone())
-                                .suffix(self.details_button(known))
-                                .key(known.path.clone())
-                        }),
-                    )],
-                )
-                .key("known"),
+                section(gettext("Known Networks"))
+                    .description(gettext("Joined again whenever they are in reach"))
+                    .rows(snapshot.known.iter().map(|known| {
+                        list_row(known.name.clone())
+                            .suffix(self.details_button(known))
+                            .key(known.path.clone())
+                    }))
+                    .key("known"),
             );
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn showing(&mut self, shown: bool) {
@@ -325,12 +310,10 @@ impl Wifi {
                 .key("password"),
             );
         }
-        let content = preferences_page([preferences_group(
-            "",
-            gettext("A network that does not show its name"),
-            None,
-            [boxed_list(false, None, rows)],
-        )])
+        let content = sections([section("")
+            .description(gettext("A network that does not show its name"))
+            .rows(rows)])
+        .scrolled()
         .max_content_size(ui.dialog_room());
         form_dialog(
             gettext("Other Network"),

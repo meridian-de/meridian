@@ -8,8 +8,8 @@ use std::{collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Image, Insets, View, Widget, WidgetInput, WidgetLayout, WidgetLook, boxed_list, column,
-    combo_row, dialog, image, label, list_row, preferences_group, preferences_page, switch_row,
+    Align, Image, Insets, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column, combo_row,
+    dialog, image, label, list_row, section, sections, switch_row,
 };
 
 use crate::{
@@ -357,7 +357,7 @@ impl Details {
             return Some(dialog(self.ssid(), 0.0, told(Message::CloseShare), content));
         }
         let wifi = self.wifi();
-        let mut groups = Vec::new();
+        let mut groups: Vec<View<_>> = Vec::new();
         if let Some(joined) = &self.joined {
             let property = |title: String, value: String| {
                 (!value.is_empty()).then(|| property_row(title.clone(), value).key(title))
@@ -388,9 +388,7 @@ impl Details {
                 );
             }
             if !rows.is_empty() {
-                groups.push(
-                    preferences_group("", "", None, [boxed_list(false, None, rows)]).key("joined"),
-                );
+                groups.push(section("").rows(rows).key("joined").into());
             }
         }
         let autoconnect = self
@@ -450,8 +448,7 @@ impl Details {
                 .key("private-address"),
             );
         }
-        groups
-            .push(preferences_group("", "", None, [boxed_list(false, None, rows)]).key("joining"));
+        groups.push(section("").rows(rows).key("joining").into());
         let key_management = self
             .value(SECURITY, "key-mgmt")
             .and_then(|key| key.get::<String>());
@@ -469,25 +466,18 @@ impl Details {
                 );
             }
             groups.push(
-                preferences_group(
-                    "",
-                    "",
-                    None,
-                    [boxed_list(
-                        false,
-                        None,
-                        [
-                            list_row(gettext("Password"))
-                                .subtitle(shown)
-                                .suffixes(suffixes)
-                                .key("password")
-                                .into(),
-                            button_row(None, gettext("Share with a Phone…"), told(Message::Share))
-                                .key("share"),
-                        ],
-                    )],
-                )
-                .key("password"),
+                section("")
+                    .rows([
+                        list_row(gettext("Password"))
+                            .subtitle(shown)
+                            .suffixes(suffixes)
+                            .key("password")
+                            .into(),
+                        button_row(None, gettext("Share with a Phone…"), told(Message::Share))
+                            .key("share"),
+                    ])
+                    .key("password")
+                    .into(),
             );
         }
         let forget = if wifi {
@@ -505,7 +495,9 @@ impl Details {
             self.title.clone(),
             WIDTH,
             told(Message::Close),
-            preferences_page(groups).max_content_size(ui.dialog_room()),
+            sections(groups)
+                .scrolled()
+                .max_content_size(ui.dialog_room()),
         ))
     }
 }

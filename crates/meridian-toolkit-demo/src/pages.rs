@@ -1,10 +1,10 @@
 //! The pages of the demo, each showing one kind of widget at work.
 
 use meridian_toolkit::{
-    Align, Crumb, Font, Insets, Paint, Steps, TableColumn, View, Widget, WidgetInput, WidgetLayout,
-    WidgetLook, avatar, banner, boxed_list, button, capsule, check, column, columns, combo_row,
-    entry, entry_row, expander_row, icon, icon_button, label, list_row, list_section, overlay,
-    paint, password_entry, path_bar, preferences_group, progress, radio, row, search_entry, slider,
+    Align, Crumb, Font, Insets, IntoView, Paint, Steps, TableColumn, View, Widget, WidgetInput,
+    WidgetLayout, WidgetLook, avatar, banner, button, capsule, card_list, check, column, columns,
+    combo_row, entry, entry_row, expander_row, icon, icon_button, label, list_row, list_section,
+    overlay, paint, password_entry, path_bar, progress, radio, row, search_entry, section, slider,
     spin_button, spin_row, spinner, status_page, switch_row, tab_bar, table, toggle_group,
     view_switcher,
 };
@@ -32,9 +32,12 @@ const FILES: [(&str, u32, &str); 12] = [
 fn group(
     title: &str,
     description: &str,
-    content: impl IntoIterator<Item = View<Message>>,
+    content: impl IntoIterator<Item = impl IntoView<Message>>,
 ) -> View<Message> {
-    preferences_group(title, description, None, content)
+    section(title)
+        .description(description)
+        .contents(content)
+        .into()
 }
 
 fn toasting(text: &str) -> Message {
@@ -118,74 +121,60 @@ impl Demo {
         ]
         .spacing(16.0);
         vec![
-            group(
-                "Switches and Checks",
-                "",
-                [boxed_list(false, None, switches)],
-            ),
+            group("Switches and Checks", "", [card_list(switches)]),
             group(
                 "Choices",
                 "One of several, in a list or side by side.",
-                [boxed_list(false, None, radios), toggles],
+                [View::from(card_list(radios)), toggles],
             ),
-            group("Values", "", [values.into()]),
+            group("Values", "", [values]),
         ]
     }
 
     fn lists(&self) -> Vec<View<Message>> {
-        let plain = boxed_list(
-            false,
-            None,
-            [
-                list_row("A Title"),
-                list_row("A Title").subtitle("And what it is about, under it"),
-                list_row("Pressed")
-                    .subtitle("Opens what it names")
-                    .prefix(icon("folder-symbolic", SYMBOL))
-                    .suffix(icon("go-next-symbolic", SYMBOL).opacity(0.5))
-                    .on_press(toasting("A row")),
-            ],
-        );
+        let plain = card_list([
+            list_row("A Title"),
+            list_row("A Title").subtitle("And what it is about, under it"),
+            list_row("Pressed")
+                .subtitle("Opens what it names")
+                .prefix(icon("folder-symbolic", SYMBOL))
+                .suffix(icon("go-next-symbolic", SYMBOL).opacity(0.5))
+                .on_press(toasting("A row")),
+        ]);
         let colours: Vec<String> = COLOURS.iter().map(|&colour| colour.to_owned()).collect();
-        let holding = boxed_list(
-            false,
-            None,
-            [
-                switch_row("A Switch", self.row_switched, Message::RowSwitched)
-                    .subtitle("Turned on and off from anywhere on the row")
-                    .into(),
-                combo_row(
-                    "Colour",
-                    "",
-                    &colours,
-                    self.combo.0,
-                    self.combo.1,
-                    Message::ComboOpen(true),
-                    Message::Picked,
-                    Message::ComboOpen(false),
-                ),
-                spin_row(
-                    "Copies",
-                    "",
-                    &self.rows.0,
-                    self.rows.1,
-                    Steps::new(1.0, 10.0, 1.0),
-                    Message::RowsTyped,
-                    Message::Rows,
-                ),
-                expander_row(
-                    "More",
-                    self.expanded,
-                    Message::Expanded,
-                    [list_row("Inside"), list_row("Inside Too")],
-                )
-                .subtitle("Rows held until it opens")
+        let holding = card_list([
+            switch_row("A Switch", self.row_switched, Message::RowSwitched)
+                .subtitle("Turned on and off from anywhere on the row")
                 .into(),
-            ],
-        );
-        let choosing = boxed_list(
-            false,
-            None,
+            combo_row(
+                "Colour",
+                "",
+                &colours,
+                self.combo.0,
+                self.combo.1,
+                Message::ComboOpen(true),
+                Message::Picked,
+                Message::ComboOpen(false),
+            ),
+            spin_row(
+                "Copies",
+                "",
+                &self.rows.0,
+                self.rows.1,
+                Steps::new(1.0, 10.0, 1.0),
+                Message::RowsTyped,
+                Message::Rows,
+            ),
+            expander_row(
+                "More",
+                self.expanded,
+                Message::Expanded,
+                [list_row("Inside"), list_row("Inside Too")],
+            )
+            .subtitle("Rows held until it opens")
+            .into(),
+        ]);
+        let choosing = card_list(
             ["Ana Lima", "Bruno Costa", "Clinic"]
                 .into_iter()
                 .enumerate()
@@ -223,7 +212,7 @@ impl Demo {
             group(
                 "Sections",
                 "A section's heading stays at the top as its rows scroll by",
-                [column(sections).spacing(18.0).into()],
+                [column(sections).spacing(18.0)],
             ),
         ]
     }
@@ -239,28 +228,24 @@ impl Demo {
         )
         .flat()
         .on_press(Message::Reveal);
-        let fields = boxed_list(
-            false,
-            None,
-            [
-                entry_row(
-                    "Name",
-                    false,
-                    self.typed.is_empty(),
-                    entry(&self.typed).on_input(Message::Typed),
-                    [],
-                ),
-                entry_row(
-                    "Password",
-                    false,
-                    self.secret.is_empty(),
-                    password_entry(&self.secret)
-                        .show_password(self.revealed)
-                        .on_password_input(Message::Secret),
-                    [reveal.into()],
-                ),
-            ],
-        );
+        let fields = card_list([
+            entry_row(
+                "Name",
+                false,
+                self.typed.is_empty(),
+                entry(&self.typed).on_input(Message::Typed),
+                [],
+            ),
+            entry_row(
+                "Password",
+                false,
+                self.secret.is_empty(),
+                password_entry(&self.secret)
+                    .show_password(self.revealed)
+                    .on_password_input(Message::Secret),
+                [reveal.into()],
+            ),
+        ]);
         let lines = overlay![
             entry(&self.note)
                 .multiline()
@@ -289,7 +274,7 @@ impl Demo {
                 [search_entry(&self.search, "Search", Message::Searched)],
             ),
             group("Lines", "Ctrl+Enter sends what was written.", [lines]),
-            group("Type", "", [column(fonts).spacing(8.0).into()]),
+            group("Type", "", [column(fonts).spacing(8.0)]),
         ]
     }
 
@@ -330,9 +315,9 @@ impl Demo {
             group(
                 "Views",
                 "The views of a page on a pill floating over it.",
-                [views.into()],
+                [views],
             ),
-            group("Tabs", "Documents open side by side.", [tabs.into()]),
+            group("Tabs", "Documents open side by side.", [tabs]),
             group(
                 "Path",
                 "Where a page is, each step opened by a press.",
@@ -341,7 +326,7 @@ impl Demo {
             group(
                 "Pages",
                 "Narrow the window: the list and its pages go over each other, a page taken back by its button, Escape or a drag to the right.",
-                [],
+                Vec::<View<_>>::new(),
             ),
         ]
     }
@@ -370,16 +355,12 @@ impl Demo {
                 Some(("Hide".to_owned(), Message::Banner(false))),
             )
         });
-        let status = boxed_list(
-            false,
-            None,
-            [status_page(
-                "folder-symbolic",
-                "Nothing Here",
-                "A status page stands in for what a page has none of.",
-            )
-            .margin(Insets::all(24.0))],
-        );
+        let status = card_list([status_page(
+            "folder-symbolic",
+            "Nothing Here",
+            "A status page stands in for what a page has none of.",
+        )
+        .margin(Insets::all(24.0))]);
         let people = row![
             avatar(48.0, "Ada Lovelace", None),
             avatar(48.0, "Alan Turing", None),
@@ -394,11 +375,7 @@ impl Demo {
                 banner.into_iter().chain([asking.into()]),
             ),
             group("Status", "", [status]),
-            group(
-                "People",
-                "Initials on a colour of their own.",
-                [people.into()],
-            ),
+            group("People", "Initials on a colour of their own.", [people]),
         ]
     }
 
@@ -506,13 +483,13 @@ fn buttons() -> Vec<View<Message>> {
         group(
             "Kinds",
             "The suggested button is the one most asked for; the destructive one loses something.",
-            [kinds.into()],
+            [kinds],
         ),
-        group("Sizes", "", [sizes.into()]),
+        group("Sizes", "", [sizes]),
         group(
             "Symbols",
             "A symbol alone, or several together on a capsule floating over a page.",
-            [symbols.into()],
+            [symbols],
         ),
     ]
 }

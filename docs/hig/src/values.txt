@@ -27,7 +27,7 @@ ANCHOR: surfaces
 | --- | --- | --- |
 | Window, dialog | `#fafafb`, text `#000006` at 80% | `#222226`, text `#ffffff` |
 | Card | `#ffffff`, text `#1c1c20` | `#36363a`, text `#ffffff` |
-| Boxed list | `#ffffff`, text `#000006` at 80% | `#ffffff` at 8%, text `#ffffff` |
+| Card list | `#ffffff`, text `#000006` at 80% | `#ffffff` at 8%, text `#ffffff` |
 | Sidebar | `#ebebed`, text `#000006` at 80% | `#2e2e32`, text `#ffffff` |
 ANCHOR_END: surfaces
 ANCHOR: dim
@@ -37,7 +37,7 @@ ANCHOR: disabled
 50%
 ANCHOR_END: disabled
 ANCHOR: control-shades
-| State | Control on a page | Control on glass | Row of a boxed list |
+| State | Control on a page | Control on glass | Row of a card list |
 | --- | --- | --- | --- |
 | At rest | 6% | 4% | 0% |
 | Under the pointer | 12% | 10% | 4% |
@@ -105,7 +105,7 @@ ANCHOR: fonts
 | Text | Weight and size |
 | --- | --- |
 | Body text | Regular 11 |
-| Headings, a group's title | Bold 11 |
+| Headings, a section's title | Bold 11 |
 | A page's or a card's title | ExtraBold 15 |
 | A root page's large title | ExtraBold 26 |
 | Captions, a row's subtitle | Regular 9 |
@@ -166,15 +166,15 @@ ANCHOR_END: capsule-room
 ANCHOR: content-most
 600 px
 ANCHOR_END: content-most
-ANCHOR: group-spacing
+ANCHOR: section-spacing
 24 px
-ANCHOR_END: group-spacing
+ANCHOR_END: section-spacing
 ANCHOR: page-sides
 12 px
 ANCHOR_END: page-sides
-ANCHOR: in-group-spacing
+ANCHOR: in-section-spacing
 6 px
-ANCHOR_END: in-group-spacing
+ANCHOR_END: in-section-spacing
 ANCHOR: sidebar
 | Part | Size |
 | --- | --- |
@@ -202,7 +202,7 @@ ANCHOR: radii
 | A dialog | 15 px |
 | An alert | 18 px |
 | A sheet along a window's bottom | 20 px |
-| A boxed list | 12 px |
+| A card list | 12 px |
 | A large button rounded short of its ends | 12 px |
 | A regular button rounded short of its ends | 9 px |
 | A small button rounded short of its ends | 7 px |

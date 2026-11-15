@@ -8,7 +8,7 @@ use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, Widget, WidgetInput,
     WidgetLayout, WidgetLook, button, column, dialog, grid, icon, label, list_row, overlay, paint,
-    preferences_group, preferences_groups, row, scroll, search_entry, spin_button, switch_row,
+    row, scroll, search_entry, section, sections, spin_button, switch_row,
 };
 
 use crate::{
@@ -315,28 +315,27 @@ impl Page for DateTime {
                 Shown::DateTime(Message::Zones(For::Clock)),
             )
             .enabled(running);
-            let content =
-                (!clocks.is_empty()).then(|| meridian_toolkit::boxed_list(false, None, clocks));
+            let content = (!clocks.is_empty()).then(|| meridian_toolkit::card_list(clocks));
             groups.push(
-                preferences_group(
-                    gettext("World Clocks"),
-                    gettext("Cities whose time the calendar shows under the month"),
-                    Some(add),
-                    content,
-                )
-                .key("clocks"),
+                section(gettext("World Clocks"))
+                    .description(gettext(
+                        "Cities whose time the calendar shows under the month",
+                    ))
+                    .suffix(add)
+                    .contents(content)
+                    .key("clocks")
+                    .into(),
             );
         }
         groups.push(
-            preferences_group(
-                "",
-                gettext("How the clock shows the time is on the Panel page."),
-                None,
-                [],
-            )
-            .key("note"),
+            section("")
+                .description(gettext(
+                    "How the clock shows the time is on the Panel page.",
+                ))
+                .key("note")
+                .into(),
         );
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

@@ -5,9 +5,9 @@
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Insets, Sender, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook, boxed_list,
-    entry, entry_row, form_dialog, icon, label, list_row, preferences_group, preferences_groups,
-    preferences_page, spin_row, style::DIM, switch_row,
+    Align, Insets, Sender, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list,
+    entry, entry_row, form_dialog, icon, label, list_row, section, sections, spin_row, style::DIM,
+    switch_row,
 };
 
 use crate::{
@@ -181,13 +181,10 @@ impl ControlCenter {
             )
             .into(),
         ];
-        preferences_group(
-            gettext("Look"),
-            "",
-            None,
-            Some(boxed_list(false, None, look)),
-        )
-        .key("look")
+        section(gettext("Look"))
+            .contents(Some(card_list(look)))
+            .key("look")
+            .into()
     }
 }
 
@@ -291,7 +288,7 @@ impl Page for ControlCenter {
         .opacity(DIM)
         .key("description");
         let Some(settings) = &self.settings else {
-            return preferences_groups([description.into()]);
+            return sections([description]).into();
         };
         let rows: Vec<View<Shown>> = Self::tiles(settings)
             .into_iter()
@@ -322,20 +319,20 @@ impl Page for ControlCenter {
             Shown::ControlCenter(Message::Edit(None)),
         )
         .key("add");
-        preferences_groups([
+        sections([
             description.into(),
             self.look(settings),
-            preferences_group(
-                gettext("Tiles of Your Own"),
-                gettext(
+            section(gettext("Tiles of Your Own"))
+                .description(gettext(
                     "Buttons that run a command, and switches that run one to turn on and \
                      another to turn off",
-                ),
-                Some(add),
-                (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
-            )
-            .key("tiles"),
+                ))
+                .suffix(add)
+                .contents((!rows.is_empty()).then(|| card_list(rows)))
+                .key("tiles")
+                .into(),
         ])
+        .into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
@@ -355,31 +352,24 @@ impl Page for ControlCenter {
             };
             entry_row(title, focused, text.is_empty(), typed, suffix).key(format!("{field:?}"))
         };
-        let mut groups = vec![
-            preferences_group(
-                "",
-                "",
-                None,
-                [boxed_list(
-                    false,
-                    None,
-                    [
-                        field(Field::Title, gettext("Title"), &tile.title, None),
-                        field(Field::Command, gettext("Command"), &tile.command, None),
-                        field(
-                            Field::Icon,
-                            gettext("Icon Name"),
-                            &tile.icon,
-                            Some(
-                                icon(tile.icon(), 16.0)
-                                    .align(Align::Center, Align::Center)
-                                    .into(),
-                            ),
+        let mut groups: Vec<View<_>> = vec![
+            section("")
+                .rows([
+                    field(Field::Title, gettext("Title"), &tile.title, None),
+                    field(Field::Command, gettext("Command"), &tile.command, None),
+                    field(
+                        Field::Icon,
+                        gettext("Icon Name"),
+                        &tile.icon,
+                        Some(
+                            icon(tile.icon(), 16.0)
+                                .align(Align::Center, Align::Center)
+                                .into(),
                         ),
-                    ],
-                )],
-            )
-            .key("tile"),
+                    ),
+                ])
+                .key("tile")
+                .into(),
         ];
         let mut toggle: Vec<View<_>> = vec![
             switch_row(
@@ -405,8 +395,7 @@ impl Page for ControlCenter {
                 None,
             ));
         }
-        groups
-            .push(preferences_group("", "", None, [boxed_list(false, None, toggle)]).key("toggle"));
+        groups.push(section("").rows(toggle).key("toggle").into());
         if tile.toggles() {
             groups.push(
                 label(gettext(
@@ -434,7 +423,8 @@ impl Page for ControlCenter {
                 confirm,
                 can_save(tile).then_some(Shown::ControlCenter(Message::Save)),
             ),
-            preferences_page(groups)
+            sections(groups)
+                .scrolled()
                 .max_content_size(ui.dialog_room())
                 .margin(Insets::default()),
         ))

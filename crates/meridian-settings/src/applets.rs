@@ -16,9 +16,9 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Drag, DragPhase, Insets, MenuItem, Paint, Placed, Secret, Sender, Side, Spring,
     Steps, Timer, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
-    boxed_list, color_chooser, column, combo_row, dialog, empty, entry, entry_row, hex, icon,
-    label, list_row, menu, overlay, paint, parse_hex, picture, preferences_group, preferences_page,
-    row, spin_row, style::DISABLED, switch_row, toggle_group,
+    card_list, color_chooser, column, combo_row, dialog, empty, entry, entry_row, hex, icon, label,
+    list_row, menu, overlay, paint, parse_hex, picture, row, section, sections, spin_row,
+    style::DISABLED, switch_row, toggle_group,
 };
 
 use crate::{
@@ -1037,14 +1037,15 @@ impl Applets {
         let dragging = self.dragging.as_ref()?;
         let row = self.row(&dragging.instance, true, None);
         Some(
-            boxed_list(false, None, [row])
+            card_list([row])
                 .min_size(dragging.place.width, dragging.place.height)
                 .align(Align::Start, Align::Start)
                 .position(
                     dragging.place.x,
                     dragging.place.y + dragging.middle - dragging.taken,
                 )
-                .key("lifted"),
+                .key("lifted")
+                .into(),
         )
     }
 
@@ -1234,15 +1235,13 @@ impl Applets {
                 .key(id)
         });
         Some(
-            preferences_group(
-                gettext("Approved Applets"),
-                gettext(
+            section(gettext("Approved Applets"))
+                .description(gettext(
                     "Programs you allowed to run; placing one again after it is revoked asks again",
-                ),
-                None,
-                Some(boxed_list(false, None, rows)),
-            )
-            .key("approved"),
+                ))
+                .contents(Some(card_list(rows)))
+                .key("approved")
+                .into(),
         )
     }
 
@@ -1304,9 +1303,7 @@ impl Applets {
                 .into(),
             );
         }
-        Some(
-            preferences_group("", "", None, [boxed_list(false, None, rows)]).key("applets-display"),
-        )
+        Some(section("").rows(rows).key("applets-display").into())
     }
 
     /// The button resetting the applets to those out of the box.
@@ -1423,8 +1420,9 @@ impl Applets {
                 .into()
         });
         let rows: Vec<View<Shown>> = rows.chain(unreadable).collect();
-        let content =
-            preferences_page([boxed_list(false, None, rows)]).max_content_size(ui.dialog_room());
+        let content = sections([card_list(rows)])
+            .scrolled()
+            .max_content_size(ui.dialog_room());
         dialog(
             gettext("Add Applet"),
             DIALOG_WIDTH,
@@ -1488,8 +1486,9 @@ impl Applets {
         for (setting, (_, value)) in offered.settings.iter().zip(values) {
             rows.push(self.setting_row(ui, instance, setting, &value));
         }
-        let content =
-            preferences_page([boxed_list(false, None, rows)]).max_content_size(ui.dialog_room());
+        let content = sections([card_list(rows)])
+            .scrolled()
+            .max_content_size(ui.dialog_room());
         Some(dialog(
             offered.name,
             DIALOG_WIDTH,

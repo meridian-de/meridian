@@ -12,7 +12,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column, icon, label,
-    preferences_groups,
+    sections,
 };
 use serde::Deserialize;
 
@@ -247,7 +247,7 @@ impl Page for About {
                 })
                 .collect::<Vec<_>>()
         };
-        preferences_groups([
+        sections([
             head.key("head").into(),
             group("", "", [name]).key("name"),
             group(gettext("Software"), "", rows(self.software())).key("software"),
@@ -257,6 +257,7 @@ impl Page for About {
                 .align(Align::Center, Align::Center)
                 .key("copy"),
         ])
+        .into()
     }
 }
 

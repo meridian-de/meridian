@@ -22,7 +22,7 @@ pub const CONTENT_WIDTH: f32 = CARD_WIDTH - 2.0 * CARD_PADDING;
 pub const SPACING: f32 = 12.0;
 const DIMMED: f32 = 0.3;
 const CAPS_LOCK: f32 = 0.3;
-/// Of a dialog's boxed lists.
+/// Of a dialog's card lists.
 pub const LIST_RADIUS: f32 = 20.0;
 
 /// A password field on a card.

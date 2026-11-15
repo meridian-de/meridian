@@ -8,8 +8,8 @@ use meridian_i18n::gettext;
 use meridian_text::Font;
 use meridian_toolkit::{
     Align, Axis, Insets, Keystroke, Keysym, Paint, Sender, Steps, View, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, boxed_list, button, column, dialog, icon, label, lazy_grid, list_row,
-    overlay, preferences_groups, row, scroll, search_entry, spin_row,
+    WidgetLayout, WidgetLook, button, card_list, column, dialog, icon, label, lazy_grid, list_row,
+    overlay, row, scroll, search_entry, sections, spin_row,
 };
 
 use crate::{
@@ -224,7 +224,7 @@ impl Page for Fonts {
                 .key("text"),
             );
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
@@ -286,19 +286,15 @@ impl Page for Fonts {
             .on_key(move |keystroke| picked_by_key(keystroke, &found, at))
             .key("search"),
             list.key("list"),
-            boxed_list(
-                false,
-                None,
-                [spin_row(
-                    gettext("Size"),
-                    "",
-                    &size_text,
-                    picking.size,
-                    SIZES,
-                    |text| Shown::Fonts(Message::SizeText(text)),
-                    |size| Shown::Fonts(Message::Size(size)),
-                )],
-            )
+            card_list([spin_row(
+                gettext("Size"),
+                "",
+                &size_text,
+                picking.size,
+                SIZES,
+                |text| Shown::Fonts(Message::SizeText(text)),
+                |size| Shown::Fonts(Message::Size(size)),
+            )])
             .key("size"),
             row![
                 button(gettext("Cancel"))

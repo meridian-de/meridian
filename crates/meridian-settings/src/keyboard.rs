@@ -12,8 +12,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, View, Widget, WidgetInput, WidgetLayout,
-    WidgetLook, boxed_list, column, dialog, expander_row, label, list_row, overlay,
-    preferences_group, preferences_groups, scroll, search_entry, slider,
+    WidgetLook, column, dialog, expander_row, label, list_row, overlay, scroll, search_entry,
+    section, sections, slider,
 };
 use serde::Deserialize;
 
@@ -146,16 +146,14 @@ impl Keyboard {
             )
             .key("add"),
         );
-        preferences_group(
-            gettext("Input Sources"),
-            gettext(
+        section(gettext("Input Sources"))
+            .description(gettext(
                 "The first one is where every session starts. Super+Space moves to the next, \
                  Shift+Super+Space back.",
-            ),
-            None,
-            [boxed_list(false, None, rows)],
-        )
-        .key("sources")
+            ))
+            .rows(rows)
+            .key("sources")
+            .into()
     }
 
     fn typing_group(ui: &Ui, keys: &gio::Settings) -> View<Shown> {
@@ -190,13 +188,7 @@ impl Keyboard {
         .subtitle(gettext("A held key types again and again"))
         .enable_switch(repeat, enable)
         .key(REPEAT);
-        preferences_group(
-            gettext("Typing"),
-            "",
-            None,
-            [boxed_list(false, None, [row])],
-        )
-        .key("typing")
+        section(gettext("Typing")).rows([row]).key("typing").into()
     }
 }
 
@@ -305,7 +297,7 @@ impl Page for Keyboard {
         if let Some(keyboard) = &self.on_screen {
             groups.extend(own_words_group(keyboard));
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

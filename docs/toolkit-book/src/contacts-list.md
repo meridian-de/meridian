@@ -47,7 +47,7 @@ it:
 ## The list
 
 Each contact is a row: their name, their number under it, and their avatar
-before them. The rows are boxed together in one list, and the list scrolls
+before them. The rows stand together on one card, and the list scrolls
 when it is longer than the window:
 
 ```rust,ignore
@@ -64,7 +64,7 @@ when it is longer than the window:
   is while the page stands beside the list.
 - `key` names each row, so the toolkit matches each row with the same row in
   the next view, even when rows before it come and go.
-- `boxed_list` puts the rows on one card with a line between each. Aligned
+- `card_list` puts the rows on one card with a line between each. Aligned
   to the top, the card ends after its last row instead of filling the panel.
 - `scroll` scrolls what it holds along an axis, and `expand` lets it take the
   room it is given.
@@ -75,10 +75,11 @@ when it is longer than the window:
 {{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-1.rs:details}}
 ```
 
-`preferences_groups` stands the page's parts one under another in a column
-that grows to a readable width and no wider, so a wide window does not
-stretch the number away from its title. `preferences_group` gives the phone
-row a heading. `Page::scrolled` makes a page that scrolls its content under
+`sections` stands the page's parts one under another in a column that grows
+to a readable width and no wider, so a wide window does not stretch the
+number away from its title. `section` gives the phone row a heading and
+puts it on a card with `rows`; `into` makes the section a view like the
+avatar over it, for the two to stand in one list. `Page::scrolled` makes a page that scrolls its content under
 its toolbar, and `title` names it after the contact.
 
 ## Where each goes

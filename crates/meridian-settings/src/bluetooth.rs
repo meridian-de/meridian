@@ -8,8 +8,8 @@ use std::{collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, boxed_list, dialog, icon,
-    list_row, preferences_group, preferences_groups, preferences_page, switch, switch_row,
+    Align, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, card_list, dialog, icon,
+    list_row, section, sections, switch, switch_row,
 };
 
 use crate::{
@@ -219,20 +219,16 @@ impl Page for Bluetooth {
             .iter()
             .filter(|_| snapshot.powered)
             .partition(|device| device.paired);
-        let mut groups = vec![
-            preferences_group(
-                gettext("Bluetooth"),
-                described,
-                Some(header),
-                (!paired.is_empty()).then(|| {
-                    boxed_list(
-                        false,
-                        None,
-                        paired.iter().map(|device| self.paired_row(device)),
-                    )
-                }),
-            )
-            .key("bluetooth"),
+        let mut groups: Vec<View<_>> = vec![
+            section(gettext("Bluetooth"))
+                .description(described)
+                .suffix(header)
+                .contents(
+                    (!paired.is_empty())
+                        .then(|| card_list(paired.iter().map(|device| self.paired_row(device)))),
+                )
+                .key("bluetooth")
+                .into(),
         ];
         if present {
             groups.push(
@@ -260,7 +256,7 @@ impl Page for Bluetooth {
                 .key("nearby"),
             );
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
@@ -287,7 +283,7 @@ impl Page for Bluetooth {
         if let Some(level) = device.battery {
             about.push(property_row(gettext("Battery"), format!("{level}%")).key("battery"));
         }
-        let content = preferences_page([
+        let content = sections([
             group("", "", about).key("about"),
             group(
                 "",
@@ -314,6 +310,7 @@ impl Page for Bluetooth {
                 .align(Align::Center, Align::Center)
                 .key("forget"),
         ])
+        .scrolled()
         .max_content_size(ui.dialog_room());
         Some(dialog(
             device.name.clone(),

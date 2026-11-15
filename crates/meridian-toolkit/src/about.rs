@@ -2,7 +2,7 @@
 
 use crate::{
     WidgetInput, WidgetLayout, WidgetLook,
-    controls::boxed_list,
+    controls::card_list,
     dialog::dialog,
     i18n::gettext,
     rows::list_row,
@@ -75,7 +75,7 @@ pub fn about_dialog<M: Clone + 'static>(
             .align(Align::Center, Align::Start),
         ..dim(&about.developer),
         ..dim(&about.version),
-        ..(!links.is_empty()).then(|| boxed_list(false, None, links).margin(Insets {
+        ..(!links.is_empty()).then(|| card_list(links).margin(Insets {
             top: 12.0,
             ..Insets::default()
         })),

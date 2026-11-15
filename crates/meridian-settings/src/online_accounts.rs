@@ -12,9 +12,8 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_records::{Account, Book, Calendar, Changed, Following, Records, Refusal};
 use meridian_toolkit::{
     Align, Answer, Insets, Paint, Secret, Sender, Steps, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, boxed_list, empty, entry, entry_row, expander_row, form_dialog, icon,
-    label, list_row, overlay, password_entry, preferences_group, preferences_groups,
-    preferences_page, row, spin_row, switch, switch_row,
+    WidgetLayout, WidgetLook, empty, entry, entry_row, expander_row, form_dialog, icon, label,
+    list_row, overlay, password_entry, row, section, sections, spin_row, switch, switch_row,
 };
 
 use crate::{
@@ -334,17 +333,15 @@ impl OnlineAccounts {
             .chain(books)
             .chain(calendars)
             .collect();
-        preferences_group(
-            account.name.clone(),
-            if account.url.is_empty() {
+        section(account.name.clone())
+            .description(if account.url.is_empty() {
                 account.address.clone()
             } else {
                 account.url.clone()
-            },
-            None,
-            [boxed_list(false, None, rows)],
-        )
-        .key(account.id.clone())
+            })
+            .rows(rows)
+            .key(account.id.clone())
+            .into()
     }
 
     fn ask_removal(&self, id: &str) {
@@ -384,29 +381,23 @@ fn kind_choice() -> View<Shown> {
             .on_press(told(Message::Kind(kind)))
             .key(key)
     };
-    preferences_group(
-        "",
-        gettext("What the account holds"),
-        None,
-        [boxed_list(
-            false,
-            None,
-            [
-                kind(
-                    Kind::Mail,
-                    gettext("Mail"),
-                    gettext("An IMAP and SMTP account"),
-                    "mail",
-                ),
-                kind(
-                    Kind::ContactsAndCalendars,
-                    gettext("Contacts and Calendars"),
-                    gettext("A CardDAV or CalDAV server"),
-                    "contacts-and-calendars",
-                ),
-            ],
-        )],
-    )
+    section("")
+        .description(gettext("What the account holds"))
+        .rows([
+            kind(
+                Kind::Mail,
+                gettext("Mail"),
+                gettext("An IMAP and SMTP account"),
+                "mail",
+            ),
+            kind(
+                Kind::ContactsAndCalendars,
+                gettext("Contacts and Calendars"),
+                gettext("A CardDAV or CalDAV server"),
+                "contacts-and-calendars",
+            ),
+        ])
+        .into()
 }
 
 fn form_field(
@@ -496,8 +487,8 @@ fn mail_form(ui: &Ui, form: &Form) -> Vec<View<Shown>> {
         password_row(ui, form),
     ];
     vec![
-        preferences_group("", about, None, [boxed_list(false, None, rows)]).key("mail"),
-        preferences_group("", "", None, [boxed_list(false, None, [servers])]).key("servers"),
+        section("").description(about).rows(rows).key("mail").into(),
+        section("").rows([servers]).key("servers").into(),
     ]
 }
 
@@ -528,7 +519,7 @@ fn dav_form(ui: &Ui, form: &Form) -> Vec<View<Shown>> {
         ),
         password_row(ui, form),
     ];
-    vec![preferences_group("", about, None, [boxed_list(false, None, rows)]).key("dav")]
+    vec![section("").description(about).rows(rows).key("dav").into()]
 }
 
 fn form_view(ui: &Ui, form: &Form) -> View<Shown> {
@@ -537,7 +528,9 @@ fn form_view(ui: &Ui, form: &Form) -> View<Shown> {
         Some(Kind::Mail) => mail_form(ui, form),
         Some(Kind::ContactsAndCalendars) => dav_form(ui, form),
     };
-    let content = preferences_page(groups).max_content_size(ui.dialog_room());
+    let content = sections(groups)
+        .scrolled()
+        .max_content_size(ui.dialog_room());
     form_dialog(
         gettext("Add Account"),
         DIALOG_WIDTH,
@@ -671,8 +664,12 @@ impl Page for OnlineAccounts {
         } else {
             gettext("Synced every quarter hour, and as soon as something changes here")
         };
-        let mut groups = vec![
-            preferences_group(gettext("Accounts"), description, Some(add), None).key("accounts"),
+        let mut groups: Vec<View<_>> = vec![
+            section(gettext("Accounts"))
+                .description(description)
+                .suffix(add)
+                .key("accounts")
+                .into(),
         ];
         groups.extend(
             self.read
@@ -698,12 +695,9 @@ impl Page for OnlineAccounts {
                 |days| told(Message::MailDays(days)),
             )
             .key(MAIL_DAYS);
-            groups.push(
-                preferences_group(gettext("Mail"), "", None, [boxed_list(false, None, [kept])])
-                    .key("mail"),
-            );
+            groups.push(section(gettext("Mail")).rows([kept]).key("mail").into());
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

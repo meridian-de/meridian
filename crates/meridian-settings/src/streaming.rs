@@ -13,9 +13,9 @@ use meridian_displays::client::Outputs;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine, Quality, Size};
 use meridian_toolkit::{
-    Align, Font, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, boxed_list, column,
-    combo_row, dialog, entry, entry_row, form_dialog, icon, label, list_row, preferences_group,
-    preferences_groups, preferences_page, style::DIM,
+    Align, Font, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list, column,
+    combo_row, dialog, entry, entry_row, form_dialog, icon, label, list_row, section, sections,
+    style::DIM,
 };
 
 use crate::{
@@ -558,16 +558,12 @@ impl Streaming {
             )
             .key("pair"),
         );
-        preferences_group(
-            gettext("Connect to This PC"),
-            gettext("Paired devices can show and control this PC."),
-            None,
-            [
-                boxed_list(false, None, allowing).key("allowing"),
-                boxed_list(false, None, paired).key("devices"),
-            ],
-        )
-        .key("this-pc")
+        section(gettext("Connect to This PC"))
+            .description(gettext("Paired devices can show and control this PC."))
+            .content(card_list(allowing).key("allowing"))
+            .content(card_list(paired).key("devices"))
+            .key("this-pc")
+            .into()
     }
 
     fn pcs_group(&self) -> View<Shown> {
@@ -597,29 +593,23 @@ impl Streaming {
             )
             .key("pair-pc"),
         );
-        let mut lists = vec![boxed_list(false, None, pcs).key("pcs")];
+        let mut lists = vec![card_list(pcs).key("pcs")];
         if let Some(settings) = &self.settings {
             lists.push(
-                boxed_list(
-                    false,
-                    None,
-                    [switch(
-                        settings,
-                        "live-previews",
-                        gettext("Live Previews"),
-                        gettext("Streams not shown keep playing in the overview"),
-                    )],
-                )
+                card_list([switch(
+                    settings,
+                    "live-previews",
+                    gettext("Live Previews"),
+                    gettext("Streams not shown keep playing in the overview"),
+                )])
                 .key("previews"),
             );
         }
-        preferences_group(
-            gettext("Connect to Another PC"),
-            gettext("Its screen shows here, on a workspace of its own."),
-            None,
-            lists,
-        )
-        .key("from-a-pc")
+        section(gettext("Connect to Another PC"))
+            .description(gettext("Its screen shows here, on a workspace of its own."))
+            .contents(lists)
+            .key("from-a-pc")
+            .into()
     }
 
     fn code_dialog(pairing: &Pairing) -> View<Shown> {
@@ -644,7 +634,7 @@ impl Streaming {
                     ))
                     .wrap()
                     .align(Align::Center, Align::Center),
-                    boxed_list(false, None, rows),
+                    card_list(rows),
                 ]
             }
             Pairing::Failed => column![
@@ -713,13 +703,9 @@ impl Streaming {
             ),
             Self::field(ui, CODE_FIELD, gettext("Code"), &pairing.code),
         ];
-        let content = preferences_page([preferences_group(
-            "",
-            description,
-            None,
-            [boxed_list(false, None, rows)],
-        )])
-        .max_content_size(ui.dialog_room());
+        let content = sections([section("").description(description).rows(rows)])
+            .scrolled()
+            .max_content_size(ui.dialog_room());
         form_dialog(
             gettext("Add a PC"),
             DIALOG_WIDTH,
@@ -805,14 +791,13 @@ impl Streaming {
 
     fn details_dialog(&self, ui: &Ui, pc: &Machine) -> View<Shown> {
         let key = pc.key().to_owned();
-        let content = preferences_page([
-            preferences_group(
-                "",
-                pc.address.clone(),
-                None,
-                [boxed_list(false, None, self.options(ui, pc))],
-            )
-            .key("shown-at"),
+        let content = sections([
+            View::from(
+                section("")
+                    .description(pc.address.clone())
+                    .rows(self.options(ui, pc))
+                    .key("shown-at"),
+            ),
             column![
                 pill(gettext("Connect"), Pill::Suggested)
                     .on_press(Shown::Streaming(Message::Connect(key.clone())))
@@ -826,6 +811,7 @@ impl Streaming {
             .key("buttons")
             .into(),
         ])
+        .scrolled()
         .max_content_size(ui.dialog_room());
         dialog(
             pc.name.clone(),
@@ -917,7 +903,7 @@ impl Page for Streaming {
     }
 
     fn view(&self, _: &Ui) -> View<Shown> {
-        preferences_groups([self.this_pc_group(), self.pcs_group()])
+        sections([self.this_pc_group(), self.pcs_group()]).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

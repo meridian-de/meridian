@@ -60,8 +60,8 @@ Going through it:
 
 - The rows are made as before. Walking the sorted contacts, a new section
   starts each time the letter changes.
-- Each section is a `preferences_group` titled with its letter, holding a
-  boxed list of its rows, and keyed by the letter.
+- Each section is a `section` titled with its letter, holding a card list
+  of its rows, and keyed by the letter.
 - `reveals` takes a key and a count. Each time the count changes, the scroll
   view the list is in moves to show the view with that key from its top: the
   section jumped to. The first view has no section keyed with an empty

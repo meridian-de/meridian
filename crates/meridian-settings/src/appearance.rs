@@ -14,10 +14,10 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
     Align, BoxShadow, DropData, DropPhase, Font, Insets, Paint, Placed, Sender, Steps, TOOLBAR,
-    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, boxed_list, canvas::Point,
+    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, canvas::Point,
     color_chooser, color_of, column, combo_row, empty, expander_row, hex, icon, label, list_row,
-    overlay, paint, parse_hex, picture, preferences_group, preferences_groups, row, slider,
-    spin_button, style::DISABLED,
+    overlay, paint, parse_hex, picture, row, section, sections, slider, spin_button,
+    style::DISABLED,
 };
 
 use crate::{
@@ -475,7 +475,7 @@ impl Appearance {
         ]
         .homogeneous()
         .spacing(CARD_SPACING);
-        preferences_group(gettext("Style"), "", None, [cards.into()]).key("style")
+        section(gettext("Style")).content(cards).key("style").into()
     }
 
     fn schedule_and_accent(&self, ui: &Ui, interface: &gio::Settings) -> View<Shown> {
@@ -537,7 +537,7 @@ impl Appearance {
         if has_key(interface, "accent-color") {
             rows.push(self.accent_row(interface));
         }
-        preferences_group("", "", None, [boxed_list(false, None, rows)]).key("schedule")
+        section("").rows(rows).key("schedule").into()
     }
 
     fn accent_row(&self, interface: &gio::Settings) -> View<Shown> {
@@ -711,7 +711,7 @@ impl Appearance {
                 _ => Some(Shown::Refresh),
             })
             .key("wallpapers");
-        let all = more.then(|| {
+        let all: Option<View<_>> = more.then(|| {
             let text = if self.all {
                 gettext("Show Fewer")
             } else {
@@ -723,14 +723,15 @@ impl Appearance {
                 .key("all")
                 .into()
         });
-        let pictures = preferences_group(
-            gettext("Background"),
-            "",
-            self.styles(differ),
-            std::iter::once(tiles.into()).chain(all),
-        )
-        .on_placed(|placed| Shown::Appearance(Message::BackgroundPlaced(placed)))
-        .key("background");
+        let pictures = section(gettext("Background"));
+        let pictures = match self.styles(differ) {
+            Some(styles) => pictures.suffix(styles),
+            None => pictures,
+        };
+        let pictures = pictures
+            .contents(std::iter::once(tiles.into()).chain(all))
+            .on_placed(|placed| Shown::Appearance(Message::BackgroundPlaced(placed)))
+            .key("background");
         let position = choices(
             ui,
             background,
@@ -774,13 +775,10 @@ impl Appearance {
                 .key("color")
                 .into(),
         ];
-        column![
-            pictures,
-            preferences_group("", "", None, [boxed_list(false, None, rows)]).key("placement"),
-        ]
-        .spacing(12.0)
-        .key("background-section")
-        .into()
+        column![pictures, section("").rows(rows).key("placement"),]
+            .spacing(12.0)
+            .key("background-section")
+            .into()
     }
 
     fn styles(&self, differ: bool) -> Option<View<Shown>> {
@@ -887,7 +885,7 @@ impl Appearance {
             gettext("Always Dark"),
             gettext("The dock, the top bar and its menus stay dark in the light style too"),
         ));
-        preferences_group(gettext("Shell"), "", None, [boxed_list(false, None, rows)]).key("shell")
+        section(gettext("Shell")).rows(rows).key("shell").into()
     }
 
     fn kept_aside(&self) -> Option<&gio::Settings> {
@@ -953,13 +951,7 @@ impl Appearance {
             .key("button-side"),
         ];
         rows.extend(self.borders_row(ui));
-        preferences_group(
-            gettext("Windows"),
-            "",
-            None,
-            [boxed_list(false, None, rows)],
-        )
-        .key("windows")
+        section(gettext("Windows")).rows(rows).key("windows").into()
     }
 
     fn borders_row(&self, ui: &Ui) -> Option<View<Shown>> {
@@ -1064,13 +1056,10 @@ impl Appearance {
                 None,
             )));
         }
-        preferences_group(
-            gettext("Animations"),
-            "",
-            None,
-            [boxed_list(false, None, rows)],
-        )
-        .key("motion")
+        section(gettext("Animations"))
+            .rows(rows)
+            .key("motion")
+            .into()
     }
 }
 
@@ -1226,9 +1215,9 @@ impl Page for Appearance {
     }
 
     fn view(&self, ui: &Ui) -> View<Shown> {
-        let mut sections: Vec<View<_>> = Vec::new();
+        let mut parts: Vec<View<_>> = Vec::new();
         if let Some(interface) = &self.interface {
-            sections.push(
+            parts.push(
                 column![
                     self.style_group(interface),
                     self.schedule_and_accent(ui, interface),
@@ -1239,18 +1228,18 @@ impl Page for Appearance {
             );
         }
         if let Some(background) = &self.background {
-            sections.push(self.background_groups(ui, background));
+            parts.push(self.background_groups(ui, background));
         }
         if let Some(appearance) = &self.appearance {
-            sections.push(Self::shell_group(ui, appearance));
+            parts.push(Self::shell_group(ui, appearance));
         }
         if let Some(wm) = &self.wm {
-            sections.push(self.windows_group(ui, wm));
+            parts.push(self.windows_group(ui, wm));
         }
         if let Some(interface) = &self.interface {
-            sections.push(self.motion_group(ui, interface));
+            parts.push(self.motion_group(ui, interface));
         }
-        preferences_groups(sections)
+        sections(parts).into()
     }
 
     fn pinned(&self) -> Option<View<Shown>> {

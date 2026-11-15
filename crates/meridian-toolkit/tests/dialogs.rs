@@ -1,8 +1,8 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
     About, Anchor, Answer, App, Component, Context, Display, KeyboardInteractivity, Layer,
-    LayerOptions, ShortcutSection, Surface, about_dialog, alert, banner, layer, list_row,
-    preferences_dialog, preferences_group, preferences_page, shortcuts_dialog,
+    LayerOptions, ShortcutSection, Surface, about_dialog, alert, banner, layer, list_row, section,
+    sections, settings_dialog, shortcuts_dialog,
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -69,14 +69,14 @@ impl Component for Shown {
                 }],
                 Told::Close,
             ),
-            "preferences" => preferences_dialog(
+            "settings" => settings_dialog(
                 "Preferences",
                 ["General", "Games"]
                     .into_iter()
                     .map(|name| {
                         let row = list_row(name);
-                        let group = preferences_group(name, "", None, [row.into()]);
-                        (name.to_owned(), preferences_page([group]))
+                        let group = section(name).content(row);
+                        (name.to_owned(), sections([group]).scrolled())
                     })
                     .collect(),
                 0,
@@ -154,9 +154,9 @@ fn a_banner_tells_its_action() {
 }
 
 #[test]
-fn a_preferences_dialog_shows_the_page_chosen() {
-    assert_eq!(pressed("preferences", 1), [Told::Close]);
-    assert_eq!(pressed("preferences", 3), [Told::Show(1)]);
+fn a_settings_dialog_shows_the_page_chosen() {
+    assert_eq!(pressed("settings", 1), [Told::Close]);
+    assert_eq!(pressed("settings", 3), [Told::Show(1)]);
 }
 
 fn alert_shown(width: u32, at: Option<(i32, i32)>) -> ([bool; 2], Vec<Told>) {

@@ -1,4 +1,4 @@
-//! The rows a boxed list is made of: a field under its title, a switch,
+//! The rows a card list is made of: a field under its title, a switch,
 //! a choice among a few.
 
 use crate::i18n::gettext;

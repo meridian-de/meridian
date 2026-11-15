@@ -19,7 +19,7 @@ use meridian_displays::{
 use meridian_i18n::{gettext, gettext_f, gettext_noop, ngettext_f};
 use meridian_toolkit::{
     Answer, Sender, Steps, Timer, View, Widget, WidgetInput, WidgetLayout, alert, combo_row,
-    list_row, preferences_group, preferences_groups, slider, spin_row, switch_row,
+    list_row, section, sections, slider, spin_row, switch_row,
 };
 
 use crate::{
@@ -222,12 +222,10 @@ impl Page for Displays {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(outputs) = &self.outputs else {
-            return preferences_groups([preferences_group(
-                "",
-                gettext("This session does not let applications set up displays."),
-                None,
-                [],
-            )]);
+            return sections([section("").description(gettext(
+                "This session does not let applications set up displays.",
+            ))])
+            .into();
         };
         let (heads, setups, primary) = {
             let outputs = outputs.borrow();
@@ -235,19 +233,18 @@ impl Page for Displays {
         };
         let enabled = heads.iter().filter(|head| head.enabled).count();
         let same = arrangement::mirrored(&setups);
-        let mut groups = Vec::new();
+        let mut groups: Vec<View<_>> = Vec::new();
         // Displays that overlap have nowhere to be dragged to.
         if enabled > 1 && !same {
             groups.push(
-                preferences_group(
-                    gettext("Arrangement"),
-                    gettext("Drag the displays to match where they stand"),
-                    None,
-                    [self
-                        .arrangement
-                        .view(|message| told(Message::Arrangement(message)))],
-                )
-                .key("arrangement"),
+                section(gettext("Arrangement"))
+                    .description(gettext("Drag the displays to match where they stand"))
+                    .content(
+                        self.arrangement
+                            .view(|message| told(Message::Arrangement(message))),
+                    )
+                    .key("arrangement")
+                    .into(),
             );
         }
         if enabled > 1 {
@@ -308,7 +305,7 @@ impl Page for Displays {
             groups.push(brightness_group(ui, settings));
             groups.push(night_light_group(ui, settings));
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {

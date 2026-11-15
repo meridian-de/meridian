@@ -2,8 +2,8 @@
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{
     About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
-    Page, Program, Sender, Surface, View, WindowOptions, avatar, boxed_list, list_row,
-    preferences_group, preferences_groups, scroll, status_page,
+    Page, Program, Sender, Surface, View, WindowOptions, avatar, card_list, list_row, scroll,
+    section, sections, status_page,
 };
 
 const ID: &str = "com.example.AddressBook";
@@ -80,7 +80,7 @@ impl AddressBook {
         });
         scroll(
             Axis::Down,
-            boxed_list(false, None, rows)
+            card_list(rows)
                 .margin(Insets::all(12.0))
                 .align(Align::Fill, Align::Start),
         )
@@ -93,9 +93,9 @@ impl AddressBook {
 // ANCHOR: details
 fn details(contact: &Contact) -> Page<Message> {
     let phone = list_row(contact.phone.clone()).subtitle("Mobile");
-    let content = preferences_groups([
+    let content = sections([
         avatar(96.0, &contact.name, None).align(Align::Center, Align::Start),
-        preferences_group("Phone", "", None, [boxed_list(false, None, [phone])]),
+        section("Phone").rows([phone]).into(),
     ]);
     Page::scrolled(content).title(contact.name.clone())
 }

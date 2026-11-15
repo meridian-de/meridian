@@ -12,8 +12,8 @@ use crate::access::Role;
 use crate::haptics::Haptic;
 use crate::paint;
 use crate::view::{
-    Align, BoxShadow, Glass, Insets, Look, Paint, Phase, Segment, Touch, Trace, View, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, icon,
+    Align, BoxShadow, Glass, Insets, Length, Look, Paint, Phase, Segment, Touch, Trace, View,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, empty, icon,
     label, overlay, path, row, stack,
 };
 use crate::{IntoView, Widget};
@@ -557,32 +557,64 @@ pub fn switch<M>(on: bool) -> View<M> {
     }
 }
 
-/// `rows` boxed together, a line between each, `radius` round, or as
-/// round as most lists for none: set into the glass of the part they are
-/// on when `on_glass` and the style has glass, else a card of their own.
-#[track_caller]
-pub fn boxed_list<M>(
+/// Rows on one card, from [`card_list`], a line between each: a card of
+/// their own, or set into the glass of the part they are on.
+#[must_use]
+pub struct CardList<M> {
+    column: View<M>,
+    rows: Vec<View<M>>,
     on_glass: bool,
-    radius: Option<f32>,
-    rows: impl IntoIterator<Item = impl IntoView<M>>,
-) -> View<M> {
-    let radius = radius.unwrap_or(LIST_RADIUS);
-    let rows: Vec<View<M>> = rows.into_iter().map(Into::into).collect();
-    let bottom_row = rows.len().saturating_sub(1);
-    let mut boxed = Vec::new();
-    for (at, row) in rows.into_iter().enumerate() {
-        if at > 0 {
-            boxed.push(empty().min_size(0.0, 1.0).background(paint::LIST_SEPARATOR));
-        }
-        // Each row's corners as the list's, for its focus ring.
-        let top = if at == 0 { radius } else { 0.0 };
-        let bottom = if at == bottom_row { radius } else { 0.0 };
-        boxed.push(row.radii([top, top, bottom, bottom]));
+    radius: f32,
+}
+
+/// `rows` on one card, a line between each, as round as lists are.
+#[track_caller]
+pub fn card_list<M>(rows: impl IntoIterator<Item = impl IntoView<M>>) -> CardList<M> {
+    CardList {
+        column: crate::column(Vec::<View<M>>::new()).into(),
+        rows: rows.into_iter().map(Into::into).collect(),
+        on_glass: false,
+        radius: LIST_RADIUS,
     }
-    View::from(column(boxed))
-        .radius(radius)
-        .clip()
-        .styled(move |look, style| {
+}
+
+impl<M> CardList<M> {
+    /// Set into the glass of the part it is on, when the style has glass,
+    /// rather than on a card of its own.
+    pub fn on_glass(mut self) -> Self {
+        self.on_glass = true;
+        self
+    }
+
+    /// How round its corners are, and the outer corners of its first and
+    /// last rows, for their focus rings.
+    pub fn radius(mut self, radius: impl Into<Length>) -> Self {
+        self.radius = radius.into().0;
+        self
+    }
+}
+
+impl<M> From<CardList<M>> for View<M> {
+    fn from(card_list: CardList<M>) -> Self {
+        let CardList {
+            mut column,
+            rows,
+            on_glass,
+            radius,
+        } = card_list;
+        let bottom_row = rows.len().saturating_sub(1);
+        let mut lined = Vec::new();
+        for (at, row) in rows.into_iter().enumerate() {
+            if at > 0 {
+                lined.push(empty().min_size(0.0, 1.0).background(paint::LIST_SEPARATOR));
+            }
+            // Each row's corners as the list's, for its focus ring.
+            let top = if at == 0 { radius } else { 0.0 };
+            let bottom = if at == bottom_row { radius } else { 0.0 };
+            lined.push(row.radii([top, top, bottom, bottom]));
+        }
+        column.kind = View::from(crate::column(lined)).kind;
+        column.radius(radius).clip().styled(move |look, style| {
             if on_glass && style.glass {
                 set_in(look, style, true, style.controls(true).fill);
             } else {
@@ -591,6 +623,20 @@ pub fn boxed_list<M>(
                 look.box_shadow = Some(cast(style.list.shadow));
             }
         })
+    }
+}
+
+impl<M> IntoView<M> for CardList<M> {}
+
+impl<M> Widget for CardList<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            column: change(self.column),
+            ..self
+        }
+    }
 }
 
 fn cast(shadow: Shadow) -> BoxShadow {
@@ -727,7 +773,11 @@ mod tests {
     use meridian_canvas::{Edit, NodeData};
     use meridian_style::{Choices, Scheme, Style, Tier, alpha};
 
-    use crate::{WidgetLayout, WidgetLook, WidgetMaterial, draw::drawn_edits, view::empty};
+    use crate::{
+        WidgetLayout, WidgetLook, WidgetMaterial,
+        draw::drawn_edits,
+        view::{View, empty},
+    };
 
     fn style(glass: bool) -> Style {
         Style::new(Choices {
@@ -1150,11 +1200,11 @@ mod tests {
     }
 
     #[test]
-    fn a_boxed_list_parts_its_rows_with_lines_and_rounds_only_its_ends() {
+    fn a_card_list_parts_its_rows_with_lines_and_rounds_only_its_ends() {
         let dark = style(false);
         let rows = (0..3).map(|_| empty::<()>().min_size(0.0, 50.0));
         let edits = drawn_edits(
-            super::boxed_list(false, None, rows).styled_in(&dark),
+            View::from(super::card_list(rows)).styled_in(&dark),
             300.0,
             152.0,
         );
@@ -1177,10 +1227,8 @@ mod tests {
                 .any(|node| matches!(node, NodeData::Shadow(_)))
         );
         let node = crate::draw::drawn(
-            super::boxed_list(
-                false,
-                Some(20.0),
-                (0..3).map(|_| empty::<()>().min_size(0.0, 50.0)),
+            View::from(
+                super::card_list((0..3).map(|_| empty::<()>().min_size(0.0, 50.0))).radius(20.0),
             )
             .styled_in(&dark),
             300.0,

@@ -17,9 +17,8 @@ use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, folders, sound_themes};
 use meridian_toolkit::{
     Align, Insets, Paint, Sender, Side, Steps, Timer, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, balance_slider, boxed_list, column, combo_row, dialog, empty,
-    gio_icon, icon, label, list_row, overlay, popover_menu, preferences_group, preferences_groups,
-    preferences_page, row, slider,
+    WidgetLayout, WidgetLook, balance_slider, column, combo_row, dialog, empty, gio_icon, icon,
+    label, list_row, overlay, popover_menu, row, section, sections, slider,
     style::{DIM, DISABLED},
     volume_slider,
 };
@@ -431,13 +430,10 @@ impl Sound {
             }
         }
         Some(
-            preferences_group(
-                gettext(kind.title),
-                "",
-                None,
-                [boxed_list(false, None, rows)],
-            )
-            .key(kind.title),
+            section(gettext(kind.title))
+                .rows(rows)
+                .key(kind.title)
+                .into(),
         )
     }
 
@@ -642,10 +638,7 @@ impl Sound {
                 gettext("Heard when an app rings, a terminal for one"),
             ));
         }
-        (!rows.is_empty()).then(|| {
-            preferences_group(gettext("Alerts"), "", None, [boxed_list(false, None, rows)])
-                .key("alerts")
-        })
+        (!rows.is_empty()).then(|| section(gettext("Alerts")).rows(rows).key("alerts").into())
     }
 
     fn app_icon(&self, icon: &str, app_id: &str, name: &str) -> gio::Icon {
@@ -766,10 +759,7 @@ impl Sound {
                 .zip(&icons)
                 .map(|(playing, icon)| self.app_row(ui, kind, playing, icon, &devices))
                 .collect();
-            groups.push(
-                preferences_group(title, "", None, [boxed_list(false, None, rows)])
-                    .key(kind.streams),
-            );
+            groups.push(section(title).rows(rows).key(kind.streams));
         }
         let content = if groups.is_empty() {
             overlay![
@@ -787,7 +777,8 @@ impl Sound {
             ]
             .min_size(0.0, APPS_HEIGHT)
         } else {
-            preferences_page(groups)
+            sections(groups)
+                .scrolled()
                 .min_size(0.0, APPS_HEIGHT)
                 .max_content_size(APPS_HEIGHT)
                 .into()
@@ -972,7 +963,7 @@ impl Page for Sound {
             }
             groups.push(group(gettext("Volume Keys"), "", rows).key("keys"));
         }
-        preferences_groups(groups)
+        sections(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {

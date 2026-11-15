@@ -66,8 +66,8 @@ pub use app_window::{AppWindow, AppWindowMessage, Body, Page, TOOLBAR, UNDER_TOO
 pub use avatar::avatar;
 pub use button::{Button, button, icon_button};
 pub use controls::{
-    Charge, Tint, balance_slider, battery, boxed_list, card_slider, check, level_bar, progress,
-    radio, slider, swatch, switch, symbol, volume_slider,
+    CardList, Charge, Tint, balance_slider, battery, card_list, card_slider, check, level_bar,
+    progress, radio, slider, swatch, switch, symbol, volume_slider,
 };
 pub use dialog::{
     Answer, alert, banner, color_chooser, color_of, dialog, form_dialog, hex, parse_hex, scrim,
@@ -92,8 +92,8 @@ pub use navigation::{
 pub use outputs::Output;
 pub use picture::KeptPicture;
 pub use preferences::{
-    ButtonLayout, WindowButton, preferences_dialog, preferences_group, preferences_groups,
-    preferences_page, sidebar, sidebar_item, sidebar_title,
+    ButtonLayout, Section, Sections, WindowButton, section, sections, settings_dialog, sidebar,
+    sidebar_item, sidebar_title,
 };
 pub use program::Program;
 pub use rows::{

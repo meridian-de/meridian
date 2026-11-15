@@ -7,8 +7,8 @@ use std::rc::Rc;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_tailscale::{State, Tailnet, Watch};
 use meridian_toolkit::{
-    Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, boxed_list, combo_row,
-    icon, label, list_row, preferences_group, style::DIM, switch,
+    Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list, combo_row, icon,
+    label, list_row, section, style::DIM, switch,
 };
 
 use crate::{
@@ -168,13 +168,11 @@ impl Tailscale {
             );
         }
         Some(
-            preferences_group(
-                "Tailscale",
-                "",
-                Some(header),
-                (!rows.is_empty()).then(|| boxed_list(false, None, rows)),
-            )
-            .key("tailscale"),
+            section("Tailscale")
+                .suffix(header)
+                .contents((!rows.is_empty()).then(|| card_list(rows)))
+                .key("tailscale")
+                .into(),
         )
     }
 }

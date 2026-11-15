@@ -10,7 +10,7 @@ use std::{
 use gio::DBusMethodInvocation;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Insets, Secret, View, Widget, WidgetLayout, avatar, boxed_list, column, combo_row, paint,
+    Insets, Secret, View, Widget, WidgetLayout, avatar, card_list, column, combo_row, paint,
 };
 use nix::unistd::{Uid, User};
 
@@ -308,12 +308,15 @@ impl Card for Authentication {
             },
         ));
         card.push(
-            boxed_list(true, Some(LIST_RADIUS), rows)
+            card_list(rows)
+                .on_glass()
+                .radius(LIST_RADIUS)
                 .margin(Insets {
                     top: SPACING,
                     ..Insets::default()
                 })
-                .key("rows"),
+                .key("rows")
+                .into(),
         );
         if let Some((status, error)) = &form.status {
             let status = text(status.clone()).key("status");
