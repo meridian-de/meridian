@@ -638,7 +638,7 @@ impl Users {
         let mut rows = vec![
             list_row(name.to_owned())
                 .subtitle(shown_login.to_owned())
-                .prefix(avatar(AVATAR, name, picture.map(PathBuf::as_path)))
+                .prefix(avatar(AVATAR, name).picture(picture.map(PathBuf::as_path)))
                 .suffixes(buttons)
                 .key("account")
                 .into(),
@@ -685,11 +685,7 @@ impl Users {
                     .key("administrator");
                 list_row(account.name.clone())
                     .subtitle(subtitle)
-                    .prefix(avatar(
-                        SMALL_AVATAR,
-                        &account.name,
-                        account.picture.as_deref(),
-                    ))
+                    .prefix(avatar(SMALL_AVATAR, &account.name).picture(account.picture.as_deref()))
                     .suffix(administrator)
                     .suffix(row_button(
                         "user-trash-symbolic",
@@ -1029,24 +1025,24 @@ impl Page for Users {
             }
             Open::Password(form) => Self::password_form(ui, form),
             Open::Account(form) => self.account_form(ui, form),
-            Open::Removing(account) => alert(
-                gettext_f("Remove {name}?", &[("name", &account.name)]),
-                gettext("Their files can be kept, or removed with the account."),
-                None,
-                vec![
-                    (gettext("Cancel"), Answer::Plain, told(Message::Close)),
-                    (
+            Open::Removing(account) => {
+                alert(gettext_f("Remove {name}?", &[("name", &account.name)]))
+                    .body(gettext(
+                        "Their files can be kept, or removed with the account.",
+                    ))
+                    .answer(gettext("Cancel"), Answer::Plain, told(Message::Close))
+                    .answer(
                         gettext("Keep Files"),
                         Answer::Plain,
                         told(Message::RemoveConfirmed(false)),
-                    ),
-                    (
+                    )
+                    .answer(
                         gettext("Remove Files"),
                         Answer::Destructive,
                         told(Message::RemoveConfirmed(true)),
-                    ),
-                ],
-            ),
+                    )
+                    .into()
+            }
         })
     }
 }

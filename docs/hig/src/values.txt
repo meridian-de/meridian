@@ -342,15 +342,15 @@ ANCHOR_END: popover-item
 ANCHOR: popover-least
 120 px
 ANCHOR_END: popover-least
-ANCHOR: status-icon
+ANCHOR: empty-state-icon
 64 px
-ANCHOR_END: status-icon
+ANCHOR_END: empty-state-icon
 ANCHOR: tab-widths
 120 px to 220 px
 ANCHOR_END: tab-widths
-ANCHOR: status-width
+ANCHOR: empty-state-width
 360 px
-ANCHOR_END: status-width
+ANCHOR_END: empty-state-width
 ANCHOR: pill
 60 px
 ANCHOR_END: pill
@@ -408,9 +408,9 @@ ANCHOR_END: popover-room
 ANCHOR: popover-item-sides
 12 px
 ANCHOR_END: popover-item-sides
-ANCHOR: status-spacing
+ANCHOR: empty-state-spacing
 12 px
-ANCHOR_END: status-spacing
+ANCHOR_END: empty-state-spacing
 ANCHOR: tabs-room
 4 px
 ANCHOR_END: tabs-room

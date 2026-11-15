@@ -2,8 +2,8 @@
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{
     About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
-    Page, Program, Sender, Surface, View, WindowOptions, avatar, card_list, list_row, scroll,
-    section, sections, status_page,
+    Page, Program, Sender, Surface, View, WindowOptions, avatar, card_list, empty_state, list_row,
+    scroll, section, sections,
 };
 
 const ID: &str = "com.example.AddressBook";
@@ -73,7 +73,7 @@ impl AddressBook {
         let rows = self.contacts.iter().enumerate().map(|(at, contact)| {
             list_row(contact.name.clone())
                 .subtitle(contact.phone.clone())
-                .prefix(avatar(36.0, &contact.name, None))
+                .prefix(avatar(36.0, &contact.name))
                 .on_press(Message::Open(at))
                 .list_item(self.open == Some(at))
                 .key(at)
@@ -94,7 +94,7 @@ impl AddressBook {
 fn details(contact: &Contact) -> Page<Message> {
     let phone = list_row(contact.phone.clone()).subtitle("Mobile");
     let content = sections([
-        avatar(96.0, &contact.name, None).align(Align::Center, Align::Start),
+        View::from(avatar(96.0, &contact.name).align(Align::Center, Align::Start)),
         section("Phone").rows([phone]).into(),
     ]);
     Page::scrolled(content).title(contact.name.clone())
@@ -124,11 +124,10 @@ impl Component for AddressBook {
         let open = match chosen {
             Some(contact) => Some(details(contact)),
             None if self.window.narrow() => None,
-            None => Some(Page::new(status_page(
-                "avatar-default-symbolic",
-                "No Contact Chosen",
-                "Choose one from the list.",
-            ))),
+            None => Some(Page::new(
+                empty_state("avatar-default-symbolic", "No Contact Chosen")
+                    .description("Choose one from the list."),
+            )),
         };
         let body = Body::list(self.list(), open, Message::Back);
         let options = WindowOptions {

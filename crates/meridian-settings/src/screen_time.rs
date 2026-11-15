@@ -130,24 +130,9 @@ impl Page for ScreenTime {
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         self.asking.then(|| {
-            alert(gettext("Turn Off Screen Time?"),
-                gettext(
+            alert(gettext("Turn Off Screen Time?")).body(gettext(
                     "The screen time kept on this computer is forgotten, and cannot be brought back.",
-                ),
-                None,
-                vec![
-                    (
-                        gettext("Cancel"),
-                        Answer::Plain,
-                        Shown::ScreenTime(Message::Cancel),
-                    ),
-                    (
-                        gettext("Turn Off"),
-                        Answer::Destructive,
-                        Shown::ScreenTime(Message::Forget),
-                    ),
-                ],
-            )
+                )).answer(gettext("Cancel"), Answer::Plain, Shown::ScreenTime(Message::Cancel)).answer(gettext("Turn Off"), Answer::Destructive, Shown::ScreenTime(Message::Forget)).into()
         })
     }
 }

@@ -520,9 +520,9 @@ fn containers(cited: &mut Cited) {
         px(crate::rows::MENU_WIDTH),
     );
     cited.value(
-        "status-icon",
-        "A status page's icon",
-        px(navigation::STATUS_ICON),
+        "empty-state-icon",
+        "An empty state's icon",
+        px(navigation::EMPTY_STATE_ICON),
     );
     cited.value(
         "tab-widths",
@@ -534,9 +534,9 @@ fn containers(cited: &mut Cited) {
         ),
     );
     cited.value(
-        "status-width",
-        "How wide a status page's words run at most",
-        px(navigation::STATUS_WIDTH),
+        "empty-state-width",
+        "How wide an empty state's words run at most",
+        px(navigation::EMPTY_STATE_WIDTH),
     );
 }
 
@@ -608,9 +608,9 @@ fn room(cited: &mut Cited) {
         px(rows::MENU_ROW_SIDES),
     );
     cited.value(
-        "status-spacing",
-        "Room between a status page's icon, title and words",
-        px(navigation::STATUS_SPACING),
+        "empty-state-spacing",
+        "Room between an empty state's icon, title and words",
+        px(navigation::EMPTY_STATE_SPACING),
     );
     cited.value(
         "tabs-room",

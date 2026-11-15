@@ -301,8 +301,8 @@ impl<M> Body<M> {
     /// `views` over all of the window, under the dialogs of the window's
     /// own: an alert, a dialog, a toast.
     #[must_use]
-    pub fn over(mut self, views: impl IntoIterator<Item = View<M>>) -> Self {
-        self.over.extend(views);
+    pub fn over(mut self, views: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
+        self.over.extend(views.into_iter().map(Into::into));
         self
     }
 

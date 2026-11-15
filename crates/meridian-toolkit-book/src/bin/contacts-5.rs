@@ -5,8 +5,8 @@ use std::time::Duration;
 use meridian_toolkit::{
     About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
     Page, Program, Sender, Surface, Timer, View, WindowOptions, avatar, button, card_list, column,
-    entry, entry_row, icon_button, index_bar, list_row, overlay, scroll, search_entry, section,
-    sections, status_page, toast,
+    empty_state, entry, entry_row, icon_button, index_bar, list_row, overlay, scroll, search_entry,
+    section, sections, toast,
 };
 
 const ID: &str = "com.example.AddressBook";
@@ -175,11 +175,9 @@ impl AddressBook {
                 left: 12.0,
             });
         let shown = if found.is_empty() {
-            status_page(
-                "system-search-symbolic",
-                "No Results",
-                "Try another name or number.",
-            )
+            empty_state("system-search-symbolic", "No Results")
+                .description("Try another name or number.")
+                .into()
         } else {
             self.sections(&found)
         };
@@ -196,7 +194,7 @@ impl AddressBook {
             }
             let row = list_row(contact.name.clone())
                 .subtitle(contact.phone.clone())
-                .prefix(avatar(36.0, &contact.name, None))
+                .prefix(avatar(36.0, &contact.name))
                 .on_press(Message::Open(at))
                 .list_item(self.open == Some(at))
                 .key(at);
@@ -241,7 +239,7 @@ impl AddressBook {
 fn details(contact: &Contact) -> Page<Message> {
     let phone = list_row(contact.phone.clone()).subtitle("Mobile");
     let content = sections([
-        avatar(96.0, &contact.name, None).align(Align::Center, Align::Start),
+        View::from(avatar(96.0, &contact.name).align(Align::Center, Align::Start)),
         section("Phone").rows([phone]).into(),
     ]);
     Page::scrolled(content)
@@ -408,20 +406,16 @@ impl Component for AddressBook {
             (Some(draft), _) => Some(draft.page(narrow)),
             (None, Some(contact)) => Some(details(contact)),
             (None, None) if narrow => None,
-            (None, None) => Some(Page::new(status_page(
-                "avatar-default-symbolic",
-                "No Contact Chosen",
-                "Choose one from the list.",
-            ))),
+            (None, None) => Some(Page::new(
+                empty_state("avatar-default-symbolic", "No Contact Chosen")
+                    .description("Choose one from the list."),
+            )),
         };
         let new = icon_button("list-add-symbolic", "New Contact").on_press(Message::New);
         // ANCHOR: toast
         let told = self.removed.as_ref().map(|contact| {
-            toast(
-                format!("{} was removed", contact.name),
-                Some(("Undo".to_owned(), Message::Undo)),
-                Message::Forget,
-            )
+            toast(format!("{} was removed", contact.name), Message::Forget)
+                .action("Undo", Message::Undo)
         });
         let body = Body::list(self.list(), open, Message::Back)
             .action(new)

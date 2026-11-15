@@ -2,44 +2,96 @@
 //! name on colors the name picks.
 
 use meridian_text::Font;
-use std::path::Path;
+use std::path::PathBuf;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 use meridian_style::AVATARS;
 
-use crate::view::{Align, Fill, Length, View, WidgetLayout, WidgetLook, icon, label, picture};
+use crate::IntoView;
+use crate::view::{
+    Align, Fill, Kind, Length, View, Widget, WidgetLayout, WidgetLook, icon, label, overlay,
+    picture,
+};
 
 const INITIALS_FONT: Font = Font::HEADING.size(10.0);
 
-/// Someone `size` across: their picture in the file at `picture` when
-/// there is one, else the initials of `name`, or a figure without any, on
-/// colors `name` picks.
+/// Someone as a round picture, from [`avatar`]: theirs, or the initials
+/// of their name on colors the name picks.
+#[must_use]
+pub struct Avatar<M> {
+    circle: View<M>,
+    size: f32,
+    name: String,
+    picture: Option<PathBuf>,
+}
+
+/// Someone `size` across: the initials of `name`, or a figure without
+/// any, on colors `name` picks.
 #[track_caller]
-pub fn avatar<M>(size: impl Into<Length>, name: &str, picture_at: Option<&Path>) -> View<M> {
+pub fn avatar<M>(size: impl Into<Length>, name: impl Into<String>) -> Avatar<M> {
     let size = size.into().0;
-    let round = |view: View<M>| {
-        view.min_size(size, size)
+    Avatar {
+        circle: overlay(Vec::<View<M>>::new())
+            .min_size(size, size)
             .align(Align::Center, Align::Center)
             .radius(size / 2.0)
-            .clip()
-    };
-    if let Some(path) = picture_at {
-        return round(picture(path));
+            .clip(),
+        size,
+        name: name.into(),
+        picture: None,
     }
-    let colors = AVATARS[colored(name)];
-    let shown: View<M> = match initials(name) {
-        Some(initials) => label(initials)
-            .font(INITIALS_FONT)
-            .shrink_to_fit(initials_size(size))
-            .into(),
-        None => icon("avatar-default-symbolic", (size / 2.0).floor()).into(),
-    };
-    round(crate::overlay![shown.align(Align::Center, Align::Center)])
-        .background(Fill::Gradient {
-            top: colors.top,
-            bottom: colors.bottom,
-        })
-        .foreground(colors.ink)
+}
+
+impl<M> Avatar<M> {
+    /// Their picture in the file at `picture` in place of the initials,
+    /// when they have one.
+    pub fn picture(mut self, picture: Option<impl Into<PathBuf>>) -> Self {
+        self.picture = picture.map(Into::into);
+        self
+    }
+}
+
+impl<M> From<Avatar<M>> for View<M> {
+    fn from(avatar: Avatar<M>) -> Self {
+        let Avatar {
+            mut circle,
+            size,
+            name,
+            picture: picture_at,
+        } = avatar;
+        if let Some(path) = picture_at {
+            circle.kind = picture::<M>(path).kind;
+            return circle;
+        }
+        let colors = AVATARS[colored(&name)];
+        let shown: View<M> = match initials(&name) {
+            Some(initials) => label(initials)
+                .font(INITIALS_FONT)
+                .shrink_to_fit(initials_size(size))
+                .into(),
+            None => icon("avatar-default-symbolic", (size / 2.0).floor()).into(),
+        };
+        circle.kind = Kind::Overlay(vec![shown.align(Align::Center, Align::Center)]);
+        circle
+            .background(Fill::Gradient {
+                top: colors.top,
+                bottom: colors.bottom,
+            })
+            .foreground(colors.ink)
+    }
+}
+
+impl<M> IntoView<M> for Avatar<M> {}
+
+impl<M> Widget for Avatar<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            circle: change(self.circle),
+            ..self
+        }
+    }
 }
 
 fn colored(name: &str) -> usize {
@@ -89,7 +141,7 @@ mod tests {
     #[test]
     fn an_avatar_shows_initials_in_the_ink_of_the_colours_its_name_picks() {
         let colors = AVATARS[colored("Ada Lovelace")];
-        let edits = drawn_edits::<()>(avatar(108.0, "Ada Lovelace", None), 300.0, 300.0);
+        let edits = drawn_edits::<()>(avatar(108.0, "Ada Lovelace"), 300.0, 300.0);
         let nodes = nodes(&edits);
         let filled = nodes.iter().find_map(|node| match node {
             NodeData::Rectangle(rectangle) => Some(rectangle),
@@ -117,14 +169,18 @@ mod tests {
 
     #[test]
     fn an_avatar_without_a_name_shows_a_figure_and_one_with_a_picture_only_that() {
-        let edits = drawn_edits::<()>(avatar(64.0, " ", None), 64.0, 64.0);
+        let edits = drawn_edits::<()>(avatar(64.0, " "), 64.0, 64.0);
         assert!(
             nodes(&edits).iter().any(|node| matches!(node,
                 NodeData::Icon(icon) if icon.names == ["avatar-default-symbolic"]
                     && icon.rect.width == 32.0)),
             "{edits:?}"
         );
-        let edits = drawn_edits::<()>(avatar(64.0, "Ada", Some(Path::new("/ada.png"))), 64.0, 64.0);
+        let edits = drawn_edits::<()>(
+            avatar(64.0, "Ada").picture(Some(Path::new("/ada.png"))),
+            64.0,
+            64.0,
+        );
         let nodes = nodes(&edits);
         assert!(nodes.iter().any(|node| matches!(node, NodeData::Image(_))));
         assert!(

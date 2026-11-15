@@ -53,8 +53,8 @@ the way back is gone; `undo_timer`, which ends it; and `sender`, kept from
 {{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-5.rs:toast}}
 ```
 
-`toast` takes its text, a button with the message it tells, and the message
-its close button tells. `over` stands it over the whole window, above the
+`toast` takes its text and the message its close button tells; `action`
+adds a button with the message it tells. `over` stands it over the whole window, above the
 list and the page. The Remove button itself is on the contact's page,
 filled in the destructive red because it loses something, though only for
 five seconds:

@@ -310,24 +310,22 @@ impl Page for Displays {
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
         let keeping = self.keeping.as_ref()?;
-        Some(alert(
-            gettext("Keep These Display Settings?"),
-            ngettext_f(
-                "The previous settings come back in {seconds} second",
-                "The previous settings come back in {seconds} seconds",
-                keeping.seconds,
-                &[("seconds", &keeping.seconds.to_string())],
-            ),
-            None,
-            vec![
-                (gettext("Revert"), Answer::Plain, told(Message::Revert)),
-                (
+        Some(
+            alert(gettext("Keep These Display Settings?"))
+                .body(ngettext_f(
+                    "The previous settings come back in {seconds} second",
+                    "The previous settings come back in {seconds} seconds",
+                    keeping.seconds,
+                    &[("seconds", &keeping.seconds.to_string())],
+                ))
+                .answer(gettext("Revert"), Answer::Plain, told(Message::Revert))
+                .answer(
                     gettext("Keep Changes"),
                     Answer::Suggested,
                     told(Message::Keep),
-                ),
-            ],
-        ))
+                )
+                .into(),
+        )
     }
 }
 

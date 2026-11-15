@@ -3,9 +3,9 @@
 use meridian_toolkit::{
     Align, Crumb, Font, Insets, IntoView, Paint, Steps, TableColumn, View, Widget, WidgetInput,
     WidgetLayout, WidgetLook, avatar, banner, button, capsule, card_list, check, column, columns,
-    combo_row, entry, entry_row, expander_row, icon, icon_button, label, list_row, list_section,
-    overlay, paint, password_entry, path_bar, progress, radio, row, search_entry, section, slider,
-    spin_button, spin_row, spinner, status_page, switch_row, tab_bar, table, toggle_group,
+    combo_row, empty_state, entry, entry_row, expander_row, icon, icon_button, label, list_row,
+    list_section, overlay, paint, password_entry, path_bar, progress, radio, row, search_entry,
+    section, slider, spin_button, spin_row, spinner, switch_row, tab_bar, table, toggle_group,
     view_switcher,
 };
 
@@ -198,7 +198,7 @@ impl Demo {
         .map(|(letter, names)| {
             list_section(
                 letter,
-                names.map(|name| list_row(name).prefix(avatar(36.0, name, None))),
+                names.map(|name| list_row(name).prefix(avatar(36.0, name))),
             )
         });
         vec![
@@ -350,22 +350,19 @@ impl Demo {
         ];
         let asking = columns(2, choices).grid_spacing(12.0, 12.0);
         let banner = self.banner.then(|| {
-            banner(
-                "A banner tells of something on the page until it is seen to.",
-                Some(("Hide".to_owned(), Message::Banner(false))),
+            View::from(
+                banner("A banner tells of something on the page until it is seen to.")
+                    .action("Hide", Message::Banner(false)),
             )
         });
-        let status = card_list([status_page(
-            "folder-symbolic",
-            "Nothing Here",
-            "A status page stands in for what a page has none of.",
-        )
-        .margin(Insets::all(24.0))]);
+        let status = card_list([empty_state("folder-symbolic", "Nothing Here")
+            .description("An empty state stands in for what a page has none of.")
+            .margin(Insets::all(24.0))]);
         let people = row![
-            avatar(48.0, "Ada Lovelace", None),
-            avatar(48.0, "Alan Turing", None),
-            avatar(48.0, "Grace Hopper", None),
-            avatar(48.0, "", None),
+            avatar(48.0, "Ada Lovelace"),
+            avatar(48.0, "Alan Turing"),
+            avatar(48.0, "Grace Hopper"),
+            avatar(48.0, ""),
         ]
         .spacing(12.0);
         vec![
@@ -374,7 +371,7 @@ impl Demo {
                 "",
                 banner.into_iter().chain([asking.into()]),
             ),
-            group("Status", "", [status]),
+            group("Empty State", "", [status]),
             group("People", "Initials on a colour of their own.", [people]),
         ]
     }

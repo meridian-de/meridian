@@ -34,7 +34,7 @@ shows a spinner instead, and only while it is running.
 
 ## Empty pages
 
-A page or a list with nothing to show shows a status page, described in
+A page or a list with nothing to show shows an empty state, described in
 [Lists](lists.md): a large dim icon, a title, and how something gets there.
 
 ## Notifications

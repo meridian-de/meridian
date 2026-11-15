@@ -853,14 +853,19 @@ impl Settings {
                     .key("field"),
             );
         }
-        let extra = (!extra.is_empty()).then(|| column(extra).spacing(12.0).into());
         let answers = asked
             .answers
             .iter()
             .enumerate()
-            .map(|(at, reply)| (reply.label.clone(), reply.look, Message::Answer(at)))
-            .collect();
-        alert(asked.heading.clone(), asked.body.clone(), extra, answers)
+            .map(|(at, reply)| (reply.label.clone(), reply.look, Message::Answer(at)));
+        let alert = alert(asked.heading.clone())
+            .body(asked.body.clone())
+            .answers(answers);
+        if extra.is_empty() {
+            alert.into()
+        } else {
+            alert.content(column(extra).spacing(12.0)).into()
+        }
     }
 }
 
@@ -1053,12 +1058,12 @@ impl Component for Settings {
             over.push(self.question(asked).key("asked"));
         }
         if let Some((count, shown)) = &self.toast {
-            let action = (shown.action.as_ref())
-                .map(|(label, _)| (label.clone(), Message::ToastAction(*count)));
-            over.push(
-                toast(shown.text.clone(), action, Message::ToastGone(*count))
-                    .key(("toast", *count)),
-            );
+            let toast = toast(shown.text.clone(), Message::ToastGone(*count));
+            let toast = match &shown.action {
+                Some((label, _)) => toast.action(label.clone(), Message::ToastAction(*count)),
+                None => toast,
+            };
+            over.push(toast.key(("toast", *count)).into());
         }
         let keeps_keys = shown.is_some_and(|page| page.keeps_keys());
         let body = Body::sidebar(self.sidebar(), self.page())

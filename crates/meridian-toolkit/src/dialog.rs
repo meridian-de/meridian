@@ -13,8 +13,9 @@ use crate::paint;
 use crate::access::Role;
 use crate::button::button;
 use crate::view::{
-    Align, Insets, IntoView, Keysym, Paint, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, column, empty, entry, grid, icon, label, overlay, responsive, row,
+    Align, Insets, IntoView, Keysym, Kind, Paint, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, column, empty, entry, grid, icon, label, overlay,
+    responsive, row,
 };
 
 pub(crate) const SHEET_RADIUS: f32 = 15.0;
@@ -207,137 +208,239 @@ pub fn form_dialog<M: Clone>(
     .modal()
 }
 
-/// An alert: `heading` over `body`, then `extra` if there is some, then
-/// its `answers` side by side, each telling its message.
-#[track_caller]
-pub fn alert<M: Clone>(
-    heading: impl Into<String>,
-    body: impl Into<String>,
-    extra: Option<View<M>>,
+/// An alert, from [`alert`]: its heading over its body, a view under
+/// them if it has one, then its answers side by side, each telling its
+/// message.
+#[must_use]
+pub struct Alert<M> {
+    sheet: View<M>,
+    heading: String,
+    body: String,
+    content: Option<View<M>>,
     answers: Vec<(String, Answer, M)>,
-) -> View<M> {
-    let (heading, body) = (heading.into(), body.into());
-    let said = (heading.clone(), body.clone());
-    let mut message: Vec<View<M>> = Vec::new();
-    if !heading.is_empty() {
-        message.push(
-            label(heading)
-                .font(Font::TITLE)
-                .wrap()
-                .centered()
-                .key("heading")
-                .into(),
-        );
-    }
-    if !body.is_empty() {
-        message.push(label(body).wrap().centered().key("body").into());
-    }
-    if let Some(extra) = extra {
-        message.push(extra.margin(Insets {
-            top: 8.0,
-            ..Insets::default()
-        }));
-    }
-    let message = column(message).spacing(10.0).margin(Insets {
-        top: ALERT_TOP,
-        right: ALERT_SIDES,
-        bottom: 9.0,
-        left: ALERT_SIDES,
-    });
-    let answer = |at: usize, (text, look, pressed): (String, Answer, M), along_bottom: bool| {
-        let button = button(text).large();
-        let button = match look {
-            Answer::Plain => button,
-            Answer::Suggested => button.suggested(),
-            Answer::Destructive if along_bottom => button.foreground(paint::DESTRUCTIVE_TEXT),
-            Answer::Destructive => button.destructive(),
-        };
-        let button = if along_bottom {
-            button
-                .on_glass()
-                .min_size(0.0, BOTTOM_ANSWER)
-                .radius(BOTTOM_ANSWER / 2.0)
-        } else {
-            button
-        }
-        .on_press(pressed)
-        .expand_width()
-        .key(("answer", at));
-        if at == 0 {
-            button.focus_on_show("answer")
-        } else {
-            button
-        }
-    };
-    let beside = row(answers
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(at, said)| answer(at, said, false)))
-    .homogeneous()
-    .spacing(ANSWER_SPACING);
-    let stacked = column(
-        answers
-            .into_iter()
-            .enumerate()
-            .map(|(at, said)| answer(at, said, true)),
-    )
-    .spacing(BOTTOM_ANSWER_SPACING);
-    let answers = responsive(ALERT_WIDTH + 2.0 * DIALOG_ROOM, stacked, beside).margin(Insets {
-        top: 12.0,
-        right: ALERT_SIDES,
-        bottom: ALERT_SIDES,
-        left: ALERT_SIDES,
-    });
-    sheet(
-        ALERT_RADIUS,
-        ALERT_WIDTH,
-        crate::column![message.key("message"), answers.key("answers")].into(),
-    )
-    .role(Role::AlertDialog)
-    .accessible_name(said.0)
-    .accessible_description(said.1)
-    .modal()
 }
 
-/// A toast along the bottom of the window telling `text`, with a button
-/// of `action`'s label telling its message when there is one, closed by
-/// its button telling `dismissed`.
+/// An alert headed `heading`, with no answers yet.
 #[track_caller]
-pub fn toast<M: Clone>(
-    text: impl Into<String>,
+pub fn alert<M>(heading: impl Into<String>) -> Alert<M> {
+    Alert {
+        sheet: sheet(ALERT_RADIUS, ALERT_WIDTH, empty()).modal(),
+        heading: heading.into(),
+        body: String::new(),
+        content: None,
+        answers: Vec::new(),
+    }
+}
+
+impl<M> Alert<M> {
+    /// What it says under its heading; none while empty.
+    pub fn body(mut self, body: impl Into<String>) -> Self {
+        self.body = body.into();
+        self
+    }
+
+    /// A view under its body, such as a field to fill in.
+    pub fn content(mut self, content: impl IntoView<M>) -> Self {
+        self.content = Some(content.into());
+        self
+    }
+
+    /// An answer labeled `label` after those it has, telling `answered`.
+    pub fn answer(mut self, label: impl Into<String>, look: Answer, answered: M) -> Self {
+        self.answers.push((label.into(), look, answered));
+        self
+    }
+
+    /// `answers` after those it has, each its label, look and message.
+    pub fn answers(mut self, answers: impl IntoIterator<Item = (String, Answer, M)>) -> Self {
+        self.answers.extend(answers);
+        self
+    }
+}
+
+impl<M: Clone> From<Alert<M>> for View<M> {
+    fn from(alert: Alert<M>) -> Self {
+        let Alert {
+            mut sheet,
+            heading,
+            body,
+            content,
+            answers,
+        } = alert;
+        let access = sheet.handlers.access.get_or_insert_with(Box::default);
+        access.role.get_or_insert(Role::AlertDialog);
+        access.name.get_or_insert(heading.clone());
+        access.description.get_or_insert(body.clone());
+        let mut message: Vec<View<M>> = Vec::new();
+        if !heading.is_empty() {
+            message.push(
+                label(heading)
+                    .font(Font::TITLE)
+                    .wrap()
+                    .centered()
+                    .key("heading")
+                    .into(),
+            );
+        }
+        if !body.is_empty() {
+            message.push(label(body).wrap().centered().key("body").into());
+        }
+        if let Some(content) = content {
+            message.push(content.margin(Insets {
+                top: 8.0,
+                ..Insets::default()
+            }));
+        }
+        let message = column(message).spacing(10.0).margin(Insets {
+            top: ALERT_TOP,
+            right: ALERT_SIDES,
+            bottom: 9.0,
+            left: ALERT_SIDES,
+        });
+        let answer = |at: usize, (text, look, pressed): (String, Answer, M), along_bottom: bool| {
+            let button = button(text).large();
+            let button = match look {
+                Answer::Plain => button,
+                Answer::Suggested => button.suggested(),
+                Answer::Destructive if along_bottom => button.foreground(paint::DESTRUCTIVE_TEXT),
+                Answer::Destructive => button.destructive(),
+            };
+            let button = if along_bottom {
+                button
+                    .on_glass()
+                    .min_size(0.0, BOTTOM_ANSWER)
+                    .radius(BOTTOM_ANSWER / 2.0)
+            } else {
+                button
+            }
+            .on_press(pressed)
+            .expand_width()
+            .key(("answer", at));
+            if at == 0 {
+                button.focus_on_show("answer")
+            } else {
+                button
+            }
+        };
+        let beside = row(answers
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(at, said)| answer(at, said, false)))
+        .homogeneous()
+        .spacing(ANSWER_SPACING);
+        let stacked = column(
+            answers
+                .into_iter()
+                .enumerate()
+                .map(|(at, said)| answer(at, said, true)),
+        )
+        .spacing(BOTTOM_ANSWER_SPACING);
+        let answers = responsive(ALERT_WIDTH + 2.0 * DIALOG_ROOM, stacked, beside).margin(Insets {
+            top: 12.0,
+            right: ALERT_SIDES,
+            bottom: ALERT_SIDES,
+            left: ALERT_SIDES,
+        });
+        sheet.kind = Kind::Overlay(vec![
+            crate::column![message.key("message"), answers.key("answers")].into(),
+        ]);
+        sheet
+    }
+}
+
+impl<M: Clone> IntoView<M> for Alert<M> {}
+
+impl<M: Clone> Widget for Alert<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            sheet: change(self.sheet),
+            ..self
+        }
+    }
+}
+
+/// A toast, from [`toast`]: what it tells along the bottom of the window,
+/// with a button doing something about it if it has one, and a button
+/// closing it.
+#[must_use]
+pub struct Toast<M> {
+    bar: View<M>,
+    text: String,
     action: Option<(String, M)>,
     dismissed: M,
-) -> View<M> {
-    let close =
-        crate::overlay![icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)]
-            .accessible_name(gettext("Close"))
-            .min_size(28.0, 28.0)
-            .radius(14.0)
-            .hover_background(Paint::Foreground(0.15))
-            .pressed_background(Paint::Foreground(0.3))
-            .on_press(dismissed)
-            .key("close");
-    let action = action.map(|(text, pressed)| {
-        crate::overlay![
-            label(text)
-                .font(Font::HEADING)
-                .align(Align::Center, Align::Center)
-                .margin(Insets {
-                    left: 10.0,
-                    right: 10.0,
-                    ..Insets::default()
-                })
+}
+
+/// A toast along the bottom of the window telling `text`, closed by its
+/// button telling `dismissed`.
+#[track_caller]
+pub fn toast<M>(text: impl Into<String>, dismissed: M) -> Toast<M> {
+    Toast {
+        bar: overlay(Vec::<View<M>>::new())
+            .min_size(0.0, TOAST)
+            .radius(TOAST / 2.0)
+            .part(Tier::Bar)
+            .align(Align::Center, Align::End)
+            .margin(Insets {
+                top: TOAST_SIDES,
+                right: TOAST_SIDES,
+                bottom: TOAST_BOTTOM,
+                left: TOAST_SIDES,
+            }),
+        text: text.into(),
+        action: None,
+        dismissed,
+    }
+}
+
+impl<M> Toast<M> {
+    /// A button labeled `label` before its close button, telling
+    /// `pressed`.
+    pub fn action(mut self, label: impl Into<String>, pressed: M) -> Self {
+        self.action = Some((label.into(), pressed));
+        self
+    }
+}
+
+impl<M: Clone> From<Toast<M>> for View<M> {
+    fn from(toast: Toast<M>) -> Self {
+        let Toast {
+            mut bar,
+            text,
+            action,
+            dismissed,
+        } = toast;
+        let close = crate::overlay![
+            icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)
         ]
-        .min_size(0.0, 28.0)
+        .accessible_name(gettext("Close"))
+        .min_size(28.0, 28.0)
         .radius(14.0)
         .hover_background(Paint::Foreground(0.15))
         .pressed_background(Paint::Foreground(0.3))
-        .on_press(pressed)
-        .key("action")
-    });
-    crate::overlay![
-        crate::row![
+        .on_press(dismissed)
+        .key("close");
+        let action = action.map(|(text, pressed)| {
+            crate::overlay![
+                label(text)
+                    .font(Font::HEADING)
+                    .align(Align::Center, Align::Center)
+                    .margin(Insets {
+                        left: 10.0,
+                        right: 10.0,
+                        ..Insets::default()
+                    })
+            ]
+            .min_size(0.0, 28.0)
+            .radius(14.0)
+            .hover_background(Paint::Foreground(0.15))
+            .pressed_background(Paint::Foreground(0.3))
+            .on_press(pressed)
+            .key("action")
+        });
+        let content = crate::row![
             label(text)
                 .wrap()
                 .align(Align::Start, Align::Center)
@@ -356,18 +459,23 @@ pub fn toast<M: Clone>(
             right: 6.0,
             bottom: 6.0,
             left: 12.0,
-        })
-    ]
-    .min_size(0.0, TOAST)
-    .radius(TOAST / 2.0)
-    .part(Tier::Bar)
-    .align(Align::Center, Align::End)
-    .margin(Insets {
-        top: TOAST_SIDES,
-        right: TOAST_SIDES,
-        bottom: TOAST_BOTTOM,
-        left: TOAST_SIDES,
-    })
+        });
+        bar.kind = Kind::Overlay(vec![content.into()]);
+        bar
+    }
+}
+
+impl<M: Clone> IntoView<M> for Toast<M> {}
+
+impl<M: Clone> Widget for Toast<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            bar: change(self.bar),
+            ..self
+        }
+    }
 }
 
 /// `color` as `#rrggbb`.
@@ -480,13 +588,46 @@ pub fn color_chooser<M: Clone + 'static>(
     dialog(title, width, close, content)
 }
 
-/// A message that stays above a page's content while what it tells is so,
-/// as that the app is offline, with a button telling `action`'s message
-/// when there is one.
+/// A banner, from [`banner`]: a message that stays above a page's content
+/// while what it tells is so, as that the app is offline, with a button
+/// doing something about it if it has one.
+#[must_use]
+pub struct Banner<M> {
+    bar: View<M>,
+    text: String,
+    action: Option<(String, M)>,
+}
+
+/// A banner telling `text` above a page's content.
 #[track_caller]
-pub fn banner<M>(text: impl Into<String>, action: Option<(String, M)>) -> View<M> {
-    crate::overlay![
-        crate::row![
+pub fn banner<M>(text: impl Into<String>) -> Banner<M> {
+    Banner {
+        bar: overlay(Vec::<View<M>>::new())
+            .min_size(0.0, BANNER_HEIGHT)
+            .radius(BANNER_HEIGHT / 2.0)
+            .background(crate::paint::ACCENT.opacity(0.2))
+            .role(Role::Group),
+        text: text.into(),
+        action: None,
+    }
+}
+
+impl<M> Banner<M> {
+    /// A button labeled `label` at its end, telling `pressed`.
+    pub fn action(mut self, label: impl Into<String>, pressed: M) -> Self {
+        self.action = Some((label.into(), pressed));
+        self
+    }
+}
+
+impl<M> From<Banner<M>> for View<M> {
+    fn from(banner: Banner<M>) -> Self {
+        let Banner {
+            mut bar,
+            text,
+            action,
+        } = banner;
+        let content = crate::row![
             label(text)
                 .wrap()
                 .align(Align::Start, Align::Center)
@@ -499,10 +640,21 @@ pub fn banner<M>(text: impl Into<String>, action: Option<(String, M)>) -> View<M
             right: 8.0,
             bottom: 8.0,
             left: 16.0,
-        })
-    ]
-    .min_size(0.0, BANNER_HEIGHT)
-    .radius(BANNER_HEIGHT / 2.0)
-    .background(crate::paint::ACCENT.opacity(0.2))
-    .role(Role::Group)
+        });
+        bar.kind = Kind::Overlay(vec![content.into()]);
+        bar
+    }
+}
+
+impl<M> IntoView<M> for Banner<M> {}
+
+impl<M> Widget for Banner<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            bar: change(self.bar),
+            ..self
+        }
+    }
 }

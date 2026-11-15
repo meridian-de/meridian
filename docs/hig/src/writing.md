@@ -10,13 +10,13 @@ Titles, button labels, menu items, a row's title and a tab are written in
 title case: "Clear History", "Record Automatically", "Notify When Saved".
 Short words inside them stay lower case, as in "Dark Style on a Schedule".
 Everything that is read as a sentence, such as a row's subtitle, a section's
-description, a toast or a status page's text, is written in sentence case.
+description, a toast or an empty state's text, is written in sentence case.
 
 ## Sentences
 
 A subtitle or a toast is one short sentence without a full stop: "About
-11 MB an hour", "Ana Lima was removed". A status page's text, which can run
-to two sentences, ends with one: "Calls made and taken show here."
+11 MB an hour", "Ana Lima was removed". An empty state's text, which can
+run to two sentences, ends with one: "Calls made and taken show here."
 
 ## Labels
 

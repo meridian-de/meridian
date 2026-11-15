@@ -517,7 +517,7 @@ impl Greeter {
             let shown = user.real_name.as_deref().unwrap_or(&user.name);
             menu_row(
                 row![
-                    avatar(PERSON_AVATAR, shown, picture(user).as_deref()),
+                    avatar(PERSON_AVATAR, shown).picture(picture(user).as_deref()),
                     label(shown).align(Align::Start, Align::Center),
                 ]
                 .spacing(12.0)

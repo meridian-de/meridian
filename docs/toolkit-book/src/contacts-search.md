@@ -42,7 +42,7 @@ found first:
   still opens the right page, whatever the search leaves out around it.
 - `search_entry` is a text field with a magnifier before it and a dimmed
   placeholder while it is empty. It takes the focus as it shows.
-- With nothing found, a status page says so and what to try instead.
+- With nothing found, an empty state says so and what to try instead.
 - The sections are made as in the chapter before, from the contacts found
   instead of all of them. The index then holds only the letters left, and
   with a single section it is left out:

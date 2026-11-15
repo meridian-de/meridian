@@ -270,12 +270,13 @@ impl Card for Authentication {
         let mut rows = Vec::new();
         if let [name] = &self.names[..] {
             card.push(
-                avatar(AVATAR, name, None)
+                avatar(AVATAR, name)
                     .margin(Insets {
                         top: SPACING,
                         ..Insets::default()
                     })
-                    .key("avatar"),
+                    .key("avatar")
+                    .into(),
             );
             card.push(heading(name.clone()).key("name"));
         } else {

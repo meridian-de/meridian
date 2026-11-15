@@ -190,8 +190,7 @@ impl Calls {
             State::Ended => gettext("Call Ended"),
         };
         let who = column![
-            avatar(AVATAR, name.as_deref().unwrap_or_default(), None)
-                .align(Align::Center, Align::Start),
+            avatar(AVATAR, name.as_deref().unwrap_or_default()).align(Align::Center, Align::Start),
             label(name.clone().unwrap_or_else(|| call.number.clone()))
                 .font(NAME_FONT)
                 .ellipsize()

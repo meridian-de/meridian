@@ -585,7 +585,7 @@ impl Face {
         let line = self.hint_line();
         let pad = (self.pin.is_some() && self.touchscreen).then(|| self.number_pad(wrap));
         column![
-            avatar(AVATAR, &self.name, self.picture.as_deref()),
+            avatar(AVATAR, &self.name).picture(self.picture.as_deref()),
             name,
             typing.align(Align::Center, Align::Start),
             line,

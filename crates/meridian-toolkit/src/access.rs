@@ -875,12 +875,11 @@ mod tests {
     fn a_password_is_never_told_and_a_shade_is_left_out() {
         let secret = Secret::from("hunter2");
         let field = password_entry::<Told>(&secret).accessible_name("Password");
-        let dialog = alert(
-            "Join",
-            "",
-            Some(field.into()),
-            vec![("Cancel".to_owned(), Answer::Plain, Told::Closed)],
-        )
+        let dialog = View::from(alert("Join").content(field).answer(
+            "Cancel",
+            Answer::Plain,
+            Told::Closed,
+        ))
         .styled_in(&style());
         let (_, nodes) = described(crate::overlay![
             scrim(Some(Told::Closed)).styled_in(&style()),

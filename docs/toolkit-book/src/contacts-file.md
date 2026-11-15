@@ -84,7 +84,7 @@ passes. A write that works takes the banner away. While the file cannot be
 read, contacts can still be added, but they last only until the app closes.
 
 The list shows nothing while the file is being read, then the contacts, or
-a status page saying there are none:
+an empty state saying there are none:
 
 ```rust,ignore
 {{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-6.rs:search}}

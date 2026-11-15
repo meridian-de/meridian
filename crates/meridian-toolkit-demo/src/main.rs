@@ -208,15 +208,10 @@ impl Demo {
         if self.asking {
             over.push(overlay![
                 scrim(Some(Message::Ask(false))),
-                alert(
-                    "Discard the Changes?",
-                    "What was changed since it was kept is lost.",
-                    None,
-                    vec![
-                        ("Cancel".to_owned(), Answer::Plain, Message::Ask(false)),
-                        ("Discard".to_owned(), Answer::Destructive, Message::Discard),
-                    ],
-                ),
+                alert("Discard the Changes?")
+                    .body("What was changed since it was kept is lost.")
+                    .answer("Cancel", Answer::Plain, Message::Ask(false))
+                    .answer("Discard", Answer::Destructive, Message::Discard),
             ]);
         }
         if self.dialog {
@@ -236,7 +231,7 @@ impl Demo {
             ]);
         }
         if let Some(text) = &self.told {
-            over.push(toast(text.clone(), None, Message::Toast(None)));
+            over.push(toast(text.clone(), Message::Toast(None)).into());
         }
         over
     }

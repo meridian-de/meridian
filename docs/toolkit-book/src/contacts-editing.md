@@ -102,7 +102,7 @@ here "New Contact", which assistive technologies read out and its tooltip
 shows. `shortcut` makes Ctrl+N do the same from anywhere in the window.
 
 The page the window shows is now the draft's form while there is a draft,
-else the open contact's page, else the status page on a wide window.
+else the open contact's page, else the empty state on a wide window.
 
 ## Next
 

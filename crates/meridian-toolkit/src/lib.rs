@@ -63,15 +63,15 @@ pub use app::{
     App, Component, Context, Sender, Surface, Task, Timer, copy, layer, lock_surface, window,
 };
 pub use app_window::{AppWindow, AppWindowMessage, Body, Page, TOOLBAR, UNDER_TOOLBAR};
-pub use avatar::avatar;
+pub use avatar::{Avatar, avatar};
 pub use button::{Button, button, icon_button};
 pub use controls::{
     CardList, Charge, Tint, balance_slider, battery, card_list, card_slider, check, level_bar,
     progress, radio, slider, swatch, switch, symbol, volume_slider,
 };
 pub use dialog::{
-    Answer, alert, banner, color_chooser, color_of, dialog, form_dialog, hex, parse_hex, scrim,
-    toast,
+    Alert, Answer, Banner, Toast, alert, banner, color_chooser, color_of, dialog, form_dialog, hex,
+    parse_hex, scrim, toast,
 };
 pub use display::{Display, Error};
 pub use export::Exported;
@@ -86,8 +86,8 @@ pub use meridian_motion::Spring;
 pub use meridian_style as style;
 pub use meridian_text::{Font, Weight};
 pub use navigation::{
-    Crumb, PillAction, action_pill, capsule, index_bar, large_title, list_section, navigation,
-    path_bar, status_page, tab_bar, view_switcher,
+    Crumb, EmptyState, PillAction, action_pill, capsule, empty_state, index_bar, large_title,
+    list_section, navigation, path_bar, tab_bar, view_switcher,
 };
 pub use outputs::Output;
 pub use picture::KeptPicture;

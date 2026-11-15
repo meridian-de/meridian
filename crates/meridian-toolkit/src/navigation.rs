@@ -18,9 +18,11 @@ use crate::{
 };
 
 pub(crate) const CORNER_ROOM: f32 = 8.0;
-pub(crate) const STATUS_ICON: f32 = 64.0;
-pub(crate) const STATUS_SPACING: f32 = 12.0;
-pub(crate) const STATUS_WIDTH: f32 = 360.0;
+/// How large an empty state's icon is, the room between its parts, and
+/// how wide its description runs at most.
+pub(crate) const EMPTY_STATE_ICON: f32 = 64.0;
+pub(crate) const EMPTY_STATE_SPACING: f32 = 12.0;
+pub(crate) const EMPTY_STATE_WIDTH: f32 = 360.0;
 pub(crate) const TABS_ROOM: f32 = 4.0;
 pub(crate) const TABS_RADIUS: f32 = crate::button::REGULAR / 2.0 + TABS_ROOM;
 pub(crate) const CAPSULE_ROOM: f32 = 3.0;
@@ -82,34 +84,80 @@ pub fn navigation<M: 'static>(
         .into()
 }
 
-/// What a page shows in place of what it has none of: `icon_name` large
-/// and dim, `title`, and what to do about it.
+/// What a page shows in place of what it has none of, from
+/// [`empty_state`]: an icon large and dim, a title, and what to do about
+/// it.
+#[must_use]
+pub struct EmptyState<M> {
+    column: View<M>,
+    icon_name: String,
+    title: String,
+    description: String,
+}
+
+/// `icon_name` large and dim over `title`, in place of what a page has
+/// none of.
 #[track_caller]
-pub fn status_page<M>(
-    icon_name: &str,
-    title: impl Into<String>,
-    description: impl Into<String>,
-) -> View<M> {
-    let description: String = description.into();
-    crate::column![
-        icon(icon_name, STATUS_ICON)
-            .opacity(0.5)
-            .align(Align::Center, Align::Start),
-        label(title)
-            .font(Font::TITLE)
-            .centered()
-            .align(Align::Center, Align::Start),
-        ..(!description.is_empty()).then(|| label(description)
-            .wrap()
-            .centered()
-            .opacity(0.7)
-            .max_text_width(STATUS_WIDTH)
-            .align(Align::Center, Align::Start)),
-    ]
-    .spacing(STATUS_SPACING)
-    .align(Align::Center, Align::Center)
-    .expand()
-    .into()
+pub fn empty_state<M>(icon_name: &str, title: impl Into<String>) -> EmptyState<M> {
+    EmptyState {
+        column: crate::column(Vec::<View<M>>::new())
+            .align(Align::Center, Align::Center)
+            .expand()
+            .into(),
+        icon_name: icon_name.to_owned(),
+        title: title.into(),
+        description: String::new(),
+    }
+}
+
+impl<M> EmptyState<M> {
+    /// What to do about it, under its title; none while empty.
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
+    }
+}
+
+impl<M> From<EmptyState<M>> for View<M> {
+    fn from(empty_state: EmptyState<M>) -> Self {
+        let EmptyState {
+            mut column,
+            icon_name,
+            title,
+            description,
+        } = empty_state;
+        let parts = crate::column![
+            icon(&icon_name, EMPTY_STATE_ICON)
+                .opacity(0.5)
+                .align(Align::Center, Align::Start),
+            label(title)
+                .font(Font::TITLE)
+                .centered()
+                .align(Align::Center, Align::Start),
+            ..(!description.is_empty()).then(|| label(description)
+                .wrap()
+                .centered()
+                .opacity(0.7)
+                .max_text_width(EMPTY_STATE_WIDTH)
+                .align(Align::Center, Align::Start)),
+        ]
+        .spacing(EMPTY_STATE_SPACING);
+        column.kind = View::from(parts).kind;
+        column
+    }
+}
+
+impl<M> IntoView<M> for EmptyState<M> {}
+
+impl<M> Widget for EmptyState<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            column: change(self.column),
+            ..self
+        }
+    }
 }
 
 /// Short marks down the side of a long list, as the first letters of its

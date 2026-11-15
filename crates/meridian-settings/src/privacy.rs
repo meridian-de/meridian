@@ -363,29 +363,27 @@ impl Page for Privacy {
                 path,
                 label,
                 warning,
-            } => Some(alert(
-                gettext_f("Delete “{label}”?", &[("label", label)]),
-                warning.clone(),
-                None,
-                vec![
-                    close(),
-                    (
+            } => Some(
+                alert(gettext_f("Delete “{label}”?", &[("label", label)]))
+                    .body(warning.clone())
+                    .answers([close()])
+                    .answer(
                         gettext("Delete"),
                         Answer::Destructive,
                         Shown::Privacy(Message::Delete(path.clone())),
-                    ),
-                ],
-            )),
-            Asking::Failed(text) => Some(alert(
-                gettext("The Keyring Did Not Do It"),
-                text.clone(),
-                None,
-                vec![(
-                    gettext("Close"),
-                    Answer::Plain,
-                    Shown::Privacy(Message::Close),
-                )],
-            )),
+                    )
+                    .into(),
+            ),
+            Asking::Failed(text) => Some(
+                alert(gettext("The Keyring Did Not Do It"))
+                    .body(text.clone())
+                    .answer(
+                        gettext("Close"),
+                        Answer::Plain,
+                        Shown::Privacy(Message::Close),
+                    )
+                    .into(),
+            ),
         }
     }
 }

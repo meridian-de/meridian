@@ -78,9 +78,9 @@ Meridian's widgets are drawn with, so the two never differ.
 | `popover-radius` | 12 px | How round the card of a combo row's or a button's choices is |
 | `popover-item` | 37 px | How tall a choice on that card is |
 | `popover-least` | 120 px | How wide that card is at least |
-| `status-icon` | 64 px | A status page's icon |
+| `empty-state-icon` | 64 px | An empty state's icon |
 | `tab-widths` | 120 px to 220 px | How wide a tab is, from its least to its most |
-| `status-width` | 360 px | How wide a status page's words run at most |
+| `empty-state-width` | 360 px | How wide an empty state's words run at most |
 | `pill` | 60 px | How tall the pill of actions on what is chosen is |
 | `pill-bottom` | 30 px | How far the pill of actions is from a window's bottom |
 | `pill-sides` | 14 px | How far the pill of actions keeps from a window's sides |
@@ -100,7 +100,7 @@ Meridian's widgets are drawn with, so the two never differ.
 | `menu-item-sides` | 12 px | How far a menu item's label is inside its ends |
 | `popover-room` | 6 px | Room inside that card round its choices |
 | `popover-item-sides` | 12 px | How far a choice's words are inside its ends |
-| `status-spacing` | 12 px | Room between a status page's icon, title and words |
+| `empty-state-spacing` | 12 px | Room between an empty state's icon, title and words |
 | `tabs-room` | 4 px | Room inside a tab bar or a path bar round its tabs |
 | `index-width` | 20 px | How wide an index's marks are |
 | `table-row` | 36 px | How tall a table's rows and its titles are |

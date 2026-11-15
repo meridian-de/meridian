@@ -79,11 +79,11 @@ The heading of the section at the top stays there as the list scrolls,
 under the toolbar, on the window's colour so the rows going by are hidden
 under it. The next section's heading pushes it up and out as it comes.
 
-A list that has nothing in it yet shows a status page in its place: an icon
-{{#include values.txt:status-icon}} across, large and dim, a title, and what
-to do about it, {{#include values.txt:status-spacing}} apart, in lines no
-wider than {{#include values.txt:status-width}}. The words say what will show there and
-how it gets there: "Calls made and taken show here."
+A list that has nothing in it yet shows an empty state in its place: an
+icon {{#include values.txt:empty-state-icon}} across, large and dim, a
+title, and what to do about it, {{#include values.txt:empty-state-spacing}}
+apart, in lines no wider than {{#include values.txt:empty-state-width}}. The
+words say what will show there and how it gets there: "Calls made and taken show here."
 
 ## Tables
 

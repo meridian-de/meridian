@@ -70,7 +70,7 @@ impl Component for Shown {
                 Told::Close,
             ),
             "settings" => settings_dialog(
-                "Preferences",
+                "Settings",
                 ["General", "Games"]
                     .into_iter()
                     .map(|name| {
@@ -83,16 +83,12 @@ impl Component for Shown {
                 Told::Show,
                 Told::Close,
             ),
-            "alert" => alert(
-                "Delete the file?",
-                "It cannot be brought back.",
-                None,
-                vec![
-                    ("Cancel".to_owned(), Answer::Plain, Told::Answer(0)),
-                    ("Delete".to_owned(), Answer::Destructive, Told::Answer(1)),
-                ],
-            ),
-            _ => banner("Offline", Some(("Retry".to_owned(), Told::Retry))),
+            "alert" => alert("Delete the file?")
+                .body("It cannot be brought back.")
+                .answer("Cancel", Answer::Plain, Told::Answer(0))
+                .answer("Delete", Answer::Destructive, Told::Answer(1))
+                .into(),
+            _ => banner("Offline").action("Retry", Told::Retry).into(),
         };
         vec![layer("shown", options(self.width), shown)]
     }
