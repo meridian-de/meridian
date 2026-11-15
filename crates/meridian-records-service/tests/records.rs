@@ -7,14 +7,17 @@
 
 use std::{
     cell::RefCell,
+    collections::HashMap,
+    path::Path,
     process::{Child, Command},
     rc::Rc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use gio::prelude::*;
 use meridian_records::{Card, Changed, Records, State, Way, vcard::Phone};
-use meridian_testing::Bus;
+use meridian_testing::{Bus, Service};
 use tempfile::TempDir;
 
 const SERVICE: &str = env!("CARGO_BIN_EXE_meridian-records");
@@ -214,4 +217,180 @@ fn calls_and_messages_are_kept_across_a_restart() {
             );
         })
         .unwrap();
+}
+
+const STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
+const STORE_PATH: &str = "/org/freedesktop/impl/portal/PermissionStore";
+const APP: &str = "org.example.Boxed";
+
+type Entries = Arc<Mutex<HashMap<String, HashMap<String, Vec<String>>>>>;
+
+fn permission_store(bus: &Bus) -> (Service, Entries) {
+    let entries: Entries = Arc::default();
+    let kept = Arc::clone(&entries);
+    let service = Service::builder(STORE)
+        .object(
+            STORE_PATH,
+            r#"<node><interface name="org.freedesktop.impl.portal.PermissionStore">
+  <method name="Lookup"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sas}" direction="out"/><arg type="v" direction="out"/></method>
+  <method name="SetPermission"><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/></method>
+  <signal name="Changed"><arg type="s"/><arg type="s"/><arg type="b"/><arg type="v"/><arg type="a{sas}"/></signal>
+</interface></node>"#,
+            move |call| {
+                let mut kept = kept.lock().unwrap();
+                if call.method == "Lookup" {
+                    let (table, id): (String, String) = call.parameters.get().unwrap();
+                    assert_eq!(table, "meridian-records");
+                    let Some(apps) = kept.get(&id) else {
+                        let missing = "org.freedesktop.portal.Error.NotFound".to_owned();
+                        return Err((missing, format!("no entry {id}")));
+                    };
+                    let data = glib::Variant::from_variant(&"".to_variant());
+                    return Ok(Some((apps, data).to_variant()));
+                }
+                let (_, _, id, app, permissions): (String, bool, String, String, Vec<String>) =
+                    call.parameters.get().unwrap();
+                kept.entry(id).or_default().insert(app, permissions);
+                Ok(None)
+            },
+        )
+        .start(bus.address());
+    (service, entries)
+}
+
+fn access(bus: &Bus) -> (Service, Arc<Mutex<u32>>) {
+    let answer = Arc::new(Mutex::new(1));
+    let given = Arc::clone(&answer);
+    let service = Service::builder("org.freedesktop.impl.portal.desktop.meridian")
+        .object(
+            "/org/freedesktop/portal/desktop",
+            r#"<node><interface name="org.freedesktop.impl.portal.Access">
+  <method name="AccessDialog"><arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="u" direction="out"/><arg type="a{sv}" direction="out"/></method>
+</interface></node>"#,
+            move |_| {
+                let answer = *given.lock().unwrap();
+                Ok(Some((answer, glib::VariantDict::new(None)).to_variant()))
+            },
+        )
+        .start(bus.address());
+    (service, answer)
+}
+
+fn call_boxed(folder: &Path, bus: &Bus, method: &str) -> bool {
+    let info = folder.join("flatpak-info");
+    std::fs::write(&info, format!("[Application]\nname={APP}\n")).unwrap();
+    let mut command = Command::new("bwrap");
+    command
+        .args(["--ro-bind", "/usr", "/usr"])
+        .args(["--symlink", "usr/lib64", "/lib64"])
+        .args(["--symlink", "usr/lib", "/lib"])
+        .args(["--symlink", "usr/bin", "/bin"])
+        .args(["--proc", "/proc", "--dev", "/dev"])
+        .arg("--bind")
+        .args([folder, folder])
+        .arg("--ro-bind")
+        .arg(&info)
+        .arg("/.flatpak-info")
+        .args([
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            meridian_records::NAME,
+        ])
+        .args(["--object-path", meridian_records::PATH, "--method", method])
+        .env("DBUS_SESSION_BUS_ADDRESS", bus.address());
+    let output = command.output().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() || error.contains("AccessDenied"),
+        "{method} failed: {error}"
+    );
+    output.status.success()
+}
+
+#[test]
+fn a_sandboxed_app_uses_only_the_kinds_it_was_let_use_asked_once_each() {
+    let running = Running::start();
+    let (store, entries) = permission_store(&running.bus);
+    let (portal, answer) = access(&running.bus);
+    let (folder, bus) = (running.folder.path(), &running.bus);
+    let asked = || portal.calls_to("AccessDialog").len();
+
+    *answer.lock().unwrap() = 2;
+    assert!(!call_boxed(
+        folder,
+        bus,
+        "org.meridian.Records.Contacts.People"
+    ));
+    assert_eq!(asked(), 1);
+    assert!(
+        entries.lock().unwrap().is_empty(),
+        "a closed question is not kept"
+    );
+
+    *answer.lock().unwrap() = 1;
+    assert!(!call_boxed(
+        folder,
+        bus,
+        "org.meridian.Records.Contacts.People"
+    ));
+    assert!(!call_boxed(
+        folder,
+        bus,
+        "org.meridian.Records.Contacts.People"
+    ));
+    assert_eq!(asked(), 2);
+    assert_eq!(
+        entries.lock().unwrap()["contacts"][APP],
+        vec!["no".to_owned()]
+    );
+
+    *answer.lock().unwrap() = 0;
+    assert!(call_boxed(
+        folder,
+        bus,
+        "org.meridian.Records.Calendars.Calendars"
+    ));
+    assert!(call_boxed(
+        folder,
+        bus,
+        "org.meridian.Records.Calendars.Calendars"
+    ));
+    assert_eq!(asked(), 3);
+    let question = &portal.calls_to("AccessDialog")[2].parameters;
+    assert_eq!(question.child_value(1).get::<String>().unwrap(), APP);
+    assert_eq!(
+        question.child_value(4).get::<String>().unwrap(),
+        "Allow access to your calendars?"
+    );
+
+    assert!(!call_boxed(
+        folder,
+        bus,
+        "org.meridian.Records.Accounts.Accounts"
+    ));
+    assert_eq!(asked(), 3, "accounts are never asked for");
+
+    // Settings forgets the app's answer for contacts.
+    entries.lock().unwrap().remove("contacts");
+    store.emit(
+        STORE_PATH,
+        STORE,
+        "Changed",
+        Some(
+            &(
+                "meridian-records",
+                "contacts",
+                true,
+                glib::Variant::from_variant(&"".to_variant()),
+                HashMap::<String, Vec<String>>::new(),
+            )
+                .to_variant(),
+        ),
+    );
+    meridian_testing::wait_until("contacts asked for again", || {
+        call_boxed(folder, bus, "org.meridian.Records.Contacts.People")
+    });
+    assert_eq!(asked(), 4);
 }

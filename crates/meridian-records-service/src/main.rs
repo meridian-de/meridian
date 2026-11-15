@@ -5,6 +5,7 @@
 mod bus;
 mod dav;
 mod discover;
+mod grants;
 mod imap;
 mod mail;
 mod net;

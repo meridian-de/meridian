@@ -1,8 +1,8 @@
 //! When the screen locks; whether the shell keeps a clipboard history;
 //! screen sharing and remote control that apps may
 //! start again without asking, as the portal frontend keeps them in the
-//! permission store, one row an app and kind, each to be forgotten; and the
-//! keyrings.
+//! permission store, and the records sandboxed apps were let use, one row
+//! an app and kind, each to be forgotten; and the keyrings.
 
 use meridian_toolkit::Widget;
 use std::{cell::Cell, collections::HashMap, rc::Rc};
@@ -37,11 +37,42 @@ const TABLES: [(&str, &str); 2] = [
     ),
 ];
 
-/// An entry of a table, for one app.
+const RECORDS: &str = "meridian-records";
+const RECORD_KINDS: [(&str, &str, &str); 5] = [
+    (
+        "contacts",
+        gettext_noop("Uses your contacts"),
+        gettext_noop("Kept from your contacts"),
+    ),
+    (
+        "calls",
+        gettext_noop("Uses your call history"),
+        gettext_noop("Kept from your call history"),
+    ),
+    (
+        "messages",
+        gettext_noop("Uses your text messages"),
+        gettext_noop("Kept from your text messages"),
+    ),
+    (
+        "mail",
+        gettext_noop("Uses your mail"),
+        gettext_noop("Kept from your mail"),
+    ),
+    (
+        "calendars",
+        gettext_noop("Uses your calendars"),
+        gettext_noop("Kept from your calendars"),
+    ),
+];
+
+/// An entry of a table, for one app: the whole entry is the app's, or,
+/// in the records' table, the app's part of it.
 #[derive(Debug, Clone)]
 pub struct Granted {
     table: &'static str,
     id: String,
+    app: Option<String>,
     name: String,
     icon: Option<gio::Icon>,
     does: &'static str,
@@ -51,7 +82,7 @@ pub struct Granted {
 pub enum Message {
     Store(Rc<Store>),
     Remembered(Rc<[Granted]>),
-    Forget(&'static str, String),
+    Forget(Rc<Granted>),
     Passwords(Rc<Passwords>),
     Keyrings(Rc<Read>),
     Lock(String, bool),
@@ -132,6 +163,33 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     })
 }
 
+impl Granted {
+    fn new(
+        table: &'static str,
+        id: String,
+        app: Option<String>,
+        app_id: &str,
+        does: &'static str,
+    ) -> Self {
+        let info = (!app_id.is_empty())
+            .then(|| gio_unix::DesktopAppInfo::new(&format!("{app_id}.desktop")))
+            .flatten();
+        let (name, icon) = if app_id.is_empty() {
+            (Some(gettext("An application")), None)
+        } else {
+            app_name_and_icon(app_id, info.as_ref())
+        };
+        Self {
+            table,
+            id,
+            app,
+            name: name.unwrap_or_else(|| app_id.to_owned()),
+            icon,
+            does,
+        }
+    }
+}
+
 impl Page for Privacy {
     fn update(&mut self, _: &Ui, message: &Shown) {
         let message = match message {
@@ -142,9 +200,9 @@ impl Page for Privacy {
         match message {
             Message::Store(store) => self.store = Some(Rc::clone(store)),
             Message::Remembered(granted) => self.remembered = Rc::clone(granted),
-            Message::Forget(table, id) => {
+            Message::Forget(granted) => {
                 if let Some(store) = &self.store {
-                    store.forget(table, id);
+                    store.forget(granted);
                 }
             }
             Message::Passwords(passwords) => self.passwords = Some(Rc::clone(passwords)),
@@ -268,7 +326,7 @@ impl Page for Privacy {
                     [row_button(
                         "user-trash-symbolic",
                         &gettext("Forget"),
-                        Shown::Privacy(Message::Forget(granted.table, granted.id.clone())),
+                        Shown::Privacy(Message::Forget(Rc::new(granted.clone()))),
                     )],
                     None,
                 )
@@ -276,9 +334,13 @@ impl Page for Privacy {
             })
             .collect();
         let description = if remembered.is_empty() {
-            gettext("No app shares the screen or controls this computer without asking")
+            gettext(
+                "No app shares the screen, controls this computer or uses your records without asking",
+            )
         } else {
-            gettext("Apps allowed to start again without asking. Forget one to be asked next time.")
+            gettext(
+                "What apps were allowed or kept from, so that they are not asked again. Forget one to be asked next time.",
+            )
         };
         groups.push(
             preferences_group(
@@ -363,14 +425,26 @@ impl Store {
         });
     }
 
-    fn forget(self: &Rc<Self>, table: &'static str, id: &str) {
-        let (store, id) = (Rc::clone(self), id.to_owned());
+    fn forget(self: &Rc<Self>, granted: &Granted) {
+        let (store, table, id) = (Rc::clone(self), granted.table, granted.id.clone());
+        let app = granted.app.clone();
         glib::spawn_future_local(async move {
-            if store
-                .call::<()>("Delete", (table, id.as_str()).to_variant())
-                .await
-                .is_none()
-            {
+            let forgotten = match &app {
+                Some(app) => {
+                    store
+                        .call::<()>(
+                            "DeletePermission",
+                            (table, id.as_str(), app.as_str()).to_variant(),
+                        )
+                        .await
+                }
+                None => {
+                    store
+                        .call::<()>("Delete", (table, id.as_str()).to_variant())
+                        .await
+                }
+            };
+            if forgotten.is_none() {
                 tracing::warn!("cannot forget {id} in {table}");
             }
             store.show();
@@ -388,41 +462,50 @@ impl Store {
                 continue;
             };
             for id in ids {
-                let Some((apps, _)) = self
-                    .call::<(HashMap<String, Vec<String>>, glib::Variant)>(
-                        "Lookup",
-                        (table, id.as_str()).to_variant(),
-                    )
-                    .await
-                else {
-                    continue;
-                };
-                granted.extend(
-                    apps.into_iter()
-                        .filter(|(_, permissions)| permissions.iter().any(|kept| kept == "yes"))
-                        .map(|(app_id, _)| {
-                            let info = (!app_id.is_empty())
-                                .then(|| {
-                                    gio_unix::DesktopAppInfo::new(&format!("{app_id}.desktop"))
-                                })
-                                .flatten();
-                            let (name, icon) = if app_id.is_empty() {
-                                (Some(gettext("An application")), None)
-                            } else {
-                                app_name_and_icon(&app_id, info.as_ref())
-                            };
-                            Granted {
-                                table,
-                                id: id.clone(),
-                                name: name.unwrap_or_else(|| app_id.clone()),
-                                icon,
-                                does,
-                            }
-                        }),
-                );
+                for (app_id, allowed) in self.answers(table, &id).await {
+                    if allowed {
+                        granted.push(Granted::new(table, id.clone(), None, &app_id, does));
+                    }
+                }
+            }
+        }
+        // A refusal is listed too: it is kept, and the app is not asked
+        // again until it is forgotten.
+        for (kind, uses, kept_from) in RECORD_KINDS {
+            for (app_id, allowed) in self.answers(RECORDS, kind).await {
+                granted.push(Granted::new(
+                    RECORDS,
+                    kind.to_owned(),
+                    Some(app_id.clone()),
+                    &app_id,
+                    if allowed { uses } else { kept_from },
+                ));
             }
         }
         granted
+    }
+
+    async fn answers(&self, table: &str, id: &str) -> Vec<(String, bool)> {
+        let Some((apps, _)) = self
+            .call::<(HashMap<String, Vec<String>>, glib::Variant)>(
+                "Lookup",
+                (table, id).to_variant(),
+            )
+            .await
+        else {
+            return Vec::new();
+        };
+        apps.into_iter()
+            .filter_map(|(app_id, permissions)| {
+                if permissions.iter().any(|kept| kept == "yes") {
+                    Some((app_id, true))
+                } else if permissions.iter().any(|kept| kept == "no") {
+                    Some((app_id, false))
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     async fn call<T: glib::variant::FromVariant>(

@@ -6752,6 +6752,9 @@ mod privacy {
     <arg type="a{sas}" direction="out"/><arg type="v" direction="out"/>
   </method>
   <method name="Delete"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
+  <method name="DeletePermission">
+    <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+  </method>
 </interface></node>"#;
     const FORGET: (i32, i32) = (845, 498);
     const AUTOMATIC_LOCK: i32 = 137;
@@ -6786,10 +6789,23 @@ mod privacy {
     }
 
     fn store(session: &Session) -> Service {
+        store_with(
+            session,
+            ("screencast", "token", "org.example.Recorder"),
+            "yes",
+        )
+    }
+
+    fn store_with(
+        session: &Session,
+        (table, id, app): (&str, &str, &str),
+        permission: &str,
+    ) -> Service {
+        let permission = permission.to_owned();
         let entries = Arc::new(Mutex::new(vec![(
-            "screencast".to_owned(),
-            "token".to_owned(),
-            "org.example.Recorder".to_owned(),
+            table.to_owned(),
+            id.to_owned(),
+            app.to_owned(),
         )]));
         Service::builder(STORE)
             .object(STORE_PATH, STORE_XML, move |call| {
@@ -6809,13 +6825,18 @@ mod privacy {
                         let apps: std::collections::HashMap<String, Vec<String>> = entries
                             .iter()
                             .filter(|(kept, kept_id, _)| *kept == table && *kept_id == id)
-                            .map(|(_, _, app)| (app.clone(), vec!["yes".to_owned()]))
+                            .map(|(_, _, app)| (app.clone(), vec![permission.clone()]))
                             .collect();
                         Some((apps, 0u32.to_variant()).to_variant())
                     }
                     "Delete" => {
                         let (table, id) = call.parameters.get::<(String, String)>().unwrap();
                         entries.retain(|(kept, kept_id, _)| *kept != table || *kept_id != id);
+                        None
+                    }
+                    "DeletePermission" => {
+                        let forgotten = call.parameters.get::<(String, String, String)>().unwrap();
+                        entries.retain(|kept| *kept != forgotten);
                         None
                     }
                     _ => None,
@@ -6856,6 +6877,44 @@ mod privacy {
                     == Some(("screencast".to_owned(), "token".to_owned()))
             })
         });
+        wait_until("the row gone", || {
+            settings.session.compositor().screenshot() != before
+        });
+    }
+
+    #[test]
+    fn an_app_kept_from_the_contacts_is_forgotten() {
+        let mut store = None;
+        let settings = Settings::prepared(Session::builder().size(1600, 1000), |session| {
+            store = Some(store_with(
+                session,
+                ("meridian-records", "contacts", "org.example.Boxed"),
+                "no",
+            ));
+        })
+        .tall(1000);
+        let store = store.unwrap();
+        settings.open(Page::Privacy);
+        wait_until("the app listed", || {
+            store.calls_to("Lookup").iter().any(|call| {
+                call.parameters.get::<(String, String)>()
+                    == Some(("meridian-records".to_owned(), "contacts".to_owned()))
+            })
+        });
+        settings.session.compositor().settle();
+        let before = settings.session.compositor().screenshot();
+        settings.click(FORGET.0, FORGET.1);
+        wait_until("the answer forgotten", || {
+            store.calls_to("DeletePermission").iter().any(|call| {
+                call.parameters.get::<(String, String, String)>()
+                    == Some((
+                        "meridian-records".to_owned(),
+                        "contacts".to_owned(),
+                        "org.example.Boxed".to_owned(),
+                    ))
+            })
+        });
+        assert!(store.calls_to("Delete").is_empty());
         wait_until("the row gone", || {
             settings.session.compositor().screenshot() != before
         });

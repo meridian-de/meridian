@@ -9,6 +9,35 @@ pub fn sandboxed(pid: u32) -> bool {
     sandboxed_at(&Path::new("/proc").join(pid.to_string()))
 }
 
+/// The app id of the sandboxed process `pid`, as its sandbox names it.
+pub fn app_id(pid: u32) -> Option<String> {
+    app_id_at(&Path::new("/proc").join(pid.to_string()))
+}
+
+fn app_id_at(process: &Path) -> Option<String> {
+    let info = glib::KeyFile::new();
+    if info
+        .load_from_file(process.join("root/.flatpak-info"), glib::KeyFileFlags::NONE)
+        .is_ok()
+    {
+        return info
+            .string("Application", "name")
+            .ok()
+            .map(String::from)
+            .filter(|id| !id.is_empty());
+    }
+    // As in sandboxed_at: the scope is app-flatpak-<app id>-<number>.scope.
+    let cgroup = std::fs::read_to_string(process.join("cgroup")).ok()?;
+    let scope = cgroup.lines().find_map(|line| {
+        line.rsplit('/')
+            .next()?
+            .strip_prefix("app-flatpak-")?
+            .strip_suffix(".scope")
+    })?;
+    let (id, number) = scope.rsplit_once('-')?;
+    (!id.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())).then(|| id.to_owned())
+}
+
 fn sandboxed_at(process: &Path) -> bool {
     match process.join("root").try_exists() {
         Ok(true) => process.join("root/.flatpak-info").exists(),
@@ -25,7 +54,7 @@ fn sandboxed_at(process: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{sandboxed, sandboxed_at};
+    use super::{app_id_at, sandboxed, sandboxed_at};
 
     #[test]
     fn this_test_is_not_sandboxed_and_a_flatpak_root_is() {
@@ -35,6 +64,16 @@ mod tests {
         assert!(!sandboxed_at(process.path()));
         std::fs::write(process.path().join("root/.flatpak-info"), "[Application]\n").unwrap();
         assert!(sandboxed_at(process.path()));
+        assert_eq!(app_id_at(process.path()), None);
+        std::fs::write(
+            process.path().join("root/.flatpak-info"),
+            "[Application]\nname=org.example.App\n",
+        )
+        .unwrap();
+        assert_eq!(
+            app_id_at(process.path()).as_deref(),
+            Some("org.example.App")
+        );
     }
 
     #[test]
@@ -54,6 +93,11 @@ mod tests {
         )
         .unwrap();
         assert!(sandboxed_at(process.path()));
+        assert_eq!(
+            app_id_at(process.path()).as_deref(),
+            Some("org.example.App")
+        );
         assert!(sandboxed_at(&process.path().join("gone")));
+        assert_eq!(app_id_at(&process.path().join("gone")), None);
     }
 }

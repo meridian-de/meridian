@@ -6,7 +6,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
     time::Duration,
 };
@@ -20,6 +20,7 @@ use meridian_records::{
 
 use crate::{
     dav, discover,
+    grants::{self, Kind as Granted},
     imap::{self, Imap},
     mail,
     net::Server,
@@ -44,14 +45,38 @@ const WATCH_AGAIN_MOST: Duration = Duration::from_mins(15);
 const TOLD_APART: usize = 3;
 const FAILED: &str = "org.freedesktop.DBus.Error.Failed";
 const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
+const DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 
 type Unanswered = (&'static str, String);
+
+enum Caller {
+    Session,
+    App(Option<String>, HashSet<Granted>),
+}
+
+enum Verdict {
+    Yes,
+    No,
+    Ask(String, Granted),
+}
+
+struct Held {
+    interface: String,
+    method: String,
+    parameters: Variant,
+    invocation: DBusMethodInvocation,
+}
 
 pub struct Records {
     connection: DBusConnection,
     store: Store,
     keyring: Keyring,
-    allowed: RefCell<HashMap<String, bool>>,
+    callers: RefCell<HashMap<String, Caller>>,
+    granted: RefCell<HashMap<(String, Granted), bool>>,
+    waiting: RefCell<HashMap<String, VecDeque<Held>>>,
+    asking: RefCell<HashMap<(String, Granted), Vec<String>>>,
+    asked: Cell<u64>,
+    answers: RefCell<Option<gio::SignalSubscription>>,
     leaving: RefCell<Option<gio::SignalSubscription>>,
     syncing: RefCell<HashSet<String>>,
     again: RefCell<HashMap<String, bool>>,
@@ -74,7 +99,12 @@ impl Records {
             connection: connection.clone(),
             store,
             keyring: Keyring::on(connection),
-            allowed: RefCell::default(),
+            callers: RefCell::default(),
+            granted: RefCell::default(),
+            waiting: RefCell::default(),
+            asking: RefCell::default(),
+            asked: Cell::default(),
+            answers: RefCell::default(),
             leaving: RefCell::default(),
             syncing: RefCell::default(),
             again: RefCell::default(),
@@ -123,11 +153,22 @@ impl Records {
                     signal.parameters.get::<(String, String, String)>(),
                 ) && new.is_empty()
                 {
-                    records.allowed.borrow_mut().remove(&name);
+                    records.callers.borrow_mut().remove(&name);
+                    records.waiting.borrow_mut().remove(&name);
                 }
             },
         );
         records.leaving.replace(Some(leaving));
+        let weak = Rc::downgrade(&records);
+        let answers = grants::follow(connection, move |kind| {
+            if let Some(records) = weak.upgrade() {
+                records
+                    .granted
+                    .borrow_mut()
+                    .retain(|(_, granted), _| *granted != kind);
+            }
+        });
+        records.answers.replace(Some(answers));
         let weak = Rc::downgrade(&records);
         let notices = notices::follow(connection, move |id, acted| {
             let Some(records) = weak.upgrade() else {
@@ -381,37 +422,69 @@ impl Records {
         parameters: &Variant,
         invocation: DBusMethodInvocation,
     ) {
-        if !self.may_use(sender) {
-            invocation.return_dbus_error(
-                "org.freedesktop.DBus.Error.AccessDenied",
-                "a sandboxed app has not been let read the records",
-            );
-            return;
-        }
-        if interface == ACCOUNTS {
-            self.accounts(method, parameters, invocation);
-            return;
-        }
-        if interface == MAIL {
-            self.mail(method, parameters, invocation);
-            return;
-        }
-        let answered = match interface {
-            CONTACTS => self.contacts(method, parameters),
-            CALLS => self.calls(method, parameters),
-            MESSAGES => self.messages(method, parameters),
-            CALENDARS => self.calendars(method, parameters),
-            _ => Err(Refused::Asked(format!("no interface {interface}"))),
+        let held = Held {
+            interface: interface.to_owned(),
+            method: method.to_owned(),
+            parameters: parameters.clone(),
+            invocation,
         };
-        answer(answered, interface, method, invocation);
+        // Taken in order: a call made while one before it waits for an
+        // answer waits behind it.
+        if let Some(waiting) = self.waiting.borrow_mut().get_mut(sender) {
+            waiting.push_back(held);
+            return;
+        }
+        match self.verdict(sender, interface) {
+            Verdict::Yes => self.answer_call(held),
+            Verdict::No => held
+                .invocation
+                .return_dbus_error(DENIED, "a sandboxed app has not been let use these records"),
+            Verdict::Ask(app, kind) => {
+                self.waiting
+                    .borrow_mut()
+                    .insert(sender.to_owned(), VecDeque::from([held]));
+                let question = (app, kind);
+                if let Some(senders) = self.asking.borrow_mut().get_mut(&question) {
+                    senders.push(sender.to_owned());
+                    return;
+                }
+                self.asking
+                    .borrow_mut()
+                    .insert(question.clone(), vec![sender.to_owned()]);
+                let records = Rc::clone(self);
+                glib::spawn_future_local(async move {
+                    let answer = records.answer(&question.0, kind).await;
+                    records.answered(question, answer);
+                });
+            }
+        }
     }
 
-    fn may_use(&self, sender: &str) -> bool {
-        if let Some(&allowed) = self.allowed.borrow().get(sender) {
-            return allowed;
+    fn verdict(&self, sender: &str, interface: &str) -> Verdict {
+        if !self.callers.borrow().contains_key(sender) {
+            let caller = self.caller(sender);
+            self.callers.borrow_mut().insert(sender.to_owned(), caller);
         }
-        // Asked once a caller, and in order: an answer awaited could let a
-        // later call of the same caller go first.
+        let callers = self.callers.borrow();
+        let Some(Caller::App(app, closed)) = callers.get(sender) else {
+            return Verdict::Yes;
+        };
+        let (Some(app), Some(kind)) = (app, Granted::of(interface)) else {
+            return Verdict::No;
+        };
+        if closed.contains(&kind) {
+            return Verdict::No;
+        }
+        match self.granted.borrow().get(&(app.clone(), kind)) {
+            Some(true) => Verdict::Yes,
+            Some(false) => Verdict::No,
+            None => Verdict::Ask(app.clone(), kind),
+        }
+    }
+
+    fn caller(&self, sender: &str) -> Caller {
+        // Asked as the first call comes, before it is answered: an answer
+        // awaited could let a later call of the same caller go first.
         let pid = self
             .connection
             .call_sync(
@@ -428,9 +501,87 @@ impl Records {
             .ok()
             .and_then(|reply| reply.get::<(u32,)>())
             .map(|(pid,)| pid);
-        let allowed = pid.is_some_and(|pid| !meridian_records::access::sandboxed(pid));
-        self.allowed.borrow_mut().insert(sender.to_owned(), allowed);
-        allowed
+        match pid {
+            Some(pid) if !meridian_records::access::sandboxed(pid) => Caller::Session,
+            Some(pid) => Caller::App(meridian_records::access::app_id(pid), HashSet::new()),
+            None => Caller::App(None, HashSet::new()),
+        }
+    }
+
+    async fn answer(&self, app: &str, kind: Granted) -> Option<bool> {
+        if let Some(kept) = grants::remembered(&self.connection, app, kind).await {
+            return Some(kept);
+        }
+        let asked = self.asked.get() + 1;
+        self.asked.set(asked);
+        let handle = format!("{PATH}/asking/{asked}");
+        let granted = grants::ask(&self.connection, &handle, app, kind).await?;
+        grants::remember(&self.connection, app, kind, granted).await;
+        Some(granted)
+    }
+
+    fn answered(self: &Rc<Self>, question: (String, Granted), answer: Option<bool>) {
+        let senders = self
+            .asking
+            .borrow_mut()
+            .remove(&question)
+            .unwrap_or_default();
+        let (app, kind) = question;
+        match answer {
+            Some(granted) => {
+                self.granted.borrow_mut().insert((app, kind), granted);
+            }
+            None => {
+                for sender in &senders {
+                    if let Some(Caller::App(_, closed)) = self.callers.borrow_mut().get_mut(sender)
+                    {
+                        closed.insert(kind);
+                    }
+                }
+            }
+        }
+        for sender in senders {
+            let held = self
+                .waiting
+                .borrow_mut()
+                .remove(&sender)
+                .unwrap_or_default();
+            for held in held {
+                self.call(
+                    &sender,
+                    &held.interface,
+                    &held.method,
+                    &held.parameters,
+                    held.invocation,
+                );
+            }
+        }
+    }
+
+    fn answer_call(self: &Rc<Self>, held: Held) {
+        let Held {
+            interface,
+            method,
+            parameters,
+            invocation,
+        } = held;
+        let (interface, method, parameters) = (interface.as_str(), method.as_str(), &parameters);
+        if interface == ACCOUNTS {
+            self.accounts(method, parameters, invocation);
+            return;
+        }
+        if interface == MAIL {
+            self.mail(method, parameters, invocation);
+            return;
+        }
+        let answered = match interface {
+            CONTACTS => self.contacts(method, parameters),
+            CALLS => self.calls(method, parameters),
+            MESSAGES => self.messages(method, parameters),
+            CALENDARS => self.calendars(method, parameters),
+            _ => Err(Refused::Asked(format!("no interface {interface}"))),
+        };
+        answer(answered, interface, method, invocation);
     }
 
     fn told(&self, interface: &str, parameters: Option<&Variant>) {
