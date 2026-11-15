@@ -18,15 +18,15 @@ mod menus;
 mod order;
 mod tiles;
 
-use meridian_toolkit::Widget;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, Output, Paint, Sender, Spring, Surface, Timer, View, carousel, column, empty,
-    entry, icon, layer, overlay, paint, row, stack,
+    LayerOptions, Output, Paint, Sender, Spring, Surface, Timer, View, Widget, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty, entry, icon,
+    layer, overlay, paint, row, stack,
     style::{Choices, Style, Tier},
 };
 

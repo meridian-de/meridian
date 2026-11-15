@@ -6,9 +6,9 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, DragData, DragPhase, DragPreview, DropData, DropEvent, DropPhase, Spring, View, overlay,
+    Align, DragData, DragPhase, DragPreview, DropData, DropEvent, DropPhase, Spring, View,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, overlay,
 };
 
 use super::{

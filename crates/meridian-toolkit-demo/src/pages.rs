@@ -2,11 +2,12 @@
 
 use meridian_toolkit::{
     Align, Crumb, DEFAULT_FONT, HEADING_FONT, Insets, LARGE_TITLE_FONT, Paint, SMALL_FONT, Steps,
-    TITLE_FONT, TableColumn, View, Widget, action_row, avatar, banner, boxed_list, button, capsule,
-    check, column, columns, combo_row, entry, entry_row, expander_row, icon, icon_button, label,
-    list_section, overlay, paint, password_entry, path_bar, preferences_group, progress, radio,
-    row, search_entry, slider, spin_button, spin_row, spinner, status_page, switch_row, tab_bar,
-    table, toggle_group, view_switcher,
+    TITLE_FONT, TableColumn, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
+    avatar, banner, boxed_list, button, capsule, check, column, columns, combo_row, entry,
+    entry_row, expander_row, icon, icon_button, label, list_section, overlay, paint,
+    password_entry, path_bar, preferences_group, progress, radio, row, search_entry, slider,
+    spin_button, spin_row, spinner, status_page, switch_row, tab_bar, table, toggle_group,
+    view_switcher,
 };
 
 use crate::{Demo, Message, Page, SIDES};

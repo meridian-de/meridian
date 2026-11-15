@@ -2,16 +2,16 @@
 //! follows from `window-rules` as each window opens. A rule can take the
 //! app of a window open, which meridian lists on its control socket.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use glib::{Variant, VariantDict};
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Insets, Sender, Side, Steps, View, action_row, boxed_list, column, combo_row, entry,
-    entry_row, expander_row, form_dialog, label, overlay, paint, popover_card, preferences_group,
-    preferences_groups, preferences_page, spin_row, style::DIM, switch_row,
+    Align, Insets, Sender, Side, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
+    action_row, boxed_list, column, combo_row, entry, entry_row, expander_row, form_dialog, label,
+    overlay, paint, popover_card, preferences_group, preferences_groups, preferences_page,
+    spin_row, style::DIM, switch_row,
 };
 use serde::Deserialize;
 

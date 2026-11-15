@@ -2,7 +2,6 @@
 //! folders added, a repository updated only when asked and the commits it
 //! brings approved.
 
-use meridian_toolkit::Widget;
 use std::{path::Path, rc::Rc};
 
 use gio::prelude::*;
@@ -13,8 +12,8 @@ use meridian_applets::{
 };
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Answer, Sender, Side, View, action_row, boxed_list, icon, popover_menu, preferences_group,
-    spinner,
+    Answer, Sender, Side, View, Widget, WidgetLayout, action_row, boxed_list, icon, popover_menu,
+    preferences_group, spinner,
 };
 
 use crate::{

@@ -7,10 +7,10 @@
 //! wider or narrower; floating, near an edge or a corner it makes them
 //! larger or smaller there, and further in it moves them.
 
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Anchor, Finger, Insets, KeyboardInteractivity, Layer, LayerOptions, Output, Paint,
-    Phase, Touch, View, column, empty, overlay,
+    Phase, Touch, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, empty,
+    overlay,
     style::{Style, Tier, alpha},
 };
 

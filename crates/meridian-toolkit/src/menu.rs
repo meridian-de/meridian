@@ -4,9 +4,11 @@
 use meridian_style::Tier;
 use xkbcommon::xkb::Keysym;
 
-use crate::Widget;
 use crate::access::Role;
-use crate::view::{Align, HEADING_FONT, Insets, Paint, Side, View, column, empty, icon, label};
+use crate::view::{
+    Align, HEADING_FONT, Insets, IntoView, Paint, Side, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, column, empty, icon, label,
+};
 
 pub(crate) const RADIUS: f32 = 36.0;
 pub const PADDING: f32 = 12.0;
@@ -115,7 +117,7 @@ pub fn menu<M: Clone + 'static>(sections: impl IntoIterator<Item = Vec<MenuItem<
 /// own, as what an app has to show heads its icon's menu.
 #[track_caller]
 pub fn headed_menu<M: Clone + 'static>(
-    head: impl Into<View<M>>,
+    head: impl IntoView<M>,
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
 ) -> View<M> {
     let head = head.into();
@@ -189,7 +191,7 @@ fn rows<M: Clone + 'static>(
 /// `content` on a card of the menu's tier, as menus are, for what opens
 /// from a bar or a dock as they do.
 #[track_caller]
-pub fn menu_card<M: 'static>(content: impl Into<View<M>>) -> View<M> {
+pub fn menu_card<M: 'static>(content: impl IntoView<M>) -> View<M> {
     let content = content.into();
     crate::overlay![content.margin(Insets::all(PADDING))]
         .radius(RADIUS)
@@ -203,7 +205,7 @@ pub fn menu_card<M: 'static>(content: impl Into<View<M>>) -> View<M> {
 pub fn menu_at<M: Clone + 'static>(
     at: (f32, f32),
     downward: bool,
-    menu: impl Into<View<M>>,
+    menu: impl IntoView<M>,
     dismissed: M,
 ) -> View<M> {
     let menu = menu.into();
@@ -310,8 +312,7 @@ fn item_control<M: 'static>(content: View<M>) -> View<M> {
 #[expect(clippy::float_cmp, reason = "sizes laid out from whole numbers")]
 mod tests {
     use super::{CHECK, ITEM_SIDES, MenuItem, PADDING, fitted, menu, submenu};
-    use crate::Widget;
-    use crate::{draw::drawn, view::Align};
+    use crate::{WidgetLayout, draw::drawn, view::Align};
 
     #[test]
     fn a_menu_fitted_to_a_width_is_no_wider_whatever_its_items() {

@@ -12,8 +12,9 @@ use crate::access::Role;
 use crate::haptics::Haptic;
 use crate::paint;
 use crate::view::{
-    Align, BoxShadow, Glass, Insets, Look, Paint, Phase, Segment, Touch, Trace, View, column,
-    empty, icon, label, overlay, path, row, stack,
+    Align, BoxShadow, Glass, Insets, Look, Paint, Phase, Segment, Touch, Trace, View, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, icon,
+    label, overlay, path, row, stack,
 };
 
 pub(crate) const RADIO: f32 = 20.0;
@@ -722,11 +723,10 @@ pub(crate) fn chosen(look: &mut Look, style: &Style, on_glass: bool) {
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "colours are compared as they were given")]
 mod tests {
-    use crate::Widget;
     use meridian_canvas::{Edit, NodeData};
     use meridian_style::{Choices, Scheme, Style, Tier, alpha};
 
-    use crate::{draw::drawn_edits, view::empty};
+    use crate::{WidgetLayout, WidgetLook, WidgetMaterial, draw::drawn_edits, view::empty};
 
     fn style(glass: bool) -> Style {
         Style::new(Choices {

@@ -2,7 +2,6 @@
 //! fetched and read ahead with the color it has most of, where in the
 //! song the player is, and the pill and the card that show it.
 
-use meridian_toolkit::Widget;
 use std::{
     path::PathBuf,
     rc::Rc,
@@ -13,7 +12,8 @@ use meridian_i18n::gettext;
 use meridian_media::{Listed, Players, Playing};
 use meridian_toolkit::{
     Align, Axis, Display, HEADING_FONT, Insets, KeptPicture, Paint, SMALL_FONT, Sender, Spring,
-    Timer, View, canvas::Sine, column, empty, icon, label, marquee, overlay, paint, picture, row,
+    Timer, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    WidgetMotion, canvas::Sine, column, empty, icon, label, marquee, overlay, paint, picture, row,
     scroll, slider, stack, style::Color, symbol,
 };
 

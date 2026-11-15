@@ -1,7 +1,6 @@
 //! The installed application a window belongs to, found by its app id,
 //! which apps set to their desktop file's name or something close to it.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
@@ -17,7 +16,8 @@ use meridian_i18n::gettext;
 use std::path::PathBuf;
 
 use meridian_toolkit::{
-    Align, Image, MenuItem, Spring, View, empty, icon, image, overlay, paint, picture,
+    Align, Image, MenuItem, Spring, View, WidgetLayout, WidgetLook, WidgetMotion, empty, icon,
+    image, overlay, paint, picture,
 };
 
 const NOTIFIED_DOT: f32 = 0.22;

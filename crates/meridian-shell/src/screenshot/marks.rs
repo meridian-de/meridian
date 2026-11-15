@@ -3,10 +3,9 @@
 //! are painted on.
 
 use meridian_i18n::gettext_noop;
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Image, Paint, Segment, Trace, View, canvas::Color, empty, image_part, label, overlay,
-    path,
+    Align, Image, Paint, Segment, Trace, View, WidgetLayout, WidgetLook, canvas::Color, empty,
+    image_part, label, overlay, path,
 };
 
 pub const COLORS: [(&str, Color); 5] = [

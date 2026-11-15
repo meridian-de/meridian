@@ -6,8 +6,7 @@ use std::path::Path;
 use icu_normalizer::ComposingNormalizerBorrowed;
 use meridian_style::AVATARS;
 
-use crate::Widget;
-use crate::view::{Align, Fill, Length, View, icon, label, picture};
+use crate::view::{Align, Fill, Length, View, WidgetLayout, WidgetLook, icon, label, picture};
 
 const INITIALS_FONT: &str = "Adwaita Sans Bold";
 

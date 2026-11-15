@@ -3,13 +3,12 @@
 //! it. Enter or a click puts a row on the clipboard; Escape or a click
 //! anywhere else closes the card with nothing copied.
 
-use meridian_toolkit::Widget;
 use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::*;
 use meridian_toolkit::{
-    Align, App, Component, Context, DEFAULT_FONT, Insets, Sender, Surface, View, canvas::Color,
-    column, label, row, style::Choices, swatch,
+    Align, App, Component, Context, DEFAULT_FONT, Insets, Sender, Surface, View, WidgetInput,
+    WidgetLayout, WidgetLook, canvas::Color, column, label, row, style::Choices, swatch,
 };
 
 use crate::{

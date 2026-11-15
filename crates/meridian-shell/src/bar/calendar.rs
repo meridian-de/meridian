@@ -2,14 +2,14 @@
 //! something is on, the events of the day chosen, and the time in other
 //! cities. Opened, it starts on today.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Insets, Paint, View, column, empty, grid, icon, label, menu_card, overlay, paint, row,
-    style::DIM, swatch,
+    Align, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, column, empty, grid, icon, label, menu_card, overlay, paint, row, style::DIM,
+    swatch,
 };
 
 use super::{

@@ -5,9 +5,9 @@
 //! back as it goes, all drawn by Meridian with the sheet's own motion.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Insets, Output, Paint, Placed, Pose, View,
+    Align, Insets, Output, Paint, Placed, Pose, View, Widget, WidgetInput, WidgetLayout,
+    WidgetLook, WidgetMotion,
     canvas::{Driver, Point},
     label, overlay,
     style::Tier,

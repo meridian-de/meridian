@@ -2,13 +2,13 @@
 //! around it, separate from regular windows. One card shows at a
 //! time; one taken down fades out as the next comes in.
 
-use meridian_toolkit::Widget;
 use std::{cell::Cell, rc::Rc};
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, Component, Context, HEADING_FONT, Insets, KeyboardInteractivity, Keysym, Label,
-    Layer, LayerOptions, Secret, Sender, Spring, Surface, TITLE_FONT, View, entry_row, icon, label,
+    Layer, LayerOptions, Secret, Sender, Spring, Surface, TITLE_FONT, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, entry_row, icon, label,
     layer, overlay, password_entry, row, suffix,
 };
 

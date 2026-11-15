@@ -23,7 +23,6 @@ mod strip;
 mod toolbar;
 mod typed;
 
-use meridian_toolkit::Widget;
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -34,7 +33,8 @@ use std::{
 use meridian_control::{Follower, Layouts};
 use meridian_toolkit::{
     Component, Context, Display, Drag, Haptic, Output, Phase, Placed as PopoverPlaced, Sender,
-    Spring, Surface, Timer, Touch, View, grid, layer, overlay, row, stack,
+    Spring, Surface, Timer, Touch, View, Widget, WidgetInput, WidgetLayout, grid, layer, overlay,
+    row, stack,
     style::{Choices, Style},
 };
 use meridian_typing::{Key as Pressed, Modifiers, Named};

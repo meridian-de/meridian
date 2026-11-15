@@ -4,8 +4,10 @@
 //! through the workspaces, a click opens the overview, and something
 //! dragged from elsewhere held on a dot goes to its workspace.
 
-use meridian_toolkit::Widget;
-use meridian_toolkit::{Align, DragData, Insets, Paint, Spring, View, empty, overlay, paint, row};
+use meridian_toolkit::{
+    Align, DragData, Insets, Paint, Spring, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMotion, empty, overlay, paint, row,
+};
 
 use crate::wayland::{Wayland, Workspace};
 

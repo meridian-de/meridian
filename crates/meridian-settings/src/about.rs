@@ -2,7 +2,6 @@
 //! and renames, the system and Meridian's version, and the hardware, all of
 //! it copied as text for a bug report.
 
-use meridian_toolkit::Widget;
 use std::{
     fmt::Write as _,
     fs,
@@ -12,7 +11,8 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Sender, View, column, icon, label, preferences_groups, style::Scheme, with_style,
+    Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column, icon, label,
+    preferences_groups, style::Scheme, with_style,
 };
 use serde::Deserialize;
 

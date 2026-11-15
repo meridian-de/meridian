@@ -1,15 +1,14 @@
 //! Rows that show a setting and write it back.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use glib::Variant;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
-    Align, Insets, Paint, Sender, Steps, View, action_row, boxed_list, column, combo_row, entry,
-    entry_row, icon, icon_button, label, overlay, paint, preferences_group, row, slider,
-    spin_button, spin_row, switch_row,
+    Align, Insets, Paint, Sender, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, action_row, boxed_list, column, combo_row, entry, entry_row, icon, icon_button,
+    label, overlay, paint, preferences_group, row, slider, spin_button, spin_row, switch_row,
 };
 
 use crate::window::{Message, Ui};

@@ -1756,7 +1756,6 @@ fn sent<M: 'static>(
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "colours are compared as they were given")]
 mod tests {
-    use crate::Widget;
     use meridian_canvas::{
         Animation, Channel, Color, Contrast, Curve, Driver, Edit, Filter, FontId, ImageId,
         NodeData, NodeId, PathElement, Point, Rect, Sine, Tree,
@@ -1767,6 +1766,7 @@ mod tests {
 
     use super::{Drawing, Fonts, Ids};
     use crate::{
+        Widget, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
         entry::Secret,
         tree::{Node, Place, Shown},
         view::{

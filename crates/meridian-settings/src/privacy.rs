@@ -4,14 +4,13 @@
 //! permission store, and the records sandboxed apps were let use, one row
 //! an app and kind, each to be forgotten; and the keyrings.
 
-use meridian_toolkit::Widget;
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Answer, Sender, View, action_row, alert, boxed_list, gio_icon, icon, preferences_group,
-    preferences_groups, style::DISABLED,
+    Answer, Sender, View, Widget, WidgetInput, WidgetLook, action_row, alert, boxed_list, gio_icon,
+    icon, preferences_group, preferences_groups, style::DISABLED,
 };
 
 use crate::{

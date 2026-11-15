@@ -2,7 +2,6 @@
 //! its own. polkitd gets exactly one answer: the password was accepted, the
 //! user gave up, or polkitd withdrew the request itself.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -10,7 +9,9 @@ use std::{
 
 use gio::DBusMethodInvocation;
 use meridian_i18n::{gettext, gettext_f};
-use meridian_toolkit::{Insets, Secret, View, avatar, boxed_list, column, combo_row, paint};
+use meridian_toolkit::{
+    Insets, Secret, View, Widget, WidgetLayout, avatar, boxed_list, column, combo_row, paint,
+};
 use nix::unistd::{Uid, User};
 
 use crate::{

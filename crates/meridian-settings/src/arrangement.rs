@@ -2,9 +2,9 @@
 //! dragged into place. A display let go of moves next to the nearest one.
 
 use meridian_displays::arrangement::Setup;
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Drag, DragPhase, Insets, Placed, View, boxed_list, empty, label, overlay, paint,
+    Align, Drag, DragPhase, Insets, Placed, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
+    boxed_list, empty, label, overlay, paint,
 };
 
 use crate::window::Message as Shown;

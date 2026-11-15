@@ -12,12 +12,12 @@
 //! button opens the overview, and the wheel goes through the workspaces.
 //! A finger does nothing but open the overview and close it.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, DragData, Insets, MenuItem, Paint, Side, Spring, View, menu, overlay, paint, row,
+    Align, DragData, Insets, MenuItem, Paint, Side, Spring, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, menu, overlay, paint, row,
 };
 
 use super::{

@@ -2,7 +2,6 @@
 //! a system bus of the session's own; its menus' actions are run over
 //! D-Bus, as the shell exports them.
 
-use meridian_toolkit::Widget;
 use std::{
     collections::HashMap,
     fs,
@@ -21,7 +20,8 @@ use meridian_testing::{
     SessionBuilder, Song, Switch, TouchAction, Window, WindowId, wait_until,
 };
 use meridian_toolkit::{
-    Anchor, App, Component, Context, Display, Layer, LayerOptions, Surface, empty, layer,
+    Anchor, App, Component, Context, Display, Layer, LayerOptions, Surface, WidgetInput,
+    WidgetLayout, WidgetLook, empty, layer,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");

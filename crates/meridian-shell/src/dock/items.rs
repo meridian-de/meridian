@@ -3,12 +3,11 @@
 //! its name over it while the pointer is on it, a dot under it while its
 //! app runs, and one over its top right while the app has notifications.
 
-use meridian_toolkit::Widget;
 use std::time::Instant;
 
 use meridian_toolkit::{
-    Align, Image, Insets, Paint, Spring, View, column, empty, image, label, overlay, paint, row,
-    style::Tier,
+    Align, Image, Insets, Paint, Spring, View, WidgetAccess, WidgetLayout, WidgetLook,
+    WidgetMaterial, WidgetMotion, column, empty, image, label, overlay, paint, row, style::Tier,
 };
 
 use meridian_applets::Lane;

@@ -6,7 +6,6 @@
 
 mod keys;
 
-use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -23,7 +22,8 @@ use meridian_face::{
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Component, Context, Display, Locking, Output, Secret, Sender, SessionLock, Surface,
-    View, avatar, label, lock_surface, row, style::Choices,
+    View, WidgetInput, WidgetLayout, WidgetMaterial, avatar, label, lock_surface, row,
+    style::Choices,
 };
 
 const DM: &str = "the display manager";

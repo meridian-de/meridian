@@ -2,13 +2,13 @@
 //! settings switch on, as numbers or small graphs, and a card with a graph
 //! of every reading there is.
 
-use meridian_toolkit::Widget;
 use std::{collections::VecDeque, fmt::Write};
 
 use glib::Variant;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, HEADING_FONT, Insets, SMALL_FONT, View, column, empty, grid, label, overlay, row,
+    Align, HEADING_FONT, Insets, SMALL_FONT, View, WidgetLayout, WidgetLook, column, empty, grid,
+    label, overlay, row,
     style::{Color, Readings, Style, alpha},
 };
 

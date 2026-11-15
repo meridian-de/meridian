@@ -4,7 +4,7 @@
 use meridian_canvas::Point;
 
 use crate::{
-    accelerator,
+    WidgetLayout, WidgetLook, accelerator,
     controls::boxed_list,
     dialog::dialog,
     i18n::gettext,

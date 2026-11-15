@@ -672,11 +672,11 @@ fn find_mut<M>(node: &mut Node<M>, id: NodeId, parent: Frame) -> Option<(&mut No
 
 #[cfg(test)]
 mod tests {
-    use crate::Widget;
     use meridian_text::Typesetter;
 
     use super::Focus;
     use crate::{
+        WidgetInput, WidgetLayout, WidgetLook,
         draw::drawn,
         input::id_of,
         tree::{Node, Place, Shown},

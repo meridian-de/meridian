@@ -1,10 +1,12 @@
 //! What an app's views are, read and acted on from the `meridian` command.
 
-use meridian_toolkit::Widget;
 use std::process::Output;
 
 use meridian_testing::{Session, wait_until};
-use meridian_toolkit::{App, Component, Context, Display, Surface, WindowOptions, label, window};
+use meridian_toolkit::{
+    App, Component, Context, Display, Surface, WidgetInput, WidgetLayout, WindowOptions, label,
+    window,
+};
 
 struct Pressable;
 

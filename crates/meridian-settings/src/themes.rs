@@ -1,14 +1,14 @@
 //! The page that picks the themes of GTK 3 apps, icons and the pointer.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, cursor_themes, folders, gtk_themes, icon_themes};
 use meridian_toolkit::{
-    Align, Image, Insets, Paint, Sender, View, boxed_list, column, image, label, lazy_grid,
-    overlay, paint, preferences_group, preferences_groups, row, style::DISABLED,
+    Align, Image, Insets, Paint, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, boxed_list, column, image, label, lazy_grid, overlay, paint, preferences_group,
+    preferences_groups, row, style::DISABLED,
 };
 
 use crate::{

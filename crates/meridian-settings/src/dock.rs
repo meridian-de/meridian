@@ -4,9 +4,9 @@
 use gio::prelude::*;
 use meridian_applets::Lane;
 use meridian_i18n::{gettext, gettext_noop};
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Sender, View, action_row, boxed_list, preferences_group, preferences_groups, style::DISABLED,
+    Sender, View, Widget, WidgetInput, WidgetLook, action_row, boxed_list, preferences_group,
+    preferences_groups, style::DISABLED,
 };
 
 use crate::{

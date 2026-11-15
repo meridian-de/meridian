@@ -1,13 +1,13 @@
 //! The Style row of the panel, the dock or a Mobile display's dock, and the
 //! color of a solid one, which meridian-shell reads.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Paint, View, action_row, color_chooser, color_of, empty, hex, parse_hex,
+    Align, Paint, View, Widget, WidgetLayout, WidgetLook, action_row, color_chooser, color_of,
+    empty, hex, parse_hex,
 };
 
 use crate::{

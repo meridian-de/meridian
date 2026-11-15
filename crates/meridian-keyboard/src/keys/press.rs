@@ -9,12 +9,11 @@
 //! digit, which is offered first and typed. Held on shift or a modifier, it
 //! holds that for the keys other fingers type.
 
-use meridian_toolkit::Widget;
 use std::time::Duration;
 
 use meridian_toolkit::{
-    Align, Finger, Insets, Phase, Placed as PopoverPlaced, Side, Timer, Touch, View, label, row,
-    style::Tier,
+    Align, Finger, Insets, Phase, Placed as PopoverPlaced, Side, Timer, Touch, View, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, label, row, style::Tier,
 };
 use meridian_typing::{Key as Pressed, Modifiers, Named};
 

@@ -6,10 +6,9 @@
 //! once the word ends. A long press keeps a word the lists do not have
 //! among the user's own.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
-use meridian_toolkit::{View, empty, row};
+use meridian_toolkit::{View, WidgetLayout, empty, row};
 
 use super::{Keys, Message, glide::spaced, look};
 

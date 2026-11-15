@@ -1,16 +1,15 @@
 //! The fonts of apps and titlebars, each shown in itself, and how text is
 //! drawn.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_text::Font;
 use meridian_toolkit::{
-    Align, Axis, Insets, Keystroke, Keysym, Paint, Sender, Steps, View, action_row, boxed_list,
-    button, column, dialog, icon, label, lazy_grid, overlay, preferences_groups, row, scroll,
-    search_entry, spin_row,
+    Align, Axis, Insets, Keystroke, Keysym, Paint, Sender, Steps, View, Widget, WidgetInput,
+    WidgetLayout, WidgetLook, action_row, boxed_list, button, column, dialog, icon, label,
+    lazy_grid, overlay, preferences_groups, row, scroll, search_entry, spin_row,
 };
 
 use crate::{

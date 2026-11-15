@@ -4,14 +4,14 @@
 //! outputs; and the keys that set them, shown on the OSD while the card is
 //! closed.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Insets, SMALL_FONT, View, card_slider, column, gio_icon, icon, label, overlay, paint,
-    row, style::Style, symbol,
+    Align, Insets, SMALL_FONT, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, card_slider, column, gio_icon, icon, label, overlay, paint, row, style::Style,
+    symbol,
 };
 
 use super::{

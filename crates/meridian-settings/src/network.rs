@@ -5,15 +5,14 @@
 //! networks libvirt keeps, and the proxy; and `NetworkManager` as the Wi-Fi
 //! page reads it too.
 
-use meridian_toolkit::Widget;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_modem::Gsm;
 use meridian_toolkit::{
-    Align, Sender, View, action_row, boxed_list, icon, preferences_group, preferences_groups, row,
-    switch,
+    Align, Sender, View, Widget, WidgetInput, WidgetLayout, action_row, boxed_list, icon,
+    preferences_group, preferences_groups, row, switch,
 };
 
 use crate::{

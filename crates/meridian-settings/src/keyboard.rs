@@ -2,7 +2,6 @@
 //! repeat, and the on-screen keyboard: its row of digits, its glides,
 //! words offered and corrected, and the words the user kept on it.
 
-use meridian_toolkit::Widget;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -12,9 +11,9 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Insets, Keysym, Paint, Sender, View, action_row, boxed_list, column, dialog,
-    expander_row, label, overlay, preferences_group, preferences_groups, scroll, search_entry,
-    slider,
+    Align, Axis, Insets, Keysym, Paint, Sender, View, Widget, WidgetInput, WidgetLayout,
+    WidgetLook, action_row, boxed_list, column, dialog, expander_row, label, overlay,
+    preferences_group, preferences_groups, scroll, search_entry, slider,
 };
 use serde::Deserialize;
 

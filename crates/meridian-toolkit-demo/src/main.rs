@@ -5,9 +5,9 @@ mod pages;
 
 use meridian_toolkit::{
     About, Align, Answer, AppWindow, AppWindowMessage, Body, Component, Context, Display, Insets,
-    PillAction, Program, Secret, Sender, Sorted, Surface, TITLE_FONT, View, Widget, WindowOptions,
-    alert, button, column, dialog, icon, icon_button, label, overlay, scrim, sidebar, sidebar_item,
-    sidebar_title, toast,
+    PillAction, Program, Secret, Sender, Sorted, Surface, TITLE_FONT, View, Widget, WidgetInput,
+    WidgetLayout, WidgetLook, WindowOptions, alert, button, column, dialog, icon, icon_button,
+    label, overlay, scrim, sidebar, sidebar_item, sidebar_title, toast,
 };
 
 const ID: &str = "org.meridian.ToolkitDemo";

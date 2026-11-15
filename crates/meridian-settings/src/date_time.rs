@@ -1,15 +1,15 @@
 //! The system's clock, as timedated keeps it: set from the network or by
 //! hand, and the time zone, chosen from those it lists.
 
-use meridian_toolkit::Widget;
 use std::{rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, action_row, button, column,
-    dialog, grid, icon, label, overlay, paint, preferences_group, preferences_groups, row, scroll,
-    search_entry, spin_button, switch_row,
+    Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, Widget, WidgetInput,
+    WidgetLayout, WidgetLook, action_row, button, column, dialog, grid, icon, label, overlay,
+    paint, preferences_group, preferences_groups, row, scroll, search_entry, spin_button,
+    switch_row,
 };
 
 use crate::{

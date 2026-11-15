@@ -633,7 +633,6 @@ impl DeactivationHandler for Unasked {
 
 #[cfg(test)]
 mod tests {
-    use crate::Widget;
     use std::num::NonZeroU32;
 
     use accesskit::{
@@ -644,6 +643,7 @@ mod tests {
 
     use super::{Asked, Role, Within, act, popup_space, tree};
     use crate::{
+        WidgetAccess, WidgetInput, WidgetLayout,
         controls::{check, progress, slider},
         dialog::{Answer, alert, scrim},
         draw::drawn,

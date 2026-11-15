@@ -4,7 +4,7 @@
 use meridian_style::Style;
 
 use crate::{
-    controls,
+    IntoView, WidgetAccess, WidgetLayout, WidgetLook, controls,
     view::{Align, HEADING_FONT, Insets, Look, View, Widget, icon, label},
 };
 
@@ -187,6 +187,8 @@ impl<M> Button<M> {
     }
 }
 
+impl<M> IntoView<M> for Button<M> {}
+
 impl<M> From<Button<M>> for View<M> {
     fn from(button: Button<M>) -> Self {
         button.view
@@ -210,7 +212,7 @@ mod tests {
     use meridian_style::{Choices, Style};
 
     use super::{Button, button, icon_button};
-    use crate::view::{Fill, Paint, View, Widget};
+    use crate::view::{Fill, Paint, View, WidgetLook};
 
     fn style() -> Style {
         Style::new(Choices::default())

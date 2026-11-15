@@ -2,15 +2,14 @@
 //! hides its name, and those joined before with their details, from
 //! `NetworkManager`.
 
-use meridian_toolkit::Widget;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Answer, Secret, Sender, View, action_row, boxed_list, combo_row, entry, entry_row,
-    form_dialog, icon, password_entry, preferences_group, preferences_groups, preferences_page,
-    row, switch,
+    Align, Answer, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    action_row, boxed_list, combo_row, entry, entry_row, form_dialog, icon, password_entry,
+    preferences_group, preferences_groups, preferences_page, row, switch,
 };
 
 use crate::{

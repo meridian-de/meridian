@@ -1814,12 +1814,12 @@ fn mark<M>(
 
 #[cfg(test)]
 mod tests {
-    use crate::Widget;
     use std::time::Instant;
 
     use super::{BAR_REST, Fingers, LONG_PRESS, SPRING_LOADING, TOOLTIP_WAIT, WindowAsk};
     use crate::view::Modifiers;
     use crate::{
+        WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
         draw::drawn,
         meridian::Pulls,
         seat::Input,

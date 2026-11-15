@@ -4,14 +4,14 @@
 //! the Control Center's power button. A tap acts at once, opening the menu
 //! being the deliberate step; Escape or a tap beside the buttons closes it.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Component, Context, KeyboardInteractivity, Keysym, Layer, LayerOptions,
-    Sender, Spring, Surface, View, column, label, layer, overlay, row, style::Choices, symbol,
+    Sender, Spring, Surface, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column,
+    label, layer, overlay, row, style::Choices, symbol,
 };
 
 use crate::{Shell, session};

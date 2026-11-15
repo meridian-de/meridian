@@ -3,7 +3,6 @@
 //! the ssh keys with whether each is unlocked. A saved secret is never read
 //! here; reading one is for the app that saved it.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -15,7 +14,8 @@ use gio::prelude::*;
 use glib::{Variant, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Sender, View, action_row, boxed_list, label, preferences_group, style::DIM,
+    Align, Sender, View, Widget, WidgetLayout, WidgetLook, action_row, boxed_list, label,
+    preferences_group, style::DIM,
 };
 
 use crate::{privacy::Message, rows::row_button, window::Message as Shown};

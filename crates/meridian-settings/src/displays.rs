@@ -2,7 +2,6 @@
 //! whether it is used at all. A change asks to be kept, and goes back by
 //! itself if it is not, in case it left nothing to see the question on.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -19,8 +18,8 @@ use meridian_displays::{
 };
 use meridian_i18n::{gettext, gettext_f, gettext_noop, ngettext_f};
 use meridian_toolkit::{
-    Answer, Sender, Steps, Timer, View, action_row, alert, combo_row, preferences_group,
-    preferences_groups, slider, spin_row, switch_row,
+    Answer, Sender, Steps, Timer, View, Widget, WidgetInput, WidgetLayout, action_row, alert,
+    combo_row, preferences_group, preferences_groups, slider, spin_row, switch_row,
 };
 
 use crate::{

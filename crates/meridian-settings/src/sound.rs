@@ -5,7 +5,6 @@
 //! alerts come from and how loud they are; and how far the volume keys turn
 //! the volume.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -17,9 +16,10 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, folders, sound_themes};
 use meridian_toolkit::{
-    Align, Insets, Paint, Sender, Side, Steps, Timer, View, action_row, balance_slider, boxed_list,
-    column, combo_row, dialog, empty, gio_icon, icon, label, overlay, popover_menu,
-    preferences_group, preferences_groups, preferences_page, row, slider,
+    Align, Insets, Paint, Sender, Side, Steps, Timer, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, action_row, balance_slider, boxed_list, column, combo_row, dialog,
+    empty, gio_icon, icon, label, overlay, popover_menu, preferences_group, preferences_groups,
+    preferences_page, row, slider,
     style::{DIM, DISABLED},
     volume_slider,
 };

@@ -4,8 +4,9 @@
 //! Close; a folder's, a drive's and the Trash's own.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::Widget;
-use meridian_toolkit::{Keystroke, Keysym, MenuItem, View, headed_menu, menu, style::Style};
+use meridian_toolkit::{
+    Keystroke, Keysym, MenuItem, View, WidgetInput, headed_menu, menu, style::Style,
+};
 
 use super::{
     Message, Row, devices,

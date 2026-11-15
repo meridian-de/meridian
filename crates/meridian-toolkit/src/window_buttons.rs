@@ -9,7 +9,10 @@ use crate::i18n::gettext;
 use crate::paint;
 use crate::preferences::WindowButton;
 use crate::surface::WindowState;
-use crate::view::{Align, Insets, Paint, View, WindowControl, icon, row};
+use crate::view::{
+    Align, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WindowControl,
+    icon, row,
+};
 
 /// The window's `buttons` in a row as the session orders them, closing it
 /// telling `close`. Maximize shows restoring while the window is

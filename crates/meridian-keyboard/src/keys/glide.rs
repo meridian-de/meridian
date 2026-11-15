@@ -5,11 +5,10 @@
 //! as the layout changes. A trail in the accent follows the finger,
 //! thinning and fading behind it.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_toolkit::{
-    Paint, Segment, Spring, Trace, View, path,
+    Paint, Segment, Spring, Trace, View, Widget, WidgetMotion, path,
     style::{Style, alpha},
 };
 use meridian_typing::Modifiers;

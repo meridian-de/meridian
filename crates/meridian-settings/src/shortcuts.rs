@@ -2,11 +2,10 @@
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Insets, Keystroke, Keysym, Modifiers, Sender, View, accelerator, action_row, boxed_list,
-    column, dialog, entry, entry_row, form_dialog, icon, label, preferences_group,
-    preferences_groups, preferences_page, row,
+    Align, Insets, Keystroke, Keysym, Modifiers, Sender, View, Widget, WidgetInput, WidgetLayout,
+    WidgetLook, accelerator, action_row, boxed_list, column, dialog, entry, entry_row, form_dialog,
+    icon, label, preferences_group, preferences_groups, preferences_page, row,
 };
 
 use crate::{

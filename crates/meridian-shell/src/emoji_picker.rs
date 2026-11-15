@@ -5,15 +5,15 @@
 //! the window in use once the card is gone. The list is read once, while
 //! nothing else is going on, and has views for the lines in sight alone.
 
-use meridian_toolkit::Widget;
 use std::{rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use meridian_emoji::Group;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Axis, Component, Context, Insets, Keysym, Sender, Surface, View, column, entry,
-    icon, label, lazy_grid, overlay, row, scroll, style::Choices,
+    Align, App, Axis, Component, Context, Insets, Keysym, Sender, Surface, View, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, entry, icon, label, lazy_grid,
+    overlay, row, scroll, style::Choices,
 };
 
 use crate::{

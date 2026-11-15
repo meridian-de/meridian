@@ -2,14 +2,13 @@
 //! for another, and typed, or the PUK after too many wrong tries, to unlock
 //! a SIM that waits for it.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_modem::{Lock, Modem};
 use meridian_toolkit::{
-    Align, Answer, Secret, Sender, View, action_row, boxed_list, form_dialog, preferences_group,
-    preferences_page,
+    Align, Answer, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, action_row, boxed_list,
+    form_dialog, preferences_group, preferences_page,
 };
 
 use super::{DIALOG_WIDTH, ask_modem, secret_field};

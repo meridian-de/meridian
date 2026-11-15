@@ -8,11 +8,11 @@
 //! tray is at its bottom left.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::Widget;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
     Align, Anchor, Axis, Insets, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Pose,
-    Surface, Swipe, View,
+    Surface, Swipe, View, Widget, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    WidgetMotion,
     canvas::{Driver, Point},
     column, empty, label, layer, overlay, row, scroll,
     style::{Style, Tier},

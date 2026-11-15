@@ -12,14 +12,15 @@
 mod battery;
 pub mod look;
 
-use meridian_toolkit::Widget;
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 use gio::prelude::*;
 use meridian_control::{Follower, Keys, Layouts};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Display, Insets, Keysym, Output, Secret, Sender, Spring, Timer, View, avatar, battery,
+    Align, Display, Insets, Keysym, Output, Secret, Sender, Spring, Timer, View, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, avatar,
+    battery,
     canvas::{DropShadow, Point},
     column, empty, grid, icon, label, overlay, paint, password_entry, radio, row, spinner, stack,
 };

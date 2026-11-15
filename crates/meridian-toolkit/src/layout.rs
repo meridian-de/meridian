@@ -1589,10 +1589,10 @@ impl Text {
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "layout on whole pixels gives exact sizes")]
 mod tests {
-    use crate::Widget;
     use meridian_text::Typesetter;
 
     use crate::{
+        Widget, WidgetInput, WidgetLayout,
         tree::{Node, Place},
         view::{
             Align, Axis, Insets, Placed, centered_row, column, columns, empty, grid, label,

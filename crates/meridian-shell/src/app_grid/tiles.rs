@@ -3,7 +3,6 @@
 //! of their page, going from one to another on a spring; and the open
 //! folder's name, edited in a field in its place.
 
-use meridian_toolkit::Widget;
 use std::collections::HashMap;
 
 use gio::prelude::*;
@@ -11,7 +10,8 @@ use meridian_i18n::gettext;
 
 use meridian_toolkit::{
     Align, DragData, DragPhase, DropData, DropPhase, HEADING_FONT, Insets, Keysym, Side, Spring,
-    View,
+    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    WidgetMotion,
     canvas::{DropShadow, Point},
     entry, grid, icon, label, overlay, paint, row,
     style::{Shadow, Style, Tier},

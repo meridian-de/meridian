@@ -4,9 +4,9 @@
 //! a whole bar floating clear of the edge, or hung from the edge with its
 //! ends flaring into it.
 
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, BoxShadow, Insets, Paint, Segment, Spring, Trace, View,
+    Align, BoxShadow, Insets, Paint, Segment, Spring, Trace, View, Widget, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
     canvas::{Color, Point},
     empty, overlay, path, stack,
     style::{Style, Tier},

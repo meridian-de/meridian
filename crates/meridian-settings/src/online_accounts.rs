@@ -6,15 +6,15 @@
 //! and off, synced now or removed.
 
 use gio::prelude::*;
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_i18n::{gettext, gettext_f};
 use meridian_records::{Account, Book, Calendar, Changed, Following, Records, Refusal};
 use meridian_toolkit::{
-    Align, Answer, Insets, Paint, Secret, Sender, Steps, View, action_row, boxed_list, empty,
-    entry, entry_row, expander_row, form_dialog, icon, label, overlay, password_entry,
-    preferences_group, preferences_groups, preferences_page, row, spin_row, switch, switch_row,
+    Align, Answer, Insets, Paint, Secret, Sender, Steps, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, action_row, boxed_list, empty, entry, entry_row, expander_row,
+    form_dialog, icon, label, overlay, password_entry, preferences_group, preferences_groups,
+    preferences_page, row, spin_row, switch, switch_row,
 };
 
 use crate::{

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use meridian_style::{DISABLED, Tier};
 
 use crate::{
+    IntoView, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     access::Role,
     button::{button, icon_button},
     controls,
@@ -50,7 +51,7 @@ const PILL_FONT: &str = "Adwaita Sans SemiBold 9";
 /// `back` makes of how many pages are left.
 #[track_caller]
 pub fn navigation<M: 'static>(
-    stacked: impl IntoIterator<Item = impl Into<View<M>>>,
+    stacked: impl IntoIterator<Item = impl IntoView<M>>,
     back: impl Fn(usize) -> M + 'static,
 ) -> View<M> {
     let back: Rc<dyn Fn(usize) -> M> = Rc::new(back);
@@ -206,7 +207,7 @@ pub fn large_title<M>(title: impl Into<String>) -> View<M> {
 /// Small buttons together on a capsule of glass floating over a page, as
 /// on a window's toolbar: as tall as a button at the regular size.
 #[track_caller]
-pub fn capsule<M>(buttons: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
+pub fn capsule<M>(buttons: impl IntoIterator<Item = impl IntoView<M>>) -> View<M> {
     over_page(crate::overlay![
         crate::row(buttons).margin(Insets::all(CAPSULE_ROOM))
     ])
@@ -302,7 +303,7 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
 }
 
 #[track_caller]
-fn over_page<M>(bar: impl Into<View<M>>) -> View<M> {
+fn over_page<M>(bar: impl IntoView<M>) -> View<M> {
     bar.into().styled(|look, style| {
         controls::part(look, style, Tier::Bar, style.card);
         look.box_shadow = None;

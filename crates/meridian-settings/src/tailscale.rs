@@ -2,14 +2,13 @@
 //! tailnet, the exit node the traffic leaves through, and the devices
 //! online; and, for a user not its operator, how to become it.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_i18n::{gettext, gettext_f};
 use meridian_tailscale::{State, Tailnet, Watch};
 use meridian_toolkit::{
-    Align, Sender, View, action_row, boxed_list, combo_row, icon, label, preferences_group,
-    style::DIM, switch,
+    Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row, boxed_list,
+    combo_row, icon, label, preferences_group, style::DIM, switch,
 };
 
 use crate::{

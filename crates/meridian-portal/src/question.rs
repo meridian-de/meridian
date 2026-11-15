@@ -1,7 +1,6 @@
 //! A deny/grant question in a window of its own, which is what the Access
 //! backend is and what a screenshot asks before it takes one.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::{OnceCell, RefCell},
     rc::Rc,
@@ -12,8 +11,9 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, Context, DEFAULT_FONT, Display, HEADING_FONT, Insets, Keysym,
-    Surface, TITLE_FONT, View, WindowOptions, action_row, boxed_list, button, check, column,
-    combo_row, icon, label, overlay, radio, row, scroll,
+    Surface, TITLE_FONT, View, Widget, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    WindowOptions, action_row, boxed_list, button, check, column, combo_row, icon, label, overlay,
+    radio, row, scroll,
     style::{DIM, Style},
     switch, switch_row, window,
 };

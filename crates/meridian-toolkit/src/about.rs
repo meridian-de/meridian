@@ -1,6 +1,7 @@
 //! What an app tells of itself: its about dialog.
 
 use crate::{
+    WidgetLayout, WidgetLook,
     controls::boxed_list,
     dialog::dialog,
     i18n::gettext,

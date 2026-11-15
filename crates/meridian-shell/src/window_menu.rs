@@ -2,14 +2,13 @@
 //! asks, over everything on that display, until one is chosen or the menu is
 //! clicked away.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Anchor, App, Component, Context, KeyboardInteractivity, Keysym, Layer, LayerOptions, MenuItem,
-    Surface, layer, menu, menu_at, overlay, style::Choices,
+    Surface, WidgetInput, layer, menu, menu_at, overlay, style::Choices,
 };
 
 use crate::{Shell, session};

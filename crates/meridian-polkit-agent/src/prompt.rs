@@ -2,13 +2,14 @@
 //! the client says around it. The card stays up from one prompt to the
 //! next, so a wrong password is asked again in place.
 
-use meridian_toolkit::Widget;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use glib::Variant;
 use meridian_i18n::gettext;
 use meridian_keyring::sys::Locked;
-use meridian_toolkit::{Insets, Secret, View, boxed_list, column, paint, switch_row};
+use meridian_toolkit::{
+    Insets, Secret, View, Widget, WidgetInput, WidgetLayout, boxed_list, column, paint, switch_row,
+};
 
 use crate::overlay::{
     Asking, Button, Card, Field, LIST_RADIUS, Message, PasswordRow, SPACING, Said, To, button,

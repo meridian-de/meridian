@@ -1237,7 +1237,7 @@ fn view<M>(kind: Kind<M>) -> View<M> {
 }
 
 #[track_caller]
-fn boxed<M>(axis: Axis, children: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
+fn boxed<M>(axis: Axis, children: impl IntoIterator<Item = impl IntoView<M>>) -> View<M> {
     view(Kind::Boxed(Boxed {
         axis,
         spacing: 0.0,
@@ -1248,14 +1248,14 @@ fn boxed<M>(axis: Axis, children: impl IntoIterator<Item = impl Into<View<M>>>) 
 
 /// `children` side by side. [`crate::row!`] takes widgets of any kinds.
 #[track_caller]
-pub fn row<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widgets::Row<M> {
+pub fn row<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::Row<M> {
     widgets::Row(boxed(Axis::Across, children))
 }
 
 /// `children` one under the other. [`crate::column!`] takes widgets of
 /// any kinds.
 #[track_caller]
-pub fn column<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widgets::Column<M> {
+pub fn column<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::Column<M> {
     widgets::Column(boxed(Axis::Down, children))
 }
 
@@ -1265,16 +1265,16 @@ pub fn column<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widg
 /// the least they take.
 #[track_caller]
 pub fn centered_row<M>(
-    start: impl Into<View<M>>,
-    middle: impl Into<View<M>>,
-    end: impl Into<View<M>>,
+    start: impl IntoView<M>,
+    middle: impl IntoView<M>,
+    end: impl IntoView<M>,
 ) -> View<M> {
     view(Kind::Centred(vec![start.into(), middle.into(), end.into()]))
 }
 
 /// `children` over each other, the last on top.
 #[track_caller]
-pub fn overlay<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
+pub fn overlay<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> View<M> {
     view(Kind::Overlay(
         children.into_iter().map(Into::into).collect(),
     ))
@@ -1334,7 +1334,7 @@ pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
 
 /// `children` in a grid, each in the cell it is put in.
 #[track_caller]
-pub fn grid<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widgets::Grid<M> {
+pub fn grid<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> widgets::Grid<M> {
     widgets::Grid(view(Kind::Grid(Grid {
         spacing: [0.0; 2],
         homogeneous: [false; 2],
@@ -1347,7 +1347,7 @@ pub fn grid<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widget
 #[track_caller]
 pub fn columns<M>(
     count: usize,
-    children: impl IntoIterator<Item = impl Into<View<M>>>,
+    children: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> widgets::Columns<M> {
     widgets::Columns(view(Kind::Columns(Columns {
         count: count.max(1),
@@ -1370,7 +1370,7 @@ pub fn memo<M: 'static, D: PartialEq + 'static>(of: D, build: fn(&D) -> View<M>)
 /// light and dark, or with glass and without. It shows as an overlay of
 /// that view.
 #[track_caller]
-pub fn with_style<M, W: Into<View<M>>>(make: impl FnOnce(&Style) -> W + 'static) -> View<M> {
+pub fn with_style<M, W: IntoView<M>>(make: impl FnOnce(&Style) -> W + 'static) -> View<M> {
     view(Kind::Styled(Box::new(move |style| make(style).into())))
 }
 
@@ -1378,7 +1378,7 @@ pub fn with_style<M, W: Into<View<M>>>(make: impl FnOnce(&Style) -> W + 'static)
 #[track_caller]
 pub fn stack<M>(
     shown: impl Hash,
-    children: impl IntoIterator<Item = impl Into<View<M>>>,
+    children: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> widgets::Stack<M> {
     widgets::Stack(view(Kind::Stack(Stack {
         shown: Key::of(shown),
@@ -1394,8 +1394,8 @@ pub fn stack<M>(
 #[track_caller]
 pub fn responsive<M>(
     below: impl Into<Length>,
-    narrow: impl Into<View<M>>,
-    wide: impl Into<View<M>>,
+    narrow: impl IntoView<M>,
+    wide: impl IntoView<M>,
 ) -> View<M> {
     let below = below.into().0;
     view(Kind::Stack(Stack {
@@ -1411,7 +1411,7 @@ pub(crate) const WIDE: &str = "wide";
 
 /// `content` scrolled along `axis`, cut to the room it is given.
 #[track_caller]
-pub fn scroll<M>(axis: Axis, content: impl Into<View<M>>) -> widgets::Scroll<M> {
+pub fn scroll<M>(axis: Axis, content: impl IntoView<M>) -> widgets::Scroll<M> {
     widgets::Scroll(view(Kind::Scroll(
         axis,
         Box::new(content.into()),
@@ -1429,7 +1429,7 @@ pub fn scroll<M>(axis: Axis, content: impl Into<View<M>>) -> widgets::Scroll<M> 
 #[track_caller]
 pub fn carousel<M>(
     axis: Axis,
-    children: impl IntoIterator<Item = impl Into<View<M>>>,
+    children: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> widgets::Carousel<M> {
     let pages = boxed(axis, children).homogeneous();
     widgets::Carousel(view(Kind::Scroll(
@@ -1446,7 +1446,7 @@ pub fn carousel<M>(
 /// from its index only once it comes into the window of the scroll view
 /// it is in, and let go of as it leaves.
 #[track_caller]
-pub fn lazy_grid<M, W: Into<View<M>>>(
+pub fn lazy_grid<M, W: IntoView<M>>(
     columns: usize,
     count: usize,
     cell: (f32, f32),
@@ -1558,7 +1558,7 @@ pub fn path<M>(segments: Vec<Segment>, trace: Trace) -> View<M> {
 /// that, faded at the ends it runs past, and sliding to its end and back,
 /// waiting a while at each, as a line too long for its room does.
 #[track_caller]
-pub fn marquee<M>(content: impl Into<View<M>>, widest: impl Into<Length>) -> View<M> {
+pub fn marquee<M>(content: impl IntoView<M>, widest: impl Into<Length>) -> View<M> {
     let widest = widest.into().0;
     view(Kind::Marquee(Box::new(content.into()), widest))
 }
@@ -1886,10 +1886,30 @@ impl<M> View<M> {
     }
 }
 
-/// What every widget can be told: where it goes and how large it is, how
-/// it looks, the input it takes, what it is to assistive technologies and
-/// how it moves. A widget of its own implements [`Widget::with_view`] and
-/// has all of these.
+/// A widget made into a view telling `M`: every widget, and a view
+/// itself. Containers, composites and the `row!`, `column!` and
+/// `overlay!` macros take one.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a widget telling `{M}`",
+    label = "not a widget of this component's messages",
+    note = "an `Option` or an iterator of widgets goes into `row!`, `column!` and `overlay!` after `..`",
+    note = "`on_press` and the like take the message itself, not a closure that makes one"
+)]
+pub trait IntoView<M>: Into<View<M>> {}
+
+impl<M> IntoView<M> for View<M> {}
+
+/// `widget` as a view, for the `row!`, `column!` and `overlay!` macros.
+#[doc(hidden)]
+pub fn into_view<M>(widget: impl IntoView<M>) -> View<M> {
+    widget.into()
+}
+
+/// A widget: anything that is made into a view. What it can be told is
+/// grouped by area in the traits every widget implements:
+/// [`WidgetLayout`], [`WidgetLook`], [`WidgetInput`], [`WidgetAccess`],
+/// [`WidgetMotion`] and [`WidgetMaterial`]. A widget of its own implements
+/// [`Widget::with_view`] and has them all.
 pub trait Widget: Sized + Into<View<Self::Message>> {
     /// What it tells its component.
     type Message;
@@ -1917,7 +1937,10 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
             view
         })
     }
+}
 
+/// How a widget is sized and placed, and where its popover goes.
+pub trait WidgetLayout: Widget {
     /// Puts it in a grid at `column` and `row`, spanning `columns` and
     /// `rows`.
     #[must_use]
@@ -1968,7 +1991,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 
     /// Takes the room its siblings leave over across. Down it takes none,
-    /// whatever its children take, unless [`Widget::expand_height`] says
+    /// whatever its children take, unless [`WidgetLayout::expand_height`] says
     /// otherwise.
     #[must_use]
     fn expand_width(self) -> Self {
@@ -1979,7 +2002,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 
     /// Takes the room its siblings leave over down. Across it takes none,
-    /// whatever its children take, unless [`Widget::expand_width`] says
+    /// whatever its children take, unless [`WidgetLayout::expand_width`] says
     /// otherwise.
     #[must_use]
     fn expand_height(self) -> Self {
@@ -2124,6 +2147,157 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
+    /// Shows `content` beside it on `side`, or the other side when there
+    /// is no room there, on a surface of its own over what is around.
+    #[must_use]
+    fn popover(self, side: Side, content: impl IntoView<Self::Message>) -> Self {
+        let content = content.into();
+        self.with_view(move |mut view| {
+            view.popover = Some(Popover {
+                side,
+                root: Box::new(content),
+            });
+            view
+        })
+    }
+
+    /// Moves its popover by `x` and `y` from where its side puts it.
+    #[must_use]
+    fn popover_offset(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
+        self.with_view(move |mut view| {
+            view.popover_options.offset = (x, y);
+            view
+        })
+    }
+
+    /// Lays it out with a corner at (`x`, `y`) of the room it is given,
+    /// margins and all: its top left, or on a side where it would not all
+    /// be in the room, the corner on the other, for it to open away from
+    /// that side. Where neither fits it goes as near as it is all in the
+    /// room, `edge` clear of its sides.
+    #[must_use]
+    fn anchor(self, x: impl Into<Length>, y: impl Into<Length>, edge: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
+        let edge = edge.into().0;
+        self.with_view(move |mut view| {
+            view.layout.corner = Some(Corner { at: (x, y), edge });
+            view
+        })
+    }
+
+    /// Lines its popover up with the start or the end of its side, going
+    /// on past it, in place of the middle.
+    #[must_use]
+    fn popover_align(self, align: Align) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.align = align;
+            view
+        })
+    }
+
+    /// Lets the pointer and fingers through its popover, to what is under
+    /// it, as for something shown only to be seen.
+    #[must_use]
+    fn passive_popover(self) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.passive = true;
+            view
+        })
+    }
+
+    /// Has the component told where its popover went, as it shows and each
+    /// time it moves.
+    #[must_use]
+    fn on_popover_placed(self, placed: impl Fn(Placed) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.placed = Some(Rc::new(placed));
+            view
+        })
+    }
+
+    /// Has its popover take the pointer and fingers while it shows, as a
+    /// menu does: pressed outside it, it is dismissed and the component is
+    /// told `dismissed`, to stop showing it.
+    #[must_use]
+    fn on_popover_dismissed(self, dismissed: Self::Message) -> Self {
+        self.with_view(move |mut view| {
+            view.popover_options.dismissed = Some(dismissed);
+            view
+        })
+    }
+
+    /// Has it laid out and painted as `shape` is while the surface it shows
+    /// on is narrower than `below`, what `shape` shows and does aside: a
+    /// part that takes another shape on a phone or in a narrow window,
+    /// keeping what is in it.
+    #[must_use]
+    fn below_width(self, below: impl Into<Length>, shape: impl IntoView<Self::Message>) -> Self {
+        let below = below.into().0;
+        let shape = shape.into();
+        self.with_view(move |mut view| {
+            view.narrower = Some(Box::new(Narrower {
+                below,
+                layout: shape.layout,
+                look: shape.look,
+                styling: shape.styling,
+            }));
+            view
+        })
+    }
+
+    /// Has the component told what `sized` makes of how wide and tall it
+    /// is laid out, as it shows and each time that changes.
+    #[must_use]
+    fn on_sized(self, sized: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.sized = Some(Rc::new(sized));
+            view
+        })
+    }
+
+    /// Has the component told what `placed` makes of where it is laid out
+    /// on its surface, as it shows and each time that changes: where what
+    /// opened something is, for it to come out of there. Where it is laid
+    /// out, not where it is drawn moved or scaled.
+    #[must_use]
+    fn on_placed(self, placed: impl Fn(Placed) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.placed = Some(Rc::new(placed));
+            view
+        })
+    }
+
+    /// Has the component told what `left_out` makes of which of its
+    /// children, by their place among them, give way for want of room, as
+    /// it shows and each time that changes.
+    #[must_use]
+    fn on_overflow(self, left_out: impl Fn(Vec<usize>) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.left_out = Some(Rc::new(left_out));
+            view
+        })
+    }
+
+    /// Keeps it in sight at the top of the scroll view it is in, clear of
+    /// the toolbar, while the view it is in shows, as a section's heading
+    /// in a long list stays over its section's rows until the next
+    /// section pushes it out. It is drawn over the rest of what scrolls.
+    #[must_use]
+    fn sticky(self) -> Self {
+        self.with_view(move |mut view| {
+            view.look.sticky = true;
+            view
+        })
+    }
+}
+
+impl<W: Widget> WidgetLayout for W {}
+
+/// How a widget is painted: its colors, corners, border, shadows and where it is drawn.
+pub trait WidgetLook: Widget {
     /// What its labels and symbolic icons are drawn in, and what is in it
     /// that says none of its own.
     #[must_use]
@@ -2197,31 +2371,6 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         self.with_view(move |view| view.looks(|look| look.ringless = true))
     }
 
-    /// Has Up and Down move the keyboard's focus to the view after or
-    /// before the one with it among those in it that take it, as a menu's
-    /// items, stopping at the first and the last.
-    #[must_use]
-    fn arrow_navigation(self) -> Self {
-        self.with_view(move |mut view| {
-            view.handlers.arrows = true;
-            view
-        })
-    }
-
-    /// Shows `content` beside it on `side`, or the other side when there
-    /// is no room there, on a surface of its own over what is around.
-    #[must_use]
-    fn popover(self, side: Side, content: impl Into<View<Self::Message>>) -> Self {
-        let content = content.into();
-        self.with_view(move |mut view| {
-            view.popover = Some(Popover {
-                side,
-                root: Box::new(content),
-            });
-            view
-        })
-    }
-
     /// Has the pointer look as `cursor` says over it, unless a view in it
     /// says otherwise.
     #[must_use]
@@ -2232,81 +2381,138 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
-    /// Names what it does in `text`, on a card under it once the pointer
-    /// has rested on it a moment, for as long as it stays there; pressed,
-    /// it is put away until the pointer comes again.
     #[must_use]
-    fn tooltip(self, text: impl Into<String>) -> Self {
+    fn radius(self, radius: impl Into<Length>) -> Self {
+        let radius = radius.into().0;
         self.with_view(move |mut view| {
-            view.handlers.tooltip = Some(text.into());
+            view.look.radii = [radius; 4];
             view
         })
     }
 
-    /// Moves its popover by `x` and `y` from where its side puts it.
+    /// Its corners rounded each by its own radius: top left, top right,
+    /// bottom right, bottom left.
     #[must_use]
-    fn popover_offset(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
+    fn radii(self, radii: [f32; 4]) -> Self {
+        self.with_view(move |mut view| {
+            view.look.radii = radii;
+            view
+        })
+    }
+
+    /// Drawn inside its edge, over its fill.
+    #[must_use]
+    fn border(self, width: impl Into<Length>, paint: impl Into<Paint>) -> Self {
+        let width = width.into().0;
+        self.with_view(move |view| {
+            let paint = paint.into();
+            view.looks(move |look| look.border = Some((width, paint)))
+        })
+    }
+
+    #[must_use]
+    fn opacity(self, opacity: f32) -> Self {
+        self.with_view(move |mut view| {
+            view.look.opacity = opacity;
+            view
+        })
+    }
+
+    /// Glass under its fill.
+    #[must_use]
+    fn glass(self, glass: Glass) -> Self {
+        self.with_view(move |view| view.looks(move |look| look.glass = Some(glass)))
+    }
+
+    /// A shadow of its rounded rectangle, under all it draws.
+    #[must_use]
+    fn box_shadow(self, shadow: BoxShadow) -> Self {
+        self.with_view(move |view| view.looks(move |look| look.box_shadow = Some(shadow)))
+    }
+
+    /// A shadow of the shape of all it draws, under it.
+    #[must_use]
+    fn drop_shadow(self, shadow: DropShadow) -> Self {
+        self.with_view(move |mut view| {
+            view.look.drop_shadows.push(shadow);
+            view
+        })
+    }
+
+    /// Cuts what is in it to its rounded rectangle.
+    #[must_use]
+    fn clip(self) -> Self {
+        self.with_view(move |mut view| {
+            view.look.clip = true;
+            view
+        })
+    }
+
+    /// Draws it `x` across and `y` down from where it is laid out, taking
+    /// the room it took there.
+    #[must_use]
+    fn offset(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
         let x = x.into().0;
         let y = y.into().0;
         self.with_view(move |mut view| {
-            view.popover_options.offset = (x, y);
+            view.look.offset = Point { x, y };
             view
         })
     }
 
-    /// Lays it out with a corner at (`x`, `y`) of the room it is given,
-    /// margins and all: its top left, or on a side where it would not all
-    /// be in the room, the corner on the other, for it to open away from
-    /// that side. Where neither fits it goes as near as it is all in the
-    /// room, `edge` clear of its sides.
+    /// Draws its corner `x` across and `y` down from the corner of what it
+    /// is in, wherever it is laid out there, taking the room it took
+    /// there: a view dragged about among others moving out of its way.
     #[must_use]
-    fn anchor(self, x: impl Into<Length>, y: impl Into<Length>, edge: impl Into<Length>) -> Self {
+    fn position(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
         let x = x.into().0;
         let y = y.into().0;
-        let edge = edge.into().0;
         self.with_view(move |mut view| {
-            view.layout.corner = Some(Corner { at: (x, y), edge });
+            view.look.drawn_at = Some(Point { x, y });
             view
         })
     }
 
-    /// Lines its popover up with the start or the end of its side, going
-    /// on past it, in place of the middle.
+    /// Draws it `scale` times as large as it is laid out, about its center.
     #[must_use]
-    fn popover_align(self, align: Align) -> Self {
+    fn scale(self, scale: f32) -> Self {
         self.with_view(move |mut view| {
-            view.popover_options.align = align;
+            view.look.scale = scale;
             view
         })
     }
 
-    /// Lets the pointer and fingers through its popover, to what is under
-    /// it, as for something shown only to be seen.
+    /// Blurs, darkens or grays what is in it, as one picture.
     #[must_use]
-    fn passive_popover(self) -> Self {
+    fn filter(self, filter: Filter) -> Self {
         self.with_view(move |mut view| {
-            view.popover_options.passive = true;
+            view.look.filter = Some(filter);
             view
         })
     }
 
-    /// Has the component told where its popover went, as it shows and each
-    /// time it moves.
+    /// Passes what is in it through `filter` while it is pressed, as an
+    /// icon darkens under the finger.
     #[must_use]
-    fn on_popover_placed(self, placed: impl Fn(Placed) -> Self::Message + 'static) -> Self {
+    fn pressed_filter(self, filter: Filter) -> Self {
         self.with_view(move |mut view| {
-            view.popover_options.placed = Some(Rc::new(placed));
+            view.look.pressed_filter = Some(filter);
             view
         })
     }
+}
 
-    /// Has its popover take the pointer and fingers while it shows, as a
-    /// menu does: pressed outside it, it is dismissed and the component is
-    /// told `dismissed`, to stop showing it.
+impl<W: Widget> WidgetLook for W {}
+
+/// What a widget takes: presses, touches, drags, keys and the focus.
+pub trait WidgetInput: Widget {
+    /// Has Up and Down move the keyboard's focus to the view after or
+    /// before the one with it among those in it that take it, as a menu's
+    /// items, stopping at the first and the last.
     #[must_use]
-    fn on_popover_dismissed(self, dismissed: Self::Message) -> Self {
+    fn arrow_navigation(self) -> Self {
         self.with_view(move |mut view| {
-            view.popover_options.dismissed = Some(dismissed);
+            view.handlers.arrows = true;
             view
         })
     }
@@ -2334,7 +2540,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
-    /// Has the component told `message` in place of what [`Widget::on_press`]
+    /// Has the component told `message` in place of what [`WidgetInput::on_press`]
     /// says for touch presses instead of pointer presses: for actions only
     /// for touch, as the on-screen keys.
     #[must_use]
@@ -2488,7 +2694,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
-    /// As [`Widget::on_long_press`], held long by a finger alone.
+    /// As [`WidgetInput::on_long_press`], held long by a finger alone.
     #[must_use]
     fn on_touch_long_press(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
@@ -2509,7 +2715,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
-    /// As [`Widget::on_drag`], but dragged only by a finger moving more
+    /// As [`WidgetInput::on_drag`], but dragged only by a finger moving more
     /// along `axis` than across it; one moving across it scrolls what it
     /// is in, as a card in a row thrown out upward leaves the row to
     /// scroll sideways.
@@ -2522,8 +2728,8 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
-    /// As [`Widget::on_drag`], but dragged only by a press begun on a view in
-    /// it marked [`Widget::drag_handle`]; one begun anywhere else in it
+    /// As [`WidgetInput::on_drag`], but dragged only by a press begun on a view in
+    /// it marked [`WidgetInput::drag_handle`]; one begun anywhere else in it
     /// scrolls what it is in, as on a list whose rows are dragged into
     /// order by their handles.
     #[must_use]
@@ -2535,7 +2741,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
-    /// Where what it is in is dragged from, by [`Widget::on_drag_by_handle`].
+    /// Where what it is in is dragged from, by [`WidgetInput::on_drag_by_handle`].
     #[must_use]
     fn drag_handle(self) -> Self {
         self.with_view(move |mut view| {
@@ -2567,7 +2773,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 
     /// Has a drag of it carry the files of `uris` off its surface, as
-    /// [`Widget::draggable`] carries text, their URIs as text too.
+    /// [`WidgetInput::draggable`] carries text, their URIs as text too.
     #[must_use]
     fn draggable_files(
         self,
@@ -2645,7 +2851,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 
     /// Has the vibration motor felt as `feel` each time what
-    /// [`Widget::on_press`] or [`Widget::on_tap`] says is told, as a switch
+    /// [`WidgetInput::on_press`] or [`WidgetInput::on_tap`] says is told, as a switch
     /// flips.
     #[must_use]
     fn haptic(self, feel: Haptic) -> Self {
@@ -2656,7 +2862,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 
     /// Has the vibration motor felt as `felt` makes of each finger
-    /// [`Widget::on_touch`] reads, as a slider reaching an end is.
+    /// [`WidgetInput::on_touch`] reads, as a slider reaching an end is.
     #[must_use]
     fn touch_haptic(self, felt: impl Fn(&Touch) -> Option<Haptic> + 'static) -> Self {
         self.with_view(move |mut view| {
@@ -2776,6 +2982,57 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
+    /// Has it take the keyboard's focus from whatever has it as it comes
+    /// onto a surface already shown or opens on a popover, and each time
+    /// `generation` is another than it was last described with; described
+    /// with its surface, it only says which it is.
+    #[must_use]
+    fn focus_on_show(self, generation: impl Hash) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.take_focus = Some(Key::of(generation));
+            view
+        })
+    }
+
+    /// Moves the scroll view that the view keyed `key` in it is in to show
+    /// that view from its start, as it comes and each time `generation`
+    /// is another than it was last described with.
+    #[must_use]
+    fn reveals(self, key: impl Hash, generation: impl Hash) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.reveals = Some((Key::of(key), Key::of(generation)));
+            view
+        })
+    }
+
+    /// Has the component told what `focused` makes of the keyboard's
+    /// focus coming to it or a view in it, with true, and of it leaving,
+    /// with false. The focus is in it only while its surface has the
+    /// keyboard.
+    #[must_use]
+    fn on_focus(self, focused: impl Fn(bool) -> Self::Message + 'static) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.focus = Some(Rc::new(focused));
+            view
+        })
+    }
+}
+
+impl<W: Widget> WidgetInput for W {}
+
+/// What assistive technologies are told of a widget.
+pub trait WidgetAccess: Widget {
+    /// Names what it does in `text`, on a card under it once the pointer
+    /// has rested on it a moment, for as long as it stays there; pressed,
+    /// it is put away until the pointer comes again.
+    #[must_use]
+    fn tooltip(self, text: impl Into<String>) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.tooltip = Some(text.into());
+            view
+        })
+    }
+
     /// Says what it is to assistive technologies, where its kind and what
     /// it takes do not.
     #[must_use]
@@ -2889,152 +3146,12 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
             view
         })
     }
+}
 
-    /// Has it take the keyboard's focus from whatever has it as it comes
-    /// onto a surface already shown or opens on a popover, and each time
-    /// `generation` is another than it was last described with; described
-    /// with its surface, it only says which it is.
-    #[must_use]
-    fn focus_on_show(self, generation: impl Hash) -> Self {
-        self.with_view(move |mut view| {
-            view.handlers.take_focus = Some(Key::of(generation));
-            view
-        })
-    }
+impl<W: Widget> WidgetAccess for W {}
 
-    /// Moves the scroll view that the view keyed `key` in it is in to show
-    /// that view from its start, as it comes and each time `generation`
-    /// is another than it was last described with.
-    #[must_use]
-    fn reveals(self, key: impl Hash, generation: impl Hash) -> Self {
-        self.with_view(move |mut view| {
-            view.handlers.reveals = Some((Key::of(key), Key::of(generation)));
-            view
-        })
-    }
-
-    /// Has the component told what `focused` makes of the keyboard's
-    /// focus coming to it or a view in it, with true, and of it leaving,
-    /// with false. The focus is in it only while its surface has the
-    /// keyboard.
-    #[must_use]
-    fn on_focus(self, focused: impl Fn(bool) -> Self::Message + 'static) -> Self {
-        self.with_view(move |mut view| {
-            view.handlers.focus = Some(Rc::new(focused));
-            view
-        })
-    }
-
-    /// Has it laid out and painted as `shape` is while the surface it shows
-    /// on is narrower than `below`, what `shape` shows and does aside: a
-    /// part that takes another shape on a phone or in a narrow window,
-    /// keeping what is in it.
-    #[must_use]
-    fn below_width(self, below: impl Into<Length>, shape: impl Into<View<Self::Message>>) -> Self {
-        let below = below.into().0;
-        let shape = shape.into();
-        self.with_view(move |mut view| {
-            view.narrower = Some(Box::new(Narrower {
-                below,
-                layout: shape.layout,
-                look: shape.look,
-                styling: shape.styling,
-            }));
-            view
-        })
-    }
-
-    /// Has the component told what `sized` makes of how wide and tall it
-    /// is laid out, as it shows and each time that changes.
-    #[must_use]
-    fn on_sized(self, sized: impl Fn(f32, f32) -> Self::Message + 'static) -> Self {
-        self.with_view(move |mut view| {
-            view.handlers.sized = Some(Rc::new(sized));
-            view
-        })
-    }
-
-    /// Has the component told what `placed` makes of where it is laid out
-    /// on its surface, as it shows and each time that changes: where what
-    /// opened something is, for it to come out of there. Where it is laid
-    /// out, not where it is drawn moved or scaled.
-    #[must_use]
-    fn on_placed(self, placed: impl Fn(Placed) -> Self::Message + 'static) -> Self {
-        self.with_view(move |mut view| {
-            view.handlers.placed = Some(Rc::new(placed));
-            view
-        })
-    }
-
-    /// Has the component told what `left_out` makes of which of its
-    /// children, by their place among them, give way for want of room, as
-    /// it shows and each time that changes.
-    #[must_use]
-    fn on_overflow(self, left_out: impl Fn(Vec<usize>) -> Self::Message + 'static) -> Self {
-        self.with_view(move |mut view| {
-            view.handlers.left_out = Some(Rc::new(left_out));
-            view
-        })
-    }
-
-    #[must_use]
-    fn radius(self, radius: impl Into<Length>) -> Self {
-        let radius = radius.into().0;
-        self.with_view(move |mut view| {
-            view.look.radii = [radius; 4];
-            view
-        })
-    }
-
-    /// Its corners rounded each by its own radius: top left, top right,
-    /// bottom right, bottom left.
-    #[must_use]
-    fn radii(self, radii: [f32; 4]) -> Self {
-        self.with_view(move |mut view| {
-            view.look.radii = radii;
-            view
-        })
-    }
-
-    /// Drawn inside its edge, over its fill.
-    #[must_use]
-    fn border(self, width: impl Into<Length>, paint: impl Into<Paint>) -> Self {
-        let width = width.into().0;
-        self.with_view(move |view| {
-            let paint = paint.into();
-            view.looks(move |look| look.border = Some((width, paint)))
-        })
-    }
-
-    #[must_use]
-    fn opacity(self, opacity: f32) -> Self {
-        self.with_view(move |mut view| {
-            view.look.opacity = opacity;
-            view
-        })
-    }
-
-    /// Glass under its fill.
-    #[must_use]
-    fn glass(self, glass: Glass) -> Self {
-        self.with_view(move |view| view.looks(move |look| look.glass = Some(glass)))
-    }
-
-    /// A shadow of its rounded rectangle, under all it draws.
-    #[must_use]
-    fn box_shadow(self, shadow: BoxShadow) -> Self {
-        self.with_view(move |view| view.looks(move |look| look.box_shadow = Some(shadow)))
-    }
-
-    /// A shadow of the shape of all it draws, under it.
-    #[must_use]
-    fn drop_shadow(self, shadow: DropShadow) -> Self {
-        self.with_view(move |mut view| {
-            view.look.drop_shadows.push(shadow);
-            view
-        })
-    }
-
+/// How a widget moves and changes: transitions, entrances and motions the compositor runs.
+pub trait WidgetMotion: Widget {
     /// Its place, size, opacity and colors glide to what they change to
     /// on `spring`, which it fades out on when it is taken away. It
     /// appears at once.
@@ -3052,61 +3169,6 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     fn color_transition(self, spring: Spring) -> Self {
         self.with_view(move |mut view| {
             view.look.recolor = Some(spring);
-            view
-        })
-    }
-
-    /// Cuts what is in it to its rounded rectangle.
-    #[must_use]
-    fn clip(self) -> Self {
-        self.with_view(move |mut view| {
-            view.look.clip = true;
-            view
-        })
-    }
-
-    /// Keeps it in sight at the top of the scroll view it is in, clear of
-    /// the toolbar, while the view it is in shows, as a section's heading
-    /// in a long list stays over its section's rows until the next
-    /// section pushes it out. It is drawn over the rest of what scrolls.
-    #[must_use]
-    fn sticky(self) -> Self {
-        self.with_view(move |mut view| {
-            view.look.sticky = true;
-            view
-        })
-    }
-
-    /// Draws it `x` across and `y` down from where it is laid out, taking
-    /// the room it took there.
-    #[must_use]
-    fn offset(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
-        let x = x.into().0;
-        let y = y.into().0;
-        self.with_view(move |mut view| {
-            view.look.offset = Point { x, y };
-            view
-        })
-    }
-
-    /// Draws its corner `x` across and `y` down from the corner of what it
-    /// is in, wherever it is laid out there, taking the room it took
-    /// there: a view dragged about among others moving out of its way.
-    #[must_use]
-    fn position(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
-        let x = x.into().0;
-        let y = y.into().0;
-        self.with_view(move |mut view| {
-            view.look.drawn_at = Some(Point { x, y });
-            view
-        })
-    }
-
-    /// Draws it `scale` times as large as it is laid out, about its center.
-    #[must_use]
-    fn scale(self, scale: f32) -> Self {
-        self.with_view(move |mut view| {
-            view.look.scale = scale;
             view
         })
     }
@@ -3136,7 +3198,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         self.with_view(move |view| view.bounce_toward((0.0, -height), period, leaps))
     }
 
-    /// Has it leap as [`Widget::bounce`] does, but `by` across and down at
+    /// Has it leap as [`WidgetMotion::bounce`] does, but `by` across and down at
     /// the top of each leap: away from the side of the display a dock
     /// along it is on.
     #[must_use]
@@ -3192,7 +3254,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Has it come from `x` and `y` away from where it is drawn each time
     /// `arrival` is another, there at once and gliding to its place on its
     /// spring: what is let go of somewhere going into its place from there.
-    /// It comes at the scale [`Widget::enter_scaled`] gives it too.
+    /// It comes at the scale [`WidgetMotion::enter_scaled`] gives it too.
     #[must_use]
     fn enter_from(self, x: impl Into<Length>, y: impl Into<Length>, arrival: impl Hash) -> Self {
         let x = x.into().0;
@@ -3206,7 +3268,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
 
     /// Has it come from `scale` times its size about its middle each time
     /// `arrival` is another, there at once and shrinking or growing to its
-    /// size on its spring; from where [`Widget::enter_from`] says too, as
+    /// size on its spring; from where [`WidgetMotion::enter_from`] says too, as
     /// a page grows out of what opened it.
     #[must_use]
     fn enter_scaled(self, scale: f32, arrival: impl Hash) -> Self {
@@ -3216,15 +3278,6 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
                 .arrival
                 .map_or_else(Point::default, |(from, _, _)| from);
             view.look.arrival = Some((from, scale, Key::of(arrival)));
-            view
-        })
-    }
-
-    /// Blurs, darkens or grays what is in it, as one picture.
-    #[must_use]
-    fn filter(self, filter: Filter) -> Self {
-        self.with_view(move |mut view| {
-            view.look.filter = Some(filter);
             view
         })
     }
@@ -3254,17 +3307,12 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
             view
         })
     }
+}
 
-    /// Passes what is in it through `filter` while it is pressed, as an
-    /// icon darkens under the finger.
-    #[must_use]
-    fn pressed_filter(self, filter: Filter) -> Self {
-        self.with_view(move |mut view| {
-            view.look.pressed_filter = Some(filter);
-            view
-        })
-    }
+impl<W: Widget> WidgetMotion for W {}
 
+/// The toolkit's own looks: parts of the desktop, controls in their states, glass.
+pub trait WidgetMaterial: Widget {
     // Materials: the looks of the parts of the desktop and its controls,
     // in the style of the surface the widget shows on.
 
@@ -3491,6 +3539,8 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 }
+
+impl<W: Widget> WidgetMaterial for W {}
 
 impl<M> Widget for View<M> {
     type Message = M;

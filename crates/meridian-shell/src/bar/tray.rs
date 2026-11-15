@@ -8,7 +8,6 @@
 //! chevron by its app, found from the process that owns it, as some apps
 //! give their icon another id each time they run.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -17,7 +16,10 @@ use std::{
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::{Align, MENU_PADDING, Sender, Side, View, icon, menu_card, row};
+use meridian_toolkit::{
+    Align, MENU_PADDING, Sender, Side, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, icon,
+    menu_card, row,
+};
 use serde_json::{Value, json};
 
 use super::{

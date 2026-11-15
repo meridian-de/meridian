@@ -2,13 +2,13 @@
 //! groups, as the shell's picker has them, scrolled through; along the
 //! bottom a key back to the letters, a button to each group and Backspace.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use meridian_emoji::Group;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Insets, View, column, grid, icon, label, lazy_grid, overlay, row, scroll,
+    Align, Axis, Insets, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    column, grid, icon, label, lazy_grid, overlay, row, scroll,
 };
 
 use crate::keys::{Message, font};

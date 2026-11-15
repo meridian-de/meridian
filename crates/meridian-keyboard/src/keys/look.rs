@@ -2,9 +2,9 @@
 //! the controls' fills, their function's label or icon on them, and round
 //! buttons along the top.
 
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Insets, Phase, View, empty, icon, label, overlay, paint,
+    Align, Insets, Phase, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, empty, icon, label, overlay, paint,
     style::{Style, alpha},
 };
 

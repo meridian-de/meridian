@@ -2,7 +2,6 @@
 //! program describes, in the shell's own look, and what is done with them
 //! told to the program.
 
-use meridian_toolkit::Widget;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -13,8 +12,9 @@ use std::{
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, DEFAULT_FONT, Display, HEADING_FONT, Insets, KeptPicture, MenuItem, Paint, SMALL_FONT,
-    Segment, Sender, Timer, Trace, View, column, empty, fitted, icon, label, menu, menu_card,
-    overlay, paint, path, picture, progress, row, slider, spinner, style::DIM, submenu, switch,
+    Segment, Sender, Timer, Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, WidgetMaterial, column, empty, fitted, icon, label, menu, menu_card, overlay,
+    paint, path, picture, progress, row, slider, spinner, style::DIM, submenu, switch,
 };
 use serde_json::{Value, json};
 

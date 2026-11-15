@@ -3,7 +3,6 @@
 //! is chosen with, beside it, for a shot; and the shots it and the keys
 //! take, drawn off screen into pixels.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},
@@ -14,8 +13,8 @@ use meridian_toolkit::meridian::OutputPictures;
 use meridian_toolkit::{
     Align, Anchor, Component, Context, CopyError, Cursor, Display as Connection, Image, Insets,
     KeyboardInteractivity, Keystroke, Keysym, Layer, LayerOptions, Output, Phase, Pixels, Sender,
-    Side, Surface, Touch, View, canvas::Color, copy, empty, image, image_part, label, layer,
-    overlay, style::Style,
+    Side, Surface, Touch, View, WidgetInput, WidgetLayout, WidgetLook, canvas::Color, copy, empty,
+    image, image_part, label, layer, overlay, style::Style,
 };
 
 use super::{

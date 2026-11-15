@@ -2,14 +2,13 @@
 //! corner, and a click shows the newest things in a grid to open or drag
 //! out. It is read away from the dock, again soon after it changes.
 
-use meridian_toolkit::Widget;
 use std::{rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, HEADING_FONT, Insets, SMALL_FONT, Timer, View, column, grid, label, menu_card,
-    overlay, scroll, style::DIM,
+    Align, Axis, HEADING_FONT, Insets, SMALL_FONT, Timer, View, Widget, WidgetInput, WidgetLayout,
+    WidgetLook, WidgetMaterial, column, grid, label, menu_card, overlay, scroll, style::DIM,
 };
 
 use super::{Message, Row, STACK_KEY, items::Item, menus::Choice};

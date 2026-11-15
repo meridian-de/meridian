@@ -6,7 +6,6 @@
 mod access_points;
 mod pin;
 
-use meridian_toolkit::Widget;
 use std::{future::Future, rc::Rc};
 
 use gio::prelude::*;
@@ -14,9 +13,9 @@ use glib::variant::ObjectPath;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{AccessPoint, Generation, Gsm, Modem, Network, State};
 use meridian_toolkit::{
-    Align, Secret, Sender, View, action_row, boxed_list, combo_row, dialog, entry, entry_row, icon,
-    label, password_entry, preferences_group, preferences_groups, preferences_page, row, spinner,
-    switch_row,
+    Align, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
+    boxed_list, combo_row, dialog, entry, entry_row, icon, label, password_entry,
+    preferences_group, preferences_groups, preferences_page, row, spinner, switch_row,
 };
 
 use self::{access_points::AccessPoints, pin::Pins};

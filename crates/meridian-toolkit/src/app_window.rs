@@ -14,6 +14,7 @@ use meridian_motion::Spring;
 use meridian_style::{Tier, alpha};
 
 use crate::{
+    IntoView, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
     about::{About, about_dialog},
     app::{Sender, Surface, window},
     button::{Button, icon_button},
@@ -124,7 +125,7 @@ pub struct Page<M> {
 impl<M> Page<M> {
     /// A page showing `content`, which starts [`UNDER_TOOLBAR`] down to be
     /// clear of the toolbar while it rests at its top.
-    pub fn new(content: impl Into<View<M>>) -> Self {
+    pub fn new(content: impl IntoView<M>) -> Self {
         Self {
             content: content.into(),
             scrolled: false,
@@ -142,7 +143,7 @@ impl<M> Page<M> {
     /// the page rests at its top. On a phone the page's title opens it,
     /// large, and goes onto the toolbar as it scrolls under it. Each title
     /// keeps a place of its own the page is scrolled to.
-    pub fn scrolled(content: impl Into<View<M>>) -> Self {
+    pub fn scrolled(content: impl IntoView<M>) -> Self {
         Self {
             scrolled: true,
             ..Self::new(content)
@@ -166,7 +167,7 @@ impl<M> Page<M> {
 
     /// `view` in the middle of the toolbar, as a view switcher.
     #[must_use]
-    pub fn middle(mut self, view: impl Into<View<M>>) -> Self {
+    pub fn middle(mut self, view: impl IntoView<M>) -> Self {
         self.middle = Some(view.into());
         self
     }
@@ -246,7 +247,7 @@ impl<M> Body<M> {
 
     /// `sidebar`, the app's areas, at the window's side, and `page` beside
     /// it.
-    pub fn sidebar(sidebar: impl Into<View<M>>, page: Page<M>) -> Self {
+    pub fn sidebar(sidebar: impl IntoView<M>, page: Page<M>) -> Self {
         Self {
             panel: Some(Panel::Sidebar(sidebar.into())),
             page: Some(page),
@@ -262,7 +263,7 @@ impl<M> Body<M> {
     /// `list` at the window's side, and `open`, what is open from it,
     /// beside it. On a narrow window the list is its first page, and what
     /// is open is pushed over it with a back button telling `back`.
-    pub fn list(list: impl Into<View<M>>, open: Option<Page<M>>, back: M) -> Self {
+    pub fn list(list: impl IntoView<M>, open: Option<Page<M>>, back: M) -> Self {
         Self {
             panel: Some(Panel::List {
                 list: list.into(),
@@ -283,7 +284,7 @@ impl<M> Body<M> {
     /// else floating over it from that edge once shown. F8 hides and shows
     /// it, as does [`AppWindowMessage::Info`].
     #[must_use]
-    pub fn info(mut self, info: impl Into<View<M>>) -> Self {
+    pub fn info(mut self, info: impl IntoView<M>) -> Self {
         self.info = Some(info.into());
         self
     }

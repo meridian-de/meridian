@@ -3,14 +3,13 @@
 //! forgotten; and, while the page is shown, the computer visible to others
 //! and the devices nearby, looked for and paired.
 
-use meridian_toolkit::Widget;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Sender, View, action_row, boxed_list, dialog, icon, preferences_group,
-    preferences_groups, preferences_page, switch, switch_row,
+    Align, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, action_row, boxed_list,
+    dialog, icon, preferences_group, preferences_groups, preferences_page, switch, switch_row,
 };
 
 use crate::{

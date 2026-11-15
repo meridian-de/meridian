@@ -4,7 +4,6 @@
 //! the compositor gives the keyboard to takes the typing. Where the person
 //! has a PIN, mdm keeping it, the lock asks for that first.
 
-use meridian_toolkit::Widget;
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use gio::prelude::*;
@@ -13,7 +12,7 @@ use meridian_face::{Face, Line, Parts, Power, Said};
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Component, Context, Display, KeptPicture, Locking, Output, Secret, Sender, SessionLock, Spring,
-    Surface, Timer, View,
+    Surface, Timer, View, WidgetLook, WidgetMotion,
     canvas::Filter,
     lock_surface, picture,
     style::{Choices, Scheme},

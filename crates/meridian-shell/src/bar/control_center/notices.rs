@@ -6,7 +6,6 @@
 //! come and go folding, so that none is drawn over another as the list
 //! makes room or closes up.
 
-use meridian_toolkit::Widget;
 use std::{
     collections::{HashMap, HashSet},
     hash::Hash,
@@ -16,8 +15,8 @@ use std::{
 
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
-    Align, Axis, DragPhase, Insets, Spring, Timer, View, column, label, overlay, row, scroll,
-    style::Style,
+    Align, Axis, DragPhase, Insets, Spring, Timer, View, Widget, WidgetLayout, WidgetLook,
+    WidgetMotion, column, label, overlay, row, scroll, style::Style,
 };
 
 use super::Event;

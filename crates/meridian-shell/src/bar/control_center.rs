@@ -25,14 +25,14 @@ mod stream;
 mod torch;
 mod whole;
 
-use meridian_toolkit::Widget;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Charge, Drag, Insets, Keysym, Placed, Sender, Side, Spring, Timer, Tint, View, battery,
+    Align, Charge, Drag, Insets, Keysym, Placed, Sender, Side, Spring, Timer, Tint, View, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, battery,
     column, empty, icon, label, overlay, paint, row,
     style::{Style, Tier},
     symbol,

@@ -6,7 +6,6 @@
 //! one more by its code, what each is shown at, and connecting to one,
 //! which the shell does.
 
-use meridian_toolkit::Widget;
 use std::{collections::HashMap, ffi::OsStr, net::Ipv4Addr, rc::Rc};
 
 use gio::prelude::*;
@@ -14,9 +13,9 @@ use meridian_displays::client::Outputs;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine, Quality, Size};
 use meridian_toolkit::{
-    Align, Sender, TITLE_FONT, View, action_row, boxed_list, column, combo_row, dialog, entry,
-    entry_row, form_dialog, icon, label, preferences_group, preferences_groups, preferences_page,
-    style::DIM,
+    Align, Sender, TITLE_FONT, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
+    boxed_list, column, combo_row, dialog, entry, entry_row, form_dialog, icon, label,
+    preferences_group, preferences_groups, preferences_page, style::DIM,
 };
 
 use crate::{

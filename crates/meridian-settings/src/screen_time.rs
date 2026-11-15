@@ -2,7 +2,6 @@
 //! days, and for the day chosen, each app with its time in front, as the
 //! compositor writes them down in a keyfile, a group to a day.
 
-use meridian_toolkit::Widget;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -11,9 +10,9 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Answer, Insets, Paint, Sender, View, action_row, alert, boxed_list, column, empty,
-    gio_icon, icon, label, level_bar, overlay, paint, preferences_group, preferences_groups, row,
-    style::DIM, switch_row,
+    Align, Answer, Insets, Paint, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, action_row, alert, boxed_list, column, empty, gio_icon, icon, label, level_bar,
+    overlay, paint, preferences_group, preferences_groups, row, style::DIM, switch_row,
 };
 
 use crate::{

@@ -2,7 +2,6 @@
 //! animations. The rows show what `GSettings` holds and write to it; the
 //! compositor, the shell and the apps pick the changes up from there.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -15,9 +14,10 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
     Align, BoxShadow, DropData, DropPhase, HEADING_FONT, Insets, Paint, Placed, Sender, Steps,
-    TOOLBAR, View, action_row, boxed_list, canvas::Point, color_chooser, color_of, column,
-    combo_row, empty, expander_row, hex, icon, label, overlay, paint, parse_hex, picture,
-    preferences_group, preferences_groups, row, slider, spin_button, style::DISABLED,
+    TOOLBAR, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, action_row,
+    boxed_list, canvas::Point, color_chooser, color_of, column, combo_row, empty, expander_row,
+    hex, icon, label, overlay, paint, parse_hex, picture, preferences_group, preferences_groups,
+    row, slider, spin_button, style::DISABLED,
 };
 
 use crate::{

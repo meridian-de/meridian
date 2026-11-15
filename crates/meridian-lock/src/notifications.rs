@@ -2,13 +2,14 @@
 //! never what they say, as the shell's notification server tells for the
 //! apps that let the lock screen show theirs.
 
-use meridian_toolkit::Widget;
 use std::{cell::RefCell, rc::Rc};
 
 use gio::{DBusCallFlags, DBusSignalFlags, SignalSubscription, prelude::*};
 use meridian_face::look::{DIM, card};
 use meridian_i18n::ngettext_f;
-use meridian_toolkit::{Align, Sender, View, column, icon, label, picture, row};
+use meridian_toolkit::{
+    Align, Sender, View, WidgetLayout, WidgetLook, column, icon, label, picture, row,
+};
 
 const SERVER: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";

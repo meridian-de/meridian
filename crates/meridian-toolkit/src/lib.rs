@@ -35,10 +35,11 @@ pub mod meridian;
 mod navigation;
 mod outputs;
 pub mod paint;
-/// What an app built on the toolkit takes in at once: the trait that
-/// tells every widget where it goes, how it looks and what it takes.
+/// Everything an app built on the toolkit uses, to take in at once with
+/// `use meridian_toolkit::prelude::*;`: every widget, type, trait and
+/// macro. A name of the app's own shadows the one from here.
 pub mod prelude {
-    pub use crate::Widget;
+    pub use crate::*;
 }
 mod picture;
 mod preferences;
@@ -107,12 +108,13 @@ pub use surface::{
 pub use table::{Sorted, TableColumn, table};
 pub use view::{
     Align, Axis, BoxShadow, Cursor, DEFAULT_FONT, Drag, DragData, DragPhase, DragPreview, DropData,
-    DropEvent, DropPhase, Fill, Finger, Glass, HEADING_FONT, Insets, Key, Keystroke, Keysym,
-    LARGE_TITLE_FONT, Length, Modifiers, Paint, Phase, Placed, Pose, Pulled, SMALL_FONT, Secret,
-    Segment, Side, Swipe, TITLE_FONT, Touch, Trace, View, Widget, WindowControl, carousel,
-    centered_row, column, columns, empty, entry, gio_icon, grid, icon, image, image_part, label,
-    lazy_grid, marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll,
-    spinner, stack, themed_icon, with_style,
+    DropEvent, DropPhase, Fill, Finger, Glass, HEADING_FONT, Insets, IntoView, Key, Keystroke,
+    Keysym, LARGE_TITLE_FONT, Length, Modifiers, Paint, Phase, Placed, Pose, Pulled, SMALL_FONT,
+    Secret, Segment, Side, Swipe, TITLE_FONT, Touch, Trace, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, WindowControl, carousel,
+    centered_row, column, columns, empty, entry, gio_icon, grid, icon, image, image_part,
+    into_view, label, lazy_grid, marquee, memo, overlay, password_entry, path, picture, responsive,
+    row, scroll, spinner, stack, themed_icon, with_style,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{

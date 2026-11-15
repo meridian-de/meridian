@@ -4,7 +4,6 @@
 //! all but the toast. In a window too narrow for them, dialogs and alerts
 //! lie along its bottom.
 
-use crate::Widget;
 use crate::i18n::gettext;
 use meridian_style::{DISABLED, Scheme, Tier};
 
@@ -13,8 +12,9 @@ use crate::paint;
 use crate::access::Role;
 use crate::button::button;
 use crate::view::{
-    Align, HEADING_FONT, Insets, Keysym, Paint, TITLE_FONT, View, column, empty, entry, grid, icon,
-    label, overlay, responsive, row,
+    Align, HEADING_FONT, Insets, IntoView, Keysym, Paint, TITLE_FONT, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, empty, entry, grid, icon, label,
+    overlay, responsive, row,
 };
 
 pub(crate) const SHEET_RADIUS: f32 = 15.0;
@@ -111,7 +111,7 @@ pub fn dialog<M: Clone>(
     title: impl Into<String>,
     width: f32,
     close: M,
-    content: impl Into<View<M>>,
+    content: impl IntoView<M>,
 ) -> View<M> {
     let content = content.into();
     let title: String = title.into();
@@ -164,7 +164,7 @@ pub fn form_dialog<M: Clone>(
     width: f32,
     cancel: (String, M),
     confirm: (String, Option<M>),
-    content: impl Into<View<M>>,
+    content: impl IntoView<M>,
 ) -> View<M> {
     let content = content.into();
     let cancel = button(cancel.0).on_press(cancel.1).key("cancel");

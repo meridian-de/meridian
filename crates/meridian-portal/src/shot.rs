@@ -3,11 +3,10 @@
 //! any was pictured at, so nothing is thrown away; drawn on the GPU.
 
 use futures_channel::oneshot;
-use meridian_toolkit::Widget;
 use meridian_toolkit::meridian::OutputPictures;
 use meridian_toolkit::{
-    Align, App, Component, Context, CopyError, Display, Image, Output, Pixels, Surface, copy,
-    image, overlay,
+    Align, App, Component, Context, CopyError, Display, Image, Output, Pixels, Surface,
+    WidgetLayout, WidgetLook, copy, image, overlay,
 };
 
 /// Why the desktop could not be pictured.

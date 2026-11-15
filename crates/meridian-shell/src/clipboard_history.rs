@@ -9,7 +9,6 @@
 //! `Changed` as they change, for a page of its own; none while the session
 //! is locked, as the keyboard shows over the lock screen too.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -20,7 +19,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, Context, HEADING_FONT, Insets, Keysym, Sender, Surface, View,
-    column, label, overlay, row, scroll, style::Choices, swatch,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, label, overlay, row, scroll,
+    style::Choices, swatch,
 };
 
 use crate::{

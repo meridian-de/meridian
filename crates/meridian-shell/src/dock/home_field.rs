@@ -4,8 +4,10 @@
 //! takes the presses the dock would.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::Widget;
-use meridian_toolkit::{Align, Insets, View, icon, label, overlay, row, style::Tier};
+use meridian_toolkit::{
+    Align, Insets, View, Widget, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, icon,
+    label, overlay, row, style::Tier,
+};
 
 use super::{Message, Row, view::OnSurface};
 use crate::{app_grid::HomeCells, search_card, session};

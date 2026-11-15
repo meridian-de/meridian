@@ -1,7 +1,6 @@
 //! What is playing, on the lock screen: the cover, the song, and buttons to
 //! go back, play or pause and go on, while there is a player.
 
-use meridian_toolkit::Widget;
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
@@ -12,7 +11,8 @@ use meridian_face::look::{DIM, card};
 use meridian_i18n::gettext;
 use meridian_media::{Players, Playing};
 use meridian_toolkit::{
-    Align, Display, KeptPicture, Sender, View, column, icon, label, overlay, picture, row,
+    Align, Display, KeptPicture, Sender, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, column, icon, label, overlay, picture, row,
 };
 
 const COVER_SIZE: f32 = 48.0;

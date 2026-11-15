@@ -1,7 +1,6 @@
 //! A sidebar of pages beside the one that is open; on a narrow window the
 //! sidebar floats over the page when it is shown.
 
-use meridian_toolkit::Widget;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -14,8 +13,9 @@ use meridian_modem::Modem;
 use meridian_toolkit::{
     About, Align, Answer, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display,
     Insets, Keystroke, Keysym, Modifiers, Output, Paint, Placed, Role, Secret, Sender, Surface,
-    Timer, View, WindowOptions, WlSurface, alert, column, empty, icon, label, overlay, paint,
-    password_entry, row, scrim, scroll, sidebar, sidebar_item, sidebar_title, toast,
+    Timer, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WindowOptions,
+    WlSurface, alert, column, empty, icon, label, overlay, paint, password_entry, row, scrim,
+    scroll, sidebar, sidebar_item, sidebar_title, toast,
 };
 
 use crate::{

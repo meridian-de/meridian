@@ -3,8 +3,7 @@
 //! page of the PCs paired with, to connect to, show or disconnect.
 
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
-use meridian_toolkit::Widget;
-use meridian_toolkit::{Align, View, row, style::Style};
+use meridian_toolkit::{Align, View, WidgetLayout, row, style::Style};
 
 use super::{
     Event, Page,

@@ -4,13 +4,13 @@
 //! finger along it. Under it a mute button and one opening the Sound card.
 //! It goes a moment after the last key or touch.
 
-use meridian_toolkit::Widget;
 use std::time::Duration;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, Haptic, Insets, KeyboardInteractivity, Layer, LayerOptions, Paint, Phase,
-    Spring, Surface, Timer, Touch, View, column, empty, layer, overlay, paint, style::Tier, symbol,
+    Spring, Surface, Timer, Touch, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, column, empty, layer, overlay, paint, style::Tier, symbol,
 };
 
 use super::{Event, Slider, sound::volume_icon};

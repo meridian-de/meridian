@@ -19,6 +19,7 @@ use rustix::time::TimerfdTimerFlags;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use crate::{
+    IntoView,
     access::{self, Asked, Request},
     carry::Lifted,
     controls,
@@ -247,7 +248,7 @@ enum Role {
 /// A layer surface placed as `options` say, known among the component's
 /// others by `key`. A size of 0 along an axis it is not stretched along
 /// takes the room its view takes.
-pub fn layer<M>(key: impl Hash, options: LayerOptions, root: impl Into<View<M>>) -> Surface<M> {
+pub fn layer<M>(key: impl Hash, options: LayerOptions, root: impl IntoView<M>) -> Surface<M> {
     let root = root.into();
     Surface {
         key: Key::of(key),
@@ -280,7 +281,7 @@ pub fn copy<M>(
     key: impl Hash,
     size: (u32, u32),
     scale: f64,
-    root: impl Into<View<M>>,
+    root: impl IntoView<M>,
     copied: impl Fn(Result<Pixels, CopyError>) -> M + 'static,
 ) -> Surface<M> {
     let root = root.into();
@@ -331,7 +332,7 @@ impl<M: 'static> Surface<M> {
 /// view draws the rest. Dragged where nothing in its view takes the press,
 /// nor a text field is, it moves. It is filled in the window's color
 /// unless its view has a fill or glass of its own.
-pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl Into<View<M>>) -> Surface<M> {
+pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl IntoView<M>) -> Surface<M> {
     let mut root = root.into();
     root.handlers.backdrop = true;
     Surface {
@@ -362,7 +363,7 @@ pub fn window<M>(key: impl Hash, options: WindowOptions, root: impl Into<View<M>
 pub fn lock_surface<M>(
     lock: &SessionLock,
     output: impl Into<String>,
-    root: impl Into<View<M>>,
+    root: impl IntoView<M>,
 ) -> Surface<M> {
     let root = root.into();
     let output = output.into();

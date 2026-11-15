@@ -2,7 +2,6 @@
 //! each entry typed as it is tapped; along the bottom a key back to the
 //! letters, a button forgetting them all and Backspace.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::{OnceCell, RefCell},
     rc::Rc,
@@ -10,7 +9,8 @@ use std::{
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Insets, Sender, View, column, empty, grid, label, overlay, scroll,
+    Align, Axis, Insets, Sender, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    column, empty, grid, label, overlay, scroll,
 };
 
 use crate::keys::{KEY_MARGIN, KEY_RADIUS, Message, font};

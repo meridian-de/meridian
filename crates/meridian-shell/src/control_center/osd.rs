@@ -3,7 +3,6 @@
 //! cover. It fades out a moment after the last change, and clicks go
 //! through it.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -15,8 +14,9 @@ use gio::prelude::*;
 use meridian_media::Playing;
 use meridian_toolkit::{
     Align, Anchor, App, Component, Context, Display, HEADING_FONT, Insets, KeptPicture,
-    KeyboardInteractivity, Layer, LayerOptions, Sender, Spring, Surface, Timer, View, column,
-    empty, icon, label, layer, level_bar, overlay, paint, picture, row,
+    KeyboardInteractivity, Layer, LayerOptions, Sender, Spring, Surface, Timer, View, WidgetLayout,
+    WidgetLook, WidgetMaterial, column, empty, icon, label, layer, level_bar, overlay, paint,
+    picture, row,
     style::{Choices, Tier},
     symbol,
 };

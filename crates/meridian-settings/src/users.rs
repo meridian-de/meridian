@@ -5,15 +5,14 @@
 //! is changed through passwd, and the PIN through mdm, each taking the
 //! password.
 
-use meridian_toolkit::Widget;
 use std::{path::PathBuf, rc::Rc};
 
 use meridian_dm::pin;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Align, Answer, Secret, Sender, View, action_row, alert, avatar, boxed_list, entry, entry_row,
-    form_dialog, password_entry, preferences_group, preferences_groups, preferences_page, switch,
-    switch_row,
+    Align, Answer, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    action_row, alert, avatar, boxed_list, entry, entry_row, form_dialog, password_entry,
+    preferences_group, preferences_groups, preferences_page, switch, switch_row,
 };
 use zeroize::Zeroizing;
 

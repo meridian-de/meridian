@@ -4,8 +4,10 @@
 //! to shows on the OSD while the card is closed.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::Widget;
-use meridian_toolkit::{Align, Insets, View, column, overlay, paint, row, symbol};
+use meridian_toolkit::{
+    Align, Insets, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    column, overlay, paint, row, symbol,
+};
 
 use super::{Event, controls::titled};
 use crate::{

@@ -1,9 +1,8 @@
 //! How the lock screen and the login screen look: white on the backdrop,
 //! and the cards and menus on it, frosted lighter.
 
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, BoxShadow, Insets, Spring, View,
+    Align, BoxShadow, Insets, Spring, View, WidgetLayout, WidgetLook, WidgetMotion,
     canvas::{Color, Point},
     column, empty, overlay,
 };

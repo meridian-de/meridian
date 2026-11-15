@@ -7,10 +7,10 @@
 use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Anchor, Insets, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING, MenuItem,
-    Output, Side, Spring, Surface, View, empty, icon, label, layer, menu, menu_card, overlay,
+    Output, Side, Spring, Surface, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, WidgetMaterial, WidgetMotion, empty, icon, label, layer, menu, menu_card, overlay,
     paint, row, style::Style,
 };
 

@@ -3,14 +3,14 @@
 //! Wi-Fi, the private address, written back to it; a Wi-Fi network's
 //! password, and a QR code a phone joins it from; and forgetting it.
 
-use meridian_toolkit::Widget;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Image, Insets, View, action_row, boxed_list, column, combo_row, dialog, image, label,
-    preferences_group, preferences_page, switch_row,
+    Align, Image, Insets, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
+    boxed_list, column, combo_row, dialog, image, label, preferences_group, preferences_page,
+    switch_row,
 };
 
 use crate::{

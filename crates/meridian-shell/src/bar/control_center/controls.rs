@@ -9,13 +9,13 @@
 //! each page before its own, so that a tile going from one page to another
 //! glides there and goes on being dragged.
 
-use meridian_toolkit::Widget;
 use std::borrow::Cow;
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Axis, Haptic, Insets, Spring, View, carousel, column, empty, grid, label, overlay, row,
+    Align, Axis, Haptic, Insets, Spring, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty, grid, label, overlay, row,
     symbol,
 };
 

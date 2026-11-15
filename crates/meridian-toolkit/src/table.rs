@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use crate::{
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     access::Role,
     i18n::gettext,
     view::{

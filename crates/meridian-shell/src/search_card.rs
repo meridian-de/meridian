@@ -11,7 +11,6 @@
 
 mod sheet;
 
-use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -23,8 +22,9 @@ use meridian_i18n::{gettext, gettext_noop};
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
     Align, Anchor, App, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, MenuItem, Output, Paint, Sender, Spring, Surface, View, column, empty, entry,
-    icon, label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
+    LayerOptions, MenuItem, Output, Paint, Sender, Spring, Surface, View, Widget, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, entry, icon, label,
+    layer, lazy_grid, menu, menu_at, overlay, row, scroll,
     style::{Choices, Tier},
 };
 

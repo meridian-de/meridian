@@ -3,7 +3,6 @@
 //! removed, and the system's, turned off for the user alone by a copy of
 //! the entry in the user's directory that is hidden.
 
-use meridian_toolkit::Widget;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
@@ -12,9 +11,9 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Insets, Keysym, Paint, Sender, View, action_row, boxed_list, column, dialog,
-    gio_icon, icon, label, overlay, preferences_group, preferences_groups, row, scroll,
-    search_entry, switch,
+    Align, Axis, Insets, Keysym, Paint, Sender, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, action_row, boxed_list, column, dialog, gio_icon, icon, label,
+    overlay, preferences_group, preferences_groups, row, scroll, search_entry, switch,
 };
 
 use crate::{

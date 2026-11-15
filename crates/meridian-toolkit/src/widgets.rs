@@ -8,7 +8,7 @@ use meridian_motion::Spring;
 
 use crate::{
     entry::Secret,
-    view::{Insets, Length, Paint, View, Widget},
+    view::{Insets, IntoView, Length, Paint, View, Widget},
 };
 
 macro_rules! widget {
@@ -22,6 +22,8 @@ macro_rules! widget {
                 widget.0
             }
         }
+
+        impl<M> IntoView<M> for $name<M> {}
 
         impl<M> Widget for $name<M> {
             type Message = M;
@@ -390,11 +392,11 @@ impl<M> Entry<M> {
 macro_rules! __views {
     ($views:ident;) => {};
     ($views:ident; .. $many:expr $(, $($rest:tt)*)?) => {
-        $views.extend(::std::iter::IntoIterator::into_iter($many).map(::std::convert::Into::into));
+        $views.extend(::std::iter::IntoIterator::into_iter($many).map($crate::into_view));
         $crate::__views!($views; $($($rest)*)?);
     };
     ($views:ident; $one:expr $(, $($rest:tt)*)?) => {
-        $views.extend([::std::convert::Into::<$crate::View<_>>::into($one)]);
+        $views.extend([$crate::into_view($one)]);
         $crate::__views!($views; $($($rest)*)?);
     };
 }

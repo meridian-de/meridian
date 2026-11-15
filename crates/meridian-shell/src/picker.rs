@@ -3,10 +3,9 @@
 //! opens with a corner at the pointer and closes on a press anywhere else.
 //! The card is there at once, and fades out as one with what is on it.
 
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Anchor, Insets, KeyboardInteractivity, Keysym, Layer, LayerOptions, Spring, Surface,
-    View, layer, overlay, style::Tier,
+    View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, layer, overlay, style::Tier,
 };
 
 use crate::session;

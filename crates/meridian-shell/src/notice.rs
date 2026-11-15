@@ -6,14 +6,13 @@
 //! can be. The newest of an app's heads the menu of its icon while the
 //! icon has a dot.
 
-use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Align, Axis, Drag, DragPhase, Insets, View, column, entry, icon, label, overlay, paint,
-    picture, row,
+    Align, Axis, Drag, DragPhase, Insets, View, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, WidgetMaterial, column, entry, icon, label, overlay, paint, picture, row,
     style::{Style, Tier},
 };
 

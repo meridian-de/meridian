@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
     Anchor, App, Component, Context, Display, Insets, KeyboardInteractivity, Layer, LayerOptions,
-    Surface, Widget, column, empty, entry, layer, overlay,
+    Surface, WidgetInput, WidgetLayout, WidgetLook, column, empty, entry, layer, overlay,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];

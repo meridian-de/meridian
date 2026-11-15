@@ -4,10 +4,10 @@
 //! app playing. A tap beside it, Escape or going home closes it.
 
 use meridian_i18n::gettext;
-use meridian_toolkit::Widget;
 use meridian_toolkit::{
     Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Spring, Surface, View,
-    column, label, layer, overlay, row, scroll,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, label, layer, overlay, row,
+    scroll,
     style::{Style, Tier},
 };
 

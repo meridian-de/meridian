@@ -8,13 +8,13 @@
 //! with a second. The two come in split from a seam between them, and go
 //! back into it.
 
-use meridian_toolkit::Widget;
 use std::{collections::HashMap, time::Duration};
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Drag, DragPhase, Insets, Placed, Spring, Timer, View, empty, label, overlay, paint, row,
+    Align, Drag, DragPhase, Insets, Placed, Spring, Timer, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, empty, label, overlay, paint, row,
     style::Style, symbol,
 };
 

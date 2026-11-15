@@ -1,7 +1,6 @@
 //! The rows a boxed list is made of: a field under its title, a switch,
 //! a choice among a few.
 
-use crate::Widget;
 use crate::i18n::gettext;
 use meridian_canvas::Point;
 use meridian_style::{DIM, DISABLED, Scheme, Tier};
@@ -9,6 +8,7 @@ use meridian_style::{DIM, DISABLED, Scheme, Tier};
 use crate::paint;
 
 use crate::{
+    IntoView, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     access::Role,
     controls::switch,
     entry::WIDTH as FIELD_WIDTH,
@@ -122,7 +122,7 @@ fn titles<M>(title: String, subtitle: String) -> View<M> {
 /// A box for what goes after an entry row's field, `content` in its
 /// middle.
 #[track_caller]
-pub fn suffix<M>(content: impl Into<View<M>>) -> View<M> {
+pub fn suffix<M>(content: impl IntoView<M>) -> View<M> {
     let content = content.into();
     crate::overlay![content.align(Align::Center, Align::Center)]
         .min_size(SUFFIX, SUFFIX)
@@ -139,7 +139,7 @@ pub fn entry_row<M>(
     title: impl Into<String>,
     focused: bool,
     empty: bool,
-    field: impl Into<View<M>>,
+    field: impl IntoView<M>,
     suffixes: impl IntoIterator<Item = View<M>>,
 ) -> View<M> {
     let field = field.into();
@@ -274,7 +274,7 @@ pub fn combo_row<M: Clone + 'static>(
 
 /// `list` on the card of a menu popped over what opened it.
 #[track_caller]
-pub fn popover_card<M>(list: impl Into<View<M>>) -> View<M> {
+pub fn popover_card<M>(list: impl IntoView<M>) -> View<M> {
     let list = list.into();
     crate::overlay![list.margin(Insets::all(MENU_PADDING))]
         .min_size(MENU_WIDTH, 0.0)
@@ -788,7 +788,7 @@ pub fn toggle_group<M: Clone>(
 #[cfg(test)]
 mod tests {
     use super::{SPIN_BUTTON, Steps, spin_row};
-    use crate::{draw::drawn, tree::Node, view::Key};
+    use crate::{WidgetLayout, draw::drawn, tree::Node, view::Key};
 
     fn keyed<M>(node: &Node<M>, key: Key) -> Option<&Node<M>> {
         if node.key == Some(key) {

@@ -4,7 +4,6 @@
 //! Cancel or a click beside the card leaves it unanswered. The card is there
 //! at once, and fades out as one with what it asks.
 
-use meridian_toolkit::Widget;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -13,8 +12,9 @@ use std::{
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, App, Component, Context, DEFAULT_FONT, Display, Insets, KeyboardInteractivity,
-    Keysym, Layer, LayerOptions, Secret, Sender, Spring, Surface, View, button, column, entry,
-    icon, label, layer, overlay, password_entry, row,
+    Keysym, Layer, LayerOptions, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, button, column, entry, icon, label,
+    layer, overlay, password_entry, row,
     style::{Choices, Tier},
 };
 

@@ -15,7 +15,6 @@
 mod mobile;
 mod sim_lock;
 
-use meridian_toolkit::Widget;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -27,7 +26,10 @@ use glib::variant::ObjectPath;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{Modem, State, Technology};
 use meridian_tailscale::Tailnet;
-use meridian_toolkit::{Align, Sender, Timer, View, label, row, style::Style, switch, symbol};
+use meridian_toolkit::{
+    Align, Sender, Timer, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetMotion, label, row,
+    style::Style, switch, symbol,
+};
 
 use super::{
     Event, Page,

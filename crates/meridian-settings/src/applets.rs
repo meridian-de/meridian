@@ -2,7 +2,6 @@
 //! display, or of one with a layout of its own, in its three lanes, and the
 //! dock's in one; applets added, taken off and dragged from place to place.
 
-use meridian_toolkit::Widget;
 use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 
 use gio::prelude::*;
@@ -16,9 +15,10 @@ use meridian_applets::{
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Drag, DragPhase, Insets, MenuItem, Paint, Placed, Secret, Sender, Side, Spring,
-    Steps, Timer, View, action_row, boxed_list, color_chooser, column, combo_row, dialog, empty,
-    entry, entry_row, hex, icon, label, menu, overlay, paint, parse_hex, picture,
-    preferences_group, preferences_page, row, spin_row, style::DISABLED, switch_row, toggle_group,
+    Steps, Timer, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
+    action_row, boxed_list, color_chooser, column, combo_row, dialog, empty, entry, entry_row, hex,
+    icon, label, menu, overlay, paint, parse_hex, picture, preferences_group, preferences_page,
+    row, spin_row, style::DISABLED, switch_row, toggle_group,
 };
 
 use crate::{
