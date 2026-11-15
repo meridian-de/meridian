@@ -617,9 +617,7 @@ impl Records {
             "Books" => Some((self.store.books()?,).to_variant()),
             "Show" => {
                 let (book, shown): (String, bool) = taken(method, parameters)?;
-                if self.store.set_shown(&book, shown)? != Kind::Book {
-                    return Err(Refused::Asked(format!("{book} is a calendar")));
-                }
+                self.store.set_shown(Kind::Book, &book, shown)?;
                 self.told(CONTACTS, None);
                 None
             }
@@ -684,9 +682,7 @@ impl Records {
             }
             "Show" => {
                 let (calendar, shown): (String, bool) = taken(method, parameters)?;
-                if self.store.set_shown(&calendar, shown)? != Kind::Calendar {
-                    return Err(Refused::Asked(format!("{calendar} is an address book")));
-                }
+                self.store.set_shown(Kind::Calendar, &calendar, shown)?;
                 self.told(CALENDARS, None);
                 None
             }

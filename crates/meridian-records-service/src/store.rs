@@ -833,4 +833,17 @@ mod tests {
         store.clear_calls().unwrap();
         assert!(store.recent_calls(10).unwrap().is_empty());
     }
+
+    #[test]
+    fn this_device_s_book_and_calendar_are_hidden_apart() {
+        use super::Kind;
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        store.set_shown(Kind::Calendar, "local", false).unwrap();
+        assert!(!store.calendars().unwrap()[0].4);
+        assert!(store.books().unwrap()[0].3);
+        store.set_shown(Kind::Book, "local", false).unwrap();
+        assert!(!store.books().unwrap()[0].3);
+        assert!(store.set_shown(Kind::Book, "nowhere", true).is_err());
+    }
 }

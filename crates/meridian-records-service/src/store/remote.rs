@@ -199,19 +199,21 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// Shows or hides the address book or calendar `id`, giving back which
-    /// it is.
-    pub fn set_shown(&self, id: &str, shown: bool) -> Done<Kind> {
-        for kind in [Kind::Book, Kind::Calendar] {
-            let changed = self.database.execute(
-                &format!("UPDATE {} SET shown = ?2 WHERE id = ?1", kind.collections()),
-                params![id, shown],
-            )?;
-            if changed > 0 {
-                return Ok(kind);
-            }
+    /// Shows or hides the address book or calendar `id`, as `kind` says it
+    /// is: this device's book and calendar share an id.
+    pub fn set_shown(&self, kind: Kind, id: &str, shown: bool) -> Done<()> {
+        let changed = self.database.execute(
+            &format!("UPDATE {} SET shown = ?2 WHERE id = ?1", kind.collections()),
+            params![id, shown],
+        )?;
+        if changed == 0 {
+            let what = match kind {
+                Kind::Book => "address book",
+                Kind::Calendar => "calendar",
+            };
+            return Err(Refused::Asked(format!("no {what} {id}")));
         }
-        Err(Refused::Asked(format!("no address book or calendar {id}")))
+        Ok(())
     }
 
     /// The accounts with changes made here still to be sent.
