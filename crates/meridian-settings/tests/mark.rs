@@ -7,10 +7,11 @@ use meridian_testing::{Session, wait_until};
 const SETTINGS: &str = env!("CARGO_BIN_EXE_meridian-settings");
 const MARKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/icons/apps");
 
-// The near arc's left leg and a part of the tile clear of the arcs, with
-// the settings window in the top-left corner.
-const ARC: (i32, i32) = (578, 124);
-const TILE: (i32, i32) = (568, 139);
+// The near arch's left leg, the far arch's left leg and the page showing
+// under the near arch, with the settings window in the top-left corner.
+const NEAR: (i32, i32) = (566, 120);
+const FAR: (i32, i32) = (605, 120);
+const GAP: (i32, i32) = (581, 120);
 
 fn near(pixel: [u8; 3], color: [u8; 3]) -> bool {
     pixel
@@ -21,7 +22,7 @@ fn near(pixel: [u8; 3], color: [u8; 3]) -> bool {
 
 #[test]
 #[expect(unsafe_code, reason = "the marks' place is set in the environment")]
-fn the_mark_is_paper_in_the_light_style_and_graphite_in_the_dark() {
+fn the_mark_is_drawn_the_same_in_the_light_style_and_the_dark() {
     let installed = std::env::temp_dir().join(format!("meridian-mark-{}", std::process::id()));
     let hicolor = installed.join("icons/hicolor");
     let apps = hicolor.join("scalable/apps");
@@ -32,9 +33,7 @@ fn the_mark_is_paper_in_the_light_style_and_graphite_in_the_dark() {
          [scalable/apps]\nSize=128\nMinSize=1\nMaxSize=512\nType=Scalable\n",
     )
     .unwrap();
-    for mark in ["meridian.svg", "meridian-light.svg"] {
-        std::fs::copy(format!("{MARKS}/{mark}"), apps.join(mark)).unwrap();
-    }
+    std::fs::copy(format!("{MARKS}/meridian.svg"), apps.join("meridian.svg")).unwrap();
     // SAFETY: the only test in its binary, before the session and every
     // thread that reads the environment start.
     unsafe {
@@ -50,13 +49,13 @@ fn the_mark_is_paper_in_the_light_style_and_graphite_in_the_dark() {
     let _app = session.client(command);
     let window = compositor.wait_window("org.meridian.Settings").id;
     compositor.move_window(window, 0, 0);
-    let shows = |arc: [u8; 3], tile: [u8; 3]| {
+    let shows = |gap: [u8; 3]| {
         let image = compositor.screenshot();
-        near(image.pixel(ARC.0, ARC.1), arc) && near(image.pixel(TILE.0, TILE.1), tile)
+        near(image.pixel(NEAR.0, NEAR.1), [87, 92, 107])
+            && near(image.pixel(FAR.0, FAR.1), [171, 176, 186])
+            && near(image.pixel(GAP.0, GAP.1), gap)
     };
-    wait_until("dark ink on a paper tile", || {
-        shows([0x24, 0x1f, 0x31], [0xfb, 0xfa, 0xf8])
-    });
+    wait_until("the arches on the light page", || shows([250, 250, 251]));
     let mut dark = session.command("gsettings");
     dark.args([
         "set",
@@ -65,8 +64,6 @@ fn the_mark_is_paper_in_the_light_style_and_graphite_in_the_dark() {
         "prefer-dark",
     ]);
     assert!(dark.status().unwrap().success());
-    wait_until("white on a graphite tile", || {
-        shows([0xff, 0xff, 0xff], [0x26, 0x23, 0x2e])
-    });
+    wait_until("the same arches on the dark page", || shows([34, 34, 38]));
     std::fs::remove_dir_all(&installed).unwrap();
 }

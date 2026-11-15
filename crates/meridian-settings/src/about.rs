@@ -12,7 +12,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, column, icon, label,
-    preferences_groups, style::Scheme, with_style,
+    preferences_groups,
 };
 use serde::Deserialize;
 
@@ -221,17 +221,8 @@ impl Page for About {
     }
 
     fn view(&self, ui: &Ui) -> View<Shown> {
-        // Other programs read the one `meridian` icon, the dark tile, which
-        // the light style shows its own paper tile in place of.
         let head = column![
-            with_style(|style| {
-                let mark = match style.scheme {
-                    Scheme::Light => "meridian-light",
-                    Scheme::Dark => "meridian",
-                };
-                icon(mark, MARK)
-            })
-            .align(Align::Center, Align::Center),
+            icon("meridian", MARK).align(Align::Center, Align::Center),
             label("Meridian")
                 .font(meridian_toolkit::Font::TITLE)
                 .align(Align::Center, Align::Center),
