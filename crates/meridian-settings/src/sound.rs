@@ -17,8 +17,8 @@ use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, folders, sound_themes};
 use meridian_toolkit::{
     Align, Insets, Paint, Sender, Side, Steps, Timer, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, action_row, balance_slider, boxed_list, column, combo_row, dialog,
-    empty, gio_icon, icon, label, overlay, popover_menu, preferences_group, preferences_groups,
+    WidgetLayout, WidgetLook, balance_slider, boxed_list, column, combo_row, dialog, empty,
+    gio_icon, icon, label, list_row, overlay, popover_menu, preferences_group, preferences_groups,
     preferences_page, row, slider,
     style::{DIM, DISABLED},
     volume_slider,
@@ -404,23 +404,20 @@ impl Sound {
         .max_width(VOLUME)
         .expand_width();
         rows.push(
-            action_row(
-                gettext("Volume"),
-                "",
-                [],
-                [row![
-                    slider,
-                    mute_button(
-                        kind.mute_icon,
-                        muted,
-                        Shown::Sound(Message::Mute(output, !muted)),
-                    ),
-                ]
-                .spacing(SUFFIX_SPACING)
-                .into()],
-                None,
-            )
-            .key(kind.volume),
+            list_row(gettext("Volume"))
+                .suffix(
+                    row![
+                        slider,
+                        mute_button(
+                            kind.mute_icon,
+                            muted,
+                            Shown::Sound(Message::Mute(output, !muted)),
+                        ),
+                    ]
+                    .spacing(SUFFIX_SPACING),
+                )
+                .key(kind.volume)
+                .into(),
         );
         if output {
             rows.extend(self.balance_and_test());
@@ -447,7 +444,7 @@ impl Sound {
     fn balance_and_test(&self) -> Vec<View<Shown>> {
         let channels: Vec<String> = self.cached("Channels").unwrap_or_default();
         let sided = |sides: [&str; 3]| channels.iter().any(|channel| sides.contains(&&**channel));
-        let mut rows = Vec::new();
+        let mut rows: Vec<View<Shown>> = Vec::new();
         if sided(["FL", "SL", "RL"]) && sided(["FR", "SR", "RR"]) {
             let balance = self.slid(Slid::Balance, self.cached("Balance").unwrap_or(0.0));
             let side = |text: String| {
@@ -459,29 +456,30 @@ impl Sound {
             #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
             let share = f64::midpoint(balance, 1.0) as f32;
             rows.push(
-                action_row(
-                    gettext("Balance"),
-                    "",
-                    [],
-                    [row![
-                        side(gettext("Left")),
-                        balance_slider(share, self.held == Some(Slid::Balance), |share, held| {
-                            Shown::Sound(Message::Slide(
-                                Slid::Balance,
-                                f64::from(share) * 2.0 - 1.0,
-                                held,
-                            ))
-                        })
-                        .min_size(SLIDER_LEAST, 0.0)
-                        .max_width(BALANCE)
-                        .expand_width(),
-                        side(gettext("Right")),
-                    ]
-                    .spacing(6.0)
-                    .into()],
-                    None,
-                )
-                .key("balance"),
+                list_row(gettext("Balance"))
+                    .suffix(
+                        row![
+                            side(gettext("Left")),
+                            balance_slider(
+                                share,
+                                self.held == Some(Slid::Balance),
+                                |share, held| {
+                                    Shown::Sound(Message::Slide(
+                                        Slid::Balance,
+                                        f64::from(share) * 2.0 - 1.0,
+                                        held,
+                                    ))
+                                }
+                            )
+                            .min_size(SLIDER_LEAST, 0.0)
+                            .max_width(BALANCE)
+                            .expand_width(),
+                            side(gettext("Right")),
+                        ]
+                        .spacing(6.0),
+                    )
+                    .key("balance")
+                    .into(),
             );
         }
         if channels
@@ -489,16 +487,15 @@ impl Sound {
             .any(|channel| SPEAKERS.iter().any(|(speaker, ..)| speaker == channel))
         {
             rows.push(
-                action_row(
-                    gettext("Test Speakers"),
-                    gettext("Hear each speaker say where it is"),
-                    [],
-                    [meridian_toolkit::button(gettext("Test"))
-                        .on_press(Shown::Sound(Message::Testing(true)))
-                        .into()],
-                    Some(Shown::Sound(Message::Testing(true))),
-                )
-                .key("test"),
+                list_row(gettext("Test Speakers"))
+                    .subtitle(gettext("Hear each speaker say where it is"))
+                    .suffix(
+                        meridian_toolkit::button(gettext("Test"))
+                            .on_press(Shown::Sound(Message::Testing(true))),
+                    )
+                    .on_press(Shown::Sound(Message::Testing(true)))
+                    .key("test")
+                    .into(),
             );
         }
         rows
@@ -539,14 +536,11 @@ impl Sound {
             group(
                 "",
                 "",
-                [action_row(
-                    gettext("Apps"),
-                    subtitle,
-                    [],
-                    [icon("go-next-symbolic", 16.0).into()],
-                    Some(Shown::Sound(Message::Apps(true))),
-                )
-                .key("apps")],
+                [list_row(gettext("Apps"))
+                    .subtitle(subtitle)
+                    .suffix(icon("go-next-symbolic", 16.0))
+                    .on_press(Shown::Sound(Message::Apps(true)))
+                    .key("apps")],
             )
             .key("apps"),
         )
@@ -629,19 +623,15 @@ impl Sound {
             #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
             let volume = sound.double("alert-volume") as f32;
             rows.push(dimmed(
-                action_row(
-                    gettext("Alert Volume"),
-                    "",
-                    [],
-                    [
+                list_row(gettext("Alert Volume"))
+                    .suffix(
                         slider(volume, self.held == Some(Slid::Alert), |share, held| {
                             Shown::Sound(Message::AlertVolume(f64::from(share), held))
                         })
                         .min_size(VOLUME, 0.0),
-                    ],
-                    None,
-                )
-                .key("alert-volume"),
+                    )
+                    .key("alert-volume")
+                    .into(),
             ));
         }
         if let Some(bell) = &self.bell {
@@ -738,24 +728,22 @@ impl Sound {
             move |value, held| Shown::Sound(Message::Slide(Slid::App(id), f64::from(value), held)),
         )
         .min_size(APP_VOLUME, 0.0);
-        action_row(
-            name.clone(),
-            "",
-            [gio_icon(app_icon, 32.0)],
-            [row![
-                slider,
-                mute_button(
-                    kind.mute_icon,
-                    *muted,
-                    Shown::Sound(Message::AppMute(id, !muted)),
-                ),
-                chooser.key("device"),
-            ]
-            .spacing(SUFFIX_SPACING)
-            .into()],
-            None,
-        )
-        .key(("app", id))
+        list_row(name.clone())
+            .prefix(gio_icon(app_icon, 32.0))
+            .suffix(
+                row![
+                    slider,
+                    mute_button(
+                        kind.mute_icon,
+                        *muted,
+                        Shown::Sound(Message::AppMute(id, !muted)),
+                    ),
+                    chooser.key("device"),
+                ]
+                .spacing(SUFFIX_SPACING),
+            )
+            .key(("app", id))
+            .into()
     }
 
     fn apps_dialog(&self, ui: &Ui) -> View<Shown> {

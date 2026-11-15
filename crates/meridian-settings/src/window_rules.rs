@@ -9,7 +9,7 @@ use glib::{Variant, VariantDict};
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Insets, Sender, Side, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
-    action_row, boxed_list, column, combo_row, entry, entry_row, expander_row, form_dialog, label,
+    boxed_list, column, combo_row, entry, entry_row, expander_row, form_dialog, label, list_row,
     overlay, paint, popover_card, preferences_group, preferences_groups, preferences_page,
     spin_row, style::DIM, switch_row,
 };
@@ -436,19 +436,17 @@ impl Page for Rules {
             .into_iter()
             .enumerate()
             .map(|(index, rule)| {
-                action_row(
-                    rule.title(),
-                    rule.describe(),
-                    [],
-                    [row_button(
+                list_row(rule.title())
+                    .subtitle(rule.describe())
+                    .suffix(row_button(
                         "user-trash-symbolic",
                         &gettext("Remove"),
                         Shown::WindowRules(Message::Remove(index)),
-                    )],
-                    Some(Shown::WindowRules(Message::Edit(Some(index)))),
-                )
-                .key(index)
+                    ))
+                    .on_press(Shown::WindowRules(Message::Edit(Some(index))))
+                    .key(index)
             })
+            .map(Into::into)
             .collect();
         let add = flat_button(
             Some("list-add-symbolic"),

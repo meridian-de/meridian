@@ -5,10 +5,10 @@
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
-use meridian_toolkit::Widget;
+use meridian_toolkit::{Widget, WidgetInput};
 use std::rc::Rc;
 
-use meridian_toolkit::{Sender, Steps, View, action_row, expander_row, preferences_groups};
+use meridian_toolkit::{Sender, Steps, View, expander_row, list_row, preferences_groups};
 use serde::Deserialize;
 
 use crate::{
@@ -296,14 +296,12 @@ fn folder_row(behaviour: &gio::Settings, folder: Folder, reset: &str) -> View<Sh
             Shown::Write(behaviour.clone(), folder.key(), "".to_variant()),
         )
     });
-    action_row(
-        gettext("Save Folder"),
-        shown_folder(&chosen, folder),
-        [],
-        reset,
-        Some(Shown::Behaviour(Message::Choose(folder))),
-    )
-    .key(folder.key())
+    list_row(gettext("Save Folder"))
+        .subtitle(shown_folder(&chosen, folder))
+        .suffixes(reset)
+        .on_press(Shown::Behaviour(Message::Choose(folder)))
+        .key(folder.key())
+        .into()
 }
 
 fn choose_folder(behaviour: gio::Settings, folder: Folder) {

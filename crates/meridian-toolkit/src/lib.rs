@@ -97,8 +97,9 @@ pub use preferences::{
 };
 pub use program::Program;
 pub use rows::{
-    Choice, Steps, action_row, combo_row, entry_row, expander_row, popover_card, popover_menu,
-    search_combo_row, search_entry, spin_button, spin_row, suffix, switch_row, toggle_group,
+    Choice, ListRow, Steps, combo_row, entry_row, expander_row, list_row, popover_card,
+    popover_menu, search_combo_row, search_entry, spin_button, spin_row, suffix, switch_row,
+    toggle_group,
 };
 pub use selection::Selection;
 pub use shortcuts::{ShortcutSection, keycaps, shortcuts_dialog};

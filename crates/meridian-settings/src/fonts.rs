@@ -8,8 +8,8 @@ use meridian_i18n::gettext;
 use meridian_text::Font;
 use meridian_toolkit::{
     Align, Axis, Insets, Keystroke, Keysym, Paint, Sender, Steps, View, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, action_row, boxed_list, button, column, dialog, icon, label,
-    lazy_grid, overlay, preferences_groups, row, scroll, search_entry, spin_row,
+    WidgetLayout, WidgetLook, boxed_list, button, column, dialog, icon, label, lazy_grid, list_row,
+    overlay, preferences_groups, row, scroll, search_entry, spin_row,
 };
 
 use crate::{
@@ -362,16 +362,14 @@ fn font_row(settings: &gio::Settings, key: &'static str, title: String) -> View<
         .chain(size)
         .collect::<Vec<_>>()
         .join(" ");
-    action_row(
-        title.clone(),
-        "",
-        [],
-        [label(shown)
-            .font(Font::from_description(&description))
-            .ellipsize()
-            .max_width(260.0)
-            .into()],
-        Some(Shown::Fonts(Message::Pick(settings.clone(), key, title))),
-    )
-    .key(key)
+    list_row(title.clone())
+        .suffix(
+            label(shown)
+                .font(Font::from_description(&description))
+                .ellipsize()
+                .max_width(260.0),
+        )
+        .on_press(Shown::Fonts(Message::Pick(settings.clone(), key, title)))
+        .key(key)
+        .into()
 }

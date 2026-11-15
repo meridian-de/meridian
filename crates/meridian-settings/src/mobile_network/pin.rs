@@ -7,8 +7,8 @@ use std::rc::Rc;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_modem::{Lock, Modem};
 use meridian_toolkit::{
-    Align, Answer, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, action_row, boxed_list,
-    form_dialog, preferences_group, preferences_page,
+    Align, Answer, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, boxed_list,
+    form_dialog, list_row, preferences_group, preferences_page,
 };
 
 use super::{DIALOG_WIDTH, ask_modem, secret_field};
@@ -291,7 +291,6 @@ pub fn locked_group(modem: &Modem) -> Option<View<Shown>> {
             .on_press(told(Message::AskUnlock))
             .align(Align::Center, Align::Center)
             .key("unlock")
-            .into()
     });
     Some(preferences_group(
         "",
@@ -300,7 +299,7 @@ pub fn locked_group(modem: &Modem) -> Option<View<Shown>> {
         [boxed_list(
             false,
             None,
-            [action_row(title, subtitle, [], unlock, None)],
+            [list_row(title).subtitle(subtitle).suffixes(unlock)],
         )],
     ))
 }

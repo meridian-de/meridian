@@ -5,8 +5,8 @@
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Insets, Sender, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
-    boxed_list, entry, entry_row, form_dialog, icon, label, preferences_group, preferences_groups,
+    Align, Insets, Sender, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook, boxed_list,
+    entry, entry_row, form_dialog, icon, label, list_row, preferences_group, preferences_groups,
     preferences_page, spin_row, style::DIM, switch_row,
 };
 
@@ -295,22 +295,23 @@ impl Page for ControlCenter {
             .into_iter()
             .map(|tile| {
                 let edit = Shown::ControlCenter(Message::Edit(Some(tile.id.clone())));
-                action_row(
-                    tile.title.clone(),
-                    tile.command.clone(),
-                    [icon(tile.icon(), 16.0).into()],
-                    [
-                        row_button("document-edit-symbolic", &gettext("Edit"), edit.clone()),
-                        row_button(
-                            "user-trash-symbolic",
-                            &gettext("Remove"),
-                            Shown::ControlCenter(Message::Remove(tile.id.clone())),
-                        ),
-                    ],
-                    Some(edit),
-                )
-                .key(tile.id)
+                list_row(tile.title.clone())
+                    .subtitle(tile.command.clone())
+                    .prefix(icon(tile.icon(), 16.0))
+                    .suffix(row_button(
+                        "document-edit-symbolic",
+                        &gettext("Edit"),
+                        edit.clone(),
+                    ))
+                    .suffix(row_button(
+                        "user-trash-symbolic",
+                        &gettext("Remove"),
+                        Shown::ControlCenter(Message::Remove(tile.id.clone())),
+                    ))
+                    .on_press(edit)
+                    .key(tile.id)
             })
+            .map(Into::into)
             .collect();
         let add = flat_button(
             Some("list-add-symbolic"),

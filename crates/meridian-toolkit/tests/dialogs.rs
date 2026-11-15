@@ -1,7 +1,7 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
     About, Anchor, Answer, App, Component, Context, Display, KeyboardInteractivity, Layer,
-    LayerOptions, ShortcutSection, Surface, about_dialog, action_row, alert, banner, layer,
+    LayerOptions, ShortcutSection, Surface, about_dialog, alert, banner, layer, list_row,
     preferences_dialog, preferences_group, preferences_page, shortcuts_dialog,
 };
 
@@ -74,8 +74,8 @@ impl Component for Shown {
                 ["General", "Games"]
                     .into_iter()
                     .map(|name| {
-                        let row = action_row(name, "", [], [], None);
-                        let group = preferences_group(name, "", None, [row]);
+                        let row = list_row(name);
+                        let group = preferences_group(name, "", None, [row.into()]);
                         (name.to_owned(), preferences_page([group]))
                     })
                     .collect(),

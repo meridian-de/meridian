@@ -7,8 +7,8 @@ use std::rc::Rc;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_tailscale::{State, Tailnet, Watch};
 use meridian_toolkit::{
-    Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row, boxed_list,
-    combo_row, icon, label, preferences_group, style::DIM, switch,
+    Align, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, boxed_list, combo_row,
+    icon, label, list_row, preferences_group, style::DIM, switch,
 };
 
 use crate::{
@@ -82,7 +82,6 @@ impl Tailscale {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     pub fn group(&self, ui: &Ui) -> Option<View<Shown>> {
         let tailnet = self.tailnet.as_ref()?;
         let running = tailnet.running();
@@ -91,32 +90,25 @@ impl Tailscale {
             .on_press(told(Message::Running(!running)))
             .align(Align::Center, Align::Center)
             .key("switch");
-        let mut rows = Vec::new();
+        let mut rows: Vec<View<Shown>> = Vec::new();
         if !tailnet.operator {
             rows.push(
-                action_row(
-                    gettext("Switching Tailscale Is Not Allowed"),
-                    gettext_f(
+                list_row(gettext("Switching Tailscale Is Not Allowed"))
+                    .subtitle(gettext_f(
                         "Allow it once with “sudo tailscale set --operator={user}”",
                         &[("user", &glib::user_name().to_string_lossy())],
-                    ),
-                    [icon("dialog-information-symbolic", 16.0).into()],
-                    [],
-                    None,
-                )
-                .key("operator"),
+                    ))
+                    .prefix(icon("dialog-information-symbolic", 16.0))
+                    .key("operator")
+                    .into(),
             );
         }
         if tailnet.state == State::NeedsLogin {
             rows.push(
-                action_row(
-                    gettext("Logged Out"),
-                    gettext("Log in with “tailscale up”"),
-                    [],
-                    [],
-                    None,
-                )
-                .key("login"),
+                list_row(gettext("Logged Out"))
+                    .subtitle(gettext("Log in with “tailscale up”"))
+                    .key("login")
+                    .into(),
             );
         }
         if running {
@@ -126,17 +118,13 @@ impl Tailscale {
                 .find(|address| !address.contains(':'))
                 .or(tailnet.addresses.first());
             rows.push(
-                action_row(
-                    gettext("This Computer"),
-                    address.map_or_else(
+                list_row(gettext("This Computer"))
+                    .subtitle(address.map_or_else(
                         || tailnet.name.clone(),
                         |address| format!("{} · {address}", tailnet.name),
-                    ),
-                    [],
-                    [],
-                    None,
-                )
-                .key("machine"),
+                    ))
+                    .key("machine")
+                    .into(),
             );
             if !tailnet.exit_nodes.is_empty() {
                 let names: Vec<String> = std::iter::once(gettext("None"))
@@ -173,14 +161,10 @@ impl Tailscale {
                 );
             }
             rows.push(
-                action_row(
-                    gettext("Devices Online"),
-                    "",
-                    [],
-                    [label(tailnet.peers_online.to_string()).opacity(DIM).into()],
-                    None,
-                )
-                .key("peers"),
+                list_row(gettext("Devices Online"))
+                    .suffix(label(tailnet.peers_online.to_string()).opacity(DIM))
+                    .key("peers")
+                    .into(),
             );
         }
         Some(

@@ -2517,6 +2517,17 @@ pub trait WidgetInput: Widget {
         })
     }
 
+    /// As [`WidgetInput::on_press`] with a message, and pressed by nothing
+    /// without one, as a row that does nothing while what it would do is
+    /// done.
+    #[must_use]
+    fn on_press_maybe(self, message: Option<Self::Message>) -> Self {
+        self.with_view(move |mut view| {
+            view.handlers.press = message;
+            view
+        })
+    }
+
     /// Has the component told what `pressed` makes of the modifiers held
     /// as the pointer's first button or a finger pressed it and was let go
     /// of over it, as Ctrl and Shift choose more than one item of a list;

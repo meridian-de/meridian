@@ -13,9 +13,9 @@ use glib::variant::ObjectPath;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{AccessPoint, Generation, Gsm, Modem, Network, State};
 use meridian_toolkit::{
-    Align, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
-    boxed_list, combo_row, dialog, entry, entry_row, icon, label, password_entry,
-    preferences_group, preferences_groups, preferences_page, row, spinner, switch_row,
+    Align, Secret, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, boxed_list,
+    combo_row, dialog, entry, entry_row, icon, label, list_row, password_entry, preferences_group,
+    preferences_groups, preferences_page, row, spinner, switch_row,
 };
 
 use self::{access_points::AccessPoints, pin::Pins};
@@ -204,20 +204,18 @@ fn generation_name(generation: Option<Generation>) -> String {
 }
 
 fn opening_row(title: String, value: String, opened: Shown) -> View<Shown> {
-    action_row(
-        title,
-        "",
-        [],
-        [row![
-            label(value)
-                .opacity(meridian_toolkit::style::DIM)
-                .align(Align::Center, Align::Center),
-            icon("go-next-symbolic", 16.0).align(Align::Center, Align::Center),
-        ]
-        .spacing(SUFFIX_SPACING)
-        .into()],
-        Some(opened),
-    )
+    list_row(title)
+        .suffix(
+            row![
+                label(value)
+                    .opacity(meridian_toolkit::style::DIM)
+                    .align(Align::Center, Align::Center),
+                icon("go-next-symbolic", 16.0).align(Align::Center, Align::Center),
+            ]
+            .spacing(SUFFIX_SPACING),
+        )
+        .on_press(opened)
+        .into()
 }
 
 impl MobileNetwork {
@@ -651,35 +649,23 @@ impl MobileNetwork {
     fn operators_dialog(ui: &Ui, scan: &Scan, kept_to: Option<&str>) -> View<Shown> {
         let tick = || icon("object-select-symbolic", 16.0);
         let mut rows = vec![
-            action_row(
-                gettext("Automatic"),
-                gettext("The modem chooses the network"),
-                [],
-                kept_to.is_none().then(tick).map(Into::into),
-                Some(told(Message::Operator(None))),
-            )
-            .key("automatic"),
+            list_row(gettext("Automatic"))
+                .subtitle(gettext("The modem chooses the network"))
+                .suffixes(kept_to.is_none().then(tick))
+                .on_press(told(Message::Operator(None)))
+                .key("automatic"),
         ];
         match scan {
             Scan::Looking => rows.push(
-                action_row(
-                    gettext("Looking for Networks…"),
-                    gettext("This can take a few minutes"),
-                    [],
-                    [spinner().min_size(16.0, 16.0)],
-                    None,
-                )
-                .key("looking"),
+                list_row(gettext("Looking for Networks…"))
+                    .subtitle(gettext("This can take a few minutes"))
+                    .suffix(spinner().min_size(16.0, 16.0))
+                    .key("looking"),
             ),
             Scan::Failed => rows.push(
-                action_row(
-                    gettext("The Modem Could Not Look for Networks"),
-                    gettext("Many cannot while they carry data"),
-                    [],
-                    [],
-                    None,
-                )
-                .key("failed"),
+                list_row(gettext("The Modem Could Not Look for Networks"))
+                    .subtitle(gettext("Many cannot while they carry data"))
+                    .key("failed"),
             ),
             Scan::Found(found) => rows.extend(found.iter().map(|network| {
                 let said = if network.forbidden {
@@ -689,19 +675,14 @@ impl MobileNetwork {
                         .map(|technology| technology.name().to_owned())
                         .unwrap_or_default()
                 };
-                action_row(
-                    network.name.clone(),
-                    said,
-                    [],
-                    (kept_to == Some(network.code.as_str()))
-                        .then(tick)
-                        .map(Into::into),
-                    Some(told(Message::Operator(Some((
+                list_row(network.name.clone())
+                    .subtitle(said)
+                    .suffixes((kept_to == Some(network.code.as_str())).then(tick))
+                    .on_press(told(Message::Operator(Some((
                         network.code.clone(),
                         network.name.clone(),
-                    ))))),
-                )
-                .key(network.code.clone())
+                    )))))
+                    .key(network.code.clone())
             })),
         }
         let content = preferences_page([preferences_group(

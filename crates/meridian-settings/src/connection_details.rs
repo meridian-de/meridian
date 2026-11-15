@@ -8,9 +8,8 @@ use std::{collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Image, Insets, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
-    boxed_list, column, combo_row, dialog, image, label, preferences_group, preferences_page,
-    switch_row,
+    Align, Image, Insets, View, Widget, WidgetInput, WidgetLayout, WidgetLook, boxed_list, column,
+    combo_row, dialog, image, label, list_row, preferences_group, preferences_page, switch_row,
 };
 
 use crate::{
@@ -477,8 +476,11 @@ impl Details {
                         false,
                         None,
                         [
-                            action_row(gettext("Password"), shown, [], suffixes, None)
-                                .key("password"),
+                            list_row(gettext("Password"))
+                                .subtitle(shown)
+                                .suffixes(suffixes)
+                                .key("password")
+                                .into(),
                             button_row(None, gettext("Share with a Phone…"), told(Message::Share))
                                 .key("share"),
                         ],

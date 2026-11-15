@@ -1,11 +1,11 @@
 //! What an app tells of itself: its about dialog.
 
 use crate::{
-    WidgetLayout, WidgetLook,
+    WidgetInput, WidgetLayout, WidgetLook,
     controls::boxed_list,
     dialog::dialog,
     i18n::gettext,
-    rows::action_row,
+    rows::list_row,
     style::DIM,
     view::{Align, Axis, Insets, View, Widget, icon, label, scroll},
 };
@@ -43,14 +43,10 @@ pub fn about_dialog<M: Clone + 'static>(
 ) -> View<M> {
     let link = |title: String, uri: &Option<String>| {
         uri.as_ref().map(|uri| {
-            action_row(
-                title,
-                "",
-                [],
-                [icon("go-next-symbolic", LINK_ICON).into()],
-                Some(open(uri.clone())),
-            )
-            .key(uri.clone())
+            list_row(title)
+                .suffix(icon("go-next-symbolic", LINK_ICON))
+                .on_press(open(uri.clone()))
+                .key(uri.clone())
         })
     };
     let links: Vec<View<M>> = [
@@ -59,6 +55,7 @@ pub fn about_dialog<M: Clone + 'static>(
     ]
     .into_iter()
     .flatten()
+    .map(View::from)
     .collect();
     let dim = |text: &str| {
         (!text.is_empty()).then(|| {

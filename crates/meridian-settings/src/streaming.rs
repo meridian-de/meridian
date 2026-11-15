@@ -13,9 +13,9 @@ use meridian_displays::client::Outputs;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine, Quality, Size};
 use meridian_toolkit::{
-    Align, Font, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
-    boxed_list, column, combo_row, dialog, entry, entry_row, form_dialog, icon, label,
-    preferences_group, preferences_groups, preferences_page, style::DIM,
+    Align, Font, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, boxed_list, column,
+    combo_row, dialog, entry, entry_row, form_dialog, icon, label, list_row, preferences_group,
+    preferences_groups, preferences_page, style::DIM,
 };
 
 use crate::{
@@ -519,13 +519,11 @@ impl Streaming {
                 Shown::Streaming(Message::Allow(!allowed)),
             ));
         } else {
-            allowing.push(action_row(
-                gettext("Allow Connections"),
-                gettext("Not available in this session"),
-                [],
-                [],
-                None,
-            ));
+            allowing.push(
+                list_row(gettext("Allow Connections"))
+                    .subtitle(gettext("Not available in this session"))
+                    .into(),
+            );
         }
         if let Some(settings) = &self.settings {
             allowing.push(switch(
@@ -539,19 +537,15 @@ impl Streaming {
             .devices
             .iter()
             .map(|device| {
-                action_row(
-                    device.name.clone(),
-                    String::new(),
-                    [],
-                    [row_button(
+                list_row(device.name.clone())
+                    .suffix(row_button(
                         "user-trash-symbolic",
                         &gettext("Forget"),
                         Shown::Streaming(Message::Forget(device.key().to_owned())),
-                    )],
-                    None,
-                )
-                .key(device.key().to_owned())
+                    ))
+                    .key(device.key().to_owned())
             })
+            .map(Into::into)
             .collect();
         paired.push(
             button_row(
@@ -578,21 +572,19 @@ impl Streaming {
             .pcs
             .iter()
             .map(|pc| {
-                action_row(
-                    pc.name.clone(),
-                    pc.address.clone(),
-                    [icon("computer-symbolic", 24.0).into()],
-                    [
+                list_row(pc.name.clone())
+                    .subtitle(pc.address.clone())
+                    .prefix(icon("computer-symbolic", 24.0))
+                    .suffix(
                         meridian_toolkit::button(gettext("Connect"))
                             .on_press(Shown::Streaming(Message::Connect(pc.key().to_owned())))
-                            .key("connect")
-                            .into(),
-                        icon("go-next-symbolic", 16.0).into(),
-                    ],
-                    Some(Shown::Streaming(Message::Details(pc.key().to_owned()))),
-                )
-                .key(pc.key().to_owned())
+                            .key("connect"),
+                    )
+                    .suffix(icon("go-next-symbolic", 16.0))
+                    .on_press(Shown::Streaming(Message::Details(pc.key().to_owned())))
+                    .key(pc.key().to_owned())
             })
+            .map(Into::into)
             .collect();
         pcs.push(
             button_row(
@@ -631,7 +623,7 @@ impl Streaming {
         let content = match pairing {
             Pairing::Waiting { code, here, .. } => {
                 let value = |title: String, value: String| {
-                    action_row(title, "", [], [label(value).opacity(DIM).into()], None)
+                    list_row(title).suffix(label(value).opacity(DIM))
                 };
                 let mut rows = vec![value(gettext("Name"), here.name.clone()).key("name")];
                 rows.extend(here.local.iter().map(|address| {
@@ -788,17 +780,12 @@ impl Streaming {
                     .unwrap_or(0);
                 menu(QUALITY_MENU, gettext("Quality"), &names, chosen, Message::Quality)
             }
-            offered => action_row(gettext("Quality"),
-                if offered.is_some() {
+            offered => list_row(gettext("Quality")).subtitle(if offered.is_some() {
                     gettext("The PC's encoder has one quality")
                 } else {
                     gettext("Automatic, until the PC tells what its encoder offers when first connected to")
-                },
-                [],
-                [],
-                None,
-            )
-            .key(QUALITY_MENU),
+                })
+            .key(QUALITY_MENU).into(),
         };
         [
             menu(SIZE_MENU, gettext("Size"), &sizes, size, Message::Size),

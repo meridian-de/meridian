@@ -14,7 +14,7 @@ use gio::prelude::*;
 use glib::{Variant, variant::ObjectPath};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Sender, View, Widget, WidgetLayout, WidgetLook, action_row, boxed_list, label,
+    Align, Sender, View, Widget, WidgetLayout, WidgetLook, boxed_list, label, list_row,
     preferences_group, style::DIM,
 };
 
@@ -327,7 +327,6 @@ impl Passwords {
 
 /// The keyrings, the passwords saved in the login keyring and the ssh
 /// keys, as groups of the page.
-#[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
 pub fn groups(read: &Read) -> Vec<View<Shown>> {
     let keyrings: Vec<View<Shown>> = read
         .keyrings
@@ -338,30 +337,25 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
             } else {
                 ("changes-prevent-symbolic", gettext("Lock"))
             };
-            action_row(
-                keyring.label.clone(),
-                if keyring.locked {
+            list_row(keyring.label.clone())
+                .subtitle(if keyring.locked {
                     gettext("Locked")
                 } else {
                     gettext("Unlocked")
-                },
-                [],
-                [
-                    row_button(
-                        icon,
-                        &tooltip,
-                        Shown::Privacy(Message::Lock(keyring.path.clone(), keyring.locked)),
-                    ),
-                    row_button(
-                        "document-edit-symbolic",
-                        &gettext("Change Password"),
-                        Shown::Privacy(Message::ChangePassword(keyring.path.clone())),
-                    ),
-                ],
-                None,
-            )
-            .key(keyring.path.clone())
+                })
+                .suffix(row_button(
+                    icon,
+                    &tooltip,
+                    Shown::Privacy(Message::Lock(keyring.path.clone(), keyring.locked)),
+                ))
+                .suffix(row_button(
+                    "document-edit-symbolic",
+                    &gettext("Change Password"),
+                    Shown::Privacy(Message::ChangePassword(keyring.path.clone())),
+                ))
+                .key(keyring.path.clone())
         })
+        .map(Into::into)
         .collect();
     let mut groups = vec![
         preferences_group(
@@ -415,7 +409,10 @@ pub fn groups(read: &Read) -> Vec<View<Shown>> {
                     Shown::Privacy(Message::LockKey(key.path.clone())),
                 ));
             }
-            action_row(key.name.clone(), key.path.clone(), [], suffixes, None).key(key.path.clone())
+            list_row(key.name.clone())
+                .subtitle(key.path.clone())
+                .suffixes(suffixes)
+                .key(key.path.clone())
         });
         groups.push(
             preferences_group(
@@ -451,11 +448,9 @@ fn saved_row(saved: &Saved) -> View<Shown> {
     } else {
         gettext("The app that saved it will ask for it again.")
     };
-    action_row(
-        saved.label.clone(),
-        subtitle,
-        [],
-        [row_button(
+    list_row(saved.label.clone())
+        .subtitle(subtitle)
+        .suffix(row_button(
             "user-trash-symbolic",
             &gettext("Delete"),
             Shown::Privacy(Message::AskDelete {
@@ -463,10 +458,9 @@ fn saved_row(saved: &Saved) -> View<Shown> {
                 label: saved.label.clone(),
                 warning,
             }),
-        )],
-        None,
-    )
-    .key(saved.path.clone())
+        ))
+        .key(saved.path.clone())
+        .into()
 }
 
 fn app_of(attributes: &HashMap<String, String>) -> String {

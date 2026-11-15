@@ -11,7 +11,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_modem::Gsm;
 use meridian_toolkit::{
-    Align, Sender, View, Widget, WidgetInput, WidgetLayout, action_row, boxed_list, icon,
+    Align, Sender, View, Widget, WidgetInput, WidgetLayout, boxed_list, icon, list_row,
     preferences_group, preferences_groups, row, switch,
 };
 
@@ -432,36 +432,36 @@ fn link_row(link: &Link) -> View<Shown> {
             .align(Align::Center, Align::Center)
             .key("switch"),
     );
-    action_row(
-        link.title(),
-        link.status(),
-        [icon(link.icon(), 16.0).into()],
-        [row(suffixes).spacing(SUFFIX_SPACING).into()],
-        sensitive.then(|| Shown::Network(Message::Link(link.path.clone(), !link.on()))),
-    )
-    .key(link.path.clone())
+    list_row(link.title())
+        .subtitle(link.status())
+        .prefix(icon(link.icon(), 16.0))
+        .suffix(row(suffixes).spacing(SUFFIX_SPACING))
+        .on_press_maybe(
+            sensitive.then(|| Shown::Network(Message::Link(link.path.clone(), !link.on()))),
+        )
+        .key(link.path.clone())
+        .into()
 }
 
 fn vpn_row(vpn: &Vpn) -> View<Shown> {
     let in_use = (vpn.active.clone()).map(|active| InUse::Vpn { active });
-    action_row(
-        vpn.name.clone(),
-        "",
-        [icon("network-vpn-symbolic", 16.0).into()],
-        [row![
-            details_button(&vpn.path, &vpn.name, in_use),
-            switch(vpn.active.is_some())
-                .align(Align::Center, Align::Center)
-                .key("switch"),
-        ]
-        .spacing(SUFFIX_SPACING)
-        .into()],
-        Some(Shown::Network(Message::Vpn(
+    list_row(vpn.name.clone())
+        .prefix(icon("network-vpn-symbolic", 16.0))
+        .suffix(
+            row![
+                details_button(&vpn.path, &vpn.name, in_use),
+                switch(vpn.active.is_some())
+                    .align(Align::Center, Align::Center)
+                    .key("switch"),
+            ]
+            .spacing(SUFFIX_SPACING),
+        )
+        .on_press(Shown::Network(Message::Vpn(
             vpn.path.clone(),
             vpn.active.clone(),
-        ))),
-    )
-    .key(vpn.path.clone())
+        )))
+        .key(vpn.path.clone())
+        .into()
 }
 
 pub fn signal_icon(strength: u8) -> &'static str {

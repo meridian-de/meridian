@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
-    Sender, View, action_row, boxed_list, expander_row, gio_icon, preferences_group,
+    Sender, View, boxed_list, expander_row, gio_icon, list_row, preferences_group,
     preferences_groups, switch_row,
 };
 
@@ -162,20 +162,12 @@ impl Page for Notifications {
                     Message::Expand(SCHEDULE.to_owned(), !expanded),
                     Some((scheduled, enable)),
                     [
-                        action_row(
-                            gettext("From"),
-                            "",
-                            [],
-                            [time(ui, schedule, "do-not-disturb-from")],
-                            None,
-                        ),
-                        action_row(
-                            gettext("Until"),
-                            "",
-                            [],
-                            [time(ui, schedule, "do-not-disturb-until")],
-                            None,
-                        ),
+                        list_row(gettext("From")).suffix(time(ui, schedule, "do-not-disturb-from")),
+                        list_row(gettext("Until")).suffix(time(
+                            ui,
+                            schedule,
+                            "do-not-disturb-until",
+                        )),
                     ],
                 )
                 .key(SCHEDULE),

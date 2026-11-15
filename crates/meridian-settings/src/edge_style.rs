@@ -6,8 +6,8 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Paint, View, Widget, WidgetLayout, WidgetLook, action_row, color_chooser, color_of,
-    empty, hex, parse_hex,
+    Align, Paint, View, Widget, WidgetInput, WidgetLayout, WidgetLook, color_chooser, color_of,
+    empty, hex, list_row, parse_hex,
 };
 
 use crate::{
@@ -123,14 +123,11 @@ impl EdgeStyle {
                 .border(1.0, Paint::Foreground(0.15))
                 .align(Align::Center, Align::Center);
             rows.push(
-                action_row(
-                    gettext("Color"),
-                    "",
-                    [],
-                    [swatch],
-                    Some((self.told)(Message::ChooseColor)),
-                )
-                .key(self.keys.color),
+                list_row(gettext("Color"))
+                    .suffix(swatch)
+                    .on_press((self.told)(Message::ChooseColor))
+                    .key(self.keys.color)
+                    .into(),
             );
         }
         rows

@@ -18,8 +18,8 @@ use meridian_displays::{
 };
 use meridian_i18n::{gettext, gettext_f, gettext_noop, ngettext_f};
 use meridian_toolkit::{
-    Answer, Sender, Steps, Timer, View, Widget, WidgetInput, WidgetLayout, action_row, alert,
-    combo_row, preferences_group, preferences_groups, slider, spin_row, switch_row,
+    Answer, Sender, Steps, Timer, View, Widget, WidgetInput, WidgetLayout, alert, combo_row,
+    list_row, preferences_group, preferences_groups, slider, spin_row, switch_row,
 };
 
 use crate::{
@@ -877,34 +877,32 @@ fn night_light_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
     let share = ((COOLEST - temperature) / (COOLEST - WARMEST)) as f32;
     let written = settings.clone();
     rows.push(
-        action_row(
-            gettext("Warmth"),
-            "",
-            [],
-            [slider(
-                share,
-                ui.is_held(NIGHT_LIGHT_TEMPERATURE),
-                move |share, held| {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "a temperature within the slider's ends"
-                    )]
-                    let temperature =
-                        (COOLEST - f64::from(share) * (COOLEST - WARMEST)).round() as u32;
-                    Shown::Slide(
-                        written.clone(),
-                        NIGHT_LIGHT_TEMPERATURE,
-                        temperature.to_variant(),
-                        held,
-                    )
-                },
+        list_row(gettext("Warmth"))
+            .suffix(
+                slider(
+                    share,
+                    ui.is_held(NIGHT_LIGHT_TEMPERATURE),
+                    move |share, held| {
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_sign_loss,
+                            reason = "a temperature within the slider's ends"
+                        )]
+                        let temperature =
+                            (COOLEST - f64::from(share) * (COOLEST - WARMEST)).round() as u32;
+                        Shown::Slide(
+                            written.clone(),
+                            NIGHT_LIGHT_TEMPERATURE,
+                            temperature.to_variant(),
+                            held,
+                        )
+                    },
+                )
+                .min_size(WARMTH_WIDTH, 0.0),
             )
-            .min_size(WARMTH_WIDTH, 0.0)],
-            None,
-        )
-        .enabled(on)
-        .key(NIGHT_LIGHT_TEMPERATURE),
+            .enabled(on)
+            .key(NIGHT_LIGHT_TEMPERATURE)
+            .into(),
     );
     group(gettext("Night Light"), "", rows).key("night-light")
 }

@@ -5,7 +5,7 @@ use gio::prelude::*;
 use meridian_applets::Lane;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
-    Sender, View, Widget, WidgetInput, WidgetLook, action_row, boxed_list, preferences_group,
+    Sender, View, Widget, WidgetInput, WidgetLook, boxed_list, list_row, preferences_group,
     preferences_groups, style::DISABLED,
 };
 
@@ -255,21 +255,20 @@ impl Page for Dock {
                     .cloned()
                     .collect();
                 rows.push(
-                    action_row(
+                    list_row(
                         folder
                             .basename()
                             .map(|name| name.display().to_string())
                             .unwrap_or_default(),
-                        folder.parse_name().to_string(),
-                        [],
-                        [row_button(
-                            "list-remove-symbolic",
-                            &gettext("Remove"),
-                            Shown::Write(dock.clone(), "folders", kept.to_variant()),
-                        )],
-                        None,
                     )
-                    .key(uri.clone()),
+                    .subtitle(folder.parse_name().to_string())
+                    .suffix(row_button(
+                        "list-remove-symbolic",
+                        &gettext("Remove"),
+                        Shown::Write(dock.clone(), "folders", kept.to_variant()),
+                    ))
+                    .key(uri.clone())
+                    .into(),
                 );
             }
             rows.push(

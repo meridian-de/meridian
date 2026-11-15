@@ -2,7 +2,7 @@
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{
     About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
-    Page, Program, Sender, Surface, View, WindowOptions, action_row, avatar, boxed_list,
+    Page, Program, Sender, Surface, View, WindowOptions, avatar, boxed_list, list_row,
     preferences_group, preferences_groups, scroll, status_page,
 };
 
@@ -71,15 +71,12 @@ impl AddressBook {
 impl AddressBook {
     fn list(&self) -> View<Message> {
         let rows = self.contacts.iter().enumerate().map(|(at, contact)| {
-            action_row(
-                contact.name.clone(),
-                contact.phone.clone(),
-                [avatar(36.0, &contact.name, None)],
-                [],
-                Some(Message::Open(at)),
-            )
-            .list_item(self.open == Some(at))
-            .key(at)
+            list_row(contact.name.clone())
+                .subtitle(contact.phone.clone())
+                .prefix(avatar(36.0, &contact.name, None))
+                .on_press(Message::Open(at))
+                .list_item(self.open == Some(at))
+                .key(at)
         });
         scroll(
             Axis::Down,
@@ -95,7 +92,7 @@ impl AddressBook {
 
 // ANCHOR: details
 fn details(contact: &Contact) -> Page<Message> {
-    let phone = action_row(contact.phone.clone(), "Mobile", [], [], None);
+    let phone = list_row(contact.phone.clone()).subtitle("Mobile");
     let content = preferences_groups([
         avatar(96.0, &contact.name, None).align(Align::Center, Align::Start),
         preferences_group("Phone", "", None, [boxed_list(false, None, [phone])]),

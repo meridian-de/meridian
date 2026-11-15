@@ -8,7 +8,6 @@ use meridian_canvas::{Color, Contrast, Point};
 use meridian_motion::Spring;
 use meridian_style::{Card, Scheme, Shadow, Style, Tier};
 
-use crate::Widget;
 use crate::access::Role;
 use crate::haptics::Haptic;
 use crate::paint;
@@ -17,6 +16,7 @@ use crate::view::{
     WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, icon,
     label, overlay, path, row, stack,
 };
+use crate::{IntoView, Widget};
 
 pub(crate) const RADIO: f32 = 20.0;
 pub(crate) const RADIO_DOT: f32 = 6.0;
@@ -564,10 +564,10 @@ pub fn switch<M>(on: bool) -> View<M> {
 pub fn boxed_list<M>(
     on_glass: bool,
     radius: Option<f32>,
-    rows: impl IntoIterator<Item = View<M>>,
+    rows: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> View<M> {
     let radius = radius.unwrap_or(LIST_RADIUS);
-    let rows: Vec<_> = rows.into_iter().collect();
+    let rows: Vec<View<M>> = rows.into_iter().map(Into::into).collect();
     let bottom_row = rows.len().saturating_sub(1);
     let mut boxed = Vec::new();
     for (at, row) in rows.into_iter().enumerate() {

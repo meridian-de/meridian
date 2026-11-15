@@ -9,8 +9,8 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Answer, Sender, View, Widget, WidgetInput, WidgetLook, action_row, alert, boxed_list, gio_icon,
-    icon, preferences_group, preferences_groups, style::DISABLED,
+    Answer, Sender, View, Widget, WidgetInput, WidgetLook, alert, boxed_list, gio_icon, icon,
+    list_row, preferences_group, preferences_groups, style::DISABLED,
 };
 
 use crate::{
@@ -318,19 +318,17 @@ impl Page for Privacy {
                     || icon("application-x-executable", 32.0).into(),
                     |named| gio_icon(named, 32.0),
                 );
-                action_row(
-                    granted.name.clone(),
-                    gettext(granted.does),
-                    [icon],
-                    [row_button(
+                list_row(granted.name.clone())
+                    .subtitle(gettext(granted.does))
+                    .prefix(icon)
+                    .suffix(row_button(
                         "user-trash-symbolic",
                         &gettext("Forget"),
                         Shown::Privacy(Message::Forget(Rc::new(granted.clone()))),
-                    )],
-                    None,
-                )
-                .key((granted.table, granted.id.clone(), granted.name.clone()))
+                    ))
+                    .key((granted.table, granted.id.clone(), granted.name.clone()))
             })
+            .map(Into::into)
             .collect();
         let description = if remembered.is_empty() {
             gettext(

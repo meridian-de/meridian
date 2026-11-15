@@ -2,9 +2,9 @@
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{
     About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
-    Page, Program, Sender, Surface, View, WindowOptions, action_row, avatar, boxed_list, button,
-    column, entry, entry_row, icon_button, index_bar, overlay, preferences_group,
-    preferences_groups, scroll, status_page,
+    Page, Program, Sender, Surface, View, WindowOptions, avatar, boxed_list, button, column, entry,
+    entry_row, icon_button, index_bar, list_row, overlay, preferences_group, preferences_groups,
+    scroll, status_page,
 };
 
 const ID: &str = "com.example.AddressBook";
@@ -138,17 +138,14 @@ impl AddressBook {
             if sections.last().is_none_or(|(last, _)| *last != letter) {
                 sections.push((letter.clone(), Vec::new()));
             }
-            let row = action_row(
-                contact.name.clone(),
-                contact.phone.clone(),
-                [avatar(36.0, &contact.name, None)],
-                [],
-                Some(Message::Open(at)),
-            )
-            .list_item(self.open == Some(at))
-            .key(at);
+            let row = list_row(contact.name.clone())
+                .subtitle(contact.phone.clone())
+                .prefix(avatar(36.0, &contact.name, None))
+                .on_press(Message::Open(at))
+                .list_item(self.open == Some(at))
+                .key(at);
             if let Some((_, rows)) = sections.last_mut() {
-                rows.push(row);
+                rows.push(row.into());
             }
         }
         let letters: Vec<String> = sections.iter().map(|(letter, _)| letter.clone()).collect();
@@ -180,7 +177,7 @@ impl AddressBook {
 
 // ANCHOR: details
 fn details(contact: &Contact) -> Page<Message> {
-    let phone = action_row(contact.phone.clone(), "Mobile", [], [], None);
+    let phone = list_row(contact.phone.clone()).subtitle("Mobile");
     let content = preferences_groups([
         avatar(96.0, &contact.name, None).align(Align::Center, Align::Start),
         preferences_group("Phone", "", None, [boxed_list(false, None, [phone])]),

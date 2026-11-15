@@ -2,14 +2,14 @@
 //! gives out, read from the operator database, and the user's own, kept in
 //! `org.meridian.mobile-network` by the operator's code.
 
-use meridian_toolkit::Widget;
+use meridian_toolkit::{Widget, WidgetInput};
 use std::rc::Rc;
 
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_modem::{AccessPoint, Sim};
 use meridian_toolkit::{
-    Secret, Sender, View, action_row, boxed_list, column, dialog, form_dialog, icon,
+    Secret, Sender, View, boxed_list, column, dialog, form_dialog, icon, list_row,
     preferences_group, preferences_page, row,
 };
 
@@ -406,11 +406,9 @@ fn point_row(point: &AccessPoint, ticked: bool, place: Option<usize>) -> View<Sh
             told(Message::Remove(place)),
         ));
     }
-    action_row(
-        title,
-        subtitle,
-        [],
-        [row(suffixes).spacing(SUFFIX_SPACING).into()],
-        (!ticked).then(|| told(Message::Use(Rc::new(point.clone())))),
-    )
+    list_row(title)
+        .subtitle(subtitle)
+        .suffix(row(suffixes).spacing(SUFFIX_SPACING))
+        .on_press_maybe((!ticked).then(|| told(Message::Use(Rc::new(point.clone())))))
+        .into()
 }

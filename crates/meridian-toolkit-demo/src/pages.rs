@@ -2,8 +2,8 @@
 
 use meridian_toolkit::{
     Align, Crumb, Font, Insets, Paint, Steps, TableColumn, View, Widget, WidgetInput, WidgetLayout,
-    WidgetLook, action_row, avatar, banner, boxed_list, button, capsule, check, column, columns,
-    combo_row, entry, entry_row, expander_row, icon, icon_button, label, list_section, overlay,
+    WidgetLook, avatar, banner, boxed_list, button, capsule, check, column, columns, combo_row,
+    entry, entry_row, expander_row, icon, icon_button, label, list_row, list_section, overlay,
     paint, password_entry, path_bar, preferences_group, progress, radio, row, search_entry, slider,
     spin_button, spin_row, spinner, status_page, switch_row, tab_bar, table, toggle_group,
     view_switcher,
@@ -67,14 +67,11 @@ impl Demo {
             .iter()
             .enumerate()
             .map(|(at, title)| {
-                action_row(
-                    *title,
-                    "",
-                    [check(self.checks[at])],
-                    [],
-                    Some(Message::Checked(at)),
-                )
-                .key(*title)
+                list_row(*title)
+                    .prefix(check(self.checks[at]))
+                    .on_press(Message::Checked(at))
+                    .key(*title)
+                    .into()
             });
         let switches = std::iter::once(switch_row(
             "Wi-Fi",
@@ -88,14 +85,10 @@ impl Demo {
             .iter()
             .enumerate()
             .map(|(at, title)| {
-                action_row(
-                    *title,
-                    "",
-                    [radio(self.radio == at)],
-                    [],
-                    Some(Message::Radio(at)),
-                )
-                .key(*title)
+                list_row(*title)
+                    .prefix(radio(self.radio == at))
+                    .on_press(Message::Radio(at))
+                    .key(*title)
             })
             .collect::<Vec<_>>();
         let toggles = toggle_group(
@@ -146,15 +139,13 @@ impl Demo {
             false,
             None,
             [
-                action_row("A Title", "", [], [], None),
-                action_row("A Title", "And what it is about, under it", [], [], None),
-                action_row(
-                    "Pressed",
-                    "Opens what it names",
-                    [icon("folder-symbolic", SYMBOL).into()],
-                    [icon("go-next-symbolic", SYMBOL).opacity(0.5).into()],
-                    Some(toasting("A row")),
-                ),
+                list_row("A Title"),
+                list_row("A Title").subtitle("And what it is about, under it"),
+                list_row("Pressed")
+                    .subtitle("Opens what it names")
+                    .prefix(icon("folder-symbolic", SYMBOL))
+                    .suffix(icon("go-next-symbolic", SYMBOL).opacity(0.5))
+                    .on_press(toasting("A row")),
             ],
         );
         let colours: Vec<String> = COLOURS.iter().map(|&colour| colour.to_owned()).collect();
@@ -194,10 +185,7 @@ impl Demo {
                     self.expanded,
                     Message::Expanded,
                     None,
-                    [
-                        action_row("Inside", "", [], [], None),
-                        action_row("Inside Too", "", [], [], None),
-                    ],
+                    [list_row("Inside"), list_row("Inside Too")],
                 ),
             ],
         );
@@ -209,7 +197,9 @@ impl Demo {
                 .enumerate()
                 .map(|(at, name)| {
                     let chosen = self.chosen[at];
-                    let row = action_row(name, "", [check(chosen)], [], Some(Message::Choose(at)));
+                    let row = list_row(name)
+                        .prefix(check(chosen))
+                        .on_press(Message::Choose(at));
                     if chosen {
                         row.background(paint::ACCENT.opacity(0.15))
                     } else {
@@ -225,7 +215,7 @@ impl Demo {
         .map(|(letter, names)| {
             list_section(
                 letter,
-                names.map(|name| action_row(name, "", [avatar(36.0, name, None)], [], None)),
+                names.map(|name| list_row(name).prefix(avatar(36.0, name, None))),
             )
         });
         vec![

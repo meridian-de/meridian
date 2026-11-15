@@ -12,7 +12,7 @@ use meridian_applets::{
 };
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Answer, Sender, Side, View, Widget, WidgetLayout, action_row, boxed_list, icon, popover_menu,
+    Answer, Sender, Side, View, Widget, WidgetLayout, boxed_list, icon, list_row, popover_menu,
     preferences_group, spinner,
 };
 
@@ -290,15 +290,13 @@ impl Sources {
                 } else {
                     source.location.clone()
                 };
-                action_row(
-                    source.name.clone(),
-                    subtitle,
-                    [icon(kind, 16.0).into()],
-                    suffixes,
-                    None,
-                )
-                .key(source.name)
+                list_row(source.name.clone())
+                    .subtitle(subtitle)
+                    .prefix(icon(kind, 16.0))
+                    .suffixes(suffixes)
+                    .key(source.name)
             })
+            .map(Into::into)
             .collect();
         let mut add = flat_button(
             Some("list-add-symbolic"),

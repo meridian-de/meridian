@@ -26,7 +26,7 @@ Rows come in kinds by what is at their end:
 
 | Row | Shows | Pressed, it |
 | --- | --- | --- |
-| Action row | what the app puts before and after the title, such as an icon or an arrow | does what the app gives it, such as opening a page |
+| List row | what the app puts before and after the title, such as an icon or an arrow | does what the app gives it, such as opening a page |
 | Switch row | a switch | flips the switch |
 | Combo row | the chosen one of several, with an arrow | opens the choices |
 | Entry row | a field, its title over it | takes the focus |

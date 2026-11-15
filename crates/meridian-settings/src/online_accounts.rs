@@ -12,8 +12,8 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_records::{Account, Book, Calendar, Changed, Following, Records, Refusal};
 use meridian_toolkit::{
     Align, Answer, Insets, Paint, Secret, Sender, Steps, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, action_row, boxed_list, empty, entry, entry_row, expander_row,
-    form_dialog, icon, label, overlay, password_entry, preferences_group, preferences_groups,
+    WidgetLayout, WidgetLook, boxed_list, empty, entry, entry_row, expander_row, form_dialog, icon,
+    label, list_row, overlay, password_entry, preferences_group, preferences_groups,
     preferences_page, row, spin_row, switch, switch_row,
 };
 
@@ -264,14 +264,14 @@ impl OnlineAccounts {
         } else {
             gettext_f("Synced {when}", &[("when", &when(account.synced))])
         };
-        let status = action_row(
-            if account.url.is_empty() {
-                gettext("Mail")
-            } else {
-                account.user.clone()
-            },
-            state,
-            [icon(
+        let status = list_row(if account.url.is_empty() {
+            gettext("Mail")
+        } else {
+            account.user.clone()
+        })
+        .subtitle(state)
+        .prefix(
+            icon(
                 if account.problem.is_empty() {
                     "object-select-symbolic"
                 } else {
@@ -279,22 +279,18 @@ impl OnlineAccounts {
                 },
                 16.0,
             )
-            .align(Align::Center, Align::Center)
-            .into()],
-            [
-                row_button(
-                    "view-refresh-symbolic",
-                    &gettext("Sync Now"),
-                    told(Message::Sync(account.id.clone())),
-                ),
-                row_button(
-                    "user-trash-symbolic",
-                    &gettext("Remove"),
-                    told(Message::Removing(account.id.clone())),
-                ),
-            ],
-            None,
+            .align(Align::Center, Align::Center),
         )
+        .suffix(row_button(
+            "view-refresh-symbolic",
+            &gettext("Sync Now"),
+            told(Message::Sync(account.id.clone())),
+        ))
+        .suffix(row_button(
+            "user-trash-symbolic",
+            &gettext("Remove"),
+            told(Message::Removing(account.id.clone())),
+        ))
         .key("status");
         let mine = |of: &Option<String>| of.as_deref() == Some(account.id.as_str());
         let books = self
@@ -322,19 +318,18 @@ impl OnlineAccounts {
                     .radius(DOT / 2.0)
                     .background(color(&calendar.color))
                     .align(Align::Center, Align::Center);
-                action_row(
-                    calendar.name.clone(),
-                    gettext("Calendar"),
-                    [dot],
-                    [switch(calendar.shown).align(Align::Center, Align::Center)],
-                    Some(told(Message::ShowCalendar(
+                list_row(calendar.name.clone())
+                    .subtitle(gettext("Calendar"))
+                    .prefix(dot)
+                    .suffix(switch(calendar.shown).align(Align::Center, Align::Center))
+                    .on_press(told(Message::ShowCalendar(
                         calendar.id.clone(),
                         !calendar.shown,
-                    ))),
-                )
-                .key(format!("calendar-{}", calendar.id))
+                    )))
+                    .key(format!("calendar-{}", calendar.id))
+                    .into()
             });
-        let rows: Vec<View<Shown>> = std::iter::once(status)
+        let rows: Vec<View<Shown>> = std::iter::once(View::from(status))
             .chain(books)
             .chain(calendars)
             .collect();
@@ -382,16 +377,11 @@ impl OnlineAccounts {
 
 fn kind_choice() -> View<Shown> {
     let kind = |kind: Kind, title: String, subtitle: String, key: &'static str| {
-        action_row(
-            title,
-            subtitle,
-            [],
-            [icon("go-next-symbolic", 16.0)
-                .align(Align::Center, Align::Center)
-                .into()],
-            Some(told(Message::Kind(kind))),
-        )
-        .key(key)
+        list_row(title)
+            .subtitle(subtitle)
+            .suffix(icon("go-next-symbolic", 16.0).align(Align::Center, Align::Center))
+            .on_press(told(Message::Kind(kind)))
+            .key(key)
     };
     preferences_group(
         "",

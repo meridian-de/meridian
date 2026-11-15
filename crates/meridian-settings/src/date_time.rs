@@ -7,9 +7,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, action_row, button, column, dialog, grid, icon, label, overlay,
-    paint, preferences_group, preferences_groups, row, scroll, search_entry, spin_button,
-    switch_row,
+    WidgetLayout, WidgetLook, button, column, dialog, grid, icon, label, list_row, overlay, paint,
+    preferences_group, preferences_groups, row, scroll, search_entry, spin_button, switch_row,
 };
 
 use crate::{
@@ -243,7 +242,6 @@ impl Page for DateTime {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, _: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         if let Some(proxy) = self.running() {
@@ -262,33 +260,29 @@ impl Page for DateTime {
             }
             let next = || icon("go-next-symbolic", 16.0);
             rows.push(
-                action_row(
-                    gettext("Date & Time"),
-                    now(self.interface.as_ref()),
-                    [],
-                    [next().into()],
-                    (!ntp).then_some(Shown::DateTime(Message::SetTime)),
-                )
-                .enabled(!ntp)
-                .opacity(if ntp {
-                    meridian_toolkit::style::DISABLED
-                } else {
-                    1.0
-                })
-                .key("now"),
+                list_row(gettext("Date & Time"))
+                    .subtitle(now(self.interface.as_ref()))
+                    .suffix(next())
+                    .on_press_maybe((!ntp).then_some(Shown::DateTime(Message::SetTime)))
+                    .enabled(!ntp)
+                    .opacity(if ntp {
+                        meridian_toolkit::style::DISABLED
+                    } else {
+                        1.0
+                    })
+                    .key("now")
+                    .into(),
             );
             let zone: Option<String> = proxy
                 .cached_property("Timezone")
                 .and_then(|zone| zone.get());
             rows.push(
-                action_row(
-                    gettext("Time Zone"),
-                    zone.as_deref().map(describe_zone).unwrap_or_default(),
-                    [],
-                    [next().into()],
-                    Some(Shown::DateTime(Message::Zones(For::TimeZone))),
-                )
-                .key("zone"),
+                list_row(gettext("Time Zone"))
+                    .subtitle(zone.as_deref().map(describe_zone).unwrap_or_default())
+                    .suffix(next())
+                    .on_press(Shown::DateTime(Message::Zones(For::TimeZone)))
+                    .key("zone")
+                    .into(),
             );
             groups.push(group("", "", rows).key("time"));
         }
@@ -303,19 +297,15 @@ impl Page for DateTime {
                         .filter(|kept| kept.as_str() != zone.as_str())
                         .map(ToString::to_string)
                         .collect();
-                    action_row(
-                        describe_zone(zone),
-                        "",
-                        [],
-                        [row_button(
+                    list_row(describe_zone(zone))
+                        .suffix(row_button(
                             "list-remove-symbolic",
                             &gettext("Remove"),
                             Shown::Write(panel.clone(), WORLD_CLOCKS, kept.to_variant()),
-                        )],
-                        None,
-                    )
-                    .key(zone.to_string())
+                        ))
+                        .key(zone.to_string())
                 })
+                .map(Into::into)
                 .collect();
             let running = self.running().is_some();
             let add = row_button(

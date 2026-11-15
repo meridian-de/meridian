@@ -10,7 +10,7 @@ use crate::{
     dialog::dialog,
     i18n::gettext,
     preferences::preferences_group,
-    rows::action_row,
+    rows::list_row,
     style::DIM,
     view::{Align, Axis, BoxShadow, Insets, Paint, View, Widget, column, label, row, scroll},
 };
@@ -84,7 +84,9 @@ fn keycap<M>(key: String) -> View<M> {
 pub fn shortcuts_dialog<M: Clone + 'static>(sections: &[ShortcutSection], close: M) -> View<M> {
     let groups = sections.iter().enumerate().map(|(at, section)| {
         let rows = section.shortcuts.iter().map(|(what, accelerators)| {
-            action_row(what.clone(), "", [], [keycaps(accelerators)], None).key(what.clone())
+            list_row(what.clone())
+                .suffix(keycaps(accelerators))
+                .key(what.clone())
         });
         preferences_group(
             section.title.clone(),

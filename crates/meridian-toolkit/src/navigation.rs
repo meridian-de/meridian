@@ -167,7 +167,7 @@ pub fn index_bar<M: 'static>(
 #[track_caller]
 pub fn list_section<M: 'static>(
     title: impl Into<String>,
-    rows: impl IntoIterator<Item = View<M>>,
+    rows: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> View<M> {
     let title: String = title.into();
     let heading = crate::overlay![

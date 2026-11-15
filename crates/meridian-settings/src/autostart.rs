@@ -12,8 +12,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, action_row, boxed_list, column, dialog, gio_icon, icon, label,
-    overlay, preferences_group, preferences_groups, row, scroll, search_entry, switch,
+    WidgetLayout, WidgetLook, boxed_list, column, dialog, gio_icon, icon, label, list_row, overlay,
+    preferences_group, preferences_groups, row, scroll, search_entry, switch,
 };
 
 use crate::{
@@ -321,16 +321,17 @@ fn entry_row(entry: &Entry) -> View<Shown> {
     let shown = !info.is_hidden();
     let hide = Shown::Autostart(Message::Hide(entry.name.clone(), info.filename(), shown));
     suffixes.push(switch(shown).align(Align::Center, Align::Center));
-    action_row(
-        info.display_name().to_string(),
-        info.description()
-            .map(|comment| comment.to_string())
-            .unwrap_or_default(),
-        [icon],
-        suffixes,
-        Some(hide),
-    )
-    .key(entry.name.to_string_lossy().into_owned())
+    list_row(info.display_name().to_string())
+        .subtitle(
+            info.description()
+                .map(|comment| comment.to_string())
+                .unwrap_or_default(),
+        )
+        .prefix(icon)
+        .suffixes(suffixes)
+        .on_press(hide)
+        .key(entry.name.to_string_lossy().into_owned())
+        .into()
 }
 
 fn set_hidden(name: &OsString, source: Option<&Path>, hidden: bool) {

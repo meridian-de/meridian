@@ -3,13 +3,13 @@
 //! bar and what happens as it runs low; when the computer suspends, when
 //! the screen blanks and what the power button does.
 
-use meridian_toolkit::Widget;
+use meridian_toolkit::{Widget, WidgetInput};
 use std::collections::HashMap;
 
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Sender, View, action_row, boxed_list, preferences_group, preferences_groups, radio, switch_row,
+    Sender, View, boxed_list, list_row, preferences_group, preferences_groups, radio, switch_row,
 };
 
 use crate::{
@@ -158,14 +158,11 @@ impl Page for Power {
                 .iter()
                 .filter(|(mode, ..)| self.offered.iter().any(|offered| offered == mode))
                 .map(|&(mode, title, subtitle)| {
-                    action_row(
-                        gettext(title),
-                        gettext(subtitle),
-                        [radio(self.active.as_deref() == Some(mode))],
-                        [],
-                        Some(Shown::Power(Message::SetMode(mode))),
-                    )
-                    .key(mode)
+                    list_row(gettext(title))
+                        .subtitle(gettext(subtitle))
+                        .prefix(radio(self.active.as_deref() == Some(mode)))
+                        .on_press(Shown::Power(Message::SetMode(mode)))
+                        .key(mode)
                 });
             groups.push(
                 preferences_group(

@@ -11,8 +11,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, App, Axis, Component, Context, Display, Font, Insets, Keysym, Surface, View, Widget,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WindowOptions, action_row, boxed_list,
-    button, check, column, combo_row, icon, label, overlay, radio, row, scroll,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WindowOptions, boxed_list, button,
+    check, column, combo_row, icon, label, list_row, overlay, radio, row, scroll,
     style::{DIM, Style},
     switch, switch_row, window,
 };
@@ -382,7 +382,7 @@ impl Card {
                     let keys = keys
                         .clone()
                         .map_or_else(|| label(gettext("No shortcut")).opacity(DIM), label);
-                    action_row(description.clone(), "", [], [keys.into()], None)
+                    list_row(description.clone()).suffix(keys)
                 });
                 content.push(boxed_list(true, None, rows));
             }
@@ -485,17 +485,14 @@ impl Card {
             } else {
                 radio(picked)
             };
-            let line = action_row(
-                source.title.clone(),
-                source.subtitle.clone(),
-                [mark],
-                [],
-                Some(Message::Pick(id, at)),
-            )
-            .key(("source", at));
+            let line = list_row(source.title.clone())
+                .subtitle(source.subtitle.clone())
+                .prefix(mark)
+                .on_press(Message::Pick(id, at))
+                .key(("source", at));
             match groups.iter_mut().find(|(group, _)| *group == source.group) {
-                Some((_, lines)) => lines.push(line),
-                None => groups.push((source.group.clone(), vec![line])),
+                Some((_, lines)) => lines.push(line.into()),
+                None => groups.push((source.group.clone(), vec![line.into()])),
             }
         }
         let mut shown = Vec::new();
@@ -521,13 +518,10 @@ impl Card {
                 boxed_list(
                     true,
                     None,
-                    [action_row(
-                        gettext("Remember this selection"),
-                        meaning.clone(),
-                        [],
-                        [switch(self.remembered)],
-                        Some(Message::Remember(id)),
-                    )],
+                    [list_row(gettext("Remember this selection"))
+                        .subtitle(meaning.clone())
+                        .suffix(switch(self.remembered))
+                        .on_press(Message::Remember(id))],
                 )
                 .key("remember"),
             );

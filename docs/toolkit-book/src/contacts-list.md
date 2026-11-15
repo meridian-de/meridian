@@ -54,8 +54,9 @@ when it is longer than the window:
 {{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-1.rs:list}}
 ```
 
-- `action_row` takes a title, a subtitle, what goes before the title, what
-  goes after it, and the message it tells when pressed.
+- `list_row` takes a title; `subtitle` puts a line under it, `prefix` and
+  `suffix` put views before and after it, and `on_press` makes the whole row
+  a button telling its message.
 - `avatar` draws a person at a size: their picture when there is one, else
   their initials on a colour their name picks, so the same person always has
   the same colour.

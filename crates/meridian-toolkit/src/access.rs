@@ -648,7 +648,7 @@ mod tests {
         dialog::{Answer, alert, scrim},
         draw::drawn,
         entry::Secret,
-        rows::{action_row, combo_row, popover_menu, switch_row},
+        rows::{combo_row, list_row, popover_menu, switch_row},
         tree::Node,
         view::{Keysym, Side, View, entry, label, password_entry},
     };
@@ -717,8 +717,12 @@ mod tests {
 
     #[test]
     fn a_check_drawn_in_a_row_pressed_makes_the_row_a_check_box() {
-        let row =
-            action_row("Bold", "", [], [check(false)], Some(Told::Flipped)).styled_in(&style());
+        let row = View::from(
+            list_row("Bold")
+                .suffix(check(false))
+                .on_press(Told::Flipped),
+        )
+        .styled_in(&style());
         let (_, nodes) = described(row);
         let boxes = with(&nodes, Kind::CheckBox);
         assert_eq!(boxes.len(), 1);

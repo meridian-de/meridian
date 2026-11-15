@@ -15,8 +15,8 @@ use crate::{
     entry::WIDTH as FIELD_WIDTH,
     haptics::Haptic,
     view::{
-        Align, Axis, BoxShadow, Insets, Paint, Side, View, column, empty, entry, gio_icon, icon,
-        label, row, scroll,
+        Align, Axis, BoxShadow, Insets, Kind, Paint, Side, View, column, empty, entry, gio_icon,
+        icon, label, row, scroll,
     },
 };
 
@@ -50,53 +50,130 @@ pub(crate) const MENU_ROW_RADIUS: f32 = 6.0;
 
 #[track_caller]
 fn line<M>(content: View<M>, pressed: Option<M>) -> View<M> {
-    let line = crate::overlay![content.min_size(0.0, ROW).margin(Insets {
+    let line = crate::overlay(Vec::<View<M>>::new());
+    let line = match pressed {
+        Some(pressed) => line.on_press(pressed),
+        None => line,
+    };
+    fill_line(line, content)
+}
+
+fn fill_line<M>(mut line: View<M>, content: View<M>) -> View<M> {
+    line.kind = Kind::Overlay(vec![content.min_size(0.0, ROW).margin(Insets {
         top: ROW_ENDS,
         right: ROW_SIDES,
         bottom: ROW_ENDS,
         left: ROW_SIDES,
-    })];
-    let Some(pressed) = pressed else {
+    })]);
+    if line.handlers.press.is_none() {
         return line;
-    };
+    }
     line.hover_background(paint::LIST_ROW_HOVER)
         .pressed_background(paint::LIST_ROW_PRESSED)
-        .on_press(pressed)
 }
 
-/// A row with its `title`, and its `subtitle` under it unless that is
-/// empty, `prefixes` before them and `suffixes` after; pressed, it tells
-/// `pressed`. The title and subtitle are what they say, never markup.
+/// A row of a list, from [`list_row`]: its title, a subtitle under it, and
+/// views before and after them. Told what to tell as it is pressed, the
+/// whole row is a button; else it holds what is pressed in it under its
+/// title.
+#[must_use]
+pub struct ListRow<M> {
+    line: View<M>,
+    title: String,
+    subtitle: String,
+    prefixes: Vec<View<M>>,
+    suffixes: Vec<View<M>>,
+}
+
+/// A row titled `title`. Its title and subtitle are what they say, never
+/// markup.
 #[track_caller]
-pub fn action_row<M>(
-    title: impl Into<String>,
-    subtitle: impl Into<String>,
-    prefixes: impl IntoIterator<Item = View<M>>,
-    suffixes: impl IntoIterator<Item = View<M>>,
-    pressed: Option<M>,
-) -> View<M> {
-    let (title, subtitle) = (title.into(), subtitle.into());
-    let mut parts: Vec<View<M>> = prefixes
-        .into_iter()
-        .map(|prefix| prefix.align(Align::Center, Align::Center))
-        .collect();
-    parts.push(titles(title.clone(), subtitle.clone()));
-    // One that expands, as a slider does, fills the room it is given.
-    parts.extend(
-        suffixes
+pub fn list_row<M>(title: impl Into<String>) -> ListRow<M> {
+    ListRow {
+        line: crate::overlay(Vec::<View<M>>::new()),
+        title: title.into(),
+        subtitle: String::new(),
+        prefixes: Vec::new(),
+        suffixes: Vec::new(),
+    }
+}
+
+impl<M> ListRow<M> {
+    /// Its subtitle, under its title; none while empty.
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = subtitle.into();
+        self
+    }
+
+    /// A view before its title, after the ones given before.
+    pub fn prefix(mut self, prefix: impl IntoView<M>) -> Self {
+        self.prefixes.push(prefix.into());
+        self
+    }
+
+    /// Views before its title, after the ones given before.
+    pub fn prefixes(mut self, prefixes: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
+        self.prefixes.extend(prefixes.into_iter().map(Into::into));
+        self
+    }
+
+    /// A view after its title, after the ones given before.
+    pub fn suffix(mut self, suffix: impl IntoView<M>) -> Self {
+        self.suffixes.push(suffix.into());
+        self
+    }
+
+    /// Views after its title, after the ones given before.
+    pub fn suffixes(mut self, suffixes: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
+        self.suffixes.extend(suffixes.into_iter().map(Into::into));
+        self
+    }
+}
+
+impl<M> From<ListRow<M>> for View<M> {
+    fn from(list_row: ListRow<M>) -> Self {
+        let ListRow {
+            mut line,
+            title,
+            subtitle,
+            prefixes,
+            suffixes,
+        } = list_row;
+        let mut parts: Vec<View<M>> = prefixes
             .into_iter()
-            .map(|suffix| suffix.align(Align::Fill, Align::Center)),
-    );
-    let pressed_row = pressed.is_some();
-    let line = line(row(parts).spacing(ROW_SPACING).into(), pressed);
-    // A row pressed is a button; one that is not holds what is pressed in
-    // it under its title.
-    let line = if pressed_row {
-        line
-    } else {
-        line.role(Role::Group)
-    };
-    line.accessible_name(title).accessible_description(subtitle)
+            .map(|prefix| prefix.align(Align::Center, Align::Center))
+            .collect();
+        parts.push(titles(title.clone(), subtitle.clone()));
+        // One that expands, as a slider does, fills the room it is given.
+        parts.extend(
+            suffixes
+                .into_iter()
+                .map(|suffix| suffix.align(Align::Fill, Align::Center)),
+        );
+        // A row pressed is a button; one that is not holds what is pressed
+        // in it under its title. What the row was told of itself stands.
+        let pressed = line.handlers.press.is_some();
+        let access = line.handlers.access.get_or_insert_with(Box::default);
+        if access.role.is_none() && !pressed {
+            access.role = Some(Role::Group);
+        }
+        access.name.get_or_insert(title);
+        access.description.get_or_insert(subtitle);
+        fill_line(line, row(parts).spacing(ROW_SPACING).into())
+    }
+}
+
+impl<M> IntoView<M> for ListRow<M> {}
+
+impl<M> Widget for ListRow<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            line: change(self.line),
+            ..self
+        }
+    }
 }
 
 #[track_caller]
@@ -639,7 +716,7 @@ pub fn expander_row<M: Clone>(
     expanded: bool,
     toggled: M,
     enable: Option<(bool, M)>,
-    rows: impl IntoIterator<Item = View<M>>,
+    rows: impl IntoIterator<Item = impl IntoView<M>>,
 ) -> View<M> {
     let enabled = enable.as_ref().is_none_or(|(on, _)| *on);
     let expanded = expanded && enabled;
@@ -667,19 +744,17 @@ pub fn expander_row<M: Clone>(
     } else {
         arrow.into()
     });
-    let header = action_row(
-        title,
-        subtitle,
-        prefixes,
-        suffixes,
-        enabled.then_some(toggled),
-    )
-    .expanded(expanded)
-    .key("header");
+    let header = list_row(title)
+        .subtitle(subtitle)
+        .prefixes(prefixes)
+        .suffixes(suffixes)
+        .on_press_maybe(enabled.then_some(toggled))
+        .expanded(expanded)
+        .key("header");
     if !expanded {
         return crate::column![header].into();
     }
-    let mut parts = vec![header];
+    let mut parts = vec![header.into()];
     for (at, row) in rows.into_iter().enumerate() {
         parts.push(
             empty()
@@ -687,7 +762,11 @@ pub fn expander_row<M: Clone>(
                 .background(paint::LIST_SEPARATOR)
                 .key(("line", at)),
         );
-        parts.push(row.background(Paint::Foreground(NESTED)).key(("row", at)));
+        parts.push(
+            row.into()
+                .background(Paint::Foreground(NESTED))
+                .key(("row", at)),
+        );
     }
     column(parts).into()
 }
@@ -829,7 +908,7 @@ mod tests {
                 .max_width(280.0)
                 .expand_width()
                 .key("slider");
-            let row = super::action_row("Volume", "", [], [slider], None);
+            let row = super::list_row("Volume").suffix(slider);
             let node = drawn(row, width, 60.0);
             let title = keyed(&node, Key::of("titles")).expect("titles").place.width;
             let slider = keyed(&node, Key::of("slider")).expect("slider").place.width;
@@ -845,7 +924,7 @@ mod tests {
         assert!((laid(800.0).1 - 280.0).abs() < 0.5, "no wider than it asks");
 
         let wide = crate::empty::<()>().min_size(280.0, 10.0);
-        let row = super::action_row("Volume", "", [], [wide], None);
+        let row = super::list_row("Volume").suffix(wide);
         let node = drawn(row, 260.0, 60.0);
         let title = keyed(&node, Key::of("titles")).expect("titles").place.width;
         assert!(

@@ -14,9 +14,9 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
     Align, BoxShadow, DropData, DropPhase, Font, Insets, Paint, Placed, Sender, Steps, TOOLBAR,
-    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, action_row, boxed_list,
-    canvas::Point, color_chooser, color_of, column, combo_row, empty, expander_row, hex, icon,
-    label, overlay, paint, parse_hex, picture, preferences_group, preferences_groups, row, slider,
+    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, boxed_list, canvas::Point,
+    color_chooser, color_of, column, combo_row, empty, expander_row, hex, icon, label, list_row,
+    overlay, paint, parse_hex, picture, preferences_group, preferences_groups, row, slider,
     spin_button, style::DISABLED,
 };
 
@@ -527,20 +527,8 @@ impl Appearance {
                     Shown::Expand(SCHEDULE.to_owned(), !expanded),
                     Some((scheduled, enable)),
                     [
-                        action_row(
-                            gettext("From"),
-                            "",
-                            [],
-                            [time(ui, appearance, "dark-style-from")],
-                            None,
-                        ),
-                        action_row(
-                            gettext("Until"),
-                            "",
-                            [],
-                            [time(ui, appearance, "dark-style-until")],
-                            None,
-                        ),
+                        list_row(gettext("From")).suffix(time(ui, appearance, "dark-style-from")),
+                        list_row(gettext("Until")).suffix(time(ui, appearance, "dark-style-until")),
                     ],
                 )
                 .key(SCHEDULE),
@@ -777,14 +765,14 @@ impl Appearance {
                 .row(differ, Shown::Appearance(Message::Differs))
                 .key("differs"),
             position,
-            action_row(
-                gettext("Color"),
-                gettext("Around a picture that does not fill the display, or without one"),
-                [],
-                [swatch],
-                Some(Shown::Appearance(Message::ChooseColor(Chosen::Background))),
-            )
-            .key("color"),
+            list_row(gettext("Color"))
+                .subtitle(gettext(
+                    "Around a picture that does not fill the display, or without one",
+                ))
+                .suffix(swatch)
+                .on_press(Shown::Appearance(Message::ChooseColor(Chosen::Background)))
+                .key("color")
+                .into(),
         ];
         column![
             pictures,
@@ -1053,19 +1041,16 @@ impl Appearance {
             let share = f64::midpoint(doublings, 1.0).clamp(0.0, 1.0) as f32;
             let written = appearance.clone();
             rows.push(dimmed(
-                action_row(
-                    gettext("Animation Speed"),
-                    gettext("From half as fast to twice as fast"),
-                    [],
-                    [slider(share, ui.is_held(SPEED), move |share, held| {
+                list_row(gettext("Animation Speed"))
+                    .subtitle(gettext("From half as fast to twice as fast"))
+                    .suffixes([slider(share, ui.is_held(SPEED), move |share, held| {
                         let speed = 2_f64.powf(f64::from(share) * 2.0 - 1.0);
                         let speed = (speed * 100.0).round() / 100.0;
                         Shown::Slide(written.clone(), SPEED, speed.to_variant(), held)
                     })
-                    .min_size(SCALE, 0.0)],
-                    None,
-                )
-                .key(SPEED),
+                    .min_size(SCALE, 0.0)])
+                    .key(SPEED)
+                    .into(),
             ));
             rows.push(dimmed(choices(
                 ui,
@@ -1365,14 +1350,12 @@ fn gradient_row(
     .accessible_name(gettext("Angle"))
     .align(Align::Center, Align::Center)
     .key("angle");
-    action_row(
-        title,
-        "",
-        [],
-        [swatch(&start, false), swatch(&end, true), angle],
-        None,
-    )
-    .key(key)
+    list_row(title)
+        .suffix(swatch(&start, false))
+        .suffix(swatch(&end, true))
+        .suffix(angle)
+        .key(key)
+        .into()
 }
 
 fn outlined(view: View<Shown>, radius: f32, offset: f32, chosen: bool) -> View<Shown> {
@@ -1395,17 +1378,16 @@ fn share(
     #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
     let share = settings.double(key).clamp(0.0, 1.0) as f32;
     let written = settings.clone();
-    action_row(
-        title,
-        subtitle,
-        [],
-        [slider(share, ui.is_held(key), move |share, held| {
-            Shown::Slide(written.clone(), key, f64::from(share).to_variant(), held)
-        })
-        .min_size(SCALE, 0.0)],
-        None,
-    )
-    .key(key)
+    list_row(title)
+        .subtitle(subtitle)
+        .suffix(
+            slider(share, ui.is_held(key), move |share, held| {
+                Shown::Slide(written.clone(), key, f64::from(share).to_variant(), held)
+            })
+            .min_size(SCALE, 0.0),
+        )
+        .key(key)
+        .into()
 }
 
 fn is_picture(path: &std::path::Path) -> bool {

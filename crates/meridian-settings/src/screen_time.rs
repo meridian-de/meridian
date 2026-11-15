@@ -11,7 +11,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Insets, Paint, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, action_row, alert, boxed_list, column, empty, gio_icon, icon, label, level_bar,
+    WidgetLook, alert, boxed_list, column, empty, gio_icon, icon, label, level_bar, list_row,
     overlay, paint, preferences_group, preferences_groups, row, style::DIM, switch_row,
 };
 
@@ -220,8 +220,7 @@ impl ScreenTime {
             [row(bars)
                 .homogeneous()
                 .spacing(6.0)
-                .margin(Insets::all(WEEK_PADDING))
-                .into()],
+                .margin(Insets::all(WEEK_PADDING))],
         )
     }
 
@@ -282,20 +281,16 @@ fn app_row(app: &str, seconds: u64, share: f32) -> View<Shown> {
     );
     // Uses one neutral color at any duration because bars compare apps, with no alarm meaning.
     let bar = level_bar(share, 1.0).min_size(APP_BAR, 0.0);
-    action_row(
-        name.unwrap_or_else(|| app.to_owned()),
-        "",
-        [icon],
-        [
-            bar,
+    list_row(name.unwrap_or_else(|| app.to_owned()))
+        .prefix(icon)
+        .suffix(bar)
+        .suffix(
             label(describe(seconds))
                 .align(Align::End, Align::Center)
-                .min_size(90.0, 0.0)
-                .into(),
-        ],
-        None,
-    )
-    .key(app.to_owned())
+                .min_size(90.0, 0.0),
+        )
+        .key(app.to_owned())
+        .into()
 }
 
 fn read(file: &Path) -> BTreeMap<String, Day> {

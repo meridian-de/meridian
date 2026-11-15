@@ -8,7 +8,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    action_row, boxed_list, combo_row, entry, entry_row, form_dialog, icon, password_entry,
+    boxed_list, combo_row, entry, entry_row, form_dialog, icon, list_row, password_entry,
     preferences_group, preferences_groups, preferences_page, row, switch,
 };
 
@@ -191,14 +191,9 @@ impl Page for Wifi {
                         false,
                         None,
                         snapshot.known.iter().map(|known| {
-                            action_row(
-                                known.name.clone(),
-                                "",
-                                [],
-                                [self.details_button(known)],
-                                None,
-                            )
-                            .key(known.path.clone())
+                            list_row(known.name.clone())
+                                .suffix(self.details_button(known))
+                                .key(known.path.clone())
                         }),
                     )],
                 )
@@ -235,18 +230,17 @@ impl Wifi {
         if let (true, Some(known)) = (active, known) {
             suffixes.push(self.details_button(&known));
         }
-        action_row(
-            point.ssid.clone(),
-            if active {
+        list_row(point.ssid.clone())
+            .subtitle(if active {
                 gettext("Connected")
             } else {
                 String::new()
-            },
-            [icon(signal_icon(point.strength), 16.0).into()],
-            [row(suffixes).spacing(SUFFIX_SPACING).into()],
-            (!active).then(|| told(Message::Join(Rc::new(point.clone())))),
-        )
-        .key(point.path.clone())
+            })
+            .prefix(icon(signal_icon(point.strength), 16.0))
+            .suffix(row(suffixes).spacing(SUFFIX_SPACING))
+            .on_press_maybe((!active).then(|| told(Message::Join(Rc::new(point.clone())))))
+            .key(point.path.clone())
+            .into()
     }
 
     fn details_button(&self, known: &Known) -> View<Shown> {

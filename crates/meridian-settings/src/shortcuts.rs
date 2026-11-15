@@ -4,8 +4,8 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Font, Insets, Keystroke, Keysym, Modifiers, Sender, View, Weight, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, accelerator, action_row, boxed_list, column, dialog, entry,
-    entry_row, form_dialog, icon, label, preferences_group, preferences_groups, preferences_page,
+    WidgetLayout, WidgetLook, accelerator, boxed_list, column, dialog, entry, entry_row,
+    form_dialog, icon, label, list_row, preferences_group, preferences_groups, preferences_page,
     row,
 };
 
@@ -532,14 +532,12 @@ impl Shortcuts {
 
     fn action_row(&self, index: usize, action: &Action) -> View<Shown> {
         let subtitle = action.subtitle.map(gettext).unwrap_or_default();
-        action_row(
-            gettext(action.title),
-            subtitle,
-            [],
-            [keycaps(&self.accelerators_of(Holder::Action(index)))],
-            Some(Shown::Shortcuts(Message::Record(Holder::Action(index)))),
-        )
-        .key(action.key)
+        list_row(gettext(action.title))
+            .subtitle(subtitle)
+            .suffix(keycaps(&self.accelerators_of(Holder::Action(index))))
+            .on_press(Shown::Shortcuts(Message::Record(Holder::Action(index))))
+            .key(action.key)
+            .into()
     }
 
     fn custom_group(&self) -> View<Shown> {
@@ -553,27 +551,23 @@ impl Shortcuts {
                 } else {
                     shortcut.command.clone()
                 };
-                action_row(
-                    shortcut.title(),
-                    subtitle,
-                    [],
-                    [
-                        keycaps(&self.accelerators_of(Holder::Custom(index))),
-                        row_button(
-                            "document-edit-symbolic",
-                            &gettext("Edit"),
-                            Shown::Shortcuts(Message::Edit(Some(index))),
-                        ),
-                        row_button(
-                            "user-trash-symbolic",
-                            &gettext("Remove"),
-                            Shown::Shortcuts(Message::RemoveCustom(index)),
-                        ),
-                    ],
-                    Some(Shown::Shortcuts(Message::Record(Holder::Custom(index)))),
-                )
-                .key(("custom", index))
+                list_row(shortcut.title())
+                    .subtitle(subtitle)
+                    .suffix(keycaps(&self.accelerators_of(Holder::Custom(index))))
+                    .suffix(row_button(
+                        "document-edit-symbolic",
+                        &gettext("Edit"),
+                        Shown::Shortcuts(Message::Edit(Some(index))),
+                    ))
+                    .suffix(row_button(
+                        "user-trash-symbolic",
+                        &gettext("Remove"),
+                        Shown::Shortcuts(Message::RemoveCustom(index)),
+                    ))
+                    .on_press(Shown::Shortcuts(Message::Record(Holder::Custom(index))))
+                    .key(("custom", index))
             })
+            .map(Into::into)
             .collect();
         let add = flat_button(
             Some("list-add-symbolic"),
@@ -597,22 +591,18 @@ impl Shortcuts {
             .into_iter()
             .enumerate()
             .map(|(index, shortcut)| {
-                action_row(
-                    shortcut.description.clone(),
-                    app_name(&shortcut.app_id),
-                    [],
-                    [
-                        keycaps(&self.accelerators_of(Holder::App(index))),
-                        row_button(
-                            "user-trash-symbolic",
-                            &gettext("Remove"),
-                            Shown::Shortcuts(Message::RemoveApp(index)),
-                        ),
-                    ],
-                    Some(Shown::Shortcuts(Message::Record(Holder::App(index)))),
-                )
-                .key(("app", index))
+                list_row(shortcut.description.clone())
+                    .subtitle(app_name(&shortcut.app_id))
+                    .suffix(keycaps(&self.accelerators_of(Holder::App(index))))
+                    .suffix(row_button(
+                        "user-trash-symbolic",
+                        &gettext("Remove"),
+                        Shown::Shortcuts(Message::RemoveApp(index)),
+                    ))
+                    .on_press(Shown::Shortcuts(Message::Record(Holder::App(index))))
+                    .key(("app", index))
             })
+            .map(Into::into)
             .collect();
         (!rows.is_empty()).then(|| {
             preferences_group(

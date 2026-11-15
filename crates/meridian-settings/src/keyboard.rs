@@ -12,7 +12,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, View, Widget, WidgetInput, WidgetLayout,
-    WidgetLook, action_row, boxed_list, column, dialog, expander_row, label, overlay,
+    WidgetLook, boxed_list, column, dialog, expander_row, label, list_row, overlay,
     preferences_group, preferences_groups, scroll, search_entry, slider,
 };
 use serde::Deserialize;
@@ -106,14 +106,10 @@ impl Keyboard {
         let change = |change: Edit| Shown::Keyboard(Message::Change(shown, change));
         let mut rows: Vec<View<Shown>> = if sources.is_empty() {
             vec![
-                action_row(
-                    gettext("System Default"),
-                    gettext("The layout the session was started with"),
-                    [],
-                    [],
-                    None,
-                )
-                .key("default"),
+                list_row(gettext("System Default"))
+                    .subtitle(gettext("The layout the session was started with"))
+                    .key("default")
+                    .into(),
             ]
         } else {
             sources
@@ -135,8 +131,11 @@ impl Keyboard {
                             sources.remove(index);
                         })),
                     ));
-                    action_row(self.describe(source), "", [], suffixes, None).key(source.clone())
+                    list_row(self.describe(source))
+                        .suffixes(suffixes)
+                        .key(source.clone())
                 })
+                .map(Into::into)
                 .collect()
         };
         rows.push(
@@ -367,18 +366,13 @@ fn own_words_group(keyboard: &gio::Settings) -> Option<View<Shown>> {
         return None;
     }
     let rows = words.into_iter().map(|word| {
-        action_row(
-            word.clone(),
-            "",
-            [],
-            [row_button(
+        list_row(word.clone())
+            .suffix(row_button(
                 "list-remove-symbolic",
                 &gettext("Remove"),
                 Shown::Keyboard(Message::Forget(word.clone())),
-            )],
-            None,
-        )
-        .key(word)
+            ))
+            .key(word)
     });
     Some(
         group(
@@ -414,25 +408,23 @@ fn milliseconds(
     #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
     let share = share.clamp(0.0, 1.0) as f32;
     let written = settings.clone();
-    action_row(
-        title,
-        "",
-        [],
-        [slider(share, ui.is_held(key), move |share, held| {
-            let share = f64::from(share);
-            let share = if inverted { 1.0 - share } else { share };
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "milliseconds within the slider's range"
-            )]
-            let value = (lower + share * (upper - lower)).round() as u32;
-            Shown::Slide(written.clone(), key, value.to_variant(), held)
-        })
-        .min_size(SCALE, 0.0)],
-        None,
-    )
-    .key(key)
+    list_row(title)
+        .suffix(
+            slider(share, ui.is_held(key), move |share, held| {
+                let share = f64::from(share);
+                let share = if inverted { 1.0 - share } else { share };
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "milliseconds within the slider's range"
+                )]
+                let value = (lower + share * (upper - lower)).round() as u32;
+                Shown::Slide(written.clone(), key, value.to_variant(), held)
+            })
+            .min_size(SCALE, 0.0),
+        )
+        .key(key)
+        .into()
 }
 
 #[derive(Deserialize)]

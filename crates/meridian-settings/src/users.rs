@@ -10,9 +10,9 @@ use std::{path::PathBuf, rc::Rc};
 use meridian_dm::pin;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Align, Answer, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    action_row, alert, avatar, boxed_list, entry, entry_row, form_dialog, password_entry,
-    preferences_group, preferences_groups, preferences_page, switch, switch_row,
+    Align, Answer, Secret, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, alert,
+    avatar, boxed_list, entry, entry_row, form_dialog, list_row, password_entry, preferences_group,
+    preferences_groups, preferences_page, switch, switch_row,
 };
 use zeroize::Zeroizing;
 
@@ -557,14 +557,12 @@ impl Users {
             Kept::Reading => return Vec::new(),
             Kept::Unkept => {
                 return vec![
-                    action_row(
-                        gettext("PIN"),
-                        gettext("Meridian's login manager keeps PINs, and it is not running"),
-                        [],
-                        [],
-                        None,
-                    )
-                    .key("unkept"),
+                    list_row(gettext("PIN"))
+                        .subtitle(gettext(
+                            "Meridian's login manager keeps PINs, and it is not running",
+                        ))
+                        .key("unkept")
+                        .into(),
                 ];
             }
             Kept::Known { length, left } => (length, left),
@@ -586,25 +584,20 @@ impl Users {
             )
         };
         vec![
-            action_row(
-                gettext("PIN"),
-                about,
-                [],
-                [
-                    row_button(
-                        "document-edit-symbolic",
-                        &gettext("Change PIN"),
-                        told(Message::Ask(Asked::Set)),
-                    ),
-                    row_button(
-                        "user-trash-symbolic",
-                        &gettext("Remove PIN"),
-                        told(Message::Ask(Asked::Remove)),
-                    ),
-                ],
-                None,
-            )
-            .key("kept"),
+            list_row(gettext("PIN"))
+                .subtitle(about)
+                .suffix(row_button(
+                    "document-edit-symbolic",
+                    &gettext("Change PIN"),
+                    told(Message::Ask(Asked::Set)),
+                ))
+                .suffix(row_button(
+                    "user-trash-symbolic",
+                    &gettext("Remove PIN"),
+                    told(Message::Ask(Asked::Remove)),
+                ))
+                .key("kept")
+                .into(),
         ]
     }
 
@@ -643,14 +636,12 @@ impl Users {
             }
         }
         let mut rows = vec![
-            action_row(
-                name.to_owned(),
-                shown_login.to_owned(),
-                [avatar(AVATAR, name, picture.map(PathBuf::as_path))],
-                buttons,
-                None,
-            )
-            .key("account"),
+            list_row(name.to_owned())
+                .subtitle(shown_login.to_owned())
+                .prefix(avatar(AVATAR, name, picture.map(PathBuf::as_path)))
+                .suffixes(buttons)
+                .key("account")
+                .into(),
         ];
         if let Some(own) = self.own() {
             rows.push(text_row(ui, NAME, gettext("Name"), &own.name, |name| {
@@ -692,26 +683,22 @@ impl Users {
                         !account.administrator,
                     )))
                     .key("administrator");
-                action_row(
-                    account.name.clone(),
-                    subtitle,
-                    [avatar(
+                list_row(account.name.clone())
+                    .subtitle(subtitle)
+                    .prefix(avatar(
                         SMALL_AVATAR,
                         &account.name,
                         account.picture.as_deref(),
-                    )],
-                    [
-                        administrator,
-                        row_button(
-                            "user-trash-symbolic",
-                            &gettext("Remove Account"),
-                            told(Message::Remove(account.path.clone())),
-                        ),
-                    ],
-                    None,
-                )
-                .key(account.path.clone())
+                    ))
+                    .suffix(administrator)
+                    .suffix(row_button(
+                        "user-trash-symbolic",
+                        &gettext("Remove Account"),
+                        told(Message::Remove(account.path.clone())),
+                    ))
+                    .key(account.path.clone())
             })
+            .map(Into::into)
             .collect();
         rows.push(
             button_row(

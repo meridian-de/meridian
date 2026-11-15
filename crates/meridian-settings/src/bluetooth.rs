@@ -8,8 +8,8 @@ use std::{collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, action_row, boxed_list,
-    dialog, icon, preferences_group, preferences_groups, preferences_page, switch, switch_row,
+    Align, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, boxed_list, dialog, icon,
+    list_row, preferences_group, preferences_groups, preferences_page, switch, switch_row,
 };
 
 use crate::{
@@ -415,32 +415,29 @@ impl Bluetooth {
                 (false, _) => gettext("Not Connected"),
             }
         });
-        action_row(
-            device.name.clone(),
-            subtitle,
-            [device_icon(device)],
-            [row_button(
+        list_row(device.name.clone())
+            .subtitle(subtitle)
+            .prefix(device_icon(device))
+            .suffix(row_button(
                 "view-more-symbolic",
                 &gettext("Details"),
                 told(Message::Details(device.path.clone())),
-            )],
-            Some(told(Message::Connect(
+            ))
+            .on_press(told(Message::Connect(
                 device.path.clone(),
                 !device.connected,
-            ))),
-        )
-        .key(device.path.clone())
+            )))
+            .key(device.path.clone())
+            .into()
     }
 
     fn nearby_row(&self, device: &Device) -> View<Shown> {
-        action_row(
-            device.name.clone(),
-            self.doing.get(&device.path).cloned().unwrap_or_default(),
-            [device_icon(device)],
-            [],
-            Some(told(Message::Pair(device.path.clone()))),
-        )
-        .key(device.path.clone())
+        list_row(device.name.clone())
+            .subtitle(self.doing.get(&device.path).cloned().unwrap_or_default())
+            .prefix(device_icon(device))
+            .on_press(told(Message::Pair(device.path.clone())))
+            .key(device.path.clone())
+            .into()
     }
 }
 

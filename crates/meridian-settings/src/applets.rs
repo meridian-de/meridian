@@ -16,8 +16,8 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Drag, DragPhase, Insets, MenuItem, Paint, Placed, Secret, Sender, Side, Spring,
     Steps, Timer, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion,
-    action_row, boxed_list, color_chooser, column, combo_row, dialog, empty, entry, entry_row, hex,
-    icon, label, menu, overlay, paint, parse_hex, picture, preferences_group, preferences_page,
+    boxed_list, color_chooser, column, combo_row, dialog, empty, entry, entry_row, hex, icon,
+    label, list_row, menu, overlay, paint, parse_hex, picture, preferences_group, preferences_page,
     row, spin_row, style::DISABLED, switch_row, toggle_group,
 };
 
@@ -1171,7 +1171,11 @@ impl Applets {
             &gettext("Remove"),
             self.told(Message::Remove(instance.to_owned())),
         );
-        let row = action_row(title, subtitle, prefixes, [more, remove], None);
+        let row = list_row(title)
+            .subtitle(subtitle)
+            .prefixes(prefixes)
+            .suffix(more)
+            .suffix(remove);
         let (owner, placed) = (self.owner, instance.to_owned());
         let row = if editable {
             row.on_placed(move |spot| Shown::Applets(owner, Message::Row(placed.clone(), spot)))
@@ -1179,7 +1183,7 @@ impl Applets {
         } else {
             row.enabled(false).opacity(DISABLED)
         };
-        row.key(instance.to_owned())
+        row.key(instance.to_owned()).into()
     }
 
     /// The programs approved to run, each with Revoke; none while there
@@ -1223,7 +1227,11 @@ impl Applets {
                 &revoke,
                 self.told(Message::Revoke(id.clone())),
             );
-            action_row(name, from, [applet_icon(&icon_name)], [button], None).key(id)
+            list_row(name)
+                .subtitle(from)
+                .prefix(applet_icon(&icon_name))
+                .suffix(button)
+                .key(id)
         });
         Some(
             preferences_group(
@@ -1392,14 +1400,12 @@ impl Applets {
                 _ => offered.description.clone(),
             };
             let picked = Message::Picked(offered.id.clone(), offered.source().map(str::to_owned));
-            let row = action_row(
-                offered.name.clone(),
-                subtitle,
-                [applet_icon(&offered.icon)],
-                [],
-                (!taken).then(|| self.told(picked)),
-            );
-            if taken { row.opacity(DISABLED) } else { row }.key((&offered.id, offered.source()))
+            let row = list_row(offered.name.clone())
+                .subtitle(subtitle)
+                .prefix(applet_icon(&offered.icon))
+                .on_press_maybe((!taken).then(|| self.told(picked)));
+            let row = if taken { row.opacity(DISABLED) } else { row };
+            View::from(row.key((&offered.id, offered.source())))
         });
         // Listed for their authors to see why, and not to be picked.
         let unreadable = self.unreadable.iter().map(|unreadable| {
@@ -1409,14 +1415,11 @@ impl Applets {
                 |name| name.to_string_lossy().into_owned(),
             );
             let warning = icon("dialog-warning-symbolic", 16.0).foreground(paint::WARNING_TEXT);
-            action_row(
-                name,
-                unread_because(&unreadable.error),
-                [warning.into()],
-                [],
-                None,
-            )
-            .key(("unreadable", folder.display().to_string()))
+            list_row(name)
+                .subtitle(unread_because(&unreadable.error))
+                .prefix(warning)
+                .key(("unreadable", folder.display().to_string()))
+                .into()
         });
         let rows: Vec<View<Shown>> = rows.chain(unreadable).collect();
         let content =
@@ -1588,13 +1591,10 @@ impl Applets {
                     .background(color.map_or([0.0; 4], meridian_toolkit::color_of))
                     .border(1.0, Paint::Foreground(0.15))
                     .align(Align::Center, Align::Center);
-                action_row(
-                    setting.name.clone(),
-                    "",
-                    [],
-                    [swatch],
-                    Some(self.told(Message::Color(instance.clone(), key.clone()))),
-                )
+                list_row(setting.name.clone())
+                    .suffix(swatch)
+                    .on_press(self.told(Message::Color(instance.clone(), key.clone())))
+                    .into()
             }
             SettingKind::File { folder, filters } => {
                 let (sender, title) = (self.sender.clone(), setting.name.clone());
@@ -1629,7 +1629,11 @@ impl Applets {
                         }
                     });
                 }));
-                action_row(setting.name.clone(), text, [], clear, Some(pressed))
+                list_row(setting.name.clone())
+                    .subtitle(text)
+                    .suffixes(clear)
+                    .on_press(pressed)
+                    .into()
             }
             SettingKind::Secret => {
                 let described = if text.is_empty() {
@@ -1645,13 +1649,11 @@ impl Applets {
                     )
                 });
                 let asked = Message::AskSecret(instance.clone(), key.clone(), setting.name.clone());
-                action_row(
-                    setting.name.clone(),
-                    described,
-                    [],
-                    clear,
-                    Some(self.told(asked)),
-                )
+                list_row(setting.name.clone())
+                    .subtitle(described)
+                    .suffixes(clear)
+                    .on_press(self.told(asked))
+                    .into()
             }
             SettingKind::TimeZone => {
                 let described = if text.is_empty() {
@@ -1666,13 +1668,11 @@ impl Applets {
                         set("".to_variant()),
                     )
                 });
-                action_row(
-                    setting.name.clone(),
-                    described,
-                    [],
-                    local,
-                    Some(self.told(Message::Zones(instance.clone(), key.clone()))),
-                )
+                list_row(setting.name.clone())
+                    .subtitle(described)
+                    .suffixes(local)
+                    .on_press(self.told(Message::Zones(instance.clone(), key.clone())))
+                    .into()
             }
         };
         row.key(key)
@@ -1923,14 +1923,11 @@ pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
         .on_press(choose)
         .align(Align::Center, Align::Center)
         .key("choose");
-    action_row(
-        gettext("Icon"),
-        "",
-        [],
-        [toggle_group(toggles, chosen).key("icons"), choose],
-        None,
-    )
-    .key("launcher-icon")
+    list_row(gettext("Icon"))
+        .suffix(toggle_group(toggles, chosen).key("icons"))
+        .suffix(choose)
+        .key("launcher-icon")
+        .into()
 }
 
 #[cfg(test)]
