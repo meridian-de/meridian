@@ -402,7 +402,7 @@ impl Sound {
         )
         .min_size(SLIDER_LEAST, 0.0)
         .max_width(VOLUME)
-        .expand(true, false);
+        .expand_width();
         rows.push(
             action_row(
                 gettext("Volume"),
@@ -474,7 +474,7 @@ impl Sound {
                         })
                         .min_size(SLIDER_LEAST, 0.0)
                         .max_width(BALANCE)
-                        .expand(true, false),
+                        .expand_width(),
                         side(gettext("Right")),
                     ]
                     .spacing(6.0)
@@ -688,7 +688,7 @@ impl Sound {
                 label(device)
                     .ellipsize()
                     .align(Align::Start, Align::Center)
-                    .expand(true, false),
+                    .expand_width(),
                 icon("pan-down-symbolic", 16.0).align(Align::Center, Align::Center),
             ]
             .spacing(6.0)

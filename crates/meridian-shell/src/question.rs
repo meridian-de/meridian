@@ -383,7 +383,7 @@ impl Card {
         .on_submit(entered)
         .autofocus()
         .align(Align::Fill, Align::Center)
-        .expand(true, false)
+        .expand_width()
         .key("entry");
         // It takes no focus, so that the typing stays with the field.
         let peek = matches!(self.question.typed, Typed::Password | Typed::Pin(_)).then(|| {

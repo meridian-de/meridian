@@ -441,7 +441,7 @@ pub fn zones_dialog(
     };
     let content = column![
         search_entry(search, gettext("Search for a city or region"), searched).key("search"),
-        list.expand(true, true).key("list"),
+        list.expand().key("list"),
     ]
     .spacing(6.0)
     .margin(Insets::all(6.0))
@@ -466,7 +466,7 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
         label(title)
             .font(meridian_toolkit::HEADING_FONT)
             .align(Align::Center, Align::Center)
-            .expand(true, false),
+            .expand_width(),
         turn("go-next-symbolic", 1),
     ];
     let first = glib::DateTime::from_local(chosen.year, chosen.month, 1, 0, 0, 0.0).ok();

@@ -559,7 +559,7 @@ impl<M: Clone + 'static> Playback<M> {
         let times = row![
             label(time(now))
                 .font(TIMES_FONT)
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Start, Align::Center),
             label(remaining)
                 .font(TIMES_FONT)

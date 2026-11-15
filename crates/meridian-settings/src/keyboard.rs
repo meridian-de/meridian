@@ -339,7 +339,7 @@ impl Page for Keyboard {
                 Shown::Keyboard(Message::Search(text))
             })
             .key("search"),
-            scroll(Axis::Down, list).expand(true, true).key("list"),
+            scroll(Axis::Down, list).expand().key("list"),
         ]
         .spacing(6.0)
         .margin(Insets::all(6.0))

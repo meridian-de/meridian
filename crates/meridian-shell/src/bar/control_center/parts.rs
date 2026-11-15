@@ -81,7 +81,7 @@ pub(super) fn page<M: Clone + 'static>(
         label(title)
             .font(PAGE_TITLE_FONT)
             .ellipsize()
-            .expand(true, false)
+            .expand_width()
             .align(Align::Start, Align::Center)
             .into(),
     ];
@@ -100,7 +100,7 @@ pub(super) fn heading<M: 'static>(text: &str, end: Option<View<M>>) -> View<M> {
             .font(HEADING_FONT)
             .opacity(HEADING_OPACITY)
             .ellipsize()
-            .expand(true, false)
+            .expand_width()
             .align(Align::Start, Align::Center),
         ..end,
     ]
@@ -125,7 +125,7 @@ pub(super) fn choice<M: Clone + 'static>(
         label(text)
             .font(CHOICE_FONT)
             .ellipsize()
-            .expand(true, false)
+            .expand_width()
             .align(Align::Start, Align::Center)
             .into(),
     );

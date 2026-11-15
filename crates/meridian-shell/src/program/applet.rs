@@ -365,7 +365,7 @@ impl<M: Clone + 'static> Applet<M> {
             let mut heading: Vec<View<_>> = vec![
                 label(title.unwrap_or_default())
                     .font(HEADING_FONT)
-                    .expand(true, false)
+                    .expand_width()
                     .align(Align::Start, Align::Center)
                     .into(),
             ];
@@ -489,9 +489,7 @@ impl<M: Clone + 'static> Applet<M> {
                     .into(),
             ),
         }
-        shown.push(
-            words(text(part, "title"), title_font, text(part, "subtitle")).expand(true, false),
-        );
+        shown.push(words(text(part, "title"), title_font, text(part, "subtitle")).expand_width());
         if let Some(value) = part.get("value").and_then(Value::as_str) {
             let mut value = label(value)
                 .font(VALUE_FONT)

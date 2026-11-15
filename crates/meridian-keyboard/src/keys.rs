@@ -681,10 +681,10 @@ impl Keys {
         });
         let keys = grid(cells)
             .grid_homogeneous(true, true)
-            .expand(true, true)
+            .expand()
             .key("keys");
         overlay![keys, ..self.trail(style)]
-            .expand(true, true)
+            .expand()
             .on_touch(|touch| Some(Message::Finger(touch)))
             .touch_haptic(|touch| (touch.phase == Phase::Down).then_some(Haptic::Key))
     }
@@ -699,8 +699,12 @@ impl Keys {
         };
         let pages = self
             .pages(style, row_height)
-            .min_size(width, row_height * rows)
-            .expand(expand, false);
+            .min_size(width, row_height * rows);
+        let pages = if expand {
+            pages.expand_width()
+        } else {
+            pages.no_expand()
+        };
         let keys = if self.mode == Mode::OneHanded {
             let side = self.side_view();
             match self.one_handed_side {

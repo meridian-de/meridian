@@ -854,7 +854,7 @@ pub(super) fn titled(title: &str, subtitle: Option<&str>) -> View<Message> {
         );
     }
     column(lines)
-        .expand(true, false)
+        .expand_width()
         .align(Align::Fill, Align::Center)
         .into()
 }

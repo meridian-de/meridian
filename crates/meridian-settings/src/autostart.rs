@@ -258,7 +258,7 @@ impl Page for Autostart {
                     label(app.display_name().to_string())
                         .ellipsize()
                         .align(Align::Start, Align::Center)
-                        .expand(true, false),
+                        .expand_width(),
                 ]
                 .spacing(12.0)
                 .margin(Insets {
@@ -283,7 +283,7 @@ impl Page for Autostart {
                 Shown::Autostart(Message::Search(text))
             })
             .key("search"),
-            scroll(Axis::Down, list).expand(true, true).key("list"),
+            scroll(Axis::Down, list).expand().key("list"),
         ]
         .spacing(6.0)
         .margin(Insets::all(6.0))

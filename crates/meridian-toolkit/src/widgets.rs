@@ -8,7 +8,7 @@ use meridian_motion::Spring;
 
 use crate::{
     entry::Secret,
-    view::{Paint, View, Widget},
+    view::{Insets, Length, Paint, View, Widget},
 };
 
 macro_rules! widget {
@@ -84,9 +84,17 @@ widget!(
 );
 
 impl<M> Row<M> {
+    /// Room between its edges and its views: `padding(12)` on every side,
+    /// `padding(Insets::y(8))` above and below.
+    pub fn padding(self, padding: impl Into<Insets>) -> Self {
+        let mut view = self.0;
+        view.layout.padding = padding.into();
+        Self(view)
+    }
+
     /// Room between its views.
-    pub fn spacing(self, spacing: f32) -> Self {
-        Self(self.0.spacing(spacing))
+    pub fn spacing(self, spacing: impl Into<Length>) -> Self {
+        Self(self.0.spacing(spacing.into().0))
     }
 
     /// Its views each as wide as the widest.
@@ -96,9 +104,17 @@ impl<M> Row<M> {
 }
 
 impl<M> Column<M> {
+    /// Room between its edges and its views: `padding(12)` on every side,
+    /// `padding(Insets::y(8))` above and below.
+    pub fn padding(self, padding: impl Into<Insets>) -> Self {
+        let mut view = self.0;
+        view.layout.padding = padding.into();
+        Self(view)
+    }
+
     /// Room between its views.
-    pub fn spacing(self, spacing: f32) -> Self {
-        Self(self.0.spacing(spacing))
+    pub fn spacing(self, spacing: impl Into<Length>) -> Self {
+        Self(self.0.spacing(spacing.into().0))
     }
 
     /// Its views each as tall as the tallest.
@@ -108,14 +124,22 @@ impl<M> Column<M> {
 }
 
 impl<M> Grid<M> {
+    /// Room between its edges and its views: `padding(12)` on every side,
+    /// `padding(Insets::y(8))` above and below.
+    pub fn padding(self, padding: impl Into<Insets>) -> Self {
+        let mut view = self.0;
+        view.layout.padding = padding.into();
+        Self(view)
+    }
+
     /// Room between its columns and between its rows.
-    pub fn spacing(self, spacing: f32) -> Self {
-        Self(self.0.spacing(spacing))
+    pub fn spacing(self, spacing: impl Into<Length>) -> Self {
+        Self(self.0.spacing(spacing.into().0))
     }
 
     /// Room between its columns, and between its rows.
-    pub fn grid_spacing(self, columns: f32, rows: f32) -> Self {
-        Self(self.0.grid_spacing(columns, rows))
+    pub fn grid_spacing(self, columns: impl Into<Length>, rows: impl Into<Length>) -> Self {
+        Self(self.0.grid_spacing(columns.into().0, rows.into().0))
     }
 
     /// Its columns each as wide as the widest, and its rows as tall as the
@@ -132,26 +156,34 @@ impl<M> Grid<M> {
 }
 
 impl<M> Columns<M> {
+    /// Room between its edges and its views: `padding(12)` on every side,
+    /// `padding(Insets::y(8))` above and below.
+    pub fn padding(self, padding: impl Into<Insets>) -> Self {
+        let mut view = self.0;
+        view.layout.padding = padding.into();
+        Self(view)
+    }
+
     /// Room between its columns and between the views in each.
-    pub fn spacing(self, spacing: f32) -> Self {
-        Self(self.0.spacing(spacing))
+    pub fn spacing(self, spacing: impl Into<Length>) -> Self {
+        Self(self.0.spacing(spacing.into().0))
     }
 
     /// Room between its columns, and between the views in each.
-    pub fn grid_spacing(self, columns: f32, views: f32) -> Self {
-        Self(self.0.grid_spacing(columns, views))
+    pub fn grid_spacing(self, columns: impl Into<Length>, views: impl Into<Length>) -> Self {
+        Self(self.0.grid_spacing(columns.into().0, views.into().0))
     }
 }
 
 impl<M> LazyGrid<M> {
     /// Room between its columns and between its rows.
-    pub fn spacing(self, spacing: f32) -> Self {
-        Self(self.0.spacing(spacing))
+    pub fn spacing(self, spacing: impl Into<Length>) -> Self {
+        Self(self.0.spacing(spacing.into().0))
     }
 
     /// Room between its columns, and between its rows.
-    pub fn grid_spacing(self, columns: f32, rows: f32) -> Self {
-        Self(self.0.grid_spacing(columns, rows))
+    pub fn grid_spacing(self, columns: impl Into<Length>, rows: impl Into<Length>) -> Self {
+        Self(self.0.grid_spacing(columns.into().0, rows.into().0))
     }
 
     /// Its columns as many as fit, between `least` and `most`, its cells
@@ -203,6 +235,14 @@ impl<M> Carousel<M> {
 }
 
 impl<M> Stack<M> {
+    /// Room between its edges and its views: `padding(12)` on every side,
+    /// `padding(Insets::y(8))` above and below.
+    pub fn padding(self, padding: impl Into<Insets>) -> Self {
+        let mut view = self.0;
+        view.layout.padding = padding.into();
+        Self(view)
+    }
+
     /// The view shown fading in on `spring` as the one it replaces fades
     /// out, whether that is hidden or taken off it.
     pub fn crossfade(self, spring: Spring) -> Self {

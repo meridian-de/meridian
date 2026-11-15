@@ -87,7 +87,7 @@ impl AddressBook {
                 .margin(Insets::all(12.0))
                 .align(Align::Fill, Align::Start),
         )
-        .expand(true, true)
+        .expand()
         .into()
     }
 }

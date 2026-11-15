@@ -419,7 +419,7 @@ fn field(query: &str) -> View<Message> {
                 _ => None,
             }
         })
-        .expand(true, false)
+        .expand_width()
         .align(Align::Fill, Align::Center);
     overlay![
         row![

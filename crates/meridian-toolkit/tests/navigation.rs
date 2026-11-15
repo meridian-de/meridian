@@ -44,7 +44,7 @@ impl Component for Stacked {
     fn view(&self, _: &Context) -> Vec<Surface<usize>> {
         let stacked = COLORS[..self.depth]
             .iter()
-            .map(|&color| empty().background(color).expand(true, true));
+            .map(|&color| empty().background(color).expand());
         vec![layer("stack", options(), navigation(stacked, |left| left))]
     }
 }

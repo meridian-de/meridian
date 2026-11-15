@@ -102,7 +102,7 @@ impl Keys {
                 Message::Tool(Tool::ExtraKeys),
                 self.extras.keys,
             ),
-            empty().expand(true, false),
+            empty().expand_width(),
             tool(
                 "view-pin-symbolic",
                 gettext("Keep Up"),
@@ -120,7 +120,7 @@ impl Keys {
         .key(Bar::Tools);
         let resizing = row![
             worded(&gettext("Reset"), Message::Resize(Resize::Reset), false),
-            empty().expand(true, false),
+            empty().expand_width(),
             worded(&gettext("Done"), Message::Resize(Resize::Done), true),
         ]
         .spacing(TOOL_SPACING)
@@ -206,7 +206,7 @@ impl Keys {
         ]
         .spacing(12.0)
         .align(Align::Center, Align::Center)
-        .expand(true, true)
+        .expand()
         .into()
     }
 }

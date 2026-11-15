@@ -5394,8 +5394,8 @@ impl Component for GlassOverHalves {
             });
         let content = overlay![
             row![
-                empty().background(RED).expand(true, true),
-                empty().background(BLUE).expand(true, true),
+                empty().background(RED).expand(),
+                empty().background(BLUE).expand(),
             ],
             pane,
         ];

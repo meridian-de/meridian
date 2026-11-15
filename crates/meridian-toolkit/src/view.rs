@@ -127,12 +127,85 @@ pub struct Insets {
 }
 
 impl Insets {
-    pub fn all(each: f32) -> Self {
+    /// The same room on every side.
+    pub fn all(each: impl Into<Length>) -> Self {
+        let each = each.into().0;
         Self {
             top: each,
             right: each,
             bottom: each,
             left: each,
+        }
+    }
+
+    /// Room on each side, clockwise from the top.
+    pub fn new(
+        top: impl Into<Length>,
+        right: impl Into<Length>,
+        bottom: impl Into<Length>,
+        left: impl Into<Length>,
+    ) -> Self {
+        Self {
+            top: top.into().0,
+            right: right.into().0,
+            bottom: bottom.into().0,
+            left: left.into().0,
+        }
+    }
+
+    /// Room on the left and the right.
+    pub fn x(each: impl Into<Length>) -> Self {
+        let each = each.into().0;
+        Self {
+            right: each,
+            left: each,
+            ..Self::default()
+        }
+    }
+
+    /// Room above and below.
+    pub fn y(each: impl Into<Length>) -> Self {
+        let each = each.into().0;
+        Self {
+            top: each,
+            bottom: each,
+            ..Self::default()
+        }
+    }
+
+    /// It with `top` above.
+    #[must_use]
+    pub fn top(self, top: impl Into<Length>) -> Self {
+        Self {
+            top: top.into().0,
+            ..self
+        }
+    }
+
+    /// It with `right` on the right.
+    #[must_use]
+    pub fn right(self, right: impl Into<Length>) -> Self {
+        Self {
+            right: right.into().0,
+            ..self
+        }
+    }
+
+    /// It with `bottom` below.
+    #[must_use]
+    pub fn bottom(self, bottom: impl Into<Length>) -> Self {
+        Self {
+            bottom: bottom.into().0,
+            ..self
+        }
+    }
+
+    /// It with `left` on the left.
+    #[must_use]
+    pub fn left(self, left: impl Into<Length>) -> Self {
+        Self {
+            left: left.into().0,
+            ..self
         }
     }
 
@@ -144,9 +217,51 @@ impl Insets {
     }
 }
 
+macro_rules! insets_from {
+    ($($number:ty),*) => {$(
+        impl From<$number> for Insets {
+            fn from(each: $number) -> Self {
+                Self::all(each)
+            }
+        }
+    )*};
+}
+
+insets_from!(Length, f32, f64, i32, u32);
+
+/// A length in logical pixels, given as a whole number or a fraction:
+/// `spacing(12)` and `spacing(12.5)` both take one.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Default)]
+pub struct Length(pub f32);
+
+impl From<f32> for Length {
+    fn from(pixels: f32) -> Self {
+        Self(pixels)
+    }
+}
+
+impl From<f64> for Length {
+    fn from(pixels: f64) -> Self {
+        Self(pixels as f32)
+    }
+}
+
+impl From<i32> for Length {
+    fn from(pixels: i32) -> Self {
+        Self(pixels as f32)
+    }
+}
+
+impl From<u32> for Length {
+    fn from(pixels: u32) -> Self {
+        Self(pixels as f32)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Layout {
     pub(crate) margin: Insets,
+    pub(crate) padding: Insets,
     pub(crate) align: [Align; 2],
     pub(crate) expand: [Option<bool>; 2],
     pub(crate) least: [f32; 2],
@@ -1277,7 +1392,12 @@ pub fn stack<M>(
 /// `wide`: a part that takes another shape on a phone or in a narrow
 /// window.
 #[track_caller]
-pub fn responsive<M>(below: f32, narrow: impl Into<View<M>>, wide: impl Into<View<M>>) -> View<M> {
+pub fn responsive<M>(
+    below: impl Into<Length>,
+    narrow: impl Into<View<M>>,
+    wide: impl Into<View<M>>,
+) -> View<M> {
+    let below = below.into().0;
     view(Kind::Stack(Stack {
         shown: Key::of(WIDE),
         narrow: Some(below),
@@ -1345,7 +1465,8 @@ pub fn lazy_grid<M, W: Into<View<M>>>(
 
 /// The icon theme's icon `name`, `size` logical pixels square.
 #[track_caller]
-pub fn icon<M>(name: impl Into<String>, size: f32) -> widgets::Icon<M> {
+pub fn icon<M>(name: impl Into<String>, size: impl Into<Length>) -> widgets::Icon<M> {
+    let size = size.into().0;
     themed_icon([name.into()], size)
 }
 
@@ -1353,7 +1474,11 @@ pub fn icon<M>(name: impl Into<String>, size: f32) -> widgets::Icon<M> {
 /// type names its own icon and then more generic ones, `size` logical
 /// pixels square.
 #[track_caller]
-pub fn themed_icon<M>(names: impl IntoIterator<Item = String>, size: f32) -> widgets::Icon<M> {
+pub fn themed_icon<M>(
+    names: impl IntoIterator<Item = String>,
+    size: impl Into<Length>,
+) -> widgets::Icon<M> {
+    let size = size.into().0;
     widgets::Icon(view(Kind::Icon(Icon {
         // A name no icon theme has would be refused with the client.
         names: names
@@ -1369,8 +1494,9 @@ pub fn themed_icon<M>(names: impl IntoIterator<Item = String>, size: f32) -> wid
 /// `icon` as a view `size` pixels square: the icon theme's by the first
 /// of its names it has, or the picture in its file.
 #[track_caller]
-pub fn gio_icon<M>(icon: &gio::Icon, size: f32) -> View<M> {
+pub fn gio_icon<M>(icon: &gio::Icon, size: impl Into<Length>) -> View<M> {
     use gio::prelude::*;
+    let size = size.into().0;
     if let Some(path) = icon
         .downcast_ref::<gio::FileIcon>()
         .and_then(|icon| icon.file().path())
@@ -1432,7 +1558,8 @@ pub fn path<M>(segments: Vec<Segment>, trace: Trace) -> View<M> {
 /// that, faded at the ends it runs past, and sliding to its end and back,
 /// waiting a while at each, as a line too long for its room does.
 #[track_caller]
-pub fn marquee<M>(content: impl Into<View<M>>, widest: f32) -> View<M> {
+pub fn marquee<M>(content: impl Into<View<M>>, widest: impl Into<Length>) -> View<M> {
+    let widest = widest.into().0;
     view(Kind::Marquee(Box::new(content.into()), widest))
 }
 
@@ -1804,8 +1931,11 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
+    /// Room around it, inside what it is laid out in: `margin(12)` on
+    /// every side, `margin(Insets::x(12).bottom(6))` on some.
     #[must_use]
-    fn margin(self, margin: Insets) -> Self {
+    fn margin(self, margin: impl Into<Insets>) -> Self {
+        let margin = margin.into();
         self.with_view(move |mut view| {
             view.layout.margin = margin;
             view
@@ -1820,21 +1950,81 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
         })
     }
 
-    /// Takes room left over by its siblings each way it says, or none,
-    /// whatever its children take.
+    /// In the middle of the room it is given, both ways, at its natural
+    /// size.
     #[must_use]
-    fn expand(self, across: bool, down: bool) -> Self {
+    fn center(self) -> Self {
+        self.align(Align::Center, Align::Center)
+    }
+
+    /// Takes the room its siblings leave over, both ways, whatever its
+    /// children take.
+    #[must_use]
+    fn expand(self) -> Self {
         self.with_view(move |mut view| {
-            view.layout.expand = [Some(across), Some(down)];
+            view.layout.expand = [Some(true), Some(true)];
+            view
+        })
+    }
+
+    /// Takes the room its siblings leave over across. Down it takes none,
+    /// whatever its children take, unless [`Widget::expand_height`] says
+    /// otherwise.
+    #[must_use]
+    fn expand_width(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.expand = [Some(true), view.layout.expand[1].or(Some(false))];
+            view
+        })
+    }
+
+    /// Takes the room its siblings leave over down. Across it takes none,
+    /// whatever its children take, unless [`Widget::expand_width`] says
+    /// otherwise.
+    #[must_use]
+    fn expand_height(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.expand = [view.layout.expand[0].or(Some(false)), Some(true)];
+            view
+        })
+    }
+
+    /// Takes none of the room its siblings leave over, whatever its
+    /// children take.
+    #[must_use]
+    fn no_expand(self) -> Self {
+        self.with_view(move |mut view| {
+            view.layout.expand = [Some(false), Some(false)];
             view
         })
     }
 
     /// Takes at least this much room, its margins aside.
     #[must_use]
-    fn min_size(self, width: f32, height: f32) -> Self {
+    fn min_size(self, width: impl Into<Length>, height: impl Into<Length>) -> Self {
+        let (width, height) = (width.into().0, height.into().0);
         self.with_view(move |mut view| {
             view.layout.least = [width, height];
+            view
+        })
+    }
+
+    /// Takes at least `width` across, its margins aside.
+    #[must_use]
+    fn min_width(self, width: impl Into<Length>) -> Self {
+        let width = width.into().0;
+        self.with_view(move |mut view| {
+            view.layout.least[0] = width;
+            view
+        })
+    }
+
+    /// Takes at least `height` down, its margins aside.
+    #[must_use]
+    fn min_height(self, height: impl Into<Length>) -> Self {
+        let height = height.into().0;
+        self.with_view(move |mut view| {
+            view.layout.least[1] = height;
             view
         })
     }
@@ -1843,7 +2033,8 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// is in it cannot take less: what is in it is laid out in that, as
     /// text wrapping there.
     #[must_use]
-    fn max_width(self, width: f32) -> Self {
+    fn max_width(self, width: impl Into<Length>) -> Self {
+        let width = width.into().0;
         self.with_view(move |mut view| {
             view.layout.most[0] = Some(width);
             view
@@ -1854,7 +2045,8 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// in it cannot take less: what is in it is laid out in that, a scroll
     /// view in it scrolling instead of growing past it.
     #[must_use]
-    fn max_height(self, height: f32) -> Self {
+    fn max_height(self, height: impl Into<Length>) -> Self {
+        let height = height.into().0;
         self.with_view(move |mut view| {
             view.layout.most[1] = Some(height);
             view
@@ -1866,7 +2058,8 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// would, past its end, where a view it is in that clips cuts it off;
     /// a list folding away under the card it is on.
     #[must_use]
-    fn visible_height(self, height: f32) -> Self {
+    fn visible_height(self, height: impl Into<Length>) -> Self {
+        let height = height.into().0;
         self.with_view(move |mut view| {
             view.layout.cut = Some(height.max(0.0));
             view
@@ -1877,7 +2070,9 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// and less of what is past that, up to `most`, centered: a page's
     /// content, which a wide window does not stretch out.
     #[must_use]
-    fn clamp(self, most: f32, tightening: f32) -> Self {
+    fn clamp(self, most: impl Into<Length>, tightening: impl Into<Length>) -> Self {
+        let most = most.into().0;
+        let tightening = tightening.into().0;
         self.with_view(move |mut view| {
             view.layout.clamp = Some((most, tightening));
             view
@@ -2050,7 +2245,9 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
 
     /// Moves its popover by `x` and `y` from where its side puts it.
     #[must_use]
-    fn popover_offset(self, x: f32, y: f32) -> Self {
+    fn popover_offset(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
         self.with_view(move |mut view| {
             view.popover_options.offset = (x, y);
             view
@@ -2063,7 +2260,10 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// that side. Where neither fits it goes as near as it is all in the
     /// room, `edge` clear of its sides.
     #[must_use]
-    fn anchor(self, x: f32, y: f32, edge: f32) -> Self {
+    fn anchor(self, x: impl Into<Length>, y: impl Into<Length>, edge: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
+        let edge = edge.into().0;
         self.with_view(move |mut view| {
             view.layout.corner = Some(Corner { at: (x, y), edge });
             view
@@ -2399,7 +2599,9 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Has it held by `x` and `y` from its corner as a drag's icon, in
     /// place of its middle.
     #[must_use]
-    fn drag_hotspot(self, x: f32, y: f32) -> Self {
+    fn drag_hotspot(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
         self.with_view(move |mut view| {
             view.look.held = Some(Point { x, y });
             view
@@ -2728,7 +2930,8 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// part that takes another shape on a phone or in a narrow window,
     /// keeping what is in it.
     #[must_use]
-    fn below_width(self, below: f32, shape: impl Into<View<Self::Message>>) -> Self {
+    fn below_width(self, below: impl Into<Length>, shape: impl Into<View<Self::Message>>) -> Self {
+        let below = below.into().0;
         let shape = shape.into();
         self.with_view(move |mut view| {
             view.narrower = Some(Box::new(Narrower {
@@ -2775,7 +2978,8 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 
     #[must_use]
-    fn radius(self, radius: f32) -> Self {
+    fn radius(self, radius: impl Into<Length>) -> Self {
+        let radius = radius.into().0;
         self.with_view(move |mut view| {
             view.look.radii = [radius; 4];
             view
@@ -2794,7 +2998,8 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
 
     /// Drawn inside its edge, over its fill.
     #[must_use]
-    fn border(self, width: f32, paint: impl Into<Paint>) -> Self {
+    fn border(self, width: impl Into<Length>, paint: impl Into<Paint>) -> Self {
+        let width = width.into().0;
         self.with_view(move |view| {
             let paint = paint.into();
             view.looks(move |look| look.border = Some((width, paint)))
@@ -2875,7 +3080,9 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Draws it `x` across and `y` down from where it is laid out, taking
     /// the room it took there.
     #[must_use]
-    fn offset(self, x: f32, y: f32) -> Self {
+    fn offset(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
         self.with_view(move |mut view| {
             view.look.offset = Point { x, y };
             view
@@ -2886,7 +3093,9 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// is in, wherever it is laid out there, taking the room it took
     /// there: a view dragged about among others moving out of its way.
     #[must_use]
-    fn position(self, x: f32, y: f32) -> Self {
+    fn position(self, x: impl Into<Length>, y: impl Into<Length>) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
         self.with_view(move |mut view| {
             view.look.drawn_at = Some(Point { x, y });
             view
@@ -2922,7 +3131,8 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// on. It leaps by moving its group, so it is to be a view of its own,
     /// at rest where it is laid out: inside the one that moves.
     #[must_use]
-    fn bounce(self, height: f32, period: f32, leaps: u32) -> Self {
+    fn bounce(self, height: impl Into<Length>, period: f32, leaps: u32) -> Self {
+        let height = height.into().0;
         self.with_view(move |view| view.bounce_toward((0.0, -height), period, leaps))
     }
 
@@ -2984,7 +3194,9 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// spring: what is let go of somewhere going into its place from there.
     /// It comes at the scale [`Widget::enter_scaled`] gives it too.
     #[must_use]
-    fn enter_from(self, x: f32, y: f32, arrival: impl Hash) -> Self {
+    fn enter_from(self, x: impl Into<Length>, y: impl Into<Length>, arrival: impl Hash) -> Self {
+        let x = x.into().0;
+        let y = y.into().0;
         self.with_view(move |mut view| {
             let scale = view.look.arrival.map_or(1.0, |(_, scale, _)| scale);
             view.look.arrival = Some((Point { x, y }, scale, Key::of(arrival)));

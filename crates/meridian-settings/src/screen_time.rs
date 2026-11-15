@@ -212,7 +212,7 @@ impl ScreenTime {
             .pressed_background(Paint::Foreground(0.16))
             .tooltip(describe(seconds))
             .on_press(Shown::ScreenTime(Message::Choose(day.clone())))
-            .expand(true, false)
+            .expand_width()
             .key(day.clone())
         });
         boxed_list(

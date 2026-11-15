@@ -140,12 +140,12 @@ impl AddressBook {
         .reveals(jumped.clone(), *jumps);
         // ANCHOR_END: groups
         // ANCHOR: index
-        let list = scroll(Axis::Down, groups).expand(true, true);
+        let list = scroll(Axis::Down, groups).expand();
         let index = index_bar(letters.clone(), move |at| {
             Message::Jump(letters[at].clone())
         })
         .align(Align::End, Align::Center);
-        overlay![list, index].expand(true, true)
+        overlay![list, index].expand()
         // ANCHOR_END: index
     }
 }

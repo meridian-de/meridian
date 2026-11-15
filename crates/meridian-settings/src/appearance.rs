@@ -466,7 +466,7 @@ impl Appearance {
             column![preview, label(title).align(Align::Center, Align::Center)]
                 .spacing(8.0)
                 .on_press(Shown::Appearance(Message::Style(is_dark)))
-                .expand(true, false)
+                .expand_width()
                 .key(("style", is_dark))
         };
         let cards = row![
@@ -820,7 +820,7 @@ impl Appearance {
             label(gettext("Background"))
                 .font(HEADING_FONT)
                 .align(Align::Start, Align::Center)
-                .expand(true, false),
+                .expand_width(),
             toggle.align(Align::End, Align::Center),
         ]
         .margin(Insets {

@@ -118,7 +118,7 @@ impl Bars {
                     return pc;
                 }
                 row![
-                    pc.expand(true, false),
+                    pc.expand_width(),
                     circle(
                         "window-close-symbolic",
                         gettext("Disconnect"),

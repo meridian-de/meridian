@@ -135,10 +135,7 @@ impl Card {
             })
             .align(Align::Fill, Align::End);
         overlay![
-            empty()
-                .expand(true, true)
-                .part(Tier::Backdrop)
-                .on_tap(Message::Close),
+            empty().expand().part(Tier::Backdrop).on_tap(Message::Close),
             content,
         ]
         .clip()

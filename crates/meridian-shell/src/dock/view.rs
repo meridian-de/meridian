@@ -160,7 +160,7 @@ impl Row {
         }
         layers.extend(self.home_field(height, on));
         let (dx, dy) = on.shift((0.0, self.sunk));
-        let content = overlay(layers).expand(true, true).offset(dx, dy);
+        let content = overlay(layers).expand().offset(dx, dy);
         let content = match foreground(look) {
             Some(color) => content.foreground(color),
             None if look.plateless() => edge::plateless(content, self.shade),
@@ -178,7 +178,7 @@ impl Row {
         let length = self.length();
         let apps = self.has_applet("apps");
         overlay![area, content]
-            .expand(true, true)
+            .expand()
             .on_sized(Message::Sized)
             .on_pointer(move |at| Message::Pointer(at.map(|at| on.along(at).min(length))))
             .on_wheel(Message::Wheel)

@@ -166,7 +166,7 @@ impl Bars {
         card_slider(value as f32, top as f32, held, move |value, held| {
             Message::Center(Event::Slide(slid.clone(), f64::from(value), held))
         })
-        .expand(true, false)
+        .expand_width()
         .on_wheel(move |_, dy| Message::Center(Event::Wheel(turned.clone(), dy)))
     }
 
@@ -341,7 +341,7 @@ impl Bars {
                             .align(Align::Start, Align::Center),
                         self.slider(slider, value, top.max(volume)),
                     ]
-                    .expand(true, false),
+                    .expand_width(),
                 ]
                 .spacing(ROW_SPACING)
                 .margin(APP_SIDES)

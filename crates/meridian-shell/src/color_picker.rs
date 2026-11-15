@@ -183,7 +183,7 @@ impl Component for Card {
                     label(written.clone())
                         .font(written_font.clone())
                         .ellipsize()
-                        .expand(true, false)
+                        .expand_width()
                         .align(Align::Start, Align::Center),
                 ];
                 let line = picker::row(shown.into(), index == open.chosen)

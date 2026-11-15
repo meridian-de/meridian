@@ -392,7 +392,7 @@ impl Component for Pill {
                 if let Some((filled, top)) = filled {
                     parts.push(
                         level_bar(*filled, *top)
-                            .expand(true, false)
+                            .expand_width()
                             .align(Align::Fill, Align::Center),
                     );
                 }

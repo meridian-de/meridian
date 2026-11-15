@@ -183,10 +183,7 @@ impl AddressBook {
         } else {
             self.sections(&found)
         };
-        column![search, shown]
-            .spacing(12.0)
-            .expand(true, true)
-            .into()
+        column![search, shown].spacing(12.0).expand().into()
     }
     // ANCHOR_END: search
 
@@ -226,7 +223,7 @@ impl AddressBook {
         .reveals(jumped.clone(), *jumps);
         // ANCHOR_END: groups
         // ANCHOR: index
-        let list = scroll(Axis::Down, groups).expand(true, true);
+        let list = scroll(Axis::Down, groups).expand();
         // One section needs no index to jump around in.
         if letters.len() < 2 {
             return list.into();
@@ -235,7 +232,7 @@ impl AddressBook {
             Message::Jump(letters[at].clone())
         })
         .align(Align::End, Align::Center);
-        overlay![list, index].expand(true, true)
+        overlay![list, index].expand()
         // ANCHOR_END: index
     }
 }

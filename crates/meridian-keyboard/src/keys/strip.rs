@@ -74,7 +74,7 @@ impl Strip {
                     Message::Pick(index),
                     Message::Keep(index),
                 ),
-                None => empty().expand(true, false),
+                None => empty().expand_width(),
             }))
         .homogeneous()
         .spacing(look::TOOL_SPACING)

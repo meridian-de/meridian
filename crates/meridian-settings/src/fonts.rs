@@ -246,7 +246,7 @@ impl Page for Fonts {
                             .font(format!("{family} 11"))
                             .ellipsize()
                             .align(Align::Start, Align::Center)
-                            .expand(true, false),
+                            .expand_width(),
                         icon("object-select-symbolic", 16.0)
                             .opacity(if picked { 1.0 } else { 0.0 })
                             .align(Align::Center, Align::Center),

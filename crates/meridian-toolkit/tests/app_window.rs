@@ -61,7 +61,7 @@ impl Component for Kit {
             size: (700, 500),
             ..WindowOptions::default()
         };
-        let page = Page::new(empty().background(GREEN).expand(true, true));
+        let page = Page::new(empty().background(GREEN).expand());
         let body = Body::page(page).keys(|keystroke| {
             let held = keystroke.modifiers;
             (keystroke.pressed && !held.control && !held.alt && !keystroke.text.is_empty())
@@ -182,8 +182,8 @@ impl Component for Sided {
             size: (1000, 600),
             ..WindowOptions::default()
         };
-        let side = empty().background(BLUE).expand(true, true);
-        let page = || Page::new(empty().background(GREEN).expand(true, true)).title("Open");
+        let side = empty().background(BLUE).expand();
+        let page = || Page::new(empty().background(GREEN).expand()).title("Open");
         let body = if self.list {
             Body::list(side, self.open.then(page), Shown::Back)
         } else {
@@ -191,7 +191,7 @@ impl Component for Sided {
         }
         .shortcut("<Control>n", Shown::New);
         let body = if self.info {
-            body.info(empty().background(RED).expand(true, true))
+            body.info(empty().background(RED).expand())
         } else {
             body
         };

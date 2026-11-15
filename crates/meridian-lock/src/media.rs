@@ -180,7 +180,7 @@ impl Media {
             row![
                 cover.align(Align::Start, Align::Center),
                 column(about)
-                    .expand(true, false)
+                    .expand_width()
                     .align(Align::Fill, Align::Center),
                 button(
                     ("media-skip-backward-symbolic", gettext("Previous")),

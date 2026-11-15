@@ -676,7 +676,7 @@ impl Settings {
         } else {
             self.found_list().key("found")
         };
-        column![self.search_field().key("search"), list.expand(true, true)].into()
+        column![self.search_field().key("search"), list.expand()].into()
     }
 
     fn search_field(&self) -> View<Message> {
@@ -689,7 +689,7 @@ impl Settings {
                     .placeholder(gettext("Search Settings"))
                     .role(Role::SearchInput)
                     .on_input(Message::Search)
-                    .expand(true, false)
+                    .expand_width()
                     .align(Align::Fill, Align::Center)
                     .key("field"),
             ]

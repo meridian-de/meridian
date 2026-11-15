@@ -127,7 +127,7 @@ pub fn card_of<M: 'static>(apps: &[App]) -> Option<View<M>> {
                 .font(HEADING_FONT)
                 .ellipsize()
                 .max_text_width(NAME_WIDTH)
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Start, Align::Center),
             label(ngettext_f(
                 "{count} notification",

@@ -2386,7 +2386,7 @@ mod tests {
     #[test]
     fn a_press_on_a_solid_view_goes_to_nothing_drawn_under_it() {
         let mut surface = Surface::new(crate::overlay![
-            empty().expand(true, true).on_press(Told::Pressed(1)),
+            empty().expand().on_press(Told::Pressed(1)),
             crate::overlay![
                 empty()
                     .min_size(20.0, 20.0)

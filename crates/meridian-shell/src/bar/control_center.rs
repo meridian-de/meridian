@@ -1047,7 +1047,7 @@ impl Bars {
         } else {
             top.push(screenshot);
         }
-        top.push(empty().expand(true, false));
+        top.push(empty().expand_width());
         top.extend(after);
         top.extend(self.edit_button());
         top.push(button(

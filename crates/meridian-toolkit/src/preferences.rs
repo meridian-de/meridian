@@ -173,7 +173,7 @@ pub fn sidebar_item<M>(
         label(title.clone())
             .ellipsize()
             .align(Align::Start, Align::Center)
-            .expand(true, false),
+            .expand_width(),
     ]
     .spacing(SIDEBAR_ICON_SPACING)
     .margin(Insets {
@@ -319,7 +319,7 @@ pub fn preferences_group<M>(
         let titles = column(titles)
             .spacing(GROUP_SPACING)
             .align(Align::Fill, Align::Center)
-            .expand(true, false);
+            .expand_width();
         let header = crate::row![
             titles,
             ..suffix.map(|suffix| suffix.align(Align::End, Align::Center)),

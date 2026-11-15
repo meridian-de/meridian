@@ -687,7 +687,7 @@ impl Card {
                         _ => None,
                     }
                 })
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Fill, Align::Center),
         ]
         .spacing(FIELD_SPACING)
@@ -910,7 +910,7 @@ fn hit_row(hit: &Hit, at: usize, chosen: bool) -> View<Message> {
     let content = row![
         overlay![apps::icon_view(&hit.icon, size).align(Align::Center, Align::Center)]
             .min_size(ICON, 0.0),
-        row(named).spacing(SANDBOX_MARK_SPACING).expand(true, false),
+        row(named).spacing(SANDBOX_MARK_SPACING).expand_width(),
         label(gettext(hit.kind))
             .font(KIND_FONT)
             .opacity(KIND_OPACITY)

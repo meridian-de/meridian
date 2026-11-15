@@ -754,7 +754,7 @@ impl Face {
                 .on_password_input(move |text| wrap(Said::Typed(text)))
                 .on_submit(wrap(Said::Submitted))
                 .autofocus()
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Fill, Align::Center)
                 .into(),
         ];

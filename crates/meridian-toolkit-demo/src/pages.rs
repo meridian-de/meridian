@@ -108,7 +108,7 @@ impl Demo {
         let (value, held) = self.slider;
         let values = column![
             row![
-                slider(value, held, Message::Slid).expand(true, false),
+                slider(value, held, Message::Slid).expand_width(),
                 label(format!("{:.0} %", value * 100.0)).align(Align::End, Align::Center),
             ]
             .spacing(12.0),
@@ -121,9 +121,7 @@ impl Demo {
                     Message::SpinTyped,
                     Message::Spun,
                 ),
-                spinner()
-                    .align(Align::End, Align::Center)
-                    .expand(true, false),
+                spinner().align(Align::End, Align::Center).expand_width(),
             ]
             .spacing(12.0),
         ]

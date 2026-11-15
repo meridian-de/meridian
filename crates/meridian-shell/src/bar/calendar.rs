@@ -280,7 +280,7 @@ impl Bars {
                 .font(TITLE_FONT)
                 .ellipsize()
                 .max_text_width(0.0)
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Fill, Align::Center),
             control(
                 label(gettext("Today")).into(),
@@ -409,7 +409,7 @@ impl Bars {
                     label(event.summary.clone())
                         .font(SUMMARY_FONT)
                         .ellipsize()
-                        .expand(true, false)
+                        .expand_width()
                         .align(Align::Fill, Align::Center),
                     label(when)
                         .font(WHEN_FONT)
@@ -470,7 +470,7 @@ impl Bars {
                         ],
                         label(time)
                             .font(CITY_TIME_FONT)
-                            .expand(true, false)
+                            .expand_width()
                             .align(Align::End, Align::Center),
                     ]
                     .spacing(CITY_SPACING)

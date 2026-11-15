@@ -62,7 +62,7 @@ pub enum Answer {
 #[track_caller]
 pub fn scrim<M: Clone>(dismissed: Option<M>) -> View<M> {
     let shade = empty()
-        .expand(true, true)
+        .expand()
         .background(Paint::styled(|style| {
             Paint::Color(match style.scheme {
                 Scheme::Light => [0.0, 0.0, 0.024, 0.14],
@@ -147,7 +147,7 @@ pub fn dialog<M: Clone>(
     sheet(
         SHEET_RADIUS,
         width,
-        crate::column![header, content.expand(true, true).key("content")].into(),
+        crate::column![header, content.expand().key("content")].into(),
     )
     .role(Role::Dialog)
     .accessible_name(title)
@@ -187,7 +187,7 @@ pub fn form_dialog<M: Clone>(
                 right: 96.0,
                 ..Insets::default()
             }),
-        crate::row![cancel, empty().expand(true, false), confirm]
+        crate::row![cancel, empty().expand_width(), confirm]
             .align(Align::Fill, Align::Center)
             .margin(Insets {
                 left: 6.0,
@@ -200,7 +200,7 @@ pub fn form_dialog<M: Clone>(
     sheet(
         SHEET_RADIUS,
         width,
-        crate::column![header, content.expand(true, true).key("content")].into(),
+        crate::column![header, content.expand().key("content")].into(),
     )
     .role(Role::Dialog)
     .accessible_name(title)
@@ -261,7 +261,7 @@ pub fn alert<M: Clone>(
             button
         }
         .on_press(pressed)
-        .expand(true, false)
+        .expand_width()
         .key(("answer", at));
         if at == 0 {
             button.focus_on_show("answer")
@@ -341,7 +341,7 @@ pub fn toast<M: Clone>(
             label(text)
                 .wrap()
                 .align(Align::Start, Align::Center)
-                .expand(true, false)
+                .expand_width()
                 .margin(Insets {
                     left: 6.0,
                     right: 6.0,
@@ -444,7 +444,7 @@ pub fn color_chooser<M: Clone + 'static>(
     .radius(9.0)
     .background(Paint::Foreground(0.1))
     .focus_within()
-    .expand(true, false)
+    .expand_width()
     .key("field");
     let preview = empty()
         .min_size(34.0, 34.0)
@@ -490,7 +490,7 @@ pub fn banner<M>(text: impl Into<String>, action: Option<(String, M)>) -> View<M
             label(text)
                 .wrap()
                 .align(Align::Start, Align::Center)
-                .expand(true, false),
+                .expand_width(),
             ..action.map(|(text, pressed)| button(text).on_press(pressed).key("action")),
         ]
         .spacing(12.0)

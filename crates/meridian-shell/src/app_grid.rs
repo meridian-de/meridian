@@ -1005,7 +1005,7 @@ impl Grid {
             ],
         )
         .crossfade(Spring::QUICK)
-        .expand(true, true);
+        .expand();
         // Kept in place while they do not show, so that the pages stay
         // where they are.
         let count = self.page_count(Board::Pages);
@@ -1037,7 +1037,7 @@ impl Grid {
             .animate(Spring::SWIFT);
         let mut layers = Vec::new();
         if self.home.is_none() {
-            layers.push(empty().expand(true, true).part(Tier::Backdrop));
+            layers.push(empty().expand().part(Tier::Backdrop));
         }
         layers.push(content.into());
         layers.extend(self.pages_menu());
@@ -1063,7 +1063,7 @@ impl Grid {
                 .autofocus()
                 .on_input(Message::Typed)
                 .on_key(keys::struck)
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Fill, Align::Center)
                 .into(),
         ];

@@ -95,7 +95,7 @@ pub fn table<M: Clone + 'static>(
     .fit_columns(1, 1);
     crate::column![
         crate::row(header).role(Role::Group),
-        scroll(Axis::Down, body).expand(true, true),
+        scroll(Axis::Down, body).expand(),
     ]
     .spacing(2.0)
     .role(Role::List)
@@ -111,6 +111,6 @@ fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {
     })];
     match width {
         Some(width) => cell.min_size(width, 0.0).max_width(width),
-        None => cell.expand(true, false),
+        None => cell.expand_width(),
     }
 }

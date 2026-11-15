@@ -109,7 +109,7 @@ pub fn status_page<M>(
     ]
     .spacing(STATUS_SPACING)
     .align(Align::Center, Align::Center)
-    .expand(true, true)
+    .expand()
     .into()
 }
 
@@ -261,7 +261,7 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
         let item = crate::overlay![shown]
             .min_size(0.0, PILL - 2.0 * CAPSULE_ROOM)
             .radius(PILL / 2.0 - CAPSULE_ROOM)
-            .expand(true, false)
+            .expand_width()
             .role(Role::Button)
             .accessible_name(action.name)
             .key(("action", at));
@@ -363,7 +363,7 @@ pub fn tab_bar<M: Clone + 'static>(
                 label(title.clone())
                     .ellipsize()
                     .align(Align::Start, Align::Center)
-                    .expand(true, false),
+                    .expand_width(),
                 closing,
             ]
             .spacing(4.0)

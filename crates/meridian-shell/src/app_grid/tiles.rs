@@ -214,7 +214,7 @@ impl Grid {
                 icon("input-keyboard-symbolic", KEYS_ICON).align(Align::Center, Align::Center)
             ]
             .min_size(KEYS_WIDTH, 0.0)
-            .expand(false, true)
+            .expand_height()
             .radius(TITLE_RADIUS)
             .background(paint::GLASS_CONTROL)
             .pressed_background(paint::GLASS_CONTROL_PRESSED)

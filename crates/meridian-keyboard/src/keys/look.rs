@@ -166,7 +166,7 @@ pub fn strip_word(word: &str, typed: bool, picked: Message, kept: Message) -> Vi
             .align(Align::Center, Align::Center)
     ]
     .min_size(0.0, 32.0)
-    .expand(true, false)
+    .expand_width()
     .radius(TOOL_RADIUS)
     .flat_control()
     .on_press(picked)

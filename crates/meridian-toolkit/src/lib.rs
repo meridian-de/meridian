@@ -108,11 +108,11 @@ pub use table::{Sorted, TableColumn, table};
 pub use view::{
     Align, Axis, BoxShadow, Cursor, DEFAULT_FONT, Drag, DragData, DragPhase, DragPreview, DropData,
     DropEvent, DropPhase, Fill, Finger, Glass, HEADING_FONT, Insets, Key, Keystroke, Keysym,
-    LARGE_TITLE_FONT, Modifiers, Paint, Phase, Placed, Pose, Pulled, SMALL_FONT, Secret, Segment,
-    Side, Swipe, TITLE_FONT, Touch, Trace, View, Widget, WindowControl, carousel, centered_row,
-    column, columns, empty, entry, gio_icon, grid, icon, image, image_part, label, lazy_grid,
-    marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll, spinner, stack,
-    themed_icon, with_style,
+    LARGE_TITLE_FONT, Length, Modifiers, Paint, Phase, Placed, Pose, Pulled, SMALL_FONT, Secret,
+    Segment, Side, Swipe, TITLE_FONT, Touch, Trace, View, Widget, WindowControl, carousel,
+    centered_row, column, columns, empty, entry, gio_icon, grid, icon, image, image_part, label,
+    lazy_grid, marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll,
+    spinner, stack, themed_icon, with_style,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{

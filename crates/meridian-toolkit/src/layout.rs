@@ -8,7 +8,7 @@ use meridian_text::{Breaks, Justify, Set, Typesetter};
 use crate::{
     entry::{self, Field},
     tree::{Lazy, Node, Place, Scrolled, Shown, Text},
-    view::{Align, Axis, Cell, Corner, Key, Label, ScrollTo, Slide},
+    view::{Align, Axis, Cell, Corner, Insets, Key, Label, ScrollTo, Slide},
 };
 
 const MEASURES: usize = 4;
@@ -67,12 +67,12 @@ impl<M> Node<M> {
         });
         let inner = match (self.layout.clamp, axis, inner) {
             (Some((most, tightening)), Axis::Down, Some(width)) => {
-                let least = self.measure_content(Axis::Across, None, typesetter).0;
+                let least = self.measure_padded(Axis::Across, None, typesetter).0;
                 Some(clamped(width, least, most, tightening))
             }
             _ => inner,
         };
-        let (least, mut natural) = self.measure_content(axis, inner, typesetter);
+        let (least, mut natural) = self.measure_padded(axis, inner, typesetter);
         if let (Some((most, tightening)), Axis::Across) = (self.layout.clamp, axis) {
             let lower = tightening.min(most).max(least);
             natural = natural
@@ -97,6 +97,21 @@ impl<M> Node<M> {
         }
         self.measured.push((axis, for_size, surface, measure));
         measure
+    }
+
+    /// What is in it measures along `axis`, given `for_size` the other
+    /// way, with its padding: what is in it is measured in what the padding
+    /// leaves.
+    fn measure_padded(
+        &mut self,
+        axis: Axis,
+        for_size: Option<f32>,
+        typesetter: &mut Typesetter,
+    ) -> (f32, f32) {
+        let padding = self.layout.padding;
+        let inner = for_size.map(|size| (size - padding.along(axis.other())).max(0.0));
+        let (least, natural) = self.measure_content(axis, inner, typesetter);
+        (least + padding.along(axis), natural + padding.along(axis))
     }
 
     #[expect(clippy::too_many_lines, reason = "a measure for each kind of view")]
@@ -509,7 +524,9 @@ impl<M> Node<M> {
             Shown::Boxed { .. } | Shown::Overlay | Shown::Stack { .. } => None,
             _ => return None,
         };
-        let inner = for_size.map(|size| (size - self.layout.margin.along(axis.other())).max(0.0));
+        let around =
+            self.layout.margin.along(axis.other()) + self.layout.padding.along(axis.other());
+        let inner = for_size.map(|size| (size - around).max(0.0));
         let mut taken = Vec::new();
         for child in self
             .children
@@ -524,7 +541,7 @@ impl<M> Node<M> {
             }
             None => taken.into_iter().fold(0.0, f32::max),
         };
-        Some((content + margin).max(least))
+        Some((content + self.layout.padding.along(axis) + margin).max(least))
     }
 
     /// A grid's columns or rows along `axis`, each child measured given
@@ -663,7 +680,7 @@ impl<M> Node<M> {
         };
         let laid = match self.layout.cut {
             Some(_) => self
-                .measure_content(Axis::Down, Some(width), typesetter)
+                .measure_padded(Axis::Down, Some(width), typesetter)
                 .1
                 .max(self.layout.least[1])
                 .max(height),
@@ -796,8 +813,25 @@ impl<M> Node<M> {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "a place for each kind of view")]
     fn allocate_content(&mut self, typesetter: &mut Typesetter) {
+        let padding = self.layout.padding;
+        if padding == Insets::default() {
+            self.allocate_inside(typesetter);
+            return;
+        }
+        let place = self.place;
+        self.place.width = (place.width - padding.along(Axis::Across)).max(0.0);
+        self.place.height = (place.height - padding.along(Axis::Down)).max(0.0);
+        self.allocate_inside(typesetter);
+        self.place = place;
+        for child in &mut self.children {
+            child.place.x += padding.left;
+            child.place.y += padding.top;
+        }
+    }
+
+    #[expect(clippy::too_many_lines, reason = "a place for each kind of view")]
+    fn allocate_inside(&mut self, typesetter: &mut Typesetter) {
         let Place { width, height, .. } = self.place;
         let whole = Place {
             x: 0.0,
@@ -1629,7 +1663,7 @@ mod tests {
         let held = crate::overlay![shaped, switched]
             .min_size(100.0, 100.0)
             .max_width(100.0);
-        let mut node = Node::new(crate::row![empty().expand(true, false), held].into());
+        let mut node = Node::new(crate::row![empty().expand_width(), held].into());
         let mut typesetter = Typesetter::default();
         let mut on = |width: f32| {
             let whole = Place {
@@ -1844,8 +1878,8 @@ mod tests {
         let node = laid_out(
             crate::row![
                 empty().min_size(10.0, 10.0),
-                empty().min_size(20.0, 10.0).expand(true, false),
-                empty().min_size(10.0, 10.0).expand(true, false),
+                empty().min_size(20.0, 10.0).expand_width(),
+                empty().min_size(10.0, 10.0).expand_width(),
             ]
             .spacing(5.0),
             100.0,
@@ -1866,7 +1900,7 @@ mod tests {
         let node = laid_out(
             crate::row![
                 empty().min_size(10.0, 10.0),
-                crate::column![empty().expand(true, false)],
+                crate::column![empty().expand_width()],
             ],
             100.0,
             10.0,
@@ -1878,10 +1912,10 @@ mod tests {
     fn a_box_said_not_to_expand_keeps_its_room_whatever_its_children_take() {
         let node = laid_out(
             crate::row![
-                empty().min_size(10.0, 10.0).expand(true, false),
-                crate::column![empty().expand(true, false)]
+                empty().min_size(10.0, 10.0).expand_width(),
+                crate::column![empty().expand_width()]
                     .min_size(30.0, 10.0)
-                    .expand(false, false),
+                    .no_expand(),
             ],
             100.0,
             10.0,
@@ -1893,14 +1927,11 @@ mod tests {
     fn what_expands_only_so_far_leaves_the_rest_to_what_expands_further() {
         let node = laid_out(
             crate::row![
-                empty().min_size(10.0, 10.0).expand(true, false),
-                empty()
-                    .min_size(10.0, 10.0)
-                    .max_width(20.0)
-                    .expand(true, false),
+                empty().min_size(10.0, 10.0).expand_width(),
+                empty().min_size(10.0, 10.0).max_width(20.0).expand_width(),
                 crate::row![
                     empty().min_size(10.0, 10.0),
-                    crate::overlay![empty().expand(true, false)].max_width(15.0),
+                    crate::overlay![empty().expand_width()].max_width(15.0),
                 ],
             ],
             100.0,
@@ -2015,6 +2046,36 @@ mod tests {
             100.0,
         );
         assert_eq!(places(&node), [(45.0, 75.0, 10.0, 20.0)]);
+    }
+
+    #[test]
+    fn a_column_lays_its_views_out_inside_its_padding_and_takes_it_too() {
+        let column = || {
+            column([empty().min_size(10, 20), empty().min_size(30, 10)])
+                .spacing(5)
+                .padding(Insets::x(8).top(4).bottom(6))
+        };
+        let mut node = laid_out(crate::overlay![column().center()], 100.0, 100.0);
+        let typesetter = &mut Typesetter::default();
+        assert_eq!(node.measure(Axis::Across, None, typesetter), (46.0, 46.0));
+        assert_eq!(
+            node.measure(Axis::Down, Some(100.0), typesetter),
+            (45.0, 45.0)
+        );
+        let inner = &node.children[0];
+        assert_eq!(
+            (
+                inner.place.x,
+                inner.place.y,
+                inner.place.width,
+                inner.place.height
+            ),
+            (27.0, 27.0, 46.0, 45.0)
+        );
+        assert_eq!(
+            places(inner),
+            [(8.0, 4.0, 30.0, 20.0), (8.0, 29.0, 30.0, 10.0)]
+        );
     }
 
     #[test]

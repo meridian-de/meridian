@@ -215,7 +215,7 @@ impl Bars {
         let heading = row![
             label(gettext("Notifications"))
                 .font(HEADING_FONT)
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Start, Align::Center),
             pill(&gettext("Clear All"), PILL, heard(Heard::Clear)),
         ]

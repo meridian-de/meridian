@@ -248,7 +248,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
         icon("go-next-symbolic", CHECK)
             .opacity(ARROW_OPACITY)
             .align(Align::End, Align::Center)
-            .expand(true, false)
+            .expand_width()
     });
     let row = item_control(
         crate::row![..check, text.align(Align::Start, Align::Center), ..arrow]

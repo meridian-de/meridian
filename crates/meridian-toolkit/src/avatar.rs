@@ -7,7 +7,7 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 use meridian_style::AVATARS;
 
 use crate::Widget;
-use crate::view::{Align, Fill, View, icon, label, picture};
+use crate::view::{Align, Fill, Length, View, icon, label, picture};
 
 const INITIALS_FONT: &str = "Adwaita Sans Bold";
 
@@ -15,7 +15,8 @@ const INITIALS_FONT: &str = "Adwaita Sans Bold";
 /// there is one, else the initials of `name`, or a figure without any, on
 /// colors `name` picks.
 #[track_caller]
-pub fn avatar<M>(size: f32, name: &str, picture_at: Option<&Path>) -> View<M> {
+pub fn avatar<M>(size: impl Into<Length>, name: &str, picture_at: Option<&Path>) -> View<M> {
+    let size = size.into().0;
     let round = |view: View<M>| {
         view.min_size(size, size)
             .align(Align::Center, Align::Center)

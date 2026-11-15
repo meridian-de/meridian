@@ -96,6 +96,6 @@ impl EmojiPage {
         ])
         .grid_homogeneous(true, true)
         .min_size(0.0, row_height);
-        column![scroll(Axis::Down, cells).expand(true, true), bar].into()
+        column![scroll(Axis::Down, cells).expand(), bar].into()
     }
 }

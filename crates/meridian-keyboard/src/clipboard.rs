@@ -94,7 +94,7 @@ impl ClipboardPage {
             label(gettext("Nothing copied yet"))
                 .opacity(0.6)
                 .align(Align::Center, Align::Center)
-                .expand(true, true)
+                .expand()
                 .into()
         } else {
             let entries = self.entries.iter().map(|text| {
@@ -113,9 +113,7 @@ impl ClipboardPage {
                 .control(true)
                 .on_press(Message::Paste(text.clone()))
             });
-            scroll(Axis::Down, column(entries))
-                .expand(true, true)
-                .into()
+            scroll(Axis::Down, column(entries)).expand().into()
         };
         let clear = overlay![
             label(gettext("Clear All"))

@@ -114,7 +114,7 @@ fn titles<M>(title: String, subtitle: String) -> View<M> {
     }
     column(titles)
         .align(Align::Fill, Align::Center)
-        .expand(true, false)
+        .expand_width()
         .key("titles")
         .into()
 }
@@ -164,11 +164,9 @@ pub fn entry_row<M>(
             bottom: if floated { FLOATED_TOP } else { 0.0 },
             ..Insets::default()
         })
-        .expand(true, false)
+        .expand_width()
         .key("field");
-    let editable = crate::overlay![title, field]
-        .expand(true, false)
-        .key("editable");
+    let editable = crate::overlay![title, field].expand_width().key("editable");
     let pencil =
         (!focused).then(|| suffix(icon("document-edit-symbolic", SUFFIX_ICON)).key("pencil"));
     line(
@@ -366,7 +364,7 @@ pub fn search_combo_row<M: Clone + 'static>(
                 label(choice.name.clone())
                     .ellipsize()
                     .align(Align::Start, Align::Center)
-                    .expand(true, false)
+                    .expand_width()
                     .into(),
             );
             parts.push(
@@ -713,7 +711,7 @@ pub fn search_entry<M: 'static>(
                 .on_input(edited)
                 .focus_on_show("search")
                 .autofocus()
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Fill, Align::Center)
                 .key("field"),
         ]
@@ -828,7 +826,7 @@ mod tests {
             let slider = crate::empty::<()>()
                 .min_size(96.0, 10.0)
                 .max_width(280.0)
-                .expand(true, false)
+                .expand_width()
                 .key("slider");
             let row = super::action_row("Volume", "", [], [slider], None);
             let node = drawn(row, width, 60.0);

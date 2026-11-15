@@ -194,7 +194,7 @@ pub fn view<M: 'static>(
         row![
             small(notice.app.clone())
                 .ellipsize()
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Start, Align::Center),
             small(ago(notice.time)).align(Align::End, Align::Center),
         ]
@@ -253,7 +253,7 @@ pub fn view<M: 'static>(
                 .align(Align::Start, Align::Start),
             column(lines)
                 .spacing(LINE_SPACING)
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Fill, Align::Start),
             dismiss,
         ]
@@ -355,7 +355,7 @@ fn answer_field<M: 'static>(
             .focus_on_show(id)
             .on_input(move |text| editing(Heard::Answered(id, text)))
             .on_submit(heard(Heard::Send(id)))
-            .expand(true, false)
+            .expand_width()
             .align(Align::Fill, Align::Center),
         pill(&gettext("Send"), ACTION, heard(Heard::Send(id))),
     ]

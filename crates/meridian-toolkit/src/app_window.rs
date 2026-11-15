@@ -402,7 +402,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .then(|| self.circles(&self.window.layout.end))
             .flatten()?;
         Some(
-            crate::row![empty().expand(true, false), end]
+            crate::row![empty().expand_width(), end]
                 .margin(Insets {
                     right: PANEL_SIDES,
                     ..Insets::default()
@@ -464,7 +464,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .chain([self.menu_button()]);
         crate::row![
             ..self.start(),
-            empty().expand(true, false),
+            empty().expand_width(),
             capsule(buttons).align(Align::Start, Align::Center),
             ..end,
         ]
@@ -487,10 +487,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         floating: bool,
         start: bool,
     ) -> View<M> {
-        let panel: View<M> = crate::column![..top, content.expand(true, true)]
+        let panel: View<M> = crate::column![..top, content.expand()]
             .min_size(width, 0.0)
             .max_width(width)
-            .expand(false, true)
+            .expand_height()
             .radius(PANEL_RADIUS)
             .clip()
             .into();
@@ -566,7 +566,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         let bar = crate::row![
             ..start.map(centred("start")),
             ..grouped(leading).map(centred("leading")),
-            title.expand(true, false).key("title"),
+            title.expand_width().key("title"),
             ..grouped(trailing).map(centred("trailing")),
             ..end.map(centred("end")),
         ]
@@ -606,16 +606,10 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 ..Insets::default()
             })
         });
-        let shown = crate::overlay![
-            content.expand(true, true),
-            ..pinned,
-            band(),
-            bar,
-            ..page.pill
-        ]
-        .expand(true, true)
-        .clip()
-        .background(paint::WINDOW);
+        let shown = crate::overlay![content.expand(), ..pinned, band(), bar, ..page.pill]
+            .expand()
+            .clip()
+            .background(paint::WINDOW);
         match back {
             Some(back) => shown
                 .shortcut("Escape", back.clone())
@@ -679,7 +673,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             (true, Some(page)) => self.page(page, true, false, Some(back), false),
             (true, None) => crate::column![
                 self.top_row(false, TOOLBAR, INSET + PANEL_SIDES, true),
-                list.expand(true, true),
+                list.expand(),
             ]
             .background(paint::WINDOW)
             .into(),
@@ -1162,5 +1156,5 @@ fn faded_shade<M: Clone>(shown: bool, away: M) -> View<M> {
 
 #[track_caller]
 fn beside<M>(panel: View<M>, page: View<M>) -> View<M> {
-    crate::row![panel, page.expand(true, true)].into()
+    crate::row![panel, page.expand()].into()
 }

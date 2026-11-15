@@ -351,7 +351,7 @@ impl Keys {
             }
         }
         overlay(grips)
-            .expand(true, true)
+            .expand()
             .radius(12.0)
             .background(alpha(accent, 0.12))
             .border(2.0, accent)

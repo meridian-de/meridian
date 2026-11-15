@@ -301,7 +301,7 @@ impl Card {
     fn header() -> View<Message> {
         let title = label(gettext("Clipboard"))
             .font(HEADING_FONT)
-            .expand(true, false)
+            .expand_width()
             .align(Align::Start, Align::Center)
             .margin(Insets {
                 right: TITLE_SIDES,
@@ -337,7 +337,7 @@ impl Card {
             label(shown)
                 .max_lines(SHOWN_LINES)
                 .ellipsize()
-                .expand(true, false)
+                .expand_width()
                 .align(Align::Start, Align::Center)
                 .into(),
         ];

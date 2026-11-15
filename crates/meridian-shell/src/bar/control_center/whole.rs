@@ -82,7 +82,7 @@ impl Bars {
                 .font(NONE_FONT)
                 .opacity(NONE_OPACITY)
                 .align(Align::Center, Align::Center)
-                .expand(true, true)
+                .expand()
                 .key("notices")
                 .into()
         });
@@ -107,10 +107,10 @@ impl Bars {
             let controls = ends_tiles(controls);
             if sideways {
                 overlay![controls.align(Align::Fill, Align::Start)]
-                    .expand(true, true)
+                    .expand()
                     .on_placed(|placed| Message::Center(Event::TilesRoom(placed.height)))
             } else {
-                controls.expand(true, false)
+                controls.expand_width()
             }
         }));
         if !sideways {
@@ -246,12 +246,9 @@ impl Bars {
         );
         let editing = self.center.editing.on;
         let round = [0.0, 0.0, CARD_RADIUS, CARD_RADIUS];
-        let root = overlay![
-            empty().expand(true, true).radii(round).part(Tier::Backdrop),
-            content,
-        ]
-        .radii(round)
-        .clip();
+        let root = overlay![empty().expand().radii(round).part(Tier::Backdrop), content,]
+            .radii(round)
+            .clip();
         let root = if editing {
             root
         } else {

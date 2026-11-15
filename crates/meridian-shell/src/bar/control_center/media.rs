@@ -68,7 +68,7 @@ impl Bars {
                 .on_press(Message::NowPlaying(crate::now_playing::Event::Act(action)))
                 .enabled(can);
             if tall {
-                button.min_size(0.0, BUTTON).expand(true, false)
+                button.min_size(0.0, BUTTON).expand_width()
             } else {
                 button.min_size(SHORT_BUTTON, BUTTON)
             }
@@ -93,14 +93,14 @@ impl Bars {
         };
         let parts: View<Message> = if tall {
             column![
-                about.expand(false, true).align(Align::Fill, Align::Start),
+                about.expand_height().align(Align::Fill, Align::Start),
                 row(buttons),
             ]
             .margin(PADDING)
             .into()
         } else {
             row![
-                about.expand(true, false).align(Align::Fill, Align::Center),
+                about.expand_width().align(Align::Fill, Align::Center),
                 row(buttons).align(Align::End, Align::Center),
             ]
             .margin(Insets::all(SHORT_PADDING))

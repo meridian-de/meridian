@@ -318,7 +318,7 @@ fn section<M: 'static>(
         label(resource.name())
             .font(HEADING_FONT)
             .ellipsize()
-            .expand(true, false)
+            .expand_width()
             .align(Align::Start, Align::Center),
         label(resource.text(latest).unwrap_or_default()).font(VALUE_FONT),
     ]
