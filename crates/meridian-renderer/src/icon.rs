@@ -709,6 +709,42 @@ mod tests {
     }
 
     #[test]
+    fn meridians_full_colour_icons_are_all_painted_on_the_gpu() {
+        fn full_colour(directory: &Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(directory).expect("a directory of icons") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    full_colour(&path, found);
+                } else if path.extension().is_some_and(|extension| extension == "svg")
+                    && !path.to_string_lossy().ends_with("-symbolic.svg")
+                {
+                    found.push(path);
+                }
+            }
+        }
+        let theme = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/icons/Meridian"
+        ));
+        let mut files = Vec::new();
+        full_colour(theme, &mut files);
+        assert!(files.len() > 300, "{} icons", files.len());
+        let options = usvg::Options {
+            style_sheet: Some(accent_sheet(0xe62d42)),
+            ..usvg::Options::default()
+        };
+        for file in files {
+            let data = std::fs::read(&file).expect("an icon");
+            let tree = usvg::Tree::from_data(&data, &options).expect("an icon read");
+            assert!(
+                svg::painted(&tree, (64, 64)).is_ok(),
+                "{} is left to resvg",
+                file.display()
+            );
+        }
+    }
+
+    #[test]
     fn a_full_colour_icon_keeps_its_colours_and_reads_no_other_file() {
         let outside = svg(r##"<rect width="16" height="16" fill="#00ff00"/>"##);
         let file = svg(&format!(

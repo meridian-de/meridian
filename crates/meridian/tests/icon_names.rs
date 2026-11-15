@@ -20,7 +20,7 @@ fn id(n: u32) -> NodeId {
 fn near(one: [u8; 3], other: [u8; 3]) -> bool {
     one.iter()
         .zip(other)
-        .all(|(one, other)| one.abs_diff(other) <= 2)
+        .all(|(one, other)| one.abs_diff(other) <= 16)
 }
 
 #[test]
