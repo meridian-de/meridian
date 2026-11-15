@@ -3191,6 +3191,7 @@ dependencies = [
  "glib",
  "tempfile",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]

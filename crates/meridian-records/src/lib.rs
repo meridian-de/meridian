@@ -30,6 +30,10 @@ pub const MESSAGES: &str = "org.meridian.Records.Messages";
 pub const CALENDARS: &str = "org.meridian.Records.Calendars";
 pub const ACCOUNTS: &str = "org.meridian.Records.Accounts";
 pub const MAIL: &str = "org.meridian.Records.Mail";
+/// Where a caller asks to be told what changes. Changes are told to each
+/// caller let see them, not broadcast, so that a sandboxed app hears only
+/// of the kinds it may use.
+pub const FOLLOWING: &str = "org.meridian.Records.Following";
 const SERVER_WAIT_MS: i32 = 180_000;
 /// The address book kept on this device alone.
 pub const LOCAL_BOOK: &str = "local";
@@ -38,6 +42,9 @@ pub const LOCAL_CALENDAR: &str = "local";
 
 /// What the service's object answers to.
 pub const INTROSPECTION: &str = r#"<node>
+  <interface name="org.meridian.Records.Following">
+    <method name="Follow"/>
+  </interface>
   <interface name="org.meridian.Records.Contacts">
     <method name="People">
       <arg name="people" type="a(sa(sss))" direction="out"/>
@@ -1057,7 +1064,7 @@ impl Records {
     /// Tells `changed` what changed in the records, for as long as the
     /// `Following` is kept.
     pub fn follow(&self, changed: impl Fn(Changed) + 'static) -> Following {
-        Following(self.connection.subscribe_to_signal(
+        let subscription = self.connection.subscribe_to_signal(
             Some(NAME),
             None,
             Some("Changed"),
@@ -1079,6 +1086,25 @@ impl Records {
                 };
                 changed(told);
             },
-        ))
+        );
+        let connection = self.connection.clone();
+        glib::spawn_future_local(async move {
+            if let Err(error) = connection
+                .call_future(
+                    Some(NAME),
+                    PATH,
+                    FOLLOWING,
+                    "Follow",
+                    None,
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    -1,
+                )
+                .await
+            {
+                tracing::warn!("cannot follow the records: {error}");
+            }
+        });
+        Following(subscription)
     }
 }

@@ -14,8 +14,8 @@ use std::{
 use gio::{DBusConnection, DBusMethodInvocation, IOErrorEnum, prelude::*};
 use glib::Variant;
 use meridian_records::{
-    ACCOUNTS, CALENDARS, CALLS, CONTACTS, Flag, INTROSPECTION, MAIL, MESSAGES, Outgoing, PATH,
-    State, Way, refused,
+    ACCOUNTS, CALENDARS, CALLS, CONTACTS, FOLLOWING, Flag, INTROSPECTION, MAIL, MESSAGES, Outgoing,
+    PATH, State, Way, refused,
 };
 
 use crate::{
@@ -117,7 +117,9 @@ impl Records {
             unlocks: RefCell::default(),
         });
         let node = gio::DBusNodeInfo::for_xml(INTROSPECTION)?;
-        for interface in [CONTACTS, CALLS, MESSAGES, CALENDARS, ACCOUNTS, MAIL] {
+        for interface in [
+            FOLLOWING, CONTACTS, CALLS, MESSAGES, CALENDARS, ACCOUNTS, MAIL,
+        ] {
             let info = node
                 .lookup_interface(interface)
                 .ok_or_else(|| glib::Error::new(IOErrorEnum::NotFound, interface))?;
@@ -428,6 +430,11 @@ impl Records {
             parameters: parameters.clone(),
             invocation,
         };
+        if interface == FOLLOWING {
+            self.know(sender);
+            held.invocation.return_value(None);
+            return;
+        }
         // Taken in order: a call made while one before it waits for an
         // answer waits behind it.
         if let Some(waiting) = self.waiting.borrow_mut().get_mut(sender) {
@@ -461,10 +468,7 @@ impl Records {
     }
 
     fn verdict(&self, sender: &str, interface: &str) -> Verdict {
-        if !self.callers.borrow().contains_key(sender) {
-            let caller = self.caller(sender);
-            self.callers.borrow_mut().insert(sender.to_owned(), caller);
-        }
+        self.know(sender);
         let callers = self.callers.borrow();
         let Some(Caller::App(app, closed)) = callers.get(sender) else {
             return Verdict::Yes;
@@ -479,6 +483,26 @@ impl Records {
             Some(true) => Verdict::Yes,
             Some(false) => Verdict::No,
             None => Verdict::Ask(app.clone(), kind),
+        }
+    }
+
+    fn know(&self, sender: &str) {
+        if !self.callers.borrow().contains_key(sender) {
+            let caller = self.caller(sender);
+            self.callers.borrow_mut().insert(sender.to_owned(), caller);
+        }
+    }
+
+    fn hears(&self, caller: &Caller, interface: &str) -> bool {
+        match caller {
+            Caller::Session => true,
+            Caller::App(app, _) => {
+                app.as_ref()
+                    .zip(Granted::of(interface))
+                    .is_some_and(|(app, kind)| {
+                        self.granted.borrow().get(&(app.clone(), kind)) == Some(&true)
+                    })
+            }
         }
     }
 
@@ -585,11 +609,16 @@ impl Records {
     }
 
     fn told(&self, interface: &str, parameters: Option<&Variant>) {
-        if let Err(error) = self
-            .connection
-            .emit_signal(None, PATH, interface, "Changed", parameters)
-        {
-            tracing::warn!("cannot tell what changed in {interface}: {error}");
+        for (name, caller) in self.callers.borrow().iter() {
+            if !self.hears(caller, interface) {
+                continue;
+            }
+            if let Err(error) =
+                self.connection
+                    .emit_signal(Some(name), PATH, interface, "Changed", parameters)
+            {
+                tracing::warn!("cannot tell {name} what changed in {interface}: {error}");
+            }
         }
     }
 

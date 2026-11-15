@@ -277,6 +277,26 @@ fn access(bus: &Bus) -> (Service, Arc<Mutex<u32>>) {
 }
 
 fn call_boxed(folder: &Path, bus: &Bus, method: &str) -> bool {
+    let mut command = boxed(folder, bus);
+    command
+        .args([
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            meridian_records::NAME,
+        ])
+        .args(["--object-path", meridian_records::PATH, "--method", method]);
+    let output = command.output().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() || error.contains("AccessDenied"),
+        "{method} failed: {error}"
+    );
+    output.status.success()
+}
+
+fn boxed(folder: &Path, bus: &Bus) -> Command {
     let info = folder.join("flatpak-info");
     std::fs::write(&info, format!("[Application]\nname={APP}\n")).unwrap();
     let mut command = Command::new("bwrap");
@@ -291,22 +311,40 @@ fn call_boxed(folder: &Path, bus: &Bus, method: &str) -> bool {
         .arg("--ro-bind")
         .arg(&info)
         .arg("/.flatpak-info")
-        .args([
-            "gdbus",
-            "call",
-            "--session",
-            "--dest",
-            meridian_records::NAME,
-        ])
-        .args(["--object-path", meridian_records::PATH, "--method", method])
         .env("DBUS_SESSION_BUS_ADDRESS", bus.address());
-    let output = command.output().unwrap();
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() || error.contains("AccessDenied"),
-        "{method} failed: {error}"
-    );
-    output.status.success()
+    command
+}
+
+fn heard_boxed(folder: &Path, bus: &Bus, follows: impl FnOnce()) -> Vec<String> {
+    let listener = folder.join("listen.py");
+    std::fs::write(
+        &listener,
+        r#"import sys
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+bus.signal_subscribe("org.meridian.Records", None, "Changed", "/org/meridian/Records", None,
+    Gio.DBusSignalFlags.NONE, lambda *told: print(told[3], flush=True))
+bus.call_sync("org.meridian.Records", "/org/meridian/Records", "org.meridian.Records.Following",
+    "Follow", None, None, Gio.DBusCallFlags.NONE, -1, None)
+print("following", flush=True)
+loop = GLib.MainLoop()
+GLib.timeout_add(1500, loop.quit)
+loop.run()
+"#,
+    )
+    .unwrap();
+    let mut command = boxed(folder, bus);
+    command
+        .arg("python3")
+        .arg(&listener)
+        .stdout(std::process::Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+    assert_eq!(lines.next().unwrap().unwrap(), "following");
+    follows();
+    let heard = lines.map(Result::unwrap).collect();
+    child.wait().unwrap();
+    heard
 }
 
 #[test]
@@ -371,6 +409,33 @@ fn a_sandboxed_app_uses_only_the_kinds_it_was_let_use_asked_once_each() {
         "org.meridian.Records.Accounts.Accounts"
     ));
     assert_eq!(asked(), 3, "accounts are never asked for");
+
+    // Of what changes, the app is told only of the calendars it may use;
+    // the session hears both.
+    let context = glib::MainContext::new();
+    let (heard, session_heard) = context
+        .with_thread_default(|| {
+            let records = Records::on(&bus.connect());
+            let told: Rc<RefCell<Vec<Changed>>> = Rc::default();
+            let session_told = Rc::clone(&told);
+            let _following = records.follow(move |changed| session_told.borrow_mut().push(changed));
+            let heard = heard_boxed(folder, bus, || {
+                context
+                    .block_on(records.show_book(meridian_records::LOCAL_BOOK, true))
+                    .unwrap();
+                context
+                    .block_on(records.show_calendar(meridian_records::LOCAL_CALENDAR, true))
+                    .unwrap();
+            });
+            until(&context, "the session told of both", || {
+                let told = told.borrow();
+                told.contains(&Changed::Contacts) && told.contains(&Changed::Calendars)
+            });
+            (heard, told.borrow().len())
+        })
+        .unwrap();
+    assert_eq!(heard, vec![meridian_records::CALENDARS.to_owned()]);
+    assert!(session_heard >= 2);
 
     // Settings forgets the app's answer for contacts.
     entries.lock().unwrap().remove("contacts");
