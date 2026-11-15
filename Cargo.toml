@@ -131,6 +131,18 @@ struct_excessive_bools = "allow"
 # Fields are named for what they hold, as the protocols name their states.
 struct_field_names = "allow"
 
+# Line tables keep files and lines in backtraces at a fraction of full debug
+# info's size and link time; a debugger that needs variables gets
+# CARGO_PROFILE_DEV_DEBUG=full for that build.
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies build once and then run in every test: shaping text, decoding
+# pictures and D-Bus run optimized, while Meridian's own crates still build
+# fast.
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
