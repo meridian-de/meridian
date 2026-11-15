@@ -374,6 +374,7 @@ struct Chrome<'a, M> {
 }
 
 impl<M: Clone + 'static> Chrome<'_, M> {
+    #[track_caller]
     fn circles(&self, buttons: &[WindowButton]) -> Option<View<M>> {
         self.window
             .shown_of(buttons)
@@ -382,16 +383,19 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .then(|| window_buttons(buttons, self.window.state, &self.close))
     }
 
+    #[track_caller]
     fn start(&self) -> Option<View<M>> {
         self.circles(&self.window.layout.start)
     }
 
+    #[track_caller]
     fn end(&self) -> Option<View<M>> {
         (!self.end_on_info)
             .then(|| self.circles(&self.window.layout.end))
             .flatten()
     }
 
+    #[track_caller]
     fn info_top(&self) -> Option<View<M>> {
         let end = self
             .end_on_info
@@ -409,6 +413,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         )
     }
 
+    #[track_caller]
     fn sidebar_button(&self) -> View<M> {
         icon_button("sidebar-show-symbolic", gettext("Show Sidebar"))
             .flat()
@@ -418,6 +423,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .into()
     }
 
+    #[track_caller]
     fn menu_button(&self) -> View<M> {
         let told = &self.told;
         let button = icon_button("open-menu-symbolic", gettext("Main Menu"))
@@ -443,6 +449,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .into()
     }
 
+    #[track_caller]
     fn top_row(&self, sidebar: bool, height: f32, left: f32, end: bool) -> View<M> {
         let end = end.then(|| self.end()).flatten();
         let right = if end.is_some() {
@@ -472,6 +479,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         .into()
     }
 
+    #[track_caller]
     fn panel_of(
         top: Option<View<M>>,
         content: View<M>,
@@ -504,6 +512,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .align(if start { Align::Start } else { Align::End }, Align::Fill)
     }
 
+    #[track_caller]
     fn page(
         &self,
         page: Page<M>,
@@ -620,6 +629,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     /// `sidebar`, `width` wide, docked at the window's side taking
     /// `left_room` of it, else on a `narrow` window floating over `page`
     /// while it is `out`, and slid away otherwise.
+    #[track_caller]
     fn with_sidebar(
         &self,
         sidebar: View<M>,
@@ -656,6 +666,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         ]
     }
 
+    #[track_caller]
     fn with_list(
         &self,
         list: View<M>,
@@ -683,6 +694,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         }
     }
 
+    #[track_caller]
     fn info_sidebar(
         &self,
         info: View<M>,
@@ -702,6 +714,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         [faded_shade(out, away).key("info shade"), panel.key("info")]
     }
 
+    #[track_caller]
     fn title(&self, title: Option<String>, large: bool) -> View<M> {
         let Some(title) = title else {
             return empty();
@@ -721,6 +734,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .into()
     }
 
+    #[track_caller]
     fn scrolled(
         &self,
         content: View<M>,
@@ -762,6 +776,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     }
 }
 
+#[track_caller]
 fn band<M>() -> View<M> {
     let height = TOOLBAR + FADE;
     let veiled = |style: &meridian_style::Style| if style.glass { VEIL } else { 1.0 };
@@ -1064,6 +1079,7 @@ impl AppWindow {
             .on_mobile(move |on| mobile(AppWindowMessage::Mobile(on)))
     }
 
+    #[track_caller]
     fn dialog<M: Clone + 'static>(&self, told: &Told<M>) -> Option<View<M>> {
         self.shown.map(|shown| {
             let dismissed = told(AppWindowMessage::Dismissed);
@@ -1123,6 +1139,7 @@ fn info_docks(width: f32, left_room: f32) -> bool {
     width - left_room - info >= PAGE_LEAST
 }
 
+#[track_caller]
 fn slid<M>(panel: View<M>, shown: bool, away: f32) -> View<M> {
     if shown {
         return panel;
@@ -1134,12 +1151,14 @@ fn slid<M>(panel: View<M>, shown: bool, away: f32) -> View<M> {
         .hidden_from_access()
 }
 
+#[track_caller]
 fn faded_shade<M: Clone>(shown: bool, away: M) -> View<M> {
     shade(Some(away))
         .opacity(if shown { 1.0 } else { 0.0 })
         .sensitive(shown)
 }
 
+#[track_caller]
 fn beside<M>(panel: View<M>, page: View<M>) -> View<M> {
     crate::row![panel, page.expand(true, true)].into()
 }

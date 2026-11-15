@@ -144,6 +144,7 @@ impl ButtonLayout {
 }
 
 /// A section's `title` among a sidebar's pages.
+#[track_caller]
 pub fn sidebar_title<M>(title: impl Into<String>) -> View<M> {
     crate::overlay![
         label(title)
@@ -159,6 +160,7 @@ pub fn sidebar_title<M>(title: impl Into<String>) -> View<M> {
 
 /// A page in a sidebar, by its `icon` and `title`, telling `pressed` when
 /// pressed. The one `chosen` is filled, its icon and title in the accent.
+#[track_caller]
 pub fn sidebar_item<M>(
     icon_name: impl Into<String>,
     title: impl Into<String>,
@@ -203,6 +205,7 @@ pub fn sidebar_item<M>(
 
 /// A sidebar's `sections`, each a title and its items, scrolled when
 /// they do not fit.
+#[track_caller]
 pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -> View<M> {
     let sections = sections
         .into_iter()
@@ -228,6 +231,7 @@ pub(crate) const PREFERENCES_DIALOG_MOST: f32 = 600.0;
 /// A page's `groups` one under another, in a column a wide window does
 /// not stretch, for a [`crate::Page::scrolled`] to scroll under its
 /// toolbar.
+#[track_caller]
 pub fn preferences_groups<M>(groups: impl IntoIterator<Item = View<M>>) -> View<M> {
     crate::overlay![column(groups).spacing(PAGE_SPACING).margin(Sides {
         top: 0.0,
@@ -240,6 +244,7 @@ pub fn preferences_groups<M>(groups: impl IntoIterator<Item = View<M>>) -> View<
 
 /// A page of `groups` one under another, scrolled when they do not fit,
 /// in a column a wide window does not stretch.
+#[track_caller]
 pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> crate::Scroll<M> {
     scroll(
         Axis::Down,
@@ -254,6 +259,7 @@ pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> crate::
 /// named, with a view switcher choosing among them over it when there are
 /// several, telling what `show` makes of the index chosen; a button
 /// closing it telling `close`.
+#[track_caller]
 pub fn preferences_dialog<M: Clone + 'static>(
     title: impl Into<String>,
     pages: Vec<(String, crate::Scroll<M>)>,
@@ -281,6 +287,7 @@ pub fn preferences_dialog<M: Clone + 'static>(
 
 /// A group of settings: its `title` and `description` over `content`,
 /// each left out when empty, and `suffix` at the end of its title.
+#[track_caller]
 pub fn preferences_group<M>(
     title: impl Into<String>,
     description: impl Into<String>,

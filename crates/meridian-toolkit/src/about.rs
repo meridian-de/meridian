@@ -33,6 +33,7 @@ pub struct About {
 /// A dialog telling of `about`'s app: its icon, name, version and who made
 /// it, links that tell `open` what to open, and its license; a button
 /// closing it telling `close`.
+#[track_caller]
 pub fn about_dialog<M: Clone + 'static>(
     about: &About,
     close: M,

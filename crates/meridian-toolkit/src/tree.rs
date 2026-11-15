@@ -4,6 +4,8 @@
 
 use std::{
     any::Any,
+    collections::VecDeque,
+    panic::Location,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -520,6 +522,7 @@ pub(crate) struct Departing<M> {
 
 pub(crate) struct Node<M> {
     pub(crate) key: Option<Key>,
+    pub(crate) site: &'static Location<'static>,
     pub(crate) shown: Shown<M>,
     pub(crate) layout: Layout,
     pub(crate) look: Look,
@@ -580,6 +583,63 @@ fn sort<M>(kind: &Kind<M>) -> u8 {
         Kind::Centred(_) => 14,
         Kind::Columns(_) => 15,
     }
+}
+
+fn same_site(a: &Location<'static>, b: &Location<'static>) -> bool {
+    std::ptr::eq(a, b) || a.line() == b.line() && a.column() == b.column() && a.file() == b.file()
+}
+
+/// Which of `nodes` each of `views` takes on, if any: the one of its kind
+/// with its key; without a key, the next of its kind made where it was
+/// made, so a sibling coming or going before it moves nothing onto it;
+/// else, for a view made somewhere new, the one in its place, as one
+/// branch of an `if` changes into the other.
+fn matched<M>(nodes: &[Node<M>], views: &[View<M>]) -> Vec<Option<usize>> {
+    let mut claimed = vec![false; nodes.len()];
+    let mut made: Vec<(&'static Location<'static>, u8, VecDeque<usize>)> = Vec::new();
+    for (at, node) in nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.key.is_none())
+    {
+        let sort = node.sort();
+        match made
+            .iter_mut()
+            .find(|(site, made, _)| *made == sort && same_site(site, node.site))
+        {
+            Some((_, _, ats)) => ats.push_back(at),
+            None => made.push((node.site, sort, VecDeque::from([at]))),
+        }
+    }
+    let mut found: Vec<Option<usize>> = views
+        .iter()
+        .map(|view| {
+            let sort = sort(&view.kind);
+            let found = match view.key {
+                Some(key) => (0..nodes.len()).find(|&at| {
+                    !claimed[at] && nodes[at].key == Some(key) && nodes[at].sort() == sort
+                }),
+                None => made
+                    .iter_mut()
+                    .find(|(site, made, _)| *made == sort && same_site(site, view.site))
+                    .and_then(|(_, _, ats)| ats.pop_front()),
+            };
+            if let Some(at) = found {
+                claimed[at] = true;
+            }
+            found
+        })
+        .collect();
+    for (at, view) in views.iter().enumerate() {
+        if found[at].is_some() || view.key.is_some() || claimed.get(at) != Some(&false) {
+            continue;
+        }
+        if nodes[at].key.is_none() && nodes[at].sort() == sort(&view.kind) {
+            found[at] = Some(at);
+            claimed[at] = true;
+        }
+    }
+    found
 }
 
 impl<M> Node<M> {
@@ -701,6 +761,7 @@ impl<M> Node<M> {
         });
         let mut node = Self {
             key: view.key,
+            site: view.site,
             shown,
             layout: view.layout,
             look: view.look,
@@ -867,6 +928,7 @@ impl<M> Node<M> {
     #[expect(clippy::too_many_lines, reason = "an update for each kind of view")]
     pub(crate) fn update(&mut self, view: View<M>, gone: &mut Vec<Self>) -> bool {
         self.sent.drawn_from = None;
+        self.site = view.site;
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
         let mut changed = self.reshape(view.layout, view.look, view.narrower);
@@ -1004,11 +1066,11 @@ impl<M> Node<M> {
         // the nodes are large, and moving them out and back cost more than
         // the rest of taking on what is described.
         let in_place = self.children.len() == views.len()
-            && self
-                .children
-                .iter()
-                .zip(&views)
-                .all(|(node, view)| node.sort() == sort(&view.kind) && node.key == view.key);
+            && self.children.iter().zip(&views).all(|(node, view)| {
+                node.sort() == sort(&view.kind)
+                    && node.key == view.key
+                    && same_site(node.site, view.site)
+            });
         if in_place {
             let mut changed = false;
             for (node, view) in self.children.iter_mut().zip(views) {
@@ -1016,24 +1078,13 @@ impl<M> Node<M> {
             }
             return changed;
         }
+        let matched = matched(&self.children, &views);
         let mut kept: Vec<Option<Self>> = std::mem::take(&mut self.children)
             .into_iter()
             .map(Some)
             .collect();
         let mut changed = kept.len() != views.len();
-        for (at, view) in views.into_iter().enumerate() {
-            let sort = sort(&view.kind);
-            let found = kept.iter().position(|node| {
-                node.as_ref().is_some_and(|node| {
-                    node.sort() == sort && node.key == view.key && node.key.is_some()
-                })
-            });
-            let found = found.or_else(|| {
-                kept.get(at)
-                    .and_then(Option::as_ref)
-                    .filter(|node| node.sort() == sort && node.key.is_none() && view.key.is_none())
-                    .map(|_| at)
-            });
+        for ((at, view), found) in views.into_iter().enumerate().zip(matched) {
             let found = found.and_then(|found| {
                 changed |= found != at;
                 kept[found].take()
@@ -1208,5 +1259,63 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         Kind::Empty => (Shown::Empty, Vec::new()),
         Kind::Kept(making) => (Shown::Overlay, vec![making.make().0]),
         Kind::Styled(_) => unreachable!("a view made in the style is made before it is shown"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meridian_style::{Choices, Style};
+
+    use super::Shown;
+    use crate::{
+        draw::drawn,
+        input::id_of,
+        view::{Axis, View, entry, label, scroll},
+    };
+
+    fn contacts(failed: bool) -> View<()> {
+        let banner = failed.then(|| crate::row![label("The contacts could not be read")]);
+        crate::column![
+            ..banner,
+            crate::row![entry("Ann")],
+            scroll(Axis::Down, crate::column![label("Ann"), label("Bob")]),
+        ]
+        .into()
+    }
+
+    fn offset(node: &super::Node<()>) -> Option<f32> {
+        match &node.shown {
+            Shown::Scroll(scrolled) => Some(scrolled.offset),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_banner_shown_over_a_field_and_a_list_leaves_them_their_focus_and_scroll_place() {
+        let mut root = drawn(contacts(false), 200.0, 100.0);
+        let field = id_of(&root.children[0].children[0]).expect("the field is drawn");
+        let list = id_of(&root.children[1]).expect("the list is drawn");
+        root.children[0].children[0].touched.focused = true;
+        if let Shown::Scroll(scrolled) = &mut root.children[1].shown {
+            scrolled.offset = 40.0;
+        }
+        root.update(
+            contacts(true).styled_in(&Style::new(Choices::default())),
+            &mut Vec::new(),
+        );
+        let [banner, search, scrolled] = &root.children[..] else {
+            unreachable!("a banner, a field and a list");
+        };
+        assert_eq!(id_of(&search.children[0]), Some(field));
+        assert!(
+            search.children[0].touched.focused,
+            "the field keeps the focus"
+        );
+        assert!(
+            !banner.children[0].touched.focused,
+            "the banner takes nothing of the field"
+        );
+        assert_eq!(id_of(scrolled), Some(list));
+        assert_eq!(offset(scrolled), Some(40.0), "the list keeps its place");
     }
 }

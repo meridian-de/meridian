@@ -14,6 +14,7 @@ use crate::view::{Align, Paint, Sides, View, WindowControl, icon, row};
 /// The window's `buttons` in a row as the session orders them, closing it
 /// telling `close`. Maximize shows restoring while the window is
 /// maximized, and is left out where the compositor offers no maximizing.
+#[track_caller]
 pub fn window_buttons<M: Clone>(
     buttons: &[WindowButton],
     state: WindowState,

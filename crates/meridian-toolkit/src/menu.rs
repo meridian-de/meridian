@@ -102,12 +102,14 @@ pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuIte
 /// A menu of `sections`, those with no items left out, on a card of the
 /// menu's tier; the first item has the focus as it opens, shown once the
 /// keyboard is used.
+#[track_caller]
 pub fn menu<M: Clone + 'static>(sections: impl IntoIterator<Item = Vec<MenuItem<M>>>) -> View<M> {
     menu_card(column(rows(None, sections)).arrows().role(Role::Menu))
 }
 
 /// A menu as [`menu`] is, `head` over its `sections` in a section of its
 /// own, as what an app has to show heads its icon's menu.
+#[track_caller]
 pub fn headed_menu<M: Clone + 'static>(
     head: impl Into<View<M>>,
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
@@ -119,6 +121,7 @@ pub fn headed_menu<M: Clone + 'static>(
 /// A menu shown in the place of the one an item of which opened it, as
 /// [`menu`] is: `title` over its `sections`, on an item going back that
 /// tells `back` as it is pressed, or as Left is struck in the submenu.
+#[track_caller]
 pub fn submenu<M: Clone + 'static>(
     title: impl Into<String>,
     back: M,
@@ -136,6 +139,7 @@ pub fn submenu<M: Clone + 'static>(
     )
 }
 
+#[track_caller]
 fn rows<M: Clone + 'static>(
     first: Option<View<M>>,
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
@@ -176,6 +180,7 @@ fn rows<M: Clone + 'static>(
 
 /// `content` on a card of the menu's tier, as menus are, for what opens
 /// from a bar or a dock as they do.
+#[track_caller]
 pub fn menu_card<M: 'static>(content: impl Into<View<M>>) -> View<M> {
     let content = content.into();
     crate::overlay![content.margin(Sides::all(PADDING))]
@@ -186,6 +191,7 @@ pub fn menu_card<M: 'static>(content: impl Into<View<M>>) -> View<M> {
 /// A point `at` on its surface with `menu` beside it, below it or above as
 /// `downward` says, as a menu opened at the pointer: `dismissed` is told as
 /// it is clicked away or Escape is struck on it.
+#[track_caller]
 pub fn menu_at<M: Clone + 'static>(
     at: (f32, f32),
     downward: bool,
@@ -216,6 +222,7 @@ pub fn menu_at<M: Clone + 'static>(
         .on_popover_dismissed(dismissed)
 }
 
+#[track_caller]
 fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
     let check = indented.then(|| {
         icon("object-select-symbolic", CHECK)
@@ -257,6 +264,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
     })
 }
 
+#[track_caller]
 fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
     let key = ("title", title.clone());
     item_control(crate::overlay![
@@ -278,6 +286,7 @@ fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
     .key(key)
 }
 
+#[track_caller]
 fn item_control<M: 'static>(content: View<M>) -> View<M> {
     crate::overlay![content.least(0.0, ITEM).margin(Sides {
         top: ITEM_ENDS,

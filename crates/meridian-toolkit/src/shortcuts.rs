@@ -33,6 +33,7 @@ pub struct ShortcutSection {
 
 /// The keys of `accelerators` that `accelerator::listed` picks, each in a
 /// cap, the accelerators apart by a slash; nothing for none.
+#[track_caller]
 pub fn keycaps<M>(accelerators: &[String]) -> View<M> {
     let mut parts: Vec<View<M>> = Vec::new();
     for (at, keys) in accelerator::listed(accelerators).into_iter().enumerate() {
@@ -51,6 +52,7 @@ pub fn keycaps<M>(accelerators: &[String]) -> View<M> {
     row(parts).spacing(6.0).into()
 }
 
+#[track_caller]
 fn keycap<M>(key: String) -> View<M> {
     crate::overlay![
         label(key)
@@ -77,6 +79,7 @@ fn keycap<M>(key: String) -> View<M> {
 
 /// A dialog listing an app's keyboard shortcuts by section, a button
 /// closing it telling `close`.
+#[track_caller]
 pub fn shortcuts_dialog<M: Clone + 'static>(sections: &[ShortcutSection], close: M) -> View<M> {
     let groups = sections.iter().enumerate().map(|(at, section)| {
         let rows = section.shortcuts.iter().map(|(what, accelerators)| {

@@ -19,6 +19,7 @@ impl<M: 'static> View<M> {
     pub(crate) fn mapped<N: 'static>(self, told: &Told<M, N>) -> View<N> {
         View {
             key: self.key,
+            site: self.site,
             styling: self.styling,
             kind: kind(self.kind, told),
             layout: self.layout,

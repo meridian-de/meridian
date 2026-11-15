@@ -48,6 +48,7 @@ const PILL_FONT: &str = "Adwaita Sans SemiBold 9";
 /// pushed has a back button at its top left; it, a finger or the pointer
 /// dragging the page right, Escape and Alt+Left take it back, telling what
 /// `back` makes of how many pages are left.
+#[track_caller]
 pub fn navigation<M: 'static>(
     stacked: impl IntoIterator<Item = impl Into<View<M>>>,
     back: impl Fn(usize) -> M + 'static,
@@ -84,6 +85,7 @@ pub fn navigation<M: 'static>(
 
 /// What a page shows in place of what it has none of: `icon_name` large
 /// and dim, `title`, and what to do about it.
+#[track_caller]
 pub fn status_page<M>(
     icon_name: &str,
     title: impl Into<String>,
@@ -114,6 +116,7 @@ pub fn status_page<M>(
 /// Short marks down the side of a long list, as the first letters of its
 /// sections: each tells what `pick` makes of its index as the pointer
 /// presses it, and as a finger lands on the marks and slides along them.
+#[track_caller]
 pub fn index_bar<M: 'static>(
     marks: impl IntoIterator<Item = impl Into<String>>,
     pick: impl Fn(usize) -> M + 'static,
@@ -162,6 +165,7 @@ pub fn index_bar<M: 'static>(
 /// over `rows` in a boxed list. Its heading stays at the top of the list
 /// as the list scrolls, on the window's own color so the rows going by
 /// under it are hidden, until the section's last row goes past it.
+#[track_caller]
 pub fn list_section<M: 'static>(
     title: impl Into<String>,
     rows: impl IntoIterator<Item = View<M>>,
@@ -190,6 +194,7 @@ pub fn list_section<M: 'static>(
 }
 
 /// A page's title, large, at the top of its first page.
+#[track_caller]
 pub fn large_title<M>(title: impl Into<String>) -> View<M> {
     label(title)
         .font(LARGE_TITLE_FONT)
@@ -200,6 +205,7 @@ pub fn large_title<M>(title: impl Into<String>) -> View<M> {
 
 /// Small buttons together on a capsule of glass floating over a page, as
 /// on a window's toolbar: as tall as a button at the regular size.
+#[track_caller]
 pub fn capsule<M>(buttons: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
     over_page(crate::overlay![
         crate::row(buttons).margin(Sides::all(CAPSULE_ROOM))
@@ -240,6 +246,7 @@ impl<M> PillAction<M> {
 /// What can be done with what is chosen in a list while it is being
 /// chosen: each of `actions` a symbol over its name, spread along a pill
 /// of glass floating at the bottom of the page.
+#[track_caller]
 pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<M> {
     let actions = actions.into_iter().enumerate().map(|(at, action)| {
         let shown = crate::column![
@@ -294,6 +301,7 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
     })
 }
 
+#[track_caller]
 fn over_page<M>(bar: impl Into<View<M>>) -> View<M> {
     bar.into().styled(|look, style| {
         controls::part(look, style, Tier::Bar, style.card);
@@ -303,6 +311,7 @@ fn over_page<M>(bar: impl Into<View<M>>) -> View<M> {
 
 /// A page's views as tabs on a capsule floating over it, `chosen` of
 /// `names` marked; pressing one tells what `choose` makes of its index.
+#[track_caller]
 pub fn view_switcher<M: 'static>(
     names: impl IntoIterator<Item = impl Into<String>>,
     chosen: usize,
@@ -333,6 +342,7 @@ pub fn view_switcher<M: 'static>(
 /// not fit: the `shown` one of `titles` filled, a press on one telling
 /// what `show` makes of its index, and its close button or the pointer's
 /// middle button what `close` does.
+#[track_caller]
 pub fn tab_bar<M: Clone + 'static>(
     titles: impl IntoIterator<Item = impl Into<String>>,
     shown: usize,
@@ -399,6 +409,7 @@ pub struct Crumb<M> {
 
 /// Where a page is, as the steps leading to it on a capsule, the last
 /// the page itself; scrolled across to its end when they do not fit.
+#[track_caller]
 pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
     let last = crumbs.len().saturating_sub(1);
     let path: Vec<&str> = crumbs.iter().map(|crumb| crumb.name.as_str()).collect();

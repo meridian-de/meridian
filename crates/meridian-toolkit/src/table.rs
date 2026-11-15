@@ -34,6 +34,7 @@ pub struct Sorted {
 /// sorting by it: ascending, or the other way when it is `sorted` by it
 /// already. A press on a row tells what `pressed` makes of its index, and
 /// a row `chosen` says of its index is shown chosen, in the accent.
+#[track_caller]
 pub fn table<M: Clone + 'static>(
     columns: &[TableColumn],
     rows: usize,
@@ -99,6 +100,7 @@ pub fn table<M: Clone + 'static>(
     .into()
 }
 
+#[track_caller]
 fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {
     let cell = crate::overlay![view.margin(Sides {
         left: CELL_SIDES,

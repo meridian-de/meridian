@@ -14,6 +14,7 @@ const INITIALS_FONT: &str = "Adwaita Sans Bold";
 /// Someone `size` across: their picture in the file at `picture` when
 /// there is one, else the initials of `name`, or a figure without any, on
 /// colors `name` picks.
+#[track_caller]
 pub fn avatar<M>(size: f32, name: &str, picture_at: Option<&Path>) -> View<M> {
     let round = |view: View<M>| {
         view.least(size, size)

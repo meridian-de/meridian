@@ -39,6 +39,7 @@ pub struct Button<M> {
 }
 
 /// A button showing `text`.
+#[track_caller]
 pub fn button<M>(text: impl Into<String>) -> Button<M> {
     let words = label(text)
         .font(HEADING_FONT)
@@ -54,6 +55,7 @@ pub fn button<M>(text: impl Into<String>) -> Button<M> {
 
 /// A button showing the symbolic icon `name`, called `called` by
 /// assistive technologies and in its tooltip.
+#[track_caller]
 pub fn icon_button<M>(name: &str, called: impl Into<String>) -> Button<M> {
     let called = called.into();
     let symbol = icon(name, SYMBOL).align(Align::Center, Align::Center);

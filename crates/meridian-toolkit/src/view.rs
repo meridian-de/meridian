@@ -8,6 +8,7 @@ use std::{
     any::Any,
     hash::{BuildHasher, Hash},
     ops::Range,
+    panic::Location,
     path::PathBuf,
     rc::Rc,
 };
@@ -1080,6 +1081,7 @@ impl<M> Handlers<M> {
 /// the component is told of when it is used.
 pub struct View<M> {
     pub(crate) key: Option<Key>,
+    pub(crate) site: &'static Location<'static>,
     pub(crate) styling: Vec<Styling>,
     pub(crate) kind: Kind<M>,
     pub(crate) layout: Layout,
@@ -1103,9 +1105,11 @@ pub const LARGE_TITLE_FONT: &str = "Adwaita Sans ExtraBold 26";
 /// What goes smaller over or under what matters more.
 pub const SMALL_FONT: &str = "Adwaita Sans 9";
 
+#[track_caller]
 fn view<M>(kind: Kind<M>) -> View<M> {
     View {
         key: None,
+        site: Location::caller(),
         styling: Vec::new(),
         kind,
         layout: Layout::default(),
@@ -1117,6 +1121,7 @@ fn view<M>(kind: Kind<M>) -> View<M> {
     }
 }
 
+#[track_caller]
 fn boxed<M>(axis: Axis, children: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
     view(Kind::Boxed(Boxed {
         axis,
@@ -1127,12 +1132,14 @@ fn boxed<M>(axis: Axis, children: impl IntoIterator<Item = impl Into<View<M>>>) 
 }
 
 /// `children` side by side. [`crate::row!`] takes widgets of any kinds.
+#[track_caller]
 pub fn row<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widgets::Row<M> {
     widgets::Row(boxed(Axis::Across, children))
 }
 
 /// `children` one under the other. [`crate::column!`] takes widgets of
 /// any kinds.
+#[track_caller]
 pub fn column<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widgets::Column<M> {
     widgets::Column(boxed(Axis::Down, children))
 }
@@ -1141,6 +1148,7 @@ pub fn column<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widg
 /// middle while that leaves them their room, moved aside where it would
 /// not; short of room for all three, the ends give it up first, down to
 /// the least they take.
+#[track_caller]
 pub fn centred_row<M>(
     start: impl Into<View<M>>,
     middle: impl Into<View<M>>,
@@ -1150,6 +1158,7 @@ pub fn centred_row<M>(
 }
 
 /// `children` over each other, the last on top.
+#[track_caller]
 pub fn overlay<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
     view(Kind::Overlay(
         children.into_iter().map(Into::into).collect(),
@@ -1157,6 +1166,7 @@ pub fn overlay<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> Vie
 }
 
 /// A line of `text` in the default font.
+#[track_caller]
 pub fn label<M>(text: impl Into<String>) -> widgets::Label<M> {
     widgets::Label(view(Kind::Label(Label {
         text: text.into(),
@@ -1175,6 +1185,7 @@ pub fn label<M>(text: impl Into<String>) -> widgets::Label<M> {
 }
 
 /// A text field holding `text`, edited by keys and the pointer.
+#[track_caller]
 pub fn entry<M>(text: &str) -> widgets::Entry<M> {
     widgets::Entry(view(Kind::Entry(Entry {
         text: Secret::from(text),
@@ -1191,6 +1202,7 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
 
 /// A text field holding the secret `text`, a password: it shows a dot for
 /// each character, and what it holds is wiped as it goes.
+#[track_caller]
 pub fn secret_entry<M>(text: &Secret) -> widgets::Entry<M> {
     widgets::Entry(view(Kind::Entry(Entry {
         text: text.clone(),
@@ -1206,6 +1218,7 @@ pub fn secret_entry<M>(text: &Secret) -> widgets::Entry<M> {
 }
 
 /// `children` in a grid, each in the cell it is put in.
+#[track_caller]
 pub fn grid<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widgets::Grid<M> {
     widgets::Grid(view(Kind::Grid(Grid {
         spacing: [0.0; 2],
@@ -1216,6 +1229,7 @@ pub fn grid<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widget
 
 /// `children` in `count` columns all as wide, each in turn under the
 /// shortest, so that the columns end about as low.
+#[track_caller]
 pub fn columns<M>(
     count: usize,
     children: impl IntoIterator<Item = impl Into<View<M>>>,
@@ -1231,6 +1245,7 @@ pub fn columns<M>(
 /// longer equal to what it was last made of; else what is shown of it is
 /// kept as it was. `build` is a function pointer instead of a closure so
 /// nothing but `of` can change what it makes.
+#[track_caller]
 pub fn kept<M: 'static, D: PartialEq + 'static>(of: D, build: fn(&D) -> View<M>) -> View<M> {
     view(Kind::Kept(Box::new(Kept { of, build })))
 }
@@ -1239,11 +1254,13 @@ pub fn kept<M: 'static, D: PartialEq + 'static>(of: D, build: fn(&D) -> View<M>)
 /// what a paint cannot follow: a symbol or a shape that differ between
 /// light and dark, or with glass and without. It shows as an overlay of
 /// that view.
+#[track_caller]
 pub fn with_style<M, W: Into<View<M>>>(make: impl FnOnce(&Style) -> W + 'static) -> View<M> {
     view(Kind::Styled(Box::new(move |style| make(style).into())))
 }
 
 /// The one of `children` keyed `shown`.
+#[track_caller]
 pub fn stack<M>(
     shown: impl Hash,
     children: impl IntoIterator<Item = impl Into<View<M>>>,
@@ -1259,6 +1276,7 @@ pub fn stack<M>(
 /// `narrow` while the surface it shows on is narrower than `below`, else
 /// `wide`: a part that takes another shape on a phone or in a narrow
 /// window.
+#[track_caller]
 pub fn by_width<M>(below: f32, narrow: impl Into<View<M>>, wide: impl Into<View<M>>) -> View<M> {
     view(Kind::Stack(Stack {
         shown: Key::of(WIDE),
@@ -1272,6 +1290,7 @@ pub(crate) const NARROW: &str = "narrow";
 pub(crate) const WIDE: &str = "wide";
 
 /// `content` scrolled along `axis`, cut to the room it is given.
+#[track_caller]
 pub fn scroll<M>(axis: Axis, content: impl Into<View<M>>) -> widgets::Scroll<M> {
     widgets::Scroll(view(Kind::Scroll(
         axis,
@@ -1287,6 +1306,7 @@ pub fn scroll<M>(axis: Axis, content: impl Into<View<M>>) -> widgets::Scroll<M> 
 /// view, one showing at a time: turned by a finger or the pointer dragging
 /// them, by the wheel or a touchpad, and coming to rest on one, which it
 /// tells; the first showing until said otherwise.
+#[track_caller]
 pub fn pages<M>(
     axis: Axis,
     children: impl IntoIterator<Item = impl Into<View<M>>>,
@@ -1305,6 +1325,7 @@ pub fn pages<M>(
 /// `count` cells `cell` large, `columns` to a row, each made by `build`
 /// from its index only once it comes into the window of the scroll view
 /// it is in, and let go of as it leaves.
+#[track_caller]
 pub fn lazy_grid<M, W: Into<View<M>>>(
     columns: usize,
     count: usize,
@@ -1323,6 +1344,7 @@ pub fn lazy_grid<M, W: Into<View<M>>>(
 }
 
 /// The icon theme's icon `name`, `size` logical pixels square.
+#[track_caller]
 pub fn icon<M>(name: impl Into<String>, size: f32) -> widgets::Icon<M> {
     themed_icon([name.into()], size)
 }
@@ -1330,6 +1352,7 @@ pub fn icon<M>(name: impl Into<String>, size: f32) -> widgets::Icon<M> {
 /// The first of the icons `names` that the icon theme has, as a file's
 /// type names its own icon and then more generic ones, `size` logical
 /// pixels square.
+#[track_caller]
 pub fn themed_icon<M>(names: impl IntoIterator<Item = String>, size: f32) -> widgets::Icon<M> {
     widgets::Icon(view(Kind::Icon(Icon {
         // A name no icon theme has would be refused with the client.
@@ -1345,6 +1368,7 @@ pub fn themed_icon<M>(names: impl IntoIterator<Item = String>, size: f32) -> wid
 
 /// `icon` as a view `size` pixels square: the icon theme's by the first
 /// of its names it has, or the picture in its file.
+#[track_caller]
 pub fn gio_icon<M>(icon: &gio::Icon, size: f32) -> View<M> {
     use gio::prelude::*;
     if let Some(path) = icon
@@ -1363,11 +1387,13 @@ pub fn gio_icon<M>(icon: &gio::Icon, size: f32) -> View<M> {
 
 /// The picture in the file at `path`, covering the room it is given,
 /// what is left over cut off evenly; nothing until it is read.
+#[track_caller]
 pub fn picture<M>(path: impl Into<PathBuf>) -> View<M> {
     view(Kind::Picture(Pictured::File(path.into())))
 }
 
 /// `image`, covering the room it is given as a picture does.
+#[track_caller]
 pub fn image<M>(image: &Image) -> View<M> {
     view(Kind::Picture(Pictured::Held {
         image: image.clone(),
@@ -1379,6 +1405,7 @@ pub fn image<M>(image: &Image) -> View<M> {
 /// The part of `image` at x, y, as wide and tall as `part` says in its
 /// pixels, stretched over the room it is given: in blocks `blocks` of its
 /// pixels across, each the mean of the pixels in it, or as it is for 0.
+#[track_caller]
 pub fn image_part<M>(image: &Image, part: (f32, f32, f32, f32), blocks: u8) -> View<M> {
     view(Kind::Picture(Pictured::Held {
         image: image.clone(),
@@ -1389,12 +1416,14 @@ pub fn image_part<M>(image: &Image, part: (f32, f32, f32, f32), blocks: u8) -> V
 
 /// Something going on: a faint ring with an arc going round it in its
 /// foreground, 16 pixels across or as large as its room up to 64.
+#[track_caller]
 pub fn spinner<M>() -> View<M> {
     view(Kind::Spinner)
 }
 
 /// `segments` drawn across the room it is given as `trace` says, taking
 /// no room of its own.
+#[track_caller]
 pub fn path<M>(segments: Vec<Segment>, trace: Trace) -> View<M> {
     view(Kind::Path(Path { segments, trace }))
 }
@@ -1402,11 +1431,13 @@ pub fn path<M>(segments: Vec<Segment>, trace: Trace) -> View<M> {
 /// `content` in a line at most `widest` across: when it is wider, cut to
 /// that, faded at the ends it runs past, and sliding to its end and back,
 /// waiting a while at each, as a line too long for its room does.
+#[track_caller]
 pub fn marquee<M>(content: impl Into<View<M>>, widest: f32) -> View<M> {
     view(Kind::Marquee(Box::new(content.into()), widest))
 }
 
 /// Nothing, taking only the room it is given at least.
+#[track_caller]
 pub fn empty<M>() -> View<M> {
     view(Kind::Empty)
 }

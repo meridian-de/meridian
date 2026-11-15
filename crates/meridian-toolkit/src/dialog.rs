@@ -59,6 +59,7 @@ pub enum Answer {
 
 /// The window shaded under a dialog, which takes presses meant for what
 /// is under it, telling `dismissed` of one.
+#[track_caller]
 pub fn shade<M: Clone>(dismissed: Option<M>) -> View<M> {
     let shade = empty()
         .expand(true, true)
@@ -76,6 +77,7 @@ pub fn shade<M: Clone>(dismissed: Option<M>) -> View<M> {
     }
 }
 
+#[track_caller]
 fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
     let along_bottom = empty()
         .radius(BOTTOM_RADIUS)
@@ -104,6 +106,7 @@ pub(crate) const BANNER_HEIGHT: f32 = 48.0;
 
 /// A dialog titled `title` over `content`, `width` wide, a button closing
 /// it telling `close`.
+#[track_caller]
 pub fn dialog<M: Clone>(
     title: impl Into<String>,
     width: f32,
@@ -155,6 +158,7 @@ pub fn dialog<M: Clone>(
 /// something to be filled in: `cancel` at the start of its header, telling
 /// its message, and the suggested `confirm` at the end, pressed only while
 /// it has one.
+#[track_caller]
 pub fn form_dialog<M: Clone>(
     title: impl Into<String>,
     width: f32,
@@ -205,6 +209,7 @@ pub fn form_dialog<M: Clone>(
 
 /// An alert: `heading` over `body`, then `extra` if there is some, then
 /// its `answers` side by side, each telling its message.
+#[track_caller]
 pub fn alert<M: Clone>(
     heading: impl Into<String>,
     body: impl Into<String>,
@@ -298,6 +303,7 @@ pub fn alert<M: Clone>(
 /// A toast along the bottom of the window telling `text`, with a button
 /// of `action`'s label telling its message when there is one, closed by
 /// its button telling `dismissed`.
+#[track_caller]
 pub fn toast<M: Clone>(
     text: impl Into<String>,
     action: Option<(String, M)>,
@@ -387,6 +393,7 @@ pub fn color_of(color: u32) -> [f32; 4] {
 /// A dialog titled `title` offering the palette's colors and one typed,
 /// `text` as typed so far; the one `chosen` ticked. A color pressed, or
 /// one typed and entered, tells `picked`.
+#[track_caller]
 pub fn color_chooser<M: Clone + 'static>(
     title: impl Into<String>,
     chosen: Option<u32>,
@@ -476,6 +483,7 @@ pub fn color_chooser<M: Clone + 'static>(
 /// A message that stays above a page's content while what it tells is so,
 /// as that the app is offline, with a button telling `action`'s message
 /// when there is one.
+#[track_caller]
 pub fn banner<M>(text: impl Into<String>, action: Option<(String, M)>) -> View<M> {
     crate::overlay![
         crate::row![

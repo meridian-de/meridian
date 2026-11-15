@@ -47,6 +47,7 @@ pub(crate) const MENU_ROW: f32 = 37.0;
 pub(crate) const MENU_ROW_SIDES: f32 = 12.0;
 pub(crate) const MENU_ROW_RADIUS: f32 = 6.0;
 
+#[track_caller]
 fn line<M>(content: View<M>, pressed: Option<M>) -> View<M> {
     let line = crate::overlay![content.least(0.0, ROW).margin(Sides {
         top: ROW_ENDS,
@@ -65,6 +66,7 @@ fn line<M>(content: View<M>, pressed: Option<M>) -> View<M> {
 /// A row with its `title`, and its `subtitle` under it unless that is
 /// empty, `prefixes` before them and `suffixes` after; pressed, it tells
 /// `pressed`. The title and subtitle are what they say, never markup.
+#[track_caller]
 pub fn action_row<M>(
     title: impl Into<String>,
     subtitle: impl Into<String>,
@@ -96,6 +98,7 @@ pub fn action_row<M>(
     line.accessible_name(title).accessible_description(subtitle)
 }
 
+#[track_caller]
 fn titles<M>(title: String, subtitle: String) -> View<M> {
     // Broken only between words, the title takes the room of its longest
     // word before what follows it does.
@@ -122,6 +125,7 @@ fn titles<M>(title: String, subtitle: String) -> View<M> {
 
 /// A box for what goes after an entry row's field, `content` in its
 /// middle.
+#[track_caller]
 pub fn suffix<M>(content: impl Into<View<M>>) -> View<M> {
     let content = content.into();
     crate::overlay![content.align(Align::Center, Align::Center)]
@@ -134,6 +138,7 @@ pub fn suffix<M>(content: impl Into<View<M>>) -> View<M> {
 /// stands in for the field while it is `empty` and not `focused`, and goes
 /// over it, smaller, otherwise. A pencil marks it while it has not the
 /// focus, which shows round the row.
+#[track_caller]
 pub fn entry_row<M>(
     title: impl Into<String>,
     focused: bool,
@@ -181,6 +186,7 @@ pub fn entry_row<M>(
 
 /// A row with its `title`, its `subtitle` unless empty, and a switch,
 /// `on` or off, which pressing the row flips, telling `flipped`.
+#[track_caller]
 pub fn switch_row<M: Clone>(
     title: impl Into<String>,
     subtitle: impl Into<String>,
@@ -208,6 +214,7 @@ pub fn switch_row<M: Clone>(
     clippy::too_many_arguments,
     reason = "what the row shows and what it tells"
 )]
+#[track_caller]
 pub fn combo_row<M: Clone + 'static>(
     title: impl Into<String>,
     subtitle: impl Into<String>,
@@ -272,6 +279,7 @@ pub fn combo_row<M: Clone + 'static>(
 }
 
 /// `list` on the card of a menu popped over what opened it.
+#[track_caller]
 pub fn popover_card<M>(list: impl Into<View<M>>) -> View<M> {
     let list = list.into();
     crate::overlay![list.margin(Sides::all(MENU_PADDING))]
@@ -282,6 +290,7 @@ pub fn popover_card<M>(list: impl Into<View<M>>) -> View<M> {
 
 /// A menu of `items` to pop over what opened it, each telling its message
 /// as it is pressed.
+#[track_caller]
 pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) -> View<M> {
     let list = column(items.into_iter().map(|(text, pressed)| {
         crate::overlay![
@@ -326,6 +335,7 @@ pub(crate) const CHOICE_ICON: f32 = 24.0;
     clippy::too_many_arguments,
     reason = "what the row shows and what it tells"
 )]
+#[track_caller]
 pub fn search_combo_row<M: Clone + 'static>(
     title: impl Into<String>,
     choices: &[Choice],
@@ -479,6 +489,7 @@ impl Steps {
 /// button up a step. What is typed is read as Enter is pressed or the
 /// field is left, `set` told the number within `steps`, as it is told the
 /// number a button gives.
+#[track_caller]
 pub fn spin_row<M: Clone + 'static>(
     title: impl Into<String>,
     subtitle: impl Into<String>,
@@ -551,6 +562,7 @@ pub(crate) const SPIN_BUTTON_TEXT: f32 = 9.0;
 /// after it, all on one pill: typed in, it tells `edited`, and once Enter
 /// is pressed or it is left, `set` with the number read within `steps`,
 /// as the buttons do with theirs.
+#[track_caller]
 pub fn spin_button<M: Clone + 'static>(
     text: &str,
     value: f64,
@@ -621,6 +633,7 @@ pub fn spin_button<M: Clone + 'static>(
 /// tells `toggled`. With `enable`, a switch on it shows whether it may
 /// expand at all, telling its message as it is pressed; it does not expand
 /// while off.
+#[track_caller]
 pub fn expander_row<M: Clone>(
     title: impl Into<String>,
     subtitle: impl Into<String>,
@@ -684,6 +697,7 @@ pub fn expander_row<M: Clone>(
 /// A field `text` is searched for in, `placeholder` dimmed in it while it
 /// is empty, a magnifier before it; it has the focus as it shows, and
 /// typed in, it tells `edited`.
+#[track_caller]
 pub fn search_entry<M: 'static>(
     text: &str,
     placeholder: impl Into<String>,
@@ -720,6 +734,7 @@ pub fn search_entry<M: 'static>(
 
 /// A toggle group: a few `toggles` side by side in a faint pill, the
 /// one `chosen` raised on a card; each tells its message as it is pressed.
+#[track_caller]
 pub fn toggle_group<M: Clone>(
     toggles: impl IntoIterator<Item = (View<M>, String, M)>,
     chosen: Option<usize>,

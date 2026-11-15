@@ -39,12 +39,14 @@ pub(crate) const PROGRESS_TRACK: f32 = 0.15;
 
 /// A patch of `color`, ringed faintly so that it shows on a card of much
 /// the same color. Its corners are its own.
+#[track_caller]
 pub fn swatch<M>(color: Color) -> View<M> {
     empty().fill(color).border(1.0, SWATCH_RING)
 }
 
 /// The symbolic icon `name`, `size` pixels across, fading into another
 /// put in its place.
+#[track_caller]
 pub fn symbol<M>(name: &str, size: f32) -> View<M> {
     stack(name, [icon(name, size).key(name)])
         .crossfade(Spring::QUICK)
@@ -54,6 +56,7 @@ pub fn symbol<M>(name: &str, size: f32) -> View<M> {
 /// How full something is, `level` of `top`: a faint pill filled in the
 /// color drawn on it, and in the destructive color past 1 where `top`
 /// lets it go further. The fill glides to a level it changes to.
+#[track_caller]
 pub fn level<M>(level: f32, top: f32) -> View<M> {
     let share = |part: f32| part / top.max(f32::EPSILON);
     let round = LEVEL / 2.0;
@@ -128,6 +131,7 @@ impl Tint {
 /// charged, in the color its tint gives it or that around it; its
 /// percentage written in it when asked, the fill faint under it; and a bolt
 /// after it while it charges.
+#[track_caller]
 pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
     let tinted = match charge.tint {
         Tint::Plain => None,
@@ -200,6 +204,7 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
 
 /// How far something has got, `fraction` of the way: a faint pill filled
 /// in `fill`, as the accent's or a signal's background, up to there.
+#[track_caller]
 pub fn progress<M>(fill: impl Into<Paint>, fraction: f32) -> View<M> {
     let round = PROGRESS / 2.0;
     let fraction = fraction.clamp(0.0, 1.0);
@@ -218,6 +223,7 @@ pub fn progress<M>(fill: impl Into<Paint>, fraction: f32) -> View<M> {
 
 /// One choice among others: a faint ring, or, chosen, a disc in the
 /// accent with a dot in it.
+#[track_caller]
 pub fn radio<M>(chosen: bool) -> View<M> {
     let disc = crate::overlay![
         empty()
@@ -241,6 +247,7 @@ pub fn radio<M>(chosen: bool) -> View<M> {
 
 /// One of a few that may each be chosen: a faint ring, or, checked, a
 /// disc in the accent with a tick in it.
+#[track_caller]
 pub fn check<M>(checked: bool) -> View<M> {
     let tick = icon("object-select-symbolic", CHECK_TICK)
         .align(Align::Center, Align::Center)
@@ -261,6 +268,7 @@ pub fn check<M>(checked: bool) -> View<M> {
 pub(crate) const TOOLTIP: f32 = 28.0;
 pub(crate) const TOOLTIP_SIDES: f32 = 10.0;
 
+#[track_caller]
 pub(crate) fn tooltip<M>(text: &str) -> View<M> {
     crate::overlay![
         label(text)
@@ -291,6 +299,7 @@ const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
 /// `held`. A finger or the pointer landing on it sets it where it lands,
 /// and moving slides it, each time telling `slid` the value it is set to
 /// and whether it is still held.
+#[track_caller]
 pub fn slider<M: 'static>(
     value: f32,
     held: bool,
@@ -303,6 +312,7 @@ pub fn slider<M: 'static>(
 /// other, as [`slider`] is but with its track not filled and its middle
 /// marked under it, as a balance between left and right is. Slid near its
 /// middle, it rests there.
+#[track_caller]
 pub fn balance_slider<M: 'static>(
     value: f32,
     held: bool,
@@ -324,6 +334,7 @@ pub(crate) const MARK: f32 = 6.0;
 /// in the destructive color, louder than normal, and lit over it up to
 /// `level` of `top`, as loud as the sound heard is. The light glides to a
 /// level it changes to. It tells `slid` values from none to `top`.
+#[track_caller]
 pub fn volume_slider<M: 'static>(
     value: f32,
     top: f32,
@@ -347,6 +358,7 @@ pub fn volume_slider<M: 'static>(
 /// knob white in either style, and the track past 1 filled in the
 /// destructive color, as a volume louder than normal is. It tells
 /// `slid` values from none to `top`.
+#[track_caller]
 pub fn card_slider<M: 'static>(
     value: f32,
     top: f32,
@@ -365,6 +377,7 @@ pub fn card_slider<M: 'static>(
     )
 }
 
+#[track_caller]
 fn track_and_knob<M: 'static>(
     value: f32,
     normal: Option<f32>,
@@ -490,6 +503,7 @@ fn share_at(touch: &Touch, parks: Option<f32>) -> f32 {
 
 pub(crate) const PARK: f32 = 8.0;
 
+#[track_caller]
 fn adjusted<M: 'static>(slider: View<M>, value: f32, set: impl Fn(f32) -> M + 'static) -> View<M> {
     slider.role(Role::Slider).focusable(true).adjustable(
         f64::from(value) * 100.0,
@@ -509,6 +523,7 @@ pub(crate) const LIST_RADIUS: f32 = 12.0;
 
 /// On or off: a knob at one end of its track, in the accent while on,
 /// sliding to the other end on [`Spring::SWIFT`] as it flips.
+#[track_caller]
 pub fn switch<M>(on: bool) -> View<M> {
     let knob = empty()
         .least(KNOB, KNOB)
@@ -543,6 +558,7 @@ pub fn switch<M>(on: bool) -> View<M> {
 /// `rows` boxed together, a line between each, `radius` round, or as
 /// round as most lists for none: set into the glass of the part they are
 /// on when `on_glass` and the style has glass, else a card of their own.
+#[track_caller]
 pub fn boxed_list<M>(
     on_glass: bool,
     radius: Option<f32>,
