@@ -315,7 +315,6 @@ impl AccessPoints {
         let save = told(Message::Save);
         let rows = [
             text_field(
-                ui,
                 "mobile:point-name",
                 gettext("Name"),
                 &form.name,
@@ -324,7 +323,6 @@ impl AccessPoints {
                 true,
             ),
             text_field(
-                ui,
                 "mobile:point-apn",
                 gettext("APN"),
                 &form.apn,
@@ -333,7 +331,6 @@ impl AccessPoints {
                 false,
             ),
             text_field(
-                ui,
                 "mobile:point-username",
                 gettext("User Name"),
                 &form.username,
@@ -342,7 +339,6 @@ impl AccessPoints {
                 false,
             ),
             secret_field(
-                ui,
                 "mobile:point-password",
                 gettext("Password"),
                 &form.password,

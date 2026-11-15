@@ -76,7 +76,6 @@ enum Message {
     New,
     Edit,
     Typed(Field, String),
-    Focused(Field, bool),
     Save,
     Cancel,
     Window(AppWindowMessage),
@@ -97,7 +96,6 @@ struct Draft {
     of: Option<usize>,
     name: String,
     phone: String,
-    focused: Option<Field>,
 }
 // ANCHOR_END: draft
 
@@ -222,15 +220,7 @@ impl Draft {
             } else {
                 input
             };
-            entry_row(
-                title,
-                self.focused == Some(field),
-                text.is_empty(),
-                input,
-                [],
-            )
-            .on_focus(move |focused| Message::Focused(field, focused))
-            .key(title)
+            entry_row(title, input).key(title)
         };
         let rows = [
             field("Name", Field::Name, &self.name),
@@ -276,7 +266,6 @@ impl Component for AddressBook {
                         of: self.open,
                         name: contact.name.clone(),
                         phone: contact.phone.clone(),
-                        focused: None,
                     });
                 }
             }
@@ -285,15 +274,6 @@ impl Component for AddressBook {
                     match field {
                         Field::Name => draft.name = text,
                         Field::Phone => draft.phone = text,
-                    }
-                }
-            }
-            Message::Focused(field, focused) => {
-                if let Some(draft) = &mut self.draft {
-                    if focused {
-                        draft.focused = Some(field);
-                    } else if draft.focused == Some(field) {
-                        draft.focused = None;
                     }
                 }
             }

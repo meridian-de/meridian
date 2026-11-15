@@ -1529,13 +1529,9 @@ impl Applets {
                     .align(Align::Fill, Align::Center);
                 let apply = (shown != text)
                     .then(|| row_button("object-select-symbolic", &gettext("Apply"), applied));
-                entry_row(
-                    setting.name.clone(),
-                    ui.draft(&id).is_some(),
-                    shown.is_empty(),
-                    field,
-                    apply,
-                )
+                entry_row(setting.name.clone(), field)
+                    .suffixes(apply)
+                    .into()
             }
             SettingKind::Switch => {
                 let on = value.get::<bool>().unwrap_or(false);

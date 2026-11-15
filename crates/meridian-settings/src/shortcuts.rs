@@ -691,7 +691,6 @@ impl Shortcuts {
     fn editing_dialog(ui: &Ui, editing: &Editing) -> View<Shown> {
         let field = |id: &'static str, title: String, text: &str, typed: fn(String) -> Message| {
             let draft = format!("shortcut:{id}");
-            let focused = ui.draft(&draft).is_some();
             let field = entry(text)
                 .on_input(move |text| Shown::Shortcuts(typed(text)))
                 .on_submit(Shown::Shortcuts(Message::Save))
@@ -708,7 +707,7 @@ impl Shortcuts {
             } else {
                 field
             };
-            entry_row(title, focused, text.is_empty(), field, []).key(id)
+            entry_row(title, field).key(id)
         };
         let (title, confirm) = if editing.index.is_some() {
             (gettext("Edit Shortcut"), gettext("Save"))

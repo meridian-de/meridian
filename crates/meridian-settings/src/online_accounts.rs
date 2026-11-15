@@ -401,7 +401,6 @@ fn kind_choice() -> View<Shown> {
 }
 
 fn form_field(
-    ui: &Ui,
     form: &Form,
     id: &'static str,
     title: String,
@@ -409,7 +408,6 @@ fn form_field(
     edited: fn(String) -> Message,
 ) -> View<Shown> {
     let draft = format!("online-accounts:{id}");
-    let focused = ui.draft(&draft).is_some();
     let field = entry(text)
         .on_input(move |text| told(edited(text)))
         .on_submit(told(Message::Confirm))
@@ -422,12 +420,11 @@ fn form_field(
         })
         .enabled(!form.waiting)
         .align(Align::Fill, Align::Center);
-    entry_row(title, focused, text.is_empty(), field, []).key(id)
+    entry_row(title, field).key(id).into()
 }
 
-fn password_row(ui: &Ui, form: &Form) -> View<Shown> {
+fn password_row(form: &Form) -> View<Shown> {
     let draft = "online-accounts:password".to_owned();
-    let focused = ui.draft(&draft).is_some();
     let password = password_entry(&form.password)
         .on_password_input(|text| told(Message::Password(text)))
         .on_submit(told(Message::Confirm))
@@ -440,25 +437,20 @@ fn password_row(ui: &Ui, form: &Form) -> View<Shown> {
         })
         .enabled(!form.waiting)
         .align(Align::Fill, Align::Center);
-    entry_row(
-        gettext("Password"),
-        focused,
-        form.password.is_empty(),
-        password,
-        [],
-    )
-    .key("password")
+    entry_row(gettext("Password"), password)
+        .key("password")
+        .into()
 }
 
 /// The form of a mail account: its address and password, and the servers
 /// that are otherwise found from the address.
-fn mail_form(ui: &Ui, form: &Form) -> Vec<View<Shown>> {
+fn mail_form(form: &Form) -> Vec<View<Shown>> {
     let about = match (&form.refused, form.waiting) {
         (Some(refused), _) => refused.clone(),
         (None, true) => gettext("Looking for the mail servers…"),
         (None, false) => gettext("An app password where the service offers them"),
     };
-    let field = |id, title, text: &str, edited| form_field(ui, form, id, title, text, edited);
+    let field = |id, title, text: &str, edited| form_field(form, id, title, text, edited);
     let servers = expander_row(
         gettext("Servers"),
         form.servers_shown,
@@ -484,7 +476,7 @@ fn mail_form(ui: &Ui, form: &Form) -> Vec<View<Shown>> {
             &form.address,
             Message::Address,
         ),
-        password_row(ui, form),
+        password_row(form),
     ];
     vec![
         section("").description(about).rows(rows).key("mail").into(),
@@ -492,7 +484,7 @@ fn mail_form(ui: &Ui, form: &Form) -> Vec<View<Shown>> {
     ]
 }
 
-fn dav_form(ui: &Ui, form: &Form) -> Vec<View<Shown>> {
+fn dav_form(form: &Form) -> Vec<View<Shown>> {
     let about = match (&form.refused, form.waiting) {
         (Some(refused), _) => refused.clone(),
         (None, true) => gettext("Looking for address books and calendars…"),
@@ -502,7 +494,6 @@ fn dav_form(ui: &Ui, form: &Form) -> Vec<View<Shown>> {
     };
     let rows = [
         form_field(
-            ui,
             form,
             "server",
             gettext("Server"),
@@ -510,14 +501,13 @@ fn dav_form(ui: &Ui, form: &Form) -> Vec<View<Shown>> {
             Message::Server,
         ),
         form_field(
-            ui,
             form,
             "user",
             gettext("User Name"),
             &form.user,
             Message::User,
         ),
-        password_row(ui, form),
+        password_row(form),
     ];
     vec![section("").description(about).rows(rows).key("dav").into()]
 }
@@ -525,8 +515,8 @@ fn dav_form(ui: &Ui, form: &Form) -> Vec<View<Shown>> {
 fn form_view(ui: &Ui, form: &Form) -> View<Shown> {
     let groups = match form.kind {
         None => vec![kind_choice()],
-        Some(Kind::Mail) => mail_form(ui, form),
-        Some(Kind::ContactsAndCalendars) => dav_form(ui, form),
+        Some(Kind::Mail) => mail_form(form),
+        Some(Kind::ContactsAndCalendars) => dav_form(form),
     };
     let content = sections(groups)
         .scrolled()

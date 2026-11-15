@@ -229,22 +229,14 @@ impl Demo {
         .flat()
         .on_press(Message::Reveal);
         let fields = card_list([
-            entry_row(
-                "Name",
-                false,
-                self.typed.is_empty(),
-                entry(&self.typed).on_input(Message::Typed),
-                [],
-            ),
+            entry_row("Name", entry(&self.typed).on_input(Message::Typed)),
             entry_row(
                 "Password",
-                false,
-                self.secret.is_empty(),
                 password_entry(&self.secret)
                     .show_password(self.revealed)
                     .on_password_input(Message::Secret),
-                [reveal.into()],
-            ),
+            )
+            .suffix(reveal),
         ]);
         let lines = overlay![
             entry(&self.note)

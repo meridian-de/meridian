@@ -72,7 +72,6 @@ pub enum Message {
     Flip(&'static str),
     Edit(Option<String>),
     Typed(Field, String),
-    Focused(Field, bool),
     Toggles,
     Save,
     Remove(String),
@@ -82,7 +81,6 @@ pub enum Message {
 struct Editing {
     tile: Tile,
     new: bool,
-    focused: Option<Field>,
 }
 
 struct ControlCenter {
@@ -221,7 +219,6 @@ impl Page for ControlCenter {
                         kind: "button".to_owned(),
                         ..Tile::default()
                     }),
-                    focused: None,
                 });
             }
             Message::Typed(field, text) => {
@@ -235,15 +232,6 @@ impl Page for ControlCenter {
                         Field::Check => &mut tile.check,
                     };
                     kept.clone_from(text);
-                }
-            }
-            Message::Focused(field, focused) => {
-                if let Some(editing) = &mut self.editing {
-                    if *focused {
-                        editing.focused = Some(*field);
-                    } else if editing.focused == Some(*field) {
-                        editing.focused = None;
-                    }
                 }
             }
             Message::Toggles => {
@@ -339,18 +327,20 @@ impl Page for ControlCenter {
         let editing = self.editing.as_ref()?;
         let tile = &editing.tile;
         let field = |field: Field, title: String, text: &str, suffix: Option<View<Shown>>| {
-            let focused = editing.focused == Some(field);
             let typed = entry(text)
                 .on_input(move |text| Shown::ControlCenter(Message::Typed(field, text)))
                 .on_submit(Shown::ControlCenter(Message::Save))
-                .on_focus(move |focused| Shown::ControlCenter(Message::Focused(field, focused)))
                 .align(Align::Fill, Align::Center);
             let typed = if field == Field::Title {
                 typed.focus_on_show("title")
             } else {
                 typed
             };
-            entry_row(title, focused, text.is_empty(), typed, suffix).key(format!("{field:?}"))
+            View::from(
+                entry_row(title, typed)
+                    .suffixes(suffix)
+                    .key(format!("{field:?}")),
+            )
         };
         let mut groups: Vec<View<_>> = vec![
             section("")

@@ -207,7 +207,6 @@ impl Pins {
         };
         let rows = [
             secret_field(
-                ui,
                 "mobile:pin-first",
                 first,
                 &form.first,
@@ -217,7 +216,6 @@ impl Pins {
                 true,
             ),
             secret_field(
-                ui,
                 "mobile:pin-new",
                 gettext("New PIN"),
                 &form.new,
@@ -227,7 +225,6 @@ impl Pins {
                 false,
             ),
             secret_field(
-                ui,
                 "mobile:pin-again",
                 gettext("New PIN Again"),
                 &form.again,

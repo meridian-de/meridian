@@ -656,7 +656,7 @@ impl Streaming {
         )
     }
 
-    fn field(ui: &Ui, id: &str, title: String, text: &str) -> View<Shown> {
+    fn field(id: &str, title: String, text: &str) -> View<Shown> {
         let edited = id.to_owned();
         let field = entry(text)
             .on_input(move |text| {
@@ -683,7 +683,7 @@ impl Streaming {
         } else {
             field
         };
-        entry_row(title, ui.draft(id).is_some(), text.is_empty(), field, []).key(id.to_owned())
+        entry_row(title, field).key(id.to_owned()).into()
     }
 
     fn pc_pairing_dialog(ui: &Ui, pairing: &PcPairing) -> View<Shown> {
@@ -695,13 +695,8 @@ impl Streaming {
             gettext("On the PC, press Pair a Device under Connect to This PC.")
         };
         let rows = [
-            Self::field(
-                ui,
-                ADDRESS_FIELD,
-                gettext("Name or Address"),
-                &pairing.address,
-            ),
-            Self::field(ui, CODE_FIELD, gettext("Code"), &pairing.code),
+            Self::field(ADDRESS_FIELD, gettext("Name or Address"), &pairing.address),
+            Self::field(CODE_FIELD, gettext("Code"), &pairing.code),
         ];
         let content = sections([section("").description(description).rows(rows)])
             .scrolled()

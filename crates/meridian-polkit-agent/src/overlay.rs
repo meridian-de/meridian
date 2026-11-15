@@ -298,13 +298,9 @@ pub fn password_row(to: To, password: &PasswordRow<'_>) -> View<Message> {
     .focusable(false)
     .on_press(to.said(Said::Revealed(field)))
     .key("peek");
-    entry_row(
-        password.title.clone(),
-        password.focused,
-        password.text.is_empty(),
-        entry,
-        caps_lock.into_iter().chain([peek]),
-    )
-    .enabled(password.sensitive)
-    .key(field)
+    entry_row(password.title.clone(), entry)
+        .suffixes(caps_lock.into_iter().chain([peek]))
+        .enabled(password.sensitive)
+        .key(field)
+        .into()
 }

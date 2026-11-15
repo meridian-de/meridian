@@ -712,7 +712,6 @@ impl Users {
 
     fn pin_form(ui: &Ui, form: &PinForm, changing: bool) -> View<Shown> {
         let mut rows = vec![secret_field(
-            ui,
             ("password", gettext("Password")),
             &form.password,
             Message::Password,
@@ -720,14 +719,12 @@ impl Users {
         )];
         if form.asked == Asked::Set {
             rows.push(secret_field(
-                ui,
                 ("pin", gettext("New PIN")),
                 &form.pin,
                 Message::Pin,
                 (true, None, form.asking.waiting),
             ));
             rows.push(secret_field(
-                ui,
                 ("again", gettext("New PIN Again")),
                 &form.again,
                 Message::Again,
@@ -754,21 +751,18 @@ impl Users {
         let waiting = form.asking.waiting;
         let rows = vec![
             secret_field(
-                ui,
                 ("current", gettext("Current Password")),
                 &form.current,
                 Message::Current,
                 (false, Some(form.asking.wrong), waiting),
             ),
             secret_field(
-                ui,
                 ("new", gettext("New Password")),
                 &form.new,
                 Message::New,
                 (false, None, waiting),
             ),
             secret_field(
-                ui,
                 ("new-again", gettext("New Password Again")),
                 &form.again,
                 Message::NewAgain,
@@ -796,8 +790,6 @@ impl Users {
         let field =
             |id: &'static str, title: String, text: String, edited: fn(String) -> Message| {
                 let draft = format!("users:{id}");
-                let focused = ui.draft(&draft).is_some();
-                let empty = text.is_empty();
                 let entry = entry(&text)
                     .on_input(move |text| told(edited(text)))
                     .on_submit(told(Message::Confirm))
@@ -810,7 +802,7 @@ impl Users {
                     })
                     .enabled(!waiting)
                     .align(Align::Fill, Align::Center);
-                entry_row(title, focused, empty, entry, []).key(id)
+                View::from(entry_row(title, entry).key(id))
             };
         let rows = vec![
             field(
@@ -831,14 +823,12 @@ impl Users {
             .key("administrator")
             .into(),
             secret_field(
-                ui,
                 ("account-password", gettext("Password")),
                 &form.password,
                 Message::AccountPassword,
                 (false, None, waiting),
             ),
             secret_field(
-                ui,
                 ("account-again", gettext("Password Again")),
                 &form.again,
                 Message::AccountAgain,
@@ -862,14 +852,12 @@ impl Users {
 }
 
 fn secret_field(
-    ui: &Ui,
     (id, title): (&'static str, String),
     typed: &Secret,
     edited: fn(Secret) -> Message,
     (digits, wrong, waiting): (bool, Option<u32>, bool),
 ) -> View<Shown> {
     let draft = format!("users:{id}");
-    let focused = ui.draft(&draft).is_some();
     let entry = password_entry(typed)
         .on_password_input(move |text| told(edited(text)))
         .on_submit(told(Message::Confirm))
@@ -887,7 +875,7 @@ fn secret_field(
         Some(wrong) => entry.focus_on_show(wrong),
         None => entry,
     };
-    entry_row(title, focused, typed.is_empty(), entry, []).key(id)
+    entry_row(title, entry).key(id).into()
 }
 
 fn form_view(

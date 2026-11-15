@@ -286,7 +286,10 @@ pub fn text_row(
         .align(Align::Fill, Align::Center);
     let apply =
         (shown != text).then(|| row_button("object-select-symbolic", &gettext("Apply"), applied));
-    entry_row(title, ui.editing(id), shown.is_empty(), field, apply).key(id.to_owned())
+    entry_row(title, field)
+        .suffixes(apply)
+        .key(id.to_owned())
+        .into()
 }
 
 /// A row showing a property: its `title` small and dim over its `value`.

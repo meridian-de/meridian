@@ -30,7 +30,7 @@ impl<M: 'static> View<M> {
                 root: Box::new(popover.root.mapped(told)),
             }),
             popover_options: popover_options(self.popover_options, told),
-            narrower: self.narrower,
+            alternate: self.alternate,
         }
     }
 }

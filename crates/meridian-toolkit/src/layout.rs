@@ -8,7 +8,7 @@ use meridian_text::{Breaks, Justify, Set, Typesetter};
 use crate::{
     entry::{self, Field},
     tree::{Lazy, Node, Place, Scrolled, Shown, Text},
-    view::{Align, Axis, Cell, Corner, Insets, Key, Label, ScrollTo, Slide},
+    view::{Align, Axis, Cell, Corner, Insets, Key, Label, ScrollTo, Slide, When},
 };
 
 const MEASURES: usize = 4;
@@ -740,17 +740,13 @@ impl<M> Node<M> {
     }
 
     fn take_shape(&mut self) {
-        let Some(shapes) = &mut self.shapes else {
+        let Some(shapes) = &self.shapes else {
             return;
         };
-        let narrowed = surface_width() < shapes.below;
-        if narrowed != shapes.narrowed {
-            std::mem::swap(&mut self.layout, &mut shapes.other.0);
-            std::mem::swap(&mut self.look, &mut shapes.other.1);
-            shapes.narrowed = narrowed;
-            self.measured.clear();
-            self.laid_in = None;
-            self.sent.drawn_from = None;
+        if let When::Below(below) = shapes.when
+            && (surface_width() < below) != shapes.taken
+        {
+            self.swap_shape();
         }
     }
 

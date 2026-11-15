@@ -279,11 +279,17 @@ pub(crate) struct Layout {
     pub(crate) collapses: bool,
 }
 
-pub(crate) struct Narrower {
-    pub(crate) below: f32,
+pub(crate) struct Alternate {
+    pub(crate) when: When,
     pub(crate) layout: Layout,
     pub(crate) look: Look,
     pub(crate) styling: Vec<Styling>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum When {
+    Below(f32),
+    FocusInParent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -748,11 +754,11 @@ impl<M: 'static> View<M> {
             styling(&mut self.look, style);
         }
         self.look.in_style(style);
-        if let Some(narrower) = &mut self.narrower {
-            for styling in std::mem::take(&mut narrower.styling) {
-                styling(&mut narrower.look, style);
+        if let Some(alternate) = &mut self.alternate {
+            for styling in std::mem::take(&mut alternate.styling) {
+                styling(&mut alternate.look, style);
             }
-            narrower.look.in_style(style);
+            alternate.look.in_style(style);
         }
         let style = *style;
         let paint = |paint: &mut Option<Paint>| *paint = paint.map(|paint| paint.in_style(&style));
@@ -1205,7 +1211,7 @@ pub struct View<M> {
     pub(crate) handlers: Handlers<M>,
     pub(crate) popover: Option<Popover<M>>,
     pub(crate) popover_options: PopoverOptions<M>,
-    pub(crate) narrower: Option<Box<Narrower>>,
+    pub(crate) alternate: Option<Box<Alternate>>,
 }
 
 pub(crate) type Styling = Box<dyn FnOnce(&mut Look, &Style)>;
@@ -1222,7 +1228,7 @@ fn view<M>(kind: Kind<M>) -> View<M> {
         handlers: Handlers::default(),
         popover: None,
         popover_options: PopoverOptions::default(),
-        narrower: None,
+        alternate: None,
     }
 }
 
@@ -1929,6 +1935,18 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 }
 
+pub(crate) fn with_alternate<W: Widget>(widget: W, when: When, shape: View<W::Message>) -> W {
+    widget.with_view(move |mut view| {
+        view.alternate = Some(Box::new(Alternate {
+            when,
+            layout: shape.layout,
+            look: shape.look,
+            styling: shape.styling,
+        }));
+        view
+    })
+}
+
 /// How a widget is sized and placed, and where its popover goes.
 pub trait WidgetLayout: Widget {
     /// Puts it in a grid at `column` and `row`, spanning `columns` and
@@ -2225,17 +2243,7 @@ pub trait WidgetLayout: Widget {
     /// keeping what is in it.
     #[must_use]
     fn below_width(self, below: impl Into<Length>, shape: impl IntoView<Self::Message>) -> Self {
-        let below = below.into().0;
-        let shape = shape.into();
-        self.with_view(move |mut view| {
-            view.narrower = Some(Box::new(Narrower {
-                below,
-                layout: shape.layout,
-                look: shape.look,
-                styling: shape.styling,
-            }));
-            view
-        })
+        with_alternate(self, When::Below(below.into().0), shape.into())
     }
 
     /// Has the component told what `sized` makes of how wide and tall it

@@ -473,11 +473,6 @@ impl Ui {
     pub fn draft(&self, id: &str) -> Option<&str> {
         self.drafts.get(id).map(String::as_str)
     }
-
-    /// Whether the text row `id` has the keyboard's focus.
-    pub fn editing(&self, id: &str) -> bool {
-        self.editing.as_deref() == Some(id)
-    }
 }
 
 /// Something done, told for a moment along the bottom of the window.

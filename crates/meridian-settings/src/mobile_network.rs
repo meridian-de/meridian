@@ -122,7 +122,6 @@ fn focus_told(id: &'static str) -> impl Fn(bool) -> Shown {
 }
 
 fn text_field(
-    ui: &Ui,
     id: &'static str,
     title: String,
     text: &str,
@@ -140,12 +139,10 @@ fn text_field(
     } else {
         field
     };
-    entry_row(title, ui.draft(id).is_some(), text.is_empty(), field, []).key(id)
+    entry_row(title, field).key(id).into()
 }
 
-#[expect(clippy::too_many_arguments, reason = "what the field shows and tells")]
 fn secret_field(
-    ui: &Ui,
     id: &'static str,
     title: String,
     secret: &Secret,
@@ -165,7 +162,7 @@ fn secret_field(
     } else {
         field
     };
-    entry_row(title, ui.draft(id).is_some(), secret.is_empty(), field, []).key(id)
+    entry_row(title, field).key(id).into()
 }
 
 fn status(modem: &Modem) -> String {

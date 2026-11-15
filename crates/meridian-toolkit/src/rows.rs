@@ -15,8 +15,8 @@ use crate::{
     entry::WIDTH as FIELD_WIDTH,
     haptics::Haptic,
     view::{
-        Align, Axis, BoxShadow, Insets, Kind, Paint, Side, View, column, empty, entry, gio_icon,
-        icon, label, row, scroll,
+        Align, Axis, BoxShadow, Insets, Kind, Paint, Side, View, When, column, empty, entry,
+        gio_icon, icon, label, row, scroll,
     },
 };
 
@@ -32,6 +32,8 @@ pub(crate) const SUFFIX_ICON: f32 = 16.0;
 pub(crate) const SUFFIX: f32 = 34.0;
 pub(crate) const FLOATED_TOP: f32 = 6.0;
 pub(crate) const FIELD_TOP: f32 = 24.0;
+/// Room between an entry row's field and the views after it.
+const ENTRY_ROW_SPACING: f32 = 6.0;
 /// A toggle group: how wide and tall a toggle is at least, how round the
 /// group, and how far its toggles are inside it.
 pub(crate) const TOGGLE: f32 = 34.0;
@@ -208,52 +210,150 @@ pub fn suffix<M>(content: impl IntoView<M>) -> View<M> {
         .align(Align::Center, Align::Center)
 }
 
-/// A row `field` fills, `suffixes` after it, under its `title`: the title
-/// stands in for the field while it is `empty` and not `focused`, and goes
-/// over it, smaller, otherwise. A pencil marks it while it has not the
-/// focus, which shows round the row.
+/// A row a field fills, from [`entry_row`], views after the field: its
+/// title stands in for the field while the field is empty and has not the
+/// focus, and goes over it, smaller, otherwise. A pencil marks it while
+/// the field has not the focus, which shows round the row.
+#[must_use]
+pub struct EntryRow<M> {
+    line: View<M>,
+    title: String,
+    field: View<M>,
+    suffixes: Vec<View<M>>,
+}
+
+/// A row `field` fills under its `title`, which stands in for an empty
+/// text field until the field has the focus.
 #[track_caller]
-pub fn entry_row<M>(
-    title: impl Into<String>,
-    focused: bool,
-    empty: bool,
-    field: impl IntoView<M>,
-    suffixes: impl IntoIterator<Item = View<M>>,
-) -> View<M> {
-    let field = field.into();
-    let floated = focused || !empty;
-    let title: String = title.into();
-    let field = field.accessible_name(title.clone());
-    let title = label(title)
-        .font(if floated { Font::SMALL } else { Font::BODY })
-        .opacity(DIM)
-        .align(
-            Align::Start,
-            if floated { Align::Start } else { Align::Center },
+pub fn entry_row<M>(title: impl Into<String>, field: impl IntoView<M>) -> EntryRow<M> {
+    EntryRow {
+        line: crate::overlay(Vec::<View<M>>::new()).focus_within(),
+        title: title.into(),
+        field: field.into(),
+        suffixes: Vec::new(),
+    }
+}
+
+impl<M> EntryRow<M> {
+    /// A view after the field and those after it already.
+    pub fn suffix(mut self, suffix: impl IntoView<M>) -> Self {
+        self.suffixes.push(suffix.into());
+        self
+    }
+
+    /// Views after the field and those after it already.
+    pub fn suffixes(mut self, suffixes: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
+        self.suffixes.extend(suffixes.into_iter().map(Into::into));
+        self
+    }
+}
+
+impl<M> From<EntryRow<M>> for View<M> {
+    fn from(row: EntryRow<M>) -> Self {
+        let EntryRow {
+            line,
+            title,
+            field,
+            suffixes,
+        } = row;
+        let unfilled = match &field.kind {
+            Kind::Entry(entry) => entry.text.is_empty(),
+            _ => false,
+        };
+        // The pencil stands at the end of the field's room while the field
+        // has not the focus, and the field gives it that room.
+        let pencil_room = SUFFIX + ENTRY_ROW_SPACING;
+        let floated = Insets {
+            top: FIELD_TOP,
+            bottom: FLOATED_TOP,
+            ..Insets::default()
+        };
+        let resting = if unfilled { Insets::default() } else { floated };
+        let field = beside_focus(
+            crate::overlay![field.accessible_name(title.clone()).key("field")]
+                .margin(Insets {
+                    right: pencil_room,
+                    ..resting
+                })
+                .expand_width(),
+            empty().margin(floated).expand_width(),
+        );
+        let over = title_over(
+            label(title.clone()).font(Font::SMALL),
+            if unfilled { 0.0 } else { DIM },
         )
+        .hidden_from_access();
+        let over = if unfilled {
+            beside_focus(over, title_over(empty(), DIM))
+        } else {
+            over
+        };
+        let resting_title = unfilled.then(|| {
+            beside_focus(
+                title_in(label(title), DIM, pencil_room).hidden_from_access(),
+                title_in(empty(), 0.0, pencil_room),
+            )
+            .key("title")
+        });
+        let pencil = beside_focus(
+            pencil_at(icon("document-edit-symbolic", SUFFIX_ICON), 1.0),
+            pencil_at(empty(), 0.0),
+        )
+        .key("pencil");
+        let editable = crate::overlay![..resting_title, over.key("floated title"), field, pencil]
+            .expand_width()
+            .key("editable");
+        fill_line(
+            line,
+            crate::row![editable, ..suffixes]
+                .spacing(ENTRY_ROW_SPACING)
+                .into(),
+        )
+    }
+}
+
+fn beside_focus<W: Widget>(widget: W, shape: impl IntoView<W::Message>) -> W {
+    crate::view::with_alternate(widget, When::FocusInParent, shape.into())
+}
+
+fn title_over<W: WidgetLayout + WidgetLook>(view: W, opacity: f32) -> W {
+    view.opacity(opacity)
+        .align(Align::Start, Align::Start)
         .margin(Insets {
-            top: if floated { FLOATED_TOP } else { 0.0 },
+            top: FLOATED_TOP,
             ..Insets::default()
         })
-        .key("title");
-    let field = field
+}
+
+fn title_in<W: WidgetLayout + WidgetLook>(view: W, opacity: f32, pencil_room: f32) -> W {
+    view.opacity(opacity)
+        .align(Align::Start, Align::Center)
         .margin(Insets {
-            top: if floated { FIELD_TOP } else { 0.0 },
-            bottom: if floated { FLOATED_TOP } else { 0.0 },
+            right: pencil_room,
             ..Insets::default()
         })
-        .expand_width()
-        .key("field");
-    let editable = crate::overlay![title, field].expand_width().key("editable");
-    let pencil =
-        (!focused).then(|| suffix(icon("document-edit-symbolic", SUFFIX_ICON)).key("pencil"));
-    line(
-        crate::row![editable, ..pencil, ..suffixes]
-            .spacing(6.0)
-            .into(),
-        None,
-    )
-    .focus_within()
+}
+
+fn pencil_at<W: WidgetLayout + WidgetLook>(view: W, opacity: f32) -> W {
+    view.opacity(opacity)
+        .align(Align::End, Align::Center)
+        .margin(Insets {
+            right: (SUFFIX - SUFFIX_ICON) / 2.0,
+            ..Insets::default()
+        })
+}
+
+impl<M> IntoView<M> for EntryRow<M> {}
+
+impl<M> Widget for EntryRow<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            line: change(self.line),
+            ..self
+        }
+    }
 }
 
 /// A row with a switch, from [`switch_row`]: its title, a subtitle under

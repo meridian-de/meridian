@@ -243,7 +243,6 @@ impl Wifi {
     }
 
     fn hidden_dialog(ui: &Ui, hidden: &Hidden) -> View<Shown> {
-        let focused = ui.draft("wifi:ssid").is_some();
         let ssid = entry(&hidden.ssid)
             .on_input(|text| told(Message::HiddenName(text)))
             .on_submit(told(Message::JoinHidden))
@@ -257,14 +256,7 @@ impl Wifi {
             .focus_on_show("ssid")
             .align(Align::Fill, Align::Center);
         let mut rows = vec![
-            entry_row(
-                gettext("Network Name"),
-                focused,
-                hidden.ssid.is_empty(),
-                ssid,
-                [],
-            )
-            .key("ssid"),
+            View::from(entry_row(gettext("Network Name"), ssid).key("ssid")),
             combo_row(
                 gettext("Security"),
                 "",
@@ -287,7 +279,6 @@ impl Wifi {
             .key("security"),
         ];
         if hidden.security != 0 {
-            let focused = ui.draft("wifi:password").is_some();
             let password = password_entry(&hidden.password)
                 .on_password_input(|text| told(Message::HiddenPassword(text)))
                 .on_submit(told(Message::JoinHidden))
@@ -300,14 +291,9 @@ impl Wifi {
                 })
                 .align(Align::Fill, Align::Center);
             rows.push(
-                entry_row(
-                    gettext("Password"),
-                    focused,
-                    hidden.password.is_empty(),
-                    password,
-                    [],
-                )
-                .key("password"),
+                entry_row(gettext("Password"), password)
+                    .key("password")
+                    .into(),
             );
         }
         let content = sections([section("")

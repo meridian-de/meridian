@@ -242,7 +242,6 @@ pub enum Flag {
 pub enum Message {
     Edit(Option<usize>),
     Typed(Field, String),
-    Focused(Field, bool),
     Set(Number, f64),
     Flip(Flag),
     Titlebar(Option<bool>),
@@ -260,7 +259,6 @@ struct Form {
     rule: Rule,
     size: (i32, i32),
     position: (i32, i32),
-    focused: Option<Field>,
     windows: Option<Rc<[OpenWindow]>>,
 }
 
@@ -322,7 +320,6 @@ impl Page for Rules {
                 size: rule.size.unwrap_or((800, 600)),
                 position: rule.position.unwrap_or((0, 0)),
                 rule,
-                focused: None,
                 windows: None,
             });
             return;
@@ -346,13 +343,6 @@ impl Page for Rules {
                 Field::Title => rule.title.clone_from(text),
                 Field::Tag => rule.tag.clone_from(text),
             },
-            Message::Focused(field, focused) => {
-                if *focused {
-                    form.focused = Some(*field);
-                } else if form.focused == Some(*field) {
-                    form.focused = None;
-                }
-            }
             Message::Set(number, value) => {
                 #[expect(
                     clippy::cast_possible_truncation,
@@ -472,21 +462,15 @@ impl Page for Rules {
             let typed = entry(text)
                 .on_input(move |text| Shown::WindowRules(Message::Typed(field, text)))
                 .on_submit(Shown::WindowRules(Message::Save))
-                .on_focus(move |focused| Shown::WindowRules(Message::Focused(field, focused)))
                 .align(Align::Fill, Align::Center);
             let typed = if field == Field::AppId {
                 typed.focus_on_show("app-id")
             } else {
                 typed
             };
-            entry_row(
-                title,
-                form.focused == Some(field),
-                text.is_empty(),
-                typed,
-                suffix,
-            )
-            .key(format!("{field:?}"))
+            entry_row(title, typed)
+                .suffixes(suffix)
+                .key(format!("{field:?}"))
         };
         let number = |number: Number, title: String, subtitle: String, value: i32, steps: Steps| {
             let id = number.id();

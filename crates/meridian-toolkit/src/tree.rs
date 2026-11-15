@@ -18,8 +18,8 @@ use crate::{
     draw::DrawnFrom,
     entry::Field,
     view::{
-        Axis, Handlers, Icon, Key, Kind, Label, Layout, Leap, Look, Narrower, Path, Pictured,
-        Placed, PopoverOptions, ScrollTo, Side, Slide, View, Wave,
+        Alternate, Axis, Handlers, Icon, Key, Kind, Label, Layout, Leap, Look, Path, Pictured,
+        Placed, PopoverOptions, ScrollTo, Side, Slide, View, Wave, When,
     },
 };
 
@@ -442,6 +442,7 @@ pub(crate) struct Holds {
     pub(crate) anchors: bool,
     pub(crate) seeks: bool,
     pub(crate) breaks: bool,
+    pub(crate) focus_shaped: bool,
 }
 
 impl Holds {
@@ -451,14 +452,15 @@ impl Holds {
             anchors: self.anchors || other.anchors,
             seeks: self.seeks || other.seeks,
             breaks: self.breaks || other.breaks,
+            focus_shaped: self.focus_shaped || other.focus_shaped,
         }
     }
 }
 
 pub(crate) struct Shapes {
-    pub(crate) below: f32,
+    pub(crate) when: When,
     pub(crate) other: (Layout, Look),
-    pub(crate) narrowed: bool,
+    pub(crate) taken: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -467,6 +469,7 @@ pub(crate) struct Touched {
     pub(crate) pressed: bool,
     pub(crate) focused: bool,
     pub(crate) typing: bool,
+    pub(crate) holds_focus: bool,
 }
 
 const TOOLTIP_GAP: f32 = 4.0;
@@ -752,11 +755,11 @@ impl<M> Node<M> {
         };
         let (shown, children) = split(kind);
         let left_out = view.layout.for_left_out;
-        let shapes = view.narrower.map(|narrower| {
+        let shapes = view.alternate.map(|alternate| {
             Box::new(Shapes {
-                below: narrower.below,
-                other: (narrower.layout, narrower.look),
-                narrowed: false,
+                when: alternate.when,
+                other: (alternate.layout, alternate.look),
+                taken: false,
             })
         });
         let mut node = Self {
@@ -815,7 +818,7 @@ impl<M> Node<M> {
             asks: self.focus_asked,
             anchors: self.popover.is_some() || self.tooltip.is_some(),
             seeks,
-            breaks: self.shapes.is_some()
+            breaks: matches!(self.shape_when(), Some(When::Below(_)))
                 || matches!(
                     self.shown,
                     Shown::Stack {
@@ -823,7 +826,24 @@ impl<M> Node<M> {
                         ..
                     }
                 ),
+            focus_shaped: self.shape_when() == Some(When::FocusInParent),
         }
+    }
+
+    fn shape_when(&self) -> Option<When> {
+        self.shapes.as_ref().map(|shapes| shapes.when)
+    }
+
+    pub(crate) fn swap_shape(&mut self) {
+        let Some(shapes) = &mut self.shapes else {
+            return;
+        };
+        std::mem::swap(&mut self.layout, &mut shapes.other.0);
+        std::mem::swap(&mut self.look, &mut shapes.other.1);
+        shapes.taken = !shapes.taken;
+        self.measured.clear();
+        self.laid_in = None;
+        self.sent.drawn_from = None;
     }
 
     pub(crate) fn sum(&mut self) {
@@ -890,35 +910,34 @@ impl<M> Node<M> {
         self.sum();
     }
 
-    /// Takes on `layout` and `look`, and `narrower` for a narrow surface,
-    /// keeping the one of them it has now: whether that is laid out
-    /// otherwise than it was.
-    fn reshape(&mut self, layout: Layout, look: Look, narrower: Option<Box<Narrower>>) -> bool {
-        let on_narrow = self.shapes.as_ref().is_some_and(|shapes| shapes.narrowed);
-        let (layout, look, shapes) = match narrower {
-            Some(narrower) if on_narrow => (
-                narrower.layout,
-                narrower.look,
+    /// Takes on `layout` and `look`, and `alternate` for while its
+    /// condition holds, keeping the one of them it has now: whether that is
+    /// laid out otherwise than it was.
+    fn reshape(&mut self, layout: Layout, look: Look, alternate: Option<Box<Alternate>>) -> bool {
+        let taken = self.shapes.as_ref().is_some_and(|shapes| shapes.taken);
+        let (layout, look, shapes) = match alternate {
+            Some(alternate) if taken => (
+                alternate.layout,
+                alternate.look,
                 Some(Box::new(Shapes {
-                    below: narrower.below,
+                    when: alternate.when,
                     other: (layout, look),
-                    narrowed: on_narrow,
+                    taken,
                 })),
             ),
-            Some(narrower) => (
+            Some(alternate) => (
                 layout,
                 look,
                 Some(Box::new(Shapes {
-                    below: narrower.below,
-                    other: (narrower.layout, narrower.look),
-                    narrowed: on_narrow,
+                    when: alternate.when,
+                    other: (alternate.layout, alternate.look),
+                    taken,
                 })),
             ),
             None => (layout, look, None),
         };
-        let below =
-            |shapes: &Option<Box<Shapes>>| shapes.as_ref().map(|shapes| shapes.below.to_bits());
-        let changed = self.layout != layout || below(&self.shapes) != below(&shapes);
+        let when = |shapes: &Option<Box<Shapes>>| shapes.as_ref().map(|shapes| shapes.when);
+        let changed = self.layout != layout || when(&self.shapes) != when(&shapes);
         self.layout = layout;
         self.look = look;
         self.shapes = shapes;
@@ -931,7 +950,7 @@ impl<M> Node<M> {
         self.site = view.site;
         let (kind, as_it_was) = self.unkept(view.kind);
         let (shown, children) = split(kind);
-        let mut changed = self.reshape(view.layout, view.look, view.narrower);
+        let mut changed = self.reshape(view.layout, view.look, view.alternate);
         if let (Some(was), Some(now)) = (self.handlers.take_focus, view.handlers.take_focus)
             && was != now
         {

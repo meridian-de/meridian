@@ -20,10 +20,10 @@ cargo run -p meridian-toolkit-book --bin contacts-3
 {{#include ../../../crates/meridian-toolkit-book/src/bin/contacts-3.rs:draft}}
 ```
 
-A draft holds what is typed so far, which contact it changes (none for a new
-one), and which of its fields has the keyboard. The app keeps that last part
-itself because a field's title is drawn differently while it has the focus:
-it moves above the field, where it would otherwise stand in it.
+A draft holds what is typed so far and which contact it changes (none for a
+new one). Which field has the keyboard is not the app's to keep: a field's
+title moves above the field while it has the focus, and the toolkit
+follows the focus for that itself.
 
 The state gains `draft: Option<Draft>`, and the messages gain the steps of
 filling one in:
@@ -41,8 +41,6 @@ filling one in:
 - `New` starts an empty draft; `Edit` starts one from the contact open,
   remembering its place.
 - `Typed` writes what a field holds into the draft, at every key.
-- `Focused` follows the focus. A field losing the focus clears it only if it
-  still holds it, so the order the two fields are told in does not matter.
 - `Cancel` drops the draft. `Back` drops it too, and goes back to the list
   only when there was none: from a contact's form on a narrow window, back
   is the contact's page.
@@ -55,14 +53,15 @@ filling one in:
 
 - `entry` is a text field holding the draft's text; `on_input` names the
   message told with the new text each time it is edited.
-- `entry_row` puts a field in a row under its title. It is told whether the
-  field has the focus and whether it is empty, which together decide where
-  the title goes. A pencil marks the row while the field has not the focus.
-- `on_focus` tells the row's message as the focus comes to it and goes.
-- `take_focus` gives the name's field the keyboard as the form comes onto
+- `entry_row` puts a field in a row under its title. The title stands in the
+  field while it is empty, and moves above it once it holds text or has
+  the focus. A pencil marks the row while the focus is elsewhere. An app
+  that has to know when the focus comes and goes asks with `on_focus`; this
+  one does not.
+- `focus_on_show` gives the name's field the keyboard as the form comes onto
   the window, so typing starts at once. It goes on the field itself: the
   field is what takes keys.
-- Save is the suggested action. `sensitive(false)` fades it and keeps it
+- Save is the suggested action. `enabled(false)` fades it and keeps it
   from being pressed while the draft has no name.
 - On a wide window, Cancel stands beside Save. On a narrow one, the page's
   back button lets the draft go, so Cancel would be a second way to do the
