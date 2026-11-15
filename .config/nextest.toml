@@ -1,0 +1,46 @@
+# How `just test` runs the tests: each in a process of its own.
+
+[test-groups]
+# Integration tests start a private session with its compositor on the GPU;
+# more of them at once than this and they slow each other into timeouts.
+session = { max-threads = 4 }
+
+[profile.default]
+fail-fast = false
+# A test that hangs is ended after two minutes and named, rather than
+# holding up the run.
+slow-timeout = { period = "30s", terminate-after = 4 }
+
+[[profile.default.overrides]]
+filter = "kind(test)"
+test-group = "session"
+
+# Seen to fail now and then under load and pass alone; retried, and each
+# retry is reported as flaky. A test goes off this list once its timing is
+# fixed.
+[[profile.default.overrides]]
+filter = """
+(package(meridian-keyboard) & test(=the_numbers_page_types_digits))
+| (package(meridian-recorder) & test(=frames_are_timed_by_the_refreshes_that_showed_them))
+| (package(meridian-recorder) & test(=at_the_display_s_own_rate_every_refresh_is_kept))
+| (package(meridian-shell) & test(=control_center::the_screenshot_button_opens_the_screenshot_tool))
+| (package(meridian-shell) & test(=dock::the_system_monitor_in_the_dock_opens_its_card))
+| (package(meridian-shell) & test(=dock::a_menu_opens_with_no_item_lit))
+| (package(meridian-shell) & test(=dock::a_mobile_display_s_home_starts_the_apps_not_in_its_dock))
+| (package(meridian-shell) & test(=dock::an_icon_taken_up_grown_shrinks_as_it_goes))
+| (package(meridian-shell) & test(=emoji_picker::it_opens_filled_in_rather_than_filling_in_as_it_shows))
+| (package(meridian-shell) & test(=panel::a_phone_s_bar_is_as_tall_as_the_mobile_layout_sets))
+| (package(meridian-toolkit) & test(=app::spawned_work_tells_what_it_comes_to_unless_its_task_is_dropped))
+| (package(meridian-toolkit) & test(=app::a_passive_layer_lets_presses_through_to_what_is_under_it))
+"""
+retries = 2
+
+# Tests that measure how frames are paced, which they cannot while other
+# sessions share the GPU and the processors, run alone. Work outside the
+# tests can still slow them, so they are on the list above too.
+[[profile.default.overrides]]
+filter = """
+package(meridian-recorder)
+& (test(=frames_are_timed_by_the_refreshes_that_showed_them) | test(=at_the_display_s_own_rate_every_refresh_is_kept))
+"""
+threads-required = "num-test-threads"

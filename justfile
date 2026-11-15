@@ -85,9 +85,11 @@ check:
     for lang in $(cat po/LINGUAS); do msgfmt --check -o /dev/null po/$lang.po; done
     for lang in $(cat {{toolkit_po}}/LINGUAS); do msgfmt --check -o /dev/null {{toolkit_po}}/$lang.po; done
 
-# Every crate's tests. They run a headless compositor on the GPU's render node.
+# Every crate's tests, each in a process of its own (cargo-nextest, settings in
+# .config/nextest.toml). They run a headless compositor on the GPU's render node.
 test:
-    cargo test --workspace --locked
+    cargo nextest run --workspace --locked
+    cargo test --workspace --doc --locked
 
 # The tests inside the crates, no compositor started. With MERIDIAN_TESTS_WITHOUT_GPU=1
 # on a machine without a GPU they draw in software, leaving out what only a GPU does.

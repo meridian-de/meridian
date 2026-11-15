@@ -55,6 +55,13 @@ environment or its limits, are binaries of their own, listed in the crate's
     cargo test -p meridian-shell --test shell dock::
     cargo test -p meridian-keyring --test keyring format::
 
+`just test` runs every crate's tests with
+[cargo-nextest](https://nexte.st) (`cargo install --locked cargo-nextest`),
+each test in a process of its own, as `.config/nextest.toml` sets out: at most
+four sessions at once, a test that hangs ended after two minutes, the tests that
+measure frame pacing run alone, and the few tests known to fail now and then
+under load retried and reported as flaky.
+
 ## Driving a headless session
 
 A headless session runs any Wayland app from a build tree with nothing
