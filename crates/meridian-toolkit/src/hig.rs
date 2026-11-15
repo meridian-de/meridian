@@ -87,6 +87,21 @@ fn millis(spring: Spring) -> String {
     format!("{} ms", number((spring.response * 1000.0) as f32))
 }
 
+fn spring_named(spring: Spring) -> String {
+    let name = [
+        ("quick", Spring::QUICK),
+        ("swift", Spring::SWIFT),
+        ("smooth", Spring::SMOOTH),
+        ("slow", Spring::SLOW),
+    ]
+    .into_iter()
+    .find(|(_, named)| named.response.to_bits() == spring.response.to_bits());
+    match name {
+        Some((name, _)) => format!("the {name} spring, {}", millis(spring)),
+        None => millis(spring),
+    }
+}
+
 fn cast(shadow: Shadow) -> Vec<String> {
     vec![px(shadow.y), px(shadow.blur), share(shadow.color[3])]
 }
@@ -105,9 +120,12 @@ fn cited() -> Cited {
     glass(&mut cited, &light, &dark);
     type_and_motion(&mut cited);
     layout(&mut cited);
+    sidebar(&mut cited);
+    roundness(&mut cited);
     controls(&mut cited);
     containers(&mut cited);
     pill(&mut cited);
+    room(&mut cited);
     cited
 }
 
@@ -206,6 +224,87 @@ fn layout(cited: &mut Cited) {
         "Room between what is in a group",
         px(page::GROUP_SPACING),
     );
+}
+
+fn sidebar(cited: &mut Cited) {
+    use crate::{app_window as window, preferences as page};
+    cited.table(
+        "sidebar",
+        &["Part", "Size"],
+        &[
+            vec!["A page's row, tall".to_owned(), px(page::SIDEBAR_ITEM)],
+            vec!["Its corners".to_owned(), px(page::SIDEBAR_ITEM_RADIUS)],
+            vec!["Between rows".to_owned(), px(page::SIDEBAR_SPACING)],
+            vec![
+                "From the panel's sides to a row".to_owned(),
+                px(page::SIDEBAR_SIDES),
+            ],
+            vec![
+                "Inside a row's ends".to_owned(),
+                px(page::SIDEBAR_ITEM_SIDES),
+            ],
+            vec!["A row's icon".to_owned(), px(page::SIDEBAR_ICON)],
+            vec![
+                "From the icon to the name".to_owned(),
+                px(page::SIDEBAR_ICON_SPACING),
+            ],
+            vec![
+                "A section's title, tall".to_owned(),
+                px(page::SIDEBAR_TITLE),
+            ],
+            vec!["Between sections".to_owned(), px(page::SIDEBAR_SECTIONS)],
+        ],
+    );
+    cited.value(
+        "panel-row-sides",
+        "Room at the ends of the side panel's top row",
+        px(window::PANEL_SIDES),
+    );
+    cited.value(
+        "sidebar-slide",
+        "The spring the sidebars slide and fade on",
+        spring_named(window::SLIDE),
+    );
+}
+
+fn roundness(cited: &mut Cited) {
+    use crate::{
+        app_window as window, button, controls as control, dialog, menu, navigation,
+        preferences as page, rows,
+    };
+    let rows = [
+        ("A window", WINDOW_RADIUS),
+        ("The side panel", window::PANEL_RADIUS),
+        ("A dialog", dialog::SHEET_RADIUS),
+        ("An alert", dialog::ALERT_RADIUS),
+        ("A sheet along a window's bottom", dialog::BOTTOM_RADIUS),
+        ("A boxed list", control::LIST_RADIUS),
+        (
+            "A large button rounded short of its ends",
+            button::LARGE_RADIUS,
+        ),
+        (
+            "A regular button rounded short of its ends",
+            button::REGULAR_RADIUS,
+        ),
+        (
+            "A small button rounded short of its ends",
+            button::SMALL_RADIUS,
+        ),
+        ("A toggle group", rows::TOGGLE_RADIUS),
+        ("A toggle in it", rows::TOGGLE_RADIUS - rows::TOGGLE_PADDING),
+        ("A spin button", rows::SPIN_BUTTON_RADIUS),
+        ("A page's row in the sidebar", page::SIDEBAR_ITEM_RADIUS),
+        ("A card of choices", rows::MENU_RADIUS),
+        ("A choice on it", rows::MENU_ROW_RADIUS),
+        ("A menu", menu::RADIUS),
+        ("A tab bar or a path bar", navigation::TABS_RADIUS),
+    ];
+    let rows: Vec<Vec<String>> = rows
+        .into_iter()
+        .map(|(part, radius)| vec![part.to_owned(), px(radius)])
+        .collect();
+    cited.table("radii", &["Part", "Corners"], &rows);
 }
 
 fn controls(cited: &mut Cited) {
@@ -329,6 +428,16 @@ fn pill(cited: &mut Cited) {
         "How wide the pill of actions grows at most",
         px(navigation::PILL_MOST),
     );
+    cited.value(
+        "pill-room",
+        "How far the pill's actions are inside its ends",
+        px(navigation::PILL_ROOM),
+    );
+    cited.value(
+        "pill-symbol",
+        "An action's symbol on the pill",
+        px(navigation::PILL_SYMBOL),
+    );
 }
 
 fn containers(cited: &mut Cited) {
@@ -429,6 +538,100 @@ fn containers(cited: &mut Cited) {
         "status-width",
         "How wide a status page's words run at most",
         px(navigation::STATUS_WIDTH),
+    );
+}
+
+fn room(cited: &mut Cited) {
+    use crate::{controls, dialog, menu, navigation, rows, table};
+    cited.value(
+        "slider-sides",
+        "How far a slider's track is inside its ends",
+        px(controls::SLIDER_SIDES),
+    );
+    cited.value(
+        "tooltip-sides",
+        "How far a tooltip's words are inside its ends",
+        px(controls::TOOLTIP_SIDES),
+    );
+    cited.value(
+        "spin-field",
+        "How wide a spin row's field is",
+        px(rows::SPIN_FIELD),
+    );
+    cited.value(
+        "spin-button",
+        "A spin row's round buttons",
+        px(rows::SPIN_BUTTON),
+    );
+    cited.value(
+        "spin-spacing",
+        "Room between a spin row's field and buttons",
+        px(rows::SPIN_SPACING),
+    );
+    cited.value(
+        "alert-sides",
+        "How far an alert's words are from its sides",
+        px(dialog::ALERT_SIDES),
+    );
+    cited.value(
+        "alert-top",
+        "How far an alert's heading is from its top",
+        px(dialog::ALERT_TOP),
+    );
+    cited.value(
+        "answer-spacing",
+        "Room between an alert's answers",
+        px(dialog::ANSWER_SPACING),
+    );
+    cited.value(
+        "bottom-answer-spacing",
+        "Room between an alert's answers along the bottom",
+        px(dialog::BOTTOM_ANSWER_SPACING),
+    );
+    cited.value(
+        "toast-sides",
+        "How far a toast keeps from the window's sides",
+        px(dialog::TOAST_SIDES),
+    );
+    cited.value(
+        "menu-item-sides",
+        "How far a menu item's label is inside its ends",
+        px(menu::ITEM_SIDES),
+    );
+    cited.value(
+        "popover-room",
+        "Room inside that card round its choices",
+        px(rows::MENU_PADDING),
+    );
+    cited.value(
+        "popover-item-sides",
+        "How far a choice's words are inside its ends",
+        px(rows::MENU_ROW_SIDES),
+    );
+    cited.value(
+        "status-spacing",
+        "Room between a status page's icon, title and words",
+        px(navigation::STATUS_SPACING),
+    );
+    cited.value(
+        "tabs-room",
+        "Room inside a tab bar or a path bar round its tabs",
+        px(navigation::TABS_ROOM),
+    );
+    cited.value(
+        "index-width",
+        "How wide an index's marks are",
+        px(navigation::INDEX_WIDTH),
+    );
+    cited.value(
+        "table-row",
+        "How tall a table's rows and its titles are",
+        px(table::ROW),
+    );
+    cited.value(
+        "table-cell-sides",
+        "Room at the sides of a table's cells",
+        px(table::CELL_SIDES),
     );
 }
 

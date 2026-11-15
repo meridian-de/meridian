@@ -9,8 +9,8 @@ use crate::{
     view::{Align, Axis, HEADING_FONT, Paint, Sides, View, Widget, icon, label, lazy_grid, scroll},
 };
 
-const ROW: f32 = 36.0;
-const CELL_SIDES: f32 = 8.0;
+pub(crate) const ROW: f32 = 36.0;
+pub(crate) const CELL_SIDES: f32 = 8.0;
 const ARROW: f32 = 12.0;
 
 /// A column of a table: its title, and its width, or none for one that

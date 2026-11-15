@@ -36,6 +36,8 @@ Meridian's widgets are drawn with, so the two never differ.
 | `group-spacing` | 24 px | Room between a page's groups, and at its top and bottom |
 | `page-sides` | 12 px | Room at a narrow page's sides |
 | `in-group-spacing` | 6 px | Room between what is in a group |
+| `panel-row-sides` | 13 px | Room at the ends of the side panel's top row |
+| `sidebar-slide` | the quick spring, 200 ms | The spring the sidebars slide and fade on |
 | `button-sides` | 10 px | Room beside a button's words |
 | `button-symbol` | 16 px | A button's symbol |
 | `row` | 50 px | How tall a row is at least |
@@ -83,3 +85,23 @@ Meridian's widgets are drawn with, so the two never differ.
 | `pill-bottom` | 30 px | How far the pill of actions is from a window's bottom |
 | `pill-sides` | 14 px | How far the pill of actions keeps from a window's sides |
 | `pill-most` | 420 px | How wide the pill of actions grows at most |
+| `pill-room` | 10 px | How far the pill's actions are inside its ends |
+| `pill-symbol` | 18 px | An action's symbol on the pill |
+| `slider-sides` | 12 px | How far a slider's track is inside its ends |
+| `tooltip-sides` | 10 px | How far a tooltip's words are inside its ends |
+| `spin-field` | 48 px | How wide a spin row's field is |
+| `spin-button` | 30 px | A spin row's round buttons |
+| `spin-spacing` | 10 px | Room between a spin row's field and buttons |
+| `alert-sides` | 24 px | How far an alert's words are from its sides |
+| `alert-top` | 32 px | How far an alert's heading is from its top |
+| `answer-spacing` | 12 px | Room between an alert's answers |
+| `bottom-answer-spacing` | 10 px | Room between an alert's answers along the bottom |
+| `toast-sides` | 12 px | How far a toast keeps from the window's sides |
+| `menu-item-sides` | 12 px | How far a menu item's label is inside its ends |
+| `popover-room` | 6 px | Room inside that card round its choices |
+| `popover-item-sides` | 12 px | How far a choice's words are inside its ends |
+| `status-spacing` | 12 px | Room between a status page's icon, title and words |
+| `tabs-room` | 4 px | Room inside a tab bar or a path bar round its tabs |
+| `index-width` | 20 px | How wide an index's marks are |
+| `table-row` | 36 px | How tall a table's rows and its titles are |
+| `table-cell-sides` | 8 px | Room at the sides of a table's cells |

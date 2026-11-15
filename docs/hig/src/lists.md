@@ -62,16 +62,18 @@ What can be done with the rows chosen floats at the bottom of the page, on
 a pill of glass {{#include values.txt:pill}} tall,
 {{#include values.txt:pill-bottom}} above the window's bottom and
 {{#include values.txt:pill-sides}} from its sides, up to
-{{#include values.txt:pill-most}} wide. Each action is a symbol over its
-name, spread evenly along it; one that loses what is chosen is red, and one
+{{#include values.txt:pill-most}} wide. Each action is a symbol
+{{#include values.txt:pill-symbol}} across over its name, spread evenly
+along it {{#include values.txt:pill-room}} inside its ends; one that loses what is chosen is red, and one
 that does not apply to what is chosen, as merging a single contact, is dim
 and cannot be pressed. The end of the page scrolls out from under the pill.
 
 ## Long lists
 
 A long list sorted by name, as contacts, can have an index down its side:
-short marks such as the first letters of its sections. Pressing a mark, or
-sliding a finger along them, jumps to its section.
+short marks such as the first letters of its sections, in a column
+{{#include values.txt:index-width}} wide. Pressing a mark, or sliding a
+finger along them, jumps to its section.
 
 The heading of the section at the top stays there as the list scrolls,
 under the toolbar, on the window's colour so the rows going by are hidden
@@ -79,6 +81,20 @@ under it. The next section's heading pushes it up and out as it comes.
 
 A list that has nothing in it yet shows a status page in its place: an icon
 {{#include values.txt:status-icon}} across, large and dim, a title, and what
-to do about it, in lines no wider than
-{{#include values.txt:status-width}}. The words say what will show there and
+to do about it, {{#include values.txt:status-spacing}} apart, in lines no
+wider than {{#include values.txt:status-width}}. The words say what will show there and
 how it gets there: "Calls made and taken show here."
+
+## Tables
+
+Things with several properties to compare, as files with their sizes and
+kinds, can be shown as a table: a row each, a column each property, under
+the columns' titles. Rows and titles are
+{{#include values.txt:table-row}} tall, and each cell keeps
+{{#include values.txt:table-cell-sides}} at its sides. Each column has the
+width its app gives it, and one given none takes what the others leave.
+
+Pressing a column's title sorts the rows by it, and pressing it again sorts
+them the other way; an arrow beside the title shows which way. A row is
+filled under the pointer, and pressing it chooses it: the row chosen is
+tinted in the accent.

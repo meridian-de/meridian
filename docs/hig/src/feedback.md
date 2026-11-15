@@ -8,7 +8,7 @@ and for as long as it matters.
 A toast tells of something just done: a contact removed, a recording saved,
 a setting reset. It is a glass pill {{#include values.txt:toast}} tall,
 in the middle of the window's bottom, {{#include values.txt:toast-bottom}}
-above it. It goes by itself after a while, and its close button takes it
+above it and at least {{#include values.txt:toast-sides}} from its sides. It goes by itself after a while, and its close button takes it
 away sooner.
 
 A toast can carry one action, as a flat button in it: Undo for something

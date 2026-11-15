@@ -69,7 +69,30 @@ the page again, while the info sidebar is left out:
 <img src="images/turned-dark.png" alt="A wide, short window with its sidebar beside the page and an alert over it, in the dark style" width="49%">
 
 In a sidebar, the area shown is filled, its icon and name in the accent.
-Areas can be put in sections under short titles.
+Areas can be put in sections under short titles. The panel's top row holds
+the window's buttons and the sidebar's own, with
+{{#include values.txt:panel-row-sides}} at its ends; under it, the sidebar is
+laid out as:
+
+{{#include values.txt:sidebar}}
+
+## Putting sidebars away
+
+A sidebar comes and goes by sliding and fading, never by showing or vanishing
+at once. Put away, it slides off the window's edge it stands at, as far as
+it is wide and the room round it, fading out as it goes; brought back, it
+slides in from that edge, fading in. Where it stood beside the page, the
+page widens into its room, or narrows to give it room, as it moves. Both go
+on {{#include values.txt:sidebar-slide}}.
+
+This holds however the sidebar comes or goes: its button on the toolbar, F9
+or F8, picking a page from a sidebar floating over a narrow window, or the
+window being resized past the width where the sidebar stops fitting beside
+the page or fits again. While a window is being resized, a sidebar already
+on its way keeps sliding to where it now goes rather than jumping there.
+
+A sidebar floating over the page shades the page under it, the shade fading
+with it. A press on the shade, or Escape, puts the sidebar away.
 
 ## The info sidebar
 
@@ -91,9 +114,11 @@ A page with a few views of the same content, such as a dialog of settings
 with several pages, chooses among them with a view switcher: the views as
 tabs on a capsule over the page, the one shown marked.
 
-Documents open side by side are tabs on a capsule along the top. Each tab is
-as wide as its title, {{#include values.txt:tab-widths}}, and the tabs
-scroll across when they do not fit. A tab's close button, or the middle
+Documents open side by side are tabs on a capsule along the top, with
+{{#include values.txt:tabs-room}} round them. Each tab is as tall as a
+regular button and as wide as its title,
+{{#include values.txt:tab-widths}}, and the tabs scroll across when they do
+not fit. A tab's close button, or the middle
 button of the pointer, closes it.
 
 Where a page is in a hierarchy, as a folder, can be shown as a path: the

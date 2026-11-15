@@ -64,7 +64,8 @@ seeing at once. A longer choice goes into a combo row.
 
 A slider sets something along a range: a volume, a brightness, a size. It is
 {{#include values.txt:slider}} tall, with a track
-{{#include values.txt:slider-track}} thick, filled in the accent up to its
+{{#include values.txt:slider-track}} thick and
+{{#include values.txt:slider-sides}} inside its ends, filled in the accent up to its
 knob. The knob grows {{#include values.txt:slider-held}} while it is held. A
 finger or the pointer landing anywhere on the slider sets it there, and
 moving slides it.
@@ -114,8 +115,10 @@ until it has the focus.
 A search field has a magnifier before it and a dimmed placeholder. It takes
 the focus as it shows, so typing starts the search at once.
 
-A number with steps, such as a count of minutes, is a spin row: a field with
-a button down and a button up a step after it. What is typed is read when
+A number with steps, such as a count of minutes, is a spin row: a field
+{{#include values.txt:spin-field}} wide with a button down and a button up
+after it, round and {{#include values.txt:spin-button}} across, each
+{{#include values.txt:spin-spacing}} from the next. What is typed is read when
 Enter is struck or the field is left, and kept within its steps.
 
 ## Combo rows
@@ -151,7 +154,8 @@ their name picks, so the same person always has the same colour:
 ## Tooltips
 
 A tooltip names what a control does, in a few words on a glass pill
-{{#include values.txt:tooltip}} tall. It shows once the pointer has rested on
+{{#include values.txt:tooltip}} tall, the words
+{{#include values.txt:tooltip-sides}} inside its ends. It shows once the pointer has rested on
 the control for {{#include values.txt:tooltip-wait}}, and goes when the
 control is pressed. Only the pointer rests on a control, so a finger never
 sees a tooltip, and nothing is said only there.

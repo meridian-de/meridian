@@ -37,7 +37,10 @@ of something that cannot wait. It is a card
 {{#include values.txt:alert-width}} wide and
 {{#include values.txt:alert-radius}} round: a heading, a sentence or two
 under it, and its answers side by side under those, large and of equal
-width. The first answer has the focus.
+width, {{#include values.txt:answer-spacing}} apart. Its words keep
+{{#include values.txt:alert-sides}} from its sides, and its heading
+{{#include values.txt:alert-top}} from its top. The first answer has the
+focus.
 
 <img src="images/alert-light.png" alt="An alert asking to discard changes, with Cancel and a red Discard, in the light style" width="49%">
 <img src="images/alert-dark.png" alt="An alert asking to discard changes, with Cancel and a red Discard, in the dark style" width="49%">
@@ -49,7 +52,8 @@ width. The first answer has the focus.
   never answers Yes or No.
 - In a window too narrow for it, an alert lies along the bottom as a dialog
   does, its answers one over another, each
-  {{#include values.txt:bottom-answer}} tall and as wide as the alert. The
+  {{#include values.txt:bottom-answer}} tall and as wide as the alert,
+  {{#include values.txt:bottom-answer-spacing}} apart. The
   answer that loses something is in red letters there, the others filled.
 - An alert is for what cannot be taken back. Something that can be undone is
   done at once and told with a toast offering Undo.
@@ -60,7 +64,8 @@ A menu holds actions on what it opened from, as a main menu, an icon's menu
 on the dock, or the menu of a file opened at the pointer. It is a glass card
 {{#include values.txt:menu-radius}} round with
 {{#include values.txt:menu-room}} round its items, each
-{{#include values.txt:menu-item}} tall.
+{{#include values.txt:menu-item}} tall, their labels
+{{#include values.txt:menu-item-sides}} inside their ends.
 
 - Items are grouped in sections, a line between each, and a section with
   nothing in it is left out.
@@ -77,4 +82,7 @@ pointer goes when something outside it is clicked or Escape is struck.
 
 The choices a combo row or a button opens are on a smaller card,
 {{#include values.txt:popover-radius}} round and at least
-{{#include values.txt:popover-least}} wide, beside what opened it.
+{{#include values.txt:popover-least}} wide, beside what opened it. It keeps
+{{#include values.txt:popover-room}} round its choices, each
+{{#include values.txt:popover-item}} tall with its words
+{{#include values.txt:popover-item-sides}} inside its ends.

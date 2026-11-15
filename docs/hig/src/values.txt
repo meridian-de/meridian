@@ -175,6 +175,46 @@ ANCHOR_END: page-sides
 ANCHOR: in-group-spacing
 6 px
 ANCHOR_END: in-group-spacing
+ANCHOR: sidebar
+| Part | Size |
+| --- | --- |
+| A page's row, tall | 40 px |
+| Its corners | 8 px |
+| Between rows | 4 px |
+| From the panel's sides to a row | 6 px |
+| Inside a row's ends | 14 px |
+| A row's icon | 16 px |
+| From the icon to the name | 12 px |
+| A section's title, tall | 33 px |
+| Between sections | 11 px |
+ANCHOR_END: sidebar
+ANCHOR: panel-row-sides
+13 px
+ANCHOR_END: panel-row-sides
+ANCHOR: sidebar-slide
+the quick spring, 200 ms
+ANCHOR_END: sidebar-slide
+ANCHOR: radii
+| Part | Corners |
+| --- | --- |
+| A window | 15 px |
+| The side panel | 15 px |
+| A dialog | 15 px |
+| An alert | 18 px |
+| A sheet along a window's bottom | 20 px |
+| A boxed list | 12 px |
+| A large button rounded short of its ends | 12 px |
+| A regular button rounded short of its ends | 9 px |
+| A small button rounded short of its ends | 7 px |
+| A toggle group | 9 px |
+| A toggle in it | 6 px |
+| A spin button | 9 px |
+| A page's row in the sidebar | 8 px |
+| A card of choices | 12 px |
+| A choice on it | 6 px |
+| A menu | 36 px |
+| A tab bar or a path bar | 21 px |
+ANCHOR_END: radii
 ANCHOR: buttons
 | Button | Height | Corners, when not round |
 | --- | --- | --- |
@@ -323,3 +363,63 @@ ANCHOR_END: pill-sides
 ANCHOR: pill-most
 420 px
 ANCHOR_END: pill-most
+ANCHOR: pill-room
+10 px
+ANCHOR_END: pill-room
+ANCHOR: pill-symbol
+18 px
+ANCHOR_END: pill-symbol
+ANCHOR: slider-sides
+12 px
+ANCHOR_END: slider-sides
+ANCHOR: tooltip-sides
+10 px
+ANCHOR_END: tooltip-sides
+ANCHOR: spin-field
+48 px
+ANCHOR_END: spin-field
+ANCHOR: spin-button
+30 px
+ANCHOR_END: spin-button
+ANCHOR: spin-spacing
+10 px
+ANCHOR_END: spin-spacing
+ANCHOR: alert-sides
+24 px
+ANCHOR_END: alert-sides
+ANCHOR: alert-top
+32 px
+ANCHOR_END: alert-top
+ANCHOR: answer-spacing
+12 px
+ANCHOR_END: answer-spacing
+ANCHOR: bottom-answer-spacing
+10 px
+ANCHOR_END: bottom-answer-spacing
+ANCHOR: toast-sides
+12 px
+ANCHOR_END: toast-sides
+ANCHOR: menu-item-sides
+12 px
+ANCHOR_END: menu-item-sides
+ANCHOR: popover-room
+6 px
+ANCHOR_END: popover-room
+ANCHOR: popover-item-sides
+12 px
+ANCHOR_END: popover-item-sides
+ANCHOR: status-spacing
+12 px
+ANCHOR_END: status-spacing
+ANCHOR: tabs-room
+4 px
+ANCHOR_END: tabs-room
+ANCHOR: index-width
+20 px
+ANCHOR_END: index-width
+ANCHOR: table-row
+36 px
+ANCHOR_END: table-row
+ANCHOR: table-cell-sides
+8 px
+ANCHOR_END: table-cell-sides

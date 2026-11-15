@@ -18,7 +18,10 @@ and the overview or the app grid the slow one.
 ## What moves how
 
 A menu or a popover shows at once and fades away. A card or a group of things
-fades in and out as one. A window opens at once and fades as it closes.
+fades in and out as one. A window opens at once and fades as it closes. A
+sidebar slides and fades off the window's edge and back, the page widening
+and narrowing with it, as told in
+[Windows and pages](windows.md#putting-sidebars-away).
 
 Motion follows a finger: what is dragged moves with it, and when it is let
 go, it goes on with the finger's speed to wherever it was headed.

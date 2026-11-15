@@ -63,6 +63,7 @@ pub(crate) const LIST_SHARE: f32 = 0.3;
 pub(crate) const LIST_LEAST: f32 = 280.0;
 pub(crate) const LIST_MOST: f32 = 380.0;
 pub(crate) const PAGE_LEAST: f32 = 400.0;
+pub(crate) const SLIDE: Spring = Spring::QUICK;
 const SIDEBAR_KEY: &str = "F9";
 const INFO_KEY: &str = "F8";
 
@@ -1026,7 +1027,7 @@ impl AppWindow {
         // The sidebars slide and fade as they are put away and come back,
         // the page widening and narrowing with them.
         let shown = crate::overlay![main, ..info.into_iter().flatten()].transition(
-            Spring::QUICK,
+            SLIDE,
             (left_room > 0.0, sidebar_out, right_room > 0.0, info_out),
         );
         let dialog = self.dialog(&told);
