@@ -5,6 +5,8 @@
 //! ([`drawn`]), which are found before the theme's.
 
 pub mod drawn;
+#[cfg(test)]
+mod hig;
 
 use std::{
     collections::HashSet,

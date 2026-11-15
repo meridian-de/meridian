@@ -1,0 +1,33 @@
+ANCHOR: symbolic-grid
+16 × 16 units
+ANCHOR_END: symbolic-grid
+ANCHOR: symbolic-stroke
+1.5 units
+ANCHOR_END: symbolic-stroke
+ANCHOR: symbolic-margin
+0.5 units
+ANCHOR_END: symbolic-margin
+ANCHOR: colour-grid
+64 × 64 units
+ANCHOR_END: colour-grid
+ANCHOR: colour-from
+28 px
+ANCHOR_END: colour-from
+ANCHOR: small-size
+16 px
+ANCHOR_END: small-size
+ANCHOR: middle-size
+24 px
+ANCHOR_END: middle-size
+ANCHOR: guide-square
+52 × 52 units
+ANCHOR_END: guide-square
+ANCHOR: guide-circle
+56 × 56 units
+ANCHOR_END: guide-circle
+ANCHOR: guide-portrait
+44 × 56 units
+ANCHOR_END: guide-portrait
+ANCHOR: guide-landscape
+56 × 44 units
+ANCHOR_END: guide-landscape

@@ -1,0 +1,77 @@
+# Icons
+
+Meridian has two kinds of icon. A symbolic icon is a drawing in one colour,
+the colour of the text beside it: it sits on a button, in a row, in a menu or
+in the panel, and changes colour with the text when the style or the state
+changes. A full-colour icon stands for a thing of its own, such as an app, a
+folder, a file or a device, in the dock, on the app grid and in the file
+manager.
+
+An icon on a control is symbolic. An icon for something the person opens,
+keeps or plugs in is in colour wherever that thing is shown as itself, in a
+list of files as much as on the app grid.
+
+## Symbolic icons
+
+A symbolic icon is drawn on a grid of
+{{#include icon-values.txt:symbolic-grid}}, in strokes
+{{#include icon-values.txt:symbolic-stroke}} wide with round ends and round
+corners; a dot or another small part is filled. The drawing keeps
+{{#include icon-values.txt:symbolic-margin}} clear of the grid's edges and
+its separate parts a unit apart, so that they stay apart at small sizes. Every
+symbolic icon has the same weight: one that looks small is drawn larger on
+the grid, never with thicker strokes.
+
+A drawing reads as what it stands for and as nothing else. Two dots over a
+curve read as a face, whatever they were drawn for, and a line rising into an
+open ring reads as the power button.
+
+A state that is turned off, such as a muted microphone or Wi-Fi switched
+off, is the icon at full strength with a slash across it and a gap a unit
+wide cut round the slash. A faint icon would read as one that cannot be
+used.
+
+## Full-colour icons
+
+Full-colour icons are drawn on a grid of
+{{#include icon-values.txt:colour-grid}}. Each body has a gentle tone down
+it, lighter at the top, a soft rim a little darker than its own colour and
+a faint shadow under it, so that it keeps its edge in the light style and
+the dark without being outlined. Folders, and the places of the file
+manager, are in the accent and follow it when it changes. Devices are mid
+greys, their screens in the accent. A file is a page tinted by its type,
+with the type's mark on it.
+
+A drawing fills the guide for its shape, about the middle of the grid:
+
+- a square, {{#include icon-values.txt:guide-square}}
+- a round shape, {{#include icon-values.txt:guide-circle}}
+- an upright shape, such as a page or a phone,
+  {{#include icon-values.txt:guide-portrait}}
+- a wide shape, such as a folder or a laptop,
+  {{#include icon-values.txt:guide-landscape}}
+
+A square is drawn smaller than a circle because it covers more of its box,
+and the two then look the same size side by side.
+
+Full-colour icons are drawn again for two small sizes, as the large drawing
+turns into a block of colour when it is shrunk that far. At
+{{#include icon-values.txt:middle-size}} the drawing is simpler, its rims a
+pixel wide and its shadow a little taller, so that it still shows, and a
+folder's emblem is set pixel by pixel, as a shrunk one blurs into a blot.
+At {{#include icon-values.txt:small-size}} a folder or a place shows its
+symbolic drawing in the accent, a device its own in a mid grey, and a file a
+small page in its type's colour with the mark on whole pixels. The large
+drawing is shown from {{#include icon-values.txt:colour-from}} up. On a
+display at twice the scale, an icon at the small size covers twice as many of
+the screen's pixels each way, and the large drawing is shown there.
+
+## App icons
+
+An app's icon is a silhouette of its own, in the same soft depth and without
+a tile behind it, so that it keeps to the shape guides and stands on light
+and dark alike. Each app installs its icon under its app ID into the hicolor
+theme from its own source; Meridian's icon theme holds no app icons, so an
+app's icon is the same whichever theme is picked. An app also installs a
+symbolic icon, its app ID followed by `-symbolic`, for the places that show
+apps in one colour.

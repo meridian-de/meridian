@@ -8,6 +8,7 @@ description = "Icons found in the session's icon theme, and the widgets' own dra
 repository.workspace = true
 
 [dev-dependencies]
+resvg.workspace = true
 tempfile.workspace = true
 
 [lints]

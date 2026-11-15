@@ -19,8 +19,8 @@ app; these pages say what the app should be like.
 ## How the pages are ordered
 
 **Foundations** set out what holds everywhere: the principles, the floating
-look, how layouts fit every screen, colour, glass, type, motion and the words
-on screen.
+look, how layouts fit every screen, colour, glass, type, icons, motion and the
+words on screen.
 
 **Patterns** describe how an app's window, its lists, dialogs and menus
 behave, and how it tells of what happened.

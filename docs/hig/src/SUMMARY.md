@@ -10,6 +10,7 @@
 - [Colour](colour.md)
 - [Glass and depth](glass.md)
 - [Type](type.md)
+- [Icons](icons.md)
 - [Motion](motion.md)
 - [Writing](writing.md)
 
@@ -36,3 +37,4 @@
 
 - [Values](values.md)
 - [Values of the shell](shell-values.md)
+- [Values of the icons](icon-values.md)
