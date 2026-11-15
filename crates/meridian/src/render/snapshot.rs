@@ -47,9 +47,9 @@ impl Snapshot {
         Self::glazed(renderer, assets, look, window, blocked, scale, |_, _, _| {})
     }
 
-    /// As [`Snapshot::take`], unblocked, its glass showing what the window
-    /// draws under it among `glass`'s surfaces with glass and canvases,
-    /// blurred as clear as `glass` says.
+    /// As [`Snapshot::take`], its glass showing what the window draws under
+    /// it among `glass`'s surfaces with glass and canvases, blurred as clear
+    /// as `glass` says.
     ///
     /// # Errors
     /// When the renderer cannot make or draw into the texture.
@@ -58,6 +58,7 @@ impl Snapshot {
         assets: &Assets,
         look: (&Look, &Typesetter),
         window: &mut Window,
+        blocked: bool,
         scale: f64,
         glass: (&[WlSurface], &[WlSurface], f64),
     ) -> Result<Self, VulkanError> {
@@ -67,7 +68,7 @@ impl Snapshot {
             assets,
             look,
             window,
-            false,
+            blocked,
             scale,
             |renderer, size, elements| {
                 super::glass::frost_alone(

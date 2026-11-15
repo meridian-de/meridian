@@ -1,6 +1,7 @@
 mod support;
 
 use std::{
+    num::NonZeroU32,
     thread,
     time::{Duration, Instant},
 };
@@ -9,10 +10,13 @@ use meridian::{
     control::{Rect, Request, Switch, WindowInfo},
     settings::{Animations, MinimizeEffect},
 };
+use meridian_canvas::{Contrast, Edit, Glass, NodeData, NodeId, Rectangle};
 use wayland_client::Proxy;
 
 use support::{
-    Session, Solid, close_to,
+    Session, Solid,
+    canvas::Painted,
+    close_to,
     heard::{Heard, Shell},
     solid::Running,
     toplevels::{Ask, BAR, Dock, Iconic, Listed, Picture, States, Told, list, stopped_list},
@@ -825,6 +829,94 @@ fn a_window_coming_back_out_of_its_icon_has_the_shadow_of_the_one_in_use() {
             "the shadow at rest {in_use:?}, coming back {coming:?}"
         );
     }
+}
+
+#[test]
+fn a_window_coming_back_out_of_its_icon_shows_what_it_draws_under_its_glass_blurred() {
+    let session = slowed(MinimizeEffect::MagicLamp);
+    let dock = Dock::with_bar(session.connect());
+    let mut painted = Painted::window(session.connect(), "iconic", 0);
+    let id = |n: u32| NodeId(NonZeroU32::new(n).unwrap());
+    let rect = |x: f32, width: f32| meridian_canvas::Rect {
+        x,
+        y: 0.0,
+        width,
+        height: 200.0,
+    };
+    let half = |x: f32, color: [f32; 4]| {
+        NodeData::Rectangle(Rectangle {
+            rect: rect(x, 150.0),
+            radii: [0.0; 4],
+            color,
+            bottom: None,
+            border: None,
+        })
+    };
+    painted.edit(&[
+        Edit::Size {
+            width: 300,
+            height: 200,
+        },
+        Edit::Node {
+            id: id(1),
+            node: half(0.0, [1.0, 0.0, 0.0, 1.0]),
+        },
+        Edit::Node {
+            id: id(2),
+            node: half(150.0, [0.0, 0.0, 1.0, 1.0]),
+        },
+        Edit::Node {
+            id: id(3),
+            node: NodeData::Glass(Glass {
+                rect: rect(90.0, 120.0),
+                radii: [0.0; 4],
+                opacity: 1.0,
+                contrast: Contrast::None,
+                frost: 4,
+                fade: 0.0,
+            }),
+        },
+        Edit::Node {
+            id: id(4),
+            node: NodeData::Group(meridian_canvas::Group::default()),
+        },
+        Edit::Children {
+            group: id(4),
+            children: vec![id(1), id(2), id(3)],
+        },
+        Edit::Root(Some(id(4))),
+    ]);
+    wait_until(|| dock.knows("iconic"), "the dock told of the window");
+    let window = session
+        .windows()
+        .into_iter()
+        .find(|window| window.app_id == "iconic")
+        .unwrap();
+    dock.show_icon("iconic", (100, 4, 40, 40));
+    wait_until(
+        || session.window(window.id).icon.is_some(),
+        "the icon's place",
+    );
+    session.settle();
+    // Either side of the seam between the halves, under the glass.
+    let (y, left, right) = (window.y + 10, window.x + 146, window.x + 154);
+    let red = |[r, _, b]: [u8; 3]| r > 0xF0 && b < 0x10;
+    let blue = |[r, _, b]: [u8; 3]| b > 0xF0 && r < 0x10;
+    let sharp =
+        |shot: &meridian::control::Image| red(shot.pixel(left, y)) && blue(shot.pixel(right, y));
+    assert!(!sharp(&session.screenshot()), "not blurred at rest");
+    session.minimize(window.id, Switch::On);
+    session.settle();
+    session.minimize(window.id, Switch::Off);
+    // As long as the slowed way back takes, and its rest after.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        assert!(
+            !sharp(&session.screenshot()),
+            "what is under the glass shows sharp on the way back"
+        );
+    }
+    drop(painted);
 }
 
 fn seen_minimizing_over_the_window_below(minimize: MinimizeEffect) -> bool {

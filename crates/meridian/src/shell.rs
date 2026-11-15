@@ -937,7 +937,10 @@ impl State {
             return None;
         }
         let target = window.rest_pose().iconified(icon).frame;
-        let snapshot = self.backend.gpu_mut().snapshot(&mut self.shell, id)?;
+        let snapshot = self
+            .backend
+            .gpu_mut()
+            .glazed_snapshot(&mut self.shell, id)?;
         Some(Lamp::new(snapshot, target))
     }
 

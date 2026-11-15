@@ -337,6 +337,25 @@ impl Gpu {
         .ok()
     }
 
+    /// As [`Gpu::snapshot`], its glass showing what the window draws under
+    /// it, for a picture shown bent, where no glass can be drawn under it.
+    pub fn glazed_snapshot(&mut self, shell: &mut Shell, id: WindowId) -> Option<Snapshot> {
+        let blocked = shell.modal_child(id).is_some();
+        let scale = largest_scale(shell);
+        let window = shell.windows.iter_mut().find(|window| window.id == id)?;
+        Snapshot::alone(
+            &mut self.renderer,
+            &self.assets,
+            (&shell.desktop.look, &shell.typesetter),
+            window,
+            blocked,
+            scale,
+            (&shell.glazed, &shell.canvases, shell.desktop.glass_clarity),
+        )
+        .inspect_err(|error| tracing::warn!("could not take a snapshot of a window: {error}"))
+        .ok()
+    }
+
     /// A picture of a surface and what is on it, the surface at `origin` in
     /// the layout.
     pub fn surface_snapshot(
@@ -537,6 +556,7 @@ impl Gpu {
             &self.assets,
             (&shell.desktop.look, &shell.typesetter),
             window,
+            false,
             scale,
             (&shell.glazed, &shell.canvases, shell.desktop.glass_clarity),
         )

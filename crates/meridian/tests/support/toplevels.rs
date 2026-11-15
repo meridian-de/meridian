@@ -414,6 +414,15 @@ impl Dock {
         }
     }
 
+    /// Whether it was told of a window with this app id.
+    pub fn knows(&self, app_id: &str) -> bool {
+        self.handles
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(listed, _)| listed == app_id)
+    }
+
     /// Shows the icon of the window with this app id at a place on the bar.
     #[track_caller]
     pub fn show_icon(&self, app_id: &str, (x, y, width, height): (i32, i32, i32, i32)) {
@@ -822,16 +831,7 @@ impl Iconic {
     pub fn new(session: &Session, color: u32) -> Self {
         let dock = Dock::with_bar(session.connect());
         let (client, window) = session.open_window(Solid::new("iconic", color));
-        wait_until(
-            || {
-                dock.handles
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .any(|(id, _)| id == "iconic")
-            },
-            "the dock told of the window",
-        );
+        wait_until(|| dock.knows("iconic"), "the dock told of the window");
         dock.show_icon("iconic", (100, 4, 40, 40));
         wait_until(
             || session.window(window.id).icon.is_some(),
