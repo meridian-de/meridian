@@ -527,4 +527,34 @@ mod tests {
             "emoji-recent-symbolic"
         );
     }
+
+    #[test]
+    fn meridians_theme_has_drawings_of_its_own_for_16_and_24_pixels() {
+        let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
+        let theme = IconTheme {
+            themes: vec![Theme::read(&[icons], "Meridian").unwrap().0],
+            bases: Vec::new(),
+        };
+        let folder = |name, size, scale| {
+            let (_, file) = theme.find_first(&[name], size, scale).unwrap();
+            let folder = file.parent().unwrap();
+            let size_folder = folder.parent().unwrap().file_name().unwrap();
+            format!(
+                "{}/{}",
+                size_folder.to_string_lossy(),
+                folder.file_name().unwrap().to_string_lossy()
+            )
+        };
+        for (name, context) in [
+            ("folder", "places"),
+            ("x-office-document", "mimetypes"),
+            ("computer", "devices"),
+        ] {
+            assert_eq!(folder(name, 16, 1), format!("16x16/{context}"));
+            assert_eq!(folder(name, 24, 1), format!("24x24/{context}"));
+            assert_eq!(folder(name, 32, 1), format!("scalable/{context}"));
+            // 16 pixels at twice the scale are 32 of the screen's.
+            assert_eq!(folder(name, 16, 2), format!("scalable/{context}"));
+        }
+    }
 }
