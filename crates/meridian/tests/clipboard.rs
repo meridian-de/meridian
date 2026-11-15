@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use support::{

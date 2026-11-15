@@ -2,8 +2,7 @@
 //! barrier at the edge of the layout, as the input capture portal sets up
 //! for apps sharing them with another computer, and given back.
 
-mod support;
-
+use crate::support;
 use meridian::control::{PointerAction, Request};
 use support::{
     Heard, Session, Solid,

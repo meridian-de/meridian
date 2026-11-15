@@ -1,7 +1,6 @@
 //! How fast frames come, shown in a corner of every output when asked.
 
-mod support;
-
+use crate::support;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
 use support::{

@@ -1,7 +1,6 @@
 //! Drags between X11 and Wayland apps, over XDND on the X11 side.
 
-mod support;
-
+use crate::support;
 use meridian::control::{PointerAction, Request};
 use support::{
     BLUE, BTN_LEFT, Heard, RED, Session, Solid,

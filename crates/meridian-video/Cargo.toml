@@ -7,6 +7,7 @@ license.workspace = true
 description = "Frames of the Meridian compositor converted and encoded on the GPU through Vulkan Video"
 repository.workspace = true
 publish = false
+autotests = false
 
 [dependencies]
 ash.workspace = true
@@ -20,3 +21,10 @@ meridian-glsl.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "video"
+path = "tests/main.rs"

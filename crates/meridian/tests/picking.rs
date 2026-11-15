@@ -1,8 +1,7 @@
 //! Picking a color or a window off the screen: the pixel or the window
 //! clicked next, the click reaching no window.
 
-mod support;
-
+use crate::support;
 use std::time::Duration;
 
 use meridian::control::{KeyAction, PointerAction, Request, Response};

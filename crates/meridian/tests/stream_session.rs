@@ -2,8 +2,7 @@
 //! a display made for it, the monitors out of the layout, and the lock for
 //! someone at the PC.
 
-mod support;
-
+use crate::support;
 use std::time::{Duration, Instant};
 
 use meridian::{

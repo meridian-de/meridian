@@ -1,8 +1,7 @@
 //! The change of quantizer worked out for each block of a converted picture,
 //! read back from the GPU.
 
-mod support;
-
+use crate::support;
 use meridian_video::{
     convert::Converter,
     gpu::{Commands, Gpu, Imported},

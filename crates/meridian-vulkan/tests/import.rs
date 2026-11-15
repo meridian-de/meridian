@@ -7,8 +7,7 @@
     reason = "Vulkan commands are recorded through raw function pointers"
 )]
 
-mod support;
-
+use crate::support;
 use std::os::fd::AsFd;
 
 use ash::vk;

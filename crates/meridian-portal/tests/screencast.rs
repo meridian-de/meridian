@@ -1,8 +1,7 @@
 //! Screen casts, read the way an app reads them: a PipeWire stream of its
 //! own on a PipeWire of the session's.
 
-mod support;
-
+use crate::support;
 use std::{
     cell::Cell,
     collections::HashMap,

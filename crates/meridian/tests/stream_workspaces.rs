@@ -2,8 +2,7 @@
 //! the session's: shown as it opens, with the input while it is, and ended
 //! or connected again only by asking the client showing it.
 
-mod support;
-
+use crate::support;
 use meridian::control::{
     Fake, KeyAction, PointerAction, Request, Response, TouchAction, WindowInfo,
 };

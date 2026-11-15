@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use meridian::{
     control::{KeyAction, PointerAction, Request, Switch, WindowInfo},
     settings::{ButtonLayout, WindowButton},

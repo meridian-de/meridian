@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use std::{collections::HashMap, time::Duration};
 
 use glib::prelude::*;

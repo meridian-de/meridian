@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use meridian::{
     WindowId,
     control::{KeyAction, LayerInfo, Rect, Request, Response, Switch},

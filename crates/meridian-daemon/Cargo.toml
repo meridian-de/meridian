@@ -7,6 +7,7 @@ license.workspace = true
 description = "Sound and brightness for Meridian's top bar and keys, over D-Bus"
 repository.workspace = true
 publish = false
+autotests = false
 
 [dependencies]
 gio.workspace = true
@@ -30,3 +31,10 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "daemon"
+path = "tests/main.rs"

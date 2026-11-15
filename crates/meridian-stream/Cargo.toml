@@ -7,6 +7,7 @@ license.workspace = true
 description = "A display of the Meridian compositor encoded as it is drawn, to stream it"
 repository.workspace = true
 publish = false
+autotests = false
 
 [[bin]]
 name = "meridian-stream"
@@ -52,3 +53,10 @@ wayland-protocols-wlr.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "stream"
+path = "tests/main.rs"

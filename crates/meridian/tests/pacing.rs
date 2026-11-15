@@ -4,8 +4,7 @@
 //! draw about once a second, as is everything while the session's terminal
 //! is switched away.
 
-mod support;
-
+use crate::support;
 use std::time::{Duration, Instant};
 
 use meridian::{

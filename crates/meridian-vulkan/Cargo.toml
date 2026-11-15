@@ -8,6 +8,7 @@ description = "The GPU through Vulkan, as the compositor and the recorder draw a
 repository.workspace = true
 # It compiles the shaders, with tools of the repository's own.
 exclude = ["tests/compiled.rs"]
+autotests = false
 
 [dependencies]
 ash.workspace = true
@@ -23,3 +24,10 @@ tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "vulkan"
+path = "tests/main.rs"

@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use meridian::control::{Fake, KeyAction, Request, TouchAction, WindowInfo};
 
 use support::{

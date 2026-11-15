@@ -2,8 +2,7 @@
 //! new warmth over a moment; and giving way to an app that sets a display's
 //! gamma ramps itself.
 
-mod support;
-
+use crate::support;
 use std::{thread, time::Duration};
 
 use meridian::settings::NightLight;

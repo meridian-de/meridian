@@ -2,8 +2,7 @@
 //! priority. Only one test here runs the loop so: the time limit is the
 //! whole process's, and a spawner started after it would have it too.
 
-mod support;
-
+use crate::support;
 use std::{fs, io, os::fd::OwnedFd};
 
 use meridian::{

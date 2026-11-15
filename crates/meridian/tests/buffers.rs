@@ -1,7 +1,6 @@
 //! How clients hand over what they draw.
 
-mod support;
-
+use crate::support;
 use std::{
     fs::File,
     os::fd::{AsFd, BorrowedFd},

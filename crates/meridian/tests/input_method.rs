@@ -1,8 +1,7 @@
 //! Input methods typing into apps' text fields, as for scripts a keyboard
 //! has no keys for.
 
-mod support;
-
+use crate::support;
 use meridian::control::{Fake, KeyAction, Request, TouchAction, WindowInfo};
 use support::{
     Heard, Session, Solid, assert_color,

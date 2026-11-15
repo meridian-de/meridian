@@ -5,8 +5,7 @@
 //! renderer Meridian had before; with `MERIDIAN_WRITE_PICTURES` set, each
 //! scene's picture is written anew from what is drawn now.
 
-mod support;
-
+use crate::support;
 use std::{num::NonZeroU32, path::PathBuf};
 
 use meridian::control::{Image, KeyAction, Request, Switch};

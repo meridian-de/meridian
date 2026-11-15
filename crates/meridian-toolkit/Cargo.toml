@@ -6,6 +6,7 @@ rust-version.workspace = true
 license = "MPL-2.0"
 description = "Apps written as views over their state, drawn by Meridian or by themselves on any Wayland compositor"
 repository.workspace = true
+autotests = false
 
 [dependencies]
 accesskit.workspace = true
@@ -43,3 +44,10 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "toolkit"
+path = "tests/main.rs"

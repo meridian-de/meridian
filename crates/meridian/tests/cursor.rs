@@ -1,7 +1,6 @@
 //! The pointer's image, as copies of an output that ask for it show it.
 
-mod support;
-
+use crate::support;
 use std::time::Duration;
 
 use meridian::control::{Fake, Image, KeyAction, PenAction, PointerAction, Request, TouchAction};

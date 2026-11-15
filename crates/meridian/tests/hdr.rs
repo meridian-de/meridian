@@ -1,8 +1,7 @@
 //! High dynamic range and 10 bits a color channel on the displays, as
 //! display settings switch them.
 
-mod support;
-
+use crate::support;
 use meridian::{config::BackendKind, control::Request};
 use support::{
     Session,

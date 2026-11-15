@@ -1,8 +1,7 @@
 //! The vibration motor, as the session's own clients have it felt over
 //! `meridian_haptics_v1`.
 
-mod support;
-
+use crate::support;
 use std::time::{Duration, Instant};
 
 use meridian::control::{Fake, Request, Response};

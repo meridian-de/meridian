@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use meridian::{
     control::{Request, Switch, WindowInfo},
     settings::Animations,

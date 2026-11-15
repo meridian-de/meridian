@@ -45,10 +45,15 @@ crates have tests of their own needs: the keyring's PAM module runs under
 `pam_wrapper`, and the keyring has fuzz targets in `crates/meridian-keyring/fuzz`
 (nightly `cargo fuzz`).
 
-Run one crate's tests, or one test, as usual with Cargo:
+A crate's integration tests are one binary, each file in its `tests/` a
+module of it, so a change links one test binary per crate rather than one per
+file. The few tests that change what their whole process shares, such as its
+environment or its limits, are binaries of their own, listed in the crate's
+`Cargo.toml`. Run a crate's tests, a file's or one test by its path:
 
-    cargo test -p meridian-shell --test dock
-    cargo test -p meridian-keyring --test format
+    cargo test -p meridian-shell --test shell
+    cargo test -p meridian-shell --test shell dock::
+    cargo test -p meridian-keyring --test keyring format::
 
 ## Driving a headless session
 

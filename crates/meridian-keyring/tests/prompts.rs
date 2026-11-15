@@ -7,8 +7,6 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
-mod support;
-
 use glib::prelude::*;
 use meridian_keyring::control;
 use meridian_testing::wait_until;

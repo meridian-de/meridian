@@ -66,7 +66,13 @@ fn started(session: &Session, arguments: &[&str]) -> Command {
     let mut command = session.command(std::env::current_exe().expect("the test binary"));
     command
         .env(AS_PROGRAM, "1")
-        .args(["--exact", "program", "--nocapture", "--test-threads", "1"])
+        .args([
+            "--exact",
+            "program::program",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
         .args(arguments);
     command
 }

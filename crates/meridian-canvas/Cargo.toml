@@ -6,6 +6,7 @@ rust-version.workspace = true
 license = "MPL-2.0"
 description = "The nodes of a meridian-canvas-v1 surface, their edits and the tree they make"
 repository.workspace = true
+autotests = false
 
 [dependencies]
 foldhash.workspace = true
@@ -14,3 +15,10 @@ thiserror.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "canvas"
+path = "tests/main.rs"

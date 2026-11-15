@@ -2,8 +2,7 @@
 //! portal binds them: their keys reach the portal whatever window has the
 //! keyboard, and not that window.
 
-mod support;
-
+use crate::support;
 use support::{
     Heard, Session, Solid,
     locker::Locker,

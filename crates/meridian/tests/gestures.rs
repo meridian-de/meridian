@@ -2,8 +2,7 @@
 //! swiping back with four fingers do; three belong to the desktop, and
 //! spread apart or pinched take the window in use into fullscreen and out.
 
-mod support;
-
+use crate::support;
 use meridian::control::{PointerAction, Request};
 
 use support::{Heard, Session, Solid, heard::Gesturing, solid::Running};

@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use meridian::geometry::Size;
 use meridian::{
     WindowId,

@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use meridian::control::{Fake, Image, Request, TouchAction};
 
 use support::{Session, Solid};

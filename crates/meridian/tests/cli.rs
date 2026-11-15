@@ -5,8 +5,7 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
-mod support;
-
+use crate::support;
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{

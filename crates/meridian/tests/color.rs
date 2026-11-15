@@ -1,7 +1,6 @@
 //! Windows drawn in other color spaces than the outputs show, converted.
 
-mod support;
-
+use crate::support;
 use support::{
     Session, Solid, color,
     solid::{ColorSpace, Layered},

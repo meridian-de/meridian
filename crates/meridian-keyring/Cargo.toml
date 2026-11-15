@@ -7,6 +7,7 @@ license.workspace = true
 description = "Keeps the session's passwords and keys, for apps through the Secret Service and for ssh"
 repository.workspace = true
 publish = false
+autotests = false
 
 [[bin]]
 name = "meridian-keyring"
@@ -43,3 +44,10 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "keyring"
+path = "tests/main.rs"

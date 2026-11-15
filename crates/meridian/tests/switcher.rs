@@ -1,8 +1,7 @@
 //! Alt+Tab's switcher: a row of the windows, most recently used first, that
 //! shows while Alt is held and switches once it is let go.
 
-mod support;
-
+use crate::support;
 use meridian::{
     control::{KeyAction, WindowInfo},
     settings::Animations,

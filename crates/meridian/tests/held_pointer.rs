@@ -2,8 +2,7 @@
 //! how it moves; confined, kept within the window; only while the window
 //! is in use. And windows moving it within themselves.
 
-mod support;
-
+use crate::support;
 use meridian::control::{PointerAction, Request, Response, WindowInfo};
 
 use support::{

@@ -1,8 +1,7 @@
 //! Remote desktops: an app controlling the desktop through the portal, seen
 //! by a window that keeps what its seat gets, and sharing the clipboard.
 
-mod support;
-
+use crate::support;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

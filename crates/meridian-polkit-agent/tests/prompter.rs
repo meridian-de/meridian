@@ -2,8 +2,6 @@
 //! and pinentry ask it, and answered at the keyboard. There is no system
 //! bus here, so polkit's side gives up and the prompter goes on alone.
 
-mod support;
-
 use std::{
     io::{BufRead, BufReader, Write},
     process::Stdio,

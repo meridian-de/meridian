@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use std::{
     thread,
     time::{Duration, Instant},

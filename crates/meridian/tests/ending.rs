@@ -8,8 +8,7 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
-mod support;
-
+use crate::support;
 use std::{
     fs,
     os::unix::{
@@ -101,7 +100,7 @@ impl App {
         let listener = UnixListener::bind(&socket).unwrap();
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
-            .args(["--exact", "app", "--ignored"])
+            .args(["--exact", "ending::app", "--ignored"])
             .env(SOCKET, &socket)
             .stdout(Stdio::null());
         if let Some(bus) = tray {

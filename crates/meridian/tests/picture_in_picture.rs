@@ -1,8 +1,7 @@
 //! Picture-in-picture: a browser's video window, known by its title, kept
 //! above the rest on every workspace, in the corner it is dropped nearest.
 
-mod support;
-
+use crate::support;
 use support::{RED, Session, Solid, assert_color};
 
 const WIDTH: i32 = support::SIZE.0;

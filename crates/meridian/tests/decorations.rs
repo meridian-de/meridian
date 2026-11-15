@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use meridian::{
     control::{Image, PointerAction, Request, Shot, Switch, WindowInfo},
     settings::{BorderGradient, ButtonLayout, TileGaps, WindowBorder},

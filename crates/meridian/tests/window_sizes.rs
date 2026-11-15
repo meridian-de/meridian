@@ -2,8 +2,7 @@
 //! maximized when it was, within a run and from one run to the next, where
 //! new windows open.
 
-mod support;
-
+use crate::support;
 use std::path::Path;
 
 use meridian::control::{Request, Switch};

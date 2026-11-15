@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use std::time::{Duration, Instant};
 
 use meridian::control::{Request, Switch};

@@ -7,6 +7,7 @@ license.workspace = true
 description = "A Wayland compositor"
 repository.workspace = true
 publish = false
+autotests = false
 
 [dependencies]
 anyhow = "1.0"
@@ -85,3 +86,30 @@ wayland-server.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "compositor"
+path = "tests/main.rs"
+
+[[test]]
+name = "accent_icons"
+path = "tests/accent_icons.rs"
+
+[[test]]
+name = "icon_names"
+path = "tests/icon_names.rs"
+
+[[test]]
+name = "nested"
+path = "tests/nested.rs"
+
+[[test]]
+name = "open_files"
+path = "tests/open_files.rs"
+
+[[test]]
+name = "realtime"
+path = "tests/realtime.rs"

@@ -3,8 +3,7 @@
 //! frame drawn afresh shows, with the animations that fade and slide what
 //! changes playing.
 
-mod support;
-
+use crate::support;
 use std::time::{Duration, Instant};
 
 use meridian::{

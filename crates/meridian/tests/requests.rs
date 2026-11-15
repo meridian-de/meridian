@@ -2,8 +2,7 @@
 //! as shortcuts run them, displays turned dark, the shortcuts and window
 //! rules there are, and programs started.
 
-mod support;
-
+use crate::support;
 use std::time::{Duration, Instant};
 
 use meridian::{

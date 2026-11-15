@@ -1,0 +1,16 @@
+mod accent;
+mod bell;
+mod clipboard_history;
+mod color_picker;
+mod control_center;
+mod cursor;
+mod dock;
+mod emoji_picker;
+mod gtk_theme;
+mod kept_apps;
+mod panel;
+mod screenshot;
+mod search;
+mod session;
+mod window_buttons;
+mod window_menu;

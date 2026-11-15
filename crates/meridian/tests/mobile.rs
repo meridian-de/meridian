@@ -2,8 +2,7 @@
 //! around them, each on a workspace of its own, while dialogs float and
 //! another display lays windows out as a desktop does.
 
-mod support;
-
+use crate::support;
 use std::path::Path;
 
 use meridian::control::{Place, PointerAction, Request, Response, Switch, TouchAction};

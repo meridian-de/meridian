@@ -1,8 +1,7 @@
 //! A display's frames handed over as they are drawn, over
 //! `meridian_frames_v1`.
 
-mod support;
-
+use crate::support;
 use std::{thread, time::Duration};
 
 use meridian::{

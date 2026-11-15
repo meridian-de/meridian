@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use std::{os::unix::net::UnixStream, path::Path};
 
 use gio::prelude::*;

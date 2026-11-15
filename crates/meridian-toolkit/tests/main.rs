@@ -1,0 +1,9 @@
+mod app;
+mod app_window;
+mod dialogs;
+mod entry;
+mod files;
+mod navigation;
+mod program;
+mod surface;
+mod table;

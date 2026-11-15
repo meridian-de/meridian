@@ -3,8 +3,7 @@
 //! with a uniform block, and dmabufs drawn from and into, ten-bit YUV among them, whole
 //! or plane by plane.
 
-mod support;
-
+use crate::support;
 use std::{os::fd::AsFd, sync::Arc};
 
 use gbm::{BufferObject, BufferObjectFlags, Format as GbmFormat, Modifier};

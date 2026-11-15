@@ -7,8 +7,6 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
-mod support;
-
 use std::{
     fs,
     os::unix::ffi::OsStrExt,

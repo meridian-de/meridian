@@ -1,8 +1,7 @@
 //! Window rules: windows of an app, with a title or with a tag, opening
 //! where and how the rule says; others as they would.
 
-mod support;
-
+use crate::support;
 use meridian::{
     control::{Request, Response, Switch, WindowInfo},
     settings::WindowRule,

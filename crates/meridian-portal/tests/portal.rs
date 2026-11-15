@@ -5,8 +5,7 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
-mod support;
-
+use crate::support;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 
 use gio::{DBusSignalFlags, prelude::*};

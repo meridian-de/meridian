@@ -1,8 +1,7 @@
 //! A window opened by a program run from a terminal takes the terminal's
 //! place while the setting is on, and gives it back as it closes.
 
-mod support;
-
+use crate::support;
 use std::{
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
@@ -50,7 +49,7 @@ impl Program {
         let socket = data.join("program");
         let listener = UnixListener::bind(&socket).expect("a socket for the program");
         let child = Command::new(std::env::current_exe().expect("this binary"))
-            .args(["--exact", "program", "--ignored"])
+            .args(["--exact", "swallowing::program", "--ignored"])
             .env(SOCKET, &socket)
             .stdout(Stdio::null())
             .spawn()

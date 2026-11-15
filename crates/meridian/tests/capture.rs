@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use std::{thread, time::Duration};
 
 use wayland_client::protocol::{wl_output::Transform, wl_shm};

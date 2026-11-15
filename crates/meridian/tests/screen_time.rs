@@ -2,8 +2,7 @@
 //! user keeps it, not while the session is locked, and forgotten once they
 //! stop.
 
-mod support;
-
+use crate::support;
 use std::{path::Path, thread, time::Duration};
 
 use support::{Session, Solid, locker::Locker, solid::Running, wait_until};

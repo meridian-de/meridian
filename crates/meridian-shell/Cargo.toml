@@ -7,6 +7,7 @@ license.workspace = true
 description = "The dock and the top bar of the Meridian session"
 repository.workspace = true
 publish = false
+autotests = false
 
 [dependencies]
 futures-util = { workspace = true, features = ["std"] }
@@ -54,3 +55,10 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "shell"
+path = "tests/main.rs"

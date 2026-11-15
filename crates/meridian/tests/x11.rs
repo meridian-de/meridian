@@ -5,6 +5,7 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
+use crate::support;
 use std::{
     fs,
     path::Path,
@@ -13,8 +14,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-
-mod support;
 
 use meridian_testing::{Copier, Session, Window, wait_until};
 use support::{

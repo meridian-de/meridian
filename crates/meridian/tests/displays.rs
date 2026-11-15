@@ -1,6 +1,7 @@
 //! `meridian output` against a headless compositor with two displays,
 //! and against a stand-in for one with modes of its own.
 
+#[path = "monitors/mod.rs"]
 mod monitors;
 
 use std::process::Output;

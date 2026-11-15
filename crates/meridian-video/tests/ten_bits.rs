@@ -5,8 +5,7 @@
     reason = "a decoded picture's memory is read through Vulkan"
 )]
 
-mod support;
-
+use crate::support;
 use std::{
     os::fd::{AsRawFd, OwnedFd},
     rc::Rc,

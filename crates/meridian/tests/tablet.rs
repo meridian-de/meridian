@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use meridian::control::{PenAction, Request, WindowInfo};
 
 use support::{

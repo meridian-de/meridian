@@ -7,6 +7,7 @@ license.workspace = true
 description = "Asks for a password when polkit or the keyring wants one, for the Meridian session"
 repository.workspace = true
 publish = false
+autotests = false
 
 [dependencies]
 gio.workspace = true
@@ -27,3 +28,10 @@ meridian-testing.workspace = true
 
 [lints]
 workspace = true
+
+# Each file in tests/ is a module of one binary, linked once. A test that
+# changes what its whole process shares (the environment, limits, what
+# children inherit) is a binary of its own.
+[[test]]
+name = "polkit_agent"
+path = "tests/main.rs"

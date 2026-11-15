@@ -2,8 +2,7 @@
 //! desktop while it is open: Super, its shortcuts, the fingers and the hot
 //! corner leave the overview and the workspaces as they are.
 
-mod support;
-
+use crate::support;
 use meridian::control::{KeyAction, PointerAction, Request, Response};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::KeyboardInteractivity,

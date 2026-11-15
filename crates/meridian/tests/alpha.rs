@@ -1,7 +1,6 @@
 //! Windows drawn see-through as their apps ask, over alpha-modifier.
 
-mod support;
-
+use crate::support;
 use support::{BACKGROUND, Heard, Session, Solid, alpha, assert_color, solid::Running};
 use wayland_client::protocol::wl_surface::WlSurface;
 

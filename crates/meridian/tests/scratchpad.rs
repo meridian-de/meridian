@@ -2,8 +2,7 @@
 //! it, floating, while it is called up, the rest of the desktop out of reach
 //! under its glass until it goes.
 
-mod support;
-
+use crate::support;
 use std::time::{Duration, Instant};
 
 use meridian::{

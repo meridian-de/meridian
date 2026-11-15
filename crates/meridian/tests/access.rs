@@ -77,7 +77,12 @@ fn the_views_of_an_app_are_listed_and_one_is_activated_by_name() {
     });
 
     let mut app = session.command(std::env::current_exe().unwrap());
-    app.args(["--ignored", "--exact", "the_app_read", "--nocapture"]);
+    app.args([
+        "--ignored",
+        "--exact",
+        "access::the_app_read",
+        "--nocapture",
+    ]);
     let app = session.client(app);
     let listed = || -> Vec<serde_json::Value> {
         let answer: serde_json::Value =

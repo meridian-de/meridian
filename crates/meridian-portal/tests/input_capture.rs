@@ -7,8 +7,7 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
-mod support;
-
+use crate::support;
 use std::{cell::RefCell, collections::HashMap, os::unix::net::UnixStream, rc::Rc};
 
 use gio::{DBusSignalFlags, prelude::*};

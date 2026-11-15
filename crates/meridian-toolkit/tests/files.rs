@@ -67,7 +67,13 @@ fn saved(response: u32, uris: &[&str]) -> (String, glib::VariantDict) {
     let saver = session
         .command(std::env::current_exe().expect("the test binary"))
         .env(AS_SAVER, "1")
-        .args(["--exact", "saver", "--nocapture", "--test-threads", "1"])
+        .args([
+            "--exact",
+            "files::saver",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
         .stdout(Stdio::piped())
         .spawn()
         .expect("the saver started");

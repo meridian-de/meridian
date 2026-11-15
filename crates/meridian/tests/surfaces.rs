@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support;
 use meridian::control::WindowInfo;
 use support::{
     BLUE, RED, Session, assert_color,

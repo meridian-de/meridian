@@ -2,8 +2,7 @@
 //! quarters at its corners, all of it at its top; and laid out from the snap
 //! layouts under the maximize button.
 
-mod support;
-
+use crate::support;
 use std::{thread, time::Duration};
 
 use meridian::{

@@ -2,8 +2,6 @@
 //! driven as apps and the login drive it: libsecret's secret-tool, Python's
 //! secretstorage, plain D-Bus calls and the control socket.
 
-mod support;
-
 use std::os::unix::fs::PermissionsExt;
 
 use gio::{DBusCallFlags, prelude::*};

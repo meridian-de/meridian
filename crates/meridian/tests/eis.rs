@@ -3,8 +3,7 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
-mod support;
-
+use crate::support;
 use meridian::config::BackendKind;
 use meridian::geometry::Size;
 

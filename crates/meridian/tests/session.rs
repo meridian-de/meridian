@@ -20,12 +20,9 @@ use std::{
 use gio::prelude::*;
 use tempfile::TempDir;
 
+use crate::support::bus::{Bus, Killed};
+
 const WAIT: Duration = Duration::from_secs(10);
-
-#[path = "support/bus.rs"]
-mod bus;
-
-use bus::{Bus, Killed};
 
 struct Desktop {
     meridian: Killed,

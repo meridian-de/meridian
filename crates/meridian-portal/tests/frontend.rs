@@ -1,8 +1,7 @@
 //! The real xdg-desktop-portal in front of the backend, finding it the way
 //! an installed desktop does: through its .portal file and portals.conf.
 
-mod support;
-
+use crate::support;
 use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc};
 
 use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, prelude::*};
