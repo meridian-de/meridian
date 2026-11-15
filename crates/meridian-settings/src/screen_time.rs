@@ -117,13 +117,9 @@ impl Page for ScreenTime {
                 None,
                 [boxed_list(false,
                     None,
-                    [switch_row(gettext("Keep Screen Time"),
-                        gettext(
+                    [switch_row(gettext("Keep Screen Time"), kept, Shown::ScreenTime(Message::Keep(!kept))).subtitle(gettext(
                             "How long the screen is on each day and each app is in front, kept on this computer for four weeks, and forgotten when turned off",
-                        ),
-                        kept,
-                        Shown::ScreenTime(Message::Keep(!kept)),
-                    )],
+                        ))],
                 )],
             )
             .key("keep"),

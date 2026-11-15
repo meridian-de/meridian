@@ -148,10 +148,10 @@ impl ControlCenter {
         let flip = |key, title: String, subtitle: String| {
             switch_row(
                 title,
-                subtitle,
                 settings.boolean(key),
                 Shown::ControlCenter(Message::Flip(key)),
             )
+            .subtitle(subtitle)
             .key(key)
         };
         let rows_on_page = settings.int(ROWS);
@@ -172,12 +172,14 @@ impl ControlCenter {
                 TINT,
                 gettext("Tint Tiles That Are On"),
                 gettext("Otherwise only a tile's round icon lights up"),
-            ),
+            )
+            .into(),
             flip(
                 TOP_ROW_GLASS,
                 gettext("Top Row Background"),
                 gettext("Behind its buttons and the battery"),
-            ),
+            )
+            .into(),
         ];
         preferences_group(
             gettext("Look"),
@@ -379,14 +381,15 @@ impl Page for ControlCenter {
             )
             .key("tile"),
         ];
-        let mut toggle = vec![
+        let mut toggle: Vec<View<_>> = vec![
             switch_row(
                 gettext("Switches On and Off"),
-                gettext("The command turns it on"),
                 tile.toggles(),
                 Shown::ControlCenter(Message::Toggles),
             )
-            .key("toggles"),
+            .subtitle(gettext("The command turns it on"))
+            .key("toggles")
+            .into(),
         ];
         if tile.toggles() {
             toggle.push(field(

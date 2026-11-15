@@ -87,28 +87,29 @@ impl VirtualNetworks {
             };
             let prefix = icon("network-workgroup-symbolic", 16.0);
             if network.machines.is_empty() {
-                return list_row(network.name.clone())
-                    .subtitle(subtitle)
-                    .prefix(prefix)
-                    .key(network.name.clone())
-                    .into();
+                return View::from(
+                    list_row(network.name.clone())
+                        .subtitle(subtitle)
+                        .prefix(prefix)
+                        .key(network.name.clone()),
+                );
             }
             let id = format!("virtual-network:{}", network.name);
             let expanded = ui.is_expanded(&id);
             expander_row(
                 network.name.clone(),
-                subtitle,
-                [prefix.into()],
                 expanded,
                 Shown::Expand(id, !expanded),
-                None,
                 network.machines.iter().map(|machine| {
                     list_row(machine.clone())
                         .prefix(icon("computer-symbolic", 16.0))
                         .key(machine.clone())
                 }),
             )
+            .subtitle(subtitle)
+            .prefix(prefix)
             .key(network.name.clone())
+            .into()
         });
         Some(
             group(

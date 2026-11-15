@@ -90,11 +90,11 @@ impl Page for Mobile {
         let bar = [
             switch_row(
                 gettext("24-Hour Clock"),
-                "",
                 twenty_four,
                 Shown::Write(mobile.clone(), CLOCK_FORMAT, written.to_variant()),
             )
-            .key(CLOCK_FORMAT),
+            .key(CLOCK_FORMAT)
+            .into(),
             switch(
                 mobile,
                 "battery-percentage",

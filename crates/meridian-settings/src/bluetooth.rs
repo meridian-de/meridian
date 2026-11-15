@@ -295,17 +295,16 @@ impl Page for Bluetooth {
                 [
                     switch_row(
                         gettext("Connected"),
-                        "",
                         device.connected,
                         told(Message::Connect(path.clone(), !device.connected)),
                     )
                     .key("connected"),
                     switch_row(
                         gettext("Connect Automatically"),
-                        gettext("Without being asked, whenever it is in reach"),
                         device.trusted,
                         told(Message::Trust(path.clone(), !device.trusted)),
                     )
+                    .subtitle(gettext("Without being asked, whenever it is in reach"))
                     .key("trusted"),
                 ],
             )

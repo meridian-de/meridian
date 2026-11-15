@@ -246,16 +246,17 @@ impl Page for DateTime {
         let mut groups = Vec::new();
         if let Some(proxy) = self.running() {
             let ntp = flag(proxy, "NTP");
-            let mut rows = Vec::new();
+            let mut rows: Vec<View<Shown>> = Vec::new();
             if flag(proxy, "CanNTP") {
                 rows.push(
                     switch_row(
                         gettext("Set Automatically"),
-                        gettext("From time servers on the network"),
                         ntp,
                         Shown::DateTime(Message::Automatic(!ntp)),
                     )
-                    .key("automatic"),
+                    .subtitle(gettext("From time servers on the network"))
+                    .key("automatic")
+                    .into(),
                 );
             }
             let next = || icon("go-next-symbolic", 16.0);

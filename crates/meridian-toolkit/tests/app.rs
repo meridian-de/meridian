@@ -963,7 +963,7 @@ impl Component for Flipped {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            switch_row("Flip", "", self.on, ()).min_size(300.0, 0.0),
+            switch_row("Flip", self.on, ()).min_size(300.0, 0.0),
         )]
     }
 }

@@ -73,11 +73,9 @@ impl Demo {
                     .key(*title)
                     .into()
             });
-        let switches = std::iter::once(switch_row(
-            "Wi-Fi",
-            "Join the networks known",
-            self.switched,
-            Message::Switched,
+        let switches = std::iter::once(View::from(
+            switch_row("Wi-Fi", self.switched, Message::Switched)
+                .subtitle("Join the networks known"),
         ))
         .chain(checks)
         .collect::<Vec<_>>();
@@ -153,12 +151,9 @@ impl Demo {
             false,
             None,
             [
-                switch_row(
-                    "A Switch",
-                    "Turned on and off from anywhere on the row",
-                    self.row_switched,
-                    Message::RowSwitched,
-                ),
+                switch_row("A Switch", self.row_switched, Message::RowSwitched)
+                    .subtitle("Turned on and off from anywhere on the row")
+                    .into(),
                 combo_row(
                     "Colour",
                     "",
@@ -180,13 +175,12 @@ impl Demo {
                 ),
                 expander_row(
                     "More",
-                    "Rows held until it opens",
-                    [],
                     self.expanded,
                     Message::Expanded,
-                    None,
                     [list_row("Inside"), list_row("Inside Too")],
-                ),
+                )
+                .subtitle("Rows held until it opens")
+                .into(),
             ],
         );
         let choosing = boxed_list(

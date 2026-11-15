@@ -301,11 +301,12 @@ impl OnlineAccounts {
             .map(|book| {
                 switch_row(
                     book.name.clone(),
-                    gettext("Address book"),
                     book.shown,
                     told(Message::ShowBook(book.id.clone(), !book.shown)),
                 )
+                .subtitle(gettext("Address book"))
                 .key(format!("book-{}", book.id))
+                .into()
             });
         let calendars = self
             .read
@@ -469,17 +470,15 @@ fn mail_form(ui: &Ui, form: &Form) -> Vec<View<Shown>> {
     let field = |id, title, text: &str, edited| form_field(ui, form, id, title, text, edited);
     let servers = expander_row(
         gettext("Servers"),
-        gettext("Found from the address when left empty"),
-        [],
         form.servers_shown,
         told(Message::Servers),
-        None,
         [
             field("imap", gettext("IMAP Server"), &form.imap, Message::Imap),
             field("smtp", gettext("SMTP Server"), &form.smtp, Message::Smtp),
             field("user", gettext("User Name"), &form.user, Message::User),
         ],
     )
+    .subtitle(gettext("Found from the address when left empty"))
     .key("servers");
     let rows = [
         field(

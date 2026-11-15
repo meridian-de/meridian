@@ -701,7 +701,8 @@ mod tests {
     #[test]
     fn a_switch_row_is_a_switch_named_by_its_title_that_flips_when_clicked() {
         let row =
-            switch_row("Wi-Fi", "Connect to networks", true, Told::Flipped).styled_in(&style());
+            View::from(switch_row("Wi-Fi", true, Told::Flipped).subtitle("Connect to networks"))
+                .styled_in(&style());
         let (root, nodes) = described(row);
         let switches = with(&nodes, Kind::Switch);
         assert_eq!(switches.len(), 1);

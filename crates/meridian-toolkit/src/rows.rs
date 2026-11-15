@@ -256,25 +256,65 @@ pub fn entry_row<M>(
     .focus_within()
 }
 
-/// A row with its `title`, its `subtitle` unless empty, and a switch,
-/// `on` or off, which pressing the row flips, telling `flipped`.
-#[track_caller]
-pub fn switch_row<M: Clone>(
-    title: impl Into<String>,
-    subtitle: impl Into<String>,
+/// A row with a switch, from [`switch_row`]: its title, a subtitle under
+/// it, and the switch at its end, which a press anywhere on the row flips.
+#[must_use]
+pub struct SwitchRow<M> {
+    line: View<M>,
+    title: String,
+    subtitle: String,
     on: bool,
-    flipped: M,
-) -> View<M> {
-    let (title, subtitle) = (title.into(), subtitle.into());
-    line(
-        crate::row![titles(title.clone(), subtitle.clone()), switch(on)]
-            .spacing(ROW_SPACING)
-            .into(),
-        Some(flipped),
-    )
-    .haptic(Haptic::Control)
-    .accessible_name(title)
-    .accessible_description(subtitle)
+}
+
+/// A row titled `title` with a switch, `on` or off, that tells `flipped`
+/// as the row is pressed.
+#[track_caller]
+pub fn switch_row<M>(title: impl Into<String>, on: bool, flipped: M) -> SwitchRow<M> {
+    SwitchRow {
+        line: crate::overlay(Vec::<View<M>>::new())
+            .on_press(flipped)
+            .haptic(Haptic::Control),
+        title: title.into(),
+        subtitle: String::new(),
+        on,
+    }
+}
+
+impl<M> SwitchRow<M> {
+    /// Its subtitle, under its title; none while empty.
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = subtitle.into();
+        self
+    }
+}
+
+impl<M> From<SwitchRow<M>> for View<M> {
+    fn from(switch_row: SwitchRow<M>) -> Self {
+        let SwitchRow {
+            mut line,
+            title,
+            subtitle,
+            on,
+        } = switch_row;
+        let access = line.handlers.access.get_or_insert_with(Box::default);
+        access.name.get_or_insert(title.clone());
+        access.description.get_or_insert(subtitle.clone());
+        let content = crate::row![titles(title, subtitle), switch(on)].spacing(ROW_SPACING);
+        fill_line(line, content.into())
+    }
+}
+
+impl<M> IntoView<M> for SwitchRow<M> {}
+
+impl<M> Widget for SwitchRow<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            line: change(self.line),
+            ..self
+        }
+    }
 }
 
 /// A row with its `title`, its `subtitle` unless empty, and which of
@@ -703,72 +743,142 @@ pub fn spin_button<M: Clone + 'static>(
     .into()
 }
 
-/// A row with its `title`, its `subtitle` unless empty and `prefixes`
-/// before them, over `rows` that show while it is `expanded`; pressed, it
-/// tells `toggled`. With `enable`, a switch on it shows whether it may
-/// expand at all, telling its message as it is pressed; it does not expand
-/// while off.
-#[track_caller]
-pub fn expander_row<M: Clone>(
-    title: impl Into<String>,
-    subtitle: impl Into<String>,
-    prefixes: impl IntoIterator<Item = View<M>>,
+/// A row over rows of its own, from [`expander_row`]: its title, a
+/// subtitle under it and views before them, over the rows it shows while
+/// expanded. It can carry a switch saying whether it may expand at all.
+#[must_use]
+pub struct ExpanderRow<M> {
+    column: View<M>,
+    title: String,
+    subtitle: String,
+    prefixes: Vec<View<M>>,
     expanded: bool,
     toggled: M,
     enable: Option<(bool, M)>,
+    rows: Vec<View<M>>,
+}
+
+/// A row titled `title` over `rows`, which show while it is `expanded`;
+/// pressed, it tells `toggled`.
+#[track_caller]
+pub fn expander_row<M>(
+    title: impl Into<String>,
+    expanded: bool,
+    toggled: M,
     rows: impl IntoIterator<Item = impl IntoView<M>>,
-) -> View<M> {
-    let enabled = enable.as_ref().is_none_or(|(on, _)| *on);
-    let expanded = expanded && enabled;
-    let title: String = title.into();
-    let mut suffixes = Vec::new();
-    if let Some((on, flipped)) = enable {
-        suffixes.push(
-            switch(on)
-                .on_press(flipped)
-                .accessible_name(title.clone())
-                .key("enable"),
-        );
+) -> ExpanderRow<M> {
+    ExpanderRow {
+        column: column(Vec::<View<M>>::new()).into(),
+        title: title.into(),
+        subtitle: String::new(),
+        prefixes: Vec::new(),
+        expanded,
+        toggled,
+        enable: None,
+        rows: rows.into_iter().map(Into::into).collect(),
     }
-    let arrow = icon(
-        if expanded {
-            "pan-up-symbolic"
+}
+
+impl<M> ExpanderRow<M> {
+    /// Its subtitle, under its title; none while empty.
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = subtitle.into();
+        self
+    }
+
+    /// A view before its title, after the ones given before.
+    pub fn prefix(mut self, prefix: impl IntoView<M>) -> Self {
+        self.prefixes.push(prefix.into());
+        self
+    }
+
+    /// Views before its title, after the ones given before.
+    pub fn prefixes(mut self, prefixes: impl IntoIterator<Item = impl IntoView<M>>) -> Self {
+        self.prefixes.extend(prefixes.into_iter().map(Into::into));
+        self
+    }
+
+    /// A switch on it, `on` or off, showing whether it may expand at all
+    /// and telling `flipped` as it is pressed; it does not expand while
+    /// off.
+    pub fn enable_switch(mut self, on: bool, flipped: M) -> Self {
+        self.enable = Some((on, flipped));
+        self
+    }
+}
+
+impl<M> From<ExpanderRow<M>> for View<M> {
+    fn from(expander_row: ExpanderRow<M>) -> Self {
+        let ExpanderRow {
+            mut column,
+            title,
+            subtitle,
+            prefixes,
+            expanded,
+            toggled,
+            enable,
+            rows,
+        } = expander_row;
+        let enabled = enable.as_ref().is_none_or(|(on, _)| *on);
+        let expanded = expanded && enabled;
+        let mut suffixes: Vec<View<M>> = Vec::new();
+        if let Some((on, flipped)) = enable {
+            suffixes.push(
+                switch(on)
+                    .on_press(flipped)
+                    .accessible_name(title.clone())
+                    .key("enable"),
+            );
+        }
+        let arrow = icon(
+            if expanded {
+                "pan-up-symbolic"
+            } else {
+                "pan-down-symbolic"
+            },
+            16.0,
+        )
+        .key("arrow");
+        suffixes.push(if expanded {
+            arrow.foreground(paint::ACCENT_TEXT).into()
         } else {
-            "pan-down-symbolic"
-        },
-        16.0,
-    )
-    .key("arrow");
-    suffixes.push(if expanded {
-        arrow.foreground(paint::ACCENT_TEXT).into()
-    } else {
-        arrow.into()
-    });
-    let header = list_row(title)
-        .subtitle(subtitle)
-        .prefixes(prefixes)
-        .suffixes(suffixes)
-        .on_press_maybe(enabled.then_some(toggled))
-        .expanded(expanded)
-        .key("header");
-    if !expanded {
-        return crate::column![header].into();
+            arrow.into()
+        });
+        let header = list_row(title)
+            .subtitle(subtitle)
+            .prefixes(prefixes)
+            .suffixes(suffixes)
+            .on_press_maybe(enabled.then_some(toggled))
+            .expanded(expanded)
+            .key("header");
+        let mut parts: Vec<View<M>> = vec![header.into()];
+        if expanded {
+            for (at, row) in rows.into_iter().enumerate() {
+                parts.push(
+                    empty()
+                        .min_size(0.0, 1.0)
+                        .background(paint::LIST_SEPARATOR)
+                        .key(("line", at)),
+                );
+                parts.push(row.background(Paint::Foreground(NESTED)).key(("row", at)));
+            }
+        }
+        column.kind = View::from(crate::column(parts)).kind;
+        column
     }
-    let mut parts = vec![header.into()];
-    for (at, row) in rows.into_iter().enumerate() {
-        parts.push(
-            empty()
-                .min_size(0.0, 1.0)
-                .background(paint::LIST_SEPARATOR)
-                .key(("line", at)),
-        );
-        parts.push(
-            row.into()
-                .background(Paint::Foreground(NESTED))
-                .key(("row", at)),
-        );
+}
+
+impl<M> IntoView<M> for ExpanderRow<M> {}
+
+impl<M> Widget for ExpanderRow<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            column: change(self.column),
+            ..self
+        }
     }
-    column(parts).into()
 }
 
 /// A field `text` is searched for in, `placeholder` dimmed in it while it

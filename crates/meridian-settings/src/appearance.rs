@@ -479,7 +479,7 @@ impl Appearance {
     }
 
     fn schedule_and_accent(&self, ui: &Ui, interface: &gio::Settings) -> View<Shown> {
-        let mut rows = Vec::new();
+        let mut rows: Vec<View<_>> = Vec::new();
         if let Some(appearance) = self
             .appearance
             .as_ref()
@@ -521,17 +521,17 @@ impl Appearance {
             rows.push(
                 expander_row(
                     gettext("Dark Style on a Schedule"),
-                    subtitle,
-                    [],
                     expanded,
                     Shown::Expand(SCHEDULE.to_owned(), !expanded),
-                    Some((scheduled, enable)),
                     [
                         list_row(gettext("From")).suffix(time(ui, appearance, "dark-style-from")),
                         list_row(gettext("Until")).suffix(time(ui, appearance, "dark-style-until")),
                     ],
                 )
-                .key(SCHEDULE),
+                .subtitle(subtitle)
+                .enable_switch(scheduled, enable)
+                .key(SCHEDULE)
+                .into(),
             );
         }
         if has_key(interface, "accent-color") {
@@ -990,11 +990,8 @@ impl Appearance {
         Some(
             expander_row(
                 gettext("Window Borders"),
-                "",
-                [],
                 expanded,
                 Shown::Expand(BORDERS.to_owned(), !expanded),
-                Some((on, enable)),
                 [
                     switch(
                         appearance,
@@ -1014,7 +1011,9 @@ impl Appearance {
                     colors("window-border-others", gettext("Other Windows")),
                 ],
             )
-            .key(BORDERS),
+            .enable_switch(on, enable)
+            .key(BORDERS)
+            .into(),
         )
     }
 

@@ -829,11 +829,14 @@ impl Users {
             field("login", gettext("Login"), form.login(), Message::Login),
             switch_row(
                 gettext("Administrator"),
-                gettext("Can add and remove accounts, and change the system"),
                 form.administrator,
                 told(Message::MadeAdministrator(!form.administrator)),
             )
-            .key("administrator"),
+            .subtitle(gettext(
+                "Can add and remove accounts, and change the system",
+            ))
+            .key("administrator")
+            .into(),
             secret_field(
                 ui,
                 ("account-password", gettext("Password")),

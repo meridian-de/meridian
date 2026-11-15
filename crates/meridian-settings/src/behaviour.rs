@@ -86,17 +86,16 @@ fn gaps_row(ui: &Ui, behaviour: &gio::Settings) -> View<Shown> {
     let room = |key, title: String| spin(ui, behaviour, key, title, "", Steps::new(1.0, 48.0, 1.0));
     expander_row(
         gettext("Window Gaps"),
-        "",
-        [],
         expanded,
         Shown::Expand(GAPS.to_owned(), !expanded),
-        Some((on, enable)),
         [
             room("tile-gap-inner", gettext("Room Between Windows")),
             room("tile-gap-outer", gettext("Room Around Windows")),
         ],
     )
+    .enable_switch(on, enable)
     .key(GAPS)
+    .into()
 }
 
 #[derive(Deserialize)]

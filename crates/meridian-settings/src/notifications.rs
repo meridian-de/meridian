@@ -128,11 +128,14 @@ impl Page for Notifications {
         rows.push(
             switch_row(
                 gettext("Do Not Disturb"),
-                gettext("Only critical notifications show as banners, and none make a sound"),
                 !quiet,
                 Message::Write(notifications.clone(), "show-banners", (!quiet).to_variant()),
             )
-            .key("do-not-disturb"),
+            .subtitle(gettext(
+                "Only critical notifications show as banners, and none make a sound",
+            ))
+            .key("do-not-disturb")
+            .into(),
         );
         if let Some(schedule) = &self.own {
             let scheduled = schedule.boolean("do-not-disturb-scheduled");
@@ -156,11 +159,8 @@ impl Page for Notifications {
             rows.push(
                 expander_row(
                     gettext("Do Not Disturb on a Schedule"),
-                    "",
-                    [],
                     expanded,
                     Message::Expand(SCHEDULE.to_owned(), !expanded),
-                    Some((scheduled, enable)),
                     [
                         list_row(gettext("From")).suffix(time(ui, schedule, "do-not-disturb-from")),
                         list_row(gettext("Until")).suffix(time(
@@ -170,7 +170,9 @@ impl Page for Notifications {
                         )),
                     ],
                 )
-                .key(SCHEDULE),
+                .enable_switch(scheduled, enable)
+                .key(SCHEDULE)
+                .into(),
             );
         }
         rows.push(switch(
@@ -223,14 +225,14 @@ fn app_row(ui: &Ui, app: &App, own: Option<&gio::Settings>) -> View<Message> {
     );
     expander_row(
         app.name.clone(),
-        subtitle,
-        [icon],
         expanded,
         Message::Expand(id.clone(), !expanded),
-        None,
         switches,
     )
+    .subtitle(subtitle)
+    .prefix(icon)
     .key(id)
+    .into()
 }
 
 fn unlisted_switch(
@@ -248,11 +250,11 @@ fn unlisted_switch(
     }
     switch_row(
         title,
-        "",
         on,
         Message::Write(own.clone(), key, without.to_variant()),
     )
     .key(key)
+    .into()
 }
 
 fn name_and_icon(settings: &gio::Settings, child: &str) -> (String, Option<gio::Icon>) {

@@ -513,8 +513,10 @@ impl Page for Rules {
             .key(format!("{number:?}"))
         };
         let flag = |flag: Flag, title: String, subtitle: String, on: bool| {
-            switch_row(title, subtitle, on, Shown::WindowRules(Message::Flip(flag)))
+            switch_row(title, on, Shown::WindowRules(Message::Flip(flag)))
+                .subtitle(subtitle)
                 .key(format!("{flag:?}"))
+                .into()
         };
         let pair =
             |flag: Flag, title: String, subtitle: String, on: bool, rows: [View<Shown>; 2]| {
@@ -528,16 +530,10 @@ impl Page for Rules {
                         Shown::Expand(id.clone(), true),
                     ]))
                 };
-                expander_row(
-                    title,
-                    subtitle,
-                    [],
-                    expanded,
-                    Shown::Expand(id.clone(), !expanded),
-                    Some((on, enable)),
-                    rows,
-                )
-                .key(id)
+                expander_row(title, expanded, Shown::Expand(id.clone(), !expanded), rows)
+                    .subtitle(subtitle)
+                    .enable_switch(on, enable)
+                    .key(id)
             };
         let mut pick = flat_button(
             Some("view-list-bullet-symbolic"),
@@ -612,7 +608,8 @@ impl Page for Rules {
                                     large,
                                 ),
                             ],
-                        ),
+                        )
+                        .into(),
                         pair(
                             Flag::Position,
                             gettext("Position"),
@@ -634,7 +631,8 @@ impl Page for Rules {
                                     along,
                                 ),
                             ],
-                        ),
+                        )
+                        .into(),
                     ],
                 )],
             )

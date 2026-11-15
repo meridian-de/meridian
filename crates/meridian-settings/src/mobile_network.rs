@@ -491,15 +491,16 @@ impl MobileNetwork {
             "",
             "",
             [
-                switch_row(gettext("Mobile Data"), said, on, told(Message::Data(!on)))
+                switch_row(gettext("Mobile Data"), on, told(Message::Data(!on)))
+                    .subtitle(said)
                     .enabled(usable)
                     .key("data"),
                 switch_row(
                     gettext("Data While Roaming"),
-                    gettext("Other operators' networks can cost more"),
                     usable && gsm.is_some_and(Gsm::roams),
                     told(Message::Roaming),
                 )
+                .subtitle(gettext("Other operators' networks can cost more"))
                 .enabled(usable)
                 .key("roaming"),
             ],
@@ -597,11 +598,12 @@ impl MobileNetwork {
             rows.push(
                 switch_row(
                     gettext("Lock SIM with a PIN"),
-                    gettext("Asked for each time the modem starts"),
                     modem.pin_lock,
                     told(Message::Pin(pin::Message::AskLock)),
                 )
-                .key("lock"),
+                .subtitle(gettext("Asked for each time the modem starts"))
+                .key("lock")
+                .into(),
             );
             if modem.pin_lock {
                 rows.push(

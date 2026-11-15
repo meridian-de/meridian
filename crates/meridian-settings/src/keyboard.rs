@@ -171,11 +171,8 @@ impl Keyboard {
         };
         let row = expander_row(
             gettext("Repeat Keys"),
-            gettext("A held key types again and again"),
-            [],
             expanded,
             Shown::Expand(REPEAT.to_owned(), !expanded),
-            Some((repeat, enable)),
             [
                 milliseconds(ui, keys, "delay", gettext("Delay"), DELAY, false),
                 // The key holds the time between repeats; faster is to the
@@ -190,6 +187,8 @@ impl Keyboard {
                 ),
             ],
         )
+        .subtitle(gettext("A held key types again and again"))
+        .enable_switch(repeat, enable)
         .key(REPEAT);
         preferences_group(
             gettext("Typing"),

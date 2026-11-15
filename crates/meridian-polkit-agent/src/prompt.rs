@@ -236,8 +236,7 @@ impl Dialog {
                 boxed_list(
                     true,
                     Some(LIST_RADIUS),
-                    [switch_row(choice.clone(), "", *on, to.said(Said::Flipped))
-                        .enabled(sensitive)],
+                    [switch_row(choice.clone(), *on, to.said(Said::Flipped)).enabled(sensitive)],
                 )
                 .key("choice"),
             );

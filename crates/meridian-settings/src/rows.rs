@@ -48,11 +48,12 @@ pub fn switch(
         .unwrap_or_default();
     switch_row(
         title,
-        subtitle,
         on,
         Message::Write(settings.clone(), key, (!on).to_variant()),
     )
+    .subtitle(subtitle)
     .key(key)
+    .into()
 }
 
 /// A switch row for a key with more values than on and off: `off` is one
@@ -67,11 +68,12 @@ pub fn switch_between(
     let shown_on = meridian_device::value(settings, key) != off;
     switch_row(
         title,
-        subtitle,
         shown_on,
         Message::Write(settings.clone(), key, if shown_on { off } else { on }),
     )
+    .subtitle(subtitle)
     .key(key)
+    .into()
 }
 
 /// A group of `rows` in a boxed list, under its `title` and `description`

@@ -276,13 +276,10 @@ impl Page for Displays {
                     },
                     "",
                     [
-                        switch_row(
-                            gettext("Mirror"),
-                            gettext("Every display shows the same"),
-                            same,
-                            told(Message::Mirror(!same)),
-                        )
-                        .key("mirror"),
+                        switch_row(gettext("Mirror"), same, told(Message::Mirror(!same)))
+                            .subtitle(gettext("Every display shows the same"))
+                            .key("mirror")
+                            .into(),
                         combo_row(
                             gettext("Primary Display"),
                             gettext("Where panels and notifications open"),
@@ -386,15 +383,15 @@ impl Displays {
         };
         let has_settings = self.settings.is_some();
         // Turning off the last one would leave nothing to turn it on from.
-        let mut rows = vec![
+        let mut rows: Vec<View<_>> = vec![
             switch_row(
                 gettext("Turned On"),
-                "",
                 head.enabled,
                 change(Change::Enabled(!head.enabled)),
             )
             .enabled(!only_enabled)
-            .key("enabled"),
+            .key("enabled")
+            .into(),
         ];
         let combo = |id: &str,
                      title: String,
@@ -467,11 +464,12 @@ impl Displays {
             rows.push(
                 switch_row(
                     gettext("Variable Refresh Rate"),
-                    gettext("Refreshes as fast as the picture changes"),
                     head.variable_refresh_rate,
                     change(Change::VariableRefreshRate(!head.variable_refresh_rate)),
                 )
-                .key("variable-refresh-rate"),
+                .subtitle(gettext("Refreshes as fast as the picture changes"))
+                .key("variable-refresh-rate")
+                .into(),
             );
         }
         if let Some(settings) = &self.settings
@@ -499,13 +497,10 @@ impl Displays {
         }
         if head.enabled && (head.hdr_capable || head.hdr) {
             rows.push(
-                switch_row(
-                    gettext("HDR"),
-                    gettext("Brighter highlights and deeper colors"),
-                    head.hdr,
-                    change(Change::Hdr(!head.hdr)),
-                )
-                .key("hdr"),
+                switch_row(gettext("HDR"), head.hdr, change(Change::Hdr(!head.hdr)))
+                    .subtitle(gettext("Brighter highlights and deeper colors"))
+                    .key("hdr")
+                    .into(),
             );
         }
         if let Some(settings) = &self.settings
@@ -557,12 +552,15 @@ impl Displays {
             rows.push(
                 switch_row(
                     gettext("10-Bit Color"),
-                    gettext("Smoother gradients; off can help a display that flickers"),
                     head.ten_bit,
                     change(Change::TenBit(!head.ten_bit)),
                 )
+                .subtitle(gettext(
+                    "Smoother gradients; off can help a display that flickers",
+                ))
                 .enabled(!head.hdr)
-                .key("ten-bit"),
+                .key("ten-bit")
+                .into(),
             );
         }
         if let Some(settings) = &self.settings
@@ -623,11 +621,12 @@ impl Displays {
             rows.push(
                 switch_row(
                     gettext("Brightness Control"),
-                    gettext("Sliders and keys set its brightness"),
                     on,
                     told(Message::Brightness(name.clone(), !on)),
                 )
-                .key("brightness"),
+                .subtitle(gettext("Sliders and keys set its brightness"))
+                .key("brightness")
+                .into(),
             );
         }
         group(title_of(head), "", rows).key(("display", head.name.clone()))

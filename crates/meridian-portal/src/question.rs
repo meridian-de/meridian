@@ -452,7 +452,7 @@ impl Card {
             .enumerate()
             .map(|(at, (choice, &value))| {
                 if choice.options.is_empty() {
-                    switch_row(choice.label.clone(), "", value == 1, Message::Flip(id, at))
+                    switch_row(choice.label.clone(), value == 1, Message::Flip(id, at)).into()
                 } else {
                     let labels: Vec<String> = choice
                         .options

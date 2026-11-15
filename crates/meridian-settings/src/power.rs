@@ -361,18 +361,14 @@ impl Power {
             }
             if let Some((on, start, end)) = health.limit {
                 rows.push(
-                    switch_row(gettext("Limit Charging"),
-                        gettext_f(
+                    switch_row(gettext("Limit Charging"), on, Shown::Power(Message::LimitCharging(!on))).subtitle(gettext_f(
                             "Stops at {end} and starts again below {start}, for the battery to last longer",
                             &[
                                 ("end", &format!("{end} %")),
                                 ("start", &format!("{start} %")),
                             ],
-                        ),
-                        on,
-                        Shown::Power(Message::LimitCharging(!on)),
-                    )
-                    .key("limit"),
+                        ))
+                    .key("limit").into(),
                 );
             }
         }

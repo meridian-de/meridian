@@ -47,12 +47,7 @@ impl DarkChoice {
 
     /// The switch, telling `flipped`.
     pub fn row(&self, differ: bool, flipped: Message) -> View<Message> {
-        switch_row(
-            gettext("Different in Dark Style"),
-            "",
-            self.on(differ),
-            flipped,
-        )
+        switch_row(gettext("Different in Dark Style"), self.on(differ), flipped).into()
     }
 
     /// Which style's choice is shown, while they differ, each saying what

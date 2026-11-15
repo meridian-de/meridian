@@ -1296,11 +1296,12 @@ impl Applets {
             rows.push(
                 switch_row(
                     gettext("Applets of Its Own"),
-                    gettext("Otherwise it has those of every display"),
                     own,
                     self.told(Message::OwnLayout(!own)),
                 )
-                .key("own"),
+                .subtitle(gettext("Otherwise it has those of every display"))
+                .key("own")
+                .into(),
             );
         }
         Some(
@@ -1539,7 +1540,7 @@ impl Applets {
             }
             SettingKind::Switch => {
                 let on = value.get::<bool>().unwrap_or(false);
-                switch_row(setting.name.clone(), "", on, set((!on).to_variant()))
+                switch_row(setting.name.clone(), on, set((!on).to_variant())).into()
             }
             SettingKind::Number(least, most) => {
                 let number = value.get::<i32>().unwrap_or(*least);

@@ -400,25 +400,26 @@ impl Details {
             .value("connection", "metered")
             .and_then(|metered| metered.get::<i32>())
             == Some(1);
-        let mut rows = vec![
+        let mut rows: Vec<View<_>> = vec![
             switch_row(
                 if wifi {
                     gettext("Join Automatically")
                 } else {
                     gettext("Connect Automatically")
                 },
-                "",
                 autoconnect,
                 Shown::Details(Message::Autoconnect(path.clone(), !autoconnect)),
             )
-            .key("autoconnect"),
+            .key("autoconnect")
+            .into(),
             switch_row(
                 gettext("Metered"),
-                gettext("Apps hold back on large downloads"),
                 metered,
                 Shown::Details(Message::Metered(path.clone(), !metered)),
             )
-            .key("metered"),
+            .subtitle(gettext("Apps hold back on large downloads"))
+            .key("metered")
+            .into(),
         ];
         if wifi {
             let address = self

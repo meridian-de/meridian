@@ -510,14 +510,17 @@ impl Streaming {
     }
 
     fn this_pc_group(&self) -> View<Shown> {
-        let mut allowing = Vec::new();
+        let mut allowing: Vec<View<_>> = Vec::new();
         if let Some(allowed) = self.allowed {
-            allowing.push(meridian_toolkit::switch_row(
-                gettext("Allow Connections"),
-                gettext("Asks for your password each time"),
-                allowed,
-                Shown::Streaming(Message::Allow(!allowed)),
-            ));
+            allowing.push(
+                meridian_toolkit::switch_row(
+                    gettext("Allow Connections"),
+                    allowed,
+                    Shown::Streaming(Message::Allow(!allowed)),
+                )
+                .subtitle(gettext("Asks for your password each time"))
+                .into(),
+            );
         } else {
             allowing.push(
                 list_row(gettext("Allow Connections"))
