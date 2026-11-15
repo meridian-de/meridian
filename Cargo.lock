@@ -3412,6 +3412,7 @@ dependencies = [
  "glib",
  "meridian",
  "meridian-dmem",
+ "meridian-text",
  "rustix 1.1.5",
  "tempfile",
  "wayland-client",

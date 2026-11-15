@@ -6,6 +6,7 @@ use std::{
     collections::HashMap,
     ops::Range,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 use parley::{
@@ -523,13 +524,48 @@ impl std::fmt::Debug for Typesetter {
 
 impl Default for Typesetter {
     fn default() -> Self {
+        let mut fonts = FontContext::new();
+        for (_, data) in REGISTERED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+        {
+            fonts.collection.register_fonts(data.clone(), None);
+        }
         Self {
-            fonts: FontContext::new(),
+            fonts,
             layouts: LayoutContext::new(),
             sources: HashMap::new(),
             session: SessionFonts::default(),
         }
     }
+}
+
+static REGISTERED: Mutex<Vec<(PathBuf, Blob<u8>)>> = Mutex::new(Vec::new());
+
+/// Has every typesetter made from now on in this process set text in the
+/// fonts of the file at `path`, ahead of installed fonts of their families:
+/// how tests set text in a font of their own, the same on every machine.
+///
+/// # Errors
+/// When the file cannot be read.
+pub fn register_font_file(path: &Path) -> std::io::Result<()> {
+    let mut registered = REGISTERED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !registered.iter().any(|(file, _)| file == path) {
+        let data = std::fs::read(path)?;
+        registered.push((path.to_owned(), Blob::from(data)));
+    }
+    Ok(())
+}
+
+/// The font files registered with [`register_font_file`].
+pub fn registered_font_files() -> Vec<PathBuf> {
+    REGISTERED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|(file, _)| file.clone())
+        .collect()
 }
 
 /// The names of the font families the session has, in order, each once.
@@ -893,6 +929,14 @@ impl Typesetter {
     }
 
     fn find_source(&mut self, font: &FontData) -> Option<(PathBuf, u32)> {
+        if let Some((path, _)) = REGISTERED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(_, data)| data.id() == font.data.id())
+        {
+            return Some((path.clone(), font.index));
+        }
         let face = FontRef::from_index(font.data.data(), font.index).ok()?;
         let names: Vec<String> = [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
             .into_iter()
@@ -1218,6 +1262,24 @@ impl Set {
 mod tests {
     use super::*;
 
+    const TESTS_FONT: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../meridian-testing/fonts/InterVariable.ttf"
+    );
+
+    #[test]
+    fn a_font_registered_from_a_file_sets_text_and_is_named_by_it() {
+        register_font_file(Path::new(TESTS_FONT)).expect("the tests' font");
+        let mut typesetter = Typesetter::default();
+        let set = typesetter.set("Keyboard", &Font::BODY.family("Inter Variable"), None);
+        let sources: Vec<_> = set
+            .runs
+            .iter()
+            .map(|run| typesetter.source(&run.font))
+            .collect();
+        assert_eq!(sources, [Some((PathBuf::from(TESTS_FONT), 0))]);
+    }
+
     #[test]
     fn a_family_not_installed_sets_digits_and_spaces_as_its_letters() {
         let mut typesetter = Typesetter::default();
@@ -1388,7 +1450,8 @@ mod tests {
     #[test]
     fn features_a_description_turns_on_change_the_glyphs() {
         // A family whose digits are as wide as their shapes unless asked.
-        let proportional = "Adwaita Sans 11";
+        register_font_file(Path::new(TESTS_FONT)).expect("the tests' font");
+        let proportional = "Inter Variable 11";
         let mut typesetter = Typesetter::default();
         let widths = |typesetter: &mut Typesetter, font: &Font| {
             ["1111", "0000"].map(|digits| typesetter.set(digits, font, None).width)

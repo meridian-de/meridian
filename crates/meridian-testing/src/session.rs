@@ -14,7 +14,12 @@ use meridian::{
 use meridian_dmem::Places;
 use tempfile::TempDir;
 
-use crate::{Bus, Client, Compositor, Killed, socket::WaylandSocket, wait_until};
+use crate::{
+    Bus, Client, Compositor, Killed,
+    font::{register_font, write_font_config},
+    socket::WaylandSocket,
+    wait_until,
+};
 
 const SCHEMAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
 const WORDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/words");
@@ -29,6 +34,12 @@ const SETTINGS: &[(&str, &str, &str)] = &[
     ("org/gnome/desktop/interface", "enable-animations", "false"),
     ("org/gnome/desktop/interface", "color-scheme", "'default'"),
     ("org/gnome/desktop/interface", "cursor-blink", "false"),
+    // In the tests' font, `FONT_FAMILY`.
+    (
+        "org/gnome/desktop/interface",
+        "font-name",
+        "'Inter Variable 11'",
+    ),
     ("org/meridian/appearance", "glass", "false"),
 ];
 
@@ -133,6 +144,8 @@ impl SessionBuilder {
         rustix::fs::chmod(root.join("runtime"), rustix::fs::Mode::from_raw_mode(0o700))
             .expect("the runtime directory private");
         write_settings(root, &self.settings);
+        register_font();
+        write_font_config(&root.join("config"));
         compile_schemas(&root.join("schemas"));
         fs::create_dir_all(root.join("data/meridian")).expect("the session's directories");
         std::os::unix::fs::symlink(WORDS, root.join("data/meridian/words"))

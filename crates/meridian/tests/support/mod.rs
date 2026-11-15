@@ -130,10 +130,11 @@ impl Session {
             ..Config::default()
         };
         config.desktop.look.wallpaper.primary = [background, background, background, 1.0];
-        // Titles in the family the stored pictures were drawn in, the tests'
-        // own font, rather than whatever this machine's sans-serif is.
+        // Titles in the tests' own font, which the stored pictures were drawn
+        // in, avoiding variance from the host's default sans-serif.
+        meridian_testing::register_font();
         config.desktop.look.title_font =
-            meridian_text::Font::from_description("Adwaita Sans Bold 11");
+            meridian_text::Font::HEADING.family(meridian_testing::FONT_FAMILY);
         config.desktop.animations.enabled = false;
         change(&mut config);
         let size = config.output_size.map_or(SIZE, |size| (size.w, size.h));

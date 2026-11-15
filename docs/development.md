@@ -45,6 +45,14 @@ crates have tests of their own needs: the keyring's PAM module runs under
 `pam_wrapper`, and the keyring has fuzz targets in `crates/meridian-keyring/fuzz`
 (nightly `cargo fuzz`).
 
+Text in the tests is set in Inter, kept in `crates/meridian-testing/fonts` with
+its licence, so that it measures and draws the same on every machine whatever
+fonts are installed. A session takes it as its interface font and adds it to
+the fonts of its programs through their own font configuration; the compositor
+and the toolkit running in the test's process have it registered with
+`meridian_text::register_font_file`. Tests of following a font the person
+chooses use installed fonts.
+
 A crate's integration tests are one binary, each file in its `tests/` a
 module of it, so a change links one test binary per crate rather than one per
 file. The few tests that change what their whole process shares, such as its

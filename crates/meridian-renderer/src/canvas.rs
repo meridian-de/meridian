@@ -3085,8 +3085,11 @@ mod tests {
     fn written(resources: &mut Resources) -> (u32, NodeData) {
         use skrifa::MetadataProvider;
 
-        const SANS: &str = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf";
-        let bytes = std::fs::read(SANS).expect("Adwaita Sans installed");
+        const SANS: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../meridian-testing/fonts/InterVariable.ttf"
+        );
+        let bytes = std::fs::read(SANS).expect("the tests' font");
         let face = crate::face::Face::of(
             &meridian_text::FontData::new(meridian_text::Blob::from(bytes), 0),
             &[],

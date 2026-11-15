@@ -216,11 +216,13 @@ fn read(path: &Path, directories: &[PathBuf]) -> Result<(PathBuf, Arc<Vec<u8>>),
     let climbs = path
         .components()
         .any(|component| component == std::path::Component::ParentDir);
-    if climbs
-        || !directories
-            .iter()
-            .any(|directory| path.starts_with(directory))
-    {
+    let within = directories
+        .iter()
+        .any(|directory| path.starts_with(directory));
+    let registered = meridian_text::registered_font_files()
+        .iter()
+        .any(|file| file == path);
+    if climbs || !(within || registered) {
         return Err(OpenError::Outside(path.to_owned()));
     }
     let canonical = fs::canonicalize(path).map_err(failed)?;
@@ -355,6 +357,24 @@ mod tests {
                 refused.display()
             );
         }
+        fs::remove_dir_all(&root).expect("the files removed");
+    }
+
+    #[test]
+    fn a_font_file_registered_for_the_compositor_s_own_text_is_read_wherever_it_is() {
+        let root =
+            std::env::temp_dir().join(format!("meridian-registered-fonts-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("a directory outside the font directories");
+        let registered = fs::canonicalize(&root)
+            .expect("its canonical path")
+            .join("registered.ttf");
+        fs::write(&registered, b"font").expect("a file in it");
+        fs::write(root.join("beside.ttf"), b"font").expect("another file in it");
+        meridian_text::register_font_file(&registered).expect("the file registered");
+
+        let (path, data) = read(&registered, &[]).expect("the file registered");
+        assert_eq!((path, data.as_slice()), (registered.clone(), &b"font"[..]));
+        assert!(read(&root.join("beside.ttf"), &[]).is_err());
         fs::remove_dir_all(&root).expect("the files removed");
     }
 }

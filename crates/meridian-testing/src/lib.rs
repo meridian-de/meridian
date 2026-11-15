@@ -12,6 +12,7 @@ mod bus;
 mod client;
 mod clients;
 mod compositor;
+mod font;
 mod modem;
 mod player;
 pub mod sandbox;
@@ -31,6 +32,7 @@ pub use self::{
     client::Client,
     clients::{Copier, Input, InputMethod, Keys, Locker, Locking, Paster, TextField, Window},
     compositor::{Compositor, Path},
+    font::{FONT, FONT_FAMILY, register_font},
     modem::{ICCID, MODEM_PATH, ModemManager, NETWORKS, PIN, PUK},
     player::{PLAYER_PATH, Song, idle_player, player},
     service::{Answer, Call, FdAnswer, Properties, Reply, Service, ServiceBuilder},

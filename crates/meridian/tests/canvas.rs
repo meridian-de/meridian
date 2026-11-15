@@ -1476,7 +1476,7 @@ fn glass_in_a_group_drawn_on_its_own_still_shows_what_is_behind() {
     assert_eq!(shot.pixel(330, 180), [0, 0xFF, 0]);
 }
 
-const SANS: &str = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf";
+const SANS: &str = meridian_testing::FONT;
 
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 

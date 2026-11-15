@@ -249,7 +249,7 @@ fn rotated(session: &Session) -> Vec<Running> {
     windows(session)
 }
 
-const SANS: &str = "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf";
+const SANS: &str = meridian_testing::FONT;
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect {
@@ -265,7 +265,7 @@ fn at(x: f32, y: f32) -> Point {
 }
 
 fn sans(line: &str, size: f32, origin: Point) -> NodeData {
-    let data = std::fs::read(SANS).expect("Adwaita Sans");
+    let data = std::fs::read(SANS).expect("the tests' font");
     let font = FontRef::new(&data).expect("a font");
     let metrics = font.glyph_metrics(Ppem::new(size), LocationRef::default());
     let mut pen = 0.0;
