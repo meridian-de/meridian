@@ -5,10 +5,8 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     path::{Path, PathBuf},
-    rc::Rc,
 };
 
-use futures_channel::oneshot;
 use gio::prelude::*;
 use glib::Variant;
 
@@ -126,8 +124,7 @@ async fn ask(
         .map(|name| name.trim_start_matches(':').replace('.', "_"))
         .unwrap_or_default();
     let request = format!("{PORTAL_PATH}/request/{sender}/{token}");
-    let (told, answer) = oneshot::channel::<(u32, HashMap<String, Variant>)>();
-    let told = Rc::new(RefCell::new(Some(told)));
+    let (told, answer) = async_channel::bounded::<(u32, HashMap<String, Variant>)>(1);
     // Listened for before asking, as the answer can come at once.
     let subscription = bus.subscribe_to_signal(
         Some(PORTAL),
@@ -137,10 +134,8 @@ async fn ask(
         None,
         gio::DBusSignalFlags::NO_MATCH_RULE,
         move |signal| {
-            if let Some(answer) = signal.parameters.get::<(u32, HashMap<String, Variant>)>()
-                && let Some(told) = told.borrow_mut().take()
-            {
-                let _ = told.send(answer);
+            if let Some(answer) = signal.parameters.get::<(u32, HashMap<String, Variant>)>() {
+                let _ = told.try_send(answer);
             }
         },
     );
@@ -169,7 +164,7 @@ async fn ask(
         )
         .await;
     let result = match asked {
-        Ok(_) => answer.await.map_err(|_| ChooseError::Lost),
+        Ok(_) => answer.recv().await.map_err(|_| ChooseError::Lost),
         Err(error) => Err(ChooseError::Unopened(error)),
     };
     drop(subscription);

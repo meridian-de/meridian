@@ -8,7 +8,6 @@ description = "Apps written as views over their state, drawn by Meridian or by t
 repository.workspace = true
 
 [dependencies]
-futures-channel = "0.3"
 accesskit.workspace = true
 accesskit_unix.workspace = true
 async-channel.workspace = true

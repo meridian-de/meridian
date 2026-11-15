@@ -3447,7 +3447,6 @@ dependencies = [
  "async-channel",
  "drm-ffi",
  "drm-fourcc",
- "futures-channel",
  "gio",
  "glib",
  "glib-unix",
