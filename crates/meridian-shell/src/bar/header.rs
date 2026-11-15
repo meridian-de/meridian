@@ -6,7 +6,7 @@
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Insets, Output, Paint, Placed, Pose, View, Widget, WidgetInput, WidgetLayout,
+    Align, Font, Insets, Output, Paint, Placed, Pose, View, Widget, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMotion,
     canvas::{Driver, Point},
     label, overlay,
@@ -18,7 +18,7 @@ use super::{Bars, Message};
 const ROOM: f32 = 64.0;
 const GROWN: f32 = 2.0;
 const GAP: f32 = 2.0;
-const DATE_FONT: &str = "Adwaita Sans 11";
+const DATE_FONT: Font = Font::BODY;
 const DATE_RISE: f32 = 8.0;
 const ON_BACKDROP: Paint = Paint::styled(|style| {
     Paint::Color(if style.glass {

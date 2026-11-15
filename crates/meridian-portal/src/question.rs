@@ -10,10 +10,9 @@ use futures_channel::oneshot;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Axis, Component, Context, DEFAULT_FONT, Display, HEADING_FONT, Insets, Keysym,
-    Surface, TITLE_FONT, View, Widget, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    WindowOptions, action_row, boxed_list, button, check, column, combo_row, icon, label, overlay,
-    radio, row, scroll,
+    Align, App, Axis, Component, Context, Display, Font, Insets, Keysym, Surface, View, Widget,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WindowOptions, action_row, boxed_list,
+    button, check, column, combo_row, icon, label, overlay, radio, row, scroll,
     style::{DIM, Style},
     switch, switch_row, window,
 };
@@ -366,17 +365,12 @@ impl Card {
         }
         content.push(
             label(self.heading.clone())
-                .font(TITLE_FONT)
+                .font(Font::TITLE)
                 .centered()
                 .into(),
         );
         if !self.body.is_empty() {
-            content.push(
-                label(self.body.clone())
-                    .font(DEFAULT_FONT)
-                    .centered()
-                    .into(),
-            );
+            content.push(label(self.body.clone()).font(Font::BODY).centered().into());
         }
         if !self.choices.is_empty() {
             content.push(boxed_list(true, None, self.choice_rows()));
@@ -509,7 +503,7 @@ impl Card {
             let lists = groups.into_iter().map(|(group, lines)| {
                 column![
                     label(group)
-                        .font(HEADING_FONT)
+                        .font(Font::HEADING)
                         .align(Align::Start, Align::Center),
                     boxed_list(true, None, lines),
                 ]

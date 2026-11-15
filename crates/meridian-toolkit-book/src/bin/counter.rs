@@ -2,8 +2,8 @@
 // ANCHOR: use
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{
-    About, Align, AppWindow, AppWindowMessage, Body, Component, Context, Display, Page, Program,
-    Sender, Surface, TITLE_FONT, WindowOptions, button, column, label,
+    About, Align, AppWindow, AppWindowMessage, Body, Component, Context, Display, Font, Page,
+    Program, Sender, Surface, WindowOptions, button, column, label,
 };
 // ANCHOR_END: use
 
@@ -59,7 +59,7 @@ impl Component for Counter {
             return Vec::new();
         }
         let content = column![
-            label(self.count.to_string()).font(TITLE_FONT),
+            label(self.count.to_string()).font(Font::TITLE),
             button("Add One").suggested().on_press(Message::Add),
         ]
         .spacing(24.0)

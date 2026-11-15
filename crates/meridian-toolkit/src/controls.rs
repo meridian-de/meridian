@@ -1,6 +1,7 @@
 //! The desktop's parts and controls in the session's style: what every
 //! component makes its cards and buttons of, so that none paints its own.
 
+use meridian_text::Font;
 use std::rc::Rc;
 
 use meridian_canvas::{Color, Contrast, Point};
@@ -31,7 +32,7 @@ const BATTERY_NUB: (f32, f32) = (0.1, 0.3);
 pub(crate) const BATTERY_INSET: f32 = 2.0;
 pub(crate) const BATTERY_OUTLINE: f32 = 0.5;
 pub(crate) const BATTERY_UNDER_WRITING: f32 = 0.45;
-const BATTERY_FONT: &str = "Adwaita Sans Bold 8";
+const BATTERY_FONT: Font = Font::HEADING.size(8.0);
 /// How tall a progress bar is, how wide at least, and how much of the
 /// color drawn on it its track is.
 pub(crate) const PROGRESS: f32 = 8.0;

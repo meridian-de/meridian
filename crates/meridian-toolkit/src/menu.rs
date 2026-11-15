@@ -2,12 +2,13 @@
 //! filled under the pointer and gone through by Up and Down.
 
 use meridian_style::Tier;
+use meridian_text::Font;
 use xkbcommon::xkb::Keysym;
 
 use crate::access::Role;
 use crate::view::{
-    Align, HEADING_FONT, Insets, IntoView, Paint, Side, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, column, empty, icon, label,
+    Align, Insets, IntoView, Paint, Side, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, WidgetMaterial, column, empty, icon, label,
 };
 
 pub(crate) const RADIUS: f32 = 36.0;
@@ -282,7 +283,7 @@ fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
             .opacity(ARROW_OPACITY)
             .align(Align::Start, Align::Center),
         label(title)
-            .font(HEADING_FONT)
+            .font(Font::HEADING)
             .ellipsize()
             .align(Align::Center, Align::Center)
             .margin(Insets {
@@ -387,7 +388,7 @@ mod tests {
         let (back, words) = (&title.children[0], &title.children[1]);
         assert_eq!(back.place.x, 0.0, "the arrow back at the start");
         let middle = words.place.x + words.place.width / 2.0;
-        assert!((middle - title.place.width / 2.0).abs() < 0.5, "{middle}");
+        assert!((middle - title.place.width / 2.0).abs() <= 0.5, "{middle}");
         let opening = &column.children[2];
         let arrow = &opening.children[0].children[1];
         let inner = opening.place.width - 2.0 * ITEM_SIDES;

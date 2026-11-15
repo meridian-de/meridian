@@ -102,13 +102,13 @@ ANCHOR: lit
 85%
 ANCHOR_END: lit
 ANCHOR: fonts
-| Text | Font |
+| Text | Weight and size |
 | --- | --- |
-| Body text | Adwaita Sans 11 |
-| Headings, a group's title | Adwaita Sans Bold 11 |
-| A page's or a card's title | Adwaita Sans ExtraBold 15 |
-| A root page's large title | Adwaita Sans ExtraBold 26 |
-| Captions, a row's subtitle | Adwaita Sans 9 |
+| Body text | Regular 11 |
+| Headings, a group's title | Bold 11 |
+| A page's or a card's title | ExtraBold 15 |
+| A root page's large title | ExtraBold 26 |
+| Captions, a row's subtitle | Regular 9 |
 ANCHOR_END: fonts
 ANCHOR: springs
 | Spring | Response | Settled | For |

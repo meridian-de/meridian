@@ -1,6 +1,7 @@
 # Type
 
-Meridian sets text in five fonts, each for one kind of text:
+Meridian sets text in the interface font, the one chosen in Settings, at
+five weights and sizes, each for one kind of text:
 
 {{#include values.txt:fonts}}
 

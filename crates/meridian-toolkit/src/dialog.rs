@@ -6,15 +6,15 @@
 
 use crate::i18n::gettext;
 use meridian_style::{DISABLED, Scheme, Tier};
+use meridian_text::Font;
 
 use crate::paint;
 
 use crate::access::Role;
 use crate::button::button;
 use crate::view::{
-    Align, HEADING_FONT, Insets, IntoView, Keysym, Paint, TITLE_FONT, View, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, empty, entry, grid, icon, label,
-    overlay, responsive, row,
+    Align, Insets, IntoView, Keysym, Paint, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, WidgetMaterial, column, empty, entry, grid, icon, label, overlay, responsive, row,
 };
 
 pub(crate) const SHEET_RADIUS: f32 = 15.0;
@@ -132,7 +132,7 @@ pub fn dialog<M: Clone>(
             .key("close");
     let header = crate::overlay![
         label(title.clone())
-            .font(HEADING_FONT)
+            .font(Font::HEADING)
             .ellipsize()
             .align(Align::Center, Align::Center)
             .margin(Insets {
@@ -179,7 +179,7 @@ pub fn form_dialog<M: Clone>(
     let title: String = title.into();
     let header = crate::overlay![
         label(title.clone())
-            .font(HEADING_FONT)
+            .font(Font::HEADING)
             .ellipsize()
             .align(Align::Center, Align::Center)
             .margin(Insets {
@@ -222,7 +222,7 @@ pub fn alert<M: Clone>(
     if !heading.is_empty() {
         message.push(
             label(heading)
-                .font(TITLE_FONT)
+                .font(Font::TITLE)
                 .wrap()
                 .centered()
                 .key("heading")
@@ -321,7 +321,7 @@ pub fn toast<M: Clone>(
     let action = action.map(|(text, pressed)| {
         crate::overlay![
             label(text)
-                .font(HEADING_FONT)
+                .font(Font::HEADING)
                 .align(Align::Center, Align::Center)
                 .margin(Insets {
                     left: 10.0,

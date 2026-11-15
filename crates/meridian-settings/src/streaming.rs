@@ -13,7 +13,7 @@ use meridian_displays::client::Outputs;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine, Quality, Size};
 use meridian_toolkit::{
-    Align, Sender, TITLE_FONT, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
+    Align, Font, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
     boxed_list, column, combo_row, dialog, entry, entry_row, form_dialog, icon, label,
     preferences_group, preferences_groups, preferences_page, style::DIM,
 };
@@ -642,7 +642,7 @@ impl Streaming {
                 }
                 column![
                     label(code.as_deref().map_or_else(String::new, spaced))
-                        .font(TITLE_FONT)
+                        .font(Font::TITLE)
                         .align(Align::Center, Align::Center),
                     label(gettext(
                         "On the other device, press Add a PC and type this code with one of these.",

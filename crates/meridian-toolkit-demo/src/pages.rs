@@ -1,11 +1,10 @@
 //! The pages of the demo, each showing one kind of widget at work.
 
 use meridian_toolkit::{
-    Align, Crumb, DEFAULT_FONT, HEADING_FONT, Insets, LARGE_TITLE_FONT, Paint, SMALL_FONT, Steps,
-    TITLE_FONT, TableColumn, View, Widget, WidgetInput, WidgetLayout, WidgetLook, action_row,
-    avatar, banner, boxed_list, button, capsule, check, column, columns, combo_row, entry,
-    entry_row, expander_row, icon, icon_button, label, list_section, overlay, paint,
-    password_entry, path_bar, preferences_group, progress, radio, row, search_entry, slider,
+    Align, Crumb, Font, Insets, Paint, Steps, TableColumn, View, Widget, WidgetInput, WidgetLayout,
+    WidgetLook, action_row, avatar, banner, boxed_list, button, capsule, check, column, columns,
+    combo_row, entry, entry_row, expander_row, icon, icon_button, label, list_section, overlay,
+    paint, password_entry, path_bar, preferences_group, progress, radio, row, search_entry, slider,
     spin_button, spin_row, spinner, status_page, switch_row, tab_bar, table, toggle_group,
     view_switcher,
 };
@@ -291,11 +290,11 @@ impl Demo {
         .background(Paint::Foreground(0.08))
         .focus_within();
         let fonts = [
-            ("Large Title", LARGE_TITLE_FONT),
-            ("Title", TITLE_FONT),
-            ("Heading", HEADING_FONT),
-            ("Body", DEFAULT_FONT),
-            ("Small", SMALL_FONT),
+            ("Large Title", Font::LARGE_TITLE),
+            ("Title", Font::TITLE),
+            ("Heading", Font::HEADING),
+            ("Body", Font::BODY),
+            ("Small", Font::SMALL),
         ]
         .map(|(name, font)| View::from(label(name).font(font).align(Align::Start, Align::Center)));
         vec![

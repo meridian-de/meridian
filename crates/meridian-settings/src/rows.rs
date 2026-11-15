@@ -232,7 +232,7 @@ const BUTTON_ROW: f32 = 50.0;
 pub fn button_row(icon_name: Option<&str>, title: String, pressed: Message) -> View<Message> {
     let icon = icon_name.map(|name| icon(name, 16.0).align(Align::Center, Align::Center));
     let title = label(title)
-        .font(meridian_toolkit::HEADING_FONT)
+        .font(meridian_toolkit::Font::HEADING)
         .align(Align::Center, Align::Center);
     overlay![
         row![..icon, title]
@@ -296,7 +296,7 @@ pub fn property_row(title: String, value: String) -> View<Message> {
     overlay![
         column![
             label(title)
-                .font(meridian_toolkit::SMALL_FONT)
+                .font(meridian_toolkit::Font::SMALL)
                 .opacity(meridian_toolkit::style::DIM)
                 .align(Align::Start, Align::Center),
             label(value).wrap().align(Align::Start, Align::Center),
@@ -329,7 +329,7 @@ pub enum Pill {
 pub fn pill(text: String, kind: Pill) -> View<Message> {
     let button = overlay![
         label(text)
-            .font(meridian_toolkit::HEADING_FONT)
+            .font(meridian_toolkit::Font::HEADING)
             .align(Align::Center, Align::Center)
             .margin(Insets {
                 left: PILL_SIDES,

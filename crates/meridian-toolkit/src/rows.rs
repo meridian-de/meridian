@@ -4,6 +4,7 @@
 use crate::i18n::gettext;
 use meridian_canvas::Point;
 use meridian_style::{DIM, DISABLED, Scheme, Tier};
+use meridian_text::Font;
 
 use crate::paint;
 
@@ -14,8 +15,8 @@ use crate::{
     entry::WIDTH as FIELD_WIDTH,
     haptics::Haptic,
     view::{
-        Align, Axis, BoxShadow, DEFAULT_FONT, Insets, Paint, SMALL_FONT, Side, View, column, empty,
-        entry, gio_icon, icon, label, row, scroll,
+        Align, Axis, BoxShadow, Insets, Paint, Side, View, column, empty, entry, gio_icon, icon,
+        label, row, scroll,
     },
 };
 
@@ -106,7 +107,7 @@ fn titles<M>(title: String, subtitle: String) -> View<M> {
     if !subtitle.is_empty() {
         titles.push(
             label(subtitle)
-                .font(SMALL_FONT)
+                .font(Font::SMALL)
                 .wrap()
                 .opacity(DIM)
                 .align(Align::Start, Align::Center),
@@ -147,7 +148,7 @@ pub fn entry_row<M>(
     let title: String = title.into();
     let field = field.accessible_name(title.clone());
     let title = label(title)
-        .font(if floated { SMALL_FONT } else { DEFAULT_FONT })
+        .font(if floated { Font::SMALL } else { Font::BODY })
         .opacity(DIM)
         .align(
             Align::Start,
@@ -837,11 +838,7 @@ mod tests {
         let (title, slider) = laid(260.0);
         let mut typesetter = meridian_text::Typesetter::default();
         let word = typesetter
-            .set(
-                "Volume",
-                &meridian_text::Font::from_description(crate::view::DEFAULT_FONT),
-                None,
-            )
+            .set("Volume", &meridian_text::Font::BODY, None)
             .width;
         assert!(title >= word.floor(), "{title} for a word {word} wide");
         assert!(slider > 96.0, "the slider takes what is left: {slider}");

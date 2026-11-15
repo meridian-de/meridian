@@ -32,12 +32,10 @@ fn read(drawn: impl Fn(&str) -> bool) -> Vec<Group> {
     )
 }
 
-/// The groups of the list, with what the session's fonts have for `font`,
-/// as the session's settings describe fonts.
-pub fn read_drawn_in(font: &str) -> Vec<Group> {
+/// The groups of the list, with what the session's fonts have for `font`.
+pub fn read_drawn_in(font: &meridian_text::Font) -> Vec<Group> {
     let typesetter = std::cell::RefCell::new(meridian_text::Typesetter::default());
-    let font = meridian_text::Font::from_description(font);
-    read(|text| typesetter.borrow_mut().draws(text, &font))
+    read(|text| typesetter.borrow_mut().draws(text, font))
 }
 
 fn groups_of<'a>(

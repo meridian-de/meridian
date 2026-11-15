@@ -714,12 +714,7 @@ mod tests {
     use crate::view::{Keystroke, Keysym, Modifiers};
 
     fn field(text: &str, secret: bool) -> Field {
-        Field::new(
-            Secret::from(text),
-            secret,
-            String::new(),
-            Font::from_description("Adwaita Sans 11"),
-        )
+        Field::new(Secret::from(text), secret, String::new(), Font::BODY)
     }
 
     fn press(keysym: Keysym, text: &str, modifiers: Modifiers) -> Keystroke {
@@ -957,7 +952,7 @@ mod tests {
             Secret::from(long.as_str()),
             false,
             String::new(),
-            Font::from_description("Adwaita Sans 11"),
+            Font::BODY,
         );
         let (text, caret, anchor) = field.surrounding().unwrap();
         assert!(text.len() < super::SURROUNDING);
@@ -992,12 +987,7 @@ mod tests {
         assert!(field.paste(&Secret::from("t\two\n")));
         assert_eq!(field.text.as_str(), "one two", "no control characters");
 
-        let mut secret = super::Field::new(
-            Secret::from("pw"),
-            true,
-            String::new(),
-            Font::from_description("Adwaita Sans 11"),
-        );
+        let mut secret = super::Field::new(Secret::from("pw"), true, String::new(), Font::BODY);
         key(&mut secret, Keysym::a, CONTROL, &mut typesetter);
         assert_eq!(
             key(&mut secret, Keysym::c, CONTROL, &mut typesetter),

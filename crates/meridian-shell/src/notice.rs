@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Align, Axis, Drag, DragPhase, Insets, View, WidgetAccess, WidgetInput, WidgetLayout,
+    Align, Axis, Drag, DragPhase, Font, Insets, View, WidgetAccess, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMaterial, column, entry, icon, label, overlay, paint, picture, row,
     style::{Style, Tier},
 };
@@ -38,10 +38,10 @@ const SYMBOL: f32 = 16.0;
 pub const PILL: f32 = 28.0;
 const ACTION: f32 = 32.0;
 const PILL_SIDES: f32 = 12.0;
-const SUMMARY_FONT: &str = "Adwaita Sans Bold 11";
-const BODY_FONT: &str = "Adwaita Sans 11";
-const SMALL_FONT: &str = "Adwaita Sans 9.17";
-const PILL_FONT: &str = "Adwaita Sans 10";
+const SUMMARY_FONT: Font = Font::HEADING;
+const BODY_FONT: Font = Font::BODY;
+const SMALL_FONT: Font = Font::BODY.size(9.17);
+const PILL_FONT: Font = Font::BODY.size(10.0);
 const SMALL_OPACITY: f32 = 0.7;
 const THROWN: f32 = 1.0 / 3.0;
 const MENU_HEAD: f32 = 300.0;

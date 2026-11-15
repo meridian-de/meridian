@@ -14,9 +14,9 @@ use std::borrow::Cow;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Axis, Haptic, Insets, Spring, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty, grid, label, overlay, row,
-    symbol,
+    Align, Axis, Font, Haptic, Insets, Spring, View, Weight, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, carousel, column, empty, grid, label,
+    overlay, row, symbol,
 };
 
 use super::{CARD_PADDING, Event, airplane::AIRPLANE_MODE, custom::Made};
@@ -103,8 +103,8 @@ pub(crate) const WHOLE_TILES: Tiles = Tiles {
     small_symbol: 24.0,
     spacing: 8.0,
 };
-const TITLE_FONT: &str = "Adwaita Sans Semi-Bold 11";
-const SUBTITLE_FONT: &str = "Adwaita Sans 9.17";
+const TITLE_FONT: Font = Font::BODY.weight(Weight::SEMI_BOLD);
+const SUBTITLE_FONT: Font = Font::BODY.size(9.17);
 const SUBTITLE_OPACITY: f32 = 0.7;
 
 const PROFILES: &[(&str, &str, &str)] = &[

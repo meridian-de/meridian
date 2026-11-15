@@ -13,7 +13,7 @@ use std::{
 use gio::prelude::*;
 use meridian_media::Playing;
 use meridian_toolkit::{
-    Align, Anchor, App, Component, Context, Display, HEADING_FONT, Insets, KeptPicture,
+    Align, Anchor, App, Component, Context, Display, Font, Insets, KeptPicture,
     KeyboardInteractivity, Layer, LayerOptions, Sender, Spring, Surface, Timer, View, WidgetLayout,
     WidgetLook, WidgetMaterial, column, empty, icon, label, layer, level_bar, overlay, paint,
     picture, row,
@@ -54,7 +54,7 @@ const COVER_RADIUS: f32 = 8.0;
 const NO_COVER: f32 = 20.0;
 /// A song's name at most across, and its artist's font and how faint.
 const SONG_WIDTH: f32 = 240.0;
-const ARTIST_FONT: &str = "Adwaita Sans 9.17";
+const ARTIST_FONT: Font = Font::BODY.size(9.17);
 const ARTIST_OPACITY: f32 = 0.7;
 
 pub struct Osd {
@@ -439,7 +439,7 @@ fn song(title: &str, artist: &str, cover: &Cover) -> View<Message> {
     };
     let mut names = vec![
         label(title)
-            .font(HEADING_FONT)
+            .font(Font::HEADING)
             .ellipsize()
             .max_width(SONG_WIDTH)
             .align(Align::Start, Align::Center),

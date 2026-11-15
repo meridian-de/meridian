@@ -7,8 +7,9 @@ use crate::{
     i18n::gettext,
     rows::action_row,
     style::DIM,
-    view::{Align, Axis, Insets, TITLE_FONT, View, Widget, icon, label, scroll},
+    view::{Align, Axis, Insets, View, Widget, icon, label, scroll},
 };
+use meridian_text::Font;
 
 const ABOUT_WIDTH: f32 = 400.0;
 const APP_ICON: f32 = 96.0;
@@ -71,7 +72,7 @@ pub fn about_dialog<M: Clone + 'static>(
     let content = crate::column![
         icon(about.icon.clone(), APP_ICON).align(Align::Center, Align::Start),
         label(about.name.clone())
-            .font(TITLE_FONT)
+            .font(Font::TITLE)
             .wrap()
             .centered()
             .align(Align::Center, Align::Start),

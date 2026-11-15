@@ -1,15 +1,14 @@
 //! Rows of items in columns under a header, sorted by a column chosen
 //! there, made only as they come into sight.
 
+use meridian_text::Font;
 use std::rc::Rc;
 
 use crate::{
     WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     access::Role,
     i18n::gettext,
-    view::{
-        Align, Axis, HEADING_FONT, Insets, Paint, View, Widget, icon, label, lazy_grid, scroll,
-    },
+    view::{Align, Axis, Insets, Paint, View, Widget, icon, label, lazy_grid, scroll},
 };
 
 pub(crate) const ROW: f32 = 36.0;
@@ -64,7 +63,7 @@ pub fn table<M: Clone + 'static>(
         });
         let title = crate::row![
             label(column.title.clone())
-                .font(HEADING_FONT)
+                .font(Font::HEADING)
                 .ellipsize()
                 .align(Align::Start, Align::Center),
             ..arrow,

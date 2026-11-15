@@ -13,11 +13,11 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
-    Align, BoxShadow, DropData, DropPhase, HEADING_FONT, Insets, Paint, Placed, Sender, Steps,
-    TOOLBAR, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, action_row,
-    boxed_list, canvas::Point, color_chooser, color_of, column, combo_row, empty, expander_row,
-    hex, icon, label, overlay, paint, parse_hex, picture, preferences_group, preferences_groups,
-    row, slider, spin_button, style::DISABLED,
+    Align, BoxShadow, DropData, DropPhase, Font, Insets, Paint, Placed, Sender, Steps, TOOLBAR,
+    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, action_row, boxed_list,
+    canvas::Point, color_chooser, color_of, column, combo_row, empty, expander_row, hex, icon,
+    label, overlay, paint, parse_hex, picture, preferences_group, preferences_groups, row, slider,
+    spin_button, style::DISABLED,
 };
 
 use crate::{
@@ -818,7 +818,7 @@ impl Appearance {
         let toggle = self.styles(self.differ())?;
         let header = row![
             label(gettext("Background"))
-                .font(HEADING_FONT)
+                .font(Font::HEADING)
                 .align(Align::Start, Align::Center)
                 .expand_width(),
             toggle.align(Align::End, Align::Center),

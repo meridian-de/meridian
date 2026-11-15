@@ -5,13 +5,14 @@
 use crate::Widget;
 use gio::prelude::*;
 use meridian_style::DIM;
+use meridian_text::Font;
 
 use crate::paint;
 
 use crate::access::Role;
 use crate::view::{
-    Align, Axis, HEADING_FONT, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, column, icon, label, scroll,
+    Align, Axis, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, column,
+    icon, label, scroll,
 };
 
 const WM_PREFERENCES: &str = "org.gnome.desktop.wm.preferences";
@@ -151,7 +152,7 @@ impl ButtonLayout {
 pub fn sidebar_title<M>(title: impl Into<String>) -> View<M> {
     crate::overlay![
         label(title)
-            .font(HEADING_FONT)
+            .font(Font::HEADING)
             .align(Align::Start, Align::Center)
             .margin(Insets {
                 left: SIDEBAR_SIDES,
@@ -305,7 +306,7 @@ pub fn preferences_group<M>(
         if !title.is_empty() {
             titles.push(
                 label(title)
-                    .font(HEADING_FONT)
+                    .font(Font::HEADING)
                     .wrap()
                     .align(Align::Start, Align::Center),
             );

@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use meridian_text::Font;
+
 use crate::{
     control::FrameNumbers,
     geometry::{Logical, Size},
@@ -30,7 +32,7 @@ const UNANSWERED: Duration = Duration::from_millis(150);
 /// The draw most frames take is the longest once the one in this many that
 /// took longer are left out.
 const MOSTLY_OUT_OF: usize = 10;
-const FONT: &str = "Monospace 10";
+const FONT: Font = Font::MONOSPACE.size(10.0);
 /// Text inset in the panel, and the panel's room from the usable area's
 /// corner; inset and rounded as the control center.
 pub const PADDING: f64 = 16.0;
@@ -254,7 +256,7 @@ impl Performance {
             .map_or_else(PanelIds::new, |panel| panel.ids);
         let ink = if dark { WHITE_INK } else { DARK_INK };
         self.panel = Some(Panel {
-            text: typesetter.set(&text, FONT, None),
+            text: typesetter.set(&text, &FONT, None),
             ink,
             ids,
         });

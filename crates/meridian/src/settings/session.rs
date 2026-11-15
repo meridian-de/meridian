@@ -14,6 +14,7 @@ use std::{
 
 use calloop::channel::Sender;
 use gio::prelude::*;
+use meridian_text::Font;
 use tracing::warn;
 
 use super::{
@@ -284,6 +285,7 @@ impl Store {
                     "cursor-theme",
                     "cursor-size",
                     "font-hinting",
+                    "font-name",
                 ],
             ),
             a11y: open(A11Y, &["reduced-motion"]),
@@ -398,8 +400,23 @@ impl Store {
         let look = &mut desktop.look;
         if let Some(wm) = &self.wm {
             look.buttons = ButtonLayout::parse(&wm.string("button-layout"));
-            look.title_font = wm.string("titlebar-font").into();
         }
+        // Titles are in the font the session names for them, else in its
+        // interface font in bold.
+        let named = |settings: &Option<gio::Settings>, key: &str| {
+            settings
+                .as_ref()
+                .map(|settings| settings.string(key))
+                .filter(|font| !font.is_empty())
+        };
+        look.title_font = match (
+            named(&self.wm, "titlebar-font"),
+            named(&self.interface, "font-name"),
+        ) {
+            (Some(title), _) => Font::from_description(&title),
+            (None, Some(interface)) => Font::from_description(&interface).bold(),
+            (None, None) => Font::HEADING,
+        };
         if let Some(interface) = &self.interface {
             look.dark = interface.string("color-scheme") == "prefer-dark";
             look.icon_theme = interface.string("icon-theme").into();

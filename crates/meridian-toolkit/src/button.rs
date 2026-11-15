@@ -2,10 +2,11 @@
 //! app and part of the desktop shares.
 
 use meridian_style::Style;
+use meridian_text::Font;
 
 use crate::{
     IntoView, WidgetAccess, WidgetLayout, WidgetLook, controls,
-    view::{Align, HEADING_FONT, Insets, Look, View, Widget, icon, label},
+    view::{Align, Insets, Look, View, Widget, icon, label},
 };
 
 pub(crate) const REGULAR: f32 = 34.0;
@@ -42,7 +43,7 @@ pub struct Button<M> {
 #[track_caller]
 pub fn button<M>(text: impl Into<String>) -> Button<M> {
     let words = label(text)
-        .font(HEADING_FONT)
+        .font(Font::HEADING)
         .ellipsize()
         .align(Align::Center, Align::Center)
         .margin(Insets {

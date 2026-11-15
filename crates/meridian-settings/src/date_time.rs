@@ -464,7 +464,7 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
     let heading = row![
         turn("go-previous-symbolic", -1),
         label(title)
-            .font(meridian_toolkit::HEADING_FONT)
+            .font(meridian_toolkit::Font::HEADING)
             .align(Align::Center, Align::Center)
             .expand_width(),
         turn("go-next-symbolic", 1),

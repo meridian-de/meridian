@@ -7,8 +7,7 @@ use std::{collections::VecDeque, fmt::Write};
 use glib::Variant;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, HEADING_FONT, Insets, SMALL_FONT, View, WidgetLayout, WidgetLook, column, empty, grid,
-    label, overlay, row,
+    Align, Font, Insets, View, WidgetLayout, WidgetLook, column, empty, grid, label, overlay, row,
     style::{Color, Readings, Style, alpha},
 };
 
@@ -21,7 +20,7 @@ const SMALL_GRAPH: (f32, f32) = (32.0, 14.0);
 const READOUT_ICON: f32 = 16.0;
 const READOUT_SPACING: f32 = 10.0;
 const READOUT_PART_SPACING: f32 = 4.0;
-const READOUT_NAME_FONT: &str = "Adwaita Sans Bold 9";
+const READOUT_NAME_FONT: Font = Font::SMALL.bold();
 const READOUT_NAME_OPACITY: f32 = 0.6;
 const ON_CARD: [Resource; 5] = [
     Resource::Cpu,
@@ -30,7 +29,7 @@ const ON_CARD: [Resource; 5] = [
     Resource::Vram,
     Resource::Network,
 ];
-const VALUE_FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
+const VALUE_FONT: Font = Font::HEADING.tabular();
 /// As wide as the card is at least, inside its padding.
 const CARD_WIDTH: f32 = 300.0;
 const CARD_COLUMN_SPACING: f32 = 18.0;
@@ -173,7 +172,7 @@ pub fn readout<M: 'static>(
     style: &Style,
     choice: &Choice,
     history: &VecDeque<Sample>,
-    font: &str,
+    font: &Font,
 ) -> View<M> {
     let Some(latest) = history.back() else {
         return meridian_toolkit::icon("system-monitor-symbolic", READOUT_ICON).into();
@@ -207,7 +206,7 @@ pub fn readout<M: 'static>(
                 .align(Align::Start, Align::Center)
             } else {
                 label(panel_text(resource, latest))
-                    .font(font)
+                    .font(font.clone())
                     .align(Align::Start, Align::Center)
                     .into()
             });
@@ -316,7 +315,7 @@ fn section<M: 'static>(
     let (values, ceiling) = series(resource, history);
     let heading = row![
         label(resource.name())
-            .font(HEADING_FONT)
+            .font(Font::HEADING)
             .ellipsize()
             .expand_width()
             .align(Align::Start, Align::Center),
@@ -326,7 +325,7 @@ fn section<M: 'static>(
     let mut parts: Vec<View<_>> = vec![
         heading.into(),
         label(detail(resource, latest))
-            .font(SMALL_FONT)
+            .font(Font::SMALL)
             .ellipsize()
             .opacity(DETAIL_OPACITY)
             .align(Align::Start, Align::Center)

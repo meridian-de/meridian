@@ -8,7 +8,7 @@ use gio::{DBusCallFlags, DBusSignalFlags, SignalSubscription, prelude::*};
 use meridian_face::look::{DIM, card};
 use meridian_i18n::ngettext_f;
 use meridian_toolkit::{
-    Align, Sender, View, WidgetLayout, WidgetLook, column, icon, label, picture, row,
+    Align, Font, Sender, View, WidgetLayout, WidgetLook, column, icon, label, picture, row,
 };
 
 const SERVER: &str = "org.freedesktop.Notifications";
@@ -17,7 +17,6 @@ const INTERFACE: &str = "org.meridian.Notifications";
 const ICON_SIZE: f32 = 24.0;
 const NO_ICON: &str = "preferences-system-notifications-symbolic";
 const NAME_WIDTH: f32 = 170.0;
-const HEADING_FONT: &str = "Adwaita Sans Bold 11";
 
 /// An app's name, its icon (a name, a path or a URI), and how many wait.
 pub type App = (String, String, u32);
@@ -125,7 +124,7 @@ pub fn card_of<M: 'static>(apps: &[App]) -> Option<View<M>> {
         row![
             icon_of(named).align(Align::Start, Align::Center),
             label(app)
-                .font(HEADING_FONT)
+                .font(Font::HEADING)
                 .ellipsize()
                 .max_text_width(NAME_WIDTH)
                 .expand_width()

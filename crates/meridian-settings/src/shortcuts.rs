@@ -3,9 +3,10 @@
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Insets, Keystroke, Keysym, Modifiers, Sender, View, Widget, WidgetInput, WidgetLayout,
-    WidgetLook, accelerator, action_row, boxed_list, column, dialog, entry, entry_row, form_dialog,
-    icon, label, preferences_group, preferences_groups, preferences_page, row,
+    Align, Font, Insets, Keystroke, Keysym, Modifiers, Sender, View, Weight, Widget, WidgetInput,
+    WidgetLayout, WidgetLook, accelerator, action_row, boxed_list, column, dialog, entry,
+    entry_row, form_dialog, icon, label, preferences_group, preferences_groups, preferences_page,
+    row,
 };
 
 use crate::{
@@ -243,7 +244,7 @@ const GROUPS: [(&str, &str); 5] = [
 
 const DIALOG_WIDTH: f32 = 420.0;
 const STATUS_ICON: f32 = 96.0;
-const STATUS_TITLE_FONT: &str = "Adwaita Sans ExtraBold 13.75";
+const STATUS_TITLE_FONT: Font = Font::BODY.weight(Weight::EXTRA_BOLD).size(13.75);
 
 /// What a shortcut can belong to: an action of [`ACTIONS`], the custom
 /// shortcut at an index of custom-shortcuts, or the app's shortcut at an

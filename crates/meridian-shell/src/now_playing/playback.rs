@@ -11,10 +11,10 @@ use std::{
 use meridian_i18n::gettext;
 use meridian_media::{Listed, Players, Playing};
 use meridian_toolkit::{
-    Align, Axis, Display, HEADING_FONT, Insets, KeptPicture, Paint, SMALL_FONT, Sender, Spring,
-    Timer, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    WidgetMotion, canvas::Sine, column, empty, icon, label, marquee, overlay, paint, picture, row,
-    scroll, slider, stack, style::Color, symbol,
+    Align, Axis, Display, Font, Insets, KeptPicture, Paint, Sender, Spring, Timer, View, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
+    canvas::Sine, column, empty, icon, label, marquee, overlay, paint, picture, row, scroll,
+    slider, stack, style::Color, symbol,
 };
 
 use super::{Look, Size, time};
@@ -23,9 +23,9 @@ use crate::cover;
 const CARD_COVER: f32 = 280.0;
 const CARD_COVER_RADIUS: f32 = 14.0;
 const CARD_SPACING: f32 = 10.0;
-const CARD_TITLE_FONT: &str = "Adwaita Sans Bold 13.2";
+const CARD_TITLE_FONT: Font = Font::HEADING.size(13.2);
 const DIM: f32 = 0.7;
-const TIMES_FONT: &str = "Adwaita Sans 9 #tnum=1";
+const TIMES_FONT: Font = Font::SMALL.tabular();
 /// The card's buttons: as wide as they are round, play and pause the
 /// largest, their icons, and between them.
 const BUTTON: f32 = 36.0;
@@ -462,7 +462,7 @@ impl<M: Clone + 'static> Playback<M> {
         let cover = self.cover_view(cover_size, rounding(cover_size), cover_size / 2.0);
         let words = match size {
             Size::Bar => {
-                let mut line = vec![label(title).font(HEADING_FONT)];
+                let mut line = vec![label(title).font(Font::HEADING)];
                 if !artist.is_empty() {
                     line.push(label(format!("· {artist}")).opacity(DIM));
                 }
@@ -470,9 +470,9 @@ impl<M: Clone + 'static> Playback<M> {
             }
             Size::Dock => {
                 let line = |line: View<M>| marquee(line, widest).align(Align::Start, Align::Center);
-                let mut lines = vec![line(label(title).font(HEADING_FONT).into())];
+                let mut lines = vec![line(label(title).font(Font::HEADING).into())];
                 if !artist.is_empty() {
-                    lines.push(line(label(artist).font(SMALL_FONT).opacity(DIM).into()));
+                    lines.push(line(label(artist).font(Font::SMALL).opacity(DIM).into()));
                 }
                 column(lines).into()
             }

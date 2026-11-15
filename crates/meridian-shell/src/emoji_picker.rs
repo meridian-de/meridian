@@ -11,9 +11,9 @@ use gio::prelude::*;
 use meridian_emoji::Group;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Axis, Component, Context, Insets, Keysym, Sender, Surface, View, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, entry, icon, label, lazy_grid,
-    overlay, row, scroll, style::Choices,
+    Align, App, Axis, Component, Context, Font, Insets, Keysym, Sender, Surface, View,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, entry, icon,
+    label, lazy_grid, overlay, row, scroll, style::Choices,
 };
 
 use crate::{
@@ -30,7 +30,7 @@ const WIDTH: f32 = COLUMNS as f32 * LINE + 40.0;
 /// How long after it starts the emoji are read: clear of what the session
 /// does as it starts.
 const READ_AFTER: Duration = Duration::from_secs(3);
-const EMOJI_FONT: &str = "Adwaita Sans 24px";
+const EMOJI_FONT: Font = Font::BODY.pixel_size(24.0);
 const FIELD_HEIGHT: f32 = 40.0;
 const FIELD_RADIUS: f32 = 14.0;
 const FIELD_SIDES: f32 = 4.0;
@@ -39,7 +39,7 @@ const FIELD_PADDING: f32 = 12.0;
 const FIELD_SPACING: f32 = 10.0;
 const MAGNIFIER: f32 = 16.0;
 const MAGNIFIER_OPACITY: f32 = 0.7;
-const TITLE_FONT: &str = "Adwaita Sans Bold 9.17";
+const TITLE_FONT: Font = Font::HEADING.size(9.17);
 const TITLE_OPACITY: f32 = 0.7;
 const TITLE_SIDES: f32 = 8.0;
 const TITLE_GAP: f32 = 4.0;
@@ -93,7 +93,7 @@ impl EmojiPicker {
         glib::spawn_future_local(async move {
             glib::timeout_future(READ_AFTER).await;
             if let Ok(groups) =
-                gio::spawn_blocking(|| meridian_emoji::read_drawn_in(EMOJI_FONT)).await
+                gio::spawn_blocking(|| meridian_emoji::read_drawn_in(&EMOJI_FONT)).await
             {
                 sender.send(Message::Read(Rc::new(groups)));
             }
@@ -158,7 +158,7 @@ impl Card {
     fn groups(&mut self) -> Rc<Vec<Group>> {
         Rc::clone(
             self.groups
-                .get_or_insert_with(|| Rc::new(meridian_emoji::read_drawn_in(EMOJI_FONT))),
+                .get_or_insert_with(|| Rc::new(meridian_emoji::read_drawn_in(&EMOJI_FONT))),
         )
     }
 

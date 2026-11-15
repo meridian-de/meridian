@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Insets, Paint, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    Align, Font, Insets, Paint, View, Weight, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, column, empty, grid, icon, label, menu_card, overlay, paint, row, style::DIM,
     swatch,
 };
@@ -29,18 +29,18 @@ const CARD_PADDING: Insets = Insets {
     bottom: 0.0,
     left: 4.0,
 };
-const WEEKDAY_FONT: &str = "Adwaita Sans Bold 11";
-const DATE_FONT: &str = "Adwaita Sans ExtraBold 16.5";
-const TITLE_FONT: &str = "Adwaita Sans Bold 11";
+const WEEKDAY_FONT: Font = Font::HEADING;
+const DATE_FONT: Font = Font::BODY.weight(Weight::EXTRA_BOLD).size(16.5);
+const TITLE_FONT: Font = Font::HEADING;
 /// The days' names and the weeks' numbers, small, bold and dim.
-const SMALL_FONT: &str = "Adwaita Sans Bold 8.8 #tnum=1";
+const SMALL_FONT: Font = Font::HEADING.size(8.8).tabular();
 const SMALL_OPACITY: f32 = 0.55;
-const DAY_FONT: &str = "Adwaita Sans 11 #tnum=1";
-const TODAY_FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
-const SUMMARY_FONT: &str = "Adwaita Sans Bold 11";
-const WHEN_FONT: &str = "Adwaita Sans 9.9 #tnum=1";
+const DAY_FONT: Font = Font::BODY.tabular();
+const TODAY_FONT: Font = Font::HEADING.tabular();
+const SUMMARY_FONT: Font = Font::HEADING;
+const WHEN_FONT: Font = Font::BODY.size(9.9).tabular();
 const WHEN_OPACITY: f32 = 0.65;
-const CITY_TIME_FONT: &str = "Adwaita Sans Light 16.5 #tnum=1";
+const CITY_TIME_FONT: Font = Font::BODY.weight(Weight::LIGHT).size(16.5).tabular();
 const BESIDE: f32 = 6.0;
 const DATE_BELOW: f32 = 10.0;
 const HEADING_BELOW: f32 = 6.0;

@@ -11,7 +11,7 @@
 use meridian_i18n::gettext;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
-    Align, Axis, Insets, Output, Swipe, View, WidgetInput, WidgetLayout, WidgetLook,
+    Align, Axis, Font, Insets, Output, Swipe, View, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, column, empty, label, overlay, row, scroll, style::Tier,
 };
 
@@ -32,7 +32,7 @@ const TILE_INSET: f32 = 12.0;
 const TILE_PADDING: f32 = 6.0;
 const TILE_RADIUS: f32 = 24.0;
 const NAME_SPACING: f32 = 8.0;
-const NAME_FONT: &str = "Adwaita Sans 9";
+const NAME_FONT: Font = Font::SMALL;
 const NAME_ROOM: f32 = 4.0;
 
 type Found<'a> = (usize, &'a Hit);

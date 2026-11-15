@@ -16,15 +16,24 @@ use parley::{
 };
 use skrifa::{FontRef, MetadataProvider, string::StringId};
 
-pub use parley::{FontData, fontique::Blob};
+pub use parley::{FontData, FontWeight as Weight, fontique::Blob};
 
 const PIXELS_A_POINT: f32 = 96.0 / 72.0;
 
-/// The family a font is named by to be set in the session's interface
-/// font, and the size in points that font is at by default: a font named
-/// so goes by as much as the session's is larger.
-pub const INTERFACE: &str = "Adwaita Sans";
 const INTERFACE_POINTS: f32 = 11.0;
+
+const SANS: &[FontFamilyName<'static>] = &[
+    FontFamilyName::Generic(GenericFamily::SansSerif),
+    FontFamilyName::Generic(GenericFamily::Emoji),
+];
+
+const MONOSPACE: &[FontFamilyName<'static>] = &[
+    FontFamilyName::Generic(GenericFamily::Monospace),
+    FontFamilyName::Generic(GenericFamily::SansSerif),
+    FontFamilyName::Generic(GenericFamily::Emoji),
+];
+
+const TABULAR: FontFeature = FontFeature::new(Tag::new(b"tnum"), 1);
 
 /// What a line too long for its room ends in.
 const ELLIPSIS: &str = "\u{2026}";
@@ -55,36 +64,72 @@ struct Wrapping<'a> {
     breaks: Breaks,
 }
 
-/// A font as a description names it: its families, the first that has a
-/// glyph drawing it, its style and its size.
+/// A font: the interface font, the session's monospace or families a
+/// description names, the first that has a glyph drawing it, its style and
+/// its size. The constants are the sizes and weights text takes by what it
+/// is, and a font goes from one of them to another weight or size:
+/// `Font::HEADING.tabular()`, `Font::SMALL.bold()`, `Font::BODY.size(13.0)`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Font {
-    families: Vec<FontFamilyName<'static>>,
-    stack: Vec<FontFamilyName<'static>>,
+    families: Cow<'static, [FontFamilyName<'static>]>,
+    stack: Cow<'static, [FontFamilyName<'static>]>,
+    interface: bool,
     weight: FontWeight,
     style: FontStyle,
     width: FontWidth,
     size: f32,
     variations: Vec<FontVariation>,
     features: Vec<FontFeature>,
+    tabular: bool,
 }
 
 impl Font {
+    /// Body text, in the interface font.
+    pub const BODY: Self = Self {
+        families: Cow::Borrowed(&[]),
+        stack: Cow::Borrowed(&[]),
+        interface: true,
+        weight: FontWeight::NORMAL,
+        style: FontStyle::Normal,
+        width: FontWidth::NORMAL,
+        size: INTERFACE_POINTS * PIXELS_A_POINT,
+        variations: Vec::new(),
+        features: Vec::new(),
+        tabular: false,
+    };
+    /// A heading, a group's title.
+    pub const HEADING: Self = Self::BODY.bold();
+    /// A page's or a card's title.
+    pub const TITLE: Self = Self::BODY.weight(Weight::EXTRA_BOLD).size(15.0);
+    /// A root page's large title.
+    pub const LARGE_TITLE: Self = Self::BODY.weight(Weight::EXTRA_BOLD).size(26.0);
+    /// What goes smaller over or under what matters more: a caption, a
+    /// row's subtitle.
+    pub const SMALL: Self = Self::BODY.size(9.0);
+    /// Monospace text, at the body's size.
+    pub const MONOSPACE: Self = Self {
+        families: Cow::Borrowed(&[FontFamilyName::Generic(GenericFamily::Monospace)]),
+        stack: Cow::Borrowed(MONOSPACE),
+        interface: false,
+        weight: FontWeight::NORMAL,
+        style: FontStyle::Normal,
+        width: FontWidth::NORMAL,
+        size: INTERFACE_POINTS * PIXELS_A_POINT,
+        variations: Vec::new(),
+        features: Vec::new(),
+        tabular: false,
+    };
+
     /// The font a description in the session's settings names, as
-    /// "Adwaita Sans Bold 11": families, style words, a size in points (or
+    /// "Cantarell Bold 11": families, style words, a size in points (or
     /// pixels, ending in "px"), then axes as "@wght=650,wdth=90" and
     /// OpenType features as "#tnum=1,zero". What it leaves out is the
     /// regular face at 10 points.
     pub fn from_description(description: &str) -> Self {
         let mut font = Self {
-            families: Vec::new(),
-            stack: Vec::new(),
-            weight: FontWeight::NORMAL,
-            style: FontStyle::Normal,
-            width: FontWidth::NORMAL,
+            interface: false,
             size: 10.0 * PIXELS_A_POINT,
-            variations: Vec::new(),
-            features: Vec::new(),
+            ..Self::BODY
         };
         let mut words: Vec<&str> = description.split_whitespace().collect();
         while let Some(word) = words.last() {
@@ -108,26 +153,86 @@ impl Font {
         {
             words.pop();
         }
-        let families = words.join(" ");
-        font.families = families
+        font.family(&words.join(" "))
+    }
+
+    /// The same font in `families`, a list as "Cantarell, sans-serif", as a
+    /// font chosen in the session's settings is shown; none named leaves the
+    /// typesetter its own.
+    #[must_use]
+    pub fn family(mut self, families: &str) -> Self {
+        let families: Vec<_> = families
             .split(',')
             .map(str::trim)
             .filter(|family| !family.is_empty())
             .map(family)
             .collect();
-        // None named leaves the typesetter its own. Sans-serif goes before
-        // the emoji, which have digits and spaces of their own: a family
-        // not installed would otherwise have those drawn as emoji.
+        // Sans-serif goes before the emoji, which have digits and spaces of
+        // their own: a family not installed would otherwise have those
+        // drawn as emoji.
         let emoji = FontFamilyName::Generic(GenericFamily::Emoji);
         let sans = FontFamilyName::Generic(GenericFamily::SansSerif);
-        font.stack.clone_from(&font.families);
-        if !font.stack.is_empty() && !font.stack.contains(&emoji) {
-            if !font.stack.contains(&sans) {
-                font.stack.push(sans);
+        let mut stack = families.clone();
+        if !stack.is_empty() && !stack.contains(&emoji) {
+            if !stack.contains(&sans) {
+                stack.push(sans);
             }
-            font.stack.push(emoji);
+            stack.push(emoji);
         }
-        font
+        self.families = Cow::Owned(families);
+        self.stack = Cow::Owned(stack);
+        self.interface = false;
+        self
+    }
+
+    /// The same font at `points`.
+    #[must_use]
+    pub const fn size(mut self, points: f32) -> Self {
+        self.size = points * PIXELS_A_POINT;
+        self
+    }
+
+    /// The same font at `pixels` logical pixels.
+    #[must_use]
+    pub const fn pixel_size(mut self, pixels: f32) -> Self {
+        self.size = pixels;
+        self
+    }
+
+    /// The same font at `weight`.
+    #[must_use]
+    pub const fn weight(mut self, weight: Weight) -> Self {
+        self.weight = weight;
+        self
+    }
+
+    /// The same font in bold.
+    #[must_use]
+    pub const fn bold(self) -> Self {
+        self.weight(Weight::BOLD)
+    }
+
+    /// The same font slanted, in its italic.
+    #[must_use]
+    pub const fn italic(mut self) -> Self {
+        self.style = FontStyle::Italic;
+        self
+    }
+
+    /// The same font with every digit as wide, for figures that change in
+    /// place, as a clock's or a counter's.
+    #[must_use]
+    pub const fn tabular(mut self) -> Self {
+        self.tabular = true;
+        self
+    }
+
+    fn features(&self) -> Cow<'_, [FontFeature]> {
+        match (self.tabular, self.features.is_empty()) {
+            (false, _) => Cow::Borrowed(&self.features),
+            (true, true) => Cow::Borrowed(&[TABULAR]),
+            (true, false) => Cow::Owned([&self.features[..], &[TABULAR]].concat()),
+        }
     }
 
     /// What a description names, as it is written: its families, its style
@@ -155,15 +260,8 @@ impl Font {
         (words.join(" "), styles, size)
     }
 
-    /// The same font at `size` logical pixels.
-    #[must_use]
-    pub fn at(mut self, size: f32) -> Self {
-        self.size = size;
-        self
-    }
-
-    /// In logical pixels.
-    pub fn size(&self) -> f32 {
+    /// Its size in logical pixels, before the session sets it larger.
+    pub fn pixels(&self) -> f32 {
         self.size
     }
 
@@ -230,6 +328,44 @@ impl Font {
             );
         }
         true
+    }
+}
+
+impl std::fmt::Display for Font {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let families: Vec<String> = self
+            .families
+            .iter()
+            .map(|family| match family {
+                FontFamilyName::Named(name) => name.to_string(),
+                FontFamilyName::Generic(generic) => generic.to_string(),
+            })
+            .collect();
+        let weight = match self.weight.value() {
+            100.0 => Some("Thin"),
+            200.0 => Some("ExtraLight"),
+            300.0 => Some("Light"),
+            350.0 => Some("SemiLight"),
+            500.0 => Some("Medium"),
+            600.0 => Some("SemiBold"),
+            700.0 => Some("Bold"),
+            800.0 => Some("ExtraBold"),
+            900.0 => Some("Black"),
+            950.0 => Some("ExtraBlack"),
+            _ => None,
+        };
+        let points = (self.size / PIXELS_A_POINT * 100.0).round() / 100.0;
+        let mut words = vec![families.join(", ")];
+        words.extend(weight.map(str::to_owned));
+        if self.style == FontStyle::Italic {
+            words.push("Italic".to_owned());
+        }
+        words.push(points.to_string());
+        if self.tabular {
+            words.push("#tnum=1".to_owned());
+        }
+        words.retain(|word| !word.is_empty());
+        formatter.write_str(&words.join(" "))
     }
 }
 
@@ -354,31 +490,28 @@ pub struct Typesetter {
 
 #[derive(Debug, Clone, PartialEq)]
 struct SessionFonts {
-    interface: Option<(
-        Vec<FontFamilyName<'static>>,
-        Vec<FontFamilyName<'static>>,
-        f32,
-    )>,
+    interface: Cow<'static, [FontFamilyName<'static>]>,
+    ratio: f32,
     scale: f32,
 }
 
+impl Default for SessionFonts {
+    fn default() -> Self {
+        Self {
+            interface: Cow::Borrowed(SANS),
+            ratio: 1.0,
+            scale: 1.0,
+        }
+    }
+}
+
 impl SessionFonts {
-    fn of<'a>(&self, font: &'a Font) -> Cow<'a, Font> {
-        let interface = self
-            .interface
-            .as_ref()
-            .filter(|_| font.families == [family(INTERFACE)]);
-        if interface.is_none() && (self.scale - 1.0).abs() <= f32::EPSILON {
-            return Cow::Borrowed(font);
+    fn of<'a>(&'a self, font: &'a Font) -> (&'a [FontFamilyName<'static>], f32) {
+        if font.interface {
+            (&self.interface, font.size * self.ratio * self.scale)
+        } else {
+            (&font.stack, font.size * self.scale)
         }
-        let mut font = font.clone();
-        if let Some((families, stack, ratio)) = interface {
-            font.families.clone_from(families);
-            font.stack.clone_from(stack);
-            font.size *= ratio;
-        }
-        font.size *= self.scale;
-        Cow::Owned(font)
     }
 }
 
@@ -394,10 +527,7 @@ impl Default for Typesetter {
             fonts: FontContext::new(),
             layouts: LayoutContext::new(),
             sources: HashMap::new(),
-            session: SessionFonts {
-                interface: None,
-                scale: 1.0,
-            },
+            session: SessionFonts::default(),
         }
     }
 }
@@ -417,24 +547,29 @@ pub fn families() -> Vec<String> {
 }
 
 impl Typesetter {
-    /// Sets text named in [`INTERFACE`] in `interface`, a description as
+    /// Sets text in the interface font in `interface`, a description as
     /// "Cantarell 12", and all text `scale` times as large, as the session
-    /// asks: whether that changed what text is set in.
+    /// asks: whether that changed what text is set in. With no family named
+    /// the interface font is the session's sans-serif.
     pub fn follow_session(&mut self, interface: &str, scale: f64) -> bool {
         let chosen = Font::from_description(interface);
-        let default = Font::from_description(&format!("{INTERFACE} {INTERFACE_POINTS}"));
-        let ratio = chosen.size / default.size;
         #[expect(clippy::cast_possible_truncation, reason = "a scale near 1")]
         let scale = if scale.is_finite() && scale > 0.0 {
             scale as f32
         } else {
             1.0
         };
-        let session = SessionFonts {
-            interface: (!chosen.families.is_empty()
-                && (chosen.families != default.families || (ratio - 1.0).abs() > f32::EPSILON))
-                .then_some((chosen.families, chosen.stack, ratio)),
-            scale,
+        let session = if chosen.families.is_empty() {
+            SessionFonts {
+                scale,
+                ..SessionFonts::default()
+            }
+        } else {
+            SessionFonts {
+                ratio: chosen.size / Font::BODY.size,
+                interface: chosen.stack,
+                scale,
+            }
         };
         if session == self.session {
             return false;
@@ -812,14 +947,15 @@ impl Typesetter {
         breaks: Breaks,
         alignment: Alignment,
     ) -> Layout<()> {
-        let font = self.session.of(font);
+        let (stack, size) = self.session.of(font);
+        let features = font.features();
         let mut builder = self
             .layouts
             .ranged_builder(&mut self.fonts, line, 1.0, true);
         builder.push_default(StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(
-            &font.stack,
+            stack,
         ))));
-        builder.push_default(StyleProperty::FontSize(font.size));
+        builder.push_default(StyleProperty::FontSize(size));
         builder.push_default(StyleProperty::FontWeight(font.weight));
         builder.push_default(StyleProperty::FontStyle(font.style));
         builder.push_default(StyleProperty::FontWidth(font.width));
@@ -827,7 +963,7 @@ impl Typesetter {
             Cow::Borrowed(&font.variations),
         )));
         builder.push_default(StyleProperty::FontFeatures(FontFeatures::List(
-            Cow::Borrowed(&font.features),
+            Cow::Borrowed(&features),
         )));
         builder.push_default(StyleProperty::OverflowWrap(match breaks {
             Breaks::Anywhere => OverflowWrap::Anywhere,
@@ -1101,28 +1237,30 @@ mod tests {
     #[test]
     fn text_is_set_as_much_larger_as_the_session_asks() {
         let mut typesetter = Typesetter::default();
-        let interface = Font::from_description("Adwaita Sans 11");
+        let interface = Font::BODY;
         let other = Font::from_description("DejaVu Serif 11");
         let size = |typesetter: &mut Typesetter, font: &Font| {
             let set = typesetter.set("Mg", font, None);
             set.runs[0].size
         };
-        assert!(!typesetter.follow_session("Adwaita Sans 11", 1.0));
-        assert!((size(&mut typesetter, &interface) - interface.size()).abs() < 0.01);
-        assert!(typesetter.follow_session("Adwaita Sans 22", 1.0));
-        assert!((size(&mut typesetter, &interface) - 2.0 * interface.size()).abs() < 0.01);
-        assert!((size(&mut typesetter, &other) - other.size()).abs() < 0.01);
-        assert!(typesetter.follow_session("Adwaita Sans 11", 1.5));
-        assert!((size(&mut typesetter, &other) - 1.5 * other.size()).abs() < 0.01);
-        assert!(!typesetter.follow_session("Adwaita Sans 11", 1.5));
+        assert!(!typesetter.follow_session("", 1.0));
+        assert!((size(&mut typesetter, &interface) - interface.pixels()).abs() < 0.01);
+        assert!(typesetter.follow_session("Noto Sans 22", 1.0));
+        assert!((size(&mut typesetter, &interface) - 2.0 * interface.pixels()).abs() < 0.01);
+        let heading = Font::HEADING;
+        assert!((size(&mut typesetter, &heading) - 2.0 * heading.pixels()).abs() < 0.01);
+        assert!((size(&mut typesetter, &other) - other.pixels()).abs() < 0.01);
+        assert!(typesetter.follow_session("Noto Sans 11", 1.5));
+        assert!((size(&mut typesetter, &other) - 1.5 * other.pixels()).abs() < 0.01);
+        assert!(!typesetter.follow_session("Noto Sans 11", 1.5));
     }
 
     #[test]
     fn a_description_parts_into_its_family_styles_and_size() {
         assert_eq!(
-            Font::parts("Adwaita Sans Bold Italic 11"),
+            Font::parts("Noto Sans Bold Italic 11"),
             (
-                "Adwaita Sans".to_owned(),
+                "Noto Sans".to_owned(),
                 vec!["Bold".to_owned(), "Italic".to_owned()],
                 Some("11".to_owned())
             )
@@ -1135,10 +1273,10 @@ mod tests {
 
     #[test]
     fn a_description_names_families_style_and_size() {
-        let font = Font::from_description("Adwaita Sans Semi-Bold Italic 11");
+        let font = Font::from_description("Noto Sans Semi-Bold Italic 11");
         assert_eq!(
-            font.families,
-            [FontFamilyName::Named("Adwaita Sans".into())]
+            font.families[..],
+            [FontFamilyName::Named("Noto Sans".into())]
         );
         assert_eq!(font.weight, FontWeight::SEMI_BOLD);
         assert_eq!(font.style, FontStyle::Italic);
@@ -1147,7 +1285,7 @@ mod tests {
         let font =
             Font::from_description("Cantarell, monospace Condensed 14px @wght=650 #tnum=1,zero");
         assert_eq!(
-            font.families,
+            font.families[..],
             [
                 FontFamilyName::Named("Cantarell".into()),
                 FontFamilyName::Generic(GenericFamily::Monospace)
@@ -1172,7 +1310,7 @@ mod tests {
     fn a_description_leaving_things_out_is_the_regular_face_at_ten_points() {
         let font = Font::from_description("Sans");
         assert_eq!(
-            font.families,
+            font.families[..],
             [FontFamilyName::Generic(GenericFamily::SansSerif)]
         );
         assert_eq!(font.weight, FontWeight::NORMAL);
@@ -1180,8 +1318,25 @@ mod tests {
         assert!(Font::from_description("").families.is_empty());
         // A family whose name ends in a style word keeps the rest.
         let font = Font::from_description("Noto Sans Bold");
-        assert_eq!(font.families, [FontFamilyName::Named("Noto Sans".into())]);
+        assert_eq!(
+            font.families[..],
+            [FontFamilyName::Named("Noto Sans".into())]
+        );
         assert_eq!(font.weight, FontWeight::BOLD);
+    }
+
+    #[test]
+    fn a_font_is_written_as_the_description_it_would_be_read_from() {
+        assert_eq!(Font::BODY.to_string(), "11");
+        assert_eq!(Font::HEADING.to_string(), "Bold 11");
+        assert_eq!(Font::LARGE_TITLE.to_string(), "ExtraBold 26");
+        assert_eq!(
+            Font::MONOSPACE.size(9.0).tabular().to_string(),
+            "monospace 9 #tnum=1"
+        );
+        let font = Font::from_description("Noto Sans Semi-Bold Italic 9.5");
+        assert_eq!(font.to_string(), "Noto Sans SemiBold Italic 9.5");
+        assert_eq!(Font::from_description(&font.to_string()), font);
     }
 
     fn sans() -> Font {
@@ -1232,14 +1387,24 @@ mod tests {
 
     #[test]
     fn features_a_description_turns_on_change_the_glyphs() {
+        // A family whose digits are as wide as their shapes unless asked.
+        let proportional = "Adwaita Sans 11";
         let mut typesetter = Typesetter::default();
-        let mut widths = |description: &str| {
-            let font = Font::from_description(description);
-            ["1111", "0000"].map(|digits| typesetter.set(digits, &font, None).width)
+        let widths = |typesetter: &mut Typesetter, font: &Font| {
+            ["1111", "0000"].map(|digits| typesetter.set(digits, font, None).width)
         };
-        let [ones, zeros] = widths("Adwaita Sans 11");
+        let [ones, zeros] = widths(&mut typesetter, &Font::from_description(proportional));
         assert!(ones < zeros - 1.0, "{ones} and {zeros}");
-        let [ones, zeros] = widths("Adwaita Sans 11 #tnum=1");
+        let tabular = Font::from_description(&format!("{proportional} #tnum=1"));
+        let [ones, zeros] = widths(&mut typesetter, &tabular);
+        assert!((ones - zeros).abs() < 1e-3, "{ones} and {zeros}");
+        let tabular = Font::from_description(&format!("{proportional} #zero")).tabular();
+        let [ones, zeros] = widths(&mut typesetter, &tabular);
+        assert!((ones - zeros).abs() < 1e-3, "{ones} and {zeros}");
+        typesetter.follow_session(proportional, 1.0);
+        let [ones, zeros] = widths(&mut typesetter, &Font::BODY);
+        assert!(ones < zeros - 1.0, "{ones} and {zeros}");
+        let [ones, zeros] = widths(&mut typesetter, &Font::BODY.tabular());
         assert!((ones - zeros).abs() < 1e-3, "{ones} and {zeros}");
     }
 
@@ -1504,7 +1669,7 @@ mod tests {
             "a snowflake in its emoji presentation"
         );
         assert!(
-            typesetter.draws("\u{1FAEB}", &Font::from_description("Adwaita Sans 11")),
+            typesetter.draws("\u{1FAEB}", &Font::from_description("Noto Sans 11")),
             "an emoji newer than the typesetter, after a face of text"
         );
         assert!(!typesetter.draws("a\u{10FFFD}", &sans()), "private use");
@@ -1576,7 +1741,7 @@ mod tests {
     #[test]
     fn lines_of_an_editable_are_moved_between_and_ended() {
         let mut typesetter = Typesetter::default();
-        let font = Font::from_description("Adwaita Sans 11");
+        let font = Font::BODY;
         let one = typesetter.editable_in("ab", &font, Some(200.0));
         let lines = typesetter.editable_in("ab\ncd", &font, Some(200.0));
         let (_, first, height) = lines.caret_place(1);

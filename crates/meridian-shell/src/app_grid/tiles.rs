@@ -9,9 +9,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 
 use meridian_toolkit::{
-    Align, DragData, DragPhase, DropData, DropPhase, HEADING_FONT, Insets, Keysym, Side, Spring,
-    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
-    WidgetMotion,
+    Align, DragData, DragPhase, DropData, DropPhase, Font, Insets, Keysym, Side, Spring, View,
+    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
     canvas::{DropShadow, Point},
     entry, grid, icon, label, overlay, paint, row,
     style::{Shadow, Style, Tier},
@@ -30,7 +29,7 @@ const NAME_SPACING: f32 = 8.0;
 /// On home a name has the width of its cell but for this much, before
 /// the next one's, and is set smaller and not bold, as on phones.
 const HOME_NAME_ROOM: f32 = 4.0;
-const HOME_NAME_FONT: &str = "Adwaita Sans 9";
+const HOME_NAME_FONT: Font = Font::SMALL;
 const ICON_MIDDLE: f32 = 63.0;
 const ONTO: f32 = 1.08;
 const MENU_GAP: f32 = 9.0;
@@ -41,7 +40,7 @@ const PREVIEWED: usize = 9;
 const SANDBOX_MARK: &str = "package-x-generic-symbolic";
 const SANDBOX_MARK_SIZE: f32 = 20.0;
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
-const TITLE_FONT: &str = "Adwaita Sans Bold 15.4";
+const TITLE_FONT: Font = Font::HEADING.size(15.4);
 const TITLE_PADDING: Insets = Insets {
     top: 2.0,
     right: 10.0,
@@ -269,7 +268,7 @@ impl Grid {
         } else {
             NameLook {
                 widest: tiles.width() - BUTTON_INSET - 2.0 * BUTTON_PADDING,
-                font: HEADING_FONT,
+                font: Font::HEADING,
                 shadow: style.backdrop.text_shadow,
             }
         }
@@ -359,10 +358,10 @@ impl Grid {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct NameLook {
     widest: f32,
-    font: &'static str,
+    font: Font,
     shadow: Option<Shadow>,
 }
 

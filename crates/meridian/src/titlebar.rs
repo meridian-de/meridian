@@ -6,6 +6,7 @@ use meridian_style::{
     Choices, Color, Scheme, Style, alpha,
     window_buttons::{AT_REST, CIRCLE, FILL, REACH_ACROSS, RIM, ROW, SPACING, UNFOCUSED},
 };
+use meridian_text::Font;
 
 use crate::{
     geometry::{Logical, Point, Rectangle},
@@ -68,7 +69,7 @@ pub type Shown<'a> = (&'a Title, [f32; 4]);
 #[derive(Debug, Clone, PartialEq)]
 struct Written {
     text: String,
-    font: String,
+    font: Font,
     width: f64,
 }
 

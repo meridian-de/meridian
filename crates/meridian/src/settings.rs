@@ -20,6 +20,8 @@ pub use meridian_displays::{eight_bit, hdr_peak};
 use std::time::Duration;
 
 pub use crate::render::text::Hinting;
+use meridian_text::Font;
+
 use crate::{animation::Spring, render::canvas::model::Pace};
 
 /// Everything Meridian follows of the session's settings.
@@ -260,8 +262,7 @@ pub struct Look {
     pub wallpaper: Wallpaper,
     pub dark: bool,
     pub buttons: ButtonLayout,
-    /// A Pango font description.
-    pub title_font: String,
+    pub title_font: Font,
     /// Where the titlebar buttons' icons come from.
     pub icon_theme: String,
     /// What the desktop picks things out in, `0xRRGGBB`.
@@ -284,7 +285,7 @@ impl Default for Look {
             wallpaper: Wallpaper::default(),
             dark: false,
             buttons: ButtonLayout::default(),
-            title_font: "Adwaita Sans Bold 11".to_owned(),
+            title_font: Font::HEADING,
             icon_theme: "Adwaita".to_owned(),
             accent: meridian_accent::NAMED[0].color,
             glass_tint: 0.0,

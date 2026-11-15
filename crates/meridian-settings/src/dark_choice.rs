@@ -69,14 +69,14 @@ impl DarkChoice {
             [
                 (
                     label(gettext("Light"))
-                        .font(meridian_toolkit::HEADING_FONT)
+                        .font(meridian_toolkit::Font::HEADING)
                         .into(),
                     light,
                     shown(false),
                 ),
                 (
                     label(gettext("Dark"))
-                        .font(meridian_toolkit::HEADING_FONT)
+                        .font(meridian_toolkit::Font::HEADING)
                         .into(),
                     night,
                     shown(true),

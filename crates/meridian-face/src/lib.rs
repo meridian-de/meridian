@@ -18,9 +18,9 @@ use gio::prelude::*;
 use meridian_control::{Follower, Keys, Layouts};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Display, Insets, Keysym, Output, Secret, Sender, Spring, Timer, View, Widget,
-    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, avatar,
-    battery,
+    Align, Display, Font, Insets, Keysym, Output, Secret, Sender, Spring, Timer, View, Weight,
+    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
+    avatar, battery,
     canvas::{DropShadow, Point},
     column, empty, grid, icon, label, overlay, paint, password_entry, radio, row, spinner, stack,
 };
@@ -51,15 +51,15 @@ const CORNER_MARGIN: f32 = 24.0;
 const ROUND: f32 = 34.0;
 const DIGIT: f32 = 64.0;
 const DIGIT_GAP: f32 = 12.0;
-const DIGIT_FONT: &str = "Adwaita Sans Light 26";
+const DIGIT_FONT: Font = Font::BODY.weight(Weight::LIGHT).size(26.0);
 const PIN_DOT: f32 = 10.0;
 const SWITCH: f32 = 32.0;
 const ICON: f32 = 16.0;
-const CLOCK_FONT: &str = "Adwaita Sans Light 96px #tnum=1";
-const DATE_FONT: &str = "Adwaita Sans Medium 20px";
-const NAME_FONT: &str = "Adwaita Sans Bold 15";
-const LAYOUT_FONT: &str = "Adwaita Sans Semibold 11";
-const BATTERY_FONT: &str = "Adwaita Sans 11 #tnum=1";
+const CLOCK_FONT: Font = Font::BODY.weight(Weight::LIGHT).pixel_size(96.0).tabular();
+const DATE_FONT: Font = Font::BODY.weight(Weight::MEDIUM).pixel_size(20.0);
+const NAME_FONT: Font = Font::HEADING.size(15.0);
+const LAYOUT_FONT: Font = Font::BODY.weight(Weight::SEMI_BOLD);
+const BATTERY_FONT: Font = Font::BODY.tabular();
 const PEEK: f32 = 0.7;
 const CAPS_LOCK: f32 = 0.3;
 
@@ -493,7 +493,7 @@ impl Face {
     }
 
     fn top<M>(&self, cards: Vec<View<M>>) -> View<M> {
-        let shadowed = |text: &str, font: &str, y: f32, blur: f32, alpha: f32| {
+        let shadowed = |text: &str, font: Font, y: f32, blur: f32, alpha: f32| {
             label(text)
                 .font(font)
                 .align(Align::Center, Align::Start)

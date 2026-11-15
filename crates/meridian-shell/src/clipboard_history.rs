@@ -18,9 +18,9 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Axis, Component, Context, HEADING_FONT, Insets, Keysym, Sender, Surface, View,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column, label, overlay, row, scroll,
-    style::Choices, swatch,
+    Align, App, Axis, Component, Context, Font, Insets, Keysym, Sender, Surface, View, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, column, label, overlay, row, scroll, style::Choices,
+    swatch,
 };
 
 use crate::{
@@ -300,7 +300,7 @@ impl Card {
 
     fn header() -> View<Message> {
         let title = label(gettext("Clipboard"))
-            .font(HEADING_FONT)
+            .font(Font::HEADING)
             .expand_width()
             .align(Align::Start, Align::Center)
             .margin(Insets {
@@ -311,7 +311,7 @@ impl Card {
             });
         let clear = overlay![
             label(gettext("Clear All"))
-                .font(HEADING_FONT)
+                .font(Font::HEADING)
                 .align(Align::Center, Align::Center)
                 .margin(Insets {
                     right: CLEAR_SIDES,

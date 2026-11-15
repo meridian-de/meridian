@@ -2,6 +2,7 @@
 //! back, a list beside what is open in it on a wide window, and what a
 //! page shows when it has nothing to show.
 
+use meridian_text::{Font, Weight};
 use std::rc::Rc;
 
 use meridian_style::{DISABLED, Tier};
@@ -13,10 +14,7 @@ use crate::{
     controls,
     i18n::gettext,
     paint,
-    view::{
-        Align, Axis, Insets, LARGE_TITLE_FONT, Paint, TITLE_FONT, View, Widget, carousel, icon,
-        label, scroll,
-    },
+    view::{Align, Axis, Insets, Paint, View, Widget, carousel, icon, label, scroll},
 };
 
 pub(crate) const CORNER_ROOM: f32 = 8.0;
@@ -43,7 +41,7 @@ pub(crate) const PILL_BOTTOM: f32 = 30.0;
 pub(crate) const PILL_MOST: f32 = 420.0;
 pub(crate) const PILL_ROOM: f32 = 10.0;
 pub(crate) const PILL_SYMBOL: f32 = 18.0;
-const PILL_FONT: &str = "Adwaita Sans SemiBold 9";
+const PILL_FONT: Font = Font::SMALL.weight(Weight::SEMI_BOLD);
 
 /// `stacked` pages shown one over another, the last on top. Each one
 /// pushed has a back button at its top left; it, a finger or the pointer
@@ -98,7 +96,7 @@ pub fn status_page<M>(
             .opacity(0.5)
             .align(Align::Center, Align::Start),
         label(title)
-            .font(TITLE_FONT)
+            .font(Font::TITLE)
             .centered()
             .align(Align::Center, Align::Start),
         ..(!description.is_empty()).then(|| label(description)
@@ -130,7 +128,7 @@ pub fn index_bar<M: 'static>(
         .enumerate()
         .map(|(at, mark)| {
             label(mark.clone())
-                .font(crate::view::SMALL_FONT)
+                .font(Font::SMALL)
                 .align(Align::Center, Align::Center)
                 .min_size(INDEX_WIDTH, INDEX_MARK)
                 .on_press(pick(at))
@@ -174,7 +172,7 @@ pub fn list_section<M: 'static>(
     let title: String = title.into();
     let heading = crate::overlay![
         label(title.clone())
-            .font(crate::view::HEADING_FONT)
+            .font(Font::HEADING)
             .ellipsize()
             .align(Align::Start, Align::Center)
             .margin(Insets {
@@ -198,7 +196,7 @@ pub fn list_section<M: 'static>(
 #[track_caller]
 pub fn large_title<M>(title: impl Into<String>) -> View<M> {
     label(title)
-        .font(LARGE_TITLE_FONT)
+        .font(Font::LARGE_TITLE)
         .ellipsize()
         .align(Align::Start, Align::Center)
         .into()

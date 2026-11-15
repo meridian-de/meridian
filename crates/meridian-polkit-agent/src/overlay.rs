@@ -6,10 +6,10 @@ use std::{cell::Cell, rc::Rc};
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, Component, Context, HEADING_FONT, Insets, KeyboardInteractivity, Keysym, Label,
-    Layer, LayerOptions, Secret, Sender, Spring, Surface, TITLE_FONT, View, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, entry_row, icon, label,
-    layer, overlay, password_entry, row, suffix,
+    Align, Anchor, Component, Context, Font, Insets, KeyboardInteractivity, Keysym, Label, Layer,
+    LayerOptions, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, entry_row, icon, label, layer, overlay,
+    password_entry, row, suffix,
 };
 
 /// Total card width including padding; long text wraps inside this width.
@@ -202,7 +202,7 @@ impl Component for Overlay {
 /// A card's title over it.
 pub fn title<M>(text: impl Into<String>) -> View<M> {
     label(text)
-        .font(TITLE_FONT)
+        .font(Font::TITLE)
         .centered()
         .max_text_width(CONTENT_WIDTH)
         .into()
@@ -216,7 +216,7 @@ pub fn text<M>(text: impl Into<String>) -> Label<M> {
 /// A heading on a card, as a name.
 pub fn heading<M>(text: impl Into<String>) -> View<M> {
     label(text)
-        .font(HEADING_FONT)
+        .font(Font::HEADING)
         .centered()
         .max_text_width(CONTENT_WIDTH)
         .into()

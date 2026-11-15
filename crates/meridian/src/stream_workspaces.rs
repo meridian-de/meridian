@@ -8,6 +8,7 @@
 
 use std::time::Instant;
 
+use meridian_text::Font;
 use wayland_server::{
     Client, DataInit, DisplayHandle, New, Resource, backend::ClientId,
     protocol::wl_surface::WlSurface,
@@ -34,7 +35,7 @@ pub const STREAM_FINGERS: usize = 5;
 /// The most signal bars a stream shows.
 pub const MOST_BARS: u32 = 3;
 const NAME_LENGTH: usize = 64;
-const LOST_TEXT_SCALE: f64 = 1.5;
+const LOST_TEXT_SCALE: f32 = 1.5;
 const LOST_GAP: f64 = 16.0;
 const LOST_BUTTON_HEIGHT: f64 = 38.0;
 const LOST_BUTTON_SIDES: f64 = 26.0;
@@ -273,14 +274,8 @@ fn side_by_side(
     )
 }
 
-fn scaled_font(font: &str, scale: f64) -> String {
-    match font.rsplit_once(' ') {
-        Some((face, size)) => match size.parse::<f64>() {
-            Ok(size) => format!("{face} {}", size * scale),
-            Err(_) => font.to_owned(),
-        },
-        None => font.to_owned(),
-    }
+fn scaled_font(font: &Font, scale: f32) -> Font {
+    font.clone().pixel_size(font.pixels() * scale)
 }
 
 /// What is drawn of a stream apart from its window, by the scene's ids.

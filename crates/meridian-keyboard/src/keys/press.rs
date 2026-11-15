@@ -425,7 +425,7 @@ impl Keys {
         // As wide as the key and a little more, as tall as it again, its
         // bottom half way down the key.
         let preview = label(text)
-            .font(look::font(30))
+            .font(look::font(30.0))
             .align(Align::Center, Align::Center)
             .min_size((width * 1.25).max(48.0).round(), (height * 1.4).round())
             .part(Tier::Menu)
@@ -439,7 +439,7 @@ impl Keys {
 pub(super) fn offering(key: View<Message>, offered: &Offered) -> View<Message> {
     let choices = offered.choices.iter().enumerate().map(|(index, text)| {
         let choice = label(text.clone())
-            .font(look::font(20))
+            .font(look::font(20.0))
             .align(Align::Center, Align::Center)
             .min_size(ACCENT.0, ACCENT.1)
             .margin(Insets::all(ACCENT_MARGIN))

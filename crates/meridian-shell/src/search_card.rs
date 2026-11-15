@@ -21,10 +21,10 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, MenuItem, Output, Paint, Sender, Spring, Surface, View, Widget, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, entry, icon, label,
-    layer, lazy_grid, menu, menu_at, overlay, row, scroll,
+    Align, Anchor, App, Axis, Component, Context, Font, Insets, KeyboardInteractivity, Keysym,
+    Layer, LayerOptions, MenuItem, Output, Paint, Sender, Spring, Surface, View, Widget,
+    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, column, empty, entry,
+    icon, label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
     style::{Choices, Tier},
 };
 
@@ -52,7 +52,7 @@ const RADIUS: f32 = 28.0;
 const FIELD: f32 = 54.0;
 const FIELD_SIDES: f32 = 20.0;
 const FIELD_SPACING: f32 = 14.0;
-const FIELD_FONT: &str = "Adwaita Sans 14.3";
+const FIELD_FONT: Font = Font::BODY.size(14.3);
 const FIELD_SYMBOL: f32 = 16.0;
 const FIELD_SYMBOL_OPACITY: f32 = 0.7;
 const LINE: f32 = 0.1;
@@ -70,7 +70,7 @@ const SYMBOL: f32 = 18.0;
 const SANDBOX_MARK: &str = "package-x-generic-symbolic";
 const SANDBOX_MARK_SIZE: f32 = 12.0;
 const SANDBOX_MARK_SPACING: f32 = 6.0;
-const KIND_FONT: &str = "Adwaita Sans 9.17";
+const KIND_FONT: Font = Font::BODY.size(9.17);
 const KIND_OPACITY: f32 = 0.7;
 const NONE_OPACITY: f32 = 0.6;
 

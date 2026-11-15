@@ -44,14 +44,13 @@ struct Setting {
 }
 
 impl Typesetter {
-    /// `text` in the font `description` names, a line for each of its
-    /// lines, each cut short with an ellipsis where wider than `width`.
-    pub fn set(&self, text: &str, description: &str, width: Option<f64>) -> Text {
+    /// `text` in `font`, a line for each of its lines, each cut short with
+    /// an ellipsis where wider than `width`.
+    pub fn set(&self, text: &str, font: &Font, width: Option<f64>) -> Text {
         let setting = &mut *self.0.borrow_mut();
-        let font = Font::from_description(description);
         let set = setting
             .typesetter
-            .set(text, &font, width.map(|width| width as f32));
+            .set(text, font, width.map(|width| width as f32));
         setting.faces.retain(|_, face| face.strong_count() > 0);
         let runs = set
             .runs

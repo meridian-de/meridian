@@ -409,7 +409,7 @@ impl Page for ControlCenter {
                     "It shows as on while that command exits with 0, and the first line it \
                      prints shows under the title.",
                 ))
-                .font(meridian_toolkit::SMALL_FONT)
+                .font(meridian_toolkit::Font::SMALL)
                 .wrap()
                 .opacity(DIM)
                 .align(Align::Start, Align::Start)

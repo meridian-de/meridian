@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Insets, SMALL_FONT, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    Align, Font, Insets, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, card_slider, column, gio_icon, icon, label, overlay, paint, row, style::Style,
     symbol,
 };
@@ -188,7 +188,7 @@ impl Bars {
         };
         let named = |name: &str| {
             label(self.display_title(name))
-                .font(SMALL_FONT)
+                .font(Font::SMALL)
                 .ellipsize()
                 .align(Align::Start, Align::Center)
         };
@@ -336,7 +336,7 @@ impl Bars {
                         .align(Align::Center, Align::Center),
                     column![
                         label(name)
-                            .font(SMALL_FONT)
+                            .font(Font::SMALL)
                             .ellipsize()
                             .align(Align::Start, Align::Center),
                         self.slider(slider, value, top.max(volume)),

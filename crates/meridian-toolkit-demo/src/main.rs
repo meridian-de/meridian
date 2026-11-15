@@ -4,8 +4,8 @@
 mod pages;
 
 use meridian_toolkit::{
-    About, Align, Answer, AppWindow, AppWindowMessage, Body, Component, Context, Display, Insets,
-    PillAction, Program, Secret, Sender, Sorted, Surface, TITLE_FONT, View, Widget, WidgetInput,
+    About, Align, Answer, AppWindow, AppWindowMessage, Body, Component, Context, Display, Font,
+    Insets, PillAction, Program, Secret, Sender, Sorted, Surface, View, Widget, WidgetInput,
     WidgetLayout, WidgetLook, WindowOptions, alert, button, column, dialog, icon, icon_button,
     label, overlay, scrim, sidebar, sidebar_item, sidebar_title, toast,
 };
@@ -252,7 +252,7 @@ impl Demo {
         column![
             icon(self.open.icon(), 64.0).align(Align::Center, Align::Start),
             label(self.open.title())
-                .font(TITLE_FONT)
+                .font(Font::TITLE)
                 .align(Align::Center, Align::Start),
             label(kind)
                 .wrap()

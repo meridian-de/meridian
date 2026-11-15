@@ -1460,7 +1460,7 @@ impl Text {
             } else {
                 1.0
             };
-            *font = font.clone().at(largest * wide.min(1.0));
+            *font = font.clone().pixel_size(largest * wide.min(1.0));
             typesetter.set(&label.text, font, None)
         })
     }
@@ -1589,7 +1589,7 @@ impl Text {
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "layout on whole pixels gives exact sizes")]
 mod tests {
-    use meridian_text::Typesetter;
+    use meridian_text::{Font, Typesetter};
 
     use crate::{
         Widget, WidgetInput, WidgetLayout,
@@ -2573,8 +2573,7 @@ mod tests {
         let middle = last(label(text).ellipsize_in_middle().into(), natural / 2.0);
         let end = last(label(text).ellipsize().into(), natural / 2.0);
         let ends_in = |cut: &str| {
-            let font = meridian_text::Font::from_description(crate::DEFAULT_FONT);
-            let set = Typesetter::default().set(cut, &font, None);
+            let set = Typesetter::default().set(cut, &Font::BODY, None);
             set.runs.last()?.glyphs.last().map(|glyph| glyph.id)
         };
         assert_eq!(middle, ends_in("f"));
@@ -2663,7 +2662,7 @@ mod tests {
             let (width, _) = node.measure(Axis::Across, None, &mut typesetter);
             let (height, _) = node.measure(Axis::Down, None, &mut typesetter);
             match &node.shown {
-                crate::tree::Shown::Label(text) => (text.font.size(), width, height),
+                crate::tree::Shown::Label(text) => (text.font.pixels(), width, height),
                 _ => unreachable!("a label"),
             }
         };

@@ -84,6 +84,7 @@ pub use menu::{
 pub use meridian_canvas as canvas;
 pub use meridian_motion::Spring;
 pub use meridian_style as style;
+pub use meridian_text::{Font, Weight};
 pub use navigation::{
     Crumb, PillAction, action_pill, capsule, index_bar, large_title, list_section, navigation,
     path_bar, status_page, tab_bar, view_switcher,
@@ -107,14 +108,13 @@ pub use surface::{
 };
 pub use table::{Sorted, TableColumn, table};
 pub use view::{
-    Align, Axis, BoxShadow, Cursor, DEFAULT_FONT, Drag, DragData, DragPhase, DragPreview, DropData,
-    DropEvent, DropPhase, Fill, Finger, Glass, HEADING_FONT, Insets, IntoView, Key, Keystroke,
-    Keysym, LARGE_TITLE_FONT, Length, Modifiers, Paint, Phase, Placed, Pose, Pulled, SMALL_FONT,
-    Secret, Segment, Side, Swipe, TITLE_FONT, Touch, Trace, View, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, WindowControl, carousel,
-    centered_row, column, columns, empty, entry, gio_icon, grid, icon, image, image_part,
-    into_view, label, lazy_grid, marquee, memo, overlay, password_entry, path, picture, responsive,
-    row, scroll, spinner, stack, themed_icon, with_style,
+    Align, Axis, BoxShadow, Cursor, Drag, DragData, DragPhase, DragPreview, DropData, DropEvent,
+    DropPhase, Fill, Finger, Glass, Insets, IntoView, Key, Keystroke, Keysym, Length, Modifiers,
+    Paint, Phase, Placed, Pose, Pulled, Secret, Segment, Side, Swipe, Touch, Trace, View, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
+    WindowControl, carousel, centered_row, column, columns, empty, entry, gio_icon, grid, icon,
+    image, image_part, into_view, label, lazy_grid, marquee, memo, overlay, password_entry, path,
+    picture, responsive, row, scroll, spinner, stack, themed_icon, with_style,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
 pub use widgets::{

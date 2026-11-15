@@ -10,8 +10,8 @@
 use meridian_i18n::gettext;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
-    Align, Anchor, Axis, Insets, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Pose,
-    Surface, Swipe, View, Widget, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
+    Align, Anchor, Axis, Font, Insets, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output,
+    Pose, Surface, Swipe, View, Widget, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial,
     WidgetMotion,
     canvas::{Driver, Point},
     column, empty, label, layer, overlay, row, scroll,
@@ -29,7 +29,7 @@ use crate::{
 };
 
 const NAMESPACE: &str = "control-center";
-const NONE_FONT: &str = "Adwaita Sans 11";
+const NONE_FONT: Font = Font::BODY;
 const NONE_OPACITY: f32 = 0.6;
 
 impl Bars {

@@ -13,9 +13,9 @@ use std::{collections::HashMap, time::Duration};
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Drag, DragPhase, Insets, Placed, Spring, Timer, View, Widget, WidgetAccess, WidgetInput,
-    WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, empty, label, overlay, paint, row,
-    style::Style, symbol,
+    Align, Drag, DragPhase, Font, Insets, Placed, Spring, Timer, View, Weight, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, empty,
+    label, overlay, paint, row, style::Style, symbol,
 };
 
 use super::{
@@ -36,7 +36,7 @@ const BADGE_AWAY: f32 = 0.5;
 const BADGE_FADE: Spring = Spring::QUICK;
 const PILL: f32 = 26.0;
 const PILL_SIDES: f32 = 12.0;
-const PILL_FONT: &str = "Adwaita Sans Medium 10.83";
+const PILL_FONT: Font = Font::BODY.weight(Weight::MEDIUM).size(10.83);
 const PILLS_SPACING: f32 = 7.0;
 const PILLS_ABOVE: f32 = 10.0;
 /// How small each is at the seam, before they split.

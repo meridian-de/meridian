@@ -11,8 +11,8 @@ use meridian_face::look::{DIM, card};
 use meridian_i18n::gettext;
 use meridian_media::{Players, Playing};
 use meridian_toolkit::{
-    Align, Display, KeptPicture, Sender, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
-    WidgetMaterial, column, icon, label, overlay, picture, row,
+    Align, Display, Font, KeptPicture, Sender, View, WidgetAccess, WidgetInput, WidgetLayout,
+    WidgetLook, WidgetMaterial, column, icon, label, overlay, picture, row,
 };
 
 const COVER_SIZE: f32 = 48.0;
@@ -20,7 +20,6 @@ const COVER_RADIUS: f32 = 8.0;
 const NO_COVER: &str = "audio-x-generic-symbolic";
 const ABOUT_WIDTH: f32 = 200.0;
 const BUTTON: f32 = 34.0;
-const HEADING_FONT: &str = "Adwaita Sans Bold 11";
 
 /// What the players and the card tell the lock.
 #[derive(Debug, Clone)]
@@ -145,7 +144,7 @@ impl Media {
         };
         let mut about = vec![
             label(&playing.title)
-                .font(HEADING_FONT)
+                .font(Font::HEADING)
                 .ellipsize()
                 .max_text_width(ABOUT_WIDTH)
                 .align(Align::Start, Align::Center),

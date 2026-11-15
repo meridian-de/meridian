@@ -195,7 +195,7 @@ impl ScreenTime {
                 column![
                     overlay![bar].min_size(0.0, TALLEST),
                     label(weekday(&today, back))
-                        .font(meridian_toolkit::SMALL_FONT)
+                        .font(meridian_toolkit::Font::SMALL)
                         .opacity(DIM)
                         .align(Align::Center, Align::Center),
                 ]

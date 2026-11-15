@@ -4,8 +4,8 @@
 
 use meridian_i18n::gettext_noop;
 use meridian_toolkit::{
-    Align, Image, Paint, Segment, Trace, View, WidgetLayout, WidgetLook, canvas::Color, empty,
-    image_part, label, overlay, path,
+    Align, Font, Image, Paint, Segment, Trace, View, WidgetLayout, WidgetLook, canvas::Color,
+    empty, image_part, label, overlay, path,
 };
 
 pub const COLORS: [(&str, Color); 5] = [
@@ -297,7 +297,7 @@ impl Mark {
                 let (x, y) = at(*from);
                 placed(
                     label(text.clone())
-                        .font(format!("Sans Bold {size}px"))
+                        .font(Font::HEADING.pixel_size(*size))
                         .color(*color),
                     x,
                     y,
@@ -314,7 +314,7 @@ impl Mark {
                 placed(
                     overlay![
                         label(number.to_string())
-                            .font(format!("Sans Bold {radius}px"))
+                            .font(Font::HEADING.pixel_size(*radius))
                             .color(on(*color))
                             .align(Align::Center, Align::Center)
                     ]
@@ -423,7 +423,7 @@ pub fn icon<M>(brush: Brush, color: Color) -> View<M> {
         Brush::Text => {
             return overlay![
                 label("A")
-                    .font("Sans Bold 14px")
+                    .font(Font::HEADING.pixel_size(14.0))
                     .color(color)
                     .align(Align::Center, Align::Center)
             ]

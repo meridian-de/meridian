@@ -7,8 +7,8 @@ use std::{rc::Rc, time::Duration};
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, HEADING_FONT, Insets, SMALL_FONT, Timer, View, Widget, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, column, grid, label, menu_card, overlay, scroll, style::DIM,
+    Align, Axis, Font, Insets, Timer, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, column, grid, label, menu_card, overlay, scroll, style::DIM,
 };
 
 use super::{Message, Row, STACK_KEY, items::Item, menus::Choice};
@@ -207,7 +207,7 @@ impl Row {
     pub(super) fn folder_grid(&self, item: &Item) -> Option<View<Message>> {
         let folder = self.folders.get(&item.key)?;
         let title = label(item.name.clone())
-            .font(HEADING_FONT)
+            .font(Font::HEADING)
             .align(Align::Start, Align::Center)
             .margin(TITLE_MARGIN);
         let newest = &folder.read.newest;
@@ -233,7 +233,7 @@ impl Row {
         };
         let open = overlay![
             label(gettext("Open Folder"))
-                .font(HEADING_FONT)
+                .font(Font::HEADING)
                 .align(Align::Center, Align::Center)
         ]
         .min_size(0.0, OPEN_BUTTON)
@@ -261,7 +261,7 @@ impl Row {
             )
         };
         let name = label(info.display_name().to_string())
-            .font(SMALL_FONT)
+            .font(Font::SMALL)
             .ellipsize_in_middle()
             .max_text_width(NAME_WIDTH)
             .align(Align::Center, Align::Center)

@@ -233,7 +233,7 @@ impl Page for About {
             })
             .align(Align::Center, Align::Center),
             label("Meridian")
-                .font(meridian_toolkit::TITLE_FONT)
+                .font(meridian_toolkit::Font::TITLE)
                 .align(Align::Center, Align::Center),
             label(VERSION)
                 .opacity(meridian_toolkit::style::DIM)

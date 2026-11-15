@@ -27,8 +27,8 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{Modem, State, Technology};
 use meridian_tailscale::Tailnet;
 use meridian_toolkit::{
-    Align, Sender, Timer, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetMotion, label, row,
-    style::Style, switch, symbol,
+    Align, Font, Sender, Timer, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetMotion, label,
+    row, style::Style, switch, symbol,
 };
 
 use super::{
@@ -89,7 +89,7 @@ const MOBILE_SIGNAL_ICONS: [&str; 5] = [
 ];
 /// The letters before a modem's bars, small so that they take little of
 /// the bar, and how far they are from the bars.
-const LETTERS_FONT: &str = "Adwaita Sans Bold 7";
+const LETTERS_FONT: Font = Font::HEADING.size(7.0);
 const LETTERS_SPACING: f32 = 1.0;
 
 #[derive(Debug, Clone, PartialEq)]

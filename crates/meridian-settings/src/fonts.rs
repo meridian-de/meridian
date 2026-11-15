@@ -242,7 +242,7 @@ impl Page for Fonts {
                 overlay![
                     row![
                         label(family.clone())
-                            .font(format!("{family} 11"))
+                            .font(Font::BODY.family(&family))
                             .ellipsize()
                             .align(Align::Start, Align::Center)
                             .expand_width(),
@@ -367,7 +367,7 @@ fn font_row(settings: &gio::Settings, key: &'static str, title: String) -> View<
         "",
         [],
         [label(shown)
-            .font(description)
+            .font(Font::from_description(&description))
             .ellipsize()
             .max_width(260.0)
             .into()],

@@ -7,8 +7,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::*;
 use meridian_toolkit::{
-    Align, App, Component, Context, DEFAULT_FONT, Insets, Sender, Surface, View, WidgetInput,
-    WidgetLayout, WidgetLook, canvas::Color, column, label, row, style::Choices, swatch,
+    Align, App, Component, Context, Font, Insets, Sender, Surface, View, WidgetInput, WidgetLayout,
+    WidgetLook, canvas::Color, column, label, row, style::Choices, swatch,
 };
 
 use crate::{
@@ -24,7 +24,7 @@ const SWATCH_RADIUS: f32 = 14.0;
 const SWATCH_GAP: f32 = 8.0;
 /// A notation's name: its font, how faint, how wide at least, and how far
 /// from what it names.
-const NOTATION_FONT: &str = "Adwaita Sans Bold 9.17";
+const NOTATION_FONT: Font = Font::HEADING.size(9.17);
 const NOTATION_OPACITY: f32 = 0.6;
 const NOTATION_WIDTH: f32 = 56.0;
 const NOTATION_GAP: f32 = 12.0;
@@ -166,7 +166,6 @@ impl Component for Card {
         let Some(open) = &self.open else {
             return Vec::new();
         };
-        let written_font = format!("{DEFAULT_FONT} #tnum=1");
         let rows = NOTATIONS.iter().zip(&open.picked.written).enumerate().map(
             |(index, ((notation, _), written))| {
                 let shown = row![
@@ -180,7 +179,7 @@ impl Component for Card {
                             ..Insets::default()
                         }),
                     label(written.clone())
-                        .font(written_font.clone())
+                        .font(Font::BODY.tabular())
                         .ellipsize()
                         .expand_width()
                         .align(Align::Start, Align::Center),

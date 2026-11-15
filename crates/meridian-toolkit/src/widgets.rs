@@ -5,6 +5,7 @@
 use std::{hash::Hash, ops::Range};
 
 use meridian_motion::Spring;
+use meridian_text::Font;
 
 use crate::{
     entry::Secret,
@@ -253,8 +254,8 @@ impl<M> Stack<M> {
 }
 
 impl<M> Label<M> {
-    /// Its font, as the session's settings describe fonts.
-    pub fn font(self, font: impl Into<String>) -> Self {
+    /// Its font, [`Font::BODY`] unless given.
+    pub fn font(self, font: Font) -> Self {
         Self(self.0.font(font))
     }
 
@@ -328,8 +329,8 @@ impl<M> Icon<M> {
 }
 
 impl<M> Entry<M> {
-    /// The font of its text, as the session's settings describe fonts.
-    pub fn font(self, font: impl Into<String>) -> Self {
+    /// The font of its text, [`Font::BODY`] unless given.
+    pub fn font(self, font: Font) -> Self {
         Self(self.0.font(font))
     }
 

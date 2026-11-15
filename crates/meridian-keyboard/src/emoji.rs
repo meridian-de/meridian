@@ -38,7 +38,7 @@ impl EmojiPage {
     pub fn show(&mut self) {
         let groups = self
             .groups
-            .get_or_insert_with(|| meridian_emoji::read_drawn_in(&font(28)));
+            .get_or_insert_with(|| meridian_emoji::read_drawn_in(&font(28.0)));
         let recent = meridian_emoji::recent();
         let mut starts = Vec::new();
         let mut list = Vec::new();
@@ -71,7 +71,7 @@ impl EmojiPage {
         let emoji = Rc::clone(&self.list);
         let cells = lazy_grid(COLUMNS.0, self.list.len(), (CELL, CELL), move |index| {
             label(emoji[index].clone())
-                .font(font(28))
+                .font(font(28.0))
                 .align(Align::Center, Align::Center)
                 .on_press(Message::Emoji(emoji[index].clone()))
         })

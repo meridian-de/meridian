@@ -31,9 +31,9 @@ use gio::prelude::*;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Charge, Drag, Insets, Keysym, Placed, Sender, Side, Spring, Timer, Tint, View, Widget,
-    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion, battery,
-    column, empty, icon, label, overlay, paint, row,
+    Align, Charge, Drag, Font, Insets, Keysym, Placed, Sender, Side, Spring, Timer, Tint, View,
+    Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, WidgetMotion,
+    battery, column, empty, icon, label, overlay, paint, row,
     style::{Style, Tier},
     symbol,
 };
@@ -78,7 +78,7 @@ pub(crate) const CARD_ACROSS: f32 = 380.0;
 pub(crate) const CARD_RADIUS: f32 = 32.0;
 const SPACING: f32 = 10.0;
 const TOP_SPACING: f32 = 7.0;
-const BATTERY_FONT: &str = "Adwaita Sans 11.25";
+const BATTERY_FONT: Font = Font::BODY.size(11.25);
 const BATTERY_OPACITY: f32 = 0.8;
 const BATTERY_SIDES: f32 = 12.0;
 const INDICATOR_SPACING: f32 = 8.0;

@@ -16,6 +16,7 @@ use std::{
 use meridian_canvas::{Color, Contrast, Driver, DropShadow, Filter, Point, Sine};
 use meridian_motion::Spring;
 use meridian_style::{Style, Tier};
+use meridian_text::Font;
 pub use xkbcommon::xkb::Keysym;
 
 pub use crate::entry::Secret;
@@ -581,7 +582,7 @@ impl Slide {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Label {
     pub(crate) text: String,
-    pub(crate) font: String,
+    pub(crate) font: Font,
     pub(crate) color: Option<Paint>,
     pub(crate) ellipsize: bool,
     pub(crate) in_middle: bool,
@@ -853,7 +854,7 @@ pub(crate) struct Entry {
     pub(crate) revealed: bool,
     pub(crate) placeholder: String,
     pub(crate) digits: bool,
-    pub(crate) font: String,
+    pub(crate) font: Font,
     pub(crate) color: Option<Paint>,
     pub(crate) centred: bool,
     pub(crate) lines: bool,
@@ -1209,17 +1210,6 @@ pub struct View<M> {
 
 pub(crate) type Styling = Box<dyn FnOnce(&mut Look, &Style)>;
 
-/// The font views' text is set in when none is given.
-pub const DEFAULT_FONT: &str = "Adwaita Sans 11";
-/// What heads a part, as a name under a picture.
-pub const HEADING_FONT: &str = "Adwaita Sans Bold 11";
-/// A dialog's title.
-pub const TITLE_FONT: &str = "Adwaita Sans ExtraBold 15";
-/// The large title at the top of an app's first page.
-pub const LARGE_TITLE_FONT: &str = "Adwaita Sans ExtraBold 26";
-/// What goes smaller over or under what matters more.
-pub const SMALL_FONT: &str = "Adwaita Sans 9";
-
 #[track_caller]
 fn view<M>(kind: Kind<M>) -> View<M> {
     View {
@@ -1285,7 +1275,7 @@ pub fn overlay<M>(children: impl IntoIterator<Item = impl IntoView<M>>) -> View<
 pub fn label<M>(text: impl Into<String>) -> widgets::Label<M> {
     widgets::Label(view(Kind::Label(Label {
         text: text.into(),
-        font: DEFAULT_FONT.to_owned(),
+        font: Font::BODY,
         color: None,
         ellipsize: false,
         in_middle: false,
@@ -1308,7 +1298,7 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
         revealed: false,
         placeholder: String::new(),
         digits: false,
-        font: DEFAULT_FONT.to_owned(),
+        font: Font::BODY,
         color: None,
         centred: false,
         lines: false,
@@ -1325,7 +1315,7 @@ pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
         revealed: false,
         placeholder: String::new(),
         digits: false,
-        font: DEFAULT_FONT.to_owned(),
+        font: Font::BODY,
         color: None,
         centred: false,
         lines: false,
@@ -1777,10 +1767,10 @@ impl<M> View<M> {
     }
 
     #[must_use]
-    pub(crate) fn font(mut self, font: impl Into<String>) -> Self {
+    pub(crate) fn font(mut self, font: Font) -> Self {
         match &mut self.kind {
-            Kind::Label(label) => label.font = font.into(),
-            Kind::Entry(entry) => entry.font = font.into(),
+            Kind::Label(label) => label.font = font,
+            Kind::Entry(entry) => entry.font = font,
             _ => {}
         }
         self

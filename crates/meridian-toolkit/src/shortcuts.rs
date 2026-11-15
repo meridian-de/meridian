@@ -2,6 +2,7 @@
 //! shortcuts listed in a dialog.
 
 use meridian_canvas::Point;
+use meridian_text::Font;
 
 use crate::{
     WidgetLayout, WidgetLook, accelerator,
@@ -16,7 +17,7 @@ use crate::{
 
 const KEYCAP: f32 = 28.0;
 const KEYCAP_SIDES: f32 = 6.0;
-const KEYCAP_FONT: &str = "Adwaita Sans 10";
+const KEYCAP_FONT: Font = Font::BODY.size(10.0);
 const KEYCAP_RADIUS: f32 = 6.0;
 const SHORTCUTS_WIDTH: f32 = 520.0;
 const SECTION_SPACING: f32 = 24.0;

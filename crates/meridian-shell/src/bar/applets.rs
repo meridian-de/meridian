@@ -8,8 +8,8 @@ use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Anchor, Insets, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING, MenuItem,
-    Output, Side, Spring, Surface, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
+    Align, Anchor, Font, Insets, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING,
+    MenuItem, Output, Side, Spring, Surface, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMaterial, WidgetMotion, empty, icon, label, layer, menu, menu_card, overlay,
     paint, row, style::Style,
 };
@@ -17,7 +17,7 @@ use meridian_toolkit::{
 use super::{Bars, Message, Spot, dots, privacy::is_streamed};
 use crate::{apps, edge::Look, now_playing, program, search_card, session, system_monitor};
 
-pub(super) const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
+pub(super) const FONT: Font = Font::HEADING.tabular();
 /// The room around a button of the bar, which is as tall as the rest.
 pub(super) const BUTTON_MARGIN: Insets = Insets {
     top: 4.0,
@@ -502,7 +502,7 @@ impl Bars {
         instance: &str,
     ) -> Option<View<Message>> {
         let choice = self.monitors.get(instance)?;
-        let readout = system_monitor::readout(style, choice, &self.shell.monitor.history(), FONT);
+        let readout = system_monitor::readout(style, choice, &self.shell.monitor.history(), &FONT);
         let button = self.button(on_glass, spot, readout, PROGRAM_SIDES);
         let card = || {
             let history = self.shell.monitor.history();

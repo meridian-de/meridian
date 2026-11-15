@@ -4,6 +4,7 @@
 //! while either file differs from what the code holds; run it with
 //! `MERIDIAN_HIG_WRITE=1` to write them again.
 
+use meridian_text::Font;
 use std::{fmt::Write as _, fs, path::Path};
 
 use meridian_motion::{SHAKE, SPRING_LOADING, Spring};
@@ -11,8 +12,6 @@ use meridian_style::{
     AVATARS, Choices, Color, DIM, DISABLED, Scheme, Shadow, Style, Tier, WINDOW_RADIUS,
     WindowShadow,
 };
-
-use crate::{DEFAULT_FONT, HEADING_FONT, LARGE_TITLE_FONT, SMALL_FONT, TITLE_FONT};
 
 const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/hig/src");
 
@@ -876,17 +875,26 @@ fn glass(cited: &mut Cited, light: &Style, dark: &Style) {
 
 fn type_and_motion(cited: &mut Cited) {
     let fonts = [
-        ("Body text", DEFAULT_FONT),
-        ("Headings, a group's title", HEADING_FONT),
-        ("A page's or a card's title", TITLE_FONT),
-        ("A root page's large title", LARGE_TITLE_FONT),
-        ("Captions, a row's subtitle", SMALL_FONT),
+        ("Body text", Font::BODY),
+        ("Headings, a group's title", Font::HEADING),
+        ("A page's or a card's title", Font::TITLE),
+        ("A root page's large title", Font::LARGE_TITLE),
+        ("Captions, a row's subtitle", Font::SMALL),
     ];
     let fonts: Vec<Vec<String>> = fonts
         .into_iter()
-        .map(|(use_, font)| vec![use_.to_owned(), font.to_owned()])
+        .map(|(use_, font)| {
+            // A description leaves the regular weight unwritten.
+            let written = font.to_string();
+            let written = if written.starts_with(|c: char| c.is_ascii_digit()) {
+                format!("Regular {written}")
+            } else {
+                written
+            };
+            vec![use_.to_owned(), written]
+        })
         .collect();
-    cited.table("fonts", &["Text", "Font"], &fonts);
+    cited.table("fonts", &["Text", "Weight and size"], &fonts);
     let springs = [
         (
             "Quick",

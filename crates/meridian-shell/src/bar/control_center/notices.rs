@@ -15,7 +15,7 @@ use std::{
 
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
-    Align, Axis, DragPhase, Insets, Spring, Timer, View, Widget, WidgetLayout, WidgetLook,
+    Align, Axis, DragPhase, Font, Insets, Spring, Timer, View, Widget, WidgetLayout, WidgetLook,
     WidgetMotion, column, label, overlay, row, scroll, style::Style,
 };
 
@@ -28,7 +28,6 @@ use crate::{
 };
 
 const ROW_SPACING: f32 = 7.0;
-const HEADING_FONT: &str = "Adwaita Sans Bold 11";
 const HEADING_ABOVE: f32 = 7.0;
 const GLIDE: Spring = Spring::SWIFT;
 /// How long after the one above it each row starts sliding out for Clear
@@ -213,7 +212,7 @@ impl Bars {
         }
         let heading = row![
             label(gettext("Notifications"))
-                .font(HEADING_FONT)
+                .font(Font::HEADING)
                 .expand_width()
                 .align(Align::Start, Align::Center),
             pill(&gettext("Clear All"), PILL, heard(Heard::Clear)),

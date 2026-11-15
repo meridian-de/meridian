@@ -11,9 +11,10 @@ use meridian_testing::{
 use meridian_toolkit::meridian::{LayerTold, OutputPictures};
 use meridian_toolkit::{
     Align, Anchor, App, Axis, BoxShadow, Component, Context, CopyError, Display, Drag, DragData,
-    DragPhase, Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels,
-    Placed, Secret, Sender, SessionLock, Side, Spring, Surface, Task, Timer, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, WindowControl, WindowOptions, WindowState,
+    DragPhase, Font, Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output,
+    Pixels, Placed, Secret, Sender, SessionLock, Side, Spring, Surface, Task, Timer, Widget,
+    WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, WindowControl,
+    WindowOptions, WindowState,
     canvas::Point,
     carousel, column, copy, empty, entry, grid, icon, image, image_part, label, layer,
     layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture, row,
@@ -5078,7 +5079,7 @@ impl Component for Sample {
             ..WindowOptions::default()
         };
         let content = column![
-            label("Drawn the same").font("Adwaita Sans Bold 11"),
+            label("Drawn the same").font(Font::HEADING),
             row![
                 icon("window-close-symbolic", 16.0),
                 empty().background(BLUE).radius(8.0).min_size(80.0, 60.0),

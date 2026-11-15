@@ -1235,7 +1235,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
         ),
         Kind::Label(label) => (
             Shown::Label(Box::new(Text {
-                font: Font::from_description(&label.font),
+                font: label.font.clone(),
                 label,
                 whole: None,
                 fitted: None,
@@ -1243,12 +1243,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             Vec::new(),
         ),
         Kind::Entry(entry) => {
-            let mut field = Field::new(
-                entry.text,
-                entry.secret,
-                entry.placeholder,
-                Font::from_description(&entry.font),
-            );
+            let mut field = Field::new(entry.text, entry.secret, entry.placeholder, entry.font);
             field.color = entry.color;
             field.revealed = entry.revealed;
             field.digits = entry.digits;

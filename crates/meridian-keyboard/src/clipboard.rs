@@ -101,7 +101,7 @@ impl ClipboardPage {
                 let shown: String = text.trim().chars().take(SHOWN_CHARS).collect();
                 overlay![
                     label(shown)
-                        .font(font(15))
+                        .font(font(15.0))
                         .max_lines(SHOWN_LINES)
                         .ellipsize()
                         .margin(ENTRY_PADDING)
@@ -117,7 +117,7 @@ impl ClipboardPage {
         };
         let clear = overlay![
             label(gettext("Clear All"))
-                .font(font(15))
+                .font(font(15.0))
                 .align(Align::Center, Align::Center)
         ]
         .margin(Insets::all(KEY_MARGIN))

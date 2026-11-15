@@ -10,14 +10,14 @@ use meridian_i18n::gettext;
 use meridian_phone::{Call, Following, Phone, State, Status};
 use meridian_records::Records;
 use meridian_toolkit::{
-    Align, Button, Sender, Timer, View, WidgetInput, WidgetLayout, WidgetLook, avatar, column,
-    icon_button, label, row,
+    Align, Button, Font, Sender, Timer, View, WidgetInput, WidgetLayout, WidgetLook, avatar,
+    column, icon_button, label, row,
 };
 
 const AVATAR: f32 = 64.0;
 const BUTTON: f32 = 56.0;
 const KEY: f32 = 52.0;
-const NAME_FONT: &str = "Adwaita Sans Bold 17";
+const NAME_FONT: Font = Font::HEADING.size(17.0);
 const KEYS: [char; 12] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 
 /// What the phone and the card tell the lock.

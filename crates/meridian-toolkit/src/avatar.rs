@@ -1,6 +1,7 @@
 //! Who someone is, as a round picture: theirs, or the initials of their
 //! name on colors the name picks.
 
+use meridian_text::Font;
 use std::path::Path;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
@@ -8,7 +9,7 @@ use meridian_style::AVATARS;
 
 use crate::view::{Align, Fill, Length, View, WidgetLayout, WidgetLook, icon, label, picture};
 
-const INITIALS_FONT: &str = "Adwaita Sans Bold";
+const INITIALS_FONT: Font = Font::HEADING.size(10.0);
 
 /// Someone `size` across: their picture in the file at `picture` when
 /// there is one, else the initials of `name`, or a figure without any, on

@@ -452,7 +452,7 @@ impl Sound {
             let balance = self.slid(Slid::Balance, self.cached("Balance").unwrap_or(0.0));
             let side = |text: String| {
                 label(text)
-                    .font(meridian_toolkit::SMALL_FONT)
+                    .font(meridian_toolkit::Font::SMALL)
                     .opacity(DIM)
                     .align(Align::Center, Align::Center)
             };
@@ -790,7 +790,7 @@ impl Sound {
                         .opacity(0.5)
                         .align(Align::Center, Align::Center),
                     label(gettext("No Apps Playing or Recording"))
-                        .font(meridian_toolkit::TITLE_FONT)
+                        .font(meridian_toolkit::Font::TITLE)
                         .wrap()
                         .centered(),
                 ]

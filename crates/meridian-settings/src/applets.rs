@@ -1822,7 +1822,7 @@ pub fn flat_button(
     if let Some(text) = text {
         content.push(
             label(text)
-                .font(meridian_toolkit::HEADING_FONT)
+                .font(meridian_toolkit::Font::HEADING)
                 .align(Align::Center, Align::Center)
                 .into(),
         );

@@ -807,7 +807,7 @@ impl Settings {
                 scroll(
                     Axis::Down,
                     label(listing.clone())
-                        .font("Monospace 9")
+                        .font(meridian_toolkit::Font::MONOSPACE.size(9.0))
                         .wrap()
                         .align(Align::Start, Align::Start),
                 )

@@ -4,6 +4,7 @@
 //! window's own buttons, a main menu with the app's keyboard shortcuts and
 //! its about dialog, and the keys that close it.
 
+use meridian_text::Font;
 use std::{
     cell::{Cell, RefCell},
     hash::Hash,
@@ -29,8 +30,8 @@ use crate::{
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
     view::{
-        Align, Axis, Fill, Insets, Keystroke, Paint, Placed, Side, TITLE_FONT, View, Widget, empty,
-        label, scroll,
+        Align, Axis, Fill, Insets, Keystroke, Paint, Placed, Side, View, Widget, empty, label,
+        scroll,
     },
     window_buttons::window_buttons,
 };
@@ -716,7 +717,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         };
         let under = self.window.title_under.as_ref() == Some(&title);
         let title = label(title)
-            .font(TITLE_FONT)
+            .font(Font::TITLE)
             .ellipsize()
             .align(Align::Start, Align::Center);
         if !large {

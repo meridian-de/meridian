@@ -11,10 +11,10 @@ use std::{
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, App, Component, Context, DEFAULT_FONT, Display, Insets, KeyboardInteractivity,
-    Keysym, Layer, LayerOptions, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess,
-    WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, button, column, entry, icon, label,
-    layer, overlay, password_entry, row,
+    Align, Anchor, App, Component, Context, Display, Font, Insets, KeyboardInteractivity, Keysym,
+    Layer, LayerOptions, Secret, Sender, Spring, Surface, View, Widget, WidgetAccess, WidgetInput,
+    WidgetLayout, WidgetLook, WidgetMaterial, button, column, entry, icon, label, layer, overlay,
+    password_entry, row,
     style::{Choices, Tier},
 };
 
@@ -25,7 +25,7 @@ const PADDING: f32 = 24.0;
 const WIDTH: f32 = 300.0;
 const ROOM_AROUND: f32 = 16.0;
 const DIMMED: f32 = 0.3;
-const HEADING_FONT: &str = "Adwaita Sans Bold 13.2";
+const HEADING_FONT: Font = Font::HEADING.size(13.2);
 const FIELD_HEIGHT: f32 = 36.0;
 const FIELD_SIDES: f32 = 12.0;
 /// Between the buttons on a card.
@@ -307,7 +307,7 @@ impl Card {
                 .key("heading")
                 .into(),
             label(question.body.clone())
-                .font(DEFAULT_FONT)
+                .font(Font::BODY)
                 .centered()
                 .max_text_width(WIDTH)
                 .margin(Insets {

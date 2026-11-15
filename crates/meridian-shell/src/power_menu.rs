@@ -9,9 +9,9 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, App, Component, Context, KeyboardInteractivity, Keysym, Layer, LayerOptions,
-    Sender, Spring, Surface, View, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column,
-    label, layer, overlay, row, style::Choices, symbol,
+    Align, Anchor, App, Component, Context, Font, KeyboardInteractivity, Keysym, Layer,
+    LayerOptions, Sender, Spring, Surface, View, WidgetInput, WidgetLayout, WidgetLook,
+    WidgetMaterial, column, label, layer, overlay, row, style::Choices, symbol,
 };
 
 use crate::{Shell, session};
@@ -24,7 +24,7 @@ const BUTTON: f32 = 80.0;
 const SYMBOL: f32 = 28.0;
 const SPACING: f32 = 32.0;
 const NAME_GAP: f32 = 10.0;
-const NAME_FONT: &str = "Adwaita Sans 11";
+const NAME_FONT: Font = Font::BODY;
 const DIMMED: f32 = 0.6;
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 

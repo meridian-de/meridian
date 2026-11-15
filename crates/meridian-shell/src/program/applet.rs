@@ -11,10 +11,10 @@ use std::{
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, DEFAULT_FONT, Display, HEADING_FONT, Insets, KeptPicture, MenuItem, Paint, SMALL_FONT,
-    Segment, Sender, Timer, Trace, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
-    WidgetLook, WidgetMaterial, column, empty, fitted, icon, label, menu, menu_card, overlay,
-    paint, path, picture, progress, row, slider, spinner, style::DIM, submenu, switch,
+    Align, Display, Font, Insets, KeptPicture, MenuItem, Paint, Segment, Sender, Timer, Trace,
+    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMaterial, column,
+    empty, fitted, icon, label, menu, menu_card, overlay, paint, path, picture, progress, row,
+    slider, spinner, style::DIM, submenu, switch,
 };
 use serde_json::{Value, json};
 
@@ -33,7 +33,7 @@ const ROW_ICON: f32 = 16.0;
 const HEADING_ROW_ICON: f32 = 32.0;
 /// A value at the end of a row, its figures as wide as each other so that
 /// those of rows one under another line up.
-const VALUE_FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
+const VALUE_FONT: Font = Font::HEADING.tabular();
 const GRAPH_HEIGHT: f32 = 40.0;
 const GUIDE_WIDTH: f32 = 1.0;
 const GUIDE_OPACITY: f32 = 0.4;
@@ -364,7 +364,7 @@ impl<M: Clone + 'static> Applet<M> {
         if busy || !buttons.is_empty() {
             let mut heading: Vec<View<_>> = vec![
                 label(title.unwrap_or_default())
-                    .font(HEADING_FONT)
+                    .font(Font::HEADING)
                     .expand_width()
                     .align(Align::Start, Align::Center)
                     .into(),
@@ -377,7 +377,7 @@ impl<M: Clone + 'static> Applet<M> {
         } else if let Some(title) = title {
             shown.push(
                 label(title)
-                    .font(HEADING_FONT)
+                    .font(Font::HEADING)
                     .align(Align::Start, Align::Center)
                     .key("title")
                     .into(),
@@ -438,7 +438,7 @@ impl<M: Clone + 'static> Applet<M> {
                         let picked = self
                             .pressed(item, Event::Picked(id.clone(), text(item, "id").to_owned()));
                         overlay![
-                            words(text(item, "title"), DEFAULT_FONT, text(item, "subtitle"))
+                            words(text(item, "title"), Font::BODY, text(item, "subtitle"))
                                 .margin(ITEM_PADDING),
                         ]
                         .radius(ITEM_RADIUS)
@@ -456,7 +456,7 @@ impl<M: Clone + 'static> Applet<M> {
                     shown = shown.foreground(level.text());
                 }
                 match text(part, "style") {
-                    "title" => shown.font(HEADING_FONT).into(),
+                    "title" => shown.font(Font::HEADING).into(),
                     "dim" => shown.opacity(DIM).into(),
                     _ => shown.into(),
                 }
@@ -469,9 +469,9 @@ impl<M: Clone + 'static> Applet<M> {
         let id = text(part, "id");
         let heading = part.get("heading").and_then(Value::as_bool) == Some(true);
         let (icon_size, title_font) = if heading {
-            (HEADING_ROW_ICON, HEADING_FONT)
+            (HEADING_ROW_ICON, Font::HEADING)
         } else {
-            (ROW_ICON, DEFAULT_FONT)
+            (ROW_ICON, Font::BODY)
         };
         let mut shown = Vec::new();
         match text(part, "icon") {
@@ -666,7 +666,7 @@ pub fn gauge<M: 'static>(gauge: super::Gauge, width: f32, height: f32) -> View<M
 fn button<M: 'static>(words: &str, pressed: M) -> View<M> {
     overlay![
         label(words)
-            .font(HEADING_FONT)
+            .font(Font::HEADING)
             .ellipsize()
             .align(Align::Center, Align::Center)
             .margin(BUTTON_PADDING)
@@ -714,7 +714,7 @@ fn level(part: &Value) -> Option<Level> {
     Level::of(part.get("level"))
 }
 
-fn words<M>(title: &str, font: &str, subtitle: &str) -> View<M> {
+fn words<M>(title: &str, font: Font, subtitle: &str) -> View<M> {
     let mut lines = vec![
         label(title)
             .font(font)
@@ -724,7 +724,7 @@ fn words<M>(title: &str, font: &str, subtitle: &str) -> View<M> {
     if !subtitle.is_empty() {
         lines.push(
             label(subtitle)
-                .font(SMALL_FONT)
+                .font(Font::SMALL)
                 .wrap()
                 .opacity(DIM)
                 .align(Align::Start, Align::Center),

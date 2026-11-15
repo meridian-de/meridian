@@ -1,5 +1,7 @@
 //! The selected window's title, set in a pill.
 
+use meridian_text::Font;
+
 use crate::{
     geometry::{Logical, Size},
     scene::Id,
@@ -28,7 +30,7 @@ pub struct Title {
 pub(crate) const WHITE_INK: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 pub(crate) const DARK_INK: [f32; 4] = [0.11, 0.11, 0.125, 1.0];
 
-pub(crate) fn set_title(typesetter: &Typesetter, title: &str, font: &str, ink: [f32; 4]) -> Title {
+pub(crate) fn set_title(typesetter: &Typesetter, title: &str, font: &Font, ink: [f32; 4]) -> Title {
     let text = typesetter.set(
         &one_line(title),
         font,

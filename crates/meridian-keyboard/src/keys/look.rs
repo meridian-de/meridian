@@ -3,7 +3,7 @@
 //! buttons along the top.
 
 use meridian_toolkit::{
-    Align, Insets, Phase, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
+    Align, Font, Insets, Phase, View, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
     WidgetMaterial, empty, icon, label, overlay, paint,
     style::{Style, alpha},
 };
@@ -24,8 +24,8 @@ pub const TOOL_SPACING: f32 = 4.0;
 const ICON: f32 = 16.0;
 
 /// The interface's font, `pixels` tall.
-pub fn font(pixels: u32) -> String {
-    format!("Adwaita Sans {pixels}px")
+pub const fn font(pixels: f32) -> Font {
+    Font::BODY.pixel_size(pixels)
 }
 
 impl Keys {
@@ -42,7 +42,7 @@ impl Keys {
         let mut locked = false;
         let face = match &key.action {
             Action::Text { plain, shifted } => label(if upper { shifted } else { plain }.clone())
-                .font(font(20))
+                .font(font(20.0))
                 .into(),
             Action::Shift => {
                 on = upper;
@@ -64,7 +64,7 @@ impl Keys {
         if let (Some(digit), Action::Text { .. }) = (key.digit, &key.action) {
             layers.push(
                 label(digit)
-                    .font(font(11))
+                    .font(font(11.0))
                     .opacity(0.55)
                     .margin(Insets {
                         top: 2.0,
@@ -114,7 +114,7 @@ pub fn working_key(key: &Key, layout_name: &str) -> View<Message> {
 
 fn face(action: &Action, layout_name: &str) -> View<Message> {
     match action {
-        Action::Text { plain, .. } => label(plain.clone()).font(font(20)).into(),
+        Action::Text { plain, .. } => label(plain.clone()).font(font(20.0)).into(),
         Action::Shift => function("⇧"),
         Action::Backspace => icon("edit-clear-symbolic", ICON).into(),
         Action::Enter => function("⏎"),
@@ -130,7 +130,7 @@ fn face(action: &Action, layout_name: &str) -> View<Message> {
 }
 
 fn function(text: &str) -> View<Message> {
-    label(text).font(font(15)).into()
+    label(text).font(font(15.0)).into()
 }
 
 /// A round button of the toolbar showing `name`, its tooltip what it
@@ -154,11 +154,7 @@ pub fn tool(name: &str, said: String, message: Message, on: bool) -> View<Messag
 /// A word on the strip, the one typed in bold, tapped for `picked` and held
 /// for `kept`.
 pub fn strip_word(word: &str, typed: bool, picked: Message, kept: Message) -> View<Message> {
-    let font = if typed {
-        "Adwaita Sans Bold 16px"
-    } else {
-        "Adwaita Sans 16px"
-    };
+    let font = if typed { font(16.0).bold() } else { font(16.0) };
     overlay![
         label(word)
             .font(font)

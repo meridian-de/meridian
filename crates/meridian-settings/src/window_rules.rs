@@ -791,7 +791,7 @@ fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
                 column![
                     label(title).ellipsize().align(Align::Start, Align::Center),
                     label(subtitle)
-                        .font(meridian_toolkit::SMALL_FONT)
+                        .font(meridian_toolkit::Font::SMALL)
                         .opacity(DIM)
                         .ellipsize()
                         .align(Align::Start, Align::Center),
