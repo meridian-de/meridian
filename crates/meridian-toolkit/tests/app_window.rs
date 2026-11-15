@@ -61,7 +61,7 @@ impl Component for Kit {
             size: (700, 500),
             ..WindowOptions::default()
         };
-        let page = Page::new(empty().fill(GREEN).expand(true, true));
+        let page = Page::new(empty().background(GREEN).expand(true, true));
         let body = Body::page(page).keys(|keystroke| {
             let held = keystroke.modifiers;
             (keystroke.pressed && !held.control && !held.alt && !keystroke.text.is_empty())
@@ -182,8 +182,8 @@ impl Component for Sided {
             size: (1000, 600),
             ..WindowOptions::default()
         };
-        let side = empty().fill(BLUE).expand(true, true);
-        let page = || Page::new(empty().fill(GREEN).expand(true, true)).title("Open");
+        let side = empty().background(BLUE).expand(true, true);
+        let page = || Page::new(empty().background(GREEN).expand(true, true)).title("Open");
         let body = if self.list {
             Body::list(side, self.open.then(page), Shown::Back)
         } else {
@@ -191,7 +191,7 @@ impl Component for Sided {
         }
         .shortcut("<Control>n", Shown::New);
         let body = if self.info {
-            body.info(empty().fill(RED).expand(true, true))
+            body.info(empty().background(RED).expand(true, true))
         } else {
             body
         };
@@ -356,7 +356,7 @@ impl Component for Titled {
             size: (400, 700),
             ..WindowOptions::default()
         };
-        let page = Page::scrolled(empty().fill(GREEN).least(0.0, 3000.0)).title("Titled");
+        let page = Page::scrolled(empty().background(GREEN).min_size(0.0, 3000.0)).title("Titled");
         vec![self.window.window(
             "main",
             options,
@@ -444,9 +444,9 @@ impl Component for Pinned {
             size: (500, 600),
             ..WindowOptions::default()
         };
-        let page = Page::scrolled(empty().fill(GREEN).least(0.0, 3000.0))
+        let page = Page::scrolled(empty().background(GREEN).min_size(0.0, 3000.0))
             .title("Pinned")
-            .pinned(Some(empty().fill(BLUE).least(0.0, 40.0)))
+            .pinned(Some(empty().background(BLUE).min_size(0.0, 40.0)))
             .on_placed(Pinning::Placed);
         vec![self.window.window(
             "main",
@@ -515,8 +515,8 @@ impl Component for Choosing {
             ..WindowOptions::default()
         };
         let content = column![
-            empty().fill(GREEN).least(0.0, 2000.0),
-            empty().fill(RED).least(0.0, 20.0),
+            empty().background(GREEN).min_size(0.0, 2000.0),
+            empty().background(RED).min_size(0.0, 20.0),
         ];
         let page = Page::scrolled(content)
             .title("Choosing")

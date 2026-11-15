@@ -724,9 +724,9 @@ mod tests {
 
     fn buttons() -> View<Told> {
         crate::column![
-            empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
-            empty().least(10.0, 10.0),
-            empty().least(10.0, 10.0).on_press(Told::Pressed(1)),
+            empty().min_size(10.0, 10.0).on_press(Told::Pressed(0)),
+            empty().min_size(10.0, 10.0),
+            empty().min_size(10.0, 10.0).on_press(Told::Pressed(1)),
         ]
         .into()
     }
@@ -743,10 +743,15 @@ mod tests {
         let page = |modal: bool| -> View<Told> {
             let deep = crate::column![
                 empty()
-                    .least(10.0, 10.0)
+                    .min_size(10.0, 10.0)
                     .shortcut("Escape", Told::Pressed(1))
             ];
-            let over = modal.then(|| empty().least(10.0, 10.0).on_press(Told::Pressed(2)).modal());
+            let over = modal.then(|| {
+                empty()
+                    .min_size(10.0, 10.0)
+                    .on_press(Told::Pressed(2))
+                    .modal()
+            });
             crate::overlay![deep, ..over]
         };
         for modal in [false, true] {
@@ -766,7 +771,7 @@ mod tests {
     fn a_shortcut_of_a_view_holding_the_focus_is_told_past_a_text_field() {
         let view: View<Told> = crate::column![
             entry("").on_input(Told::Typed),
-            empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
+            empty().min_size(10.0, 10.0).on_press(Told::Pressed(0)),
         ]
         .shortcut("<Control>q", Told::Pressed(9))
         .into();
@@ -826,12 +831,12 @@ mod tests {
     fn a_modal_view_keeps_the_focus_until_it_goes() {
         let dialog = |modal: bool| {
             let sheet = crate::column![
-                empty().least(10.0, 10.0).on_press(Told::Pressed(2)),
-                empty().least(10.0, 10.0).on_press(Told::Pressed(3)),
+                empty().min_size(10.0, 10.0).on_press(Told::Pressed(2)),
+                empty().min_size(10.0, 10.0).on_press(Told::Pressed(3)),
             ];
             crate::column![
-                empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
-                empty().least(10.0, 10.0).on_press(Told::Pressed(1)),
+                empty().min_size(10.0, 10.0).on_press(Told::Pressed(0)),
+                empty().min_size(10.0, 10.0).on_press(Told::Pressed(1)),
                 if modal { sheet.modal() } else { sheet },
             ]
         };
@@ -860,7 +865,7 @@ mod tests {
 
     #[test]
     fn up_down_home_and_end_move_the_focus_within_what_has_the_arrows() {
-        let mut root = drawn(buttons().arrows(), 10.0, 30.0);
+        let mut root = drawn(buttons().arrow_navigation(), 10.0, 30.0);
         let mut focus = Focus::default();
         focus.keyboard(true);
         tap(&mut focus, &mut root, Keysym::Down, false);
@@ -902,8 +907,12 @@ mod tests {
         reason = "layout on whole pixels gives exact offsets"
     )]
     fn the_scroll_view_the_keyboard_moves_the_focus_in_shows_it() {
-        let buttons = (0..10).map(|at| empty().least(10.0, 10.0).on_press(Told::Pressed(at)));
-        let mut root = drawn(scroll(Axis::Down, column(buttons)).arrows(), 10.0, 30.0);
+        let buttons = (0..10).map(|at| empty().min_size(10.0, 10.0).on_press(Told::Pressed(at)));
+        let mut root = drawn(
+            scroll(Axis::Down, column(buttons)).arrow_navigation(),
+            10.0,
+            30.0,
+        );
         let mut focus = Focus::default();
         focus.keyboard(true);
         let mut moved = |keysym, times| {
@@ -929,9 +938,9 @@ mod tests {
     #[test]
     fn a_view_kept_from_the_focus_pressed_leaves_it_where_it_was() {
         let view = crate::column![
-            empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
+            empty().min_size(10.0, 10.0).on_press(Told::Pressed(0)),
             empty()
-                .least(10.0, 10.0)
+                .min_size(10.0, 10.0)
                 .on_press(Told::Pressed(1))
                 .focusable(false),
         ]
@@ -970,11 +979,14 @@ mod tests {
     #[test]
     fn keys_go_to_the_focused_view_then_out_through_what_it_is_in() {
         let view = crate::column![
-            empty().least(10.0, 10.0).autofocus().on_key(|keystroke| {
-                (keystroke.pressed && keystroke.keysym == Keysym::a)
-                    .then(|| Told::Typed("a".to_owned()))
-            }),
-            empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
+            empty()
+                .min_size(10.0, 10.0)
+                .autofocus()
+                .on_key(|keystroke| {
+                    (keystroke.pressed && keystroke.keysym == Keysym::a)
+                        .then(|| Told::Typed("a".to_owned()))
+                }),
+            empty().min_size(10.0, 10.0).on_press(Told::Pressed(0)),
         ]
         .on_key(|keystroke| {
             (keystroke.pressed && keystroke.keysym == Keysym::Escape)
@@ -1005,9 +1017,9 @@ mod tests {
         let typed = |sensitive| {
             crate::column![
                 empty()
-                    .least(10.0, 10.0)
+                    .min_size(10.0, 10.0)
                     .autofocus()
-                    .sensitive(sensitive)
+                    .enabled(sensitive)
                     .on_key(|keystroke| {
                         (keystroke.pressed && keystroke.keysym == Keysym::a)
                             .then(|| Told::Typed("a".to_owned()))
@@ -1036,9 +1048,12 @@ mod tests {
     #[test]
     fn a_view_showing_the_focus_within_it_shows_it_for_what_is_in_it() {
         let pill = crate::column![
-            crate::row![entry::<Told>("text").autofocus(), empty().least(10.0, 10.0)]
-                .focus_within(),
-            empty().least(10.0, 10.0).on_press(Told::Pressed(0)),
+            crate::row![
+                entry::<Told>("text").autofocus(),
+                empty().min_size(10.0, 10.0)
+            ]
+            .focus_within(),
+            empty().min_size(10.0, 10.0).on_press(Told::Pressed(0)),
         ];
         let mut root = drawn(pill, 100.0, 40.0);
         let mut focus = Focus::default();
@@ -1059,7 +1074,7 @@ mod tests {
         let fields = |generation: u8| {
             crate::column![
                 entry::<Told>("first").autofocus(),
-                entry("second").take_focus(generation),
+                entry("second").focus_on_show(generation),
             ]
         };
         let mut root = drawn(fields(0), 100.0, 40.0);
@@ -1087,9 +1102,15 @@ mod tests {
     fn a_view_asking_for_the_focus_hands_it_to_the_first_in_it_taking_it() {
         let form = |generation: u8| {
             crate::column![
-                empty::<Told>().least(10.0, 10.0).on_press(Told::Pressed(0)),
-                crate::row![empty().least(10.0, 10.0), entry("first"), entry("second")]
-                    .take_focus(generation),
+                empty::<Told>()
+                    .min_size(10.0, 10.0)
+                    .on_press(Told::Pressed(0)),
+                crate::row![
+                    empty().min_size(10.0, 10.0),
+                    entry("first"),
+                    entry("second")
+                ]
+                .focus_on_show(generation),
             ]
         };
         let mut root = drawn(form(0), 200.0, 40.0);
@@ -1106,8 +1127,10 @@ mod tests {
     #[test]
     fn tab_from_a_view_not_taking_the_focus_goes_to_the_next_after_it() {
         let form = crate::column![
-            empty::<Told>().least(10.0, 10.0).on_press(Told::Pressed(0)),
-            crate::row![empty().least(10.0, 10.0)].autofocus(),
+            empty::<Told>()
+                .min_size(10.0, 10.0)
+                .on_press(Told::Pressed(0)),
+            crate::row![empty().min_size(10.0, 10.0)].autofocus(),
             entry("after"),
         ];
         let mut root = drawn(form, 200.0, 40.0);
@@ -1152,7 +1175,7 @@ mod tests {
             crate::row![entry::<Told>("text").autofocus()]
                 .on_focus(|focused| Told::Focused(0, focused)),
             empty()
-                .least(10.0, 10.0)
+                .min_size(10.0, 10.0)
                 .on_press(Told::Pressed(0))
                 .on_focus(|focused| Told::Focused(1, focused)),
         ];

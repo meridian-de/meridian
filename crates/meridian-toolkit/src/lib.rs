@@ -65,16 +65,16 @@ pub use app_window::{AppWindow, AppWindowMessage, Body, Page, TOOLBAR, UNDER_TOO
 pub use avatar::avatar;
 pub use button::{Button, button, icon_button};
 pub use controls::{
-    Charge, Tint, balance_slider, battery, boxed_list, card_slider, check, level, progress, radio,
-    slider, swatch, switch, symbol, volume_slider,
+    Charge, Tint, balance_slider, battery, boxed_list, card_slider, check, level_bar, progress,
+    radio, slider, swatch, switch, symbol, volume_slider,
 };
 pub use dialog::{
-    Answer, alert, banner, color_chooser, color_of, dialog, form_dialog, hex, parse_hex, shade,
+    Answer, alert, banner, color_chooser, color_of, dialog, form_dialog, hex, parse_hex, scrim,
     toast,
 };
 pub use display::{Display, Error};
 pub use export::Exported;
-pub use haptics::Feel;
+pub use haptics::Haptic;
 pub use image::{Dmabuf, Image, Pixels};
 pub use lock::{Locking, SessionLock};
 pub use menu::{
@@ -106,14 +106,16 @@ pub use surface::{
 };
 pub use table::{Sorted, TableColumn, table};
 pub use view::{
-    Align, Axis, BoxShadow, Carried, Carry, CarryPhase, Cursor, DEFAULT_FONT, Drag, DragPhase,
-    Dropped, Fill, Finger, Glass, HEADING_FONT, Key, Keystroke, Keysym, LARGE_TITLE_FONT, Lifting,
-    Modifiers, Paint, Phase, Placed, Pose, Pulled, SMALL_FONT, Secret, Segment, Side, Sides, Swipe,
-    TITLE_FONT, Touch, Trace, View, Widget, WindowControl, by_width, centred_row, column, columns,
-    empty, entry, gio_icon, grid, icon, image, image_part, kept, label, lazy_grid, marquee,
-    overlay, pages, path, picture, row, scroll, secret_entry, spinner, stack, themed_icon,
-    with_style,
+    Align, Axis, BoxShadow, Cursor, DEFAULT_FONT, Drag, DragData, DragPhase, DragPreview, DropData,
+    DropEvent, DropPhase, Fill, Finger, Glass, HEADING_FONT, Insets, Key, Keystroke, Keysym,
+    LARGE_TITLE_FONT, Modifiers, Paint, Phase, Placed, Pose, Pulled, SMALL_FONT, Secret, Segment,
+    Side, Swipe, TITLE_FONT, Touch, Trace, View, Widget, WindowControl, carousel, centered_row,
+    column, columns, empty, entry, gio_icon, grid, icon, image, image_part, label, lazy_grid,
+    marquee, memo, overlay, password_entry, path, picture, responsive, row, scroll, spinner, stack,
+    themed_icon, with_style,
 };
 pub use wayland_client::protocol::wl_surface::WlSurface;
-pub use widgets::{Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Pages, Row, Scroll, Stack};
+pub use widgets::{
+    Carousel, Column, Columns, Entry, Grid, Icon, Label, LazyGrid, Row, Scroll, Stack,
+};
 pub use window_buttons::window_buttons;

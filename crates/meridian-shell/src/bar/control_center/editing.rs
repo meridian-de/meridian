@@ -14,7 +14,7 @@ use std::{collections::HashMap, time::Duration};
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Drag, DragPhase, Placed, Sides, Spring, Timer, View, empty, label, overlay, paint, row,
+    Align, Drag, DragPhase, Insets, Placed, Spring, Timer, View, empty, label, overlay, paint, row,
     style::Style, symbol,
 };
 
@@ -141,7 +141,7 @@ impl Bars {
             Some(moving) => {
                 #[expect(clippy::cast_precision_loss, reason = "a few pages")]
                 let pages_on = self.page_of_tiles(&moving.layout) as f32 - page as f32;
-                laid_out.drawn_at(moving.at.0 + pages_on * self.tile_pitch(), moving.at.1)
+                laid_out.position(moving.at.0 + pages_on * self.tile_pitch(), moving.at.1)
             }
             None => laid_out.animate(MOVE),
         }
@@ -167,11 +167,11 @@ impl Bars {
         let mut layers = vec![self.control_view(control, size)];
         layers.extend(self.badges(control));
         let carried = overlay(layers)
-            .least(moving.from.width, moving.from.height)
-            .most_across(moving.from.width)
-            .most_down(moving.from.height)
+            .min_size(moving.from.width, moving.from.height)
+            .max_width(moving.from.width)
+            .max_height(moving.from.height)
             .align(Align::Start, Align::Start)
-            .drawn_at(moving.at.0 + CARD_PADDING.left, moving.at.1)
+            .position(moving.at.0 + CARD_PADDING.left, moving.at.1)
             .inert()
             .key("carried");
         Some(if moving.gliding {
@@ -212,7 +212,7 @@ impl Bars {
         };
         let armed = center.editing.armed.is_some();
         let words = |text: String| {
-            label(text).font(PILL_FONT).margin(Sides {
+            label(text).font(PILL_FONT).margin(Insets {
                 top: 0.0,
                 right: PILL_SIDES,
                 bottom: 0.0,
@@ -220,10 +220,10 @@ impl Bars {
             })
         };
         let filled = |pill: View<Message>| {
-            pill.least(0.0, PILL)
+            pill.min_size(0.0, PILL)
                 .radius(PILL / 2.0)
-                .sinks()
-                .sensitive(editing)
+                .press_scale()
+                .enabled(editing)
                 .animate(ARMING)
         };
         let add = filled(overlay![words(gettext("Add Controls"))])
@@ -260,12 +260,16 @@ impl Bars {
         ]
         .spacing(PILLS_SPACING)
         .align(Align::Center, Align::Start)
-        .margin(Sides {
+        .margin(Insets {
             top: PILLS_ABOVE,
-            ..Sides::default()
+            ..Insets::default()
         });
         let pills = overlay![pills];
-        Some(if editing { pills } else { pills.cut_down(0.0) })
+        Some(if editing {
+            pills
+        } else {
+            pills.visible_height(0.0)
+        })
     }
 
     pub(super) fn gallery_page(&self, style: &Style) -> View<Message> {
@@ -594,13 +598,13 @@ fn size_badge(id: &str, shown: bool) -> View<Message> {
 
 fn badged(name: &str, tooltip: String, pressed: Event, shown: bool) -> View<Message> {
     let badge = overlay![symbol(name, SYMBOL).align(Align::Center, Align::Center)]
-        .least(BADGE, BADGE)
+        .min_size(BADGE, BADGE)
         .radius(BADGE / 2.0)
-        .fill(paint::GLASS_CONTROL_HOVER)
+        .background(paint::GLASS_CONTROL_HOVER)
         .inset()
         .tooltip(tooltip)
         .on_press(Message::Center(pressed))
-        .sensitive(shown);
+        .enabled(shown);
     let badge = if shown {
         badge
     } else {

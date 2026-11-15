@@ -14,9 +14,9 @@ use std::{
 use gio::prelude::*;
 use meridian_media::Playing;
 use meridian_toolkit::{
-    Align, Anchor, App, Component, Context, Display, HEADING_FONT, KeptPicture,
-    KeyboardInteractivity, Layer, LayerOptions, Sender, Sides, Spring, Surface, Timer, View,
-    column, empty, icon, label, layer, level, overlay, paint, picture, row,
+    Align, Anchor, App, Component, Context, Display, HEADING_FONT, Insets, KeptPicture,
+    KeyboardInteractivity, Layer, LayerOptions, Sender, Spring, Surface, Timer, View, column,
+    empty, icon, label, layer, level_bar, overlay, paint, picture, row,
     style::{Choices, Tier},
     symbol,
 };
@@ -34,13 +34,13 @@ const SONG_SHOWN_MSEC: u32 = 3000;
 const COVER_WAIT: Duration = Duration::from_millis(300);
 const DOCK_ROOM: i32 = 32;
 const DOCK_ICON_SIZE: i32 = 48;
-const MARGIN: Sides = Sides {
+const MARGIN: Insets = Insets {
     top: 12.0,
     right: 12.0,
     bottom: 24.0,
     left: 12.0,
 };
-const PADDING: Sides = Sides {
+const PADDING: Insets = Insets {
     top: 12.0,
     right: 18.0,
     bottom: 12.0,
@@ -391,7 +391,7 @@ impl Component for Pill {
                 let mut parts = vec![symbol(name, SYMBOL).align(Align::Center, Align::Center)];
                 if let Some((filled, top)) = filled {
                     parts.push(
-                        level(*filled, *top)
+                        level_bar(*filled, *top)
                             .expand(true, false)
                             .align(Align::Fill, Align::Center),
                     );
@@ -400,7 +400,7 @@ impl Component for Pill {
             }
             Shows::Song(title, artist, cover) => (song(title, artist, cover), COVER),
         };
-        let pill = overlay![content.least(LEAST, 0.0).margin(PADDING)]
+        let pill = overlay![content.min_size(LEAST, 0.0).margin(PADDING)]
             .radius(height / 2.0 + PADDING.top)
             .part(Tier::Bar)
             .margin(MARGIN);
@@ -427,21 +427,21 @@ impl Component for Pill {
 fn song(title: &str, artist: &str, cover: &Cover) -> View<Message> {
     let cover = match cover {
         Cover::Picture(path) => picture(path.clone())
-            .least(COVER, COVER)
+            .min_size(COVER, COVER)
             .radius(COVER_RADIUS),
         Cover::None => {
             overlay![icon(cover::NO_COVER, NO_COVER).align(Align::Center, Align::Center)]
-                .least(COVER, COVER)
+                .min_size(COVER, COVER)
                 .radius(COVER_RADIUS)
-                .fill(paint::CONTROL)
+                .background(paint::CONTROL)
         }
-        Cover::Waiting => empty().least(COVER, COVER),
+        Cover::Waiting => empty().min_size(COVER, COVER),
     };
     let mut names = vec![
         label(title)
             .font(HEADING_FONT)
             .ellipsize()
-            .most_across(SONG_WIDTH)
+            .max_width(SONG_WIDTH)
             .align(Align::Start, Align::Center),
     ];
     if !artist.is_empty() {
@@ -450,7 +450,7 @@ fn song(title: &str, artist: &str, cover: &Cover) -> View<Message> {
                 .font(ARTIST_FONT)
                 .opacity(ARTIST_OPACITY)
                 .ellipsize()
-                .most_across(SONG_WIDTH)
+                .max_width(SONG_WIDTH)
                 .align(Align::Start, Align::Center),
         );
     }

@@ -3,7 +3,7 @@
 
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, BoxShadow, Sides, Spring, View,
+    Align, BoxShadow, Insets, Spring, View,
     canvas::{Color, Point},
     column, empty, overlay,
 };
@@ -49,21 +49,21 @@ pub fn highlight<M>(radius: f32, alpha: f32) -> View<M> {
 pub fn card<M>(content: View<M>) -> View<M> {
     overlay![
         highlight(CARD_RADIUS, 0.18),
-        content.margin(Sides {
+        content.margin(Insets {
             top: 10.0,
             right: 12.0,
             bottom: 10.0,
             left: 12.0,
         }),
     ]
-    .least(CARD_WIDTH + 24.0, 0.0)
+    .min_size(CARD_WIDTH + 24.0, 0.0)
     .radius(CARD_RADIUS)
-    .fill(white(0.12))
+    .background(white(0.12))
     .box_shadow(shadow(8.0, 24.0, 0.16))
     .align(Align::Center, Align::Start)
-    .margin(Sides {
+    .margin(Insets {
         top: 24.0,
-        ..Sides::default()
+        ..Insets::default()
     })
 }
 
@@ -72,17 +72,17 @@ pub fn card<M>(content: View<M>) -> View<M> {
 pub fn menu<M>(rows: Vec<View<M>>) -> View<M> {
     overlay![
         highlight(CARD_RADIUS, 0.18),
-        column(rows).margin(Sides::all(6.0)),
+        column(rows).margin(Insets::all(6.0)),
     ]
     .radius(CARD_RADIUS)
-    .fill(white(0.12))
+    .background(white(0.12))
     .box_shadow(shadow(8.0, 24.0, 0.16))
     .animate(Spring::SWIFT)
 }
 
 /// `content` as a row of a menu, to fill as a flat control.
 pub fn menu_row<M>(content: View<M>) -> View<M> {
-    overlay![content.margin(Sides {
+    overlay![content.margin(Insets {
         top: 6.0,
         right: 12.0,
         bottom: 6.0,

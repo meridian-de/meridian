@@ -17,7 +17,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, folders, sound_themes};
 use meridian_toolkit::{
-    Align, Paint, Sender, Side, Sides, Steps, Timer, View, action_row, balance_slider, boxed_list,
+    Align, Insets, Paint, Sender, Side, Steps, Timer, View, action_row, balance_slider, boxed_list,
     column, combo_row, dialog, empty, gio_icon, icon, label, overlay, popover_menu,
     preferences_group, preferences_groups, preferences_page, row, slider,
     style::{DIM, DISABLED},
@@ -400,8 +400,8 @@ impl Sound {
                 Shown::Sound(Message::Slide(Slid::Volume(output), f64::from(value), held))
             },
         )
-        .least(SLIDER_LEAST, 0.0)
-        .most_across(VOLUME)
+        .min_size(SLIDER_LEAST, 0.0)
+        .max_width(VOLUME)
         .expand(true, false);
         rows.push(
             action_row(
@@ -472,8 +472,8 @@ impl Sound {
                                 held,
                             ))
                         })
-                        .least(SLIDER_LEAST, 0.0)
-                        .most_across(BALANCE)
+                        .min_size(SLIDER_LEAST, 0.0)
+                        .max_width(BALANCE)
                         .expand(true, false),
                         side(gettext("Right")),
                     ]
@@ -600,7 +600,7 @@ impl Sound {
             if on {
                 row
             } else {
-                row.sensitive(false).opacity(DISABLED)
+                row.enabled(false).opacity(DISABLED)
             }
         };
         if let Some(alerts) = &self.alerts {
@@ -637,7 +637,7 @@ impl Sound {
                         slider(volume, self.held == Some(Slid::Alert), |share, held| {
                             Shown::Sound(Message::AlertVolume(f64::from(share), held))
                         })
-                        .least(VOLUME, 0.0),
+                        .min_size(VOLUME, 0.0),
                     ],
                     None,
                 )
@@ -692,17 +692,17 @@ impl Sound {
                 icon("pan-down-symbolic", 16.0).align(Align::Center, Align::Center),
             ]
             .spacing(6.0)
-            .margin(Sides {
+            .margin(Insets {
                 left: 10.0,
                 right: 10.0,
-                ..Sides::default()
+                ..Insets::default()
             })
         ]
-        .least(APP_DEVICE, MUTE)
-        .most_across(APP_DEVICE)
+        .min_size(APP_DEVICE, MUTE)
+        .max_width(APP_DEVICE)
         .radius(8.0)
-        .hovered_fill(Paint::Current(0.07))
-        .pressed_fill(Paint::Current(0.16))
+        .hover_background(Paint::Foreground(0.07))
+        .pressed_background(Paint::Foreground(0.16))
         .tooltip(if kind.output {
             gettext("Output")
         } else {
@@ -737,7 +737,7 @@ impl Sound {
             self.held == Some(Slid::App(id)),
             move |value, held| Shown::Sound(Message::Slide(Slid::App(id), f64::from(value), held)),
         )
-        .least(APP_VOLUME, 0.0);
+        .min_size(APP_VOLUME, 0.0);
         action_row(
             name.clone(),
             "",
@@ -792,16 +792,16 @@ impl Sound {
                     label(gettext("No Apps Playing or Recording"))
                         .font(meridian_toolkit::TITLE_FONT)
                         .wrap()
-                        .centred(),
+                        .centered(),
                 ]
                 .spacing(24.0)
                 .align(Align::Center, Align::Center)
             ]
-            .least(0.0, APPS_HEIGHT)
+            .min_size(0.0, APPS_HEIGHT)
         } else {
             preferences_page(groups)
-                .least(0.0, APPS_HEIGHT)
-                .grows_to(APPS_HEIGHT)
+                .min_size(0.0, APPS_HEIGHT)
+                .max_content_size(APPS_HEIGHT)
                 .into()
         };
         dialog(
@@ -841,7 +841,7 @@ impl Sound {
             .spacing(12.0)
             .key(at_row)
         });
-        let content = column(lines).spacing(12.0).margin(Sides {
+        let content = column(lines).spacing(12.0).margin(Insets {
             top: 12.0,
             right: 24.0,
             bottom: 24.0,
@@ -1008,10 +1008,10 @@ fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
             .opacity(if muted { 1.0 } else { UNMUTED })
             .align(Align::Center, Align::Center)
     ]
-    .least(MUTE, MUTE)
+    .min_size(MUTE, MUTE)
     .radius(8.0)
-    .hovered_fill(Paint::Current(0.07))
-    .pressed_fill(Paint::Current(0.16))
+    .hover_background(Paint::Foreground(0.07))
+    .pressed_background(Paint::Foreground(0.16))
     .tooltip(gettext("Mute"))
     .on_press(pressed)
     .key("mute")

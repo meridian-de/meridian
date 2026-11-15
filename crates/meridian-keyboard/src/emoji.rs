@@ -8,7 +8,7 @@ use std::rc::Rc;
 use meridian_emoji::Group;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Sides, View, column, grid, icon, label, lazy_grid, overlay, row, scroll,
+    Align, Axis, Insets, View, column, grid, icon, label, lazy_grid, overlay, row, scroll,
 };
 
 use crate::keys::{Message, font};
@@ -76,11 +76,11 @@ impl EmojiPage {
                 .on_press(Message::Emoji(emoji[index].clone()))
         })
         .fit_columns(COLUMNS.0, COLUMNS.1)
-        .scrolled_to(self.scrolled.0, self.scrolled.1);
+        .scroll_to(self.scrolled.0, self.scrolled.1);
         let groups = row(self.starts.iter().map(|&(name, ref title, start)| {
             overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
                 .accessible_name(title.clone())
-                .margin(Sides::all(crate::keys::KEY_MARGIN))
+                .margin(Insets::all(crate::keys::KEY_MARGIN))
                 .radius(crate::keys::KEY_RADIUS)
                 .control(true)
                 .on_press(Message::EmojiGroup(start))
@@ -95,7 +95,7 @@ impl EmojiPage {
             last.cell(34, 0, 6, 1),
         ])
         .grid_homogeneous(true, true)
-        .least(0.0, row_height);
+        .min_size(0.0, row_height);
         column![scroll(Axis::Down, cells).expand(true, true), bar].into()
     }
 }

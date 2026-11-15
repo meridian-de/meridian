@@ -23,7 +23,7 @@ use crate::{
     clipboard::{FILES, TEXT, action_of, offers, text_of, write_out},
     display::{Display, Heard},
     seat::{self, Input},
-    view::{Carried, Carry, CarryPhase, Dropped},
+    view::{DragData, DropData, DropEvent, DropPhase},
 };
 
 #[derive(Default)]
@@ -67,33 +67,33 @@ impl Over {
         }
     }
 
-    fn tell(&self, heard: &mut Heard, phase: CarryPhase) {
+    fn tell(&self, heard: &mut Heard, phase: DropPhase) {
         // A drag of something else is nothing to the views.
         let Some((kind, _)) = self.kind else {
             return;
         };
         let carried = match kind {
-            Kind::Text => Carried::Text(heard.taking.own.as_ref().and_then(
+            Kind::Text => DragData::Text(heard.taking.own.as_ref().and_then(
                 |own| match &own.carried {
-                    Dropped::Text(text) => Some(text.clone()),
-                    Dropped::Files(_) => None,
+                    DropData::Text(text) => Some(text.clone()),
+                    DropData::Files(_) => None,
                 },
             )),
-            Kind::Files => Carried::Files,
+            Kind::Files => DragData::Files,
         };
         let (x, y) = self.at;
-        let carry = Carry {
+        let carry = DropEvent {
             carried,
             phase,
             x,
             y,
         };
-        seat::queue(heard, &self.surface, Input::Carried(carry));
+        seat::queue(heard, &self.surface, Input::DragData(carry));
     }
 }
 
 pub(crate) struct Load {
-    carried: Dropped,
+    carried: DropData,
     taken: AtomicBool,
     over_own: AtomicBool,
     own_takes: AtomicBool,
@@ -133,7 +133,7 @@ impl Drop for Lifted {
 impl Display {
     pub(crate) fn lift(
         &self,
-        carried: Dropped,
+        carried: DropData,
         thrown_away: bool,
         origin: &WlSurface,
         icon: &WlSurface,
@@ -147,7 +147,7 @@ impl Display {
         ) else {
             return None;
         };
-        let files = matches!(carried, Dropped::Files(_));
+        let files = matches!(carried, DropData::Files(_));
         let load = Arc::new(Load {
             carried,
             taken: AtomicBool::new(false),
@@ -235,11 +235,11 @@ impl Display {
         {
             let mut heard = self.shared().heard.borrow_mut();
             heard.taking.reading = None;
-            let phase = read.map_or(CarryPhase::Left, |read| {
+            let phase = read.map_or(DropPhase::Left, |read| {
                 let read = String::from_utf8_lossy(read);
-                CarryPhase::Dropped(match over.kind {
-                    Some((Kind::Files, _)) => Dropped::Files(uris(&read)),
-                    _ => Dropped::Text(read.into_owned()),
+                DropPhase::Dropped(match over.kind {
+                    Some((Kind::Files, _)) => DropData::Files(uris(&read)),
+                    _ => DropData::Text(read.into_owned()),
                 })
             });
             over.tell(&mut heard, phase);
@@ -274,13 +274,13 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
                 own.over_own.store(true, Ordering::Relaxed);
                 own.own_takes.store(false, Ordering::Relaxed);
             }
-            over.tell(heard, CarryPhase::Over);
+            over.tell(heard, DropPhase::Over);
             heard.taking.over = Some(over);
         }
         wl_data_device::Event::Motion { x, y, .. } => {
             if let Some(mut over) = heard.taking.over.take() {
                 over.at = (x as f32, y as f32);
-                over.tell(heard, CarryPhase::Over);
+                over.tell(heard, DropPhase::Over);
                 heard.taking.over = Some(over);
             }
         }
@@ -289,7 +289,7 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
                 own.over_own.store(false, Ordering::Relaxed);
             }
             if let Some(over) = heard.taking.over.take() {
-                over.tell(heard, CarryPhase::Left);
+                over.tell(heard, DropPhase::Left);
                 over.offer.destroy();
             }
         }
@@ -301,7 +301,7 @@ pub(crate) fn heard(heard: &mut Heard, event: wl_data_device::Event) {
                 heard.taking.dropped = Some(over);
                 heard.changed = true;
             } else {
-                over.tell(heard, CarryPhase::Left);
+                over.tell(heard, DropPhase::Left);
                 over.offer.destroy();
             }
         }
@@ -345,15 +345,15 @@ impl Dispatch<WlDataSource, Arc<Load>> for Heard {
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
                 let sent = match &load.carried {
-                    Dropped::Text(text) => text.clone(),
-                    Dropped::Files(uris) if mime_type == FILES => {
+                    DropData::Text(text) => text.clone(),
+                    DropData::Files(uris) if mime_type == FILES => {
                         uris.iter().fold(String::new(), |mut list, uri| {
                             list.push_str(uri);
                             list.push_str("\r\n");
                             list
                         })
                     }
-                    Dropped::Files(uris) => uris.join("\n"),
+                    DropData::Files(uris) => uris.join("\n"),
                 };
                 write_out(fd, sent.into_bytes());
             }

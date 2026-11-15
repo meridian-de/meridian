@@ -9,8 +9,8 @@
 
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Anchor, Finger, KeyboardInteractivity, Layer, LayerOptions, Output, Paint, Phase, Sides,
-    Touch, View, column, empty, overlay,
+    Align, Anchor, Finger, Insets, KeyboardInteractivity, Layer, LayerOptions, Output, Paint,
+    Phase, Touch, View, column, empty, overlay,
     style::{Style, Tier, alpha},
 };
 
@@ -23,14 +23,14 @@ use crate::kept::{Floating, Mode, Orientation};
 
 /// The namespace Meridian knows the keyboard's surface by.
 pub const NAMESPACE: &str = "keyboard";
-const PADDING: Sides = Sides {
+const PADDING: Insets = Insets {
     top: 4.0,
     right: 6.0,
     bottom: 8.0,
     left: 6.0,
 };
 /// Floating, the room round the plate for its shadow, and its handle.
-const FLOATING_MARGIN: Sides = Sides {
+const FLOATING_MARGIN: Insets = Insets {
     top: 12.0,
     right: 12.0,
     bottom: 20.0,
@@ -289,10 +289,10 @@ impl Keys {
         let mut content = column(content);
         if self.mode == Mode::Centred {
             content = content
-                .least(self.centred_now(display) as f32, 0.0)
+                .min_size(self.centred_now(display) as f32, 0.0)
                 .align(Align::Center, Align::Fill);
         }
-        let plate = column![content.margin(Sides {
+        let plate = column![content.margin(Insets {
             bottom: PADDING.bottom + self.strip(display),
             ..PADDING
         })];
@@ -304,7 +304,7 @@ impl Keys {
         let gap = self.docked_gap(display) as f32;
         let plate = frosted(plate.into(), Tier::Bar);
         if gap > 0.0 {
-            plate.radius(CARD_RADIUS).margin(Sides {
+            plate.radius(CARD_RADIUS).margin(Insets {
                 top: 0.0,
                 right: gap,
                 bottom: gap,
@@ -342,10 +342,10 @@ impl Keys {
                 }
                 grips.push(
                     empty()
-                        .least(size.0, size.1)
+                        .min_size(size.0, size.1)
                         .radius(99.0)
-                        .fill(accent)
-                        .margin(Sides::all(6.0))
+                        .background(accent)
+                        .margin(Insets::all(6.0))
                         .align(across, down),
                 );
             }
@@ -353,7 +353,7 @@ impl Keys {
         overlay(grips)
             .expand(true, true)
             .radius(12.0)
-            .fill(alpha(accent, 0.12))
+            .background(alpha(accent, 0.12))
             .border(2.0, accent)
             .on_touch(|touch| Some(Message::Grip(Grip::Frame, touch)))
     }
@@ -583,11 +583,11 @@ fn frosted(plate: View<Message>, tier: Tier) -> View<Message> {
 fn handle() -> View<Message> {
     overlay![
         empty()
-            .least(48.0, 5.0)
+            .min_size(48.0, 5.0)
             .radius(3.0)
-            .fill(Paint::Current(0.3))
+            .background(Paint::Foreground(0.3))
             .align(Align::Center, Align::Center)
     ]
-    .least(0.0, HANDLE)
+    .min_size(0.0, HANDLE)
     .on_touch(|touch| Some(Message::Grip(Grip::Handle, touch)))
 }

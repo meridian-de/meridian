@@ -45,7 +45,7 @@ impl Page for Multitasking {
                         "",
                         Steps::new(1.0, 36.0, 1.0),
                     )
-                    .sensitive(!dynamic)
+                    .enabled(!dynamic)
                     .opacity(if dynamic { DISABLED } else { 1.0 }),
                 ],
             )

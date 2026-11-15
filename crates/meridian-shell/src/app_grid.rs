@@ -24,9 +24,9 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, Component, Context, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, Output, Paint, Sender, Sides, Spring, Surface, Timer, View, column, empty, entry,
-    icon, layer, overlay, pages, paint, row, stack,
+    Align, Anchor, App, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
+    LayerOptions, Output, Paint, Sender, Spring, Surface, Timer, View, carousel, column, empty,
+    entry, icon, layer, overlay, paint, row, stack,
     style::{Choices, Style, Tier},
 };
 
@@ -77,7 +77,7 @@ const DOTS_BELOW_FREE: f32 = 24.0;
 const FOLDER_COLUMNS: usize = 3;
 const FOLDER_ROWS: usize = 3;
 const FOLDER_RADIUS: f32 = 28.0;
-const FOLDER_PADDING: Sides = Sides {
+const FOLDER_PADDING: Insets = Insets {
     top: 20.0,
     right: 24.0,
     bottom: 24.0,
@@ -1011,9 +1011,9 @@ impl Grid {
         let count = self.page_count(Board::Pages);
         let dots = dots(count, self.page)
             .opacity(if found || count < 2 { 0.0 } else { 1.0 })
-            .margin(Sides {
+            .margin(Insets {
                 bottom: self.room().below,
-                ..Sides::default()
+                ..Insets::default()
             });
         let (scale, opacity) = if self.folder_shown {
             (BEHIND, BEHIND_SHOWS)
@@ -1024,7 +1024,7 @@ impl Grid {
         // stand on the wallpaper.
         let (top, foreground) = if self.home.is_some() {
             (
-                empty().least(0.0, self.pages_top()),
+                empty().min_size(0.0, self.pages_top()),
                 Paint::Color(home::ON_WALLPAPER),
             )
         } else {
@@ -1048,7 +1048,7 @@ impl Grid {
             .focusable(false)
             .on_press(Message::Beside)
             .on_secondary_press(Message::PagesMenu)
-            .on_carried(move |carry| carried(takes, Board::Pages, &carry))
+            .on_drop(move |carry| carried(takes, Board::Pages, &carry))
     }
 
     fn search(&self) -> View<Message> {
@@ -1059,7 +1059,7 @@ impl Grid {
                 .into(),
             entry(&self.text)
                 .placeholder(gettext("Search"))
-                .ringless()
+                .no_focus_ring()
                 .autofocus()
                 .on_input(Message::Typed)
                 .on_key(keys::struck)
@@ -1076,36 +1076,36 @@ impl Grid {
                     .into(),
             );
         }
-        overlay![row(parts).spacing(SEARCH_SPACING).margin(Sides {
+        overlay![row(parts).spacing(SEARCH_SPACING).margin(Insets {
             left: SEARCH_SIDES,
             right: SEARCH_SIDES,
-            ..Sides::default()
+            ..Insets::default()
         })]
-        .least(SEARCH_WIDTH + 2.0 * SEARCH_SIDES, SEARCH_HEIGHT)
+        .min_size(SEARCH_WIDTH + 2.0 * SEARCH_SIDES, SEARCH_HEIGHT)
         .radius(SEARCH_HEIGHT / 2.0)
-        .fill(paint::GLASS_CONTROL_HOVER)
+        .background(paint::GLASS_CONTROL_HOVER)
         .inset()
-        .holds_presses()
+        .absorbs_presses()
         .align(Align::Center, Align::Start)
-        .margin(Sides {
+        .margin(Insets {
             top: SEARCH_ABOVE,
             bottom: SEARCH_BELOW,
-            ..Sides::default()
+            ..Insets::default()
         })
     }
 
     fn pages_view(&self, style: &Style) -> View<Message> {
         let places = self.places(Board::Pages);
         let count = self.page_count(Board::Pages);
-        pages(
+        carousel(
             Axis::Across,
             (0..count).map(|page| {
                 let tiles = self.pages.get(page).map_or(&[][..], Vec::as_slice);
                 self.page_view(style, Board::Pages, page, tiles, places.as_ref())
             }),
         )
-        .showing(self.page)
-        .on_turned(Message::Turned)
+        .page(self.page)
+        .on_page_changed(Message::Turned)
         .into()
     }
 
@@ -1132,13 +1132,13 @@ impl Grid {
             .scale(scale)
             .opacity(opacity)
             .animate(Spring::SWIFT)
-            .holds_presses()
+            .absorbs_presses()
             .align(Align::Center, Align::Center);
         let takes = self.carried.is_some();
         let renaming = self.renaming.is_some();
         overlay![card]
             .on_press(Message::FolderBeside)
-            .on_carried(move |carry| carried(takes, Board::Folder, &carry))
+            .on_drop(move |carry| carried(takes, Board::Folder, &carry))
             .on_key(move |keystroke| {
                 if renaming {
                     None
@@ -1153,32 +1153,32 @@ impl Grid {
         let places = self.places(Board::Folder);
         let chunks: Vec<&[Tile]> = self.in_folder.chunks((columns * rows).max(1)).collect();
         let count = chunks.len();
-        let folder_pages = pages(
+        let folder_pages = carousel(
             Axis::Across,
             chunks.into_iter().enumerate().map(|(page, tiles)| {
                 self.page_view(style, Board::Folder, page, tiles, places.as_ref())
             }),
         )
-        .showing(self.folder_page)
-        .on_turned(Message::FolderTurned)
-        .least(
+        .page(self.folder_page)
+        .on_page_changed(Message::FolderTurned)
+        .min_size(
             float(columns) * self.tiles.width(),
             float(rows) * self.tiles.height(),
         )
         .align(Align::Center, Align::Start);
         let mut parts = vec![
             overlay![self.folder_title().align(Align::Center, Align::Center)]
-                .least(0.0, FOLDER_TITLE)
-                .margin(Sides {
+                .min_size(0.0, FOLDER_TITLE)
+                .margin(Insets {
                     bottom: FOLDER_TITLE_BELOW,
-                    ..Sides::default()
+                    ..Insets::default()
                 }),
             folder_pages.into(),
         ];
         if count > 1 {
-            parts.push(dots(count, self.folder_page).margin(Sides {
+            parts.push(dots(count, self.folder_page).margin(Insets {
                 top: FOLDER_DOTS_ABOVE,
-                ..Sides::default()
+                ..Insets::default()
             }));
         }
         overlay![column(parts).margin(FOLDER_PADDING)]
@@ -1187,24 +1187,24 @@ impl Grid {
     }
 }
 
-fn carried(takes: bool, board: Board, carry: &meridian_toolkit::Carry) -> Option<Message> {
-    if !takes || carry.carried == meridian_toolkit::Carried::Files {
+fn carried(takes: bool, board: Board, carry: &meridian_toolkit::DropEvent) -> Option<Message> {
+    if !takes || carry.carried == meridian_toolkit::DragData::Files {
         return None;
     }
     Some(match carry.phase {
-        meridian_toolkit::CarryPhase::Over => Message::Over(board, carry.x, carry.y),
-        meridian_toolkit::CarryPhase::Left => Message::Left,
-        meridian_toolkit::CarryPhase::Dropped(_) => Message::Dropped(board, carry.x, carry.y),
+        meridian_toolkit::DropPhase::Over => Message::Over(board, carry.x, carry.y),
+        meridian_toolkit::DropPhase::Left => Message::Left,
+        meridian_toolkit::DropPhase::Dropped(_) => Message::Dropped(board, carry.x, carry.y),
     })
 }
 
 pub(crate) fn dots<M: 'static>(count: usize, shown: usize) -> View<M> {
     let length = bar::dots::long_length(count);
     row((0..count).map(|page| {
-        let fill = Paint::Current(if page == shown { 1.0 } else { bar::dots::FAINT });
+        let fill = Paint::Foreground(if page == shown { 1.0 } else { bar::dots::FAINT });
         bar::dots::dot(page == shown, length, fill).key(page)
     }))
-    .least(0.0, DOTS)
+    .min_size(0.0, DOTS)
     .align(Align::Center, Align::Start)
     .into()
 }

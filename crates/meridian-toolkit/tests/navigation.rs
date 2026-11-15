@@ -44,7 +44,7 @@ impl Component for Stacked {
     fn view(&self, _: &Context) -> Vec<Surface<usize>> {
         let stacked = COLORS[..self.depth]
             .iter()
-            .map(|&color| empty().fill(color).expand(true, true));
+            .map(|&color| empty().background(color).expand(true, true));
         vec![layer("stack", options(), navigation(stacked, |left| left))]
     }
 }
@@ -358,15 +358,15 @@ impl Component for Headed {
             let rows = (0..20).map(|row| {
                 let shade = if row % 2 == 0 { COLORS[1] } else { COLORS[2] };
                 empty()
-                    .fill(shade)
-                    .least(0.0, 50.0)
+                    .background(shade)
+                    .min_size(0.0, 50.0)
                     .on_press("row")
                     .key(row)
             });
             column![
                 empty()
-                    .fill(heading)
-                    .least(0.0, 40.0)
+                    .background(heading)
+                    .min_size(0.0, 40.0)
                     .sticky()
                     .on_press(name)
                     .key("heading"),
@@ -374,7 +374,9 @@ impl Component for Headed {
             ]
         };
         let list = column![
-            empty().fill([0.5, 0.5, 0.5, 1.0]).least(0.0, 100.0),
+            empty()
+                .background([0.5, 0.5, 0.5, 1.0])
+                .min_size(0.0, 100.0),
             part(COLORS[0], "first").key(0),
             part([1.0, 1.0, 0.0, 1.0], "second").key(1),
         ];
@@ -439,7 +441,8 @@ impl Component for Sections {
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
         let section = |title: &str| {
-            let rows = (0..20).map(|row| empty().fill(COLORS[1]).least(0.0, 50.0).key(row));
+            let rows =
+                (0..20).map(|row| empty().background(COLORS[1]).min_size(0.0, 50.0).key(row));
             list_section(title, rows).key(title.to_owned())
         };
         let options = LayerOptions {

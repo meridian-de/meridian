@@ -13,8 +13,8 @@ use crate::paint;
 use crate::access::Role;
 use crate::button::button;
 use crate::view::{
-    Align, HEADING_FONT, Keysym, Paint, Sides, TITLE_FONT, View, by_width, column, empty, entry,
-    grid, icon, label, overlay, row,
+    Align, HEADING_FONT, Insets, Keysym, Paint, TITLE_FONT, View, column, empty, entry, grid, icon,
+    label, overlay, responsive, row,
 };
 
 pub(crate) const SHEET_RADIUS: f32 = 15.0;
@@ -60,16 +60,16 @@ pub enum Answer {
 /// The window shaded under a dialog, which takes presses meant for what
 /// is under it, telling `dismissed` of one.
 #[track_caller]
-pub fn shade<M: Clone>(dismissed: Option<M>) -> View<M> {
+pub fn scrim<M: Clone>(dismissed: Option<M>) -> View<M> {
     let shade = empty()
         .expand(true, true)
-        .fill(Paint::styled(|style| {
+        .background(Paint::styled(|style| {
             Paint::Color(match style.scheme {
                 Scheme::Light => [0.0, 0.0, 0.024, 0.14],
                 Scheme::Dark => [0.0, 0.0, 0.024, 0.5],
             })
         }))
-        .solid()
+        .input_region()
         .hidden_from_access();
     match dismissed {
         Some(dismissed) => shade.on_press(dismissed),
@@ -84,22 +84,22 @@ fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
         .clip()
         .dialog()
         .align(Align::Fill, Align::End)
-        .margin(Sides {
+        .margin(Insets {
             top: BOTTOM_INSET,
             right: BOTTOM_INSET,
             bottom: BOTTOM_INSET,
             left: BOTTOM_INSET,
         });
     crate::overlay![content]
-        .least(width, 0.0)
-        .most_across(width)
+        .min_size(width, 0.0)
+        .max_width(width)
         .radius(radius)
         .clip()
-        .fill(paint::WINDOW)
+        .background(paint::WINDOW)
         .foreground(paint::ON_WINDOW)
-        .solid()
+        .input_region()
         .align(Align::Center, Align::Center)
-        .narrower(width + 2.0 * DIALOG_ROOM, along_bottom)
+        .below_width(width + 2.0 * DIALOG_ROOM, along_bottom)
 }
 
 pub(crate) const BANNER_HEIGHT: f32 = 48.0;
@@ -118,16 +118,16 @@ pub fn dialog<M: Clone>(
     let close =
         crate::overlay![icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)]
             .accessible_name(gettext("Close"))
-            .least(CLOSE, CLOSE)
+            .min_size(CLOSE, CLOSE)
             .radius(CLOSE / 2.0)
-            .fill(Paint::Current(0.1))
-            .hovered_fill(Paint::Current(0.15))
-            .pressed_fill(Paint::Current(0.3))
+            .background(Paint::Foreground(0.1))
+            .hover_background(Paint::Foreground(0.15))
+            .pressed_background(Paint::Foreground(0.3))
             .on_press(close)
             .align(Align::End, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 right: 12.0,
-                ..Sides::default()
+                ..Insets::default()
             })
             .key("close");
     let header = crate::overlay![
@@ -135,14 +135,14 @@ pub fn dialog<M: Clone>(
             .font(HEADING_FONT)
             .ellipsize()
             .align(Align::Center, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: 48.0,
                 right: 48.0,
-                ..Sides::default()
+                ..Insets::default()
             }),
         close,
     ]
-    .least(0.0, DIALOG_HEADER)
+    .min_size(0.0, DIALOG_HEADER)
     .key("header");
     sheet(
         SHEET_RADIUS,
@@ -172,7 +172,7 @@ pub fn form_dialog<M: Clone>(
         Some(pressed) => button(confirm.0).suggested().on_press(pressed),
         None => button(confirm.0)
             .suggested()
-            .sensitive(false)
+            .enabled(false)
             .opacity(DISABLED),
     }
     .key("confirm");
@@ -182,20 +182,20 @@ pub fn form_dialog<M: Clone>(
             .font(HEADING_FONT)
             .ellipsize()
             .align(Align::Center, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: 96.0,
                 right: 96.0,
-                ..Sides::default()
+                ..Insets::default()
             }),
         crate::row![cancel, empty().expand(true, false), confirm]
             .align(Align::Fill, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: 6.0,
                 right: 6.0,
-                ..Sides::default()
+                ..Insets::default()
             }),
     ]
-    .least(0.0, DIALOG_HEADER)
+    .min_size(0.0, DIALOG_HEADER)
     .key("header");
     sheet(
         SHEET_RADIUS,
@@ -224,21 +224,21 @@ pub fn alert<M: Clone>(
             label(heading)
                 .font(TITLE_FONT)
                 .wrap()
-                .centred()
+                .centered()
                 .key("heading")
                 .into(),
         );
     }
     if !body.is_empty() {
-        message.push(label(body).wrap().centred().key("body").into());
+        message.push(label(body).wrap().centered().key("body").into());
     }
     if let Some(extra) = extra {
-        message.push(extra.margin(Sides {
+        message.push(extra.margin(Insets {
             top: 8.0,
-            ..Sides::default()
+            ..Insets::default()
         }));
     }
-    let message = column(message).spacing(10.0).margin(Sides {
+    let message = column(message).spacing(10.0).margin(Insets {
         top: ALERT_TOP,
         right: ALERT_SIDES,
         bottom: 9.0,
@@ -255,7 +255,7 @@ pub fn alert<M: Clone>(
         let button = if along_bottom {
             button
                 .on_glass()
-                .least(0.0, BOTTOM_ANSWER)
+                .min_size(0.0, BOTTOM_ANSWER)
                 .radius(BOTTOM_ANSWER / 2.0)
         } else {
             button
@@ -264,7 +264,7 @@ pub fn alert<M: Clone>(
         .expand(true, false)
         .key(("answer", at));
         if at == 0 {
-            button.take_focus("answer")
+            button.focus_on_show("answer")
         } else {
             button
         }
@@ -283,7 +283,7 @@ pub fn alert<M: Clone>(
             .map(|(at, said)| answer(at, said, true)),
     )
     .spacing(BOTTOM_ANSWER_SPACING);
-    let answers = by_width(ALERT_WIDTH + 2.0 * DIALOG_ROOM, stacked, beside).margin(Sides {
+    let answers = responsive(ALERT_WIDTH + 2.0 * DIALOG_ROOM, stacked, beside).margin(Insets {
         top: 12.0,
         right: ALERT_SIDES,
         bottom: ALERT_SIDES,
@@ -312,10 +312,10 @@ pub fn toast<M: Clone>(
     let close =
         crate::overlay![icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)]
             .accessible_name(gettext("Close"))
-            .least(28.0, 28.0)
+            .min_size(28.0, 28.0)
             .radius(14.0)
-            .hovered_fill(Paint::Current(0.15))
-            .pressed_fill(Paint::Current(0.3))
+            .hover_background(Paint::Foreground(0.15))
+            .pressed_background(Paint::Foreground(0.3))
             .on_press(dismissed)
             .key("close");
     let action = action.map(|(text, pressed)| {
@@ -323,16 +323,16 @@ pub fn toast<M: Clone>(
             label(text)
                 .font(HEADING_FONT)
                 .align(Align::Center, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     left: 10.0,
                     right: 10.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
         ]
-        .least(0.0, 28.0)
+        .min_size(0.0, 28.0)
         .radius(14.0)
-        .hovered_fill(Paint::Current(0.15))
-        .pressed_fill(Paint::Current(0.3))
+        .hover_background(Paint::Foreground(0.15))
+        .pressed_background(Paint::Foreground(0.3))
         .on_press(pressed)
         .key("action")
     });
@@ -342,27 +342,27 @@ pub fn toast<M: Clone>(
                 .wrap()
                 .align(Align::Start, Align::Center)
                 .expand(true, false)
-                .margin(Sides {
+                .margin(Insets {
                     left: 6.0,
                     right: 6.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 }),
             ..action,
             close,
         ]
         .spacing(6.0)
-        .margin(Sides {
+        .margin(Insets {
             top: 6.0,
             right: 6.0,
             bottom: 6.0,
             left: 12.0,
         })
     ]
-    .least(0.0, TOAST)
+    .min_size(0.0, TOAST)
     .radius(TOAST / 2.0)
     .part(Tier::Bar)
     .align(Align::Center, Align::End)
-    .margin(Sides {
+    .margin(Insets {
         top: TOAST_SIDES,
         right: TOAST_SIDES,
         bottom: TOAST_BOTTOM,
@@ -416,10 +416,10 @@ pub fn color_chooser<M: Clone + 'static>(
                     .align(Align::Center, Align::Center)
             });
             overlay(tick)
-                .least(SWATCH, SWATCH)
+                .min_size(SWATCH, SWATCH)
                 .radius(SWATCH / 2.0)
-                .fill(color_of(color))
-                .border(1.0, Paint::Current(0.15))
+                .background(color_of(color))
+                .border(1.0, Paint::Foreground(0.15))
                 .tooltip(hex(color))
                 .on_press(picked(color))
                 .role(Role::RadioButton)
@@ -434,23 +434,23 @@ pub fn color_chooser<M: Clone + 'static>(
             .placeholder("#rrggbb")
             .on_input(edited)
             .align(Align::Fill, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: 9.0,
                 right: 9.0,
-                ..Sides::default()
+                ..Insets::default()
             })
     ]
-    .least(0.0, 34.0)
+    .min_size(0.0, 34.0)
     .radius(9.0)
-    .fill(Paint::Current(0.1))
+    .background(Paint::Foreground(0.1))
     .focus_within()
     .expand(true, false)
     .key("field");
     let preview = empty()
-        .least(34.0, 34.0)
+        .min_size(34.0, 34.0)
         .radius(9.0)
-        .fill(typed.map_or([0.0; 4], color_of))
-        .border(1.0, Paint::Current(0.15))
+        .background(typed.map_or([0.0; 4], color_of))
+        .border(1.0, Paint::Foreground(0.15))
         .key("preview");
     let entered = typed.map(&picked);
     let custom = crate::row![preview, field]
@@ -468,7 +468,7 @@ pub fn color_chooser<M: Clone + 'static>(
         custom.key("custom"),
     ]
     .spacing(18.0)
-    .margin(Sides {
+    .margin(Insets {
         top: 6.0,
         right: 18.0,
         bottom: 18.0,
@@ -494,15 +494,15 @@ pub fn banner<M>(text: impl Into<String>, action: Option<(String, M)>) -> View<M
             ..action.map(|(text, pressed)| button(text).on_press(pressed).key("action")),
         ]
         .spacing(12.0)
-        .margin(Sides {
+        .margin(Insets {
             top: 8.0,
             right: 8.0,
             bottom: 8.0,
             left: 16.0,
         })
     ]
-    .least(0.0, BANNER_HEIGHT)
+    .min_size(0.0, BANNER_HEIGHT)
     .radius(BANNER_HEIGHT / 2.0)
-    .fill(crate::paint::ACCENT.opacity(0.2))
+    .background(crate::paint::ACCENT.opacity(0.2))
     .role(Role::Group)
 }

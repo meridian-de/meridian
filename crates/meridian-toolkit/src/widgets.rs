@@ -62,8 +62,8 @@ widget!(
     Scroll
 );
 widget!(
-    /// Pages side by side, one showing at a time, from [`crate::pages()`].
-    Pages
+    /// Pages side by side, one showing at a time, from [`crate::carousel()`].
+    Carousel
 );
 widget!(
     /// The one of its views keyed as shown, from [`crate::stack()`].
@@ -79,7 +79,7 @@ widget!(
     Icon
 );
 widget!(
-    /// A text field, from [`crate::entry()`] or [`crate::secret_entry()`].
+    /// A text field, from [`crate::entry()`] or [`crate::password_entry()`].
     Entry
 );
 
@@ -162,13 +162,13 @@ impl<M> LazyGrid<M> {
 
     /// Moves the scroll view it is in to show its cell `index` first, each
     /// time `generation` is another.
-    pub fn scrolled_to(self, index: usize, generation: impl Hash) -> Self {
+    pub fn scroll_to(self, index: usize, generation: impl Hash) -> Self {
         Self(self.0.scrolled_to(index, generation))
     }
 
     /// Moves the scroll view it is in as little as shows its cells from
     /// `first` to `last`, each time `generation` is another.
-    pub fn brought_into_sight(self, first: usize, last: usize, generation: impl Hash) -> Self {
+    pub fn scroll_into_view(self, first: usize, last: usize, generation: impl Hash) -> Self {
         Self(self.0.brought_into_sight(first, last, generation))
     }
 }
@@ -176,7 +176,7 @@ impl<M> LazyGrid<M> {
 impl<M> Scroll<M> {
     /// As long along its axis as its content asks, up to `most`, scrolling
     /// only past that.
-    pub fn grows_to(self, most: f32) -> Self {
+    pub fn max_content_size(self, most: f32) -> Self {
         Self(self.0.grows_to(most))
     }
 
@@ -188,16 +188,16 @@ impl<M> Scroll<M> {
     }
 }
 
-impl<M> Pages<M> {
+impl<M> Carousel<M> {
     /// Turned to the page at `index`, on the compositor's spring, each time
     /// it is another than described before; at once as they first show.
-    pub fn showing(self, index: usize) -> Self {
+    pub fn page(self, index: usize) -> Self {
         Self(self.0.showing(index))
     }
 
     /// Has the component told what `turned` makes of the page they come to
     /// rest on, each time it is another.
-    pub fn on_turned(self, turned: impl Fn(usize) -> M + 'static) -> Self {
+    pub fn on_page_changed(self, turned: impl Fn(usize) -> M + 'static) -> Self {
         Self(self.0.on_turned(turned))
     }
 }
@@ -248,32 +248,32 @@ impl<M> Label<M> {
 
     /// Wrapped as [`Label::wrap`] wraps it, each line centered along the
     /// widest.
-    pub fn centred(self) -> Self {
+    pub fn centered(self) -> Self {
         Self(self.0.centred())
     }
 
     /// As large as `largest` pixels, or smaller by as much as its line is
     /// wider than it is high: a word or two fill a square so.
-    pub fn fitting(self, largest: f32) -> Self {
+    pub fn shrink_to_fit(self, largest: f32) -> Self {
         Self(self.0.fitting(largest))
     }
 
     /// Taking no more than `width` when it is given what it asks for, cut
     /// short or wrapped there as it is to be, else as wide as it cannot be
     /// narrower than.
-    pub fn at_most(self, width: f32) -> Self {
+    pub fn max_text_width(self, width: f32) -> Self {
         Self(self.0.at_most(width))
     }
 
     /// Wrapped, and broken only between words, a word wider than its line
     /// cut short there with an ellipsis, as a title is.
-    pub fn whole_words(self) -> Self {
+    pub fn wrap_words(self) -> Self {
         Self(self.0.whole_words())
     }
 
     /// Wrapped in at most `most` lines, the last cut short with an
     /// ellipsis when text is left over.
-    pub fn lines(self, most: usize) -> Self {
+    pub fn max_lines(self, most: usize) -> Self {
         Self(self.0.lines(most))
     }
 }
@@ -297,7 +297,7 @@ impl<M> Entry<M> {
     }
 
     /// Its text in the middle of its place while it fits there.
-    pub fn centred(self) -> Self {
+    pub fn centered(self) -> Self {
         Self(self.0.centred())
     }
 
@@ -315,7 +315,7 @@ impl<M> Entry<M> {
 
     /// Asking for digits, which input methods are told, so that on-screen
     /// keys show a number pad.
-    pub fn digits(self) -> Self {
+    pub fn numeric(self) -> Self {
         Self(self.0.digits())
     }
 
@@ -327,7 +327,7 @@ impl<M> Entry<M> {
 
     /// Has the component told what `edited` makes of a secret field's text
     /// each time it is edited, kept secret.
-    pub fn on_secret_input(self, edited: impl Fn(Secret) -> M + 'static) -> Self {
+    pub fn on_password_input(self, edited: impl Fn(Secret) -> M + 'static) -> Self {
         Self(self.0.on_secret_input(edited))
     }
 
@@ -338,7 +338,7 @@ impl<M> Entry<M> {
 
     /// Shows what a secret field holds as it is, in place of dots, while
     /// `revealed`: it is still never copied out or told to input methods.
-    pub fn revealed(self, revealed: bool) -> Self {
+    pub fn show_password(self, revealed: bool) -> Self {
         Self(self.0.revealed(revealed))
     }
 }

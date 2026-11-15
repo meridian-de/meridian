@@ -4,7 +4,7 @@
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Paint, Sides, View, empty, entry, icon, label, overlay, row,
+    Align, Insets, Paint, View, empty, entry, icon, label, overlay, row,
     style::{Style, Tier},
 };
 
@@ -46,11 +46,11 @@ pub(super) const PAINT_BAR_SIZE: (i32, i32) = {
 fn bar(buttons: Vec<View<Message>>, spacing: f32) -> View<Message> {
     #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
     let shadow = BAR_SHADOW as f32;
-    overlay![row(buttons).spacing(spacing).margin(Sides::all(PADDING))]
+    overlay![row(buttons).spacing(spacing).margin(Insets::all(PADDING))]
         .radius(HEIGHT / 2.0)
         .part(Tier::Bar)
         .align(Align::Center, Align::Start)
-        .margin(Sides {
+        .margin(Insets {
             top: 0.0,
             right: shadow,
             bottom: shadow,
@@ -61,7 +61,7 @@ fn bar(buttons: Vec<View<Message>>, spacing: f32) -> View<Message> {
 fn button(content: View<Message>, sides: f32, checked: bool, pressed: Message) -> View<Message> {
     overlay![
         content
-            .margin(Sides {
+            .margin(Insets {
                 top: 0.0,
                 right: sides,
                 bottom: 0.0,
@@ -69,7 +69,7 @@ fn button(content: View<Message>, sides: f32, checked: bool, pressed: Message) -
             })
             .align(Align::Center, Align::Center)
     ]
-    .least(BUTTON, BUTTON)
+    .min_size(BUTTON, BUTTON)
     .radius(BUTTON / 2.0)
     .bar_control(true, checked)
     .focusable(false)
@@ -82,9 +82,9 @@ fn symbol_button(name: &str, tooltip: String, checked: bool, pressed: Message) -
 
 fn separator(sides: f32) -> View<Message> {
     empty()
-        .least(1.0, 0.0)
-        .fill(Paint::Current(0.15))
-        .margin(Sides {
+        .min_size(1.0, 0.0)
+        .background(Paint::Foreground(0.15))
+        .margin(Insets {
             top: 6.0,
             right: sides,
             bottom: 6.0,
@@ -153,9 +153,9 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
     let (background, foreground) = (style.card.foreground, style.card.background);
     buttons.push(
         overlay![icon(name, SYMBOL).align(Align::Center, Align::Center)]
-            .least(BUTTON, BUTTON)
+            .min_size(BUTTON, BUTTON)
             .radius(BUTTON / 2.0)
-            .fill(if ready {
+            .background(if ready {
                 background
             } else {
                 [
@@ -167,7 +167,7 @@ pub(super) fn tool_bar(style: &Style, tool: &Tool) -> View<Message> {
             })
             .foreground(foreground)
             .focusable(false)
-            .sensitive(ready)
+            .enabled(ready)
             .tooltip(tooltip)
             .on_press(Message::Take(Keep::Both)),
     );
@@ -206,9 +206,9 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
     buttons.push(separator(SEPARATOR_SIDES));
     for (index, (name, color)) in marks::COLORS.into_iter().enumerate() {
         let swatch = empty()
-            .least(SWATCH, SWATCH)
+            .min_size(SWATCH, SWATCH)
             .radius(SWATCH / 2.0)
-            .fill(color)
+            .background(color)
             .border(1.0, [foreground[0], foreground[1], foreground[2], 0.3]);
         buttons.push(
             button(swatch, 0.0, tool.color == index, Message::Color(index)).tooltip(gettext(name)),
@@ -222,9 +222,9 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
             Size::Large => gettext("Thick"),
         };
         let dot = empty()
-            .least(size.dot(), size.dot())
+            .min_size(size.dot(), size.dot())
             .radius(size.dot() / 2.0)
-            .fill(Paint::Current(1.0));
+            .background(Paint::Foreground(1.0));
         buttons.push(button(dot, 0.0, tool.size == size, Message::Size(size)).tooltip(name));
     }
     buttons.push(separator(SEPARATOR_SIDES));
@@ -232,7 +232,7 @@ pub(super) fn paint_bar(style: &Style, tool: &Tool) -> View<Message> {
     let action = |name: &str, tooltip: String, sensitive: bool, pressed: Message| {
         let shown = button(icon(name, SYMBOL).into(), 0.0, false, pressed)
             .tooltip(tooltip)
-            .sensitive(sensitive);
+            .enabled(sensitive);
         if sensitive { shown } else { shown.opacity(0.4) }
     };
     buttons.extend([
@@ -271,8 +271,8 @@ pub(super) fn text_field(text: &str) -> View<Message> {
             .placeholder(gettext("Text"))
             .on_input(Message::Typed)
             .on_submit(Message::Write)
-            .take_focus(0)
-            .least(180.0, 0.0)
+            .focus_on_show(0)
+            .min_size(180.0, 0.0)
     ]
-    .margin(Sides::all(PADDING))
+    .margin(Insets::all(PADDING))
 }

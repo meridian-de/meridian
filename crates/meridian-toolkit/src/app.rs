@@ -25,7 +25,7 @@ use crate::{
     display::Display,
     draw::{Drawing, Fade, Ids},
     focus::{self, Clip, Focus},
-    haptics::Feel,
+    haptics::Haptic,
     image::Pixels,
     input::{self, Fingers, Frame, Lift, WindowAsk},
     lock::SessionLock,
@@ -39,7 +39,8 @@ use crate::{
     text_input::TextInput,
     tree::{Node, Place, Popover, Rest},
     view::{
-        Axis, Finger, Key, Keysym, Lifting, MakesIcon, Modifiers, Placed, Side, View, WindowControl,
+        Axis, DragPreview, Finger, Key, Keysym, MakesIcon, Modifiers, Placed, Side, View,
+        WindowControl,
     },
 };
 
@@ -631,7 +632,7 @@ struct Carrying<M> {
     refused: Option<M>,
     turned_down: Rc<Cell<bool>>,
     icon: MakesIcon<M>,
-    lifting: Lifting,
+    lifting: DragPreview,
     root: Node<M>,
     gone: Vec<Node<M>>,
     /// What it measured as it was taken up.
@@ -1279,7 +1280,7 @@ impl<C: Component + 'static> Running<C> {
         schedule(self);
     }
 
-    fn ask_display(&self, clips: Vec<Clip>, felt: Vec<Feel>) {
+    fn ask_display(&self, clips: Vec<Clip>, felt: Vec<Haptic>) {
         for clip in clips {
             match clip {
                 Clip::Paste(_) => self.display.paste(),
@@ -1994,7 +1995,7 @@ struct Heard<'a, M> {
     lifts: &'a mut Vec<(Lift<M>, WlSurface)>,
     taking: &'a mut Option<bool>,
     more: &'a mut bool,
-    felt: &'a mut Vec<Feel>,
+    felt: &'a mut Vec<Haptic>,
 }
 
 #[derive(Clone, Copy)]
@@ -2079,7 +2080,7 @@ impl Drawn {
             &Input::Middle { x, y } => {
                 heard.told.extend(input::middle(root, (x, y)));
             }
-            Input::Carried(carry) => {
+            Input::DragData(carry) => {
                 *heard.taking = Some(self.fingers.carried(root, carry, heard.now, heard.told));
             }
             _ => {}

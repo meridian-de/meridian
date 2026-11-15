@@ -12,7 +12,7 @@ use std::{
 use meridian_i18n::gettext;
 use meridian_media::{Listed, Players, Playing};
 use meridian_toolkit::{
-    Align, Axis, Display, HEADING_FONT, KeptPicture, Paint, SMALL_FONT, Sender, Sides, Spring,
+    Align, Axis, Display, HEADING_FONT, Insets, KeptPicture, Paint, SMALL_FONT, Sender, Spring,
     Timer, View, canvas::Sine, column, empty, icon, label, marquee, overlay, paint, picture, row,
     scroll, slider, stack, style::Color, symbol,
 };
@@ -32,7 +32,7 @@ const BUTTON: f32 = 36.0;
 const PLAY_BUTTON: f32 = 48.0;
 const BUTTON_ICON: f32 = 16.0;
 const BUTTONS_SPACING: f32 = 12.0;
-const PLAYER_PADDING: Sides = Sides {
+const PLAYER_PADDING: Insets = Insets {
     top: 4.0,
     right: 12.0,
     bottom: 4.0,
@@ -436,10 +436,10 @@ impl<M: Clone + 'static> Playback<M> {
         };
         stack(path, [shown.key(path)])
             .crossfade(Spring::QUICK)
-            .least(size, size)
+            .min_size(size, size)
             .radius(radius)
             .clip()
-            .fill(paint::GLASS_CONTROL)
+            .background(paint::GLASS_CONTROL)
             .into()
     }
 
@@ -485,10 +485,10 @@ impl<M: Clone + 'static> Playback<M> {
             parts.push(bars(size, self.playing_now).align(Align::Start, Align::Center));
         }
         let tint = self.tint(look);
-        let content = row(parts).spacing(PILL_SPACING).margin(Sides {
+        let content = row(parts).spacing(PILL_SPACING).margin(Insets {
             left,
             right,
-            ..Sides::default()
+            ..Insets::default()
         });
         let content = match tint {
             Some(color) if cover::reads_dark(color) => content.foreground(ON_LIGHT),
@@ -498,9 +498,9 @@ impl<M: Clone + 'static> Playback<M> {
         let [red, green, blue, _] = self.last_color;
         let background = empty()
             .radius(rounding(height))
-            .fill(tint.unwrap_or([red, green, blue, 0.0]))
-            .recolors(Spring::SMOOTH);
-        overlay![background, content].least(0.0, height)
+            .background(tint.unwrap_or([red, green, blue, 0.0]))
+            .color_transition(Spring::SMOOTH);
+        overlay![background, content].min_size(0.0, height)
     }
 
     /// The card: the cover large, the song, where in it the player is, the
@@ -520,11 +520,11 @@ impl<M: Clone + 'static> Playback<M> {
             label(title)
                 .font(CARD_TITLE_FONT)
                 .ellipsize()
-                .at_most(CARD_COVER)
+                .max_text_width(CARD_COVER)
                 .align(Align::Start, Align::Center),
             label(shown.artist.clone())
                 .ellipsize()
-                .at_most(CARD_COVER)
+                .max_text_width(CARD_COVER)
                 .opacity(DIM)
                 .align(Align::Start, Align::Center),
             self.seek_part(&shown),
@@ -532,7 +532,7 @@ impl<M: Clone + 'static> Playback<M> {
             self.choices(),
         ]
         .spacing(CARD_SPACING)
-        .least(CARD_COVER, 0.0)
+        .min_size(CARD_COVER, 0.0)
         .into()
     }
 
@@ -550,7 +550,7 @@ impl<M: Clone + 'static> Playback<M> {
             self.seeking.is_some(),
             move |share, held| wrap(Event::Act(Action::Seek(share, held))),
         )
-        .sensitive(length > 0 && shown.can_seek);
+        .enabled(length > 0 && shown.can_seek);
         let remaining = if length > 0 {
             format!("-{}", time(length - now))
         } else {
@@ -572,7 +572,7 @@ impl<M: Clone + 'static> Playback<M> {
     fn buttons(&self, shown: &Playing) -> View<M> {
         let button = |name: &str, said: String, size: f32, action: Action| {
             overlay![symbol(name, BUTTON_ICON).align(Align::Center, Align::Center)]
-                .least(size, size)
+                .min_size(size, size)
                 .radius(size / 2.0)
                 .tooltip(said)
                 .on_press(self.act_on(action))
@@ -590,10 +590,10 @@ impl<M: Clone + 'static> Playback<M> {
                 Action::Previous,
             )
             .item_control(true)
-            .sensitive(shown.can_go_previous),
+            .enabled(shown.can_go_previous),
             button(play, said, PLAY_BUTTON, Action::PlayPause)
                 .control(true)
-                .sensitive(shown.can_play_pause),
+                .enabled(shown.can_play_pause),
             button(
                 "media-skip-forward-symbolic",
                 gettext("Next"),
@@ -601,7 +601,7 @@ impl<M: Clone + 'static> Playback<M> {
                 Action::Next,
             )
             .item_control(true)
-            .sensitive(shown.can_go_next),
+            .enabled(shown.can_go_next),
         ]
         .spacing(BUTTONS_SPACING)
         .align(Align::Center, Align::Center);
@@ -695,9 +695,9 @@ fn bars<M: 'static>(size: Size, playing: bool) -> View<M> {
     let bars = (0..count).map(|index| {
         let tall = if playing { PLAYING } else { RESTING } * height;
         let bar = empty()
-            .least(width, tall.max(width))
+            .min_size(width, tall.max(width))
             .radius(width / 2.0)
-            .fill(Paint::Current(1.0))
+            .background(Paint::Foreground(1.0))
             .align(Align::Start, Align::Center)
             .animate(Spring::QUICK);
         if playing {
@@ -706,7 +706,7 @@ fn bars<M: 'static>(size: Size, playing: bool) -> View<M> {
             bar
         }
     });
-    row(bars).spacing(gap).least(room.0, room.1).into()
+    row(bars).spacing(gap).min_size(room.0, room.1).into()
 }
 
 fn sines(index: usize) -> [Sine; 3] {

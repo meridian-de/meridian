@@ -17,7 +17,7 @@ const INITIALS_FONT: &str = "Adwaita Sans Bold";
 #[track_caller]
 pub fn avatar<M>(size: f32, name: &str, picture_at: Option<&Path>) -> View<M> {
     let round = |view: View<M>| {
-        view.least(size, size)
+        view.min_size(size, size)
             .align(Align::Center, Align::Center)
             .radius(size / 2.0)
             .clip()
@@ -29,12 +29,12 @@ pub fn avatar<M>(size: f32, name: &str, picture_at: Option<&Path>) -> View<M> {
     let shown: View<M> = match initials(name) {
         Some(initials) => label(initials)
             .font(INITIALS_FONT)
-            .fitting(initials_size(size))
+            .shrink_to_fit(initials_size(size))
             .into(),
         None => icon("avatar-default-symbolic", (size / 2.0).floor()).into(),
     };
     round(crate::overlay![shown.align(Align::Center, Align::Center)])
-        .fill(Fill::Gradient {
+        .background(Fill::Gradient {
             top: colors.top,
             bottom: colors.bottom,
         })

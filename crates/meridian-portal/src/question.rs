@@ -11,7 +11,7 @@ use futures_channel::oneshot;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Axis, Component, Context, DEFAULT_FONT, Display, HEADING_FONT, Keysym, Sides,
+    Align, App, Axis, Component, Context, DEFAULT_FONT, Display, HEADING_FONT, Insets, Keysym,
     Surface, TITLE_FONT, View, WindowOptions, action_row, boxed_list, button, check, column,
     combo_row, icon, label, overlay, radio, row, scroll,
     style::{DIM, Style},
@@ -367,11 +367,16 @@ impl Card {
         content.push(
             label(self.heading.clone())
                 .font(TITLE_FONT)
-                .centred()
+                .centered()
                 .into(),
         );
         if !self.body.is_empty() {
-            content.push(label(self.body.clone()).font(DEFAULT_FONT).centred().into());
+            content.push(
+                label(self.body.clone())
+                    .font(DEFAULT_FONT)
+                    .centered()
+                    .into(),
+            );
         }
         if !self.choices.is_empty() {
             content.push(boxed_list(true, None, self.choice_rows()));
@@ -402,7 +407,7 @@ impl Card {
             .large()
             .on_glass()
             .suggested()
-            .sensitive(grantable)
+            .enabled(grantable)
             .opacity(if grantable { 1.0 } else { 0.5 })
             .on_press(Message::Answer(id, true))
             .key("grant");
@@ -410,9 +415,9 @@ impl Card {
             row![deny, grant]
                 .homogeneous()
                 .spacing(SPACING)
-                .margin(Sides {
+                .margin(Insets {
                     top: SPACING,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .key("answers")
                 .into(),
@@ -420,14 +425,18 @@ impl Card {
         let corners = if style.glass { RADIUS } else { 0 };
         #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
         let radius = if style.glass { RADIUS as f32 } else { 0.0 };
-        let root = overlay![column(content).spacing(SPACING).margin(Sides::all(PADDING))]
-            .radius(radius)
-            .dialog()
-            .moves_window()
-            .on_key(move |keystroke| {
-                (keystroke.pressed && keystroke.keysym == Keysym::Escape)
-                    .then_some(Message::Answer(id, false))
-            });
+        let root = overlay![
+            column(content)
+                .spacing(SPACING)
+                .margin(Insets::all(PADDING))
+        ]
+        .radius(radius)
+        .dialog()
+        .window_handle()
+        .on_key(move |keystroke| {
+            (keystroke.pressed && keystroke.keysym == Keysym::Escape)
+                .then_some(Message::Answer(id, false))
+        });
         let options = WindowOptions {
             title: self.title.clone(),
             app_id: APP_ID.to_owned(),
@@ -508,7 +517,7 @@ impl Card {
             });
             shown.push(
                 scroll(Axis::Down, column(lists).spacing(SPACING))
-                    .grows_to(SOURCES_HEIGHT)
+                    .max_content_size(SOURCES_HEIGHT)
                     .key("sources")
                     .into(),
             );

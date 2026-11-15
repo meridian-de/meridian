@@ -394,7 +394,7 @@ impl Displays {
                 head.enabled,
                 change(Change::Enabled(!head.enabled)),
             )
-            .sensitive(!only_enabled)
+            .enabled(!only_enabled)
             .key("enabled"),
         ];
         let combo = |id: &str,
@@ -562,7 +562,7 @@ impl Displays {
                     head.ten_bit,
                     change(Change::TenBit(!head.ten_bit)),
                 )
-                .sensitive(!head.hdr)
+                .enabled(!head.hdr)
                 .key("ten-bit"),
             );
         }
@@ -848,7 +848,7 @@ fn night_light_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
             gettext("Only at Night"),
             gettext("Between the hours below, fading in and out; otherwise all the time"),
         )
-        .sensitive(on),
+        .enabled(on),
     ];
     if settings.boolean(NIGHT_LIGHT_SCHEDULED) {
         for (key, title, subtitle) in [
@@ -868,7 +868,7 @@ fn night_light_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
                     subtitle,
                     Steps::new(0.0, 23.0, 1.0),
                 )
-                .sensitive(on),
+                .enabled(on),
             );
         }
     }
@@ -901,10 +901,10 @@ fn night_light_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
                     )
                 },
             )
-            .least(WARMTH_WIDTH, 0.0)],
+            .min_size(WARMTH_WIDTH, 0.0)],
             None,
         )
-        .sensitive(on)
+        .enabled(on)
         .key(NIGHT_LIGHT_TEMPERATURE),
     );
     group(gettext("Night Light"), "", rows).key("night-light")

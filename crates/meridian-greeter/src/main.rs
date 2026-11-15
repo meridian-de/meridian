@@ -527,7 +527,7 @@ impl Greeter {
             .on_press(Message::Pick(index))
         });
         menu(rows.collect())
-            .least(PEOPLE_WIDTH, 0.0)
+            .min_size(PEOPLE_WIDTH, 0.0)
             .align(Align::Center, Align::End)
     }
 }

@@ -8,7 +8,7 @@ use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::*;
 use meridian_toolkit::{
-    Align, App, Component, Context, DEFAULT_FONT, Sender, Sides, Surface, View, canvas::Color,
+    Align, App, Component, Context, DEFAULT_FONT, Insets, Sender, Surface, View, canvas::Color,
     column, label, row, style::Choices, swatch,
 };
 
@@ -174,11 +174,11 @@ impl Component for Card {
                     label(*notation)
                         .font(NOTATION_FONT)
                         .opacity(NOTATION_OPACITY)
-                        .least(NOTATION_WIDTH, 0.0)
+                        .min_size(NOTATION_WIDTH, 0.0)
                         .align(Align::Start, Align::Center)
-                        .margin(Sides {
+                        .margin(Insets {
                             right: NOTATION_GAP,
-                            ..Sides::default()
+                            ..Insets::default()
                         }),
                     label(written.clone())
                         .font(written_font.clone())
@@ -197,13 +197,16 @@ impl Component for Card {
             },
         );
         let patch: View<Message> = swatch(open.picked.color)
-            .least(0.0, SWATCH)
+            .min_size(0.0, SWATCH)
             .radius(SWATCH_RADIUS)
-            .margin(Sides {
+            .margin(Insets {
                 bottom: SWATCH_GAP,
-                ..Sides::default()
+                ..Insets::default()
             });
-        let card = picker::card(WIDTH, column![patch, column(rows).arrows()].into());
+        let card = picker::card(
+            WIDTH,
+            column![patch, column(rows).arrow_navigation()].into(),
+        );
         vec![picker::surface(
             "color-picker",
             self.opened,

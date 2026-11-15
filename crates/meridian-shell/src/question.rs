@@ -12,9 +12,9 @@ use std::{
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, App, Component, Context, DEFAULT_FONT, Display, KeyboardInteractivity, Keysym,
-    Layer, LayerOptions, Secret, Sender, Sides, Spring, Surface, View, button, column, entry, icon,
-    label, layer, overlay, row, secret_entry,
+    Align, Anchor, App, Component, Context, DEFAULT_FONT, Display, Insets, KeyboardInteractivity,
+    Keysym, Layer, LayerOptions, Secret, Sender, Spring, Surface, View, button, column, entry,
+    icon, label, layer, overlay, password_entry, row,
     style::{Choices, Tier},
 };
 
@@ -236,14 +236,16 @@ impl Component for Cards {
 /// it: a press on the card does `kept`, and one beside it `left`.
 pub fn dimmed_card<M: Clone + 'static>(content: View<M>, kept: M, left: M) -> View<M> {
     let widest = WIDTH + 2.0 * PADDING;
-    let card = overlay![content.margin(Sides::all(PADDING))]
+    let card = overlay![content.margin(Insets::all(PADDING))]
         .radius(RADIUS)
         .part(Tier::Dialog)
         .on_press(kept)
         .clamp(widest, widest)
         .align(Align::Fill, Align::Center)
-        .margin(Sides::all(ROOM_AROUND));
-    overlay![card].fill([0.0, 0.0, 0.0, DIMMED]).on_press(left)
+        .margin(Insets::all(ROOM_AROUND));
+    overlay![card]
+        .background([0.0, 0.0, 0.0, DIMMED])
+        .on_press(left)
 }
 
 fn mnemonic(label: &str) -> (String, Option<char>) {
@@ -300,18 +302,18 @@ impl Card {
         let mut content: Vec<View<_>> = vec![
             label(question.heading.clone())
                 .font(HEADING_FONT)
-                .centred()
-                .at_most(WIDTH)
+                .centered()
+                .max_text_width(WIDTH)
                 .key("heading")
                 .into(),
             label(question.body.clone())
                 .font(DEFAULT_FONT)
-                .centred()
-                .at_most(WIDTH)
-                .margin(Sides {
+                .centered()
+                .max_text_width(WIDTH)
+                .margin(Insets {
                     top: 8.0,
                     bottom: 20.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .key("body")
                 .into(),
@@ -370,12 +372,14 @@ impl Card {
     fn field(&self, entered: Message) -> View<Message> {
         let id = self.asked.0.id;
         let typed = match self.question.typed {
-            Typed::Password => secret_entry(&self.text).revealed(self.revealed),
-            Typed::Pin(_) => secret_entry(&self.text).revealed(self.revealed).digits(),
-            Typed::Digits(_) => entry(self.text.as_str()).digits(),
+            Typed::Password => password_entry(&self.text).show_password(self.revealed),
+            Typed::Pin(_) => password_entry(&self.text)
+                .show_password(self.revealed)
+                .numeric(),
+            Typed::Digits(_) => entry(self.text.as_str()).numeric(),
             Typed::Text | Typed::Nothing => entry(self.text.as_str()),
         }
-        .on_secret_input(move |text| Message::Typed(id, text))
+        .on_password_input(move |text| Message::Typed(id, text))
         .on_submit(entered)
         .autofocus()
         .align(Align::Fill, Align::Center)
@@ -398,19 +402,19 @@ impl Card {
             .on_press(Message::Revealed(id))
             .key("peek")
         });
-        overlay![row![typed, ..peek].spacing(6.0).margin(Sides {
+        overlay![row![typed, ..peek].spacing(6.0).margin(Insets {
             top: 0.0,
             right: FIELD_SIDES,
             bottom: 0.0,
             left: FIELD_SIDES,
         })]
-        .least(0.0, FIELD_HEIGHT)
+        .min_size(0.0, FIELD_HEIGHT)
         .radius(FIELD_HEIGHT / 2.0)
         .held_control(true, false)
         .focus_within()
-        .margin(Sides {
+        .margin(Insets {
             bottom: 20.0,
-            ..Sides::default()
+            ..Insets::default()
         })
     }
 }

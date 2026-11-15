@@ -429,7 +429,7 @@ fn link_row(link: &Link) -> View<Shown> {
     }
     suffixes.push(
         switch(link.on())
-            .sensitive(sensitive)
+            .enabled(sensitive)
             .align(Align::Center, Align::Center)
             .key("switch"),
     );

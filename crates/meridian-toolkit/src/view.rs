@@ -22,7 +22,7 @@ pub use crate::entry::Secret;
 use crate::{
     access::{Access, Role, Value},
     controls,
-    haptics::Feel,
+    haptics::Haptic,
     image::Image,
     widgets,
 };
@@ -114,19 +114,19 @@ pub enum Align {
     End,
     /// This share of the way from the start to the end, from 0 to 1: a
     /// slider's knob.
-    Along(f32),
+    Fraction(f32),
 }
 
 /// Room around a view, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Sides {
+pub struct Insets {
     pub top: f32,
     pub right: f32,
     pub bottom: f32,
     pub left: f32,
 }
 
-impl Sides {
+impl Insets {
     pub fn all(each: f32) -> Self {
         Self {
             top: each,
@@ -146,7 +146,7 @@ impl Sides {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Layout {
-    pub(crate) margin: Sides,
+    pub(crate) margin: Insets,
     pub(crate) align: [Align; 2],
     pub(crate) expand: [Option<bool>; 2],
     pub(crate) least: [f32; 2],
@@ -199,7 +199,7 @@ impl Default for Cell {
 #[derive(Debug, Clone, Copy)]
 pub enum Paint {
     Color(Color),
-    Current(f32),
+    Foreground(f32),
     /// The paint `of` makes of the style, at `opacity`.
     Styled {
         of: fn(&Style) -> Paint,
@@ -211,7 +211,7 @@ impl PartialEq for Paint {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Color(one), Self::Color(other)) => one == other,
-            (Self::Current(one), Self::Current(other)) => one == other,
+            (Self::Foreground(one), Self::Foreground(other)) => one == other,
             (
                 Self::Styled { of, opacity },
                 Self::Styled {
@@ -241,7 +241,7 @@ impl Paint {
     pub const fn opacity(self, opacity: f32) -> Self {
         match self {
             Self::Color(color) => Self::Color(meridian_style::alpha(color, opacity)),
-            Self::Current(alpha) => Self::Current(alpha * opacity),
+            Self::Foreground(alpha) => Self::Foreground(alpha * opacity),
             Self::Styled { of, opacity: own } => Self::Styled {
                 of,
                 opacity: own * opacity,
@@ -259,7 +259,7 @@ impl Paint {
     pub(crate) fn over(self, foreground: Color) -> Color {
         match self {
             Self::Color(color) => color,
-            Self::Current(alpha) => meridian_style::alpha(foreground, alpha),
+            Self::Foreground(alpha) => meridian_style::alpha(foreground, alpha),
             Self::Styled { .. } => {
                 unreachable!("a view's paints are worked out before it is laid out")
             }
@@ -827,16 +827,16 @@ pub struct Drag {
 /// wherever: what they are, what happens to them there, and where on the
 /// view's surface.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Carry {
-    pub carried: Carried,
-    pub phase: CarryPhase,
+pub struct DropEvent {
+    pub carried: DragData,
+    pub phase: DropPhase,
     pub x: f32,
     pub y: f32,
 }
 
 /// What a drag carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Carried {
+pub enum DragData {
     /// Text, known on the way when the drag is of a view of this program's.
     Text(Option<String>),
     /// Files, their names as text too.
@@ -844,18 +844,18 @@ pub enum Carried {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum CarryPhase {
+pub enum DropPhase {
     /// Carried onto the view, or on over it.
     Over,
     /// Carried off it, or the drag ended elsewhere.
     Left,
     /// Let go of over it, with what was carried.
-    Dropped(Dropped),
+    Dropped(DropData),
 }
 
 /// What was let go of over a view.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Dropped {
+pub enum DropData {
     Text(String),
     /// The files' URIs.
     Files(Vec<String>),
@@ -865,16 +865,16 @@ pub enum Dropped {
 /// where on the view it carries off the drag took it, and how large that
 /// view is.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Lifting {
+pub struct DragPreview {
     pub taken: bool,
     pub from: (f32, f32),
     pub size: (f32, f32),
 }
 
-pub(crate) type MakesIcon<M> = Rc<dyn Fn(&Lifting) -> View<M>>;
+pub(crate) type MakesIcon<M> = Rc<dyn Fn(&DragPreview) -> View<M>>;
 
 pub(crate) struct Carries<M> {
-    pub(crate) carried: Dropped,
+    pub(crate) carried: DropData,
     pub(crate) icon: MakesIcon<M>,
     pub(crate) thrown_away: bool,
 }
@@ -936,8 +936,8 @@ pub(crate) type Past<M> = (f32, Rc<dyn Fn(bool) -> M>);
 
 pub(crate) type Pointed<M> = Rc<dyn Fn(Option<(f32, f32)>) -> M>;
 
-pub(crate) type Rested<M> = Rc<dyn Fn(&Carried) -> Option<M>>;
-pub(crate) type FeltTouch = Rc<dyn Fn(&Touch) -> Option<Feel>>;
+pub(crate) type Rested<M> = Rc<dyn Fn(&DragData) -> Option<M>>;
+pub(crate) type FeltTouch = Rc<dyn Fn(&Touch) -> Option<Haptic>>;
 
 pub(crate) struct Handlers<M> {
     pub(crate) press: Option<M>,
@@ -960,10 +960,10 @@ pub(crate) struct Handlers<M> {
     pub(crate) dragged_by_handle: bool,
     pub(crate) drag_handle: bool,
     pub(crate) carries: Option<Carries<M>>,
-    pub(crate) carried: Option<Rc<dyn Fn(Carry) -> Option<M>>>,
+    pub(crate) carried: Option<Rc<dyn Fn(DropEvent) -> Option<M>>>,
     pub(crate) spring_loaded: Option<Rested<M>>,
     pub(crate) touch: Option<Rc<dyn Fn(Touch) -> Option<M>>>,
-    pub(crate) feel: Option<Feel>,
+    pub(crate) feel: Option<Haptic>,
     pub(crate) touch_feel: Option<FeltTouch>,
     pub(crate) pointer: Option<Pointed<M>>,
     pub(crate) key: Option<KeyReader<M>>,
@@ -991,7 +991,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) cursor: Option<Cursor>,
     pub(crate) moves_window: bool,
     pub(crate) backdrop: bool,
-    pub(crate) reach: Sides,
+    pub(crate) reach: Insets,
     pub(crate) shut_by: Option<Swipe>,
     pub(crate) opens: Vec<(Swipe, Pulled)>,
     pub(crate) window: Option<WindowControl>,
@@ -1052,7 +1052,7 @@ impl<M> Default for Handlers<M> {
             cursor: None,
             moves_window: false,
             backdrop: false,
-            reach: Sides::default(),
+            reach: Insets::default(),
             shut_by: None,
             opens: Vec::new(),
             window: None,
@@ -1149,7 +1149,7 @@ pub fn column<M>(children: impl IntoIterator<Item = impl Into<View<M>>>) -> widg
 /// not; short of room for all three, the ends give it up first, down to
 /// the least they take.
 #[track_caller]
-pub fn centred_row<M>(
+pub fn centered_row<M>(
     start: impl Into<View<M>>,
     middle: impl Into<View<M>>,
     end: impl Into<View<M>>,
@@ -1203,7 +1203,7 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
 /// A text field holding the secret `text`, a password: it shows a dot for
 /// each character, and what it holds is wiped as it goes.
 #[track_caller]
-pub fn secret_entry<M>(text: &Secret) -> widgets::Entry<M> {
+pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
     widgets::Entry(view(Kind::Entry(Entry {
         text: text.clone(),
         secret: true,
@@ -1246,7 +1246,7 @@ pub fn columns<M>(
 /// kept as it was. `build` is a function pointer instead of a closure so
 /// nothing but `of` can change what it makes.
 #[track_caller]
-pub fn kept<M: 'static, D: PartialEq + 'static>(of: D, build: fn(&D) -> View<M>) -> View<M> {
+pub fn memo<M: 'static, D: PartialEq + 'static>(of: D, build: fn(&D) -> View<M>) -> View<M> {
     view(Kind::Kept(Box::new(Kept { of, build })))
 }
 
@@ -1277,7 +1277,7 @@ pub fn stack<M>(
 /// `wide`: a part that takes another shape on a phone or in a narrow
 /// window.
 #[track_caller]
-pub fn by_width<M>(below: f32, narrow: impl Into<View<M>>, wide: impl Into<View<M>>) -> View<M> {
+pub fn responsive<M>(below: f32, narrow: impl Into<View<M>>, wide: impl Into<View<M>>) -> View<M> {
     view(Kind::Stack(Stack {
         shown: Key::of(WIDE),
         narrow: Some(below),
@@ -1307,12 +1307,12 @@ pub fn scroll<M>(axis: Axis, content: impl Into<View<M>>) -> widgets::Scroll<M> 
 /// them, by the wheel or a touchpad, and coming to rest on one, which it
 /// tells; the first showing until said otherwise.
 #[track_caller]
-pub fn pages<M>(
+pub fn carousel<M>(
     axis: Axis,
     children: impl IntoIterator<Item = impl Into<View<M>>>,
-) -> widgets::Pages<M> {
+) -> widgets::Carousel<M> {
     let pages = boxed(axis, children).homogeneous();
-    widgets::Pages(view(Kind::Scroll(
+    widgets::Carousel(view(Kind::Scroll(
         axis,
         Box::new(pages),
         None,
@@ -1375,7 +1375,7 @@ pub fn gio_icon<M>(icon: &gio::Icon, size: f32) -> View<M> {
         .downcast_ref::<gio::FileIcon>()
         .and_then(|icon| icon.file().path())
     {
-        return picture(path).least(size, size);
+        return picture(path).min_size(size, size);
     }
     let names: Vec<String> = icon
         .downcast_ref::<gio::ThemedIcon>()
@@ -1805,7 +1805,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 
     #[must_use]
-    fn margin(self, margin: Sides) -> Self {
+    fn margin(self, margin: Insets) -> Self {
         self.with_view(move |mut view| {
             view.layout.margin = margin;
             view
@@ -1832,7 +1832,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
 
     /// Takes at least this much room, its margins aside.
     #[must_use]
-    fn least(self, width: f32, height: f32) -> Self {
+    fn min_size(self, width: f32, height: f32) -> Self {
         self.with_view(move |mut view| {
             view.layout.least = [width, height];
             view
@@ -1843,7 +1843,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// is in it cannot take less: what is in it is laid out in that, as
     /// text wrapping there.
     #[must_use]
-    fn most_across(self, width: f32) -> Self {
+    fn max_width(self, width: f32) -> Self {
         self.with_view(move |mut view| {
             view.layout.most[0] = Some(width);
             view
@@ -1854,7 +1854,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// in it cannot take less: what is in it is laid out in that, a scroll
     /// view in it scrolling instead of growing past it.
     #[must_use]
-    fn most_down(self, height: f32) -> Self {
+    fn max_height(self, height: f32) -> Self {
         self.with_view(move |mut view| {
             view.layout.most[1] = Some(height);
             view
@@ -1866,7 +1866,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// would, past its end, where a view it is in that clips cuts it off;
     /// a list folding away under the card it is on.
     #[must_use]
-    fn cut_down(self, height: f32) -> Self {
+    fn visible_height(self, height: f32) -> Self {
         self.with_view(move |mut view| {
             view.layout.cut = Some(height.max(0.0));
             view
@@ -1889,7 +1889,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// the least room its views take: those of the lowest `rank` first,
     /// across all three, until what is left fits.
     #[must_use]
-    fn gives_way(self, rank: u32) -> Self {
+    fn overflow_priority(self, rank: u32) -> Self {
         self.with_view(move |mut view| {
             view.layout.gives_way = Some(rank);
             view
@@ -1900,7 +1900,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// they give way, and only while any are, there or in the other rows
     /// of its start, middle or end; the row takes no room for it otherwise.
     #[must_use]
-    fn for_left_out(self) -> Self {
+    fn overflow_indicator(self) -> Self {
         self.with_view(move |mut view| {
             view.layout.for_left_out = true;
             view
@@ -1912,7 +1912,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// way is left out, and nothing in them stays: an island of a bar
     /// whose applets all left it.
     #[must_use]
-    fn collapses(self) -> Self {
+    fn collapse_when_empty(self) -> Self {
         self.with_view(move |mut view| {
             view.layout.collapses = true;
             view
@@ -1922,7 +1922,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Takes `share` of the room across it is given, from none to all of
     /// it, whatever it would take otherwise: the filled part of a level.
     #[must_use]
-    fn share_across(self, share: f32) -> Self {
+    fn width_fraction(self, share: f32) -> Self {
         self.with_view(move |mut view| {
             view.layout.share = Some(share.clamp(0.0, 1.0));
             view
@@ -1940,7 +1940,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 
     #[must_use]
-    fn fill(self, fill: impl Into<Fill>) -> Self {
+    fn background(self, fill: impl Into<Fill>) -> Self {
         self.with_view(move |view| {
             let fill = fill.into();
             view.looks(move |look| look.fill = Some(fill))
@@ -1949,7 +1949,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
 
     /// Its fill while the pointer is over it.
     #[must_use]
-    fn hovered_fill(self, fill: impl Into<Fill>) -> Self {
+    fn hover_background(self, fill: impl Into<Fill>) -> Self {
         self.with_view(move |view| {
             let fill = fill.into();
             view.looks(move |look| look.hovered = Some(fill))
@@ -1958,7 +1958,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
 
     /// Its fill while it is pressed.
     #[must_use]
-    fn pressed_fill(self, fill: impl Into<Fill>) -> Self {
+    fn pressed_background(self, fill: impl Into<Fill>) -> Self {
         self.with_view(move |view| {
             let fill = fill.into();
             view.looks(move |look| look.pressed = Some(fill))
@@ -1968,7 +1968,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// What its labels and symbols are drawn in while the pointer is over
     /// it, and while it is pressed.
     #[must_use]
-    fn hovered_foreground(self, paint: impl Into<Paint>) -> Self {
+    fn hover_foreground(self, paint: impl Into<Paint>) -> Self {
         self.with_view(move |view| {
             let paint = paint.into();
             view.looks(move |look| look.hovered_foreground = Some(paint))
@@ -1977,7 +1977,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
 
     /// Its fill while it shows the focus.
     #[must_use]
-    fn focused_fill(self, fill: impl Into<Fill>) -> Self {
+    fn focus_background(self, fill: impl Into<Fill>) -> Self {
         self.with_view(move |view| {
             let fill = fill.into();
             view.looks(move |look| look.focused = Some(fill))
@@ -1998,7 +1998,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Shows the focus by its focused fill alone, or not at all: a text
     /// field set in a box with nothing to show it, as a search field.
     #[must_use]
-    fn ringless(self) -> Self {
+    fn no_focus_ring(self) -> Self {
         self.with_view(move |view| view.looks(|look| look.ringless = true))
     }
 
@@ -2006,7 +2006,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// before the one with it among those in it that take it, as a menu's
     /// items, stopping at the first and the last.
     #[must_use]
-    fn arrows(self) -> Self {
+    fn arrow_navigation(self) -> Self {
         self.with_view(move |mut view| {
             view.handlers.arrows = true;
             view
@@ -2063,7 +2063,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// that side. Where neither fits it goes as near as it is all in the
     /// room, `edge` clear of its sides.
     #[must_use]
-    fn corner_at(self, x: f32, y: f32, edge: f32) -> Self {
+    fn anchor(self, x: f32, y: f32, edge: f32) -> Self {
         self.with_view(move |mut view| {
             view.layout.corner = Some(Corner { at: (x, y), edge });
             view
@@ -2138,7 +2138,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// says for touch presses instead of pointer presses: for actions only
     /// for touch, as the on-screen keys.
     #[must_use]
-    fn on_finger_press(self, message: Self::Message) -> Self {
+    fn on_touch_press(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
             view.handlers.finger_press = Some(message);
             view
@@ -2173,7 +2173,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// button show the window's menu, as a title bar does: on what the
     /// views in it take no presses of.
     #[must_use]
-    fn moves_window(self) -> Self {
+    fn window_handle(self) -> Self {
         self.with_view(move |mut view| {
             view.handlers.moves_window = true;
             view
@@ -2205,7 +2205,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// in, telling nothing of them: a card on a layer that closes when
     /// pressed beside it.
     #[must_use]
-    fn holds_presses(self) -> Self {
+    fn absorbs_presses(self) -> Self {
         self.with_view(move |mut view| {
             view.handlers.holds_presses = true;
             view
@@ -2271,7 +2271,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// they go through elsewhere: a card over what is still used beside
     /// it.
     #[must_use]
-    fn solid(self) -> Self {
+    fn input_region(self) -> Self {
         self.with_view(move |mut view| {
             view.handlers.solid = true;
             view
@@ -2290,7 +2290,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
 
     /// As [`Widget::on_long_press`], held long by a finger alone.
     #[must_use]
-    fn on_finger_held(self, message: Self::Message) -> Self {
+    fn on_touch_long_press(self, message: Self::Message) -> Self {
         self.with_view(move |mut view| {
             view.handlers.long_press = Some(message);
             view.handlers.held_by_fingers = true;
@@ -2351,14 +2351,14 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// where it began: what is under it on the way is told by what it is
     /// carried over.
     #[must_use]
-    fn carries(
+    fn draggable(
         self,
         text: impl Into<String>,
-        icon: impl Fn(&Lifting) -> View<Self::Message> + 'static,
+        icon: impl Fn(&DragPreview) -> View<Self::Message> + 'static,
     ) -> Self {
         self.with_view(move |mut view| {
             view.handlers.carries = Some(Carries {
-                carried: Dropped::Text(text.into()),
+                carried: DropData::Text(text.into()),
                 icon: Rc::new(icon),
                 thrown_away: false,
             });
@@ -2367,16 +2367,16 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     }
 
     /// Has a drag of it carry the files of `uris` off its surface, as
-    /// [`Widget::carries`] carries text, their URIs as text too.
+    /// [`Widget::draggable`] carries text, their URIs as text too.
     #[must_use]
-    fn carries_files(
+    fn draggable_files(
         self,
         uris: Vec<String>,
-        icon: impl Fn(&Lifting) -> View<Self::Message> + 'static,
+        icon: impl Fn(&DragPreview) -> View<Self::Message> + 'static,
     ) -> Self {
         self.with_view(move |mut view| {
             view.handlers.carries = Some(Carries {
-                carried: Dropped::Files(uris),
+                carried: DropData::Files(uris),
                 icon: Rc::new(icon),
                 thrown_away: false,
             });
@@ -2387,7 +2387,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Has what it carries be thrown away when nothing takes it: its icon
     /// fades out where dropped instead of returning to its origin.
     #[must_use]
-    fn thrown_away(self) -> Self {
+    fn discard_on_cancel(self) -> Self {
         self.with_view(move |mut view| {
             if let Some(carries) = &mut view.handlers.carries {
                 carries.thrown_away = true;
@@ -2399,7 +2399,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Has it held by `x` and `y` from its corner as a drag's icon, in
     /// place of its middle.
     #[must_use]
-    fn held_by(self, x: f32, y: f32) -> Self {
+    fn drag_hotspot(self, x: f32, y: f32) -> Self {
         self.with_view(move |mut view| {
             view.look.held = Some(Point { x, y });
             view
@@ -2411,7 +2411,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// that makes something of it, and is then told where it goes, whether
     /// it leaves, and what it was when it is let go of over it.
     #[must_use]
-    fn on_carried(self, carried: impl Fn(Carry) -> Option<Self::Message> + 'static) -> Self {
+    fn on_drop(self, carried: impl Fn(DropEvent) -> Option<Self::Message> + 'static) -> Self {
         self.with_view(move |mut view| {
             view.handlers.carried = Some(Rc::new(carried));
             view
@@ -2423,7 +2423,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// as a folder springs open under a file held over it; again only after
     /// the drag leaves it and comes back. It need not take what is carried.
     #[must_use]
-    fn spring_loaded(self, rested: impl Fn(&Carried) -> Option<Self::Message> + 'static) -> Self {
+    fn spring_loaded(self, rested: impl Fn(&DragData) -> Option<Self::Message> + 'static) -> Self {
         self.with_view(move |mut view| {
             view.handlers.spring_loaded = Some(Rc::new(rested));
             view
@@ -2446,7 +2446,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// [`Widget::on_press`] or [`Widget::on_tap`] says is told, as a switch
     /// flips.
     #[must_use]
-    fn feels(self, feel: Feel) -> Self {
+    fn haptic(self, feel: Haptic) -> Self {
         self.with_view(move |mut view| {
             view.handlers.feel = Some(feel);
             view
@@ -2456,7 +2456,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Has the vibration motor felt as `felt` makes of each finger
     /// [`Widget::on_touch`] reads, as a slider reaching an end is.
     #[must_use]
-    fn feels_touch(self, felt: impl Fn(&Touch) -> Option<Feel> + 'static) -> Self {
+    fn touch_haptic(self, felt: impl Fn(&Touch) -> Option<Haptic> + 'static) -> Self {
         self.with_view(move |mut view| {
             view.handlers.touch_feel = Some(Rc::new(felt));
             view
@@ -2505,7 +2505,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// it had goes, and comes back to what asks for it once it is
     /// sensitive again.
     #[must_use]
-    fn sensitive(self, sensitive: bool) -> Self {
+    fn enabled(self, sensitive: bool) -> Self {
         self.with_view(move |mut view| {
             view.handlers.insensitive = !sensitive;
             view
@@ -2525,7 +2525,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Takes the pointer and presses `beyond` its edges as well, for a
     /// target smaller than a pointer or a finger is sure to hit.
     #[must_use]
-    fn reach(self, beyond: Sides) -> Self {
+    fn hit_slop(self, beyond: Insets) -> Self {
         self.with_view(move |mut view| {
             view.handlers.reach = beyond;
             view
@@ -2536,7 +2536,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// room, as it is drawn there: views moved on to further pages, in the
     /// first of a set of pages.
     #[must_use]
-    fn spills(self) -> Self {
+    fn input_overflow(self) -> Self {
         self.with_view(move |mut view| {
             view.handlers.spills = true;
             view
@@ -2657,7 +2657,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Shows the number `now` between `lower` and `upper`, which assistive
     /// technologies are told and cannot set, as a progress bar's.
     #[must_use]
-    fn measured(self, now: f64, (lower, upper): (f64, f64)) -> Self {
+    fn accessible_progress(self, now: f64, (lower, upper): (f64, f64)) -> Self {
         self.with_view(move |mut view| {
             view.access().measured = Some((now, lower, upper));
             view
@@ -2693,7 +2693,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// `generation` is another than it was last described with; described
     /// with its surface, it only says which it is.
     #[must_use]
-    fn take_focus(self, generation: impl Hash) -> Self {
+    fn focus_on_show(self, generation: impl Hash) -> Self {
         self.with_view(move |mut view| {
             view.handlers.take_focus = Some(Key::of(generation));
             view
@@ -2728,7 +2728,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// part that takes another shape on a phone or in a narrow window,
     /// keeping what is in it.
     #[must_use]
-    fn narrower(self, below: f32, shape: impl Into<View<Self::Message>>) -> Self {
+    fn below_width(self, below: f32, shape: impl Into<View<Self::Message>>) -> Self {
         let shape = shape.into();
         self.with_view(move |mut view| {
             view.narrower = Some(Box::new(Narrower {
@@ -2767,7 +2767,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// children, by their place among them, give way for want of room, as
     /// it shows and each time that changes.
     #[must_use]
-    fn on_left_out(self, left_out: impl Fn(Vec<usize>) -> Self::Message + 'static) -> Self {
+    fn on_overflow(self, left_out: impl Fn(Vec<usize>) -> Self::Message + 'static) -> Self {
         self.with_view(move |mut view| {
             view.handlers.left_out = Some(Rc::new(left_out));
             view
@@ -2844,7 +2844,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Has its fill go over to another color it is given on `spring`, as
     /// a tint does, while its size and place follow at once.
     #[must_use]
-    fn recolors(self, spring: Spring) -> Self {
+    fn color_transition(self, spring: Spring) -> Self {
         self.with_view(move |mut view| {
             view.look.recolor = Some(spring);
             view
@@ -2886,7 +2886,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// is in, wherever it is laid out there, taking the room it took
     /// there: a view dragged about among others moving out of its way.
     #[must_use]
-    fn drawn_at(self, x: f32, y: f32) -> Self {
+    fn position(self, x: f32, y: f32) -> Self {
         self.with_view(move |mut view| {
             view.look.drawn_at = Some(Point { x, y });
             view
@@ -2922,15 +2922,15 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// on. It leaps by moving its group, so it is to be a view of its own,
     /// at rest where it is laid out: inside the one that moves.
     #[must_use]
-    fn leaping(self, height: f32, period: f32, leaps: u32) -> Self {
-        self.with_view(move |view| view.leaping_toward((0.0, -height), period, leaps))
+    fn bounce(self, height: f32, period: f32, leaps: u32) -> Self {
+        self.with_view(move |view| view.bounce_toward((0.0, -height), period, leaps))
     }
 
-    /// Has it leap as [`Widget::leaping`] does, but `by` across and down at
+    /// Has it leap as [`Widget::bounce`] does, but `by` across and down at
     /// the top of each leap: away from the side of the display a dock
     /// along it is on.
     #[must_use]
-    fn leaping_toward(self, by: (f32, f32), period: f32, leaps: u32) -> Self {
+    fn bounce_toward(self, by: (f32, f32), period: f32, leaps: u32) -> Self {
         self.with_view(move |mut view| {
             view.look.leap = Some(Leap { by, period, leaps });
             view
@@ -2982,9 +2982,9 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// Has it come from `x` and `y` away from where it is drawn each time
     /// `arrival` is another, there at once and gliding to its place on its
     /// spring: what is let go of somewhere going into its place from there.
-    /// It comes at the scale [`Widget::arrives_scaled`] gives it too.
+    /// It comes at the scale [`Widget::enter_scaled`] gives it too.
     #[must_use]
-    fn arrives_from(self, x: f32, y: f32, arrival: impl Hash) -> Self {
+    fn enter_from(self, x: f32, y: f32, arrival: impl Hash) -> Self {
         self.with_view(move |mut view| {
             let scale = view.look.arrival.map_or(1.0, |(_, scale, _)| scale);
             view.look.arrival = Some((Point { x, y }, scale, Key::of(arrival)));
@@ -2994,10 +2994,10 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
 
     /// Has it come from `scale` times its size about its middle each time
     /// `arrival` is another, there at once and shrinking or growing to its
-    /// size on its spring; from where [`Widget::arrives_from`] says too, as
+    /// size on its spring; from where [`Widget::enter_from`] says too, as
     /// a page grows out of what opened it.
     #[must_use]
-    fn arrives_scaled(self, scale: f32, arrival: impl Hash) -> Self {
+    fn enter_scaled(self, scale: f32, arrival: impl Hash) -> Self {
         self.with_view(move |mut view| {
             let from = view
                 .look
@@ -3021,7 +3021,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// growing back on [`Spring::QUICK`], as a control with room around it
     /// does: a tile or a round button.
     #[must_use]
-    fn sinks(self) -> Self {
+    fn press_scale(self) -> Self {
         self.with_view(move |mut view| {
             view.look.sinks = true;
             view
@@ -3036,7 +3036,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
     /// of the one above. It is to clip and animate; on a surface drawn for
     /// the first time it is there at once.
     #[must_use]
-    fn folds(self) -> Self {
+    fn collapse_transition(self) -> Self {
         self.with_view(move |mut view| {
             view.look.folds = true;
             view
@@ -3172,7 +3172,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
                 let on_glass = on_glass && style.glass;
                 let shades = style.controls(on_glass);
                 controls::shaded(look, None, shades.fill, shades.hover);
-                look.focused = Some(Paint::Current(shades.fill).into());
+                look.focused = Some(Paint::Foreground(shades.fill).into());
                 look.ringless = true;
                 if on_glass {
                     look.touched_only = true;
@@ -3192,7 +3192,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
             view.styled(move |look, style| {
                 let shades = style.controls(style.glass);
                 if chosen {
-                    look.fill = Some(Paint::Current(shades.pressed).into());
+                    look.fill = Some(Paint::Foreground(shades.pressed).into());
                 } else {
                     controls::shaded(look, None, shades.fill, shades.fill);
                 }
@@ -3264,7 +3264,7 @@ pub trait Widget: Sized + Into<View<Self::Message>> {
                     controls::chosen(look, style, true);
                     controls::inset(look, style);
                 } else {
-                    look.hovered = Some(Paint::Current(style.row_hover()).into());
+                    look.hovered = Some(Paint::Foreground(style.row_hover()).into());
                 }
                 look.ringless = true;
             })

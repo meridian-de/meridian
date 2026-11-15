@@ -1,6 +1,6 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    Anchor, App, Component, Context, Display, KeyboardInteractivity, Layer, LayerOptions, Sides,
+    Anchor, App, Component, Context, Display, Insets, KeyboardInteractivity, Layer, LayerOptions,
     Surface, Widget, column, empty, entry, layer, overlay,
 };
 
@@ -53,7 +53,7 @@ impl Component for Writing {
                     .autofocus()
                     .on_input(Note::Typed)
                     .on_submit(Note::Sent),
-                empty().least(300.0, 10.0).fill(GREEN),
+                empty().min_size(300.0, 10.0).background(GREEN),
             ],
         )]
     }
@@ -122,14 +122,14 @@ impl Component for Framed {
             column![
                 entry(&self.first)
                     .on_input(|typed| (false, typed))
-                    .least(300.0, 40.0),
+                    .min_size(300.0, 40.0),
                 overlay![
                     entry(&self.second)
                         .on_input(|typed| (true, typed))
-                        .margin(Sides::all(14.0))
+                        .margin(Insets::all(14.0))
                 ]
-                .least(300.0, 48.0)
-                .fill(GREEN)
+                .min_size(300.0, 48.0)
+                .background(GREEN)
                 .focus_within(),
             ],
         )]

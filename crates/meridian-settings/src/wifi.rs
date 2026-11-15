@@ -9,8 +9,8 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, action_row, boxed_list, combo_row, entry, entry_row,
-    form_dialog, icon, preferences_group, preferences_groups, preferences_page, row, secret_entry,
-    switch,
+    form_dialog, icon, password_entry, preferences_group, preferences_groups, preferences_page,
+    row, switch,
 };
 
 use crate::{
@@ -141,7 +141,7 @@ impl Page for Wifi {
         };
         let header = switch(snapshot.wifi_on)
             .accessible_name(gettext("Wi-Fi"))
-            .sensitive(present)
+            .enabled(present)
             .on_press(told(Message::Switch(!snapshot.wifi_on)))
             .align(Align::Center, Align::Center)
             .key("switch");
@@ -276,7 +276,7 @@ impl Wifi {
                     Shown::Undraft("wifi:ssid".to_owned())
                 }
             })
-            .take_focus("ssid")
+            .focus_on_show("ssid")
             .align(Align::Fill, Align::Center);
         let mut rows = vec![
             entry_row(
@@ -310,8 +310,8 @@ impl Wifi {
         ];
         if hidden.security != 0 {
             let focused = ui.draft("wifi:password").is_some();
-            let password = secret_entry(&hidden.password)
-                .on_secret_input(|text| told(Message::HiddenPassword(text)))
+            let password = password_entry(&hidden.password)
+                .on_password_input(|text| told(Message::HiddenPassword(text)))
                 .on_submit(told(Message::JoinHidden))
                 .on_focus(|focus| {
                     if focus {
@@ -338,7 +338,7 @@ impl Wifi {
             None,
             [boxed_list(false, None, rows)],
         )])
-        .grows_to(ui.dialog_room());
+        .max_content_size(ui.dialog_room());
         form_dialog(
             gettext("Other Network"),
             DIALOG_WIDTH,

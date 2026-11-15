@@ -10,7 +10,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 
 use meridian_toolkit::{
-    Align, Carried, CarryPhase, DragPhase, Dropped, HEADING_FONT, Keysym, Side, Sides, Spring,
+    Align, DragData, DragPhase, DropData, DropPhase, HEADING_FONT, Insets, Keysym, Side, Spring,
     View,
     canvas::{DropShadow, Point},
     entry, grid, icon, label, overlay, paint, row,
@@ -42,7 +42,7 @@ const SANDBOX_MARK: &str = "package-x-generic-symbolic";
 const SANDBOX_MARK_SIZE: f32 = 20.0;
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const TITLE_FONT: &str = "Adwaita Sans Bold 15.4";
-const TITLE_PADDING: Sides = Sides {
+const TITLE_PADDING: Insets = Insets {
     top: 2.0,
     right: 10.0,
     bottom: 2.0,
@@ -92,7 +92,7 @@ impl Grid {
             let moving = match &self.landing {
                 Some(landing) if landing.key == key && landing.board == board => {
                     let (from_x, from_y) = self.place_on_display(board, landing.at);
-                    moving.arrives_from(from_x - x, from_y - y, landing.count)
+                    moving.enter_from(from_x - x, from_y - y, landing.count)
                 }
                 _ => moving,
             };
@@ -137,7 +137,7 @@ impl Grid {
         let mut button = overlay![
             face(tile, tiles, self.name_look(style), dotted).align(Align::Center, Align::Center)
         ]
-        .least(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
+        .min_size(tiles.width() - BUTTON_INSET, tiles.height() - BUTTON_INSET)
         .radius(TILE_RADIUS)
         .icon_control(chosen || onto)
         .scale(if onto { ONTO } else { 1.0 })
@@ -147,11 +147,11 @@ impl Grid {
         .focusable(false)
         .on_press(Message::Pressed(key.clone()))
         .on_secondary_press(move |_, _| Message::TileMenu(menu_key.clone(), board))
-        .on_finger_held(Message::TileMenu(key.clone(), board));
+        .on_touch_long_press(Message::TileMenu(key.clone(), board));
         if !key.is_empty() {
             let (icon_tile, lifted) = (tile.clone(), key.clone());
             button = button
-                .carries(key.clone(), move |_| tile_icon(&icon_tile, tiles))
+                .draggable(key.clone(), move |_| tile_icon(&icon_tile, tiles))
                 .on_drag(move |drag| match drag.phase {
                     DragPhase::Began | DragPhase::Moved => Message::Lifted(lifted.clone(), board),
                     DragPhase::Ended | DragPhase::Refused => Message::Ended,
@@ -166,23 +166,23 @@ impl Grid {
         // An app carried onto one found makes a folder of the two.
         if board.is_none() && self.folders.is_some() && self.lifted.is_some() {
             let target = key.clone();
-            button = button.on_carried(move |carry| {
-                if carry.carried == Carried::Files {
+            button = button.on_drop(move |carry| {
+                if carry.carried == DragData::Files {
                     return None;
                 }
                 Some(match carry.phase {
-                    CarryPhase::Over => Message::OverFound(target.clone()),
-                    CarryPhase::Left | CarryPhase::Dropped(Dropped::Files(_)) => {
+                    DropPhase::Over => Message::OverFound(target.clone()),
+                    DropPhase::Left | DropPhase::Dropped(DropData::Files(_)) => {
                         Message::LeftFound(target.clone())
                     }
-                    CarryPhase::Dropped(Dropped::Text(dropped)) => {
+                    DropPhase::Dropped(DropData::Text(dropped)) => {
                         Message::DroppedOnFound(target.clone(), dropped)
                     }
                 })
             });
         }
         overlay![button.align(Align::Center, Align::Center)]
-            .least(tiles.width(), tiles.height())
+            .min_size(tiles.width(), tiles.height())
             .opacity(if hidden { 0.0 } else { 1.0 })
     }
 
@@ -190,8 +190,8 @@ impl Grid {
         if let Some(text) = &self.renaming {
             let field = entry(text)
                 .font(TITLE_FONT)
-                .centred()
-                .ringless()
+                .centered()
+                .no_focus_ring()
                 .autofocus()
                 .on_input(Message::Renamed)
                 .on_submit(Message::RenameEnded(true))
@@ -201,9 +201,9 @@ impl Grid {
                         .then_some(Message::RenameEnded(false))
                 });
             let field = overlay![field.margin(TITLE_PADDING)]
-                .least(TITLE_FIELD_WIDTH, 0.0)
+                .min_size(TITLE_FIELD_WIDTH, 0.0)
                 .radius(TITLE_RADIUS)
-                .fill(paint::GLASS_CONTROL)
+                .background(paint::GLASS_CONTROL)
                 .inset()
                 .key("field");
             if !self.offers_keys() {
@@ -213,11 +213,11 @@ impl Grid {
             let keys = overlay![
                 icon("input-keyboard-symbolic", KEYS_ICON).align(Align::Center, Align::Center)
             ]
-            .least(KEYS_WIDTH, 0.0)
+            .min_size(KEYS_WIDTH, 0.0)
             .expand(false, true)
             .radius(TITLE_RADIUS)
-            .fill(paint::GLASS_CONTROL)
-            .pressed_fill(paint::GLASS_CONTROL_PRESSED)
+            .background(paint::GLASS_CONTROL)
+            .pressed_background(paint::GLASS_CONTROL_PRESSED)
             .inset();
             let keys = if self.keyboard.1 {
                 keys.chosen(true)
@@ -242,11 +242,11 @@ impl Grid {
                 .align(Align::Center, Align::Center)
                 .margin(TITLE_PADDING)
         ]
-        .least(TITLE_FIELD_WIDTH, 0.0)
+        .min_size(TITLE_FIELD_WIDTH, 0.0)
         .radius(TITLE_RADIUS)
-        .hovered_fill(paint::GLASS_CONTROL)
+        .hover_background(paint::GLASS_CONTROL)
         .on_press(Message::Rename(false))
-        .on_finger_press(Message::Rename(true))
+        .on_touch_press(Message::Rename(true))
         .key("name")
     }
 
@@ -370,7 +370,7 @@ fn face(tile: &Tile, tiles: Tiles, look: NameLook, dotted: bool) -> View<Message
     let mut name = label(tile.name())
         .font(look.font)
         .ellipsize()
-        .at_most(look.widest)
+        .max_text_width(look.widest)
         .align(Align::Center, Align::Start);
     if let Some(shadow) = look.shadow {
         name = name.drop_shadow(DropShadow {
@@ -435,13 +435,13 @@ fn folder_icon<M: 'static>(folder: &Folder, tiles: Tiles) -> View<M> {
     )
     .grid_spacing(spacing, spacing)
     .align(Align::Start, Align::Start)
-    .margin(Sides {
+    .margin(Insets {
         top: inset,
         left: inset,
-        ..Sides::default()
+        ..Insets::default()
     });
     overlay![previews]
-        .least(tiles.icon(), tiles.icon())
+        .min_size(tiles.icon(), tiles.icon())
         .radius(FOLDER_ICON_RADIUS * tiles.scale())
         .part(Tier::Bar)
 }

@@ -13,7 +13,7 @@ use meridian_toolkit::Widget;
 use std::time::Duration;
 
 use meridian_toolkit::{
-    Align, Finger, Phase, Placed as PopoverPlaced, Side, Sides, Timer, Touch, View, label, row,
+    Align, Finger, Insets, Phase, Placed as PopoverPlaced, Side, Timer, Touch, View, label, row,
     style::Tier,
 };
 use meridian_typing::{Key as Pressed, Modifiers, Named};
@@ -428,7 +428,7 @@ impl Keys {
         let preview = label(text)
             .font(look::font(30))
             .align(Align::Center, Align::Center)
-            .least((width * 1.25).max(48.0).round(), (height * 1.4).round())
+            .min_size((width * 1.25).max(48.0).round(), (height * 1.4).round())
             .part(Tier::Menu)
             .radius(look::CARD_RADIUS);
         key.popover(Side::Top, preview)
@@ -442,8 +442,8 @@ pub(super) fn offering(key: View<Message>, offered: &Offered) -> View<Message> {
         let choice = label(text.clone())
             .font(look::font(20))
             .align(Align::Center, Align::Center)
-            .least(ACCENT.0, ACCENT.1)
-            .margin(Sides::all(ACCENT_MARGIN))
+            .min_size(ACCENT.0, ACCENT.1)
+            .margin(Insets::all(ACCENT_MARGIN))
             .radius(look::KEY_RADIUS);
         let choice = if offered.picked == Some(index) {
             choice.held_control(true, true)
@@ -452,7 +452,7 @@ pub(super) fn offering(key: View<Message>, offered: &Offered) -> View<Message> {
         };
         choice.on_press(Message::Accent(index))
     });
-    let card = row![row(choices).margin(Sides::all(CARD_PADDING))]
+    let card = row![row(choices).margin(Insets::all(CARD_PADDING))]
         .part(Tier::Menu)
         .radius(look::CARD_RADIUS);
     key.popover(Side::Top, card)

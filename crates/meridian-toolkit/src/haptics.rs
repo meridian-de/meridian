@@ -10,7 +10,7 @@ use crate::{
 
 /// What the motor is made to feel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Feel {
+pub enum Haptic {
     /// A long press took hold.
     Press,
     /// A gesture passed the point where it acts.
@@ -38,15 +38,15 @@ impl Display {
     }
 
     /// Has the motor felt as `feel`, where there is one and its kind is on.
-    pub fn feel(&self, feel: Feel) {
+    pub fn feel(&self, feel: Haptic) {
         if let Some(haptics) = &self.0.heard.borrow().haptics {
             haptics.feel(match feel {
-                Feel::Press => meridian_haptics_v1::Feel::Press,
-                Feel::Edge => meridian_haptics_v1::Feel::Edge,
-                Feel::Key => meridian_haptics_v1::Feel::Key,
-                Feel::Control => meridian_haptics_v1::Feel::Control,
-                Feel::Notification => meridian_haptics_v1::Feel::Notification,
-                Feel::Urgent => meridian_haptics_v1::Feel::Urgent,
+                Haptic::Press => meridian_haptics_v1::Feel::Press,
+                Haptic::Edge => meridian_haptics_v1::Feel::Edge,
+                Haptic::Key => meridian_haptics_v1::Feel::Key,
+                Haptic::Control => meridian_haptics_v1::Feel::Control,
+                Haptic::Notification => meridian_haptics_v1::Feel::Notification,
+                Haptic::Urgent => meridian_haptics_v1::Feel::Urgent,
             });
             self.flush();
         }

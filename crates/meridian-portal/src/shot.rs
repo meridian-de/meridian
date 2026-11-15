@@ -122,9 +122,9 @@ impl Component for Desktop {
                 .zip(self.pictures.iter().flatten())
                 .map(|(output, picture)| {
                     image(picture)
-                        .least(output.width as f32, output.height as f32)
+                        .min_size(output.width as f32, output.height as f32)
                         .align(Align::Start, Align::Start)
-                        .drawn_at((output.x - left) as f32, (output.y - top) as f32)
+                        .position((output.x - left) as f32, (output.y - top) as f32)
                 });
         let size = (
             u32::try_from(right - left).unwrap_or(1),
@@ -134,7 +134,7 @@ impl Component for Desktop {
             "desktop",
             size,
             scale,
-            overlay(pieces).fill([0.0, 0.0, 0.0, 1.0]),
+            overlay(pieces).background([0.0, 0.0, 0.0, 1.0]),
             Message::Copied,
         )]
     }

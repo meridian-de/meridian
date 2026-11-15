@@ -16,7 +16,7 @@ use std::{
 
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
-    Align, Axis, DragPhase, Sides, Spring, Timer, View, column, label, overlay, row, scroll,
+    Align, Axis, DragPhase, Insets, Spring, Timer, View, column, label, overlay, row, scroll,
     style::Style,
 };
 
@@ -224,7 +224,7 @@ impl Bars {
         // folding away not to be cut off at once.
         let list = overlay![
             scroll(Axis::Down, column(rows))
-                .grows_to(f32::INFINITY)
+                .max_content_size(f32::INFINITY)
                 .animate(GLIDE)
         ]
         .radius(notice::RADIUS)
@@ -233,13 +233,13 @@ impl Bars {
         Some(
             column![heading, list]
                 .spacing(ROW_SPACING)
-                .margin(Sides {
+                .margin(Insets {
                     top: HEADING_ABOVE,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .key("notices")
                 .clip()
-                .folds()
+                .collapse_transition()
                 .animate(GLIDE)
                 .into(),
         )
@@ -247,14 +247,18 @@ impl Bars {
 }
 
 fn element(content: View<Message>, key: impl Hash, above: f32, going: bool) -> View<Message> {
-    let content = content.margin(Sides {
+    let content = content.margin(Insets {
         top: if going { 0.0 } else { above },
-        ..Sides::default()
+        ..Insets::default()
     });
     let content = if going {
-        content.cut_down(0.0)
+        content.visible_height(0.0)
     } else {
         content
     };
-    overlay![content].clip().folds().key(key).animate(GLIDE)
+    overlay![content]
+        .clip()
+        .collapse_transition()
+        .key(key)
+        .animate(GLIDE)
 }

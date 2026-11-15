@@ -11,8 +11,8 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Answer, Paint, Sender, Sides, View, action_row, alert, boxed_list, column, empty,
-    gio_icon, icon, label, level, overlay, paint, preferences_group, preferences_groups, row,
+    Align, Answer, Insets, Paint, Sender, View, action_row, alert, boxed_list, column, empty,
+    gio_icon, icon, label, level_bar, overlay, paint, preferences_group, preferences_groups, row,
     style::DIM, switch_row,
 };
 
@@ -188,28 +188,28 @@ impl ScreenTime {
                 paint::ACCENT.opacity(0.45)
             };
             let bar = empty()
-                .least(BAR, (share * TALLEST).round().max(4.0))
+                .min_size(BAR, (share * TALLEST).round().max(4.0))
                 .radius(BAR_RADIUS)
-                .fill(fill)
+                .background(fill)
                 .align(Align::Center, Align::End);
             overlay![
                 column![
-                    overlay![bar].least(0.0, TALLEST),
+                    overlay![bar].min_size(0.0, TALLEST),
                     label(weekday(&today, back))
                         .font(meridian_toolkit::SMALL_FONT)
                         .opacity(DIM)
                         .align(Align::Center, Align::Center),
                 ]
                 .spacing(6.0)
-                .margin(Sides {
+                .margin(Insets {
                     top: 6.0,
                     bottom: 4.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
             ]
             .radius(9.0)
-            .hovered_fill(Paint::Current(0.07))
-            .pressed_fill(Paint::Current(0.16))
+            .hover_background(Paint::Foreground(0.07))
+            .pressed_background(Paint::Foreground(0.16))
             .tooltip(describe(seconds))
             .on_press(Shown::ScreenTime(Message::Choose(day.clone())))
             .expand(true, false)
@@ -221,7 +221,7 @@ impl ScreenTime {
             [row(bars)
                 .homogeneous()
                 .spacing(6.0)
-                .margin(Sides::all(WEEK_PADDING))
+                .margin(Insets::all(WEEK_PADDING))
                 .into()],
         )
     }
@@ -282,7 +282,7 @@ fn app_row(app: &str, seconds: u64, share: f32) -> View<Shown> {
         |named| gio_icon(&named, 32.0),
     );
     // Uses one neutral color at any duration because bars compare apps, with no alarm meaning.
-    let bar = level(share, 1.0).least(APP_BAR, 0.0);
+    let bar = level_bar(share, 1.0).min_size(APP_BAR, 0.0);
     action_row(
         name.unwrap_or_else(|| app.to_owned()),
         "",
@@ -291,7 +291,7 @@ fn app_row(app: &str, seconds: u64, share: f32) -> View<Shown> {
             bar,
             label(describe(seconds))
                 .align(Align::End, Align::Center)
-                .least(90.0, 0.0)
+                .min_size(90.0, 0.0)
                 .into(),
         ],
         None,

@@ -7,7 +7,7 @@ use gio::prelude::*;
 use glib::Variant;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
-    Align, Paint, Sender, Sides, Steps, View, action_row, boxed_list, column, combo_row, entry,
+    Align, Insets, Paint, Sender, Steps, View, action_row, boxed_list, column, combo_row, entry,
     entry_row, icon, icon_button, label, overlay, paint, preferences_group, row, slider,
     spin_button, spin_row, switch_row,
 };
@@ -167,7 +167,7 @@ pub fn scale(
             let value = lower + f64::from(share) * (upper - lower);
             Message::Slide(written.clone(), key, number_like(&stored, value), held)
         })
-        .least(SCALE, 0.0)],
+        .min_size(SCALE, 0.0)],
         None,
     )
     .key(key)
@@ -239,15 +239,15 @@ pub fn button_row(icon_name: Option<&str>, title: String, pressed: Message) -> V
         row![..icon, title]
             .spacing(6.0)
             .align(Align::Center, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: 14.0,
                 right: 14.0,
-                ..Sides::default()
+                ..Insets::default()
             })
     ]
-    .least(0.0, BUTTON_ROW)
-    .hovered_fill(paint::LIST_ROW_HOVER)
-    .pressed_fill(paint::LIST_ROW_PRESSED)
+    .min_size(0.0, BUTTON_ROW)
+    .hover_background(paint::LIST_ROW_HOVER)
+    .pressed_background(paint::LIST_ROW_PRESSED)
     .on_press(pressed)
 }
 
@@ -303,14 +303,14 @@ pub fn property_row(title: String, value: String) -> View<Message> {
             label(value).wrap().align(Align::Start, Align::Center),
         ]
         .spacing(2.0)
-        .margin(Sides {
+        .margin(Insets {
             top: 8.0,
             right: 14.0,
             bottom: 8.0,
             left: 14.0,
         })
     ]
-    .least(0.0, 50.0)
+    .min_size(0.0, 50.0)
 }
 
 const PILL: f32 = 42.0;
@@ -332,19 +332,19 @@ pub fn pill(text: String, kind: Pill) -> View<Message> {
         label(text)
             .font(meridian_toolkit::HEADING_FONT)
             .align(Align::Center, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: PILL_SIDES,
                 right: PILL_SIDES,
-                ..Sides::default()
+                ..Insets::default()
             })
     ]
-    .least(0.0, PILL)
+    .min_size(0.0, PILL)
     .radius(PILL / 2.0);
     match kind {
         Pill::Plain => button
-            .fill(Paint::Current(0.1))
-            .hovered_fill(Paint::Current(0.15))
-            .pressed_fill(Paint::Current(0.3)),
+            .background(Paint::Foreground(0.1))
+            .hover_background(Paint::Foreground(0.15))
+            .pressed_background(Paint::Foreground(0.3)),
         Pill::Suggested => button.chosen(false),
         Pill::Destructive => button.destructive(false),
     }

@@ -32,7 +32,7 @@ use gio::prelude::*;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Charge, Drag, Keysym, Placed, Sender, Side, Sides, Spring, Timer, Tint, View, battery,
+    Align, Charge, Drag, Insets, Keysym, Placed, Sender, Side, Spring, Timer, Tint, View, battery,
     column, empty, icon, label, overlay, paint, row,
     style::{Style, Tier},
     symbol,
@@ -62,13 +62,13 @@ use crate::{
 /// The card: how far it keeps from the bar and the display's sides and
 /// bottom, which leaves its shadow room, how far in its content is, how
 /// wide it is, and how round.
-const CARD_MARGIN: Sides = Sides {
+const CARD_MARGIN: Insets = Insets {
     top: 8.0,
     right: 12.0,
     bottom: 16.0,
     left: 12.0,
 };
-const CARD_PADDING: Sides = Sides {
+const CARD_PADDING: Insets = Insets {
     top: 13.0,
     right: 16.0,
     bottom: 15.0,
@@ -913,19 +913,19 @@ impl Bars {
         // As wide as it is whatever is on it, which is cut short.
         let width = self.card_across(output);
         let card = overlay![inside]
-            .least(width, 0.0)
-            .most_across(width)
+            .min_size(width, 0.0)
+            .max_width(width)
             .radius(CARD_RADIUS)
             .part(Tier::Card)
             .animate(GLIDE)
-            .holds_presses()
+            .absorbs_presses()
             .on_press_within(|x, y| Message::Center(Event::PressedAt(x, y)))
             .on_placed(|placed| Message::Center(Event::CardPlaced(placed)))
             .margin(CARD_MARGIN)
             .align(Align::Fill, Align::Start);
         overlay![card]
-            .least(0.0, (bottom - under).max(0.0))
-            .most_down((bottom - under).max(0.0))
+            .min_size(0.0, (bottom - under).max(0.0))
+            .max_height((bottom - under).max(0.0))
             .focusable(false)
             .on_press(Message::Center(Event::Close))
             .on_key(|keystroke| {
@@ -979,7 +979,7 @@ impl Bars {
         let shown = match center.leaving {
             Some(leaving) => vec![
                 keyed(center.page).opacity(0.0),
-                keyed(leaving).cut_down(0.0).opacity(0.0),
+                keyed(leaving).visible_height(0.0).opacity(0.0),
             ],
             None => vec![keyed(center.page)],
         };
@@ -1087,15 +1087,15 @@ impl Bars {
             return Some(shown);
         }
         Some(vec![
-            overlay![row(shown).spacing(TOP_SPACING).margin(Sides {
+            overlay![row(shown).spacing(TOP_SPACING).margin(Insets {
                 top: 0.0,
                 right: BATTERY_SIDES,
                 bottom: 0.0,
                 left: BATTERY_SIDES,
             })]
-            .least(0.0, TOP_BUTTON)
+            .min_size(0.0, TOP_BUTTON)
             .radius(TOP_BUTTON / 2.0)
-            .fill(paint::GLASS_CONTROL)
+            .background(paint::GLASS_CONTROL)
             .inset(),
         ])
     }

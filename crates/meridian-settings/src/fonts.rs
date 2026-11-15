@@ -8,7 +8,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_text::Font;
 use meridian_toolkit::{
-    Align, Axis, Keystroke, Keysym, Paint, Sender, Sides, Steps, View, action_row, boxed_list,
+    Align, Axis, Insets, Keystroke, Keysym, Paint, Sender, Steps, View, action_row, boxed_list,
     button, column, dialog, icon, label, lazy_grid, overlay, preferences_groups, row, scroll,
     search_entry, spin_row,
 };
@@ -252,7 +252,7 @@ impl Page for Fonts {
                             .align(Align::Center, Align::Center),
                     ]
                     .spacing(6.0)
-                    .margin(Sides {
+                    .margin(Insets {
                         top: 0.0,
                         right: 12.0,
                         bottom: 0.0,
@@ -260,21 +260,21 @@ impl Page for Fonts {
                     })
                 ]
                 .radius(8.0)
-                .hovered_fill(Paint::Current(0.05))
-                .pressed_fill(Paint::Current(0.1))
+                .hover_background(Paint::Foreground(0.05))
+                .pressed_background(Paint::Foreground(0.1))
                 .on_press(Shown::Fonts(Message::Family(family.clone())))
                 .key(family)
             });
             // The family picked comes into sight as it is picked by keys
             // or the search finds it, the top of the list otherwise.
             let grid = match at {
-                Some(at) => grid.brought_into_sight(at, at, (&picking.family, &picking.search)),
-                None => grid.scrolled_to(0, &picking.search),
+                Some(at) => grid.scroll_into_view(at, at, (&picking.family, &picking.search)),
+                None => grid.scroll_to(0, &picking.search),
             };
-            scroll(Axis::Down, grid).least(0.0, LIST_HEIGHT).into()
+            scroll(Axis::Down, grid).min_size(0.0, LIST_HEIGHT).into()
         } else {
             overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
-                .least(0.0, LIST_HEIGHT)
+                .min_size(0.0, LIST_HEIGHT)
         };
         let size_text = picking
             .size_text
@@ -317,7 +317,7 @@ impl Page for Fonts {
             .key("answers"),
         ]
         .spacing(12.0)
-        .margin(Sides {
+        .margin(Insets {
             top: 0.0,
             right: 12.0,
             bottom: 12.0,
@@ -370,7 +370,7 @@ fn font_row(settings: &gio::Settings, key: &'static str, title: String) -> View<
         [label(shown)
             .font(description)
             .ellipsize()
-            .most_across(260.0)
+            .max_width(260.0)
             .into()],
         Some(Shown::Fonts(Message::Pick(settings.clone(), key, title))),
     )

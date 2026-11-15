@@ -126,7 +126,7 @@ pub fn card_of<M: 'static>(apps: &[App]) -> Option<View<M>> {
             label(app)
                 .font(HEADING_FONT)
                 .ellipsize()
-                .at_most(NAME_WIDTH)
+                .max_text_width(NAME_WIDTH)
                 .expand(true, false)
                 .align(Align::Start, Align::Center),
             label(ngettext_f(
@@ -147,7 +147,7 @@ fn icon_of<M>(named: &str) -> View<M> {
     if (named.starts_with('/') || named.contains("://"))
         && let Some(path) = gio::File::for_commandline_arg(named).path()
     {
-        return picture(path).least(ICON_SIZE, ICON_SIZE);
+        return picture(path).min_size(ICON_SIZE, ICON_SIZE);
     }
     icon(if named.is_empty() { NO_ICON } else { named }, ICON_SIZE).into()
 }

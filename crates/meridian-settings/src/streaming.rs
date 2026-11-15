@@ -668,7 +668,7 @@ impl Streaming {
             Shown::Streaming(Message::Close),
             content
                 .spacing(12.0)
-                .margin(meridian_toolkit::Sides::all(18.0)),
+                .margin(meridian_toolkit::Insets::all(18.0)),
         )
     }
 
@@ -695,7 +695,7 @@ impl Streaming {
             })
             .align(Align::Fill, Align::Center);
         let field = if id == ADDRESS_FIELD {
-            field.take_focus(id.to_owned())
+            field.focus_on_show(id.to_owned())
         } else {
             field
         };
@@ -725,7 +725,7 @@ impl Streaming {
             None,
             [boxed_list(false, None, rows)],
         )])
-        .grows_to(ui.dialog_room());
+        .max_content_size(ui.dialog_room());
         form_dialog(
             gettext("Add a PC"),
             DIALOG_WIDTH,
@@ -837,7 +837,7 @@ impl Streaming {
             .key("buttons")
             .into(),
         ])
-        .grows_to(ui.dialog_room());
+        .max_content_size(ui.dialog_room());
         dialog(
             pc.name.clone(),
             DIALOG_WIDTH,

@@ -19,7 +19,7 @@ impl Component for Pressable {
         vec![window(
             "main",
             WindowOptions::default(),
-            label("Press me").least(200.0, 80.0).on_press(()),
+            label("Press me").min_size(200.0, 80.0).on_press(()),
         )]
     }
 }

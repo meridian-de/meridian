@@ -1,12 +1,12 @@
 //! The pages of the demo, each showing one kind of widget at work.
 
 use meridian_toolkit::{
-    Align, Crumb, DEFAULT_FONT, HEADING_FONT, LARGE_TITLE_FONT, Paint, SMALL_FONT, Sides, Steps,
+    Align, Crumb, DEFAULT_FONT, HEADING_FONT, Insets, LARGE_TITLE_FONT, Paint, SMALL_FONT, Steps,
     TITLE_FONT, TableColumn, View, Widget, action_row, avatar, banner, boxed_list, button, capsule,
     check, column, columns, combo_row, entry, entry_row, expander_row, icon, icon_button, label,
-    list_section, overlay, paint, path_bar, preferences_group, progress, radio, row, search_entry,
-    secret_entry, slider, spin_button, spin_row, spinner, status_page, switch_row, tab_bar, table,
-    toggle_group, view_switcher,
+    list_section, overlay, paint, password_entry, path_bar, preferences_group, progress, radio,
+    row, search_entry, slider, spin_button, spin_row, spinner, status_page, switch_row, tab_bar,
+    table, toggle_group, view_switcher,
 };
 
 use crate::{Demo, Message, Page, SIDES};
@@ -54,9 +54,9 @@ impl Demo {
         };
         column(groups)
             .spacing(24.0)
-            .margin(Sides {
+            .margin(Insets {
                 top: 0.0,
-                ..Sides::all(SIDES)
+                ..Insets::all(SIDES)
             })
             .clamp(640.0, 400.0)
             .into()
@@ -213,7 +213,7 @@ impl Demo {
                     let chosen = self.chosen[at];
                     let row = action_row(name, "", [check(chosen)], [], Some(Message::Choose(at)));
                     if chosen {
-                        row.fill(paint::ACCENT.opacity(0.15))
+                        row.background(paint::ACCENT.opacity(0.15))
                     } else {
                         row
                     }
@@ -272,9 +272,9 @@ impl Demo {
                     "Password",
                     false,
                     self.secret.is_empty(),
-                    secret_entry(&self.secret)
-                        .revealed(self.revealed)
-                        .on_secret_input(Message::Secret),
+                    password_entry(&self.secret)
+                        .show_password(self.revealed)
+                        .on_password_input(Message::Secret),
                     [reveal.into()],
                 ),
             ],
@@ -284,12 +284,12 @@ impl Demo {
                 .multiline()
                 .placeholder("Lines grow the field as they are written")
                 .on_input(Message::Note)
-                .margin(Sides::all(12.0))
+                .margin(Insets::all(12.0))
         ]
-        .least(0.0, 44.0)
-        .most_down(160.0)
+        .min_size(0.0, 44.0)
+        .max_height(160.0)
         .radius(12.0)
-        .fill(Paint::Current(0.08))
+        .background(Paint::Foreground(0.08))
         .focus_within();
         let fonts = [
             ("Large Title", LARGE_TITLE_FONT),
@@ -396,7 +396,7 @@ impl Demo {
                 "Nothing Here",
                 "A status page stands in for what a page has none of.",
             )
-            .margin(Sides::all(24.0))],
+            .margin(Insets::all(24.0))],
         );
         let people = row![
             avatar(48.0, "Ada Lovelace", None),
@@ -468,7 +468,7 @@ impl Demo {
         vec![group(
             "Files",
             "A press on a title sorts by its column, again the other way; a press on a row chooses it.",
-            [overlay![files].least(0.0, 360.0)],
+            [overlay![files].min_size(0.0, 360.0)],
         )]
     }
 }
@@ -493,7 +493,7 @@ fn buttons() -> Vec<View<Message>> {
             pressed("Small", button("Small").small()),
             pressed("Regular", button("Regular")),
             pressed("Large", button("Large").large().suggested()),
-            button("Insensitive").sensitive(false).into(),
+            button("Insensitive").enabled(false).into(),
         ],
     )
     .grid_spacing(12.0, 12.0);

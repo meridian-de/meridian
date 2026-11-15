@@ -7,7 +7,7 @@ use std::{rc::Rc, time::Duration};
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Keysym, Paint, Sender, Sides, Steps, Timer, View, action_row, button, column,
+    Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, action_row, button, column,
     dialog, grid, icon, label, overlay, paint, preferences_group, preferences_groups, row, scroll,
     search_entry, spin_button, switch_row,
 };
@@ -269,7 +269,7 @@ impl Page for DateTime {
                     [next().into()],
                     (!ntp).then_some(Shown::DateTime(Message::SetTime)),
                 )
-                .sensitive(!ntp)
+                .enabled(!ntp)
                 .opacity(if ntp {
                     meridian_toolkit::style::DISABLED
                 } else {
@@ -323,7 +323,7 @@ impl Page for DateTime {
                 &gettext("Add City"),
                 Shown::DateTime(Message::Zones(For::Clock)),
             )
-            .sensitive(running);
+            .enabled(running);
             let content =
                 (!clocks.is_empty()).then(|| meridian_toolkit::boxed_list(false, None, clocks));
             groups.push(
@@ -420,20 +420,20 @@ pub fn zones_dialog(
                     label(zone.replace('_', " "))
                         .ellipsize()
                         .align(Align::Start, Align::Center)
-                        .margin(Sides {
+                        .margin(Insets {
                             left: 12.0,
                             right: 12.0,
-                            ..Sides::default()
+                            ..Insets::default()
                         })
                 ]
-                .least(0.0, ZONE)
+                .min_size(0.0, ZONE)
                 .radius(8.0)
-                .hovered_fill(Paint::Current(0.05))
-                .pressed_fill(Paint::Current(0.1))
+                .hover_background(Paint::Foreground(0.05))
+                .pressed_background(Paint::Foreground(0.1))
                 .on_press(picked(zone.clone()))
                 .key(zone)
             }))
-            .arrows(),
+            .arrow_navigation(),
         )
         .into()
     } else {
@@ -444,8 +444,8 @@ pub fn zones_dialog(
         list.expand(true, true).key("list"),
     ]
     .spacing(6.0)
-    .margin(Sides::all(6.0))
-    .least(0.0, ZONES_HEIGHT)
+    .margin(Insets::all(6.0))
+    .min_size(0.0, ZONES_HEIGHT)
     .on_key(move |keystroke| {
         let entered =
             keystroke.pressed && matches!(keystroke.keysym, Keysym::Return | Keysym::KP_Enter);
@@ -499,15 +499,15 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
         let at = usize::try_from(lead + day - 1).unwrap_or_default();
         let picked = day == chosen.day;
         let cell = overlay![label(day.to_string()).align(Align::Center, Align::Center)]
-            .least(DAY, DAY)
+            .min_size(DAY, DAY)
             .radius(DAY / 2.0)
-            .hovered_fill(Paint::Current(0.07))
-            .pressed_fill(Paint::Current(0.16))
+            .hover_background(Paint::Foreground(0.07))
+            .pressed_background(Paint::Foreground(0.16))
             .on_press(Shown::DateTime(Message::Day(day)))
             .cell(at % 7, at / 7 + 1, 1, 1)
             .key(("day", day));
         cells.push(if picked {
-            cell.fill(paint::ACCENT).foreground(paint::ON_ACCENT)
+            cell.background(paint::ACCENT).foreground(paint::ON_ACCENT)
         } else {
             cell
         });
@@ -544,7 +544,7 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
             .key("set"),
     ]
     .spacing(18.0)
-    .margin(Sides::all(18.0));
+    .margin(Insets::all(18.0));
     dialog(
         gettext("Date & Time"),
         0.0,

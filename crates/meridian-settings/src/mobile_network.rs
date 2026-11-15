@@ -15,7 +15,7 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_modem::{AccessPoint, Generation, Gsm, Modem, Network, State};
 use meridian_toolkit::{
     Align, Secret, Sender, View, action_row, boxed_list, combo_row, dialog, entry, entry_row, icon,
-    label, preferences_group, preferences_groups, preferences_page, row, secret_entry, spinner,
+    label, password_entry, preferences_group, preferences_groups, preferences_page, row, spinner,
     switch_row,
 };
 
@@ -136,7 +136,11 @@ fn text_field(
         .on_submit(submitted)
         .on_focus(focus_told(id))
         .align(Align::Fill, Align::Center);
-    let field = if first { field.take_focus(id) } else { field };
+    let field = if first {
+        field.focus_on_show(id)
+    } else {
+        field
+    };
     entry_row(title, ui.draft(id).is_some(), text.is_empty(), field, []).key(id)
 }
 
@@ -151,13 +155,17 @@ fn secret_field(
     submitted: Shown,
     first: bool,
 ) -> View<Shown> {
-    let field = secret_entry(secret)
-        .on_secret_input(edited)
+    let field = password_entry(secret)
+        .on_password_input(edited)
         .on_submit(submitted)
         .on_focus(focus_told(id))
         .align(Align::Fill, Align::Center);
-    let field = if digits { field.digits() } else { field };
-    let field = if first { field.take_focus(id) } else { field };
+    let field = if digits { field.numeric() } else { field };
+    let field = if first {
+        field.focus_on_show(id)
+    } else {
+        field
+    };
     entry_row(title, ui.draft(id).is_some(), secret.is_empty(), field, []).key(id)
 }
 
@@ -487,7 +495,7 @@ impl MobileNetwork {
             "",
             [
                 switch_row(gettext("Mobile Data"), said, on, told(Message::Data(!on)))
-                    .sensitive(usable)
+                    .enabled(usable)
                     .key("data"),
                 switch_row(
                     gettext("Data While Roaming"),
@@ -495,7 +503,7 @@ impl MobileNetwork {
                     usable && gsm.is_some_and(Gsm::roams),
                     told(Message::Roaming),
                 )
-                .sensitive(usable)
+                .enabled(usable)
                 .key("roaming"),
             ],
         )
@@ -533,7 +541,7 @@ impl MobileNetwork {
         };
         rows.push(
             opening_row(gettext("Operator"), operator, told(Message::Operators))
-                .sensitive(matches!(modem.state, State::Searching | State::Registered))
+                .enabled(matches!(modem.state, State::Searching | State::Registered))
                 .key("operator"),
         );
         let point = gsm
@@ -546,7 +554,7 @@ impl MobileNetwork {
                 point,
                 told(Message::Points(access_points::Message::Open)),
             )
-            .sensitive(modem.sim.is_some())
+            .enabled(modem.sim.is_some())
             .key("point"),
         );
         rows::group(gettext("Network"), "", rows)
@@ -659,7 +667,7 @@ impl MobileNetwork {
                     gettext("Looking for Networks…"),
                     gettext("This can take a few minutes"),
                     [],
-                    [spinner().least(16.0, 16.0)],
+                    [spinner().min_size(16.0, 16.0)],
                     None,
                 )
                 .key("looking"),
@@ -703,7 +711,7 @@ impl MobileNetwork {
             None,
             [boxed_list(false, None, rows)],
         )])
-        .grows_to(ui.dialog_room());
+        .max_content_size(ui.dialog_room());
         dialog(
             gettext("Operator"),
             DIALOG_WIDTH,

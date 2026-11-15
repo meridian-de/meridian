@@ -15,7 +15,7 @@ use meridian_applets::{
 };
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Answer, Drag, DragPhase, MenuItem, Paint, Placed, Secret, Sender, Side, Sides, Spring,
+    Align, Answer, Drag, DragPhase, Insets, MenuItem, Paint, Placed, Secret, Sender, Side, Spring,
     Steps, Timer, View, action_row, boxed_list, color_chooser, column, combo_row, dialog, empty,
     entry, entry_row, hex, icon, label, menu, overlay, paint, parse_hex, picture,
     preferences_group, preferences_page, row, spin_row, style::DISABLED, switch_row, toggle_group,
@@ -1025,7 +1025,7 @@ impl Applets {
             && let Some(rows) = groups.get_mut(group)
         {
             let room = empty()
-                .least(0.0, dragging.place.height)
+                .min_size(0.0, dragging.place.height)
                 .key(("room", dragging.instance.clone()));
             rows.insert(at.min(rows.len()), room);
         }
@@ -1038,9 +1038,9 @@ impl Applets {
         let row = self.row(&dragging.instance, true, None);
         Some(
             boxed_list(false, None, [row])
-                .least(dragging.place.width, dragging.place.height)
+                .min_size(dragging.place.width, dragging.place.height)
                 .align(Align::Start, Align::Start)
-                .drawn_at(
+                .position(
                     dragging.place.x,
                     dragging.place.y + dragging.middle - dragging.taken,
                 )
@@ -1177,7 +1177,7 @@ impl Applets {
             row.on_placed(move |spot| Shown::Applets(owner, Message::Row(placed.clone(), spot)))
                 .animate(Spring::SWIFT)
         } else {
-            row.sensitive(false).opacity(DISABLED)
+            row.enabled(false).opacity(DISABLED)
         };
         row.key(instance.to_owned())
     }
@@ -1419,7 +1419,8 @@ impl Applets {
             .key(("unreadable", folder.display().to_string()))
         });
         let rows: Vec<View<Shown>> = rows.chain(unreadable).collect();
-        let content = preferences_page([boxed_list(false, None, rows)]).grows_to(ui.dialog_room());
+        let content =
+            preferences_page([boxed_list(false, None, rows)]).max_content_size(ui.dialog_room());
         dialog(
             gettext("Add Applet"),
             DIALOG_WIDTH,
@@ -1483,7 +1484,8 @@ impl Applets {
         for (setting, (_, value)) in offered.settings.iter().zip(values) {
             rows.push(self.setting_row(ui, instance, setting, &value));
         }
-        let content = preferences_page([boxed_list(false, None, rows)]).grows_to(ui.dialog_room());
+        let content =
+            preferences_page([boxed_list(false, None, rows)]).max_content_size(ui.dialog_room());
         Some(dialog(
             offered.name,
             DIALOG_WIDTH,
@@ -1581,10 +1583,10 @@ impl Applets {
             SettingKind::Color => {
                 let color = parse_hex(&text);
                 let swatch = empty()
-                    .least(24.0, 24.0)
+                    .min_size(24.0, 24.0)
                     .radius(6.0)
-                    .fill(color.map_or([0.0; 4], meridian_toolkit::color_of))
-                    .border(1.0, Paint::Current(0.15))
+                    .background(color.map_or([0.0; 4], meridian_toolkit::color_of))
+                    .border(1.0, Paint::Foreground(0.15))
                     .align(Align::Center, Align::Center);
                 action_row(
                     setting.name.clone(),
@@ -1756,7 +1758,7 @@ fn copy_settings(panel: &gio::Settings, from: &str, to: &str) {
 fn applet_icon<M>(name: &str) -> View<M> {
     const SIZE: f32 = 16.0;
     if name.starts_with('/') {
-        picture(name).least(SIZE, SIZE)
+        picture(name).min_size(SIZE, SIZE)
     } else {
         icon(name, SIZE).into()
     }
@@ -1830,15 +1832,15 @@ pub fn flat_button(
     } else {
         10.0
     };
-    let button = overlay![row(content).spacing(6.0).margin(Sides {
+    let button = overlay![row(content).spacing(6.0).margin(Insets {
         left: sides,
         right: sides,
-        ..Sides::default()
+        ..Insets::default()
     })]
-    .least(34.0, 34.0)
+    .min_size(34.0, 34.0)
     .radius(8.0)
-    .hovered_fill(Paint::Current(0.07))
-    .pressed_fill(Paint::Current(0.16))
+    .hover_background(Paint::Foreground(0.07))
+    .pressed_background(Paint::Foreground(0.16))
     .on_press(pressed)
     .align(Align::Center, Align::Center);
     if tooltip.is_empty() {
@@ -1877,7 +1879,7 @@ pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
     let image = if chosen.is_none() && glib::Uri::is_valid(&shown, glib::UriFlags::NONE).is_ok() {
         gio::File::for_uri(&shown)
             .path()
-            .map(|path| meridian_toolkit::picture(path).least(16.0, 16.0))
+            .map(|path| meridian_toolkit::picture(path).min_size(16.0, 16.0))
     } else {
         None
     }
@@ -1913,10 +1915,10 @@ pub fn launcher_icon_row(dock: &gio::Settings) -> View<Shown> {
         });
     }));
     let choose = overlay![image.align(Align::Center, Align::Center)]
-        .least(34.0, 34.0)
+        .min_size(34.0, 34.0)
         .radius(8.0)
-        .hovered_fill(Paint::Current(0.07))
-        .pressed_fill(Paint::Current(0.16))
+        .hover_background(Paint::Foreground(0.07))
+        .pressed_background(Paint::Foreground(0.16))
         .tooltip(gettext("Choose Image…"))
         .on_press(choose)
         .align(Align::Center, Align::Center)

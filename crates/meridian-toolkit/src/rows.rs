@@ -12,9 +12,9 @@ use crate::{
     access::Role,
     controls::switch,
     entry::WIDTH as FIELD_WIDTH,
-    haptics::Feel,
+    haptics::Haptic,
     view::{
-        Align, Axis, BoxShadow, DEFAULT_FONT, Paint, SMALL_FONT, Side, Sides, View, column, empty,
+        Align, Axis, BoxShadow, DEFAULT_FONT, Insets, Paint, SMALL_FONT, Side, View, column, empty,
         entry, gio_icon, icon, label, row, scroll,
     },
 };
@@ -49,7 +49,7 @@ pub(crate) const MENU_ROW_RADIUS: f32 = 6.0;
 
 #[track_caller]
 fn line<M>(content: View<M>, pressed: Option<M>) -> View<M> {
-    let line = crate::overlay![content.least(0.0, ROW).margin(Sides {
+    let line = crate::overlay![content.min_size(0.0, ROW).margin(Insets {
         top: ROW_ENDS,
         right: ROW_SIDES,
         bottom: ROW_ENDS,
@@ -58,8 +58,8 @@ fn line<M>(content: View<M>, pressed: Option<M>) -> View<M> {
     let Some(pressed) = pressed else {
         return line;
     };
-    line.hovered_fill(paint::LIST_ROW_HOVER)
-        .pressed_fill(paint::LIST_ROW_PRESSED)
+    line.hover_background(paint::LIST_ROW_HOVER)
+        .pressed_background(paint::LIST_ROW_PRESSED)
         .on_press(pressed)
 }
 
@@ -102,11 +102,7 @@ pub fn action_row<M>(
 fn titles<M>(title: String, subtitle: String) -> View<M> {
     // Broken only between words, the title takes the room of its longest
     // word before what follows it does.
-    let mut titles = vec![
-        label(title)
-            .whole_words()
-            .align(Align::Start, Align::Center),
-    ];
+    let mut titles = vec![label(title).wrap_words().align(Align::Start, Align::Center)];
     if !subtitle.is_empty() {
         titles.push(
             label(subtitle)
@@ -129,7 +125,7 @@ fn titles<M>(title: String, subtitle: String) -> View<M> {
 pub fn suffix<M>(content: impl Into<View<M>>) -> View<M> {
     let content = content.into();
     crate::overlay![content.align(Align::Center, Align::Center)]
-        .least(SUFFIX, SUFFIX)
+        .min_size(SUFFIX, SUFFIX)
         .radius(SUFFIX / 2.0)
         .align(Align::Center, Align::Center)
 }
@@ -157,16 +153,16 @@ pub fn entry_row<M>(
             Align::Start,
             if floated { Align::Start } else { Align::Center },
         )
-        .margin(Sides {
+        .margin(Insets {
             top: if floated { FLOATED_TOP } else { 0.0 },
-            ..Sides::default()
+            ..Insets::default()
         })
         .key("title");
     let field = field
-        .margin(Sides {
+        .margin(Insets {
             top: if floated { FIELD_TOP } else { 0.0 },
             bottom: if floated { FLOATED_TOP } else { 0.0 },
-            ..Sides::default()
+            ..Insets::default()
         })
         .expand(true, false)
         .key("field");
@@ -200,7 +196,7 @@ pub fn switch_row<M: Clone>(
             .into(),
         Some(flipped),
     )
-    .feels(Feel::Control)
+    .haptic(Haptic::Control)
     .accessible_name(title)
     .accessible_description(subtitle)
 }
@@ -245,24 +241,24 @@ pub fn combo_row<M: Clone + 'static>(
                 ]
                 .spacing(6.0)
                 .align(Align::Start, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     top: 0.0,
                     right: MENU_ROW_SIDES,
                     bottom: 0.0,
                     left: MENU_ROW_SIDES,
                 })
             ]
-            .least(0.0, MENU_ROW)
+            .min_size(0.0, MENU_ROW)
             .radius(MENU_ROW_RADIUS)
-            .hovered_fill(paint::ROW_HOVER)
-            .pressed_fill(paint::LIST_ROW_PRESSED)
+            .hover_background(paint::ROW_HOVER)
+            .pressed_background(paint::LIST_ROW_PRESSED)
             .on_press(picked(at))
             .role(Role::MenuItemRadio)
             .toggled(at == chosen);
             // The keys go on from the one chosen, as the menu opens.
             if at == chosen { item.autofocus() } else { item }
         }))
-        .arrows()
+        .arrow_navigation()
         .role(Role::Menu);
         value = value
             .popover(Side::Bottom, popover_card(menu))
@@ -282,8 +278,8 @@ pub fn combo_row<M: Clone + 'static>(
 #[track_caller]
 pub fn popover_card<M>(list: impl Into<View<M>>) -> View<M> {
     let list = list.into();
-    crate::overlay![list.margin(Sides::all(MENU_PADDING))]
-        .least(MENU_WIDTH, 0.0)
+    crate::overlay![list.margin(Insets::all(MENU_PADDING))]
+        .min_size(MENU_WIDTH, 0.0)
         .radius(MENU_RADIUS)
         .part(Tier::Menu)
 }
@@ -296,21 +292,21 @@ pub fn popover_menu<M: 'static>(items: impl IntoIterator<Item = (String, M)>) ->
         crate::overlay![
             label(text)
                 .align(Align::Start, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     top: 0.0,
                     right: MENU_ROW_SIDES,
                     bottom: 0.0,
                     left: MENU_ROW_SIDES,
                 })
         ]
-        .least(0.0, MENU_ROW)
+        .min_size(0.0, MENU_ROW)
         .radius(MENU_ROW_RADIUS)
-        .hovered_fill(paint::ROW_HOVER)
-        .pressed_fill(paint::LIST_ROW_PRESSED)
+        .hover_background(paint::ROW_HOVER)
+        .pressed_background(paint::LIST_ROW_PRESSED)
         .on_press(pressed)
         .role(Role::MenuItem)
     }))
-    .arrows()
+    .arrow_navigation()
     .role(Role::Menu);
     popover_card(list)
 }
@@ -379,32 +375,35 @@ pub fn search_combo_row<M: Clone + 'static>(
                     .into(),
             );
             Some(
-                crate::overlay![row(parts).spacing(8.0).margin(Sides {
+                crate::overlay![row(parts).spacing(8.0).margin(Insets {
                     top: 0.0,
                     right: MENU_ROW_SIDES,
                     bottom: 0.0,
                     left: MENU_ROW_SIDES,
                 })]
-                .least(0.0, MENU_ROW)
+                .min_size(0.0, MENU_ROW)
                 .radius(MENU_ROW_RADIUS)
-                .hovered_fill(paint::ROW_HOVER)
-                .pressed_fill(paint::LIST_ROW_PRESSED)
+                .hover_background(paint::ROW_HOVER)
+                .pressed_background(paint::LIST_ROW_PRESSED)
                 .on_press(picked(at))
                 .role(Role::MenuItemRadio)
                 .toggled(Some(at) == chosen)
                 .key(("choice", at)),
             )
         });
-        let list =
-            scroll(Axis::Down, column(items).arrows().role(Role::Menu)).grows_to(SEARCHED_LIST);
+        let list = scroll(
+            Axis::Down,
+            column(items).arrow_navigation().role(Role::Menu),
+        )
+        .max_content_size(SEARCHED_LIST);
         let menu = crate::column![
             search_entry(search, "", searched).key("search"),
             list.key("list"),
         ]
         .spacing(MENU_PADDING)
-        .margin(Sides::all(MENU_PADDING));
+        .margin(Insets::all(MENU_PADDING));
         let card = crate::overlay![menu]
-            .least(SEARCHED_MENU_WIDTH, 0.0)
+            .min_size(SEARCHED_MENU_WIDTH, 0.0)
             .radius(MENU_RADIUS)
             .part(Tier::Menu);
         arrow = arrow
@@ -509,9 +508,9 @@ pub fn spin_row<M: Clone + 'static>(
     let field = entry(text)
         .accessible_name(title.clone())
         .accessible_description(subtitle.clone())
-        .digits()
-        .centred()
-        .most_across(SPIN_FIELD)
+        .numeric()
+        .centered()
+        .max_width(SPIN_FIELD)
         .on_input(edited)
         .on_submit(read)
         .on_focus(move |_| left.clone())
@@ -520,14 +519,14 @@ pub fn spin_row<M: Clone + 'static>(
     let button = |name: &str, to: f64, can: bool| {
         crate::overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
             .accessible_name(step_name(name))
-            .least(SPIN_BUTTON, SPIN_BUTTON)
+            .min_size(SPIN_BUTTON, SPIN_BUTTON)
             .radius(SPIN_BUTTON / 2.0)
             .align(Align::Center, Align::Center)
-            .fill(Paint::Current(0.1))
-            .hovered_fill(Paint::Current(0.15))
-            .pressed_fill(Paint::Current(0.3))
+            .background(Paint::Foreground(0.1))
+            .hover_background(Paint::Foreground(0.15))
+            .pressed_background(Paint::Foreground(0.3))
             .on_press(set(steps.within(to)))
-            .sensitive(can)
+            .enabled(can)
             .opacity(if can { 1.0 } else { DISABLED })
             .key(name.to_owned())
     };
@@ -577,31 +576,31 @@ pub fn spin_button<M: Clone + 'static>(
     let read = set(typed);
     let left = read.clone();
     let field = entry(text)
-        .digits()
-        .most_across(FIELD_WIDTH.0)
+        .numeric()
+        .max_width(FIELD_WIDTH.0)
         .on_input(edited)
         .on_submit(read)
         .on_focus(move |_| left.clone())
         .align(Align::Start, Align::Center)
-        .margin(Sides {
+        .margin(Insets {
             left: SPIN_BUTTON_TEXT,
-            ..Sides::default()
+            ..Insets::default()
         })
         .key("field");
     let line = |at: &str| {
         empty()
-            .least(1.0, 0.0)
-            .fill(Paint::Current(0.1))
+            .min_size(1.0, 0.0)
+            .background(Paint::Foreground(0.1))
             .key(("line", at.to_owned()))
     };
     let button = |name: &str, to: f64, can: bool| {
         crate::overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
             .accessible_name(step_name(name))
-            .least(SPIN_BUTTON_STEP, 0.0)
-            .hovered_fill(Paint::Current(0.05))
-            .pressed_fill(Paint::Current(0.15))
+            .min_size(SPIN_BUTTON_STEP, 0.0)
+            .hover_background(Paint::Foreground(0.05))
+            .pressed_background(Paint::Foreground(0.15))
             .on_press(set(steps.within(to)))
-            .sensitive(can)
+            .enabled(can)
             .opacity(if can { 1.0 } else { DISABLED })
             .key(name.to_owned())
     };
@@ -620,10 +619,10 @@ pub fn spin_button<M: Clone + 'static>(
             steps.can_raise(value),
         ),
     ]
-    .least(0.0, SPIN_BUTTON_HEIGHT)
+    .min_size(0.0, SPIN_BUTTON_HEIGHT)
     .radius(SPIN_BUTTON_RADIUS)
     .clip()
-    .fill(Paint::Current(0.1))
+    .background(Paint::Foreground(0.1))
     .focus_within()
     .into()
 }
@@ -685,11 +684,11 @@ pub fn expander_row<M: Clone>(
     for (at, row) in rows.into_iter().enumerate() {
         parts.push(
             empty()
-                .least(0.0, 1.0)
-                .fill(paint::LIST_SEPARATOR)
+                .min_size(0.0, 1.0)
+                .background(paint::LIST_SEPARATOR)
                 .key(("line", at)),
         );
-        parts.push(row.fill(Paint::Current(NESTED)).key(("row", at)));
+        parts.push(row.background(Paint::Foreground(NESTED)).key(("row", at)));
     }
     column(parts).into()
 }
@@ -712,23 +711,23 @@ pub fn search_entry<M: 'static>(
                 .placeholder(placeholder)
                 .role(Role::SearchInput)
                 .on_input(edited)
-                .take_focus("search")
+                .focus_on_show("search")
                 .autofocus()
                 .expand(true, false)
                 .align(Align::Fill, Align::Center)
                 .key("field"),
         ]
         .spacing(6.0)
-        .margin(Sides {
+        .margin(Insets {
             top: 0.0,
             right: SPIN_BUTTON_TEXT,
             bottom: 0.0,
             left: SPIN_BUTTON_TEXT,
         })
     ]
-    .least(0.0, SPIN_BUTTON_HEIGHT)
+    .min_size(0.0, SPIN_BUTTON_HEIGHT)
     .radius(SPIN_BUTTON_RADIUS)
-    .fill(Paint::Current(0.1))
+    .background(Paint::Foreground(0.1))
     .focus_within()
 }
 
@@ -749,13 +748,13 @@ pub fn toggle_group<M: Clone>(
         .into_iter()
         .enumerate()
         .map(|(at, (content, tooltip, pressed))| {
-            let content = content.margin(Sides {
+            let content = content.margin(Insets {
                 left: TOGGLE_SIDES,
                 right: TOGGLE_SIDES,
-                ..Sides::default()
+                ..Insets::default()
             });
             let toggle = crate::overlay![content.align(Align::Center, Align::Center)]
-                .least(TOGGLE, TOGGLE - 2.0 * TOGGLE_PADDING)
+                .min_size(TOGGLE, TOGGLE - 2.0 * TOGGLE_PADDING)
                 .radius(TOGGLE_RADIUS - TOGGLE_PADDING)
                 .on_press(pressed)
                 .role(Role::RadioButton)
@@ -767,7 +766,7 @@ pub fn toggle_group<M: Clone>(
                 toggle.tooltip(tooltip)
             };
             if chosen == Some(at) {
-                toggle.fill(raised).box_shadow(BoxShadow {
+                toggle.background(raised).box_shadow(BoxShadow {
                     offset: Point { x: 0.0, y: 1.0 },
                     blur: 3.0,
                     spread: 1.0,
@@ -776,13 +775,13 @@ pub fn toggle_group<M: Clone>(
                 })
             } else {
                 toggle
-                    .hovered_fill(Paint::Current(0.07))
-                    .pressed_fill(Paint::Current(0.16))
+                    .hover_background(Paint::Foreground(0.07))
+                    .pressed_background(Paint::Foreground(0.16))
             }
         }))
-    .margin(Sides::all(TOGGLE_PADDING))
+    .margin(Insets::all(TOGGLE_PADDING))
     .radius(TOGGLE_RADIUS)
-    .fill(Paint::Current(0.1))
+    .background(Paint::Foreground(0.1))
     .align(Align::Center, Align::Center)
     .role(Role::RadioGroup)
     .into()
@@ -827,8 +826,8 @@ mod tests {
         use crate::Widget;
         let laid = |width: f32| {
             let slider = crate::empty::<()>()
-                .least(96.0, 10.0)
-                .most_across(280.0)
+                .min_size(96.0, 10.0)
+                .max_width(280.0)
                 .expand(true, false)
                 .key("slider");
             let row = super::action_row("Volume", "", [], [slider], None);
@@ -850,7 +849,7 @@ mod tests {
         assert!(slider > 96.0, "the slider takes what is left: {slider}");
         assert!((laid(800.0).1 - 280.0).abs() < 0.5, "no wider than it asks");
 
-        let wide = crate::empty::<()>().least(280.0, 10.0);
+        let wide = crate::empty::<()>().min_size(280.0, 10.0);
         let row = super::action_row("Volume", "", [], [wide], None);
         let node = drawn(row, 260.0, 60.0);
         let title = keyed(&node, Key::of("titles")).expect("titles").place.width;

@@ -7,7 +7,7 @@
 use meridian_toolkit::Widget;
 use meridian_toolkit::meridian::LayerTold;
 use meridian_toolkit::{
-    Align, Anchor, Carried, KeyboardInteractivity, Layer, LayerOptions, Paint, Side, Spring,
+    Align, Anchor, DragData, KeyboardInteractivity, Layer, LayerOptions, Paint, Side, Spring,
     Surface, View,
     canvas::Filter,
     empty, layer, overlay, paint,
@@ -172,7 +172,9 @@ impl Row {
             content.animate(Spring::SWIFT)
         };
         let (x, y, width, area_height) = self.input_area(laid, height);
-        let area = on.place(empty(), (x, y), (width, area_height)).solid();
+        let area = on
+            .place(empty(), (x, y), (width, area_height))
+            .input_region();
         let length = self.length();
         let apps = self.has_applet("apps");
         overlay![area, content]
@@ -180,7 +182,7 @@ impl Row {
             .on_sized(Message::Sized)
             .on_pointer(move |at| Message::Pointer(at.map(|at| on.along(at).min(length))))
             .on_wheel(Message::Wheel)
-            .on_carried(move |carry| shuffle::carried(apps, &carry))
+            .on_drop(move |carry| shuffle::carried(apps, &carry))
     }
 
     fn plates(
@@ -322,7 +324,7 @@ impl Row {
             item.content((image, factor), on.edge, notified)
         };
         let (shown_width, shown_height) = on.turned((width, height));
-        let mut face = overlay![content].least(shown_width, shown_height);
+        let mut face = overlay![content].min_size(shown_width, shown_height);
         let (side, (gap_x, gap_y)) = on.popover_side();
         if self.hovered.as_ref() == Some(&item.key) && !item.name.is_empty() && !self.dragging() {
             face = face
@@ -336,7 +338,7 @@ impl Row {
             .pressed_filter(PRESSED)
             .focusable(false)
             .on_press(Message::Pressed(key))
-            .on_finger_held(Message::Secondary(secondary.clone()))
+            .on_touch_long_press(Message::Secondary(secondary.clone()))
             .on_secondary_press(move |_, _| Message::Secondary(secondary.clone()))
             .on_middle_press(Message::Middle(middle))
             .on_pointer(move |at| Message::Hovered(hovered.clone(), at.is_some()));
@@ -348,13 +350,13 @@ impl Row {
             let key = item.key.clone();
             // Not the dock's own icons, nor the app grid's, being moved.
             inner = inner.spring_loaded(move |carried| {
-                (!matches!(carried, Carried::Text(Some(_)))).then(|| Message::Rested(key.clone()))
+                (!matches!(carried, DragData::Text(Some(_)))).then(|| Message::Rested(key.clone()))
             });
         }
         if self.drop_target.as_ref() == Some(&item.key) {
             inner = inner
                 .radius(DROP_TARGET_RADIUS)
-                .fill(paint::GLASS_CONTROL_PRESSED);
+                .background(paint::GLASS_CONTROL_PRESSED);
         }
         // Dropped, it snaps straight to its resting size without fading and
         // growing back out of its place.
@@ -363,7 +365,7 @@ impl Row {
             .as_ref()
             .filter(|landing| landing.key == item.key)
         {
-            inner = inner.arrives_scaled(1.0, landing.count);
+            inner = inner.enter_scaled(1.0, landing.count);
         }
         inner = self.carrying(item, scale, animated(inner, moving));
         if let Some(menu) = self.menu_of(style, item) {
@@ -373,7 +375,7 @@ impl Row {
                 .on_popover_dismissed(Message::MenuClosed);
         }
         let leaping = match item.launched {
-            Some(launched) => overlay![inner].leaping_toward(
+            Some(launched) => overlay![inner].bounce_toward(
                 on.shift((0.0, -self.bounce_height())),
                 BOUNCE.as_secs_f32(),
                 launched.leaps.unwrap_or(0),
@@ -389,7 +391,7 @@ impl Row {
         match &self.landing {
             Some(landing) if landing.key == item.key => {
                 let (from_x, from_y) = on.shift(landing.from);
-                outer.arrives_from(from_x, from_y, landing.count)
+                outer.enter_from(from_x, from_y, landing.count)
             }
             _ => outer,
         }
@@ -563,7 +565,7 @@ impl OnSurface {
 
     pub(super) fn place<M>(self, view: View<M>, at: (f32, f32), size: (f32, f32)) -> View<M> {
         let ((x, y), (width, height)) = self.box_of(at, size);
-        view.least(width, height)
+        view.min_size(width, height)
             .align(Align::Start, Align::Start)
             .offset(x, y)
     }

@@ -5,7 +5,7 @@
 
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
-use meridian_toolkit::{Align, Sides, View, column, overlay, paint, row, symbol};
+use meridian_toolkit::{Align, Insets, View, column, overlay, paint, row, symbol};
 
 use super::{Event, controls::titled};
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
     now_playing::{Action, Song},
 };
 
-const PADDING: Sides = Sides {
+const PADDING: Insets = Insets {
     top: 14.0,
     right: 10.0,
     bottom: 7.0,
@@ -66,11 +66,11 @@ impl Bars {
                 .item_control(true)
                 .tooltip(tooltip)
                 .on_press(Message::NowPlaying(crate::now_playing::Event::Act(action)))
-                .sensitive(can);
+                .enabled(can);
             if tall {
-                button.least(0.0, BUTTON).expand(true, false)
+                button.min_size(0.0, BUTTON).expand(true, false)
             } else {
-                button.least(SHORT_BUTTON, BUTTON)
+                button.min_size(SHORT_BUTTON, BUTTON)
             }
         };
         let play = (play, Action::PlayPause, shown.can_play_pause);
@@ -103,13 +103,13 @@ impl Bars {
                 about.expand(true, false).align(Align::Fill, Align::Center),
                 row(buttons).align(Align::End, Align::Center),
             ]
-            .margin(Sides::all(SHORT_PADDING))
+            .margin(Insets::all(SHORT_PADDING))
             .into()
         };
         overlay![parts]
-            .least(0.0, tiles.height)
+            .min_size(0.0, tiles.height)
             .radius(RADIUS)
-            .fill(paint::GLASS_CONTROL)
+            .background(paint::GLASS_CONTROL)
             .inset()
     }
 

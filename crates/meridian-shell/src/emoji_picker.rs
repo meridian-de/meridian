@@ -12,7 +12,7 @@ use gio::prelude::*;
 use meridian_emoji::Group;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Axis, Component, Context, Keysym, Sender, Sides, Surface, View, column, entry,
+    Align, App, Axis, Component, Context, Insets, Keysym, Sender, Surface, View, column, entry,
     icon, label, lazy_grid, overlay, row, scroll, style::Choices,
 };
 
@@ -376,14 +376,14 @@ impl Component for Card {
             };
             label(none)
                 .wrap()
-                .centred()
+                .centered()
                 .opacity(NONE_OPACITY)
                 .align(Align::Center, Align::Center)
-                .least(0.0, LINES as f32 * LINE)
-                .margin(Sides {
+                .min_size(0.0, LINES as f32 * LINE)
+                .margin(Insets {
                     right: NONE_SIDES,
                     left: NONE_SIDES,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .into()
         } else {
@@ -403,7 +403,7 @@ impl Component for Card {
 fn field(query: &str) -> View<Message> {
     let text = entry(query)
         .placeholder(gettext("Search Emoji"))
-        .ringless()
+        .no_focus_ring()
         .autofocus()
         .on_input(|typed| Message::Typed(typed.clone()))
         .on_key(|keystroke| {
@@ -429,20 +429,20 @@ fn field(query: &str) -> View<Message> {
             text,
         ]
         .spacing(FIELD_SPACING)
-        .margin(Sides {
+        .margin(Insets {
             right: FIELD_PADDING,
             left: FIELD_PADDING,
-            ..Sides::default()
+            ..Insets::default()
         })
     ]
-    .least(0.0, FIELD_HEIGHT)
+    .min_size(0.0, FIELD_HEIGHT)
     .radius(FIELD_RADIUS)
     .held_control(true, false)
-    .margin(Sides {
+    .margin(Insets {
         right: FIELD_SIDES,
         bottom: FIELD_GAP,
         left: FIELD_SIDES,
-        ..Sides::default()
+        ..Insets::default()
     })
 }
 
@@ -458,11 +458,11 @@ fn list(open: &Open) -> View<Message> {
                     .font(TITLE_FONT)
                     .opacity(TITLE_OPACITY)
                     .align(Align::Start, Align::End)
-                    .margin(Sides {
+                    .margin(Insets {
                         right: TITLE_SIDES,
                         bottom: TITLE_GAP,
                         left: TITLE_SIDES,
-                        ..Sides::default()
+                        ..Insets::default()
                     })
                     .into(),
                 Line::Emoji(texts) => row(texts.iter().enumerate().map(|(column, text)| {
@@ -471,7 +471,7 @@ fn list(open: &Open) -> View<Message> {
                             .font(EMOJI_FONT)
                             .align(Align::Center, Align::Center)
                     ]
-                    .least(LINE, LINE)
+                    .min_size(LINE, LINE)
                     .radius(CELL_RADIUS)
                     .focusable(false)
                     .on_press(Message::Pick(text.clone()));
@@ -487,13 +487,13 @@ fn list(open: &Open) -> View<Message> {
     );
     let (scroll_to, generation) = open.scroll;
     let grid = match scroll_to {
-        ScrollTo::Top(line) => grid.scrolled_to(line, generation),
-        ScrollTo::Sight(first, last) => grid.brought_into_sight(first, last, generation),
+        ScrollTo::Top(line) => grid.scroll_to(line, generation),
+        ScrollTo::Sight(first, last) => grid.scroll_into_view(first, last, generation),
     };
     let shown = LINES as f32 * LINE;
     scroll(Axis::Down, grid)
-        .grows_to(shown)
-        .least(0.0, shown)
+        .max_content_size(shown)
+        .min_size(0.0, shown)
         .on_scrolled(Message::Scrolled)
         .into()
 }
@@ -502,7 +502,7 @@ fn bar(open: &Open) -> View<Message> {
     let in_sight = open.group_in_sight();
     row(open.bar.iter().enumerate().map(|(at, title)| {
         let button = overlay![icon(title.icon, GROUP_ICON).align(Align::Center, Align::Center)]
-            .least(0.0, GROUP_HEIGHT)
+            .min_size(0.0, GROUP_HEIGHT)
             .radius(CELL_RADIUS)
             .focusable(false)
             .accessible_name(title.name.clone())
@@ -514,9 +514,9 @@ fn bar(open: &Open) -> View<Message> {
         }
     }))
     .homogeneous()
-    .margin(Sides {
+    .margin(Insets {
         top: BAR_GAP,
-        ..Sides::default()
+        ..Insets::default()
     })
     .into()
 }

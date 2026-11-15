@@ -8,7 +8,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use glib::Variant;
 use meridian_i18n::gettext;
 use meridian_keyring::sys::Locked;
-use meridian_toolkit::{Secret, Sides, View, boxed_list, column, paint, switch_row};
+use meridian_toolkit::{Insets, Secret, View, boxed_list, column, paint, switch_row};
 
 use crate::overlay::{
     Asking, Button, Card, Field, LIST_RADIUS, Message, PasswordRow, SPACING, Said, To, button,
@@ -236,7 +236,7 @@ impl Dialog {
                     true,
                     Some(LIST_RADIUS),
                     [switch_row(choice.clone(), "", *on, to.said(Said::Flipped))
-                        .sensitive(sensitive)],
+                        .enabled(sensitive)],
                 )
                 .key("choice"),
             );
@@ -266,9 +266,9 @@ impl Card for Dialog {
             card.push(
                 column(lists)
                     .spacing(SPACING)
-                    .margin(Sides {
+                    .margin(Insets {
                         top: SPACING,
-                        ..Sides::default()
+                        ..Insets::default()
                     })
                     .key("lists")
                     .into(),

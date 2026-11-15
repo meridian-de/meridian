@@ -19,9 +19,9 @@ use gio::prelude::*;
 use meridian_control::{Follower, Keys, Layouts};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Display, Keysym, Output, Secret, Sender, Sides, Spring, Timer, View, avatar, battery,
+    Align, Display, Insets, Keysym, Output, Secret, Sender, Spring, Timer, View, avatar, battery,
     canvas::{DropShadow, Point},
-    column, empty, grid, icon, label, overlay, paint, radio, row, secret_entry, spinner, stack,
+    column, empty, grid, icon, label, overlay, paint, password_entry, radio, row, spinner, stack,
 };
 
 pub use crate::battery::Level;
@@ -422,7 +422,7 @@ impl Face {
         };
         let mut layers = vec![
             empty()
-                .fill(BACKDROP)
+                .background(BACKDROP)
                 .on_double_tap(wrap(Said::DoubleTapped))
                 .key(Part::Backdrop),
         ];
@@ -451,16 +451,16 @@ impl Face {
                     .on_sized(sized(true))
                     .opacity(if crowded { 0.0 } else { 1.0 })
                     .animate(Spring::SMOOTH)
-                    .sensitive(!crowded)
+                    .enabled(!crowded)
                     .align(Align::Center, Align::Start),
                 bottom
                     .on_sized(sized(false))
                     .align(Align::Center, Align::End),
             ]
-            .margin(Sides {
+            .margin(Insets {
                 top: TOP_MARGIN,
                 bottom: BOTTOM_MARGIN + lift,
-                ..Sides::default()
+                ..Insets::default()
             })
             .key(Part::Content),
         );
@@ -474,7 +474,7 @@ impl Face {
         if let Some(drawn) = parts.curtain {
             layers.push(
                 empty()
-                    .fill([0.0, 0.0, 0.0, 1.0])
+                    .background([0.0, 0.0, 0.0, 1.0])
                     .opacity(if drawn { 1.0 } else { 0.0 })
                     .animate(Spring::SMOOTH)
                     .key(Part::Curtain),
@@ -522,19 +522,19 @@ impl Face {
             label(&self.name)
                 .font(NAME_FONT)
                 .align(Align::Center, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     top: 5.0,
                     right: 10.0,
                     bottom: 5.0,
                     left: 10.0,
                 })
         ]
-        .least(0.0, ROUND)
+        .min_size(0.0, ROUND)
         .radius(6.0)
         .align(Align::Center, Align::Start)
-        .margin(Sides {
+        .margin(Insets {
             bottom: 4.0,
-            ..Sides::default()
+            ..Insets::default()
         });
         let name = if self.pickable {
             name.flat_control()
@@ -556,28 +556,28 @@ impl Face {
                     .font(LAYOUT_FONT)
                     .align(Align::Center, Align::Center)
             ]
-            .least(LAYOUT, LAYOUT)
+            .min_size(LAYOUT, LAYOUT)
             .radius(LAYOUT / 2.0)
-            .fill(if open == Some(Menu::Layouts) {
+            .background(if open == Some(Menu::Layouts) {
                 checked
             } else {
                 white(0.1)
             })
-            .hovered_fill(checked)
-            .pressed_fill(checked)
+            .hover_background(checked)
+            .pressed_background(checked)
             .on_press(wrap(Said::Toggle {
                 output: output.name.clone(),
                 menu: Menu::Layouts,
             }))
             .focusable(false)
             .align(Align::Start, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: LAYOUT_GAP,
-                ..Sides::default()
+                ..Insets::default()
             });
             // As wide on the other side, so that the password stays in the
             // middle.
-            row![empty().least(LAYOUT + LAYOUT_GAP, 0.0), password, button].into()
+            row![empty().min_size(LAYOUT + LAYOUT_GAP, 0.0), password, button].into()
         } else {
             password
         };
@@ -624,10 +624,10 @@ impl Face {
                     .into(),
             ],
         )
-        .least(0.0, LINE)
-        .margin(Sides {
+        .min_size(0.0, LINE)
+        .margin(Insets {
             top: SPACING,
-            ..Sides::default()
+            ..Insets::default()
         })
         .into()
     }
@@ -646,13 +646,13 @@ impl Face {
                 label(text)
                     .opacity(DIM)
                     .align(Align::Center, Align::Center)
-                    .margin(Sides {
+                    .margin(Insets {
                         right: 12.0,
                         left: 12.0,
-                        ..Sides::default()
+                        ..Insets::default()
                     })
             ]
-            .least(0.0, SWITCH)
+            .min_size(0.0, SWITCH)
             .radius(SWITCH / 2.0)
             .flat_control()
             .on_press(wrap(Said::SwitchEntry))
@@ -664,15 +664,15 @@ impl Face {
     fn number_pad<M: Clone + 'static>(&self, wrap: fn(Said) -> M) -> View<M> {
         let key = |view: View<M>, pressed: Said, name: String| {
             overlay![view.align(Align::Center, Align::Center)]
-                .least(DIGIT, DIGIT)
+                .min_size(DIGIT, DIGIT)
                 .radius(DIGIT / 2.0)
-                .fill(white(0.1))
-                .hovered_fill(white(0.18))
-                .pressed_fill(white(0.26))
+                .background(white(0.1))
+                .hover_background(white(0.18))
+                .pressed_background(white(0.26))
                 .accessible_name(name)
                 .on_press(wrap(pressed))
                 .focusable(false)
-                .sensitive(!self.waiting)
+                .enabled(!self.waiting)
         };
         let mut keys: Vec<View<M>> = ('1'..='9')
             .chain(['0'])
@@ -702,10 +702,10 @@ impl Face {
         grid(keys)
             .grid_spacing(DIGIT_GAP, DIGIT_GAP)
             .align(Align::Center, Align::Start)
-            .margin(Sides {
+            .margin(Insets {
                 top: SPACING,
                 bottom: SPACING,
-                ..Sides::default()
+                ..Insets::default()
             })
             .into()
     }
@@ -718,9 +718,9 @@ impl Face {
         let typed = self.password.as_str().len();
         let dots = (0..length).map(|place| {
             empty()
-                .least(PIN_DOT, PIN_DOT)
+                .min_size(PIN_DOT, PIN_DOT)
                 .radius(PIN_DOT / 2.0)
-                .fill(if place < typed { WHITE } else { white(0.3) })
+                .background(if place < typed { WHITE } else { white(0.3) })
         });
         self.pill(
             row(dots)
@@ -748,10 +748,10 @@ impl Face {
     fn password_field<M: Clone + 'static>(&self, wrap: fn(Said) -> M) -> View<M> {
         let revealed = self.revealed || !self.secret;
         let mut inside: Vec<View<_>> = vec![
-            secret_entry(&self.password)
+            password_entry(&self.password)
                 .placeholder(&self.placeholder)
-                .revealed(revealed)
-                .on_secret_input(move |text| wrap(Said::Typed(text)))
+                .show_password(revealed)
+                .on_password_input(move |text| wrap(Said::Typed(text)))
                 .on_submit(wrap(Said::Submitted))
                 .autofocus()
                 .expand(true, false)
@@ -786,10 +786,10 @@ impl Face {
         self.pill(
             row(inside)
                 .spacing(SPACING)
-                .margin(Sides {
+                .margin(Insets {
                     right: ENTRY_SIDE,
                     left: ENTRY_SIDE,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .into(),
         )
@@ -798,14 +798,14 @@ impl Face {
     fn pill<M: Clone + 'static>(&self, inside: View<M>) -> View<M> {
         let radius = ENTRY[1] / 2.0;
         overlay![look::highlight(radius, 0.2), inside]
-            .least(ENTRY[0], ENTRY[1])
+            .min_size(ENTRY[0], ENTRY[1])
             .radius(radius)
-            .fill(white(0.14))
-            .focused_fill(white(0.2))
+            .background(white(0.14))
+            .focus_background(white(0.2))
             .focus_within()
             .box_shadow(look::shadow(4.0, 16.0, 0.18))
             .refused(self.refusals)
-            .sensitive(!self.waiting)
+            .enabled(!self.waiting)
     }
 
     fn layouts_menu<M: Clone + 'static>(&self, wrap: fn(Said) -> M, lift: f32) -> View<M> {
@@ -827,7 +827,7 @@ impl Face {
         let middle = ENTRY[0] / 2.0 + LAYOUT_GAP + LAYOUT / 2.0;
         menu(rows.collect())
             .align(Align::Center, Align::End)
-            .margin(Sides {
+            .margin(Insets {
                 left: 2.0 * middle,
                 bottom: BOTTOM_MARGIN
                     + lift
@@ -840,7 +840,7 @@ impl Face {
                     } else {
                         0.0
                     },
-                ..Sides::default()
+                ..Insets::default()
             })
     }
 
@@ -859,7 +859,7 @@ impl Face {
         };
         let checked = |view: View<M>, menu: Menu| {
             if open == Some(menu) {
-                view.fill(paint::CONTROL)
+                view.background(paint::CONTROL)
             } else {
                 view
             }
@@ -875,9 +875,9 @@ impl Face {
                 ]
                 .spacing(4.0)
                 .align(Align::Start, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     right: 4.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .into(),
             );
@@ -890,13 +890,13 @@ impl Face {
                     icon("pan-up-symbolic", ICON).align(Align::Center, Align::Center),
                 ]
                 .spacing(SPACING)
-                .margin(Sides {
+                .margin(Insets {
                     right: 12.0,
                     left: 12.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
             ]
-            .least(0.0, 32.0)
+            .min_size(0.0, 32.0)
             .radius(16.0)
             .flat_control()
             .on_press(toggle(Menu::Desktops))
@@ -914,10 +914,10 @@ impl Face {
         row(buttons)
             .spacing(8.0)
             .align(Align::End, Align::End)
-            .margin(Sides {
+            .margin(Insets {
                 right: CORNER_MARGIN,
                 bottom: CORNER_MARGIN + lift,
-                ..Sides::default()
+                ..Insets::default()
             })
             .into()
     }
@@ -961,7 +961,7 @@ impl Face {
                                     .align(Align::Center, Align::Center)
                                     .into(),
                             )
-                            .least(0.0, 36.0)
+                            .min_size(0.0, 36.0)
                             .flat_control()
                             .on_press(wrap(Said::Leave(leave)))
                         })
@@ -971,10 +971,10 @@ impl Face {
             Some(Menu::Layouts) | None => None,
         };
         menu.map(|menu| {
-            menu.align(Align::End, Align::End).margin(Sides {
+            menu.align(Align::End, Align::End).margin(Insets {
                 right: CORNER_MARGIN,
                 bottom: CORNER_MARGIN + lift + ROUND + MENU_GAP,
-                ..Sides::default()
+                ..Insets::default()
             })
         })
     }
@@ -982,7 +982,7 @@ impl Face {
 
 fn round<M>(name: &str) -> View<M> {
     overlay![icon(name, ICON).align(Align::Center, Align::Center)]
-        .least(ROUND, ROUND)
+        .min_size(ROUND, ROUND)
         .radius(ROUND / 2.0)
         .flat_control()
         .focusable(false)

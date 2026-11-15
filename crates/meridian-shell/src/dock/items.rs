@@ -7,7 +7,7 @@ use meridian_toolkit::Widget;
 use std::time::Instant;
 
 use meridian_toolkit::{
-    Align, Image, Paint, Sides, Spring, View, column, empty, image, label, overlay, paint, row,
+    Align, Image, Insets, Paint, Spring, View, column, empty, image, label, overlay, paint, row,
     style::Tier,
 };
 
@@ -32,7 +32,7 @@ const DOT: f32 = 4.0;
 const DOT_LONG: f32 = 12.0;
 const DOT_RUNNING: f32 = 0.45;
 const NAME_RADIUS: f32 = 12.0;
-const NAME_PADDING: Sides = Sides {
+const NAME_PADDING: Insets = Insets {
     top: 4.0,
     right: 10.0,
     bottom: 4.0,
@@ -179,7 +179,7 @@ impl Item {
         let dot = self.dot(factor, edge);
         match edge {
             Edge::Left => row![dot, shown]
-                .margin(Sides {
+                .margin(Insets {
                     top: beside,
                     right: away,
                     bottom: beside,
@@ -187,7 +187,7 @@ impl Item {
                 })
                 .into(),
             Edge::Right => row![shown, dot]
-                .margin(Sides {
+                .margin(Insets {
                     top: beside,
                     right: toward,
                     bottom: beside,
@@ -195,7 +195,7 @@ impl Item {
                 })
                 .into(),
             Edge::Top | Edge::Bottom => column![shown, dot]
-                .margin(Sides {
+                .margin(Insets {
                     top: away,
                     right: beside,
                     bottom: toward,
@@ -231,20 +231,20 @@ impl Item {
                 let (shown_width, shown_height) = picture_size(picture, size);
                 let mut layers = vec![
                     image(picture)
-                        .least(shown_width, shown_height)
+                        .min_size(shown_width, shown_height)
                         .radius(shown_width.min(shown_height) * PICTURE_ROUNDING)
                         .clip()
                         .align(Align::Center, Align::Center),
                 ];
                 layers.extend(self.badge.as_ref().map(badge));
-                overlay(layers).least(size, size)
+                overlay(layers).min_size(size, size)
             }
             (_, Kind::Launcher) => {
                 let symbolic =
                     matches!(&self.face, Face::Named(name) if name.ends_with("-symbolic"));
                 let drawn = if symbolic { size * GLYPH_SIZE } else { size };
                 overlay![self.face.view(drawn).align(Align::Center, Align::Center)]
-                    .least(size, size)
+                    .min_size(size, size)
             }
             _ => {
                 let mut layers = vec![self.face.view(size)];
@@ -253,7 +253,7 @@ impl Item {
                     program::gauge(gauge, size * GAUGE_WIDTH, size * GAUGE_HEIGHT)
                         .align(Align::Center, Align::End)
                 }));
-                overlay(layers).least(size, size)
+                overlay(layers).min_size(size, size)
             }
         }
     }
@@ -273,7 +273,7 @@ impl Item {
         let paint = if self.attention {
             paint::ACCENT_TEXT
         } else {
-            Paint::Current(1.0)
+            Paint::Foreground(1.0)
         };
         let (length, thick, gap) = (
             if long { DOT_LONG } else { DOT } * factor,
@@ -282,7 +282,7 @@ impl Item {
         );
         let dot = empty()
             .radius(thick / 2.0)
-            .fill(paint)
+            .background(paint)
             .opacity(opacity)
             .animate(Spring::QUICK);
         // Along the edge, as long as the dots are at most, away from the
@@ -292,34 +292,35 @@ impl Item {
                 let (align, margin) = if edge == Edge::Left {
                     (
                         Align::End,
-                        Sides {
+                        Insets {
                             right: gap,
-                            ..Sides::default()
+                            ..Insets::default()
                         },
                     )
                 } else {
                     (
                         Align::Start,
-                        Sides {
+                        Insets {
                             left: gap,
-                            ..Sides::default()
+                            ..Insets::default()
                         },
                     )
                 };
-                overlay![dot.least(thick, length).align(align, Align::Center)]
-                    .least(thick, DOT_LONG * factor)
+                overlay![dot.min_size(thick, length).align(align, Align::Center)]
+                    .min_size(thick, DOT_LONG * factor)
                     .align(align, Align::Center)
                     .margin(margin)
             }
-            Edge::Top | Edge::Bottom => {
-                overlay![dot.least(length, thick).align(Align::Center, Align::Start)]
-                    .least(DOT_LONG * factor, thick)
+            Edge::Top | Edge::Bottom => overlay![
+                dot.min_size(length, thick)
                     .align(Align::Center, Align::Start)
-                    .margin(Sides {
-                        top: gap,
-                        ..Sides::default()
-                    })
-            }
+            ]
+            .min_size(DOT_LONG * factor, thick)
+            .align(Align::Center, Align::Start)
+            .margin(Insets {
+                top: gap,
+                ..Insets::default()
+            }),
         }
     }
 }
@@ -342,11 +343,11 @@ pub(super) fn line<M: 'static>(across: f32, edge: Edge) -> View<M> {
         LINE + 2.0 * LINE_BESIDE,
     );
     let line = empty()
-        .fill(Paint::Current(LINE_OPACITY))
+        .background(Paint::Foreground(LINE_OPACITY))
         .align(Align::Center, Align::Center);
     match edge {
-        Edge::Left | Edge::Right => overlay![line.least(length, LINE)].least(across, room),
-        Edge::Top | Edge::Bottom => overlay![line.least(LINE, length)].least(room, across),
+        Edge::Left | Edge::Right => overlay![line.min_size(length, LINE)].min_size(across, room),
+        Edge::Top | Edge::Bottom => overlay![line.min_size(LINE, length)].min_size(room, across),
     }
 }
 

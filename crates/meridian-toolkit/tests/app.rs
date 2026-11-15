@@ -11,14 +11,14 @@ use meridian_testing::{
 };
 use meridian_toolkit::meridian::{LayerTold, OutputPictures};
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, BoxShadow, Carried, Component, Context, CopyError, Display, Drag,
+    Align, Anchor, App, Axis, BoxShadow, Component, Context, CopyError, Display, Drag, DragData,
     DragPhase, Glass, Image, KeyboardInteractivity, Layer, LayerOptions, Locking, Output, Pixels,
     Placed, Secret, Sender, SessionLock, Side, Spring, Surface, Task, Timer, WindowControl,
     WindowOptions, WindowState,
     canvas::Point,
-    column, copy, empty, entry, grid, icon, image, image_part, label, layer, layer as layer_of,
-    lazy_grid, lock_surface, overlay, pages, paint, picture, row, scroll, secret_entry, slider,
-    spinner, stack,
+    carousel, column, copy, empty, entry, grid, icon, image, image_part, label, layer,
+    layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture, row,
+    scroll, slider, spinner, stack,
     style::{self, Scheme, Style},
     switch_row, window,
 };
@@ -60,14 +60,14 @@ impl Component for Counter {
             },
             row![
                 label("Press")
-                    .least(100.0, 40.0)
-                    .fill(RED)
-                    .hovered_fill(YELLOW)
-                    .pressed_fill(BLUE)
+                    .min_size(100.0, 40.0)
+                    .background(RED)
+                    .hover_background(YELLOW)
+                    .pressed_background(BLUE)
                     .on_press(()),
                 label(format!("{} presses", self.presses))
-                    .least(100.0, 40.0)
-                    .fill(if self.presses > 0 { GREEN } else { WHITE }),
+                    .min_size(100.0, 40.0)
+                    .background(if self.presses > 0 { GREEN } else { WHITE }),
             ]
             // Not the session's, which the test is not to depend on.
             .foreground([0.0, 0.0, 0.0, 1.0]),
@@ -155,8 +155,8 @@ impl Component for Widening {
                 ..LayerOptions::default()
             },
             empty()
-                .least(10.0 + self.number as f32, 40.0)
-                .fill(RED)
+                .min_size(10.0 + self.number as f32, 40.0)
+                .background(RED)
                 .on_sized(|width, _| Widened::Laid(width)),
         )]
     }
@@ -238,18 +238,18 @@ impl Component for Moving {
             },
             overlay![
                 empty()
-                    .least(40.0, 40.0)
-                    .fill(RED)
+                    .min_size(40.0, 40.0)
+                    .background(RED)
                     .align(Align::Start, Align::Start)
-                    .margin(meridian_toolkit::Sides {
+                    .margin(meridian_toolkit::Insets {
                         left,
                         top: 10.0,
-                        ..meridian_toolkit::Sides::default()
+                        ..meridian_toolkit::Insets::default()
                     })
                     .on_placed(Shift::Placed)
                     .on_press(Shift::Pressed)
             ]
-            .least(200.0, 60.0),
+            .min_size(200.0, 60.0),
         )]
     }
 }
@@ -292,10 +292,13 @@ enum Step {
 
 fn stepper() -> meridian_toolkit::View<Step> {
     row![
-        empty().least(100.0, 40.0).fill(RED).on_press(Step::Up),
+        empty()
+            .min_size(100.0, 40.0)
+            .background(RED)
+            .on_press(Step::Up),
         meridian_toolkit::with_style(|_| empty()
-            .least(100.0, 40.0)
-            .fill(BLUE)
+            .min_size(100.0, 40.0)
+            .background(BLUE)
             .on_press(Step::Down)),
     ]
     .into()
@@ -432,7 +435,7 @@ impl Component for Slid {
                 ..LayerOptions::default()
             },
             slider(self.value, self.held, |value, held| (value, held))
-                .least(228.0, 0.0)
+                .min_size(228.0, 0.0)
                 .foreground([0.0, 0.0, 0.0, 1.0]),
         )]
     }
@@ -496,7 +499,7 @@ impl Component for Rows {
                 meridian_toolkit::Axis::Down,
                 lazy_grid(1, 100, (100.0, 20.0), |at| {
                     empty()
-                        .fill(if at % 2 == 0 { RED } else { BLUE })
+                        .background(if at % 2 == 0 { RED } else { BLUE })
                         .on_press(at)
                 }),
             ),
@@ -562,7 +565,7 @@ impl Component for Reds {
             },
             scroll(
                 meridian_toolkit::Axis::Down,
-                lazy_grid(1, 100, (100.0, 20.0), |_| empty().fill(RED)),
+                lazy_grid(1, 100, (100.0, 20.0), |_| empty().background(RED)),
             ),
         )]
     }
@@ -613,7 +616,7 @@ impl Component for Shades {
             scroll(
                 meridian_toolkit::Axis::Down,
                 lazy_grid(1, 100, (100.0, 20.0), |at| {
-                    empty().fill([at as f32 / 99.0, 0.0, 0.0, 1.0])
+                    empty().background([at as f32 / 99.0, 0.0, 0.0, 1.0])
                 }),
             ),
         )]
@@ -685,14 +688,24 @@ impl Component for Pages {
                 stack(
                     self.shown,
                     [
-                        empty().key(1u8).least(100.0, 40.0).fill(RED).on_press(2),
-                        empty().key(2u8).least(100.0, 40.0).fill(BLUE),
+                        empty()
+                            .key(1u8)
+                            .min_size(100.0, 40.0)
+                            .background(RED)
+                            .on_press(2),
+                        empty().key(2u8).min_size(100.0, 40.0).background(BLUE),
                     ],
                 )
                 .cell(0, 0, 2, 1)
                 .into(),
-                empty().least(50.0, 50.0).fill(WHITE).cell(0, 1, 1, 1),
-                empty().least(50.0, 50.0).fill(GREEN).cell(1, 1, 1, 1),
+                empty()
+                    .min_size(50.0, 50.0)
+                    .background(WHITE)
+                    .cell(0, 1, 1, 1),
+                empty()
+                    .min_size(50.0, 50.0)
+                    .background(GREEN)
+                    .cell(1, 1, 1, 1),
             ]),
         )]
     }
@@ -738,13 +751,19 @@ impl Component for Fading {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
-        let mut top = vec![empty().key(1u8).least(50.0, 50.0).fill(WHITE).on_press(())];
+        let mut top = vec![
+            empty()
+                .key(1u8)
+                .min_size(50.0, 50.0)
+                .background(WHITE)
+                .on_press(()),
+        ];
         if self.pressed == 0 {
             top.push(
                 empty()
                     .key(2u8)
-                    .least(50.0, 50.0)
-                    .fill(GREEN)
+                    .min_size(50.0, 50.0)
+                    .background(GREEN)
                     .animate(Spring::QUICK),
             );
         }
@@ -762,15 +781,15 @@ impl Component for Fading {
                 stack(
                     self.pressed.min(1),
                     [
-                        empty().key(0u32).least(100.0, 50.0).fill(RED),
-                        empty().key(1u32).least(100.0, 50.0).fill(BLUE),
+                        empty().key(0u32).min_size(100.0, 50.0).background(RED),
+                        empty().key(1u32).min_size(100.0, 50.0).background(BLUE),
                     ],
                 )
                 .crossfade(Spring::QUICK)
                 .cell(0, 1, 1, 1)
                 .into(),
             ])
-            .fill([0.0, 0.0, 0.0, 1.0]),
+            .background([0.0, 0.0, 0.0, 1.0]),
         )]
     }
 }
@@ -841,13 +860,13 @@ impl Component for Gestures {
             },
             row![
                 empty()
-                    .least(100.0, 100.0)
-                    .fill(RED)
+                    .min_size(100.0, 100.0)
+                    .background(RED)
                     .on_press(Gesture::Pressed)
                     .on_long_press(Gesture::Held),
                 empty()
-                    .least(100.0, 100.0)
-                    .fill(BLUE)
+                    .min_size(100.0, 100.0)
+                    .background(BLUE)
                     .on_drag(Gesture::Dragged),
             ],
         )]
@@ -944,7 +963,7 @@ impl Component for Flipped {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            switch_row("Flip", "", self.on, ()).least(300.0, 0.0),
+            switch_row("Flip", "", self.on, ()).min_size(300.0, 0.0),
         )]
     }
 }
@@ -1027,13 +1046,13 @@ impl Component for Popovers {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<()>> {
-        let mut anchor = empty().least(100.0, 40.0).fill(RED);
+        let mut anchor = empty().min_size(100.0, 40.0).background(RED);
         if self.open {
             let card = empty()
-                .least(60.0, 30.0)
-                .fill(GREEN)
+                .min_size(60.0, 30.0)
+                .background(GREEN)
                 .on_press(())
-                .popover(Side::Right, empty().least(20.0, 20.0).fill(BLUE));
+                .popover(Side::Right, empty().min_size(20.0, 20.0).background(BLUE));
             anchor = anchor.popover(Side::Bottom, card);
         }
         vec![layer(
@@ -1097,7 +1116,7 @@ impl Component for OnOutput {
                     namespace: "on-output".to_owned(),
                     ..LayerOptions::default()
                 },
-                empty().least(40.0, 40.0).fill(RED),
+                empty().min_size(40.0, 40.0).background(RED),
             )
             .on_output(|name| name),
         ]
@@ -1184,12 +1203,15 @@ impl Component for Through {
                 ..LayerOptions::default()
             },
             empty()
-                .least(100.0, 40.0)
-                .fill(RED)
+                .min_size(100.0, 40.0)
+                .background(RED)
                 .on_press(Shown::Under)
                 .popover(
                     Side::Bottom,
-                    empty().least(60.0, 30.0).fill(GREEN).on_press(Shown::Over),
+                    empty()
+                        .min_size(60.0, 30.0)
+                        .background(GREEN)
+                        .on_press(Shown::Over),
                 )
                 .popover_offset(0.0, -20.0)
                 .passive_popover()
@@ -1246,13 +1268,13 @@ impl Component for Named {
             },
             row![
                 empty()
-                    .least(100.0, 40.0)
-                    .fill(RED)
+                    .min_size(100.0, 40.0)
+                    .background(RED)
                     .on_press(())
                     .tooltip("First"),
                 empty()
-                    .least(100.0, 40.0)
-                    .fill(BLUE)
+                    .min_size(100.0, 40.0)
+                    .background(BLUE)
                     .on_press(())
                     .tooltip("Second"),
             ],
@@ -1337,10 +1359,13 @@ impl Component for Menus {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<Menu>> {
-        let mut anchor = empty().least(100.0, 40.0).fill(RED).on_press(Menu::Open);
+        let mut anchor = empty()
+            .min_size(100.0, 40.0)
+            .background(RED)
+            .on_press(Menu::Open);
         if self.open {
             anchor = anchor
-                .popover(Side::Bottom, empty().least(60.0, 30.0).fill(GREEN))
+                .popover(Side::Bottom, empty().min_size(60.0, 30.0).background(GREEN))
                 .on_popover_dismissed(Menu::Dismissed);
         }
         vec![layer(
@@ -1401,7 +1426,7 @@ impl Component for Beside {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            empty().least(100.0, 40.0).fill(BLUE).on_press(()),
+            empty().min_size(100.0, 40.0).background(BLUE).on_press(()),
         )]
     }
 }
@@ -1458,13 +1483,13 @@ impl Component for KeyedMenus {
 
     fn view(&self, _: &Context) -> Vec<Surface<Menu>> {
         let mut anchor = empty()
-            .least(100.0, 40.0)
-            .fill(RED)
+            .min_size(100.0, 40.0)
+            .background(RED)
             .on_press(Menu::Open)
             .autofocus();
         if self.0.open {
             anchor = anchor
-                .popover(Side::Bottom, empty().least(60.0, 30.0).fill(GREEN))
+                .popover(Side::Bottom, empty().min_size(60.0, 30.0).background(GREEN))
                 .on_popover_dismissed(Menu::Dismissed);
         }
         vec![layer(
@@ -1530,8 +1555,8 @@ impl Component for AskedFocus {
 
     fn view(&self, _: &Context) -> Vec<Surface<Focusing>> {
         let mut anchor = empty()
-            .least(100.0, 40.0)
-            .fill(RED)
+            .min_size(100.0, 40.0)
+            .background(RED)
             .on_press(Focusing::Open)
             .autofocus();
         if self.open {
@@ -1539,13 +1564,13 @@ impl Component for AskedFocus {
                 entry("")
                     .autofocus()
                     .on_input(|text| Focusing::Typed(0, text))
-                    .least(80.0, 20.0),
+                    .min_size(80.0, 20.0),
                 entry("")
-                    .take_focus("asked")
+                    .focus_on_show("asked")
                     .on_input(|text| Focusing::Typed(1, text))
-                    .least(80.0, 20.0),
+                    .min_size(80.0, 20.0),
             ]
-            .fill(GREEN);
+            .background(GREEN);
             anchor = anchor
                 .popover(Side::Bottom, fields)
                 .on_popover_dismissed(Focusing::Dismissed);
@@ -1629,12 +1654,12 @@ impl Component for TwoMenus {
     fn view(&self, _: &Context) -> Vec<Surface<Opened>> {
         let opening = |which: u8| {
             let view = empty()
-                .least(100.0, 40.0)
-                .fill(RED)
+                .min_size(100.0, 40.0)
+                .background(RED)
                 .on_secondary_press(move |_, _| Opened::Menu(which))
                 .on_middle_press(Opened::Middle(which));
             if self.open == Some(which) {
-                view.popover(Side::Bottom, empty().least(60.0, 30.0).fill(GREEN))
+                view.popover(Side::Bottom, empty().min_size(60.0, 30.0).background(GREEN))
                     .on_popover_dismissed(Opened::Dismissed)
             } else {
                 view
@@ -1713,21 +1738,21 @@ impl Component for BarMenus {
     fn view(&self, _: &Context) -> Vec<Surface<Opened>> {
         let opening = |which: u8| {
             let view = empty()
-                .least(100.0, 40.0)
-                .fill(RED)
+                .min_size(100.0, 40.0)
+                .background(RED)
                 .on_press(Opened::Menu(which))
                 .opens_menu()
                 .tooltip("Menu");
             if self.open == Some(which) {
-                view.popover(Side::Bottom, empty().least(60.0, 30.0).fill(GREEN))
+                view.popover(Side::Bottom, empty().min_size(60.0, 30.0).background(GREEN))
                     .on_popover_dismissed(Opened::Dismissed)
             } else {
                 view
             }
         };
         let pressed = empty()
-            .least(100.0, 40.0)
-            .fill(BLUE)
+            .min_size(100.0, 40.0)
+            .background(BLUE)
             .on_press(Opened::Middle(3));
         vec![layer(
             "menus",
@@ -1886,13 +1911,16 @@ impl Component for Shadowed {
     }
 
     fn view(&self, _: &Context) -> Vec<Surface<Placed>> {
-        let card = empty().least(60.0, 30.0).fill(GREEN).box_shadow(BoxShadow {
-            offset: Point { x: 0.0, y: 4.0 },
-            blur: 12.0,
-            spread: 0.0,
-            color: [0.0, 0.0, 0.0, 1.0],
-            inset: false,
-        });
+        let card = empty()
+            .min_size(60.0, 30.0)
+            .background(GREEN)
+            .box_shadow(BoxShadow {
+                offset: Point { x: 0.0, y: 4.0 },
+                blur: 12.0,
+                spread: 0.0,
+                color: [0.0, 0.0, 0.0, 1.0],
+                inset: false,
+            });
         vec![layer(
             "shadowed",
             LayerOptions {
@@ -1902,8 +1930,8 @@ impl Component for Shadowed {
                 ..LayerOptions::default()
             },
             empty()
-                .least(100.0, 40.0)
-                .fill(RED)
+                .min_size(100.0, 40.0)
+                .background(RED)
                 .popover(Side::Bottom, card)
                 .on_popover_placed(|placed| placed),
         )]
@@ -1964,10 +1992,10 @@ impl Component for Halved {
                 ..LayerOptions::default()
             },
             empty()
-                .least(100.0, 40.0)
-                .fill(RED)
+                .min_size(100.0, 40.0)
+                .background(RED)
                 .scale(0.5)
-                .popover(Side::Bottom, empty().least(60.0, 30.0).fill(GREEN)),
+                .popover(Side::Bottom, empty().min_size(60.0, 30.0).background(GREEN)),
         )]
     }
 }
@@ -2071,7 +2099,7 @@ impl Component for Moved {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            empty().least(40.0, 40.0).fill(RED),
+            empty().min_size(40.0, 40.0).background(RED),
         )]
     }
 }
@@ -2139,7 +2167,7 @@ impl Component for Locked {
         };
         self.outputs
             .iter()
-            .map(|output| lock_surface(lock, output, empty().fill(GREEN)))
+            .map(|output| lock_surface(lock, output, empty().background(GREEN)))
             .collect()
     }
 }
@@ -2273,7 +2301,7 @@ impl Component for Pictured {
                 ..LayerOptions::default()
             },
             overlay![
-                empty().least(100.0, 100.0).fill(WHITE),
+                empty().min_size(100.0, 100.0).background(WHITE),
                 picture(&self.path).radius(50.0),
             ],
         )]
@@ -2435,7 +2463,7 @@ impl Component for Layered {
                     namespace: "test".to_owned(),
                     ..LayerOptions::default()
                 },
-                empty().fill(color),
+                empty().background(color),
             )
             .on_made(Raising::Made)
         };
@@ -2508,7 +2536,7 @@ impl Component for Imaged {
                 ..LayerOptions::default()
             },
             overlay![
-                empty().least(100.0, 100.0).fill(WHITE),
+                empty().min_size(100.0, 100.0).background(WHITE),
                 self.image.as_ref().map_or_else(empty, image),
             ],
         )]
@@ -2598,8 +2626,8 @@ impl Component for Outputted {
                 ..LayerOptions::default()
             },
             row![
-                empty().least(50.0, 50.0).fill(RED),
-                empty().least(50.0, 50.0).fill(BLUE),
+                empty().min_size(50.0, 50.0).background(RED),
+                empty().min_size(50.0, 50.0).background(BLUE),
             ],
         )];
         let Some(picture) = &self.picture else {
@@ -2797,7 +2825,7 @@ impl Component for Dark {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            empty().least(40.0, 40.0).fill(paint::CARD),
+            empty().min_size(40.0, 40.0).background(paint::CARD),
         )]
     }
 
@@ -2850,13 +2878,13 @@ impl Component for Choices {
     fn view(&self, _: &Context) -> Vec<Surface<usize>> {
         let choices = (0..3).map(|index| {
             empty()
-                .least(50.0, 30.0)
-                .fill([0.0, 0.0, 1.0, 1.0])
-                .margin(meridian_toolkit::Sides::all(3.0))
+                .min_size(50.0, 30.0)
+                .background([0.0, 0.0, 1.0, 1.0])
+                .margin(meridian_toolkit::Insets::all(3.0))
                 .on_press(index)
         });
-        let card = row![row(choices).margin(meridian_toolkit::Sides::all(4.0))]
-            .fill(GREEN)
+        let card = row![row(choices).margin(meridian_toolkit::Insets::all(4.0))]
+            .background(GREEN)
             .box_shadow(BoxShadow {
                 offset: Point { x: 0.0, y: 2.0 },
                 blur: 6.0,
@@ -2873,7 +2901,10 @@ impl Component for Choices {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            empty().least(80.0, 40.0).fill(RED).popover(Side::Top, card),
+            empty()
+                .min_size(80.0, 40.0)
+                .background(RED)
+                .popover(Side::Top, card),
         )]
     }
 }
@@ -2950,10 +2981,10 @@ impl Component for Keyed {
     fn view(&self, _: &Context) -> Vec<Surface<String>> {
         let button = |name: &str| {
             empty()
-                .least(60.0, 40.0)
-                .fill(GREEN)
+                .min_size(60.0, 40.0)
+                .background(GREEN)
                 .radius(8.0)
-                .margin(meridian_toolkit::Sides::all(10.0))
+                .margin(meridian_toolkit::Insets::all(10.0))
                 .on_press(name.to_owned())
         };
         vec![layer(
@@ -2997,8 +3028,8 @@ impl Component for Thrown {
 
     fn view(&self, _: &Context) -> Vec<Surface<Throw>> {
         let button = empty()
-            .least(60.0, 40.0)
-            .fill(GREEN)
+            .min_size(60.0, 40.0)
+            .background(GREEN)
             .on_press(Throw::Pressed);
         vec![layer(
             "thrown",
@@ -3008,8 +3039,8 @@ impl Component for Thrown {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            overlay![button.margin(meridian_toolkit::Sides::all(20.0))]
-                .fill(RED)
+            overlay![button.margin(meridian_toolkit::Insets::all(20.0))]
+                .background(RED)
                 .on_drag(|drag| Throw::Dragged(drag.dx)),
         )]
     }
@@ -3061,14 +3092,14 @@ impl Component for Answering {
     fn view(&self, _: &Context) -> Vec<Surface<Answer>> {
         let mut parts = vec![
             empty()
-                .least(100.0, 40.0)
-                .fill(GREEN)
+                .min_size(100.0, 40.0)
+                .background(GREEN)
                 .on_press(Answer::Asked),
         ];
         if self.answering {
             parts.push(
                 entry(&self.typed)
-                    .take_focus(0)
+                    .focus_on_show(0)
                     .on_input(Answer::Typed)
                     .into(),
             );
@@ -3227,9 +3258,9 @@ impl Component for Typed {
 
     fn view(&self, _: &Context) -> Vec<Surface<Typing>> {
         let field = |view: meridian_toolkit::View<Typing>| {
-            view.least(200.0, 30.0)
-                .fill(WHITE)
-                .margin(meridian_toolkit::Sides::all(10.0))
+            view.min_size(200.0, 30.0)
+                .background(WHITE)
+                .margin(meridian_toolkit::Insets::all(10.0))
         };
         vec![layer(
             "typed",
@@ -3249,13 +3280,13 @@ impl Component for Typed {
                         .into(),
                 ),
                 field(
-                    secret_entry(&self.password)
-                        .on_secret_input(Typing::Password)
+                    password_entry(&self.password)
+                        .on_password_input(Typing::Password)
                         .into()
                 ),
-                field(entry(&self.code).digits().on_input(Typing::Code).into()),
+                field(entry(&self.code).numeric().on_input(Typing::Code).into()),
             ]
-            .fill(BLUE),
+            .background(BLUE),
         )]
     }
 }
@@ -3465,7 +3496,7 @@ impl Component for Over {
                 passive: true,
                 ..LayerOptions::default()
             },
-            empty().fill(GREEN).on_press(()),
+            empty().background(GREEN).on_press(()),
         )]
     }
 }
@@ -3518,8 +3549,12 @@ impl Component for Halves {
                 ..LayerOptions::default()
             },
             row![
-                empty().least(50.0, 40.0).fill(GREEN).on_press(()),
-                empty().least(50.0, 40.0).fill(GREEN).solid().on_press(()),
+                empty().min_size(50.0, 40.0).background(GREEN).on_press(()),
+                empty()
+                    .min_size(50.0, 40.0)
+                    .background(GREEN)
+                    .input_region()
+                    .on_press(()),
             ],
         )]
     }
@@ -3584,12 +3619,12 @@ impl Component for Buttons {
             },
             row![
                 empty()
-                    .least(50.0, 40.0)
-                    .fill(GREEN)
+                    .min_size(50.0, 40.0)
+                    .background(GREEN)
                     .on_press(Button::First),
                 empty()
-                    .least(50.0, 40.0)
-                    .fill(GREEN)
+                    .min_size(50.0, 40.0)
+                    .background(GREEN)
                     .on_secondary_press(Button::Secondary),
             ],
         )]
@@ -3662,11 +3697,11 @@ impl Component for Unfolding {
                 },
                 overlay![
                     empty()
-                        .least(width, 40.0)
-                        .fill(GREEN)
+                        .min_size(width, 40.0)
+                        .background(GREEN)
                         .align(Align::Start, Align::Fill)
                 ]
-                .fill(RED),
+                .background(RED),
             )
             .on_shown(Unfold::Shown),
         ]
@@ -3736,7 +3771,7 @@ impl Component for Coming {
                 namespace: "coming".to_owned(),
                 ..LayerOptions::default()
             },
-            empty().fill(RED),
+            empty().background(RED),
         )
         .on_gone(Comes::Gone);
         vec![if self.fades_in {
@@ -3829,7 +3864,7 @@ impl Component for Kept {
                     namespace: "kept".to_owned(),
                     ..LayerOptions::default()
                 },
-                empty().fill(RED),
+                empty().background(RED),
             )
             .fading(Spring::SWIFT)
             .hidden(!self.up)
@@ -4034,16 +4069,16 @@ impl Component for Fields {
                     .autofocus()
                     .on_input(Onward::First)
                     .on_submit(Onward::Entered)
-                    .least(200.0, 30.0)]
+                    .min_size(200.0, 30.0)]
                 .into_iter()
                 .chain((!self.opens || self.entered > 0).then(|| {
                     entry(&self.second)
-                        .take_focus(self.entered)
+                        .focus_on_show(self.entered)
                         .on_input(Onward::Second)
-                        .least(200.0, 30.0)
+                        .min_size(200.0, 30.0)
                 })),
             )
-            .fill(WHITE)
+            .background(WHITE)
             .foreground([0.0, 0.0, 0.0, 1.0]),
         )]
     }
@@ -4161,30 +4196,30 @@ impl Component for Carriers {
                 "from",
                 0,
                 empty()
-                    .fill(RED)
-                    .carries("org.example.App", |lifting| {
+                    .background(RED)
+                    .draggable("org.example.App", |lifting| {
                         // Held by the point a fifth as far in as where the
                         // view was taken.
                         let (x, y) = lifting.from;
                         empty()
-                            .least(20.0, 20.0)
-                            .fill(if lifting.taken { GREEN } else { WHITE })
-                            .held_by(x / 5.0, y / 5.0)
+                            .min_size(20.0, 20.0)
+                            .background(if lifting.taken { GREEN } else { WHITE })
+                            .drag_hotspot(x / 5.0, y / 5.0)
                     })
-                    .thrown_away()
+                    .discard_on_cancel()
                     .on_drag(|drag| format!("{:?} {} {}", drag.phase, drag.dx, drag.dy)),
             ),
             at(
                 "onto",
                 200,
                 empty()
-                    .fill(BLUE)
-                    .on_carried(|carry| {
-                        let own = matches!(carry.carried, Carried::Text(Some(text)) if text == "org.example.App");
+                    .background(BLUE)
+                    .on_drop(|carry| {
+                        let own = matches!(carry.carried, DragData::Text(Some(text)) if text == "org.example.App");
                         Some(format!("{:?} {} {} {own}", carry.phase, carry.x, carry.y))
                     }),
             ),
-            at("refusing", 400, empty().fill(YELLOW).on_carried(|_| None)),
+            at("refusing", 400, empty().background(YELLOW).on_drop(|_| None)),
         ]
     }
 }
@@ -4298,15 +4333,15 @@ impl Component for FileCarriers {
                 "from",
                 0,
                 empty()
-                    .fill(RED)
-                    .carries_files(files, |_| empty().least(20.0, 20.0).fill(WHITE)),
+                    .background(RED)
+                    .draggable_files(files, |_| empty().min_size(20.0, 20.0).background(WHITE)),
             ),
             at(
                 "onto",
                 200,
                 empty()
-                    .fill(BLUE)
-                    .on_carried(|carry| Some(format!("{:?} {:?}", carry.carried, carry.phase))),
+                    .background(BLUE)
+                    .on_drop(|carry| Some(format!("{:?} {:?}", carry.carried, carry.phase))),
             ),
         ]
     }
@@ -4360,13 +4395,15 @@ impl Component for Keeper {
                 ..LayerOptions::default()
             },
             empty()
-                .fill(RED)
-                .carries("org.example.App", |lifting| {
-                    empty()
-                        .least(20.0, 20.0)
-                        .fill(if lifting.taken { GREEN } else { WHITE })
+                .background(RED)
+                .draggable("org.example.App", |lifting| {
+                    empty().min_size(20.0, 20.0).background(if lifting.taken {
+                        GREEN
+                    } else {
+                        WHITE
+                    })
                 })
-                .on_carried(|_| Some(())),
+                .on_drop(|_| Some(())),
         )]
     }
 }
@@ -4423,7 +4460,7 @@ impl Component for Zooming {
                     namespace: "zooming".to_owned(),
                     ..LayerOptions::default()
                 },
-                empty().fill(RED),
+                empty().background(RED),
             )
             .zooming(Spring::SMOOTH, 0.5),
         ]
@@ -4499,12 +4536,12 @@ impl Component for Paging {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            pages(
+            carousel(
                 Axis::Across,
-                [RED, GREEN, BLUE].map(|color| empty().fill(color)),
+                [RED, GREEN, BLUE].map(|color| empty().background(color)),
             )
-            .showing(self.page)
-            .on_turned(|page| page),
+            .page(self.page)
+            .on_page_changed(|page| page),
         )]
     }
 }
@@ -4586,14 +4623,14 @@ impl Component for Windowed {
             return Vec::new();
         }
         let title_bar = overlay![
-            empty().fill(RED).moves_window(),
+            empty().background(RED).window_handle(),
             empty()
-                .least(40.0, 40.0)
-                .fill(BLUE)
+                .min_size(40.0, 40.0)
+                .background(BLUE)
                 .on_press_window(WindowControl::Maximize)
                 .align(Align::End, Align::Start),
         ]
-        .least(0.0, 40.0);
+        .min_size(0.0, 40.0);
         let options = WindowOptions {
             title: "Kit".to_owned(),
             app_id: "org.example.Kit".to_owned(),
@@ -4605,7 +4642,7 @@ impl Component for Windowed {
             window(
                 "main",
                 options,
-                column![title_bar, empty().fill(GREEN).least(0.0, 60.0)],
+                column![title_bar, empty().background(GREEN).min_size(0.0, 60.0)],
             )
             .on_close(Asked::Close)
             .on_window_state(Asked::State),
@@ -4709,9 +4746,9 @@ impl Component for Backdrop {
             "main",
             options,
             column![
-                empty().least(0.0, 40.0).fill(BLUE).on_press(()),
-                entry("Some text").least(0.0, 40.0),
-                scroll(Axis::Down, column(lines)).least(0.0, 100.0),
+                empty().min_size(0.0, 40.0).background(BLUE).on_press(()),
+                entry("Some text").min_size(0.0, 40.0),
+                scroll(Axis::Down, column(lines)).min_size(0.0, 100.0),
             ],
         )]
     }
@@ -4824,7 +4861,7 @@ impl Component for Rounded {
         vec![window(
             "main",
             options,
-            overlay![empty().fill(RED), empty().fill(GREEN)],
+            overlay![empty().background(RED), empty().background(GREEN)],
         )]
     }
 }
@@ -4894,7 +4931,7 @@ impl Component for Plateless {
                     namespace: "test".to_owned(),
                     ..LayerOptions::default()
                 },
-                empty().least(100.0, 40.0),
+                empty().min_size(100.0, 40.0),
             )
             .on_behind(|light| light),
         ]
@@ -4942,7 +4979,7 @@ impl Component for Tinted {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            empty().least(
+            empty().min_size(
                 100.0,
                 if self.measured_over.is_some() {
                     120.0
@@ -5045,13 +5082,13 @@ impl Component for Sample {
             label("Drawn the same").font("Adwaita Sans Bold 11"),
             row![
                 icon("window-close-symbolic", 16.0),
-                empty().fill(BLUE).radius(8.0).least(80.0, 60.0),
+                empty().background(BLUE).radius(8.0).min_size(80.0, 60.0),
             ]
             .spacing(12.0),
         ]
         .spacing(12.0)
-        .margin(meridian_toolkit::Sides::all(24.0))
-        .fill(WHITE);
+        .margin(meridian_toolkit::Insets::all(24.0))
+        .background(WHITE);
         vec![window("main", options, content)]
     }
 }
@@ -5240,11 +5277,11 @@ impl Component for Spinning {
         };
         let content = row![
             empty()
-                .least(100.0, 100.0)
-                .fill(if self.told { BLUE } else { RED }),
+                .min_size(100.0, 100.0)
+                .background(if self.told { BLUE } else { RED }),
             spinner(),
         ]
-        .fill(WHITE);
+        .background(WHITE);
         vec![window("main", options, content)]
     }
 }
@@ -5345,9 +5382,9 @@ impl Component for GlassOverHalves {
             ..WindowOptions::default()
         };
         let pane = empty()
-            .least(120.0, 60.0)
-            .most_across(120.0)
-            .most_down(60.0)
+            .min_size(120.0, 60.0)
+            .max_width(120.0)
+            .max_height(60.0)
             .align(Align::Center, Align::Center)
             .glass(Glass {
                 frost: 3,
@@ -5357,8 +5394,8 @@ impl Component for GlassOverHalves {
             });
         let content = overlay![
             row![
-                empty().fill(RED).expand(true, true),
-                empty().fill(BLUE).expand(true, true),
+                empty().background(RED).expand(true, true),
+                empty().background(BLUE).expand(true, true),
             ],
             pane,
         ];
@@ -5515,10 +5552,10 @@ impl Component for Reaching {
                 opacity: 1.0,
                 fade: 0.0,
             })
-            .least(100.0, 80.0)
+            .min_size(100.0, 80.0)
             .align(Align::Start, Align::Start)
             .offset(-40.0, -20.0);
-        let mut layers: Vec<meridian_toolkit::View<()>> = vec![empty().fill(WHITE)];
+        let mut layers: Vec<meridian_toolkit::View<()>> = vec![empty().background(WHITE)];
         layers.extend(self.shown.then_some(pane));
         let content = overlay(layers);
         vec![window("main", options, content)]
@@ -5631,11 +5668,11 @@ impl Component for Stepping {
             ..WindowOptions::default()
         };
         let content = row![
-            empty().least(f32::from(self.step % 4) * 30.0, 10.0),
-            empty().fill(BLUE).least(40.0, 40.0),
+            empty().min_size(f32::from(self.step % 4) * 30.0, 10.0),
+            empty().background(BLUE).min_size(40.0, 40.0),
         ]
-        .margin(meridian_toolkit::Sides::all(24.0))
-        .fill(WHITE);
+        .margin(meridian_toolkit::Insets::all(24.0))
+        .background(WHITE);
         vec![window("main", options, content)]
     }
 }

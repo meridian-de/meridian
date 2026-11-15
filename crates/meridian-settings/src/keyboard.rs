@@ -12,7 +12,7 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Keysym, Paint, Sender, Sides, View, action_row, boxed_list, column, dialog,
+    Align, Axis, Insets, Keysym, Paint, Sender, View, action_row, boxed_list, column, dialog,
     expander_row, label, overlay, preferences_group, preferences_groups, scroll, search_entry,
     slider,
 };
@@ -320,20 +320,20 @@ impl Page for Keyboard {
                 label(description)
                     .ellipsize()
                     .align(Align::Start, Align::Center)
-                    .margin(Sides {
+                    .margin(Insets {
                         left: 12.0,
                         right: 12.0,
-                        ..Sides::default()
+                        ..Insets::default()
                     })
             ]
-            .least(0.0, LAYOUT)
+            .min_size(0.0, LAYOUT)
             .radius(8.0)
-            .hovered_fill(Paint::Current(0.05))
-            .pressed_fill(Paint::Current(0.1))
+            .hover_background(Paint::Foreground(0.05))
+            .pressed_background(Paint::Foreground(0.1))
             .on_press(Shown::Keyboard(Message::Add(id.to_owned())))
             .key(id.to_owned())
         }))
-        .arrows();
+        .arrow_navigation();
         let content = column![
             search_entry(search, gettext("Search layouts"), |text| {
                 Shown::Keyboard(Message::Search(text))
@@ -342,8 +342,8 @@ impl Page for Keyboard {
             scroll(Axis::Down, list).expand(true, true).key("list"),
         ]
         .spacing(6.0)
-        .margin(Sides::all(6.0))
-        .least(0.0, ADD_HEIGHT)
+        .margin(Insets::all(6.0))
+        .min_size(0.0, ADD_HEIGHT)
         // Enter takes the first match of all that was typed.
         .on_key(move |keystroke| {
             let entered =
@@ -430,7 +430,7 @@ fn milliseconds(
             let value = (lower + share * (upper - lower)).round() as u32;
             Shown::Slide(written.clone(), key, value.to_variant(), held)
         })
-        .least(SCALE, 0.0)],
+        .min_size(SCALE, 0.0)],
         None,
     )
     .key(key)

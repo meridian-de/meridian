@@ -11,7 +11,7 @@ use crate::{
     preferences::preferences_group,
     rows::action_row,
     style::DIM,
-    view::{Align, Axis, BoxShadow, Paint, Sides, View, Widget, column, label, row, scroll},
+    view::{Align, Axis, BoxShadow, Insets, Paint, View, Widget, column, label, row, scroll},
 };
 
 const KEYCAP: f32 = 28.0;
@@ -58,15 +58,15 @@ fn keycap<M>(key: String) -> View<M> {
         label(key)
             .font(KEYCAP_FONT)
             .align(Align::Center, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: KEYCAP_SIDES,
                 right: KEYCAP_SIDES,
-                ..Sides::default()
+                ..Insets::default()
             })
     ]
-    .least(KEYCAP, KEYCAP)
+    .min_size(KEYCAP, KEYCAP)
     .radius(KEYCAP_RADIUS)
-    .fill(Paint::Current(0.1))
+    .background(Paint::Foreground(0.1))
     .box_shadow(BoxShadow {
         offset: Point { x: 0.0, y: -2.0 },
         blur: 0.0,
@@ -97,9 +97,9 @@ pub fn shortcuts_dialog<M: Clone + 'static>(sections: &[ShortcutSection], close:
         Axis::Down,
         column(groups)
             .spacing(SECTION_SPACING)
-            .margin(Sides::all(SECTION_SPACING)),
+            .margin(Insets::all(SECTION_SPACING)),
     )
-    .grows_to(SHORTCUTS_MOST);
+    .max_content_size(SHORTCUTS_MOST);
     dialog(
         gettext("Keyboard Shortcuts"),
         SHORTCUTS_WIDTH,

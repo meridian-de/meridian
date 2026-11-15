@@ -319,9 +319,9 @@ impl Mark {
                             .color(on(*color))
                             .align(Align::Center, Align::Center)
                     ]
-                    .least(radius * 2.0, radius * 2.0)
+                    .min_size(radius * 2.0, radius * 2.0)
                     .radius(*radius)
-                    .fill(*color),
+                    .background(*color),
                     x - radius,
                     y - radius,
                 )
@@ -344,14 +344,14 @@ fn shares(segments: Vec<Segment>, (width, height): (f32, f32)) -> Vec<Segment> {
 
 /// `view` with its corner at `x`, `y` of what it is in.
 pub fn placed<M>(view: impl Into<View<M>>, x: f32, y: f32) -> View<M> {
-    view.into().align(Align::Start, Align::Start).drawn_at(x, y)
+    view.into().align(Align::Start, Align::Start).position(x, y)
 }
 
 fn blocks<M>(area: [f32; 4], beneath: Option<&Beneath>, origin: (f32, f32)) -> View<M> {
     let [x, y, width, height] = area;
     let Some(beneath) = beneath else {
         return placed(
-            empty().least(width, height).fill(GREY),
+            empty().min_size(width, height).background(GREY),
             x - origin.0,
             y - origin.1,
         );
@@ -372,7 +372,7 @@ fn blocks<M>(area: [f32; 4], beneath: Option<&Beneath>, origin: (f32, f32)) -> V
         (bottom - y) * scale,
     );
     placed(
-        image_part(beneath.picture, part, BLOCK).least(right - x, bottom - y),
+        image_part(beneath.picture, part, BLOCK).min_size(right - x, bottom - y),
         x - origin.0,
         y - origin.1,
     )
@@ -428,7 +428,7 @@ pub fn icon<M>(brush: Brush, color: Color) -> View<M> {
                     .color(color)
                     .align(Align::Center, Align::Center)
             ]
-            .least(ICON_SIZE, ICON_SIZE);
+            .min_size(ICON_SIZE, ICON_SIZE);
         }
         Brush::Redact => {
             return overlay(
@@ -440,7 +440,7 @@ pub fn icon<M>(brush: Brush, color: Color) -> View<M> {
                 ]
                 .map(|(x, y, shade)| {
                     placed(
-                        empty().least(6.0, 6.0).fill([
+                        empty().min_size(6.0, 6.0).background([
                             color[0],
                             color[1],
                             color[2],
@@ -451,7 +451,7 @@ pub fn icon<M>(brush: Brush, color: Color) -> View<M> {
                     )
                 }),
             )
-            .least(ICON_SIZE, ICON_SIZE);
+            .min_size(ICON_SIZE, ICON_SIZE);
         }
         Brush::Step => Mark::Step {
             at: (8.0, 8.0),
@@ -460,5 +460,5 @@ pub fn icon<M>(brush: Brush, color: Color) -> View<M> {
             radius: 7.5,
         },
     };
-    overlay![mark.view(None, (0.0, 0.0), (ICON_SIZE, ICON_SIZE))].least(ICON_SIZE, ICON_SIZE)
+    overlay![mark.view(None, (0.0, 0.0), (ICON_SIZE, ICON_SIZE))].min_size(ICON_SIZE, ICON_SIZE)
 }

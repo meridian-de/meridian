@@ -6,7 +6,7 @@
 
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, BoxShadow, Paint, Segment, Sides, Spring, Trace, View,
+    Align, BoxShadow, Insets, Paint, Segment, Spring, Trace, View,
     canvas::{Color, Point},
     empty, overlay, path, stack,
     style::{Style, Tier},
@@ -135,7 +135,7 @@ pub fn across<M>(style: &Style, edge: Edge, part: View<M>) -> View<M> {
         return part.part(Tier::Bar).radius(0.0);
     }
     let window = style.dialog;
-    part.fill(alpha(window.background, SCHEME_FILL))
+    part.background(alpha(window.background, SCHEME_FILL))
         .foreground(window.foreground)
         .box_shadow(line_inside(edge, alpha(window.foreground, SCHEME_LINE)))
 }
@@ -143,14 +143,17 @@ pub fn across<M>(style: &Style, edge: Edge, part: View<M>) -> View<M> {
 /// `part` across the display in `color`, its text whichever of white and
 /// black shows more on it.
 pub fn solid<M>(part: View<M>, color: Color) -> View<M> {
-    part.fill(color).foreground(text_on(color))
+    part.background(color).foreground(text_on(color))
 }
 
 /// `part` filled with `color`, taken from the window it runs on into,
 /// gliding to the next it is given, what is on it white or near black,
 /// whichever shows more.
 pub fn tinted<M>(part: View<M>, color: Color) -> View<M> {
-    plateless(part.fill(color).recolors(Spring::SWIFT), Shade::of(color))
+    plateless(
+        part.background(color).color_transition(Spring::SWIFT),
+        Shade::of(color),
+    )
 }
 
 /// `part` with no plate, what is on it drawn for `shade` behind it, going
@@ -168,7 +171,7 @@ pub fn plain_or_glass<M>(style: &Style, part: View<M>) -> View<M> {
         return part.part(Tier::Bar);
     }
     let window = style.dialog;
-    part.fill(alpha(window.background, ISLAND_FILL))
+    part.background(alpha(window.background, ISLAND_FILL))
         .foreground(window.foreground)
         .border(1.0, alpha(window.foreground, ISLAND_RIM))
         .box_shadow(depth(style))
@@ -207,7 +210,12 @@ pub fn attached<M: 'static>(
                 .radii(at_edge.map(|at| if at { -flare } else { ATTACHED_RADIUS })),
         );
     }
-    body.push(empty().fill(fill).radii(radii).box_shadow(depth(style)));
+    body.push(
+        empty()
+            .background(fill)
+            .radii(radii)
+            .box_shadow(depth(style)),
+    );
     if style.glass {
         // Its rim runs along its free side alone: along the others it
         // meets the edge and its flares.
@@ -223,19 +231,19 @@ pub fn attached<M: 'static>(
     // given all it takes, past the room there is.
     let body = overlay(body);
     let body = if along {
-        body.least(0.0, deep).margin(Sides {
+        body.min_size(0.0, deep).margin(Insets {
             right: flare,
             left: flare,
-            ..Sides::default()
+            ..Insets::default()
         })
     } else {
-        body.least(deep, 0.0).margin(Sides {
+        body.min_size(deep, 0.0).margin(Insets {
             top: flare,
             bottom: flare,
-            ..Sides::default()
+            ..Insets::default()
         })
     }
-    .solid();
+    .input_region();
     let (start, end) = match edge {
         Edge::Top => ((Align::Start, Align::Start), (Align::End, Align::Start)),
         Edge::Bottom => ((Align::Start, Align::End), (Align::End, Align::End)),
@@ -281,7 +289,7 @@ fn flare_view<M>(width: f32, fill: Color, edge: Edge, start: bool) -> View<M> {
         segments.push(Segment::Line(x, y));
     }
     segments.push(Segment::Close);
-    path(segments, Trace::Fill(Paint::Color(fill))).least(width, width)
+    path(segments, Trace::Fill(Paint::Color(fill))).min_size(width, width)
 }
 
 /// The bar tier's shadow.

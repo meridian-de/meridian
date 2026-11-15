@@ -12,7 +12,7 @@ use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
-    Align, Axis, Output, Sides, Swipe, View, column, empty, label, overlay, row, scroll,
+    Align, Axis, Insets, Output, Swipe, View, column, empty, label, overlay, row, scroll,
     style::Tier,
 };
 
@@ -128,10 +128,10 @@ impl Card {
         }
         parts.push(self.field());
         let content = column(parts)
-            .margin(Sides {
+            .margin(Insets {
                 top: bar,
                 bottom: BELOW,
-                ..Sides::default()
+                ..Insets::default()
             })
             .align(Align::Fill, Align::End);
         overlay![
@@ -149,7 +149,7 @@ impl Card {
         if self.hits.is_empty() {
             return label(gettext("Nothing found"))
                 .opacity(NONE_OPACITY)
-                .least(0.0, ROW)
+                .min_size(0.0, ROW)
                 .align(Align::Center, Align::Center)
                 .into();
         }
@@ -162,10 +162,10 @@ impl Card {
         if !others.is_empty() {
             let rows = others
                 .into_iter()
-                .map(|(at, hit)| hit_row(hit, at, at == self.selected).least(0.0, ROW));
+                .map(|(at, hit)| hit_row(hit, at, at == self.selected).min_size(0.0, ROW));
             parts.push(
-                scroll(Axis::Down, column(rows).margin(Sides::all(ROWS_PADDING)))
-                    .grows_to(f32::INFINITY)
+                scroll(Axis::Down, column(rows).margin(Insets::all(ROWS_PADDING)))
+                    .max_content_size(f32::INFINITY)
                     .into(),
             );
         }
@@ -197,27 +197,27 @@ impl Card {
             let name = label(gio::prelude::AppInfoExt::name(app).to_string())
                 .font(NAME_FONT)
                 .ellipsize()
-                .at_most(cells.width - NAME_ROOM)
+                .max_text_width(cells.width - NAME_ROOM)
                 .align(Align::Center, Align::Start);
             let face = column![icon.align(Align::Center, Align::Start), name]
                 .spacing(NAME_SPACING)
-                .margin(Sides::all(TILE_PADDING));
+                .margin(Insets::all(TILE_PADDING));
             let mut button = overlay![face.align(Align::Center, Align::Center)]
-                .least(cells.width - TILE_INSET, 0.0)
+                .min_size(cells.width - TILE_INSET, 0.0)
                 .radius(TILE_RADIUS)
                 .icon_control(chosen)
                 .on_press(pressed);
             if let Some(at) = menu {
                 button = button.on_secondary_press(move |x, y| Message::Menu(at, x, y));
             }
-            overlay![button.align(Align::Center, Align::Center)].least(cells.width, 0.0)
+            overlay![button.align(Align::Center, Align::Center)].min_size(cells.width, 0.0)
         });
         row(tiles)
             .align(Align::Center, Align::End)
-            .margin(Sides {
+            .margin(Insets {
                 top: ROWS_PADDING,
                 bottom: ROWS_PADDING,
-                ..Sides::default()
+                ..Insets::default()
             })
             .into()
     }

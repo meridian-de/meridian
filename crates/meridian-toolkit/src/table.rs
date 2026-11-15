@@ -6,7 +6,9 @@ use std::rc::Rc;
 use crate::{
     access::Role,
     i18n::gettext,
-    view::{Align, Axis, HEADING_FONT, Paint, Sides, View, Widget, icon, label, lazy_grid, scroll},
+    view::{
+        Align, Axis, HEADING_FONT, Insets, Paint, View, Widget, icon, label, lazy_grid, scroll,
+    },
 };
 
 pub(crate) const ROW: f32 = 36.0;
@@ -67,11 +69,11 @@ pub fn table<M: Clone + 'static>(
             ..arrow,
         ]
         .spacing(4.0)
-        .least(0.0, ROW);
+        .min_size(0.0, ROW);
         sized(title.into(), column.width)
             .radius(6.0)
-            .hovered_fill(Paint::Current(0.06))
-            .pressed_fill(Paint::Current(0.12))
+            .hover_background(Paint::Foreground(0.06))
+            .pressed_background(Paint::Foreground(0.12))
             .on_press(sort(next))
             .accessible_name(column.title.clone())
             .accessible_description(gettext("Sort"))
@@ -83,8 +85,8 @@ pub fn table<M: Clone + 'static>(
         });
         let row = crate::overlay![crate::row(cells)]
             .radius(6.0)
-            .hovered_fill(Paint::Current(0.06))
-            .pressed_fill(Paint::Current(0.12))
+            .hover_background(Paint::Foreground(0.06))
+            .pressed_background(Paint::Foreground(0.12))
             .on_press(pressed(at))
             .role(Role::ListItem);
         let chosen = chosen(at);
@@ -102,13 +104,13 @@ pub fn table<M: Clone + 'static>(
 
 #[track_caller]
 fn sized<M>(view: View<M>, width: Option<f32>) -> View<M> {
-    let cell = crate::overlay![view.margin(Sides {
+    let cell = crate::overlay![view.margin(Insets {
         left: CELL_SIDES,
         right: CELL_SIDES,
-        ..Sides::default()
+        ..Insets::default()
     })];
     match width {
-        Some(width) => cell.least(width, 0.0).most_across(width),
+        Some(width) => cell.min_size(width, 0.0).max_width(width),
         None => cell.expand(true, false),
     }
 }

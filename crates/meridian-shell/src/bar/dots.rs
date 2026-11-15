@@ -5,7 +5,7 @@
 //! dragged from elsewhere held on a dot goes to its workspace.
 
 use meridian_toolkit::Widget;
-use meridian_toolkit::{Align, Carried, Paint, Sides, Spring, View, empty, overlay, paint, row};
+use meridian_toolkit::{Align, DragData, Insets, Paint, Spring, View, empty, overlay, paint, row};
 
 use crate::wayland::{Wayland, Workspace};
 
@@ -32,16 +32,16 @@ pub(super) fn view<M: Clone + 'static>(
         let fill = if workspace.urgent {
             paint::ACCENT_TEXT
         } else if workspace.active {
-            Paint::Current(1.0)
+            Paint::Foreground(1.0)
         } else {
-            Paint::Current(FAINT)
+            Paint::Foreground(FAINT)
         };
         overlay![dot(workspace.active, length, fill)]
-            .least(0.0, tall)
+            .min_size(0.0, tall)
             .animate(Spring::SWIFT)
             .spring_loaded({
                 let rested = rested(&workspace.name);
-                move |carried| (!matches!(carried, Carried::Text(Some(_)))).then(|| rested.clone())
+                move |carried| (!matches!(carried, DragData::Text(Some(_)))).then(|| rested.clone())
             })
             .key(&workspace.name)
     }))
@@ -56,12 +56,12 @@ pub(crate) fn dot<M>(shown: bool, length: f32, fill: Paint) -> View<M> {
         (SIZE, SIZE)
     };
     empty()
-        .least(width, height)
+        .min_size(width, height)
         .radius(height / 2.0)
-        .fill(fill)
+        .background(fill)
         .animate(Spring::SWIFT)
         .align(Align::Center, Align::Center)
-        .margin(Sides {
+        .margin(Insets {
             top: 0.0,
             right: GAP,
             bottom: 0.0,

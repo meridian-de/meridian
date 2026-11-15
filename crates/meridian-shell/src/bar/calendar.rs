@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Paint, Sides, View, column, empty, grid, icon, label, menu_card, overlay, paint, row,
+    Align, Insets, Paint, View, column, empty, grid, icon, label, menu_card, overlay, paint, row,
     style::DIM, swatch,
 };
 
@@ -23,7 +23,7 @@ const WEEKS: i32 = 6;
 pub(super) const WEEK_NUMBERS: &str = "show-weekdate";
 const WORLD_CLOCKS: &str = "world-clocks";
 /// Around what the card holds, beyond a menu's own padding.
-const CARD_PADDING: Sides = Sides {
+const CARD_PADDING: Insets = Insets {
     top: 4.0,
     right: 4.0,
     bottom: 0.0,
@@ -60,7 +60,7 @@ const WEEK_WIDTH: f32 = 24.0;
 const BLOCK_ABOVE: f32 = 12.0;
 const BLOCK_INSIDE: f32 = 6.0;
 const BLOCK_RADIUS: f32 = 24.0;
-const ROW_PADDING: Sides = Sides {
+const ROW_PADDING: Insets = Insets {
     top: 6.0,
     right: 16.0,
     bottom: 6.0,
@@ -209,7 +209,7 @@ impl Bars {
         let Some(now) = &self.now else {
             return empty();
         };
-        let beside = Sides {
+        let beside = Insets {
             top: 0.0,
             right: BESIDE,
             bottom: 0.0,
@@ -228,7 +228,7 @@ impl Bars {
         )
         .font(DATE_FONT)
         .align(Align::Start, Align::Center)
-        .margin(Sides {
+        .margin(Insets {
             bottom: DATE_BELOW,
             ..beside
         });
@@ -255,7 +255,7 @@ impl Bars {
         let control = |content: View<Message>, sides: f32, pressed: Message| {
             overlay![
                 content
-                    .margin(Sides {
+                    .margin(Insets {
                         top: 0.0,
                         right: sides,
                         bottom: 0.0,
@@ -263,7 +263,7 @@ impl Bars {
                     })
                     .align(Align::Center, Align::Center)
             ]
-            .least(CONTROL, CONTROL)
+            .min_size(CONTROL, CONTROL)
             .radius(CONTROL / 2.0)
             .control(true)
             .focusable(false)
@@ -279,7 +279,7 @@ impl Bars {
             label(title)
                 .font(TITLE_FONT)
                 .ellipsize()
-                .at_most(0.0)
+                .max_text_width(0.0)
                 .expand(true, false)
                 .align(Align::Fill, Align::Center),
             control(
@@ -291,7 +291,7 @@ impl Bars {
             arrow("go-next-symbolic", gettext("Next Month"), 1),
         ]
         .spacing(HEADING_SPACING)
-        .margin(Sides {
+        .margin(Insets {
             top: 0.0,
             right: 0.0,
             bottom: HEADING_BELOW,
@@ -314,7 +314,7 @@ impl Bars {
             label(text)
                 .font(SMALL_FONT)
                 .opacity(SMALL_OPACITY)
-                .centred()
+                .centered()
                 .align(Align::Center, Align::Center)
         };
         let mut cells: Vec<View<_>> = Vec::new();
@@ -326,9 +326,9 @@ impl Bars {
             {
                 cells.push(
                     small(name.into())
-                        .margin(Sides {
+                        .margin(Insets {
                             bottom: NAME_BELOW,
-                            ..Sides::default()
+                            ..Insets::default()
                         })
                         .cell(column_of(column), 0, 1, 1)
                         .into(),
@@ -345,7 +345,7 @@ impl Bars {
                 if let Some(thursday) = thursday {
                     cells.push(
                         small(thursday.week_of_year().to_string())
-                            .least(WEEK_WIDTH, 0.0)
+                            .min_size(WEEK_WIDTH, 0.0)
                             .cell(0, row, 1, 1)
                             .into(),
                     );
@@ -403,7 +403,7 @@ impl Bars {
                 };
                 row![
                     swatch(event.color.unwrap_or(NO_COLOR))
-                        .least(MARK, MARK)
+                        .min_size(MARK, MARK)
                         .radius(MARK / 2.0)
                         .align(Align::Start, Align::Center),
                     label(event.summary.clone())
@@ -495,34 +495,34 @@ fn day(number: i32, is: DayIs, index: i32) -> View<Message> {
     let mut content: Vec<View<_>> = vec![
         label(number.to_string())
             .font(if is.today { TODAY_FONT } else { DAY_FONT })
-            .centred()
+            .centered()
             .align(Align::Center, Align::Center)
             .into(),
     ];
     content.push(
         empty()
-            .least(DOT, DOT)
+            .min_size(DOT, DOT)
             .radius(DOT / 2.0)
-            .fill(Paint::Current(1.0))
+            .background(Paint::Foreground(1.0))
             .opacity(if is.busy { 1.0 } else { 0.0 })
             .align(Align::Center, Align::End)
-            .margin(Sides {
+            .margin(Insets {
                 bottom: DOT_ABOVE,
-                ..Sides::default()
+                ..Insets::default()
             }),
     );
     let day = overlay(content)
-        .least(DAY, DAY)
+        .min_size(DAY, DAY)
         .radius(DAY / 2.0)
         .focusable(false)
         .on_press(Message::Choose(index))
-        .margin(Sides::all(DAY_MARGIN));
+        .margin(Insets::all(DAY_MARGIN));
     let day = if is.today {
         day.chosen(true).inset()
     } else if is.chosen {
-        day.fill(paint::CONTROL_HOVER)
-            .hovered_fill(paint::CONTROL_HOVER)
-            .pressed_fill(paint::CONTROL_PRESSED)
+        day.background(paint::CONTROL_HOVER)
+            .hover_background(paint::CONTROL_HOVER)
+            .pressed_background(paint::CONTROL_PRESSED)
             .inset()
     } else {
         day.item_control(true)
@@ -535,18 +535,18 @@ fn day(number: i32, is: DayIs, index: i32) -> View<Message> {
 }
 
 fn block(rows: Vec<View<Message>>) -> View<Message> {
-    overlay![column(rows).margin(Sides {
+    overlay![column(rows).margin(Insets {
         top: BLOCK_INSIDE,
         right: 0.0,
         bottom: BLOCK_INSIDE,
         left: 0.0,
     })]
     .radius(BLOCK_RADIUS)
-    .fill(paint::GLASS_CONTROL)
+    .background(paint::GLASS_CONTROL)
     .inset()
-    .margin(Sides {
+    .margin(Insets {
         top: BLOCK_ABOVE,
-        ..Sides::default()
+        ..Insets::default()
     })
 }
 

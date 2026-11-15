@@ -22,9 +22,9 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
-    Align, Anchor, App, Axis, Component, Context, KeyboardInteractivity, Keysym, Layer,
-    LayerOptions, MenuItem, Output, Paint, Sender, Sides, Spring, Surface, View, column, empty,
-    entry, icon, label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
+    Align, Anchor, App, Axis, Component, Context, Insets, KeyboardInteractivity, Keysym, Layer,
+    LayerOptions, MenuItem, Output, Paint, Sender, Spring, Surface, View, column, empty, entry,
+    icon, label, layer, lazy_grid, menu, menu_at, overlay, row, scroll,
     style::{Choices, Tier},
 };
 
@@ -672,7 +672,7 @@ impl Card {
             entry(&self.text)
                 .font(FIELD_FONT)
                 .placeholder(gettext("Search"))
-                .ringless()
+                .no_focus_ring()
                 .autofocus()
                 .on_input(|text| Message::Typed(text.clone()))
                 .on_key(|keystroke| {
@@ -691,11 +691,11 @@ impl Card {
                 .align(Align::Fill, Align::Center),
         ]
         .spacing(FIELD_SPACING)
-        .least(0.0, FIELD)
-        .margin(Sides {
+        .min_size(0.0, FIELD)
+        .margin(Insets {
             left: FIELD_SIDES,
             right: FIELD_SIDES,
-            ..Sides::default()
+            ..Insets::default()
         })
         .key("field")
         .into()
@@ -710,7 +710,7 @@ impl Card {
             let results = if self.drawn && self.finding() {
                 results
             } else {
-                results.cut_down(0.0)
+                results.visible_height(0.0)
             };
             if grows_to.is_some() {
                 parts.push(results);
@@ -726,7 +726,7 @@ impl Card {
         // Cut to the card inside it, which would cut off its own shadow.
         let inside = column(parts).radius(RADIUS).clip().animate(Spring::SWIFT);
         overlay![inside]
-            .least(width, 0.0)
+            .min_size(width, 0.0)
             .radius(RADIUS)
             .part(Tier::Card)
             .animate(Spring::SWIFT)
@@ -745,13 +745,13 @@ impl Card {
         });
         let card = self.card(width);
         let card = if overview {
-            card.solid()
+            card.input_region()
         } else {
-            card.holds_presses()
+            card.absorbs_presses()
         };
-        card.align(Align::Center, Align::Start).margin(Sides {
+        card.align(Align::Center, Align::Start).margin(Insets {
             top,
-            ..Sides::default()
+            ..Insets::default()
         })
     }
 
@@ -759,7 +759,7 @@ impl Card {
         let list: View<Message> = if self.hits.is_empty() {
             label(gettext("Nothing found"))
                 .opacity(NONE_OPACITY)
-                .least(0.0, ROW)
+                .min_size(0.0, ROW)
                 .align(Align::Center, Align::Center)
                 .into()
         } else {
@@ -770,14 +770,16 @@ impl Card {
                 (width - 2.0 * ROWS_PADDING, ROW),
                 move |at| hit_row(&hits[at], at, at == selected),
             )
-            .brought_into_sight(selected, selected, self.sight)
+            .scroll_into_view(selected, selected, self.sight)
             .into()
         };
-        let list = scroll(Axis::Down, overlay![list.margin(Sides::all(ROWS_PADDING))]);
-        let line = empty().least(0.0, 1.0).fill(Paint::Current(LINE));
+        let list = scroll(Axis::Down, overlay![list.margin(Insets::all(ROWS_PADDING))]);
+        let line = empty()
+            .min_size(0.0, 1.0)
+            .background(Paint::Foreground(LINE));
         match grows_to {
-            Some(most) => column![line, list.grows_to(most)].into(),
-            None => column![list.grows_to(f32::INFINITY), line].into(),
+            Some(most) => column![line, list.max_content_size(most)].into(),
+            None => column![list.max_content_size(f32::INFINITY), line].into(),
         }
     }
 
@@ -842,7 +844,7 @@ impl Component for Card {
         let overview = self.way == Way::Overview;
         let sheet = self.sheet_on();
         let mut layers = vec![match sheet {
-            Some(_) => self.sheet().holds_presses(),
+            Some(_) => self.sheet().absorbs_presses(),
             None => self.placed_card(overview),
         }];
         layers.extend(self.menu());
@@ -907,7 +909,7 @@ fn hit_row(hit: &Hit, at: usize, chosen: bool) -> View<Message> {
     }
     let content = row![
         overlay![apps::icon_view(&hit.icon, size).align(Align::Center, Align::Center)]
-            .least(ICON, 0.0),
+            .min_size(ICON, 0.0),
         row(named).spacing(SANDBOX_MARK_SPACING).expand(true, false),
         label(gettext(hit.kind))
             .font(KIND_FONT)
@@ -915,10 +917,10 @@ fn hit_row(hit: &Hit, at: usize, chosen: bool) -> View<Message> {
             .align(Align::End, Align::Center),
     ]
     .spacing(ROW_SPACING)
-    .margin(Sides {
+    .margin(Insets {
         left: ROW_SIDES,
         right: ROW_SIDES,
-        ..Sides::default()
+        ..Insets::default()
     });
     let row = overlay![content]
         .radius(ROW_RADIUS)

@@ -4,10 +4,10 @@
 mod pages;
 
 use meridian_toolkit::{
-    About, Align, Answer, AppWindow, AppWindowMessage, Body, Component, Context, Display,
-    PillAction, Program, Secret, Sender, Sides, Sorted, Surface, TITLE_FONT, View, Widget,
-    WindowOptions, alert, button, column, dialog, icon, icon_button, label, overlay, shade,
-    sidebar, sidebar_item, sidebar_title, toast,
+    About, Align, Answer, AppWindow, AppWindowMessage, Body, Component, Context, Display, Insets,
+    PillAction, Program, Secret, Sender, Sorted, Surface, TITLE_FONT, View, Widget, WindowOptions,
+    alert, button, column, dialog, icon, icon_button, label, overlay, scrim, sidebar, sidebar_item,
+    sidebar_title, toast,
 };
 
 const ID: &str = "org.meridian.ToolkitDemo";
@@ -207,7 +207,7 @@ impl Demo {
         let mut over = Vec::new();
         if self.asking {
             over.push(overlay![
-                shade(Some(Message::Ask(false))),
+                scrim(Some(Message::Ask(false))),
                 alert(
                     "Discard the Changes?",
                     "What was changed since it was kept is lost.",
@@ -229,9 +229,9 @@ impl Demo {
                     .align(Align::End, Align::Start),
             ]
             .spacing(24.0)
-            .margin(Sides::all(24.0));
+            .margin(Insets::all(24.0));
             over.push(overlay![
-                shade(Some(Message::Dialog(false))),
+                scrim(Some(Message::Dialog(false))),
                 dialog("A Dialog", 400.0, Message::Dialog(false), content),
             ]);
         }
@@ -260,7 +260,7 @@ impl Demo {
                 .align(Align::Center, Align::Start),
         ]
         .spacing(12.0)
-        .margin(Sides::all(SIDES))
+        .margin(Insets::all(SIDES))
         .into()
     }
 }

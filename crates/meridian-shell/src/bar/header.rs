@@ -7,7 +7,7 @@
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Output, Paint, Placed, Pose, Sides, View,
+    Align, Insets, Output, Paint, Placed, Pose, View,
     canvas::{Driver, Point},
     label, overlay,
     style::Tier,
@@ -90,17 +90,17 @@ impl Bars {
         // middle and land at the same left.
         let time = label(self.mobile_time())
             .font(super::applets::FONT)
-            .least(placed.width, placed.height)
+            .min_size(placed.width, placed.height)
             .opacity(0.0)
             .driven_until(Driver::ControlCenter, self.passed(output, false), SHOWN)
             .align(Align::Start, Align::Start);
         let time = overlay![time]
             .driven(Driver::ControlCenter, self.grown(placed))
             .align(Align::Start, Align::Start)
-            .margin(Sides {
+            .margin(Insets {
                 top: placed.y,
                 left: placed.x,
-                ..Sides::default()
+                ..Insets::default()
             })
             .key("time");
         Some(time)
@@ -144,10 +144,10 @@ impl Bars {
                 SHOWN,
             )
             .align(Align::Start, Align::Start)
-            .margin(Sides {
+            .margin(Insets {
                 top: below,
                 left: self.header_sides(),
-                ..Sides::default()
+                ..Insets::default()
             })
             .key("date");
         let time = placed.and_then(|placed| self.grown_time(&output.name, placed));
@@ -157,6 +157,6 @@ impl Bars {
             bar.inert().align(Align::Fill, Align::Start).key("bar"),
             header.key("header"),
         ];
-        overlay(layers).least(0.0, self.bar_bottom() + ROOM)
+        overlay(layers).min_size(0.0, self.bar_bottom() + ROOM)
     }
 }

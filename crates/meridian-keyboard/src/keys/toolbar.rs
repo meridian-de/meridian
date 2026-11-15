@@ -8,7 +8,7 @@
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Axis, Drag, DragPhase, Finger, Side as PopoverSide, Sides, Spring, View, column, empty,
+    Align, Axis, Drag, DragPhase, Finger, Insets, Side as PopoverSide, Spring, View, column, empty,
     icon, label, overlay, paint, row, stack, style::Tier,
 };
 
@@ -140,8 +140,8 @@ impl Keys {
         )
         .crossfade(Spring::QUICK)
         .on_drag_along(Axis::Down, Message::ToolbarDragged)
-        .least(0.0, TOOLBAR_HEIGHT)
-        .margin(Sides {
+        .min_size(0.0, TOOLBAR_HEIGHT)
+        .margin(Insets {
             top: 0.0,
             right: TOOLBAR_ENDS,
             bottom: TOOLBAR_BELOW,
@@ -166,7 +166,7 @@ impl Keys {
             let item = overlay![
                 row![icon(name, 16.0), label(text)]
                     .spacing(12.0)
-                    .margin(Sides {
+                    .margin(Insets {
                         top: 0.0,
                         right: 16.0,
                         bottom: 0.0,
@@ -174,7 +174,7 @@ impl Keys {
                     })
                     .align(Align::Start, Align::Center)
             ]
-            .least(0.0, MODE_HEIGHT)
+            .min_size(0.0, MODE_HEIGHT)
             .radius(look::CARD_RADIUS)
             .flat_control()
             .on_press(Message::Mode(mode));
@@ -184,7 +184,7 @@ impl Keys {
                 item
             }
         });
-        column![column(items).margin(Sides::all(MENU_PADDING))]
+        column![column(items).margin(Insets::all(MENU_PADDING))]
             .part(Tier::Menu)
             .radius(look::CARD_RADIUS)
             .into()

@@ -269,7 +269,7 @@ impl Sources {
                 let fetching = self.fetching.contains(&source.name);
                 let mut suffixes = Vec::new();
                 if fetching {
-                    suffixes.push(spinner().least(16.0, 16.0));
+                    suffixes.push(spinner().min_size(16.0, 16.0));
                 } else if source.kind == Kind::Git {
                     suffixes.push(row_button(
                         "view-refresh-symbolic",

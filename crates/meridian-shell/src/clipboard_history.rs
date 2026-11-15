@@ -19,7 +19,7 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, App, Axis, Component, Context, HEADING_FONT, Keysym, Sender, Sides, Surface, View,
+    Align, App, Axis, Component, Context, HEADING_FONT, Insets, Keysym, Sender, Surface, View,
     column, label, overlay, row, scroll, style::Choices, swatch,
 };
 
@@ -303,30 +303,30 @@ impl Card {
             .font(HEADING_FONT)
             .expand(true, false)
             .align(Align::Start, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 right: TITLE_SIDES,
                 bottom: HEADER_GAP,
                 left: TITLE_SIDES,
-                ..Sides::default()
+                ..Insets::default()
             });
         let clear = overlay![
             label(gettext("Clear All"))
                 .font(HEADING_FONT)
                 .align(Align::Center, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     right: CLEAR_SIDES,
                     left: CLEAR_SIDES,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
         ]
-        .least(0.0, CLEAR_HEIGHT)
+        .min_size(0.0, CLEAR_HEIGHT)
         .radius(CLEAR_RADIUS)
         .control(true)
         .focusable(false)
         .on_press(Message::Clear)
-        .margin(Sides {
+        .margin(Insets {
             bottom: HEADER_GAP,
-            ..Sides::default()
+            ..Insets::default()
         });
         row![title, clear].into()
     }
@@ -335,7 +335,7 @@ impl Card {
         let shown: String = text.trim().chars().take(SHOWN_CHARS).collect();
         let mut content: Vec<View<_>> = vec![
             label(shown)
-                .lines(SHOWN_LINES)
+                .max_lines(SHOWN_LINES)
                 .ellipsize()
                 .expand(true, false)
                 .align(Align::Start, Align::Center)
@@ -344,12 +344,12 @@ impl Card {
         if let Some(shade) = color::parse(text) {
             content.push(
                 swatch(shade)
-                    .least(DOT, DOT)
+                    .min_size(DOT, DOT)
                     .radius(DOT / 2.0)
                     .align(Align::Center, Align::Center)
-                    .margin(Sides {
+                    .margin(Insets {
                         left: DOT_GAP,
-                        ..Sides::default()
+                        ..Insets::default()
                     }),
             );
         }
@@ -414,10 +414,10 @@ impl Component for Card {
             label(gettext("Nothing copied yet"))
                 .opacity(EMPTY_OPACITY)
                 .align(Align::Center, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     top: EMPTY_ENDS,
                     bottom: EMPTY_ENDS,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .into()
         } else {
@@ -425,8 +425,8 @@ impl Component for Card {
                 .iter()
                 .enumerate()
                 .map(|(index, text)| Card::entry(index, text, index == open.chosen));
-            scroll(Axis::Down, column(rows).arrows())
-                .grows_to(LIST_HEIGHT)
+            scroll(Axis::Down, column(rows).arrow_navigation())
+                .max_content_size(LIST_HEIGHT)
                 .into()
         };
         let content = column![Card::header(), list].on_key(|keystroke| {

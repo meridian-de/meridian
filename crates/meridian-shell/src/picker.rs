@@ -5,7 +5,7 @@
 
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Anchor, KeyboardInteractivity, Keysym, Layer, LayerOptions, Sides, Spring, Surface,
+    Align, Anchor, Insets, KeyboardInteractivity, Keysym, Layer, LayerOptions, Spring, Surface,
     View, layer, overlay, style::Tier,
 };
 
@@ -41,18 +41,18 @@ pub async fn pointer() -> At {
 /// `content` on a card `width` wide with the room around it for its
 /// shadow, wider only where what is on it cannot take less.
 pub fn card<M>(width: f32, content: View<M>) -> View<M> {
-    overlay![content.margin(Sides::all(PADDING))]
-        .least(width - 2.0 * MARGIN, 0.0)
-        .most_across(width - 2.0 * MARGIN)
+    overlay![content.margin(Insets::all(PADDING))]
+        .min_size(width - 2.0 * MARGIN, 0.0)
+        .max_width(width - 2.0 * MARGIN)
         .radius(RADIUS)
         .part(Tier::Card)
-        .holds_presses()
-        .margin(Sides::all(MARGIN))
+        .absorbs_presses()
+        .margin(Insets::all(MARGIN))
 }
 
 /// A row of a list on a card, in the accent while `chosen`.
 pub fn row<M>(content: View<M>, chosen: bool) -> View<M> {
-    overlay![content.margin(Sides {
+    overlay![content.margin(Insets {
         top: ROW_ENDS,
         right: ROW_SIDES,
         bottom: ROW_ENDS,
@@ -60,9 +60,9 @@ pub fn row<M>(content: View<M>, chosen: bool) -> View<M> {
     })]
     .radius(ROW_RADIUS)
     .list_item(chosen)
-    .margin(Sides {
+    .margin(Insets {
         bottom: ROW_GAP,
-        ..Sides::default()
+        ..Insets::default()
     })
 }
 
@@ -81,7 +81,7 @@ pub fn surface<M: Clone + 'static>(
         reason = "points on a display are well within f32"
     )]
     let card = match at.point {
-        Some((x, y)) => card.corner_at(x as f32, y as f32, EDGE),
+        Some((x, y)) => card.anchor(x as f32, y as f32, EDGE),
         None => card.align(Align::Center, Align::Center),
     };
     let escape = close.clone();

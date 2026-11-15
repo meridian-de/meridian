@@ -12,7 +12,7 @@ use meridian_dm::pin;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
     Align, Answer, Secret, Sender, View, action_row, alert, avatar, boxed_list, entry, entry_row,
-    form_dialog, preferences_group, preferences_groups, preferences_page, secret_entry, switch,
+    form_dialog, password_entry, preferences_group, preferences_groups, preferences_page, switch,
     switch_row,
 };
 use zeroize::Zeroizing;
@@ -829,7 +829,7 @@ impl Users {
                             Shown::Undraft(draft.clone())
                         }
                     })
-                    .sensitive(!waiting)
+                    .enabled(!waiting)
                     .align(Align::Fill, Align::Center);
                 entry_row(title, focused, empty, entry, []).key(id)
             };
@@ -888,8 +888,8 @@ fn secret_field(
 ) -> View<Shown> {
     let draft = format!("users:{id}");
     let focused = ui.draft(&draft).is_some();
-    let entry = secret_entry(typed)
-        .on_secret_input(move |text| told(edited(text)))
+    let entry = password_entry(typed)
+        .on_password_input(move |text| told(edited(text)))
         .on_submit(told(Message::Confirm))
         .on_focus(move |focus| {
             if focus {
@@ -898,11 +898,11 @@ fn secret_field(
                 Shown::Undraft(draft.clone())
             }
         })
-        .sensitive(!waiting)
+        .enabled(!waiting)
         .align(Align::Fill, Align::Center);
-    let entry = if digits { entry.digits() } else { entry };
+    let entry = if digits { entry.numeric() } else { entry };
     let entry = match wrong {
-        Some(wrong) => entry.take_focus(wrong),
+        Some(wrong) => entry.focus_on_show(wrong),
         None => entry,
     };
     entry_row(title, focused, typed.is_empty(), entry, []).key(id)
@@ -921,7 +921,7 @@ fn form_view(
         None,
         [boxed_list(false, None, rows)],
     )])
-    .grows_to(ui.dialog_room());
+    .max_content_size(ui.dialog_room());
     form_dialog(
         title,
         DIALOG_WIDTH,

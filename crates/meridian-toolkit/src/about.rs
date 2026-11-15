@@ -6,7 +6,7 @@ use crate::{
     i18n::gettext,
     rows::action_row,
     style::DIM,
-    view::{Align, Axis, Sides, TITLE_FONT, View, Widget, icon, label, scroll},
+    view::{Align, Axis, Insets, TITLE_FONT, View, Widget, icon, label, scroll},
 };
 
 const ABOUT_WIDTH: f32 = 400.0;
@@ -63,7 +63,7 @@ pub fn about_dialog<M: Clone + 'static>(
             label(text)
                 .opacity(DIM)
                 .wrap()
-                .centred()
+                .centered()
                 .align(Align::Center, Align::Start)
         })
     };
@@ -72,23 +72,23 @@ pub fn about_dialog<M: Clone + 'static>(
         label(about.name.clone())
             .font(TITLE_FONT)
             .wrap()
-            .centred()
+            .centered()
             .align(Align::Center, Align::Start),
         ..dim(&about.developer),
         ..dim(&about.version),
-        ..(!links.is_empty()).then(|| boxed_list(false, None, links).margin(Sides {
+        ..(!links.is_empty()).then(|| boxed_list(false, None, links).margin(Insets {
             top: 12.0,
-            ..Sides::default()
+            ..Insets::default()
         })),
         ..dim(&about.copyright),
         ..dim(&about.license),
     ]
     .spacing(6.0)
-    .margin(Sides::all(24.0));
+    .margin(Insets::all(24.0));
     dialog(
         gettext("About"),
         ABOUT_WIDTH,
         close,
-        scroll(Axis::Down, content).grows_to(DIALOG_MOST),
+        scroll(Axis::Down, content).max_content_size(DIALOG_MOST),
     )
 }

@@ -9,7 +9,7 @@ use std::{collections::HashMap, rc::Rc};
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Image, Sides, View, action_row, boxed_list, column, combo_row, dialog, image, label,
+    Align, Image, Insets, View, action_row, boxed_list, column, combo_row, dialog, image, label,
     preferences_group, preferences_page, switch_row,
 };
 
@@ -342,14 +342,14 @@ impl Details {
         if let Some((code, side)) = &self.shared {
             let content = column![
                 image(code)
-                    .least(*side, *side)
+                    .min_size(*side, *side)
                     .align(Align::Center, Align::Center),
                 label(gettext("Scan with a phone's camera to join"))
                     .opacity(meridian_toolkit::style::DIM)
-                    .centred(),
+                    .centered(),
             ]
             .spacing(12.0)
-            .margin(Sides {
+            .margin(Insets {
                 top: 12.0,
                 right: 24.0,
                 bottom: 24.0,
@@ -502,7 +502,7 @@ impl Details {
             self.title.clone(),
             WIDTH,
             told(Message::Close),
-            preferences_page(groups).grows_to(ui.dialog_room()),
+            preferences_page(groups).max_content_size(ui.dialog_room()),
         ))
     }
 }

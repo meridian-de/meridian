@@ -8,7 +8,7 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Carried, Carry, CarryPhase, DragPhase, Dropped, Lifting, Spring, View, overlay,
+    Align, DragData, DragPhase, DragPreview, DropData, DropEvent, DropPhase, Spring, View, overlay,
 };
 
 use super::{
@@ -200,13 +200,13 @@ impl Row {
         self.hide_soon();
     }
 
-    pub(super) fn dropped(&mut self, dropped: Dropped, x: f32, y: f32) {
+    pub(super) fn dropped(&mut self, dropped: DropData, x: f32, y: f32) {
         let (x, y) = self.in_dock_terms(x, y);
         self.drag_inside = false;
         self.drop_target = None;
         let on_trash = self.over_item(x, Kind::Trash);
         match dropped {
-            Dropped::Text(key) => {
+            DropData::Text(key) => {
                 if gio_unix::DesktopAppInfo::new(&key).is_none() || !self.has_applet("apps") {
                     self.gap = None;
                     return;
@@ -224,7 +224,7 @@ impl Row {
                     self.gap = None;
                 }
             }
-            Dropped::Files(uris) => {
+            DropData::Files(uris) => {
                 if on_trash {
                     super::trash::throw_away(&uris);
                     return;
@@ -445,7 +445,7 @@ impl Row {
         &self,
         item: &Item,
         grown: f32,
-    ) -> impl Fn(&Lifting) -> View<Message> + 'static {
+    ) -> impl Fn(&DragPreview) -> View<Message> + 'static {
         let (image, factor) = (self.image_size(), self.factor());
         let rest = self.sizing().rest();
         let size = (image * rest).round();
@@ -457,7 +457,7 @@ impl Row {
         let middle = (along / 2.0, items::icon_middle(image, factor));
         let edge = self.edge();
         let lifted = self.lifts;
-        move |lifting: &Lifting| {
+        move |lifting: &DragPreview| {
             // Held where the pointer took it, for it to leave its place
             // without a jump; on a side, its place is turned a quarter.
             let half = size / 2.0;
@@ -472,12 +472,12 @@ impl Row {
             );
             let mut layers = vec![
                 face.view(size)
-                    .arrives_scaled(grown, lifted)
+                    .enter_scaled(grown, lifted)
                     .animate(Spring::QUICK)
                     .align(Align::Center, Align::Start)
-                    .margin(meridian_toolkit::Sides {
+                    .margin(meridian_toolkit::Insets {
                         top: above,
-                        ..meridian_toolkit::Sides::default()
+                        ..meridian_toolkit::Insets::default()
                     }),
             ];
             if pinned {
@@ -486,15 +486,15 @@ impl Row {
                         .opacity(if lifting.taken { 0.0 } else { 1.0 })
                         .animate(Spring::QUICK)
                         .align(Align::Center, Align::Start)
-                        .margin(meridian_toolkit::Sides {
+                        .margin(meridian_toolkit::Insets {
                             top: above - REMOVE_ROOM,
-                            ..meridian_toolkit::Sides::default()
+                            ..meridian_toolkit::Insets::default()
                         }),
                 );
             }
             overlay(layers)
-                .least(width, above + size + room)
-                .held_by(width / 2.0 + dx, above + half + dy)
+                .min_size(width, above + size + room)
+                .drag_hotspot(width / 2.0 + dx, above + half + dy)
         }
     }
 
@@ -508,7 +508,7 @@ impl Row {
         let grown = (scale / rest).max(1.0);
         let key = item.key.clone();
         let carried = view
-            .carries(item.key.clone(), self.drag_icon(item, grown))
+            .draggable(item.key.clone(), self.drag_icon(item, grown))
             .on_drag(move |drag| match drag.phase {
                 DragPhase::Began | DragPhase::Moved => {
                     Message::Lifted(key.clone(), drag.x - drag.dx, drag.y - drag.dy)
@@ -519,7 +519,7 @@ impl Row {
         // Dragged off the dock and let go, a pinned app is unpinned: its
         // icon fades out where released instead of sliding back.
         if item.pinned {
-            carried.thrown_away()
+            carried.discard_on_cancel()
         } else {
             carried
         }
@@ -543,22 +543,22 @@ fn placed_as(item: &Item) -> &str {
     }
 }
 
-pub(super) fn carried(apps: bool, carry: &Carry) -> Option<Message> {
+pub(super) fn carried(apps: bool, carry: &DropEvent) -> Option<Message> {
     let app = match &carry.carried {
-        Carried::Files => false,
+        DragData::Files => false,
         // Text that is no installed app's id, as a folder of the app grid,
         // is not pinned, nor anything without the apps there.
-        Carried::Text(Some(key)) => {
+        DragData::Text(Some(key)) => {
             if gio_unix::DesktopAppInfo::new(key).is_none() || !apps {
                 return None;
             }
             true
         }
-        Carried::Text(None) => apps,
+        DragData::Text(None) => apps,
     };
     Some(match &carry.phase {
-        CarryPhase::Over => Message::CarriedOver(app, carry.x, carry.y),
-        CarryPhase::Left => Message::CarriedOff,
-        CarryPhase::Dropped(dropped) => Message::Dropped(dropped.clone(), carry.x, carry.y),
+        DropPhase::Over => Message::CarriedOver(app, carry.x, carry.y),
+        DropPhase::Left => Message::CarriedOff,
+        DropPhase::Dropped(dropped) => Message::Dropped(dropped.clone(), carry.x, carry.y),
     })
 }

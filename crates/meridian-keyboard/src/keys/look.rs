@@ -4,7 +4,7 @@
 
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Phase, Sides, View, empty, icon, label, overlay, paint,
+    Align, Insets, Phase, View, empty, icon, label, overlay, paint,
     style::{Style, alpha},
 };
 
@@ -66,7 +66,7 @@ impl Keys {
                 label(digit)
                     .font(font(11))
                     .opacity(0.55)
-                    .margin(Sides {
+                    .margin(Insets {
                         top: 2.0,
                         right: 5.0,
                         bottom: 2.0,
@@ -80,13 +80,13 @@ impl Keys {
         if locked {
             layers.push(
                 empty()
-                    .margin(Sides::all(3.0))
+                    .margin(Insets::all(3.0))
                     .radius(KEY_RADIUS - 3.0)
                     .border(2.0, alpha(style.accent.foreground, 0.85)),
             );
         }
         let key = overlay(layers)
-            .margin(Sides::all(KEY_MARGIN))
+            .margin(Insets::all(KEY_MARGIN))
             .radius(KEY_RADIUS)
             .held_control(true, pressed);
         if on { key.chosen(true) } else { key }
@@ -98,7 +98,7 @@ impl Keys {
 /// are let go of.
 pub fn working_key(key: &Key, layout_name: &str) -> View<Message> {
     let key_view = overlay![face(&key.action, layout_name).align(Align::Center, Align::Center)]
-        .margin(Sides::all(KEY_MARGIN))
+        .margin(Insets::all(KEY_MARGIN))
         .radius(KEY_RADIUS)
         .control(true);
     if key.action == Action::Backspace {
@@ -137,7 +137,7 @@ fn function(text: &str) -> View<Message> {
 /// does as `said`, telling `message`, in the accent while it is `on`.
 pub fn tool(name: &str, said: String, message: Message, on: bool) -> View<Message> {
     let button = overlay![icon(name, ICON).align(Align::Center, Align::Center)]
-        .least(TOOL_WIDTH, 32.0)
+        .min_size(TOOL_WIDTH, 32.0)
         .radius(TOOL_RADIUS)
         .flat_control()
         .tooltip(said)
@@ -165,7 +165,7 @@ pub fn strip_word(word: &str, typed: bool, picked: Message, kept: Message) -> Vi
             .ellipsize()
             .align(Align::Center, Align::Center)
     ]
-    .least(0.0, 32.0)
+    .min_size(0.0, 32.0)
     .expand(true, false)
     .radius(TOOL_RADIUS)
     .flat_control()
@@ -176,7 +176,7 @@ pub fn strip_word(word: &str, typed: bool, picked: Message, kept: Message) -> Vi
 pub fn worded(text: &str, message: Message, suggested: bool) -> View<Message> {
     let button = overlay![
         label(text)
-            .margin(Sides {
+            .margin(Insets {
                 top: 0.0,
                 right: 14.0,
                 bottom: 0.0,
@@ -184,7 +184,7 @@ pub fn worded(text: &str, message: Message, suggested: bool) -> View<Message> {
             })
             .align(Align::Center, Align::Center)
     ]
-    .least(TOOL_WIDTH, 32.0)
+    .min_size(TOOL_WIDTH, 32.0)
     .radius(TOOL_RADIUS)
     .on_press(message);
     if suggested {

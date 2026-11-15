@@ -29,7 +29,7 @@ use crate::{
     schedule::{Keys, Schedule},
 };
 use meridian_i18n::{gettext, gettext_f};
-use meridian_toolkit::Feel;
+use meridian_toolkit::Haptic;
 
 const PATH: &str = "/org/freedesktop/Notifications";
 const DOTS: &str = "dots";
@@ -683,7 +683,7 @@ impl Notifications {
         if notification.critical {
             let id = notification.id;
             self.urgent.set(Some(id));
-            self.display.feel(Feel::Urgent);
+            self.display.feel(Haptic::Urgent);
             if rings {
                 let weak = Rc::downgrade(self);
                 glib::timeout_add_local(RING_BUZZ_EVERY, move || {
@@ -693,12 +693,12 @@ impl Notifications {
                     if notifications.urgent.get() != Some(id) {
                         return glib::ControlFlow::Break;
                     }
-                    notifications.display.feel(Feel::Urgent);
+                    notifications.display.feel(Haptic::Urgent);
                     glib::ControlFlow::Continue
                 });
             }
         } else {
-            self.display.feel(Feel::Notification);
+            self.display.feel(Haptic::Notification);
         }
     }
 

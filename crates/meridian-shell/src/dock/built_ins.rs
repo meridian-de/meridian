@@ -110,7 +110,7 @@ impl Row {
                     .pill(*look, Size::Dock, size)
                     .on_sized(move |width, _| Message::AppletSized(key.clone(), width))
             }
-            _ => empty().least(size, size),
+            _ => empty().min_size(size, size),
         }
     }
 

@@ -211,7 +211,7 @@ impl Page for Bluetooth {
         };
         let header = switch(snapshot.powered)
             .accessible_name(gettext("Bluetooth"))
-            .sensitive(present)
+            .enabled(present)
             .on_press(told(Message::Powered(!snapshot.powered)))
             .align(Align::Center, Align::Center)
             .key("switch");
@@ -316,7 +316,7 @@ impl Page for Bluetooth {
                 .align(Align::Center, Align::Center)
                 .key("forget"),
         ])
-        .grows_to(ui.dialog_room());
+        .max_content_size(ui.dialog_room());
         Some(dialog(
             device.name.clone(),
             DIALOG_WIDTH,

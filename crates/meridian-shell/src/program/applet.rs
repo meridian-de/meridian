@@ -12,8 +12,8 @@ use std::{
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, DEFAULT_FONT, Display, HEADING_FONT, KeptPicture, MenuItem, Paint, SMALL_FONT, Segment,
-    Sender, Sides, Timer, Trace, View, column, empty, fitted, icon, label, menu, menu_card,
+    Align, DEFAULT_FONT, Display, HEADING_FONT, Insets, KeptPicture, MenuItem, Paint, SMALL_FONT,
+    Segment, Sender, Timer, Trace, View, column, empty, fitted, icon, label, menu, menu_card,
     overlay, paint, path, picture, progress, row, slider, spinner, style::DIM, submenu, switch,
 };
 use serde_json::{Value, json};
@@ -40,13 +40,13 @@ const GUIDE_OPACITY: f32 = 0.4;
 const TITLE_BUTTON: f32 = 28.0;
 const TITLE_BUTTON_ICON: f32 = 16.0;
 const BUTTON: f32 = 34.0;
-const BUTTON_PADDING: Sides = Sides {
+const BUTTON_PADDING: Insets = Insets {
     top: 5.0,
     right: 17.0,
     bottom: 5.0,
     left: 17.0,
 };
-const ITEM_PADDING: Sides = Sides {
+const ITEM_PADDING: Insets = Insets {
     top: 6.0,
     right: 10.0,
     bottom: 6.0,
@@ -397,7 +397,7 @@ impl<M: Clone + 'static> Applet<M> {
         Some(
             column(shown)
                 .spacing(CARD_SPACING)
-                .least(CARD_LEAST, 0.0)
+                .min_size(CARD_LEAST, 0.0)
                 .into(),
         )
     }
@@ -426,7 +426,9 @@ impl<M: Clone + 'static> Applet<M> {
             .spacing(BUTTONS_SPACING)
             .homogeneous()
             .into(),
-            "separator" => empty().least(0.0, 1.0).fill(Paint::Current(LINE)),
+            "separator" => empty()
+                .min_size(0.0, 1.0)
+                .background(Paint::Foreground(LINE)),
             "list" => column(
                 part.get("items")
                     .and_then(Value::as_array)
@@ -477,7 +479,7 @@ impl<M: Clone + 'static> Applet<M> {
             path if path.starts_with('/') => {
                 shown.push(
                     picture(path)
-                        .least(icon_size, icon_size)
+                        .min_size(icon_size, icon_size)
                         .align(Align::Center, Align::Center),
                 );
             }
@@ -545,7 +547,7 @@ impl<M: Clone + 'static> Applet<M> {
         let shown = (width as f32).min(CARD_LEAST);
         let tall = shown * height as f32 / (width as f32).max(1.0);
         picture(path)
-            .least(shown, tall)
+            .min_size(shown, tall)
             .align(Align::Center, Align::Center)
     }
 
@@ -553,7 +555,7 @@ impl<M: Clone + 'static> Applet<M> {
         let shown = overlay![
             icon(text(button, "icon"), TITLE_BUTTON_ICON).align(Align::Center, Align::Center)
         ]
-        .least(TITLE_BUTTON, TITLE_BUTTON)
+        .min_size(TITLE_BUTTON, TITLE_BUTTON)
         .radius(TITLE_BUTTON / 2.0)
         .flat_control()
         .align(Align::Center, Align::Center)
@@ -604,7 +606,7 @@ pub fn described_menu<M: Clone + 'static>(
         None => menu(sections),
     };
     match width {
-        Some(width) => shown.least(width, 0.0),
+        Some(width) => shown.min_size(width, 0.0),
         None => shown,
     }
 }
@@ -646,21 +648,21 @@ fn described_sections<M>(
 
 /// `content` on a card as an applet's card is, from a bar or a dock.
 pub fn applet_card<M: 'static>(content: View<M>) -> View<M> {
-    menu_card(overlay![content.margin(Sides::all(CARD_PADDING))])
+    menu_card(overlay![content.margin(Insets::all(CARD_PADDING))])
 }
 
 /// The meter a program draws under its icon, `width` across: how full in
 /// the signal it names, else in the color of the text, over a dim track.
 pub fn gauge<M: 'static>(gauge: super::Gauge, width: f32, height: f32) -> View<M> {
-    let paint = gauge.level.map_or(Paint::Current(1.0), Level::text);
-    let bar = |share: f32| empty().least(width * share, height).radius(height / 2.0);
+    let paint = gauge.level.map_or(Paint::Foreground(1.0), Level::text);
+    let bar = |share: f32| empty().min_size(width * share, height).radius(height / 2.0);
     overlay![
-        bar(1.0).fill(Paint::Current(GAUGE_TRACK)),
+        bar(1.0).background(Paint::Foreground(GAUGE_TRACK)),
         bar(gauge.share)
-            .fill(paint)
+            .background(paint)
             .align(Align::Start, Align::Center),
     ]
-    .least(width, height)
+    .min_size(width, height)
 }
 
 fn button<M: 'static>(words: &str, pressed: M) -> View<M> {
@@ -671,7 +673,7 @@ fn button<M: 'static>(words: &str, pressed: M) -> View<M> {
             .align(Align::Center, Align::Center)
             .margin(BUTTON_PADDING)
     ]
-    .least(0.0, BUTTON)
+    .min_size(0.0, BUTTON)
     .radius(BUTTON / 2.0)
     .control(true)
     .on_press(pressed)
@@ -705,7 +707,7 @@ fn graph_of<M: 'static>(part: &Value) -> View<M> {
         shown,
         path(
             vec![Segment::Move(0.0, across), Segment::Line(1.0, across)],
-            Trace::Line(GUIDE_WIDTH, Paint::Current(GUIDE_OPACITY)),
+            Trace::Line(GUIDE_WIDTH, Paint::Foreground(GUIDE_OPACITY)),
         ),
     ]
 }

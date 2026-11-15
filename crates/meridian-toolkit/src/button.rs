@@ -5,7 +5,7 @@ use meridian_style::Style;
 
 use crate::{
     controls,
-    view::{Align, HEADING_FONT, Look, Sides, View, Widget, icon, label},
+    view::{Align, HEADING_FONT, Insets, Look, View, Widget, icon, label},
 };
 
 pub(crate) const REGULAR: f32 = 34.0;
@@ -45,10 +45,10 @@ pub fn button<M>(text: impl Into<String>) -> Button<M> {
         .font(HEADING_FONT)
         .ellipsize()
         .align(Align::Center, Align::Center)
-        .margin(Sides {
+        .margin(Insets {
             right: SIDES,
             left: SIDES,
-            ..Sides::default()
+            ..Insets::default()
         });
     Button::made(crate::overlay![words], false)
 }
@@ -166,7 +166,7 @@ impl<M> Button<M> {
         let radius = if self.rounded { radius } else { height / 2.0 };
         let square = self.square;
         let width = if square { height } else { 0.0 };
-        let shaped = self.least(width, height).radius(radius);
+        let shaped = self.min_size(width, height).radius(radius);
         // A symbol's stays as wide as it is tall where it is given more room.
         if square {
             shaped.align(Align::Center, Align::Center)
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(fill(button("Back").flat()), None);
         assert_eq!(
             fill(button("Cancel")),
-            Some(Paint::Current(style.controls(false).fill).into())
+            Some(Paint::Foreground(style.controls(false).fill).into())
         );
     }
 
@@ -266,8 +266,14 @@ mod tests {
     #[test]
     fn a_fill_said_of_a_button_wins_over_its_kind_told_before_or_after() {
         let red = [1.0, 0.0, 0.0, 1.0];
-        assert_eq!(fill(button("Go").fill(red).suggested()), Some(red.into()));
-        assert_eq!(fill(button("Go").suggested().fill(red)), Some(red.into()));
+        assert_eq!(
+            fill(button("Go").background(red).suggested()),
+            Some(red.into())
+        );
+        assert_eq!(
+            fill(button("Go").suggested().background(red)),
+            Some(red.into())
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Keysym, Paint, Sender, Sides, View, action_row, boxed_list, column, dialog,
+    Align, Axis, Insets, Keysym, Paint, Sender, View, action_row, boxed_list, column, dialog,
     gio_icon, icon, label, overlay, preferences_group, preferences_groups, row, scroll,
     search_entry, switch,
 };
@@ -194,16 +194,16 @@ impl Page for Autostart {
                 label(gettext("Add")).align(Align::Center, Align::Center),
             ]
             .spacing(6.0)
-            .margin(Sides {
+            .margin(Insets {
                 left: 10.0,
                 right: 10.0,
-                ..Sides::default()
+                ..Insets::default()
             })
         ]
-        .least(0.0, 34.0)
+        .min_size(0.0, 34.0)
         .radius(8.0)
-        .hovered_fill(Paint::Current(0.07))
-        .pressed_fill(Paint::Current(0.16))
+        .hover_background(Paint::Foreground(0.07))
+        .pressed_background(Paint::Foreground(0.16))
         .tooltip(gettext("Add an App"))
         .on_press(Shown::Autostart(Message::Adding))
         .align(Align::Center, Align::Center)
@@ -261,23 +261,23 @@ impl Page for Autostart {
                         .expand(true, false),
                 ]
                 .spacing(12.0)
-                .margin(Sides {
+                .margin(Insets {
                     left: 12.0,
                     right: 12.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
             ]
-            .least(0.0, APP)
+            .min_size(0.0, APP)
             .radius(8.0)
-            .hovered_fill(Paint::Current(0.05))
-            .pressed_fill(Paint::Current(0.1))
+            .hover_background(Paint::Foreground(0.05))
+            .pressed_background(Paint::Foreground(0.1))
             .on_press(Shown::Autostart(Message::Add(app.clone())))
             .key(
                 app.id()
                     .map_or_else(|| app.display_name().to_string(), |id| id.to_string()),
             )
         }))
-        .arrows();
+        .arrow_navigation();
         let content = column![
             search_entry(search, gettext("Search apps"), |text| {
                 Shown::Autostart(Message::Search(text))
@@ -286,8 +286,8 @@ impl Page for Autostart {
             scroll(Axis::Down, list).expand(true, true).key("list"),
         ]
         .spacing(6.0)
-        .margin(Sides::all(6.0))
-        .least(0.0, ADD_HEIGHT)
+        .margin(Insets::all(6.0))
+        .min_size(0.0, ADD_HEIGHT)
         .on_key(move |keystroke| {
             let entered =
                 keystroke.pressed && matches!(keystroke.keysym, Keysym::Return | Keysym::KP_Enter);

@@ -8,7 +8,7 @@ use std::{rc::Rc, time::Duration};
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, HEADING_FONT, SMALL_FONT, Sides, Timer, View, column, grid, label, menu_card,
+    Align, Axis, HEADING_FONT, Insets, SMALL_FONT, Timer, View, column, grid, label, menu_card,
     overlay, scroll, style::DIM,
 };
 
@@ -21,7 +21,7 @@ const REREAD: Duration = Duration::from_millis(300);
 /// around its title and around what it says while the folder is empty.
 const GRID_COLUMNS: usize = 4;
 const GRID_HEIGHT: f32 = 360.0;
-const TITLE_MARGIN: Sides = Sides {
+const TITLE_MARGIN: Insets = Insets {
     top: 0.0,
     right: 4.0,
     bottom: 8.0,
@@ -216,10 +216,10 @@ impl Row {
             label(gettext("Nothing here"))
                 .opacity(DIM)
                 .align(Align::Center, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     top: EMPTY_MARGIN,
                     bottom: EMPTY_MARGIN,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .into()
         } else {
@@ -229,7 +229,7 @@ impl Row {
                 Self::file_cell(&item.key, uri, info).cell(at % columns, at / columns, 1, 1)
             });
             scroll(Axis::Down, grid(cells).homogeneous())
-                .grows_to(GRID_HEIGHT)
+                .max_content_size(GRID_HEIGHT)
                 .into()
         };
         let open = overlay![
@@ -237,13 +237,13 @@ impl Row {
                 .font(HEADING_FONT)
                 .align(Align::Center, Align::Center)
         ]
-        .least(0.0, OPEN_BUTTON)
+        .min_size(0.0, OPEN_BUTTON)
         .radius(OPEN_BUTTON / 2.0)
         .control(true)
         .on_press(Message::Chose(item.key.clone(), Choice::Open))
-        .margin(Sides {
+        .margin(Insets {
             top: OPEN_ABOVE,
-            ..Sides::default()
+            ..Insets::default()
         });
         Some(menu_card(column![title, files, open]))
     }
@@ -264,13 +264,13 @@ impl Row {
         let name = label(info.display_name().to_string())
             .font(SMALL_FONT)
             .ellipsize_in_middle()
-            .at_most(NAME_WIDTH)
+            .max_text_width(NAME_WIDTH)
             .align(Align::Center, Align::Center)
-            .least(NAME_WIDTH, 0.0);
+            .min_size(NAME_WIDTH, 0.0);
         overlay![
             column![shown().align(Align::Center, Align::Center), name]
                 .spacing(CELL_SPACING)
-                .margin(Sides::all(CELL_PADDING))
+                .margin(Insets::all(CELL_PADDING))
         ]
         .radius(CELL_RADIUS)
         .item_control(true)
@@ -278,7 +278,7 @@ impl Row {
             key.to_owned(),
             Choice::OpenFile(uri.clone()),
         ))
-        .carries_files(vec![uri.clone()], move |_| shown())
+        .draggable_files(vec![uri.clone()], move |_| shown())
         .on_drag(|drag| Message::FileDragged(drag.phase))
         .key(uri)
     }

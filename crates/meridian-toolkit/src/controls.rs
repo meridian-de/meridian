@@ -9,11 +9,11 @@ use meridian_style::{Card, Scheme, Shadow, Style, Tier};
 
 use crate::Widget;
 use crate::access::Role;
-use crate::haptics::Feel;
+use crate::haptics::Haptic;
 use crate::paint;
 use crate::view::{
-    Align, BoxShadow, Glass, Look, Paint, Phase, Segment, Sides, Touch, Trace, View, column, empty,
-    icon, label, overlay, path, row, stack,
+    Align, BoxShadow, Glass, Insets, Look, Paint, Phase, Segment, Touch, Trace, View, column,
+    empty, icon, label, overlay, path, row, stack,
 };
 
 pub(crate) const RADIO: f32 = 20.0;
@@ -41,7 +41,7 @@ pub(crate) const PROGRESS_TRACK: f32 = 0.15;
 /// the same color. Its corners are its own.
 #[track_caller]
 pub fn swatch<M>(color: Color) -> View<M> {
-    empty().fill(color).border(1.0, SWATCH_RING)
+    empty().background(color).border(1.0, SWATCH_RING)
 }
 
 /// The symbolic icon `name`, `size` pixels across, fading into another
@@ -57,34 +57,34 @@ pub fn symbol<M>(name: &str, size: f32) -> View<M> {
 /// color drawn on it, and in the destructive color past 1 where `top`
 /// lets it go further. The fill glides to a level it changes to.
 #[track_caller]
-pub fn level<M>(level: f32, top: f32) -> View<M> {
+pub fn level_bar<M>(level: f32, top: f32) -> View<M> {
     let share = |part: f32| part / top.max(f32::EPSILON);
     let round = LEVEL / 2.0;
     let louder = level > 1.0;
     let normal = empty()
-        .share_across(share(level.min(1.0)))
+        .width_fraction(share(level.min(1.0)))
         .radii(if louder {
             [round, 0.0, 0.0, round]
         } else {
             [round; 4]
         })
-        .fill(Paint::Current(1.0))
+        .background(Paint::Foreground(1.0))
         .animate(Spring::QUICK);
     let mut parts = Vec::new();
     if louder {
         parts.push(
             empty()
-                .share_across(share(level))
+                .width_fraction(share(level))
                 .radius(round)
-                .fill(paint::DESTRUCTIVE)
+                .background(paint::DESTRUCTIVE)
                 .animate(Spring::QUICK),
         );
     }
     parts.push(normal);
     overlay(parts)
-        .least(0.0, LEVEL)
+        .min_size(0.0, LEVEL)
         .radius(round)
-        .fill(Paint::Current(LEVEL_TRACK))
+        .background(Paint::Foreground(LEVEL_TRACK))
 }
 
 /// What a battery's icon shows of it.
@@ -153,16 +153,16 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
     let level = charge.level.clamp(0.0, 1.0);
     let fill = tint(
         empty()
-            .share_across(level)
+            .width_fraction(level)
             .radius((round - BATTERY_INSET / 2.0).max(1.0))
-            .fill(Paint::Current(if charge.written {
+            .background(Paint::Foreground(if charge.written {
                 BATTERY_UNDER_WRITING
             } else {
                 1.0
             }))
             .animate(Spring::QUICK),
     );
-    let mut inside = vec![crate::overlay![fill].margin(Sides::all(BATTERY_INSET))];
+    let mut inside = vec![crate::overlay![fill].margin(Insets::all(BATTERY_INSET))];
     if charge.written {
         inside.push(
             label(format!("{}", (level * 100.0).round()))
@@ -172,13 +172,13 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
         );
     }
     let body = overlay(inside)
-        .least(across, down)
+        .min_size(across, down)
         .radius(round)
-        .border(1.0, Paint::Current(BATTERY_OUTLINE));
+        .border(1.0, Paint::Foreground(BATTERY_OUTLINE));
     let nub = empty()
-        .least(BATTERY_NUB.0 * height, BATTERY_NUB.1 * height)
+        .min_size(BATTERY_NUB.0 * height, BATTERY_NUB.1 * height)
         .radii([0.0, round, round, 0.0])
-        .fill(Paint::Current(BATTERY_OUTLINE))
+        .background(Paint::Foreground(BATTERY_OUTLINE))
         .align(Align::Start, Align::Center);
     let mut parts = vec![body.align(Align::Start, Align::Center), nub];
     if charge.charging {
@@ -193,9 +193,9 @@ pub fn battery<M>(charge: &Charge, height: f32) -> View<M> {
                     Segment::Line(0.54, 0.4),
                     Segment::Close,
                 ],
-                Trace::Fill(Paint::Current(1.0)),
+                Trace::Fill(Paint::Foreground(1.0)),
             )
-            .least(down * 0.6, down)
+            .min_size(down * 0.6, down)
             .align(Align::Start, Align::Center),
         ));
     }
@@ -210,15 +210,15 @@ pub fn progress<M>(fill: impl Into<Paint>, fraction: f32) -> View<M> {
     let fraction = fraction.clamp(0.0, 1.0);
     crate::overlay![
         empty()
-            .share_across(fraction)
+            .width_fraction(fraction)
             .radius(round)
-            .fill(fill.into())
+            .background(fill.into())
     ]
-    .least(PROGRESS_LEAST, PROGRESS)
+    .min_size(PROGRESS_LEAST, PROGRESS)
     .radius(round)
-    .fill(Paint::Current(PROGRESS_TRACK))
+    .background(Paint::Foreground(PROGRESS_TRACK))
     .role(Role::ProgressIndicator)
-    .measured(f64::from(fraction) * 100.0, (0.0, 100.0))
+    .accessible_progress(f64::from(fraction) * 100.0, (0.0, 100.0))
 }
 
 /// One choice among others: a faint ring, or, chosen, a disc in the
@@ -227,21 +227,21 @@ pub fn progress<M>(fill: impl Into<Paint>, fraction: f32) -> View<M> {
 pub fn radio<M>(chosen: bool) -> View<M> {
     let disc = crate::overlay![
         empty()
-            .least(RADIO_DOT, RADIO_DOT)
+            .min_size(RADIO_DOT, RADIO_DOT)
             .radius(RADIO_DOT / 2.0)
-            .fill(Paint::Current(1.0))
+            .background(Paint::Foreground(1.0))
             .align(Align::Center, Align::Center)
             .opacity(if chosen { 1.0 } else { 0.0 })
     ]
-    .least(RADIO, RADIO)
+    .min_size(RADIO, RADIO)
     .align(Align::Center, Align::Center)
     .radius(RADIO / 2.0)
     .role(Role::RadioButton)
     .toggled(chosen);
     if chosen {
-        disc.fill(paint::ACCENT).foreground(paint::ON_ACCENT)
+        disc.background(paint::ACCENT).foreground(paint::ON_ACCENT)
     } else {
-        disc.border(RING, Paint::Current(RADIO_RING))
+        disc.border(RING, Paint::Foreground(RADIO_RING))
     }
 }
 
@@ -253,15 +253,15 @@ pub fn check<M>(checked: bool) -> View<M> {
         .align(Align::Center, Align::Center)
         .opacity(if checked { 1.0 } else { 0.0 });
     let disc = crate::overlay![tick]
-        .least(RADIO, RADIO)
+        .min_size(RADIO, RADIO)
         .align(Align::Center, Align::Center)
         .radius(RADIO / 2.0)
         .role(Role::CheckBox)
         .toggled(checked);
     if checked {
-        disc.fill(paint::ACCENT).foreground(paint::ON_ACCENT)
+        disc.background(paint::ACCENT).foreground(paint::ON_ACCENT)
     } else {
-        disc.border(RING, Paint::Current(RADIO_RING))
+        disc.border(RING, Paint::Foreground(RADIO_RING))
     }
 }
 
@@ -272,7 +272,7 @@ pub(crate) const TOOLTIP_SIDES: f32 = 10.0;
 pub(crate) fn tooltip<M>(text: &str) -> View<M> {
     crate::overlay![
         label(text)
-            .margin(Sides {
+            .margin(Insets {
                 top: 0.0,
                 right: TOOLTIP_SIDES,
                 bottom: 0.0,
@@ -280,7 +280,7 @@ pub(crate) fn tooltip<M>(text: &str) -> View<M> {
             })
             .align(Align::Fill, Align::Center)
     ]
-    .least(0.0, TOOLTIP)
+    .min_size(0.0, TOOLTIP)
     .radius(TOOLTIP / 2.0)
     .part(Tier::Menu)
 }
@@ -319,8 +319,8 @@ pub fn balance_slider<M: 'static>(
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
     let middle = empty()
-        .least(1.0, MARK)
-        .fill(Paint::Current(0.3))
+        .min_size(1.0, MARK)
+        .background(Paint::Foreground(0.3))
         .align(Align::Center, Align::End);
     crate::overlay![
         track_and_knob(value, None, None, Some(0.5), paint::KNOB, held, slid),
@@ -395,51 +395,51 @@ fn track_and_knob<M: 'static>(
         if louder {
             filled.push(
                 empty()
-                    .share_across(value)
+                    .width_fraction(value)
                     .align(Align::Start, Align::Fill)
                     .radius(round)
-                    .fill(paint::DESTRUCTIVE),
+                    .background(paint::DESTRUCTIVE),
             );
         }
         filled.push(
             empty()
-                .share_across(value.min(normal))
+                .width_fraction(value.min(normal))
                 .align(Align::Start, Align::Fill)
                 .radii(if louder {
                     [round, 0.0, 0.0, round]
                 } else {
                     [round; 4]
                 })
-                .fill(paint::ACCENT),
+                .background(paint::ACCENT),
         );
     }
     if let Some(level) = level {
         filled.push(
             empty()
-                .share_across(level.clamp(0.0, 1.0))
+                .width_fraction(level.clamp(0.0, 1.0))
                 .align(Align::Start, Align::Fill)
                 .radius(round)
-                .fill(LEVEL_LIGHT)
+                .background(LEVEL_LIGHT)
                 .animate(Spring::QUICK),
         );
     }
     let track = overlay(filled)
-        .least(0.0, TRACK)
+        .min_size(0.0, TRACK)
         .radius(round)
-        .fill(Paint::Current(0.15))
-        .hovered_fill(Paint::Current(0.2))
+        .background(Paint::Foreground(0.15))
+        .hover_background(Paint::Foreground(0.2))
         .align(Align::Fill, Align::Center)
-        .margin(Sides {
+        .margin(Insets {
             left: SLIDER_SIDES,
             right: SLIDER_SIDES,
-            ..Sides::default()
+            ..Insets::default()
         });
     let knob = crate::overlay![
         empty()
-            .least(KNOB, KNOB)
+            .min_size(KNOB, KNOB)
             .radius(KNOB / 2.0)
-            .fill(knob)
-            .hovered_fill(HOVERED_KNOB)
+            .background(knob)
+            .hover_background(HOVERED_KNOB)
             .box_shadow(BoxShadow {
                 offset: Point { x: 0.0, y: 2.0 },
                 blur: 4.0,
@@ -466,14 +466,14 @@ fn track_and_knob<M: 'static>(
     .animate(Spring::QUICK);
     let rail = crate::overlay![
         crate::overlay![knob]
-            .least(KNOB, KNOB)
-            .align(Align::Along(value), Align::Center)
+            .min_size(KNOB, KNOB)
+            .align(Align::Fraction(value), Align::Center)
     ]
-    .least(0.0, SLIDER)
-    .margin(Sides {
+    .min_size(0.0, SLIDER)
+    .margin(Insets {
         left: SLIDER_SIDES - KNOB_PAST,
         right: SLIDER_SIDES - KNOB_PAST,
-        ..Sides::default()
+        ..Insets::default()
     });
     let slid = Rc::new(slid);
     let set = Rc::clone(&slid);
@@ -482,9 +482,9 @@ fn track_and_knob<M: 'static>(
             let held = matches!(touch.phase, Phase::Down | Phase::Moved);
             Some(slid(share_at(&touch, parks), held))
         })
-        .feels_touch(move |touch| {
+        .touch_haptic(move |touch| {
             let share = share_at(touch, parks);
-            (share <= 0.0 || share >= 1.0 || Some(share) == parks).then_some(Feel::Control)
+            (share <= 0.0 || share >= 1.0 || Some(share) == parks).then_some(Haptic::Control)
         });
     adjusted(slider, value, move |share| set(share, false))
 }
@@ -526,9 +526,9 @@ pub(crate) const LIST_RADIUS: f32 = 12.0;
 #[track_caller]
 pub fn switch<M>(on: bool) -> View<M> {
     let knob = empty()
-        .least(KNOB, KNOB)
+        .min_size(KNOB, KNOB)
         .radius(KNOB / 2.0)
-        .fill(paint::KNOB)
+        .background(paint::KNOB)
         .box_shadow(BoxShadow {
             offset: Point { x: 0.0, y: 1.0 },
             blur: 6.0,
@@ -536,22 +536,22 @@ pub fn switch<M>(on: bool) -> View<M> {
             color: [0.0, 0.0, 0.024, 0.35],
             inset: false,
         })
-        .margin(Sides::all(KNOB_INSET))
+        .margin(Insets::all(KNOB_INSET))
         .align(if on { Align::End } else { Align::Start }, Align::Center)
         .animate(Spring::SWIFT);
     let track = crate::overlay![knob]
         .radius(KNOB / 2.0 + KNOB_INSET)
-        .least(2.0 * (KNOB + KNOB_INSET), KNOB + 2.0 * KNOB_INSET)
+        .min_size(2.0 * (KNOB + KNOB_INSET), KNOB + 2.0 * KNOB_INSET)
         .align(Align::Center, Align::Center)
         .role(Role::Switch)
         .toggled(on);
     if on {
-        track.fill(paint::ACCENT).foreground(paint::ON_ACCENT)
+        track.background(paint::ACCENT).foreground(paint::ON_ACCENT)
     } else {
         track
-            .fill(Paint::Current(0.15))
-            .hovered_fill(Paint::Current(0.2))
-            .pressed_fill(Paint::Current(0.25))
+            .background(Paint::Foreground(0.15))
+            .hover_background(Paint::Foreground(0.2))
+            .pressed_background(Paint::Foreground(0.25))
     }
 }
 
@@ -570,7 +570,7 @@ pub fn boxed_list<M>(
     let mut boxed = Vec::new();
     for (at, row) in rows.into_iter().enumerate() {
         if at > 0 {
-            boxed.push(empty().least(0.0, 1.0).fill(paint::LIST_SEPARATOR));
+            boxed.push(empty().min_size(0.0, 1.0).background(paint::LIST_SEPARATOR));
         }
         // Each row's corners as the list's, for its focus ring.
         let top = if at == 0 { radius } else { 0.0 };
@@ -650,10 +650,10 @@ pub(crate) fn part(look: &mut Look, style: &Style, tier: Tier, plain: Card) {
 
 pub(crate) fn shaded(look: &mut Look, fill: Option<f32>, hover: f32, pressed: f32) {
     if let Some(fill) = fill {
-        look.fill = Some(Paint::Current(fill).into());
+        look.fill = Some(Paint::Foreground(fill).into());
     }
-    look.hovered = Some(Paint::Current(hover).into());
-    look.pressed = Some(Paint::Current(pressed).into());
+    look.hovered = Some(Paint::Foreground(hover).into());
+    look.pressed = Some(Paint::Foreground(pressed).into());
 }
 
 pub(crate) fn inset(look: &mut Look, style: &Style) {
@@ -663,7 +663,7 @@ pub(crate) fn inset(look: &mut Look, style: &Style) {
 }
 
 pub(crate) fn set_in(look: &mut Look, style: &Style, on_glass: bool, fill: f32) {
-    look.fill = Some(Paint::Current(fill).into());
+    look.fill = Some(Paint::Foreground(fill).into());
     if on_glass {
         inset(look, style);
     }
@@ -840,7 +840,9 @@ mod tests {
                 ..Choices::default()
             });
             let edits = drawn_edits(
-                empty::<()>().fill(crate::paint::WINDOW).styled_in(&style),
+                empty::<()>()
+                    .background(crate::paint::WINDOW)
+                    .styled_in(&style),
                 40.0,
                 40.0,
             );
@@ -858,7 +860,7 @@ mod tests {
         let style = style(false);
         let edits = drawn_edits(
             empty::<()>()
-                .fill(crate::paint::ACCENT.opacity(0.5))
+                .background(crate::paint::ACCENT.opacity(0.5))
                 .styled_in(&style),
             40.0,
             40.0,
@@ -877,7 +879,7 @@ mod tests {
                 ..Choices::default()
             });
             let view = crate::with_style(move |style: &Style| {
-                empty::<()>().fill(match style.scheme {
+                empty::<()>().background(match style.scheme {
                     Scheme::Light => light,
                     Scheme::Dark => dark,
                 })
@@ -894,7 +896,7 @@ mod tests {
         let edits = drawn_edits(
             empty::<()>()
                 .part(Tier::Card)
-                .fill(red)
+                .background(red)
                 .styled_in(&style(false)),
             100.0,
             40.0,
@@ -1053,7 +1055,11 @@ mod tests {
     fn a_level_fills_its_share_and_past_1_in_red() {
         let dark = style(false);
         let rectangles = |level, top| {
-            let edits = drawn_edits(super::level::<()>(level, top).styled_in(&dark), 100.0, 6.0);
+            let edits = drawn_edits(
+                super::level_bar::<()>(level, top).styled_in(&dark),
+                100.0,
+                6.0,
+            );
             nodes(&edits)
                 .into_iter()
                 .filter_map(|node| match node {
@@ -1145,7 +1151,7 @@ mod tests {
     #[test]
     fn a_boxed_list_parts_its_rows_with_lines_and_rounds_only_its_ends() {
         let dark = style(false);
-        let rows = (0..3).map(|_| empty::<()>().least(0.0, 50.0));
+        let rows = (0..3).map(|_| empty::<()>().min_size(0.0, 50.0));
         let edits = drawn_edits(
             super::boxed_list(false, None, rows).styled_in(&dark),
             300.0,
@@ -1173,7 +1179,7 @@ mod tests {
             super::boxed_list(
                 false,
                 Some(20.0),
-                (0..3).map(|_| empty::<()>().least(0.0, 50.0)),
+                (0..3).map(|_| empty::<()>().min_size(0.0, 50.0)),
             )
             .styled_in(&dark),
             300.0,

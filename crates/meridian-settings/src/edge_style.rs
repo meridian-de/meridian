@@ -117,10 +117,10 @@ impl EdgeStyle {
         if self.shown() == "solid" {
             let color = parse_hex(&settings.string(self.keys.color));
             let swatch = empty()
-                .least(24.0, 24.0)
+                .min_size(24.0, 24.0)
                 .radius(6.0)
-                .fill(color.map_or([0.0; 4], color_of))
-                .border(1.0, Paint::Current(0.15))
+                .background(color.map_or([0.0; 4], color_of))
+                .border(1.0, Paint::Foreground(0.15))
                 .align(Align::Center, Align::Center);
             rows.push(
                 action_row(

@@ -138,7 +138,7 @@ impl Media {
         let playing = self.playing.as_ref()?;
         let cover = match &self.cover.file {
             Some((path, _)) if self.cover.read => picture(path)
-                .least(COVER_SIZE, COVER_SIZE)
+                .min_size(COVER_SIZE, COVER_SIZE)
                 .radius(COVER_RADIUS)
                 .clip(),
             _ => icon(NO_COVER, COVER_SIZE).into(),
@@ -147,28 +147,28 @@ impl Media {
             label(&playing.title)
                 .font(HEADING_FONT)
                 .ellipsize()
-                .at_most(ABOUT_WIDTH)
+                .max_text_width(ABOUT_WIDTH)
                 .align(Align::Start, Align::Center),
         ];
         if !playing.artist.is_empty() {
             about.push(
                 label(&playing.artist)
                     .ellipsize()
-                    .at_most(ABOUT_WIDTH)
+                    .max_text_width(ABOUT_WIDTH)
                     .opacity(DIM)
                     .align(Align::Start, Align::Center),
             );
         }
         let button = |(name, said): (&str, String), method: &'static str, can: bool| {
             overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
-                .least(BUTTON, BUTTON)
+                .min_size(BUTTON, BUTTON)
                 .accessible_name(said)
                 .radius(BUTTON / 2.0)
                 .flat_control()
                 .on_press(wrap(Told::Call(method)))
                 // The typing stays with the password.
                 .focusable(false)
-                .sensitive(can)
+                .enabled(can)
                 .align(Align::Start, Align::Center)
         };
         let play_pause = if playing.playing {

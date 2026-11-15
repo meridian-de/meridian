@@ -14,8 +14,8 @@ use meridian::{
 use support::{
     Heard, Session, Solid,
     displays::set_power,
-    idle::{self, Idleness},
     frames::{Taker, Told},
+    idle::{self, Idleness},
     locker::{Locker, Locking, Manner},
     screencopy::screencopy,
     solid,

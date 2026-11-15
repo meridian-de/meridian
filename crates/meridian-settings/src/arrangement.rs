@@ -4,7 +4,7 @@
 use meridian_displays::arrangement::Setup;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Drag, DragPhase, Placed, Sides, View, boxed_list, empty, label, overlay, paint,
+    Align, Drag, DragPhase, Insets, Placed, View, boxed_list, empty, label, overlay, paint,
 };
 
 use crate::window::Message as Shown;
@@ -190,8 +190,8 @@ impl Arrangement {
             if self.primary.as_deref() == Some(setup.head.name.as_str()) {
                 parts.push(
                     empty()
-                        .least(0.0, (height / 4.0).min(6.0))
-                        .fill([1.0, 1.0, 1.0, 0.8])
+                        .min_size(0.0, (height / 4.0).min(6.0))
+                        .background([1.0, 1.0, 1.0, 0.8])
                         .align(Align::Fill, Align::Start)
                         .key("primary"),
                 );
@@ -207,16 +207,16 @@ impl Arrangement {
             let opacity = if Some(index) == dragged { 0.6 } else { 0.9 };
             displays.push(
                 overlay(parts)
-                    .least(width, height)
-                    .most_across(width)
+                    .min_size(width, height)
+                    .max_width(width)
                     .clip()
-                    .fill(paint::ACCENT.opacity(opacity))
+                    .background(paint::ACCENT.opacity(opacity))
                     .on_drag(move |drag| told(Message::Dragged(index, drag)))
                     .align(Align::Start, Align::Start)
-                    .margin(Sides {
+                    .margin(Insets {
                         left: x + 1.0,
                         top: y + 1.0,
-                        ..Sides::default()
+                        ..Insets::default()
                     })
                     .key(("display", setup.head.name.clone())),
             );
@@ -225,7 +225,7 @@ impl Arrangement {
             false,
             None,
             [overlay(displays)
-                .least(0.0, HEIGHT)
+                .min_size(0.0, HEIGHT)
                 .on_placed(move |placed| told(Message::Placed(placed)))],
         )
     }

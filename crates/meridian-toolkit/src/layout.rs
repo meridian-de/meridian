@@ -1383,7 +1383,7 @@ fn offset(align: Align, spare: f32) -> f32 {
         Align::Fill | Align::Start => 0.0,
         Align::Center => (spare / 2.0).floor(),
         Align::End => spare,
-        Align::Along(fraction) => spare * fraction.clamp(0.0, 1.0),
+        Align::Fraction(fraction) => spare * fraction.clamp(0.0, 1.0),
     }
 }
 
@@ -1534,7 +1534,7 @@ impl Text {
             Align::Start => 0.0,
             Align::End => room.floor(),
             Align::Center | Align::Fill => (room / 2.0).floor(),
-            Align::Along(share) => (room * share.clamp(0.0, 1.0)).floor(),
+            Align::Fraction(share) => (room * share.clamp(0.0, 1.0)).floor(),
         };
         Some((x, ((height - set.height) / 2.0).floor()))
     }
@@ -1561,8 +1561,8 @@ mod tests {
     use crate::{
         tree::{Node, Place},
         view::{
-            Align, Axis, Placed, Sides, by_width, centred_row, column, columns, empty, grid, kept,
-            label, lazy_grid, row, scroll, stack,
+            Align, Axis, Insets, Placed, centered_row, column, columns, empty, grid, label,
+            lazy_grid, memo, responsive, row, scroll, stack,
         },
     };
 
@@ -1597,8 +1597,9 @@ mod tests {
 
     #[test]
     fn a_scroll_view_in_a_view_held_to_a_height_scrolls_in_what_is_left() {
-        let list = scroll(Axis::Down, empty::<()>().least(0.0, 500.0)).grows_to(f32::INFINITY);
-        let view = crate::column![empty().least(0.0, 100.0), list].most_down(300.0);
+        let list =
+            scroll(Axis::Down, empty::<()>().min_size(0.0, 500.0)).max_content_size(f32::INFINITY);
+        let view = crate::column![empty().min_size(0.0, 100.0), list].max_height(300.0);
         let mut node = laid_out(
             crate::overlay![view.align(Align::Fill, Align::Start)],
             200.0,
@@ -1617,17 +1618,17 @@ mod tests {
     #[test]
     fn a_view_takes_its_narrow_shape_while_its_surface_is_narrow_whatever_its_own_room() {
         let shaped = empty::<()>()
-            .least(20.0, 20.0)
+            .min_size(20.0, 20.0)
             .align(Align::Start, Align::Start)
-            .narrower(
+            .below_width(
                 300.0,
-                empty().least(20.0, 20.0).align(Align::End, Align::End),
+                empty().min_size(20.0, 20.0).align(Align::End, Align::End),
             );
-        let switched = by_width(300.0, empty(), empty());
+        let switched = responsive(300.0, empty(), empty());
         // Held to one size, it is laid out at that size on any surface.
         let held = crate::overlay![shaped, switched]
-            .least(100.0, 100.0)
-            .most_across(100.0);
+            .min_size(100.0, 100.0)
+            .max_width(100.0);
         let mut node = Node::new(crate::row![empty().expand(true, false), held].into());
         let mut typesetter = Typesetter::default();
         let mut on = |width: f32| {
@@ -1652,7 +1653,7 @@ mod tests {
     fn a_clamp_eases_toward_its_most_and_stays_in_the_middle() {
         let page = |width| {
             let node = laid_out(
-                crate::column![empty::<()>().least(0.0, 10.0).clamp(600.0, 400.0)],
+                crate::column![empty::<()>().min_size(0.0, 10.0).clamp(600.0, 400.0)],
                 width,
                 100.0,
             );
@@ -1667,14 +1668,14 @@ mod tests {
     fn the_middle_of_a_centred_row_moves_aside_for_an_end_it_would_cover() {
         let bar = |start: f32, end: f32, width: f32| {
             let node = laid_out(
-                centred_row(
+                centered_row(
                     empty::<()>()
-                        .least(start, 10.0)
+                        .min_size(start, 10.0)
                         .align(Align::Start, Align::Center),
                     empty()
-                        .least(50.0, 10.0)
+                        .min_size(50.0, 10.0)
                         .align(Align::Center, Align::Center),
-                    empty().least(end, 10.0).align(Align::End, Align::Center),
+                    empty().min_size(end, 10.0).align(Align::End, Align::Center),
                 ),
                 width,
                 10.0,
@@ -1703,9 +1704,11 @@ mod tests {
 
     fn crowded(width: f32) -> Node<Vec<usize>> {
         let piece = |rank: Option<u32>| {
-            let piece = empty().least(40.0, 10.0).align(Align::Start, Align::Center);
+            let piece = empty()
+                .min_size(40.0, 10.0)
+                .align(Align::Start, Align::Center);
             match rank {
-                Some(rank) => piece.gives_way(rank),
+                Some(rank) => piece.overflow_priority(rank),
                 None => piece,
             }
         };
@@ -1713,18 +1716,18 @@ mod tests {
             piece(None),
             piece(Some(2)),
             piece(Some(0)),
-            empty().least(20.0, 10.0).for_left_out(),
+            empty().min_size(20.0, 10.0).overflow_indicator(),
         ]
         .spacing(2.0)
-        .on_left_out(|left| left)
+        .on_overflow(|left| left)
         .align(Align::Start, Align::Center);
         let middle = empty()
-            .least(50.0, 10.0)
+            .min_size(50.0, 10.0)
             .align(Align::Center, Align::Center);
         let end = crate::row![piece(Some(1)), piece(None)]
             .spacing(2.0)
             .align(Align::End, Align::Center);
-        laid_out(centred_row(start, middle, end), width, 10.0)
+        laid_out(centered_row(start, middle, end), width, 10.0)
     }
 
     fn shown_in(node: &Node<Vec<usize>>, lane: usize) -> Vec<(f32, f32)> {
@@ -1764,26 +1767,31 @@ mod tests {
     fn islands(width: f32) -> Node<Vec<usize>> {
         let piece = |rank: u32| {
             empty()
-                .least(40.0, 10.0)
+                .min_size(40.0, 10.0)
                 .align(Align::Start, Align::Center)
-                .gives_way(rank)
+                .overflow_priority(rank)
         };
         let island = |pieces: Vec<crate::View<Vec<usize>>>| {
             crate::overlay![
                 row(pieces)
-                    .on_left_out(|left| left)
-                    .margin(Sides::all(2.0))
+                    .on_overflow(|left| left)
+                    .margin(Insets::all(2.0))
                     .align(Align::Start, Align::Center)
             ]
-            .collapses()
+            .collapse_when_empty()
         };
         let start = crate::row![
-            island(vec![piece(1), empty().least(20.0, 10.0).for_left_out()]),
+            island(vec![
+                piece(1),
+                empty().min_size(20.0, 10.0).overflow_indicator()
+            ]),
             island(vec![piece(0), piece(2)]),
         ]
         .align(Align::Start, Align::Center);
-        let end = empty().least(40.0, 10.0).align(Align::End, Align::Center);
-        laid_out(centred_row(start, empty(), end), width, 10.0)
+        let end = empty()
+            .min_size(40.0, 10.0)
+            .align(Align::End, Align::Center);
+        laid_out(centered_row(start, empty(), end), width, 10.0)
     }
 
     #[test]
@@ -1819,8 +1827,8 @@ mod tests {
     fn what_stands_for_views_left_out_takes_no_room_while_none_are() {
         let node = laid_out(
             crate::row![
-                empty::<()>().least(40.0, 10.0),
-                empty().least(20.0, 10.0).for_left_out(),
+                empty::<()>().min_size(40.0, 10.0),
+                empty().min_size(20.0, 10.0).overflow_indicator(),
             ]
             .spacing(2.0)
             .align(Align::Start, Align::Start),
@@ -1835,9 +1843,9 @@ mod tests {
     fn room_left_over_goes_to_the_children_that_expand() {
         let node = laid_out(
             crate::row![
-                empty().least(10.0, 10.0),
-                empty().least(20.0, 10.0).expand(true, false),
-                empty().least(10.0, 10.0).expand(true, false),
+                empty().min_size(10.0, 10.0),
+                empty().min_size(20.0, 10.0).expand(true, false),
+                empty().min_size(10.0, 10.0).expand(true, false),
             ]
             .spacing(5.0),
             100.0,
@@ -1857,7 +1865,7 @@ mod tests {
     fn a_child_expanding_makes_the_box_it_is_in_expand() {
         let node = laid_out(
             crate::row![
-                empty().least(10.0, 10.0),
+                empty().min_size(10.0, 10.0),
                 crate::column![empty().expand(true, false)],
             ],
             100.0,
@@ -1870,9 +1878,9 @@ mod tests {
     fn a_box_said_not_to_expand_keeps_its_room_whatever_its_children_take() {
         let node = laid_out(
             crate::row![
-                empty().least(10.0, 10.0).expand(true, false),
+                empty().min_size(10.0, 10.0).expand(true, false),
                 crate::column![empty().expand(true, false)]
-                    .least(30.0, 10.0)
+                    .min_size(30.0, 10.0)
                     .expand(false, false),
             ],
             100.0,
@@ -1885,14 +1893,14 @@ mod tests {
     fn what_expands_only_so_far_leaves_the_rest_to_what_expands_further() {
         let node = laid_out(
             crate::row![
-                empty().least(10.0, 10.0).expand(true, false),
+                empty().min_size(10.0, 10.0).expand(true, false),
                 empty()
-                    .least(10.0, 10.0)
-                    .most_across(20.0)
+                    .min_size(10.0, 10.0)
+                    .max_width(20.0)
                     .expand(true, false),
                 crate::row![
-                    empty().least(10.0, 10.0),
-                    crate::overlay![empty().expand(true, false)].most_across(15.0),
+                    empty().min_size(10.0, 10.0),
+                    crate::overlay![empty().expand(true, false)].max_width(15.0),
                 ],
             ],
             100.0,
@@ -1941,9 +1949,9 @@ mod tests {
         let card = |x, y| {
             crate::overlay![
                 empty()
-                    .least(40.0, 20.0)
-                    .margin(Sides::all(5.0))
-                    .corner_at(x, y, 10.0)
+                    .min_size(40.0, 20.0)
+                    .margin(Insets::all(5.0))
+                    .anchor(x, y, 10.0)
             ]
         };
         // Its margins' top left at the point, the card inside them.
@@ -1965,10 +1973,10 @@ mod tests {
 
     #[test]
     fn a_scroll_view_grows_with_its_content_up_to_its_most() {
-        let list = |rows: usize| column((0..rows).map(|_| empty::<()>().least(10.0, 20.0)));
+        let list = |rows: usize| column((0..rows).map(|_| empty::<()>().min_size(10.0, 20.0)));
         let grown = |rows| {
             let node = laid_out(
-                crate::column![scroll(Axis::Down, list(rows)).grows_to(70.0)]
+                crate::column![scroll(Axis::Down, list(rows)).max_content_size(70.0)]
                     .align(Align::Start, Align::Start),
                 50.0,
                 200.0,
@@ -1982,7 +1990,7 @@ mod tests {
     #[test]
     fn a_homogeneous_box_gives_each_child_as_much() {
         let node = laid_out(
-            crate::row![empty().least(40.0, 10.0), empty().least(10.0, 10.0)]
+            crate::row![empty().min_size(40.0, 10.0), empty().min_size(10.0, 10.0)]
                 .homogeneous()
                 .spacing(10.0),
             110.0,
@@ -1999,8 +2007,8 @@ mod tests {
         let node = laid_out(
             crate::overlay![
                 empty()
-                    .least(10.0, 20.0)
-                    .margin(Sides::all(5.0))
+                    .min_size(10.0, 20.0)
+                    .margin(Insets::all(5.0))
                     .align(Align::Center, Align::End)
             ],
             100.0,
@@ -2013,9 +2021,9 @@ mod tests {
     fn a_cell_spanning_columns_widens_them_all_alike() {
         let mut node = laid_out(
             grid([
-                empty().least(30.0, 10.0).cell(0, 0, 1, 1),
-                empty().least(10.0, 10.0).cell(1, 0, 1, 1),
-                empty().least(100.0, 10.0).cell(0, 1, 2, 1),
+                empty().min_size(30.0, 10.0).cell(0, 0, 1, 1),
+                empty().min_size(10.0, 10.0).cell(1, 0, 1, 1),
+                empty().min_size(100.0, 10.0).cell(0, 1, 2, 1),
             ]),
             100.0,
             20.0,
@@ -2034,7 +2042,7 @@ mod tests {
 
     #[test]
     fn columns_take_each_view_in_turn_under_the_shortest() {
-        let tall = |height: f32| empty::<()>().least(0.0, height);
+        let tall = |height: f32| empty::<()>().min_size(0.0, height);
         let view =
             columns(2, [tall(50.0), tall(20.0), tall(10.0), tall(40.0)]).grid_spacing(10.0, 4.0);
         let node = laid_out(view, 210.0, 300.0);
@@ -2058,8 +2066,8 @@ mod tests {
     fn a_homogeneous_grid_spans_whole_columns_and_the_spacing_between() {
         let node = laid_out(
             grid([
-                empty().least(10.0, 10.0).cell(0, 0, 1, 1),
-                empty().least(10.0, 10.0).cell(1, 0, 3, 1),
+                empty().min_size(10.0, 10.0).cell(0, 0, 1, 1),
+                empty().min_size(10.0, 10.0).cell(1, 0, 3, 1),
             ])
             .homogeneous()
             .spacing(2.0),
@@ -2076,9 +2084,9 @@ mod tests {
     fn a_homogeneous_grid_shares_its_room_alike_whatever_its_cells_take() {
         let node = laid_out(
             grid([
-                empty().least(10.0, 10.0).cell(0, 0, 1, 1),
-                empty().least(30.0, 10.0).cell(1, 0, 1, 1),
-                empty().least(10.0, 10.0).cell(0, 1, 2, 1),
+                empty().min_size(10.0, 10.0).cell(0, 0, 1, 1),
+                empty().min_size(30.0, 10.0).cell(1, 0, 1, 1),
+                empty().min_size(10.0, 10.0).cell(0, 1, 2, 1),
             ])
             .grid_homogeneous(true, true),
             100.0,
@@ -2100,8 +2108,8 @@ mod tests {
             stack(
                 1,
                 [
-                    empty().key(1).least(10.0, 40.0),
-                    empty().key(2).least(30.0, 20.0),
+                    empty().key(1).min_size(10.0, 40.0),
+                    empty().key(2).min_size(30.0, 20.0),
                 ],
             )
             .into(),
@@ -2179,8 +2187,8 @@ mod tests {
             scroll(
                 Axis::Down,
                 crate::column![
-                    empty::<()>().least(0.0, 30.0),
-                    lazy_grid(4, 100, (50.0, 20.0), |_| empty()).scrolled_to(index, generation),
+                    empty::<()>().min_size(0.0, 30.0),
+                    lazy_grid(4, 100, (50.0, 20.0), |_| empty()).scroll_to(index, generation),
                 ],
             )
         };
@@ -2206,7 +2214,7 @@ mod tests {
         let page = |key: i32, generation: u8| {
             crate::overlay![scroll(
                 Axis::Down,
-                column((0..10).map(|at| empty::<()>().least(0.0, 50.0).key(("row", at)))),
+                column((0..10).map(|at| empty::<()>().min_size(0.0, 50.0).key(("row", at)))),
             )]
             .reveals(("row", key), generation)
         };
@@ -2235,7 +2243,7 @@ mod tests {
             scroll(
                 Axis::Down,
                 lazy_grid(1, 100, (50.0, 20.0), |_| empty())
-                    .brought_into_sight(first, last, generation),
+                    .scroll_into_view(first, last, generation),
             )
         };
         let mut node = laid_out(cells(2, 3, 1), 200.0, 100.0);
@@ -2257,8 +2265,8 @@ mod tests {
                 Axis::Down,
                 crate::overlay![
                     lazy_grid(1, 10, (50.0, 20.0), |_| empty())
-                        .brought_into_sight(first, last, generation)
-                        .margin(Sides::all(8.0))
+                        .scroll_into_view(first, last, generation)
+                        .margin(Insets::all(8.0))
                 ],
             )
         };
@@ -2286,26 +2294,26 @@ mod tests {
         fn made(width: &f32) -> crate::View<()> {
             MADE.with(|made| made.set(made.get() + 1));
             empty()
-                .least(*width, 10.0)
+                .min_size(*width, 10.0)
                 .align(Align::Start, Align::Start)
         }
         fn taller(width: &f32) -> crate::View<()> {
             empty()
-                .least(*width, 20.0)
+                .min_size(*width, 20.0)
                 .align(Align::Start, Align::Start)
         }
-        let mut node = laid_out(kept(30.0, made), 200.0, 100.0);
+        let mut node = laid_out(memo(30.0, made), 200.0, 100.0);
         let place = node.place;
         let mut update = |view| {
             node.update(view, &mut Vec::new());
             node.allocate(place, &mut Typesetter::default());
             places(&node)
         };
-        assert_eq!(update(kept(30.0, made)), [(0.0, 0.0, 30.0, 10.0)]);
+        assert_eq!(update(memo(30.0, made)), [(0.0, 0.0, 30.0, 10.0)]);
         assert_eq!(MADE.with(std::cell::Cell::get), 1, "made once");
-        assert_eq!(update(kept(50.0, made)), [(0.0, 0.0, 50.0, 10.0)]);
+        assert_eq!(update(memo(50.0, made)), [(0.0, 0.0, 50.0, 10.0)]);
         assert_eq!(MADE.with(std::cell::Cell::get), 2);
-        assert_eq!(update(kept(50.0, taller)), [(0.0, 0.0, 50.0, 20.0)]);
+        assert_eq!(update(memo(50.0, taller)), [(0.0, 0.0, 50.0, 20.0)]);
     }
 
     #[test]
@@ -2313,7 +2321,7 @@ mod tests {
         let boxed = |width: f32| {
             crate::overlay![
                 empty()
-                    .least(width, 10.0)
+                    .min_size(width, 10.0)
                     .align(Align::Start, Align::Start)
                     .on_sized(|width, height| (width, height))
             ]
@@ -2334,16 +2342,16 @@ mod tests {
     fn a_view_tells_where_it_is_laid_out_on_its_surface_each_time_it_moves() {
         let boxed = |top: f32| {
             crate::column![
-                empty().least(0.0, top),
+                empty().min_size(0.0, top),
                 crate::overlay![
                     empty()
-                        .least(20.0, 10.0)
+                        .min_size(20.0, 10.0)
                         .align(Align::Start, Align::Start)
                         .on_placed(|placed| placed)
                 ]
-                .margin(Sides {
+                .margin(Insets {
                     left: 5.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 }),
             ]
         };
@@ -2370,7 +2378,7 @@ mod tests {
         let cells = |generation: u8| {
             scroll(
                 Axis::Down,
-                lazy_grid(1, 100, (50.0, 20.0), |_| empty()).scrolled_to(10, generation),
+                lazy_grid(1, 100, (50.0, 20.0), |_| empty()).scroll_to(10, generation),
             )
             .on_scrolled(|offset| offset)
         };
@@ -2403,8 +2411,8 @@ mod tests {
             crate::column![
                 label::<()>(text)
                     .wrap()
-                    .most_across(100.0)
-                    .margin(Sides::all(5.0))
+                    .max_width(100.0)
+                    .margin(Insets::all(5.0))
             ],
             400.0,
             200.0,
@@ -2419,9 +2427,9 @@ mod tests {
     fn a_view_takes_its_share_of_the_room_across() {
         let node = laid_out(
             crate::overlay![
-                empty::<()>().share_across(0.25),
-                empty().share_across(0.5).align(Align::End, Align::Fill),
-                empty().share_across(3.0),
+                empty::<()>().width_fraction(0.25),
+                empty().width_fraction(0.5).align(Align::End, Align::Fill),
+                empty().width_fraction(3.0),
             ],
             200.0,
             10.0,
@@ -2438,13 +2446,13 @@ mod tests {
     fn a_view_cut_down_takes_no_more_and_lays_out_what_is_in_it_whole() {
         let node = laid_out(
             crate::column![
-                empty::<()>().least(0.0, 10.0),
+                empty::<()>().min_size(0.0, 10.0),
                 crate::column![
-                    empty().least(0.0, 30.0),
-                    scroll(Axis::Down, empty().least(0.0, 100.0)).grows_to(20.0),
+                    empty().min_size(0.0, 30.0),
+                    scroll(Axis::Down, empty().min_size(0.0, 100.0)).max_content_size(20.0),
                 ]
-                .cut_down(5.0),
-                empty().least(0.0, 10.0),
+                .visible_height(5.0),
+                empty().min_size(0.0, 10.0),
             ],
             100.0,
             100.0,
@@ -2532,7 +2540,7 @@ mod tests {
         assert_eq!(wide, height);
 
         let node = laid_out(
-            crate::column![label::<()>(text).lines(2), empty()],
+            crate::column![label::<()>(text).max_lines(2), empty()],
             width + 1.0,
             200.0,
         );
@@ -2549,7 +2557,7 @@ mod tests {
         let text = "one one one";
         let node = laid_out(
             crate::column![
-                crate::view::pages(Axis::Across, [label::<()>(text).wrap().into(), empty()]),
+                crate::view::carousel(Axis::Across, [label::<()>(text).wrap().into(), empty()]),
                 empty(),
             ],
             width + 1.0,
@@ -2572,22 +2580,25 @@ mod tests {
         let (_, whole) = measured(label(text).into());
         assert!(whole > 100.0);
         assert_eq!(
-            measured(label(text).ellipsize().at_most(100.0).into()).1,
+            measured(label(text).ellipsize().max_text_width(100.0).into()).1,
             100.0
         );
         assert_eq!(
-            measured(label("short").ellipsize().at_most(1000.0).into()),
+            measured(label("short").ellipsize().max_text_width(1000.0).into()),
             { measured(label("short").ellipsize().into()) }
         );
         // Neither cut short nor wrapped, it takes all of its line.
-        assert_eq!(measured(label(text).at_most(100.0).into()), (whole, whole));
+        assert_eq!(
+            measured(label(text).max_text_width(100.0).into()),
+            (whole, whole)
+        );
     }
 
     #[test]
     fn a_fitting_label_is_as_large_as_it_may_be_unless_it_is_wider_than_high() {
         let mut typesetter = Typesetter::default();
         let mut font = |text: &str| {
-            let mut node = Node::<()>::new(label(text).fitting(40.0).into());
+            let mut node = Node::<()>::new(label(text).shrink_to_fit(40.0).into());
             let (width, _) = node.measure(Axis::Across, None, &mut typesetter);
             let (height, _) = node.measure(Axis::Down, None, &mut typesetter);
             match &node.shown {

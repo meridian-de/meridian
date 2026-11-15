@@ -5,10 +5,10 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use meridian_records::Records;
 use meridian_face::look::{DIM, card};
 use meridian_i18n::gettext;
 use meridian_phone::{Call, Following, Phone, State, Status};
+use meridian_records::Records;
 use meridian_toolkit::{
     Align, Button, Sender, Timer, View, Widget, avatar, column, icon_button, label, row,
 };
@@ -203,7 +203,7 @@ impl Calls {
         .spacing(4.0);
         let round = |name: &str, called: String, told: Told| -> Button<M> {
             icon_button(name, called)
-                .least(BUTTON, BUTTON)
+                .min_size(BUTTON, BUTTON)
                 .radius(BUTTON / 2.0)
                 .on_press(wrap(told))
                 // The typing stays with the password.
@@ -229,12 +229,12 @@ impl Calls {
                         ),
                         self.status.muted,
                     )
-                    .sensitive(self.status.can_mute),
+                    .enabled(self.status.can_mute),
                     toggled(
                         round("audio-speakers-symbolic", gettext("Speaker"), Told::Speaker),
                         self.status.speaker,
                     )
-                    .sensitive(self.status.can_speak),
+                    .enabled(self.status.can_speak),
                     toggled(
                         round("input-dialpad-symbolic", gettext("Keypad"), Told::Keypad),
                         self.keypad,
@@ -259,7 +259,7 @@ fn keys<M: Clone + 'static>(wrap: fn(Told) -> M) -> View<M> {
         row(keys.iter().map(|&key| -> View<M> {
             meridian_toolkit::button(key.to_string())
                 .flat()
-                .least(KEY, KEY)
+                .min_size(KEY, KEY)
                 .radius(KEY / 2.0)
                 .on_press(wrap(Told::Key(key)))
                 .focusable(false)

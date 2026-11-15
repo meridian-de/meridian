@@ -13,8 +13,8 @@ use crate::{
     i18n::gettext,
     paint,
     view::{
-        Align, Axis, LARGE_TITLE_FONT, Paint, Sides, TITLE_FONT, View, Widget, icon, label, pages,
-        scroll,
+        Align, Axis, Insets, LARGE_TITLE_FONT, Paint, TITLE_FONT, View, Widget, carousel, icon,
+        label, scroll,
     },
 };
 
@@ -65,15 +65,15 @@ pub fn navigation<M: 'static>(
             let button = icon_button("go-previous-symbolic", gettext("Back"))
                 .on_press(back(at))
                 .align(Align::Start, Align::Start)
-                .margin(Sides::all(CORNER_ROOM));
+                .margin(Insets::all(CORNER_ROOM));
             crate::overlay![page, button]
         })
         .collect();
     let top = stacked.len().saturating_sub(1);
     let turned = Rc::clone(&back);
-    let shown = pages(Axis::Across, stacked)
-        .showing(top)
-        .on_turned(move |at| turned(at + 1));
+    let shown = carousel(Axis::Across, stacked)
+        .page(top)
+        .on_page_changed(move |at| turned(at + 1));
     if top == 0 {
         return shown.into();
     }
@@ -98,13 +98,13 @@ pub fn status_page<M>(
             .align(Align::Center, Align::Start),
         label(title)
             .font(TITLE_FONT)
-            .centred()
+            .centered()
             .align(Align::Center, Align::Start),
         ..(!description.is_empty()).then(|| label(description)
             .wrap()
-            .centred()
+            .centered()
             .opacity(0.7)
-            .at_most(STATUS_WIDTH)
+            .max_text_width(STATUS_WIDTH)
             .align(Align::Center, Align::Start)),
     ]
     .spacing(STATUS_SPACING)
@@ -131,7 +131,7 @@ pub fn index_bar<M: 'static>(
             label(mark.clone())
                 .font(crate::view::SMALL_FONT)
                 .align(Align::Center, Align::Center)
-                .least(INDEX_WIDTH, INDEX_MARK)
+                .min_size(INDEX_WIDTH, INDEX_MARK)
                 .on_press(pick(at))
                 .accessible_name(mark)
                 .key(at)
@@ -176,16 +176,16 @@ pub fn list_section<M: 'static>(
             .font(crate::view::HEADING_FONT)
             .ellipsize()
             .align(Align::Start, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 bottom: crate::preferences::GROUP_SPACING,
-                ..Sides::default()
+                ..Insets::default()
             })
     ]
-    .least(
+    .min_size(
         0.0,
         crate::preferences::SINGLE_LINE_HEADER + crate::preferences::GROUP_SPACING,
     )
-    .fill(paint::WINDOW)
+    .background(paint::WINDOW)
     .sticky();
     crate::column![heading, crate::boxed_list(false, None, rows)]
         .role(Role::Group)
@@ -208,7 +208,7 @@ pub fn large_title<M>(title: impl Into<String>) -> View<M> {
 #[track_caller]
 pub fn capsule<M>(buttons: impl IntoIterator<Item = impl Into<View<M>>>) -> View<M> {
     over_page(crate::overlay![
-        crate::row(buttons).margin(Sides::all(CAPSULE_ROOM))
+        crate::row(buttons).margin(Insets::all(CAPSULE_ROOM))
     ])
     .radius(crate::button::SMALL / 2.0 + CAPSULE_ROOM)
 }
@@ -259,7 +259,7 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
         .spacing(3.0)
         .align(Align::Fill, Align::Center);
         let item = crate::overlay![shown]
-            .least(0.0, PILL - 2.0 * CAPSULE_ROOM)
+            .min_size(0.0, PILL - 2.0 * CAPSULE_ROOM)
             .radius(PILL / 2.0 - CAPSULE_ROOM)
             .expand(true, false)
             .role(Role::Button)
@@ -272,28 +272,28 @@ pub fn action_pill<M>(actions: impl IntoIterator<Item = PillAction<M>>) -> View<
         };
         match action.pressed {
             Some(pressed) => item
-                .hovered_fill(Paint::Current(0.1))
-                .pressed_fill(Paint::Current(0.2))
+                .hover_background(Paint::Foreground(0.1))
+                .pressed_background(Paint::Foreground(0.2))
                 .on_press(pressed),
-            None => item.sensitive(false).opacity(DISABLED),
+            None => item.enabled(false).opacity(DISABLED),
         }
     });
     over_page(crate::overlay![
         crate::row(actions)
             .homogeneous()
             .align(Align::Fill, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: PILL_ROOM,
                 right: PILL_ROOM,
-                ..Sides::default()
+                ..Insets::default()
             })
     ])
-    .least(0.0, PILL)
+    .min_size(0.0, PILL)
     .radius(PILL / 2.0)
     .role(Role::Group)
     .clamp(PILL_MOST, PILL_MOST)
     .align(Align::Fill, Align::End)
-    .margin(Sides {
+    .margin(Insets {
         top: PILL_SIDES,
         right: PILL_SIDES,
         bottom: PILL_BOTTOM,
@@ -356,7 +356,7 @@ pub fn tab_bar<M: Clone + 'static>(
             let title: String = title.into();
             let closing = icon_button("window-close-symbolic", gettext("Close"))
                 .flat()
-                .least(TAB_CLOSE, TAB_CLOSE)
+                .min_size(TAB_CLOSE, TAB_CLOSE)
                 .on_press(close(at))
                 .align(Align::End, Align::Center);
             let tab = crate::row![
@@ -367,17 +367,17 @@ pub fn tab_bar<M: Clone + 'static>(
                 closing,
             ]
             .spacing(4.0)
-            .margin(Sides {
+            .margin(Insets {
                 left: 12.0,
                 right: 4.0,
-                ..Sides::default()
+                ..Insets::default()
             });
             let tab = crate::overlay![tab]
-                .least(TAB_LEAST, TAB_HEIGHT)
-                .most_across(TAB_MOST)
+                .min_size(TAB_LEAST, TAB_HEIGHT)
+                .max_width(TAB_MOST)
                 .radius(TAB_HEIGHT / 2.0)
-                .hovered_fill(Paint::Current(0.06))
-                .pressed_fill(Paint::Current(0.12))
+                .hover_background(Paint::Foreground(0.06))
+                .pressed_background(Paint::Foreground(0.12))
                 .on_press(show(at))
                 .on_middle_press(close(at))
                 .role(Role::Tab)
@@ -385,14 +385,14 @@ pub fn tab_bar<M: Clone + 'static>(
                 .accessible_name(title)
                 .key(at);
             if at == shown {
-                tab.fill(Paint::Current(0.1))
+                tab.background(Paint::Foreground(0.1))
             } else {
                 tab
             }
         })
         .collect();
     over_page(crate::overlay![
-        scroll(Axis::Across, crate::row(tabs).spacing(4.0)).margin(Sides::all(TABS_ROOM))
+        scroll(Axis::Across, crate::row(tabs).spacing(4.0)).margin(Insets::all(TABS_ROOM))
     ])
     .radius(TABS_RADIUS)
     .role(Role::TabList)
@@ -436,7 +436,7 @@ pub fn path_bar<M: Clone + 'static>(crumbs: Vec<Crumb<M>>) -> View<M> {
             Axis::Across,
             crate::row(steps).spacing(2.0).reveals(last, generation)
         )
-        .margin(Sides::all(TABS_ROOM))
+        .margin(Insets::all(TABS_ROOM))
     ])
     .radius(TABS_RADIUS)
     .accessible_name(gettext("Location"))

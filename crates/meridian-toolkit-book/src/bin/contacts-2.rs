@@ -1,8 +1,8 @@
 // ANCHOR: all
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{
-    About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Page,
-    Program, Sender, Sides, Surface, View, WindowOptions, action_row, avatar, boxed_list, column,
+    About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
+    Page, Program, Sender, Surface, View, WindowOptions, action_row, avatar, boxed_list, column,
     index_bar, overlay, preferences_group, preferences_groups, scroll, status_page,
 };
 
@@ -131,7 +131,7 @@ impl AddressBook {
             preferences_group(letter.clone(), "", None, [boxed_list(false, None, rows)]).key(letter)
         }))
         .spacing(18.0)
-        .margin(Sides {
+        .margin(Insets {
             top: 0.0,
             right: INDEX_ROOM,
             bottom: 12.0,

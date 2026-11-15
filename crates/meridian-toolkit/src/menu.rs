@@ -6,7 +6,7 @@ use xkbcommon::xkb::Keysym;
 
 use crate::Widget;
 use crate::access::Role;
-use crate::view::{Align, HEADING_FONT, Paint, Side, Sides, View, column, empty, icon, label};
+use crate::view::{Align, HEADING_FONT, Insets, Paint, Side, View, column, empty, icon, label};
 
 pub(crate) const RADIUS: f32 = 36.0;
 pub const PADDING: f32 = 12.0;
@@ -104,7 +104,11 @@ pub fn fitted<M>(width: f32, sections: Vec<Vec<MenuItem<M>>>) -> Vec<Vec<MenuIte
 /// keyboard is used.
 #[track_caller]
 pub fn menu<M: Clone + 'static>(sections: impl IntoIterator<Item = Vec<MenuItem<M>>>) -> View<M> {
-    menu_card(column(rows(None, sections)).arrows().role(Role::Menu))
+    menu_card(
+        column(rows(None, sections))
+            .arrow_navigation()
+            .role(Role::Menu),
+    )
 }
 
 /// A menu as [`menu`] is, `head` over its `sections` in a section of its
@@ -115,7 +119,11 @@ pub fn headed_menu<M: Clone + 'static>(
     sections: impl IntoIterator<Item = Vec<MenuItem<M>>>,
 ) -> View<M> {
     let head = head.into();
-    menu_card(column(rows(Some(head), sections)).arrows().role(Role::Menu))
+    menu_card(
+        column(rows(Some(head), sections))
+            .arrow_navigation()
+            .role(Role::Menu),
+    )
 }
 
 /// A menu shown in the place of the one an item of which opened it, as
@@ -131,7 +139,7 @@ pub fn submenu<M: Clone + 'static>(
     let rows = rows(Some(title_row(title.into(), back)), sections);
     menu_card(
         column(rows)
-            .arrows()
+            .arrow_navigation()
             .role(Role::Menu)
             .on_key(move |keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::Left).then(|| left.clone())
@@ -152,9 +160,9 @@ fn rows<M: Clone + 'static>(
     let mut rows = Vec::new();
     let line = |at: usize| {
         empty()
-            .least(0.0, 1.0)
-            .fill(Paint::Current(LINE))
-            .margin(Sides {
+            .min_size(0.0, 1.0)
+            .background(Paint::Foreground(LINE))
+            .margin(Insets {
                 top: LINE_ENDS,
                 right: LINE_SIDES,
                 bottom: LINE_ENDS,
@@ -183,7 +191,7 @@ fn rows<M: Clone + 'static>(
 #[track_caller]
 pub fn menu_card<M: 'static>(content: impl Into<View<M>>) -> View<M> {
     let content = content.into();
-    crate::overlay![content.margin(Sides::all(PADDING))]
+    crate::overlay![content.margin(Insets::all(PADDING))]
         .radius(RADIUS)
         .part(Tier::Menu)
 }
@@ -209,12 +217,12 @@ pub fn menu_at<M: Clone + 'static>(
         (keystroke.pressed && keystroke.keysym == Keysym::Escape).then(|| escaped.clone())
     });
     empty()
-        .least(1.0, 1.0)
+        .min_size(1.0, 1.0)
         .align(Align::Start, Align::Start)
-        .margin(Sides {
+        .margin(Insets {
             top: at.1.round(),
             left: at.0.round(),
-            ..Sides::default()
+            ..Insets::default()
         })
         .popover(side, menu)
         .popover_align(Align::Start)
@@ -233,7 +241,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
     let name = item.label.clone();
     let text = label(item.label);
     let text = match item.widest {
-        Some(widest) => text.ellipsize().at_most(widest),
+        Some(widest) => text.ellipsize().max_text_width(widest),
         None => text,
     };
     let arrow = item.opens.then(|| {
@@ -248,7 +256,7 @@ fn item_row<M: Clone + 'static>(item: MenuItem<M>, indented: bool) -> View<M> {
             .into(),
     )
     .on_press(item.pressed.clone())
-    .sensitive(item.sensitive)
+    .enabled(item.sensitive)
     .accessible_name(name)
     .key(key);
     let row = match item.check {
@@ -275,10 +283,10 @@ fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
             .font(HEADING_FONT)
             .ellipsize()
             .align(Align::Center, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: CHECK + SPACING,
                 right: CHECK + SPACING,
-                ..Sides::default()
+                ..Insets::default()
             }),
     ])
     .on_press(back)
@@ -288,7 +296,7 @@ fn title_row<M: Clone + 'static>(title: String, back: M) -> View<M> {
 
 #[track_caller]
 fn item_control<M: 'static>(content: View<M>) -> View<M> {
-    crate::overlay![content.least(0.0, ITEM).margin(Sides {
+    crate::overlay![content.min_size(0.0, ITEM).margin(Insets {
         top: ITEM_ENDS,
         right: ITEM_SIDES,
         bottom: ITEM_ENDS,

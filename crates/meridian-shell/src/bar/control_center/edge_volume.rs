@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, Feel, KeyboardInteractivity, Layer, LayerOptions, Paint, Phase, Sides, Spring,
-    Surface, Timer, Touch, View, column, empty, layer, overlay, paint, style::Tier, symbol,
+    Align, Anchor, Haptic, Insets, KeyboardInteractivity, Layer, LayerOptions, Paint, Phase,
+    Spring, Surface, Timer, Touch, View, column, empty, layer, overlay, paint, style::Tier, symbol,
 };
 
 use super::{Event, Slider, sound::volume_icon};
@@ -140,11 +140,11 @@ impl Bars {
         let panel = overlay![
             column![slider, mute, more]
                 .spacing(SPACING)
-                .margin(Sides::all(PADDING))
+                .margin(Insets::all(PADDING))
         ]
         .radius(ACROSS / 2.0 + PADDING)
         .part(Tier::Bar)
-        .margin(Sides::all(MARGIN));
+        .margin(Insets::all(MARGIN));
         let side = if self.edge_on_left() {
             Anchor::Left
         } else {
@@ -185,17 +185,17 @@ fn slider(value: f32, normal: f32, icon: &str) -> View<Message> {
     if value > normal {
         parts.push(
             empty()
-                .least(ACROSS, filled(value))
+                .min_size(ACROSS, filled(value))
                 .radius(ACROSS / 2.0)
-                .fill(paint::DESTRUCTIVE)
+                .background(paint::DESTRUCTIVE)
                 .align(Align::Fill, Align::End),
         );
     }
     parts.push(
         empty()
-            .least(ACROSS, filled(value.min(normal)))
+            .min_size(ACROSS, filled(value.min(normal)))
             .radius(ACROSS / 2.0)
-            .fill(paint::ACCENT)
+            .background(paint::ACCENT)
             .align(Align::Fill, Align::End),
     );
     parts.push(
@@ -204,13 +204,13 @@ fn slider(value: f32, normal: f32, icon: &str) -> View<Message> {
                 .foreground(paint::ON_ACCENT)
                 .align(Align::Center, Align::Center)
         ]
-        .least(ACROSS, ACROSS)
+        .min_size(ACROSS, ACROSS)
         .align(Align::Fill, Align::End),
     );
     overlay(parts)
-        .least(ACROSS, DOWN)
+        .min_size(ACROSS, DOWN)
         .radius(ACROSS / 2.0)
-        .fill(Paint::Current(0.15))
+        .background(Paint::Foreground(0.15))
         .on_touch(|touch| {
             let held = matches!(touch.phase, Phase::Down | Phase::Moved);
             Some(Message::Center(Event::EdgeVolume(Asked::Slide(
@@ -218,9 +218,9 @@ fn slider(value: f32, normal: f32, icon: &str) -> View<Message> {
                 held,
             ))))
         })
-        .feels_touch(|touch| {
+        .touch_haptic(|touch| {
             let share = share_at(touch);
-            (share <= 0.0 || share >= 1.0).then_some(Feel::Control)
+            (share <= 0.0 || share >= 1.0).then_some(Haptic::Control)
         })
 }
 
@@ -231,10 +231,12 @@ fn share_at(touch: &Touch) -> f32 {
 
 fn round_button(icon: &str, tooltip: String, on: bool, asked: Asked) -> View<Message> {
     let button = overlay![symbol(icon, SYMBOL).align(Align::Center, Align::Center)]
-        .least(ACROSS, ACROSS)
+        .min_size(ACROSS, ACROSS)
         .radius(ACROSS / 2.0);
     let button = if on {
-        button.fill(paint::ACCENT).foreground(paint::ON_ACCENT)
+        button
+            .background(paint::ACCENT)
+            .foreground(paint::ON_ACCENT)
     } else {
         button.control(true)
     };

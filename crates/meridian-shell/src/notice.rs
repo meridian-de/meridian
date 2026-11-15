@@ -12,8 +12,8 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
-    Align, Axis, Drag, DragPhase, Sides, View, column, entry, icon, label, overlay, paint, picture,
-    row,
+    Align, Axis, Drag, DragPhase, Insets, View, column, entry, icon, label, overlay, paint,
+    picture, row,
     style::{Style, Tier},
 };
 
@@ -24,7 +24,7 @@ use crate::{
 
 /// How round one is, and how far in its content is.
 pub const RADIUS: f32 = 24.0;
-const PADDING: Sides = Sides {
+const PADDING: Insets = Insets {
     top: 12.0,
     right: 10.0,
     bottom: 12.0,
@@ -113,9 +113,9 @@ pub fn menu_head<M: 'static>(
             .font(SMALL_FONT)
             .opacity(SMALL_OPACITY)
             .align(Align::Start, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: PADDING.left,
-                ..Sides::default()
+                ..Insets::default()
             })
             .into(),
         );
@@ -203,7 +203,7 @@ pub fn view<M: 'static>(
         label(notice.summary.as_str())
             .font(SUMMARY_FONT)
             .wrap()
-            .lines(2)
+            .max_lines(2)
             .align(Align::Start, Align::Start)
             .into(),
     ];
@@ -218,7 +218,7 @@ pub fn view<M: 'static>(
                 })
                 .font(BODY_FONT)
                 .wrap()
-                .lines(3)
+                .max_lines(3)
                 .align(Align::Start, Align::Start)
                 .into(),
         );
@@ -228,9 +228,9 @@ pub fn view<M: 'static>(
         lines.push(
             row(buttons)
                 .spacing(BUTTON_SPACING)
-                .margin(Sides {
+                .margin(Insets {
                     top: BUTTON_SPACING,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .align(Align::Start, Align::Start)
                 .into(),
@@ -248,8 +248,8 @@ pub fn view<M: 'static>(
     let mut card = overlay![
         row![
             overlay![shown_icon]
-                .least(ICON, ICON)
-                .most_across(ICON)
+                .min_size(ICON, ICON)
+                .max_width(ICON)
                 .align(Align::Start, Align::Start),
             column(lines)
                 .spacing(LINE_SPACING)
@@ -264,7 +264,7 @@ pub fn view<M: 'static>(
     card = if shown.banner {
         card.part(Tier::Card)
     } else {
-        card.fill(paint::GLASS_CONTROL).inset()
+        card.background(paint::GLASS_CONTROL).inset()
     };
     let dragged = move |drag| dragging(Heard::Dragged(id, drag));
     card = if shown.sideways {
@@ -278,7 +278,7 @@ pub fn view<M: 'static>(
 
 fn close<M: 'static>(tooltip: String, pressed: M) -> View<M> {
     overlay![icon("window-close-symbolic", SYMBOL).align(Align::Center, Align::Center)]
-        .least(DISMISS, DISMISS)
+        .min_size(DISMISS, DISMISS)
         .radius(DISMISS / 2.0)
         .item_control(false)
         .tooltip(tooltip)
@@ -352,7 +352,7 @@ fn answer_field<M: 'static>(
     row![
         entry(answer)
             .placeholder(placeholder)
-            .take_focus(id)
+            .focus_on_show(id)
             .on_input(move |text| editing(Heard::Answered(id, text)))
             .on_submit(heard(Heard::Send(id)))
             .expand(true, false)
@@ -360,9 +360,9 @@ fn answer_field<M: 'static>(
         pill(&gettext("Send"), ACTION, heard(Heard::Send(id))),
     ]
     .spacing(BUTTON_SPACING)
-    .margin(Sides {
+    .margin(Insets {
         top: BUTTON_SPACING,
-        ..Sides::default()
+        ..Insets::default()
     })
     .into()
 }
@@ -374,7 +374,7 @@ pub fn pill<M: 'static>(text: &str, height: f32, pressed: M) -> View<M> {
         label(text)
             .font(PILL_FONT)
             .ellipsize()
-            .margin(Sides {
+            .margin(Insets {
                 top: 0.0,
                 right: PILL_SIDES,
                 bottom: 0.0,
@@ -382,7 +382,7 @@ pub fn pill<M: 'static>(text: &str, height: f32, pressed: M) -> View<M> {
             })
             .align(Align::Center, Align::Center)
     ]
-    .least(0.0, height)
+    .min_size(0.0, height)
     .radius(height / 2.0)
     .control(true)
     .on_press(pressed)
@@ -398,12 +398,12 @@ fn shown_icon<M>(notice: &Notice) -> View<M> {
 fn app_icon<M>(notice: &Notice, size: f32) -> View<M> {
     if notice.icon.starts_with("file://") {
         return match gio::File::for_uri(&notice.icon).path() {
-            Some(path) => picture(path).least(size, size),
+            Some(path) => picture(path).min_size(size, size),
             None => icon(icon_name(""), size).into(),
         };
     }
     if notice.icon.starts_with('/') {
-        return picture(notice.icon.as_str()).least(size, size);
+        return picture(notice.icon.as_str()).min_size(size, size);
     }
     icon(icon_name(&notice.icon), size).into()
 }

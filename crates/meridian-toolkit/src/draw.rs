@@ -1770,9 +1770,9 @@ mod tests {
         entry::Secret,
         tree::{Node, Place, Shown},
         view::{
-            Align, BoxShadow, Fill, Glass, Paint, Pose, Segment, Sides, Trace, View, column, empty,
-            entry, icon, label, marquee, overlay, path, picture, secret_entry, spinner, stack,
-            themed_icon,
+            Align, BoxShadow, Fill, Glass, Insets, Paint, Pose, Segment, Trace, View, column,
+            empty, entry, icon, label, marquee, overlay, password_entry, path, picture, spinner,
+            stack, themed_icon,
         },
     };
 
@@ -1862,8 +1862,8 @@ mod tests {
 
     fn painted() -> View<()> {
         crate::column![
-            label("Kept").key(1).fill([1.0, 0.0, 0.0, 1.0]),
-            empty().key(2).fill([0.0, 0.0, 1.0, 1.0]),
+            label("Kept").key(1).background([1.0, 0.0, 0.0, 1.0]),
+            empty().key(2).background([0.0, 0.0, 1.0, 1.0]),
         ]
         .into()
     }
@@ -1934,7 +1934,7 @@ mod tests {
         let across = |aligned| {
             let mut canvas = Canvas::new(
                 label("Text")
-                    .least(100.0, 20.0)
+                    .min_size(100.0, 20.0)
                     .align(aligned, Align::Start)
                     .into(),
             );
@@ -1969,7 +1969,7 @@ mod tests {
             Segment::Line(0.5, 0.25),
             Segment::Close,
         ];
-        let mut canvas = Canvas::new(path(segments, Trace::Line(1.5, Paint::Current(0.5))));
+        let mut canvas = Canvas::new(path(segments, Trace::Line(1.5, Paint::Foreground(0.5))));
         let edits = canvas.draw(None);
         let drawn = edits.iter().find_map(|edit| match edit {
             Edit::Node {
@@ -1998,7 +1998,7 @@ mod tests {
     #[test]
     fn a_gradient_fills_from_its_top_colour_down_to_its_bottom_one() {
         let (top, bottom) = ([0.5, 0.7, 0.9, 1.0], [0.2, 0.5, 0.9, 1.0]);
-        let mut canvas = Canvas::new(empty().fill(Fill::Gradient { top, bottom }));
+        let mut canvas = Canvas::new(empty().background(Fill::Gradient { top, bottom }));
         let edits = canvas.draw(None);
         let filled = edits.iter().find_map(|edit| match edit {
             Edit::Node {
@@ -2015,8 +2015,8 @@ mod tests {
     fn a_view_showing_the_focus_is_filled_as_it_says_then() {
         let pill = || {
             empty()
-                .fill([0.1, 0.1, 0.1, 1.0])
-                .focused_fill([0.2, 0.2, 0.2, 1.0])
+                .background([0.1, 0.1, 0.1, 1.0])
+                .focus_background([0.2, 0.2, 0.2, 1.0])
         };
         let mut canvas = Canvas::new(pill());
         canvas.draw(None);
@@ -2052,7 +2052,7 @@ mod tests {
         };
         let item = || {
             empty()
-                .least(100.0, 40.0)
+                .min_size(100.0, 40.0)
                 .item_control(true)
                 .styled_in(&style)
         };
@@ -2067,10 +2067,10 @@ mod tests {
         assert!(set_in(&edits) && !ringed(&edits), "{edits:?}");
         for item in [
             empty()
-                .least(100.0, 40.0)
+                .min_size(100.0, 40.0)
                 .list_item(false)
                 .styled_in(&style),
-            entry("").least(100.0, 40.0).ringless().into(),
+            entry("").min_size(100.0, 40.0).no_focus_ring().into(),
         ] {
             let mut canvas = Canvas::new(item);
             canvas.draw(None);
@@ -2083,9 +2083,9 @@ mod tests {
     #[test]
     fn a_secret_field_shows_dots_unless_it_is_revealed() {
         let field = |revealed| {
-            secret_entry(&Secret::from("ab"))
-                .revealed(revealed)
-                .least(100.0, 20.0)
+            password_entry(&Secret::from("ab"))
+                .show_password(revealed)
+                .min_size(100.0, 20.0)
         };
         let glyphs = |edits: &[Edit]| {
             edits
@@ -2151,7 +2151,7 @@ mod tests {
                 color: [0.0, 0.0, 0.0, 0.3],
                 inset,
             })
-            .fill([1.0, 1.0, 1.0, 0.5])
+            .background([1.0, 1.0, 1.0, 0.5])
     }
 
     #[test]
@@ -2182,7 +2182,7 @@ mod tests {
                 color: [0.0, 0.0, 0.0, 0.1],
                 inset: false,
             })
-            .fill([1.0; 4])
+            .background([1.0; 4])
             .into();
         let mut canvas = Canvas::new(cut);
         let edits = canvas.draw(None);
@@ -2221,7 +2221,7 @@ mod tests {
         };
         let view = crate::row![
             picture("/a.png")
-                .least(50.0, 100.0)
+                .min_size(50.0, 100.0)
                 .radius(25.0)
                 .scale(0.5)
                 .filter(filter)
@@ -2360,9 +2360,9 @@ mod tests {
         let view = crate::row![
             icon("go-next-symbolic", 16.0),
             empty()
-                .fill(Paint::Current(0.1))
-                .pressed_fill(Paint::Current(0.2))
-                .border(1.0, Paint::Current(0.5)),
+                .background(Paint::Foreground(0.1))
+                .pressed_background(Paint::Foreground(0.2))
+                .border(1.0, Paint::Foreground(0.5)),
             crate::column![icon("go-up-symbolic", 16.0)].foreground(blue),
             icon("go-down-symbolic", 16.0).color(blue),
         ]
@@ -2408,8 +2408,8 @@ mod tests {
             stack(
                 shown,
                 [
-                    empty().key(1).fill([1.0, 0.0, 0.0, 1.0]),
-                    empty().key(2).fill([0.0, 0.0, 1.0, 1.0]),
+                    empty().key(1).background([1.0, 0.0, 0.0, 1.0]),
+                    empty().key(2).background([0.0, 0.0, 1.0, 1.0]),
                 ],
             )
         };
@@ -2459,7 +2459,7 @@ mod tests {
             brightness: 0.7,
             saturation: 1.0,
         };
-        let mut canvas = Canvas::new(empty().least(10.0, 10.0).pressed_filter(darker));
+        let mut canvas = Canvas::new(empty().min_size(10.0, 10.0).pressed_filter(darker));
         let filter = |canvas: &Canvas, edits: &[Edit]| {
             let drawn = group_of(&canvas.root);
             edits.iter().find_map(|edit| match edit {
@@ -2473,7 +2473,7 @@ mod tests {
         let edits = canvas.draw(None);
         assert_eq!(filter(&canvas, &edits), Some(None));
         canvas.root.touched.pressed = true;
-        let edits = canvas.draw(Some(empty().least(10.0, 10.0).pressed_filter(darker)));
+        let edits = canvas.draw(Some(empty().min_size(10.0, 10.0).pressed_filter(darker)));
         assert_eq!(filter(&canvas, &edits), Some(Some(darker)));
     }
 
@@ -2482,11 +2482,11 @@ mod tests {
         let button = |x: f32| {
             crate::overlay![
                 empty()
-                    .least(20.0, 20.0)
-                    .sinks()
-                    .margin(Sides {
+                    .min_size(20.0, 20.0)
+                    .press_scale()
+                    .margin(Insets {
                         left: x,
-                        ..Sides::default()
+                        ..Insets::default()
                     })
                     .align(Align::Start, Align::Start)
             ]
@@ -2521,14 +2521,14 @@ mod tests {
     fn a_view_drawn_at_a_point_stays_there_laid_out_elsewhere_and_glides_back_from_there() {
         let tile = |left: f32, at: Option<(f32, f32)>| {
             let tile = empty()
-                .least(20.0, 20.0)
-                .margin(Sides {
+                .min_size(20.0, 20.0)
+                .margin(Insets {
                     left,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .align(Align::Start, Align::Start);
             crate::overlay![match at {
-                Some((x, y)) => tile.drawn_at(x, y),
+                Some((x, y)) => tile.position(x, y),
                 None => tile.animate(Spring::QUICK),
             }]
         };
@@ -2556,7 +2556,7 @@ mod tests {
 
     #[test]
     fn a_pulsing_view_fades_down_and_up_on_and_on_and_back_once_it_stops() {
-        let symbol = |pulsing| empty().least(10.0, 10.0).opacity(0.5).pulses(pulsing);
+        let symbol = |pulsing| empty().min_size(10.0, 10.0).opacity(0.5).pulses(pulsing);
         let mut canvas = Canvas::new(symbol(true));
         let edits = animations(&canvas.draw(None));
         assert!(
@@ -2588,7 +2588,7 @@ mod tests {
 
     #[test]
     fn an_animated_view_glides_to_its_new_fill() {
-        let tinted = |color| empty().animate(Spring::QUICK).fill(color);
+        let tinted = |color| empty().animate(Spring::QUICK).background(color);
         let mut canvas = Canvas::new(tinted([1.0, 0.0, 0.0, 1.0]));
         assert_eq!(animations(&canvas.draw(None)), []);
         let edits = canvas.draw(Some(tinted([0.0, 1.0, 0.0, 1.0])));
@@ -2610,7 +2610,7 @@ mod tests {
     #[test]
     fn a_line_wider_than_its_marquee_slides_to_its_end_and_back_and_one_that_fits_stays() {
         let line =
-            |width| marquee(empty().least(width, 10.0), 120.0).align(Align::Start, Align::Start);
+            |width| marquee(empty().min_size(width, 10.0), 120.0).align(Align::Start, Align::Start);
         let mut canvas = Canvas::new(line(300.0));
         let edits = canvas.draw(None);
         let (cut, slid) = (group_of(&canvas.root), group_of(&canvas.root.children[0]));
@@ -2655,9 +2655,9 @@ mod tests {
     fn a_fill_recoloured_glides_to_its_colour_and_takes_its_size_at_once() {
         let tint = |width, color| {
             empty()
-                .least(width, 10.0)
-                .fill(color)
-                .recolors(Spring::SMOOTH)
+                .min_size(width, 10.0)
+                .background(color)
+                .color_transition(Spring::SMOOTH)
                 .align(Align::Start, Align::Start)
         };
         let mut canvas = Canvas::new(tint(20.0, [1.0, 0.0, 0.0, 1.0]));
@@ -2694,8 +2694,8 @@ mod tests {
         }; 3];
         let bar = |height, waving| {
             let bar = empty()
-                .least(4.0, height)
-                .fill([1.0; 4])
+                .min_size(4.0, height)
+                .background([1.0; 4])
                 .align(Align::Start, Align::Start);
             if waving { bar.waving(6.0, sines) } else { bar }
         };
@@ -2737,9 +2737,9 @@ mod tests {
     #[test]
     fn a_view_leaps_from_where_it_rests_until_it_lands_or_comes_down() {
         let icon = |leaps: Option<u32>| {
-            let view = empty().least(10.0, 10.0).offset(3.0, 4.0);
+            let view = empty().min_size(10.0, 10.0).offset(3.0, 4.0);
             match leaps {
-                Some(leaps) => view.leaping(19.0, 0.7, leaps),
+                Some(leaps) => view.bounce(19.0, 0.7, leaps),
                 None => view,
             }
         };
@@ -2796,7 +2796,7 @@ mod tests {
         };
         let clock = |width: f32, driven: bool, refusals: u32| {
             let view = empty()
-                .least(width, 10.0)
+                .min_size(width, 10.0)
                 .offset(3.0, 4.0)
                 .align(Align::Start, Align::Start)
                 .refused(refusals);
@@ -2883,7 +2883,12 @@ mod tests {
 
     #[test]
     fn a_view_refused_again_shakes_about_where_it_is_and_not_as_it_first_shows() {
-        let field = |refusals| empty().least(10.0, 10.0).offset(3.0, 4.0).refused(refusals);
+        let field = |refusals| {
+            empty()
+                .min_size(10.0, 10.0)
+                .offset(3.0, 4.0)
+                .refused(refusals)
+        };
         let mut canvas = Canvas::new(field(2));
         assert_eq!(animations(&canvas.draw(None)), []);
         let edits = canvas.draw(Some(field(3)));
@@ -2919,7 +2924,7 @@ mod tests {
 
     #[test]
     fn a_view_arriving_scaled_shrinks_about_its_middle_to_its_size() {
-        let icon = |arrival| empty().least(10.0, 10.0).arrives_scaled(2.0, arrival);
+        let icon = |arrival| empty().min_size(10.0, 10.0).enter_scaled(2.0, arrival);
         let mut canvas = Canvas::new(icon(1));
         let edits = canvas.draw(None);
         let grown = edits.iter().find_map(|edit| match edit {
@@ -2959,10 +2964,10 @@ mod tests {
     fn a_view_arrives_from_a_point_each_time_its_arrival_changes() {
         let tile = |arrival| {
             empty()
-                .least(10.0, 10.0)
+                .min_size(10.0, 10.0)
                 .offset(3.0, 4.0)
                 .animate(Spring::SWIFT)
-                .arrives_from(40.0, -20.0, arrival)
+                .enter_from(40.0, -20.0, arrival)
         };
         let moved_from = |edits: &[Edit], node| {
             edits.iter().find_map(|edit| match edit {
@@ -2997,10 +3002,10 @@ mod tests {
             crate::column![
                 empty()
                     .key(1)
-                    .least(10.0, 10.0)
+                    .min_size(10.0, 10.0)
                     .animate(Spring::SWIFT)
-                    .fill([1.0; 4]),
-                empty().key(2).least(10.0, 10.0).fill([1.0; 4]),
+                    .background([1.0; 4]),
+                empty().key(2).min_size(10.0, 10.0).background([1.0; 4]),
             ]
         };
         let mut canvas = Canvas::new(both().into());
@@ -3010,7 +3015,7 @@ mod tests {
             group_of(&canvas.root.children[1]),
         );
         let edits = canvas.draw(Some(
-            crate::column![empty().key(2).least(10.0, 10.0).fill([1.0; 4])].into(),
+            crate::column![empty().key(2).min_size(10.0, 10.0).background([1.0; 4])].into(),
         ));
         let faded = animations(&edits);
         assert!(
@@ -3037,10 +3042,10 @@ mod tests {
     }
 
     fn folding(key: u32) -> View<()> {
-        crate::overlay![empty().least(10.0, 10.0).fill([1.0; 4])]
+        crate::overlay![empty().min_size(10.0, 10.0).background([1.0; 4])]
             .key(key)
             .clip()
-            .folds()
+            .collapse_transition()
             .animate(Spring::SWIFT)
     }
 
@@ -3181,7 +3186,7 @@ mod tests {
                 crate::view::Axis::Down,
                 column(keys.iter().map(|&key| folding(key))),
             )
-            .grows_to(f32::INFINITY)
+            .max_content_size(f32::INFINITY)
             .animate(Spring::SWIFT)
         };
         let mut canvas = Canvas::new(crate::column![list(&[1, 2, 3])].into());
@@ -3206,7 +3211,7 @@ mod tests {
         let rows = || {
             crate::view::scroll(
                 crate::view::Axis::Down,
-                column((0..50).map(|row: u32| empty().least(0.0, 20.0).key(row))),
+                column((0..50).map(|row: u32| empty().min_size(0.0, 20.0).key(row))),
             )
             .into()
         };
@@ -3277,7 +3282,7 @@ mod tests {
         let mut canvas = Canvas::new(
             View::from(crate::view::scroll(
                 crate::view::Axis::Across,
-                empty().least(240.0, 0.0),
+                empty().min_size(240.0, 0.0),
             ))
             .bar_ends(20.0, 10.0),
         );
@@ -3295,16 +3300,15 @@ mod tests {
 
     #[test]
     fn what_is_in_a_transition_glides_to_its_new_place_each_time_it_is_another() {
-        let laid =
-            |transition: u32, left: f32| -> View<()> {
-                crate::overlay![empty().key(1).fill([1.0, 0.0, 0.0, 1.0]).margin(
-                    crate::view::Sides {
-                        left,
-                        ..crate::view::Sides::default()
-                    }
-                )]
-                .transition(Spring::QUICK, transition)
-            };
+        let laid = |transition: u32, left: f32| -> View<()> {
+            crate::overlay![empty().key(1).background([1.0, 0.0, 0.0, 1.0]).margin(
+                crate::view::Insets {
+                    left,
+                    ..crate::view::Insets::default()
+                }
+            )]
+            .transition(Spring::QUICK, transition)
+        };
         let mut canvas = Canvas::new(laid(0, 0.0));
         canvas.draw(None);
         let moved = group_of(&canvas.root.children[0]);
@@ -3373,8 +3377,8 @@ mod tests {
             stack(
                 shown,
                 [
-                    empty().key(1).fill([1.0, 0.0, 0.0, 1.0]),
-                    empty().key(2).fill([0.0, 0.0, 1.0, 1.0]).opacity(0.5),
+                    empty().key(1).background([1.0, 0.0, 0.0, 1.0]),
+                    empty().key(2).background([0.0, 0.0, 1.0, 1.0]).opacity(0.5),
                 ],
             )
             .crossfade(Spring::SWIFT)
@@ -3427,8 +3431,8 @@ mod tests {
         canvas.draw(None);
         let edits = canvas.draw(Some(
             crate::column![
-                label("Kept").key(1).fill([0.0, 1.0, 0.0, 1.0]),
-                empty().key(2).fill([0.0, 0.0, 1.0, 1.0]),
+                label("Kept").key(1).background([0.0, 1.0, 0.0, 1.0]),
+                empty().key(2).background([0.0, 0.0, 1.0, 1.0]),
             ]
             .into(),
         ));
@@ -3451,7 +3455,7 @@ mod tests {
             })
             .collect();
         let edits = canvas.draw(Some(
-            crate::column![empty().key(2).fill([0.0, 0.0, 1.0, 1.0])].into(),
+            crate::column![empty().key(2).background([0.0, 0.0, 1.0, 1.0])].into(),
         ));
         let destroyed: Vec<NodeId> = edits
             .iter()
@@ -3525,7 +3529,7 @@ mod tests {
             if shadowed {
                 card.dialog()
             } else {
-                card.fill([1.0; 4])
+                card.background([1.0; 4])
             }
         };
         let mut canvas = Canvas::new(card(true));
@@ -3540,15 +3544,15 @@ mod tests {
     #[test]
     fn a_view_taking_another_shape_on_a_narrow_surface_stays_whole_on_the_canvas() {
         let sheet = || -> View<()> {
-            let answers = crate::view::by_width(300.0, label("Narrow"), label("Wide"));
+            let answers = crate::view::responsive(300.0, label("Narrow"), label("Wide"));
             crate::overlay![crate::column![
                 label("Asked").key("asked"),
                 answers.key("answers")
             ]]
             .radius(15.0)
             .clip()
-            .fill([1.0, 1.0, 1.0, 1.0])
-            .narrower(300.0, empty().radius(20.0).clip().dialog())
+            .background([1.0, 1.0, 1.0, 1.0])
+            .below_width(300.0, empty().radius(20.0).clip().dialog())
         };
         let mut canvas = Canvas::new(sheet());
         let mut tree = Tree::<()>::default();

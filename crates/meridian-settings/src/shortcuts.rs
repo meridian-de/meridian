@@ -4,7 +4,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Keystroke, Keysym, Modifiers, Sender, Sides, View, accelerator, action_row, boxed_list,
+    Align, Insets, Keystroke, Keysym, Modifiers, Sender, View, accelerator, action_row, boxed_list,
     column, dialog, entry, entry_row, form_dialog, icon, label, preferences_group,
     preferences_groups, preferences_page, row,
 };
@@ -650,7 +650,7 @@ impl Shortcuts {
             reset.on_press(Shown::Shortcuts(Message::Reset))
         } else {
             reset
-                .sensitive(false)
+                .enabled(false)
                 .opacity(meridian_toolkit::style::DISABLED)
         };
         let mut buttons = vec![reset.key("reset")];
@@ -671,24 +671,24 @@ impl Shortcuts {
             label(self.title_of(recording.target))
                 .font(STATUS_TITLE_FONT)
                 .wrap()
-                .centred()
-                .margin(Sides {
+                .centered()
+                .margin(Insets {
                     top: 12.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .key("title"),
-            label(description).wrap().centred().key("description"),
+            label(description).wrap().centered().key("description"),
             row(buttons)
                 .spacing(12.0)
                 .align(Align::Center, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     top: 14.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .key("buttons"),
         ]
         .spacing(12.0)
-        .margin(Sides {
+        .margin(Insets {
             top: 20.0,
             right: 18.0,
             bottom: 24.0,
@@ -718,7 +718,7 @@ impl Shortcuts {
                 })
                 .align(Align::Fill, Align::Center);
             let field = if id == "name" {
-                field.take_focus("name")
+                field.focus_on_show("name")
             } else {
                 field
             };
@@ -747,7 +747,7 @@ impl Shortcuts {
                 ],
             )],
         )])
-        .grows_to(ui.dialog_room());
+        .max_content_size(ui.dialog_room());
         form_dialog(
             title,
             DIALOG_WIDTH,

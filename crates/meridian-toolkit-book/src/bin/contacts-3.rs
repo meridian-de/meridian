@@ -1,8 +1,8 @@
 // ANCHOR: all
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{
-    About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Page,
-    Program, Sender, Sides, Surface, View, WindowOptions, action_row, avatar, boxed_list, button,
+    About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
+    Page, Program, Sender, Surface, View, WindowOptions, action_row, avatar, boxed_list, button,
     column, entry, entry_row, icon_button, index_bar, overlay, preferences_group,
     preferences_groups, scroll, status_page,
 };
@@ -158,7 +158,7 @@ impl AddressBook {
             preferences_group(letter.clone(), "", None, [boxed_list(false, None, rows)]).key(letter)
         }))
         .spacing(18.0)
-        .margin(Sides {
+        .margin(Insets {
             top: 0.0,
             right: INDEX_ROOM,
             bottom: 12.0,
@@ -219,7 +219,7 @@ impl Draft {
             let input = entry(text).on_input(move |text| Message::Typed(field, text));
             // A new form starts with the name to type.
             let input = if field == Field::Name {
-                input.take_focus("name")
+                input.focus_on_show("name")
             } else {
                 input
             };
@@ -245,7 +245,7 @@ impl Draft {
         let save = button("Save")
             .suggested()
             .on_press(Message::Save)
-            .sensitive(!self.name.trim().is_empty());
+            .enabled(!self.name.trim().is_empty());
         let page = Page::scrolled(preferences_groups([boxed_list(false, None, rows)])).title(title);
         let page = if narrow {
             page

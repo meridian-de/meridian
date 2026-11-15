@@ -8,7 +8,7 @@ use std::{collections::VecDeque, fmt::Write};
 use glib::Variant;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, HEADING_FONT, SMALL_FONT, Sides, View, column, empty, grid, label, overlay, row,
+    Align, HEADING_FONT, Insets, SMALL_FONT, View, column, empty, grid, label, overlay, row,
     style::{Color, Readings, Style, alpha},
 };
 
@@ -203,7 +203,7 @@ pub fn readout<M: 'static>(
                     height,
                     resource.color(&style.readings),
                 )
-                .least(width, height)
+                .min_size(width, height)
                 .align(Align::Start, Align::Center)
             } else {
                 label(panel_text(resource, latest))
@@ -247,14 +247,14 @@ pub fn tile<M: 'static>(choice: &Choice, history: &VecDeque<Sample>, size: f32) 
             resource.color(&Readings::DARK),
         )
     });
-    overlay![column(graphs).spacing(TILE_SPACING).margin(Sides {
+    overlay![column(graphs).spacing(TILE_SPACING).margin(Insets {
         top: above,
         right: beside,
         bottom: above,
         left: beside,
     })]
-    .least(size, size)
-    .fill(TILE)
+    .min_size(size, size)
+    .background(TILE)
     .radius(size * TILE_ROUNDING)
     .clip()
 }
@@ -284,7 +284,7 @@ pub fn tile_name(choice: &Choice, history: &VecDeque<Sample>) -> String {
 /// and how busy each core is; nothing until there is a reading.
 pub fn card<M: 'static>(style: &Style, history: &VecDeque<Sample>) -> View<M> {
     let Some(latest) = history.back() else {
-        return empty().least(CARD_WIDTH, 0.0);
+        return empty().min_size(CARD_WIDTH, 0.0);
     };
     let there: Vec<Resource> = ON_CARD
         .into_iter()
@@ -302,7 +302,7 @@ pub fn card<M: 'static>(style: &Style, history: &VecDeque<Sample>) -> View<M> {
     grid(sections)
         .grid_spacing(CARD_COLUMN_SPACING, CARD_ROW_SPACING)
         .grid_homogeneous(true, false)
-        .least(CARD_WIDTH, 0.0)
+        .min_size(CARD_WIDTH, 0.0)
         .into()
 }
 
@@ -344,12 +344,12 @@ fn cores<M: 'static>(shares: &[f64], color: Color) -> View<M> {
         let filled = CORES_HEIGHT * share.clamp(0.0, 1.0) as f32;
         overlay![
             empty()
-                .least(0.0, filled)
-                .fill(color)
+                .min_size(0.0, filled)
+                .background(color)
                 .align(Align::Fill, Align::End)
         ]
-        .least(0.0, CORES_HEIGHT)
-        .fill(alpha(color, CORES_TRACK_ALPHA))
+        .min_size(0.0, CORES_HEIGHT)
+        .background(alpha(color, CORES_TRACK_ALPHA))
         .radius(CORES_RADIUS)
         .clip()
     });

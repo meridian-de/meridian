@@ -8,8 +8,8 @@ use meridian_toolkit::Widget;
 use std::{rc::Rc, time::Duration};
 
 use meridian_toolkit::{
-    Anchor, App, Component, Context, DragPhase, KeyboardInteractivity, Layer, LayerOptions, Sender,
-    Sides, Spring, Surface, Timer, column, layer,
+    Anchor, App, Component, Context, DragPhase, Insets, KeyboardInteractivity, Layer, LayerOptions,
+    Sender, Spring, Surface, Timer, column, layer,
 };
 
 use crate::{
@@ -22,7 +22,7 @@ const STAYS_MSEC: u32 = 5000;
 const MOST: usize = 3;
 const WIDTH: f32 = 360.0;
 const SPACING: f32 = 8.0;
-const ROOM: Sides = Sides {
+const ROOM: Insets = Insets {
     top: 16.0,
     right: 24.0,
     bottom: 16.0,
@@ -248,13 +248,13 @@ impl Component for Showing {
                 ..Shown::default()
             };
             notice::view(style, &shown.notice, drawn, width, &heard)
-                .least(width, 0.0)
-                .most_across(width)
+                .min_size(width, 0.0)
+                .max_width(width)
                 .on_pointer(move |at| Message::Pointed(id, at.is_some()))
-                .solid()
+                .input_region()
                 .key(id)
                 .animate(SLIDE)
-                .arrives_from(width + EDGE, 0.0, id)
+                .enter_from(width + EDGE, 0.0, id)
         });
         // The keyboard only while one can be answered, for its field.
         let keyboard = if self.shown.iter().any(|shown| shown.notice.reply.is_some()) {

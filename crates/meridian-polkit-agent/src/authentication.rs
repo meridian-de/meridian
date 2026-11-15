@@ -10,7 +10,7 @@ use std::{
 
 use gio::DBusMethodInvocation;
 use meridian_i18n::{gettext, gettext_f};
-use meridian_toolkit::{Secret, Sides, View, avatar, boxed_list, column, combo_row, paint};
+use meridian_toolkit::{Insets, Secret, View, avatar, boxed_list, column, combo_row, paint};
 use nix::unistd::{Uid, User};
 
 use crate::{
@@ -270,9 +270,9 @@ impl Card for Authentication {
         if let [name] = &self.names[..] {
             card.push(
                 avatar(AVATAR, name, None)
-                    .margin(Sides {
+                    .margin(Insets {
                         top: SPACING,
-                        ..Sides::default()
+                        ..Insets::default()
                     })
                     .key("avatar"),
             );
@@ -308,9 +308,9 @@ impl Card for Authentication {
         ));
         card.push(
             boxed_list(true, Some(LIST_RADIUS), rows)
-                .margin(Sides {
+                .margin(Insets {
                     top: SPACING,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .key("rows"),
         );

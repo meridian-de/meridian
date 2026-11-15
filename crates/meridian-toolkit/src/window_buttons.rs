@@ -9,7 +9,7 @@ use crate::i18n::gettext;
 use crate::paint;
 use crate::preferences::WindowButton;
 use crate::surface::WindowState;
-use crate::view::{Align, Paint, Sides, View, WindowControl, icon, row};
+use crate::view::{Align, Insets, Paint, View, WindowControl, icon, row};
 
 /// The window's `buttons` in a row as the session orders them, closing it
 /// telling `close`. Maximize shows restoring while the window is
@@ -34,13 +34,13 @@ pub fn window_buttons<M: Clone>(
             WindowButton::Close => ("window-close-symbolic", gettext("Close")),
         };
         let circle = crate::overlay![icon(name, SYMBOL).align(Align::Center, Align::Center)]
-            .least(CIRCLE, CIRCLE)
+            .min_size(CIRCLE, CIRCLE)
             .radius(CIRCLE / 2.0)
-            .foreground(Paint::Current(at_rest))
-            .hovered_foreground(Paint::Current(1.0))
-            .fill(Paint::Current(FILL))
-            .border(1.0, Paint::Current(RIM))
-            .reach(Sides {
+            .foreground(Paint::Foreground(at_rest))
+            .hover_foreground(Paint::Foreground(1.0))
+            .background(Paint::Foreground(FILL))
+            .border(1.0, Paint::Foreground(RIM))
+            .hit_slop(Insets {
                 top: (ROW - CIRCLE) / 2.0,
                 right: REACH_ACROSS,
                 bottom: (ROW - CIRCLE) / 2.0,
@@ -53,15 +53,15 @@ pub fn window_buttons<M: Clone>(
             WindowButton::Minimize => circle.on_press_window(WindowControl::Minimize),
             WindowButton::Maximize => circle.on_press_window(WindowControl::Maximize),
             WindowButton::Close => circle
-                .hovered_fill(paint::DESTRUCTIVE)
-                .pressed_fill(paint::DESTRUCTIVE)
-                .hovered_foreground(paint::ON_DESTRUCTIVE)
+                .hover_background(paint::DESTRUCTIVE)
+                .pressed_background(paint::DESTRUCTIVE)
+                .hover_foreground(paint::ON_DESTRUCTIVE)
                 .on_press(close.clone()),
         }
     });
     row(circles)
         .spacing(SPACING)
-        .spills()
-        .least(0.0, ROW)
+        .input_overflow()
+        .min_size(0.0, ROW)
         .into()
 }

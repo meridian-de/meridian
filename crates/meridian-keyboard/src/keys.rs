@@ -33,7 +33,7 @@ use std::{
 
 use meridian_control::{Follower, Layouts};
 use meridian_toolkit::{
-    Component, Context, Display, Drag, Feel, Output, Phase, Placed as PopoverPlaced, Sender,
+    Component, Context, Display, Drag, Haptic, Output, Phase, Placed as PopoverPlaced, Sender,
     Spring, Surface, Timer, Touch, View, grid, layer, overlay, row, stack,
     style::{Choices, Style},
 };
@@ -686,7 +686,7 @@ impl Keys {
         overlay![keys, ..self.trail(style)]
             .expand(true, true)
             .on_touch(|touch| Some(Message::Finger(touch)))
-            .feels_touch(|touch| (touch.phase == Phase::Down).then_some(Feel::Key))
+            .touch_haptic(|touch| (touch.phase == Phase::Down).then_some(Haptic::Key))
     }
 
     fn body(&self, style: &Style, display: &Output, row_height: f32) -> View<Message> {
@@ -699,7 +699,7 @@ impl Keys {
         };
         let pages = self
             .pages(style, row_height)
-            .least(width, row_height * rows)
+            .min_size(width, row_height * rows)
             .expand(expand, false);
         let keys = if self.mode == Mode::OneHanded {
             let side = self.side_view();

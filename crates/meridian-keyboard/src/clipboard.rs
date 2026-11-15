@@ -10,7 +10,7 @@ use std::{
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Axis, Sender, Sides, View, column, empty, grid, label, overlay, scroll,
+    Align, Axis, Insets, Sender, View, column, empty, grid, label, overlay, scroll,
 };
 
 use crate::keys::{KEY_MARGIN, KEY_RADIUS, Message, font};
@@ -22,7 +22,7 @@ const INTERFACE: &str = "org.meridian.ClipboardHistory";
 const SHOWN_CHARS: usize = 300;
 const SHOWN_LINES: usize = 2;
 const ENTRY_HEIGHT: f32 = 44.0;
-const ENTRY_PADDING: Sides = Sides {
+const ENTRY_PADDING: Insets = Insets {
     top: 8.0,
     right: 12.0,
     bottom: 8.0,
@@ -102,13 +102,13 @@ impl ClipboardPage {
                 overlay![
                     label(shown)
                         .font(font(15))
-                        .lines(SHOWN_LINES)
+                        .max_lines(SHOWN_LINES)
                         .ellipsize()
                         .margin(ENTRY_PADDING)
                         .align(Align::Fill, Align::Center)
                 ]
-                .least(0.0, ENTRY_HEIGHT)
-                .margin(Sides::all(KEY_MARGIN))
+                .min_size(0.0, ENTRY_HEIGHT)
+                .margin(Insets::all(KEY_MARGIN))
                 .radius(KEY_RADIUS)
                 .control(true)
                 .on_press(Message::Paste(text.clone()))
@@ -122,7 +122,7 @@ impl ClipboardPage {
                 .font(font(15))
                 .align(Align::Center, Align::Center)
         ]
-        .margin(Sides::all(KEY_MARGIN))
+        .margin(Insets::all(KEY_MARGIN))
         .radius(KEY_RADIUS)
         .control(true)
         .on_press(Message::ClearClipboard);
@@ -135,7 +135,7 @@ impl ClipboardPage {
             last.cell(34, 0, 6, 1),
         ])
         .grid_homogeneous(true, true)
-        .least(0.0, row_height);
+        .min_size(0.0, row_height);
         column![place, bar].into()
     }
 }

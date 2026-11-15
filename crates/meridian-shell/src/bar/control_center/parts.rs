@@ -4,7 +4,7 @@
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Axis, Sides, Spring, View, column, icon, label, overlay, row, scroll, style::Style,
+    Align, Axis, Insets, Spring, View, column, icon, label, overlay, row, scroll, style::Style,
 };
 
 const CIRCLE: f32 = 34.0;
@@ -18,7 +18,7 @@ const HEADING_SPACING: f32 = 10.0;
 /// The most a page's list grows to before it scrolls.
 const LIST_HEIGHT: f32 = 364.0;
 const HEADING: f32 = 23.0;
-const HEADING_PADDING: Sides = Sides {
+const HEADING_PADDING: Insets = Insets {
     top: 9.0,
     right: 10.0,
     bottom: 2.0,
@@ -34,7 +34,7 @@ const CHOICES_SPACING: f32 = 4.0;
 const CHOSEN: Spring = Spring::SWIFT;
 pub(super) fn circle<M: Clone + 'static>(name: &str, tooltip: String, pressed: M) -> View<M> {
     overlay![icon(name, CIRCLE_SYMBOL).align(Align::Center, Align::Center)]
-        .least(CIRCLE, CIRCLE)
+        .min_size(CIRCLE, CIRCLE)
         .radius(CIRCLE / 2.0)
         .control(true)
         .tooltip(tooltip)
@@ -58,7 +58,7 @@ pub(super) fn top_face<M: Clone + 'static>(
     pressed: M,
 ) -> View<M> {
     let button = overlay![face.align(Align::Center, Align::Center)]
-        .least(TOP_BUTTON, TOP_BUTTON)
+        .min_size(TOP_BUTTON, TOP_BUTTON)
         .radius(TOP_BUTTON / 2.0);
     if backed {
         button.control(true)
@@ -88,7 +88,7 @@ pub(super) fn page<M: Clone + 'static>(
     heading.extend(end);
     column![
         row(heading).spacing(HEADING_SPACING),
-        scroll(Axis::Down, column(list).spacing(CHOICES_SPACING)).grows_to(LIST_HEIGHT),
+        scroll(Axis::Down, column(list).spacing(CHOICES_SPACING)).max_content_size(LIST_HEIGHT),
     ]
     .spacing(PAGE_SPACING)
     .into()
@@ -104,7 +104,7 @@ pub(super) fn heading<M: 'static>(text: &str, end: Option<View<M>>) -> View<M> {
             .align(Align::Start, Align::Center),
         ..end,
     ]
-    .least(0.0, HEADING)
+    .min_size(0.0, HEADING)
     .margin(HEADING_PADDING)
     .into()
 }
@@ -129,13 +129,13 @@ pub(super) fn choice<M: Clone + 'static>(
             .align(Align::Start, Align::Center)
             .into(),
     );
-    let choice = overlay![row(parts).spacing(CHOICE_SPACING).margin(Sides {
+    let choice = overlay![row(parts).spacing(CHOICE_SPACING).margin(Insets {
         top: 0.0,
         right: CHOICE_SIDES,
         bottom: 0.0,
         left: CHOICE_SIDES,
     })]
-    .least(0.0, CHOICE)
+    .min_size(0.0, CHOICE)
     .radius(CHOICE / 2.0);
     if checked && style.glass {
         choice.tile_on()

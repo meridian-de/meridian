@@ -11,7 +11,7 @@ use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
-    Align, Anchor, Axis, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Pose, Sides,
+    Align, Anchor, Axis, Insets, KeyboardInteractivity, Keysym, Layer, LayerOptions, Output, Pose,
     Surface, Swipe, View,
     canvas::{Driver, Point},
     column, empty, label, layer, overlay, row, scroll,
@@ -120,15 +120,15 @@ impl Bars {
         }
         let inside = self.card_inside();
         let half = |view: View<Message>| {
-            view.least(inside, 0.0)
-                .most_across(inside)
+            view.min_size(inside, 0.0)
+                .max_width(inside)
                 .align(Align::Start, Align::Fill)
         };
         // The tiles beside the header, level with its time, and the
         // notifications under it.
-        let under_header = Sides {
+        let under_header = Insets {
             top: self.header_room(&output.name),
-            ..Sides::default()
+            ..Insets::default()
         };
         let mut left = vec![notices];
         left.extend(tray);
@@ -140,16 +140,16 @@ impl Bars {
         .into()
     }
 
-    pub(super) fn under_header(&self, page: Page) -> Sides {
+    pub(super) fn under_header(&self, page: Page) -> Insets {
         let Some(output) = self.whole_on() else {
-            return Sides::default();
+            return Insets::default();
         };
         if page == Page::Card && Self::sideways(output) {
-            return Sides::default();
+            return Insets::default();
         }
-        Sides {
+        Insets {
             top: self.header_room(&output.name),
-            ..Sides::default()
+            ..Insets::default()
         }
     }
 
@@ -184,7 +184,7 @@ impl Bars {
             scroll(Axis::Across, row(icons).spacing(TOP_SPACING))
                 .key("tray")
                 .animate(GLIDE)
-                .margin(Sides {
+                .margin(Insets {
                     top: 0.0,
                     right: (corner - CARD_PADDING.right).max(0.0),
                     bottom: (corner - CARD_PADDING.bottom).max(0.0),
@@ -221,14 +221,14 @@ impl Bars {
         let bar = self.mobile_zone() as f32;
         let mut content = self
             .pages_view(style)
-            .margin(Sides {
+            .margin(Insets {
                 top: CARD_PADDING.top + bar,
                 ..CARD_PADDING
             })
             .align(Align::Fill, Align::Fill);
         if self.center.editing.on {
             content = content
-                .holds_presses()
+                .absorbs_presses()
                 .on_press_within(|x, y| Message::Center(Event::PressedAt(x, y)));
         }
         // As Meridian slides the sheet, what is on it stays where it is on

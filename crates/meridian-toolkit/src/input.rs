@@ -12,13 +12,13 @@ use meridian_canvas::{Curve, NodeId};
 use meridian_motion::{SPRING_LOADING, Spring};
 
 use crate::{
-    haptics::Feel,
+    haptics::Haptic,
     seat::Input,
     surface::Bounds,
     tree::{BAR_REST, Glide, Node, Place, Rest, Scrolled, Shown},
     view::{
-        Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Dropped, Finger, Lifting,
-        MakesIcon, Modifiers, Phase, Pulled, Swipe, Touch, WindowControl,
+        Axis, Cursor, Drag, DragData, DragPhase, DragPreview, DropData, DropEvent, DropPhase,
+        Finger, MakesIcon, Modifiers, Phase, Pulled, Swipe, Touch, WindowControl,
     },
 };
 
@@ -93,7 +93,7 @@ struct Press {
     at: (f32, f32),
     held: Held,
     since: Instant,
-    felt: Option<Feel>,
+    felt: Option<Haptic>,
     keys: Modifiers,
 }
 
@@ -101,7 +101,7 @@ struct Press {
 struct Springing {
     view: NodeId,
     opens: Option<Instant>,
-    carried: Carried,
+    carried: DragData,
 }
 
 #[derive(Debug, Default)]
@@ -117,14 +117,14 @@ pub(crate) struct Fingers {
     clicked: Option<(Instant, (f32, f32))>,
     tapped: Option<(NodeId, Instant, (f32, f32))>,
     pub(crate) asks: Vec<WindowAsk>,
-    pub(crate) felt: Vec<Feel>,
+    pub(crate) felt: Vec<Haptic>,
 }
 
 pub(crate) struct Lift<M> {
-    pub(crate) carried: Dropped,
+    pub(crate) carried: DropData,
     pub(crate) thrown_away: bool,
     pub(crate) icon: MakesIcon<M>,
-    pub(crate) lifting: Lifting,
+    pub(crate) lifting: DragPreview,
     pub(crate) ended: Option<M>,
     pub(crate) refused: Option<M>,
     pub(crate) turned_down: Rc<Cell<bool>>,
@@ -306,7 +306,7 @@ impl Fingers {
             Input::Secondary { .. }
             | Input::SecondaryUp { .. }
             | Input::Middle { .. }
-            | Input::Carried(_)
+            | Input::DragData(_)
             | Input::Focused(_)
             | Input::Key(_)
             | Input::Typing(_)
@@ -424,15 +424,15 @@ impl Fingers {
     pub(crate) fn carried<M>(
         &mut self,
         root: &Node<M>,
-        carry: &Carry,
+        carry: &DropEvent,
         now: Instant,
         told: &mut Vec<M>,
     ) -> bool {
         let resting = match carry.phase {
-            CarryPhase::Over => deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
+            DropPhase::Over => deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
                 node.handlers.spring_loaded.is_some()
             }),
-            CarryPhase::Left | CarryPhase::Dropped(_) => None,
+            DropPhase::Left | DropPhase::Dropped(_) => None,
         };
         self.springing = resting.map(|view| match self.springing.take() {
             Some(springing) if springing.view == view => Springing {
@@ -448,10 +448,10 @@ impl Fingers {
         let under = deepest(root, Frame::SURFACE, (carry.x, carry.y), &|node| {
             node.handlers.carried.is_some()
         });
-        let tell = |id: NodeId, phase: CarryPhase| {
+        let tell = |id: NodeId, phase: DropPhase| {
             let (node, _) = find(root, id, Frame::SURFACE)?;
             node.handlers.carried.as_ref().and_then(|carried| {
-                carried(Carry {
+                carried(DropEvent {
                     carried: carry.carried.clone(),
                     phase,
                     x: carry.x,
@@ -462,23 +462,23 @@ impl Fingers {
         let taking = self.taking.take();
         let stays = taking.filter(|&taking| Some(taking) == under);
         let left = match carry.phase {
-            CarryPhase::Over | CarryPhase::Dropped(_) => taking.filter(|_| stays.is_none()),
-            CarryPhase::Left => taking,
+            DropPhase::Over | DropPhase::Dropped(_) => taking.filter(|_| stays.is_none()),
+            DropPhase::Left => taking,
         };
         if let Some(left) = left {
-            told.extend(tell(left, CarryPhase::Left));
+            told.extend(tell(left, DropPhase::Left));
         }
         match &carry.phase {
-            CarryPhase::Over => {
-                let taken = under.and_then(|id| tell(id, CarryPhase::Over).map(|told| (id, told)));
+            DropPhase::Over => {
+                let taken = under.and_then(|id| tell(id, DropPhase::Over).map(|told| (id, told)));
                 self.taking = taken.as_ref().map(|(id, _)| *id);
                 told.extend(taken.map(|(_, taken)| taken));
             }
             // Only where it was taken.
-            CarryPhase::Dropped(text) => {
-                told.extend(stays.and_then(|id| tell(id, CarryPhase::Dropped(text.clone()))));
+            DropPhase::Dropped(text) => {
+                told.extend(stays.and_then(|id| tell(id, DropPhase::Dropped(text.clone()))));
             }
-            CarryPhase::Left => {}
+            DropPhase::Left => {}
         }
         self.taking.is_some()
     }
@@ -550,7 +550,7 @@ impl Fingers {
                 {
                     *done = true;
                     told.push(long_press.clone());
-                    self.felt.push(Feel::Press);
+                    self.felt.push(Haptic::Press);
                 }
             }
         }
@@ -1212,7 +1212,7 @@ fn touched<M>(root: &Node<M>, press: &Press, phase: Phase, told: &mut Vec<M>) {
     }
 }
 
-fn felt_touch<M>(root: &Node<M>, press: &mut Press, phase: Phase, felt: &mut Vec<Feel>) {
+fn felt_touch<M>(root: &Node<M>, press: &mut Press, phase: Phase, felt: &mut Vec<Haptic>) {
     let Some((node, touch)) = touch_of(root, press, phase) else {
         return;
     };
@@ -1296,7 +1296,7 @@ fn moved<M>(
     at: Instant,
     now: Instant,
     told: &mut Vec<M>,
-    felt: &mut Vec<Feel>,
+    felt: &mut Vec<Haptic>,
 ) -> Option<Away<M>> {
     if press.held == Held::Touch {
         touched(root, press, Phase::Moved, told);
@@ -1369,7 +1369,7 @@ fn moved<M>(
                     carried: carries.carried.clone(),
                     thrown_away: carries.thrown_away,
                     icon: Rc::clone(&carries.icon),
-                    lifting: Lifting {
+                    lifting: DragPreview {
                         taken: false,
                         from: frame.local(press.from).unwrap_or_default(),
                         size: (node.place.width, node.place.height),
@@ -1564,7 +1564,7 @@ fn ended<M: Clone>(
     at: Instant,
     now: Instant,
     told: &mut Vec<M>,
-    felt: &mut Vec<Feel>,
+    felt: &mut Vec<Haptic>,
 ) {
     if let Held::Thumb { scroll, .. } = press.held {
         if let Some(scrolled) = scrolled(root, scroll) {
@@ -1826,8 +1826,9 @@ mod tests {
         tree::Node,
         tree::Shown,
         view::{
-            Align, Axis, Carried, Carry, CarryPhase, Cursor, Drag, DragPhase, Finger, Phase,
-            Pulled, Swipe, Touch, View, empty, label, lazy_grid, pages, row, scroll, themed_icon,
+            Align, Axis, Cursor, Drag, DragData, DragPhase, DropEvent, DropPhase, Finger, Phase,
+            Pulled, Swipe, Touch, View, carousel, empty, label, lazy_grid, row, scroll,
+            themed_icon,
         },
     };
 
@@ -1888,8 +1889,8 @@ mod tests {
                 &mut lifts,
             );
             let texts = lifts.into_iter().filter_map(|lift| match lift.carried {
-                crate::view::Dropped::Text(text) => Some(text),
-                crate::view::Dropped::Files(_) => None,
+                crate::view::DropData::Text(text) => Some(text),
+                crate::view::DropData::Files(_) => None,
             });
             (told, texts.collect())
         }
@@ -1910,8 +1911,8 @@ mod tests {
 
     fn two() -> View<Told> {
         crate::row![
-            empty().least(100.0, 100.0).on_press(Told::Pressed(1)),
-            empty().least(100.0, 100.0).on_press(Told::Pressed(2)),
+            empty().min_size(100.0, 100.0).on_press(Told::Pressed(1)),
+            empty().min_size(100.0, 100.0).on_press(Told::Pressed(2)),
         ]
         .into()
     }
@@ -1952,8 +1953,8 @@ mod tests {
     #[test]
     fn what_the_pointer_left_is_no_longer_marked_under_it() {
         let nested = |press: u8| {
-            crate::row![empty().least(50.0, 50.0).on_press(Told::Pressed(press))]
-                .least(100.0, 100.0)
+            crate::row![empty().min_size(50.0, 50.0).on_press(Told::Pressed(press))]
+                .min_size(100.0, 100.0)
         };
         let mut surface = Surface::new(crate::row![nested(1), nested(2)].into());
         let hovered = |surface: &Surface| -> Vec<bool> {
@@ -2064,7 +2065,7 @@ mod tests {
     fn a_press_tells_the_modifiers_held_as_it_came_down() {
         let mut surface = Surface::new(
             empty()
-                .least(200.0, 100.0)
+                .min_size(200.0, 100.0)
                 .on_press_with(|keys| Told::Pressed(u8::from(keys.control))),
         );
         let control = Modifiers {
@@ -2169,13 +2170,14 @@ mod tests {
                 .align(Align::Start, Align::Start)
                 .on_press(Told::Pressed(1))
         };
-        let mut surface = Surface::new(crate::row![empty().least(20.0, 40.0), tile()].into());
+        let mut surface = Surface::new(crate::row![empty().min_size(20.0, 40.0), tile()].into());
         assert_eq!(clicked(&mut surface, 30.0, 10.0), [Told::Pressed(1)]);
         assert_eq!(
             surface.fingers.asks,
             [WindowAsk::LaunchFrom([22.0, 0.0, 24.0, 24.0])]
         );
-        let mut still = Surface::new(crate::row![empty().least(20.0, 40.0), label("Text")].into());
+        let mut still =
+            Surface::new(crate::row![empty().min_size(20.0, 40.0), label("Text")].into());
         clicked(&mut still, 30.0, 10.0);
         assert_eq!(still.fingers.asks, [], "asked for a view that does nothing");
     }
@@ -2184,23 +2186,25 @@ mod tests {
     fn a_view_drawn_past_one_that_spills_takes_presses_and_past_one_that_does_not_none() {
         let beside = || {
             empty()
-                .least(50.0, 100.0)
+                .min_size(50.0, 100.0)
                 .align(Align::Start, Align::Start)
                 .offset(100.0, 0.0)
                 .on_press(Told::Pressed(1))
         };
         let mut kept = Surface::new(
             crate::row![
-                crate::overlay![beside()].least(50.0, 100.0),
-                empty().least(150.0, 100.0),
+                crate::overlay![beside()].min_size(50.0, 100.0),
+                empty().min_size(150.0, 100.0),
             ]
             .into(),
         );
         assert_eq!(clicked(&mut kept, 120.0, 50.0), []);
         let mut spilling = Surface::new(
             crate::row![
-                crate::overlay![beside()].least(50.0, 100.0).spills(),
-                empty().least(150.0, 100.0),
+                crate::overlay![beside()]
+                    .min_size(50.0, 100.0)
+                    .input_overflow(),
+                empty().min_size(150.0, 100.0),
             ]
             .into(),
         );
@@ -2211,11 +2215,11 @@ mod tests {
     fn a_tooltip_goes_as_the_wheel_turns_its_view_away_from_a_pointer_at_rest() {
         let tile = || {
             empty()
-                .least(100.0, 100.0)
+                .min_size(100.0, 100.0)
                 .on_press(Told::Pressed(1))
                 .tooltip("tile")
         };
-        let mut surface = Surface::new(pages(Axis::Across, [tile(), tile()]).into());
+        let mut surface = Surface::new(carousel(Axis::Across, [tile(), tile()]).into());
         surface.take(&Input::Moved {
             by: Finger::Pointer,
             x: 50.0,
@@ -2239,9 +2243,12 @@ mod tests {
     #[test]
     fn pages_held_by_the_pointer_come_to_rest_when_it_is_taken_away() {
         let mut surface = Surface::new(
-            pages(
+            carousel(
                 Axis::Across,
-                [empty().least(100.0, 100.0), empty().least(100.0, 100.0)],
+                [
+                    empty().min_size(100.0, 100.0),
+                    empty().min_size(100.0, 100.0),
+                ],
             )
             .into(),
         );
@@ -2271,14 +2278,14 @@ mod tests {
             crate::row![
                 crate::overlay![
                     empty()
-                        .least(50.0, 100.0)
+                        .min_size(50.0, 100.0)
                         .align(Align::Start, Align::Start)
                         .offset(100.0, 0.0)
                         .on_touch(|touch| Some(Told::Touched(touch)))
                 ]
-                .least(50.0, 100.0)
-                .spills(),
-                empty().least(150.0, 100.0),
+                .min_size(50.0, 100.0)
+                .input_overflow(),
+                empty().min_size(150.0, 100.0),
             ]
             .into(),
         );
@@ -2294,9 +2301,9 @@ mod tests {
     #[test]
     fn what_is_inert_lets_a_press_through_to_what_is_under_it() {
         let mut surface = Surface::new(crate::overlay![
-            empty().least(100.0, 100.0).on_press(Told::Pressed(1)),
+            empty().min_size(100.0, 100.0).on_press(Told::Pressed(1)),
             empty()
-                .least(100.0, 100.0)
+                .min_size(100.0, 100.0)
                 .on_press(Told::Pressed(2))
                 .inert(),
         ]);
@@ -2306,9 +2313,9 @@ mod tests {
     #[test]
     fn pages_with_no_other_to_turn_to_leave_a_click_that_slips_to_what_it_is_on() {
         let mut surface = Surface::new(
-            pages(
+            carousel(
                 Axis::Across,
-                [empty().least(100.0, 100.0).on_press(Told::Pressed(1))],
+                [empty().min_size(100.0, 100.0).on_press(Told::Pressed(1))],
             )
             .into(),
         );
@@ -2338,12 +2345,12 @@ mod tests {
     fn the_pointer_looks_as_the_view_under_it_says_and_keeps_that_while_held() {
         let mut surface = Surface::new(
             crate::row![
-                empty().least(50.0, 100.0).cursor(Cursor::Crosshair),
+                empty().min_size(50.0, 100.0).cursor(Cursor::Crosshair),
                 empty()
-                    .least(50.0, 100.0)
+                    .min_size(50.0, 100.0)
                     .cursor(Cursor::Move)
                     .on_drag(Told::Dragged),
-                empty().least(50.0, 100.0),
+                empty().min_size(50.0, 100.0),
             ]
             .cursor(Cursor::Pointer)
             .into(),
@@ -2382,12 +2389,12 @@ mod tests {
             empty().expand(true, true).on_press(Told::Pressed(1)),
             crate::overlay![
                 empty()
-                    .least(20.0, 20.0)
+                    .min_size(20.0, 20.0)
                     .on_press(Told::Pressed(2))
                     .align(Align::Start, Align::Start)
             ]
-            .least(100.0, 100.0)
-            .solid()
+            .min_size(100.0, 100.0)
+            .input_region()
             .align(Align::Start, Align::Start),
         ]);
         surface.take(&down(10.0, 10.0));
@@ -2433,8 +2440,8 @@ mod tests {
     fn a_view_taking_the_wheel_is_told_whole_notches_a_touchpad_s_counted_as_far() {
         let mut surface = Surface::new(
             crate::row![
-                empty().least(100.0, 100.0).on_wheel(Told::Turned),
-                scroll(Axis::Down, empty().least(100.0, 400.0)),
+                empty().min_size(100.0, 100.0).on_wheel(Told::Turned),
+                scroll(Axis::Down, empty().min_size(100.0, 400.0)),
             ]
             .into(),
         );
@@ -2468,7 +2475,7 @@ mod tests {
         let mut surface = Surface::new(crate::overlay![
             empty().on_press(Told::Pressed(1)),
             empty()
-                .least(100.0, 100.0)
+                .min_size(100.0, 100.0)
                 .align(Align::End, Align::Start)
                 .scale(0.5)
                 .on_touch(|touch| Some(Told::Touched(touch))),
@@ -2500,8 +2507,8 @@ mod tests {
         };
         let mut surface = Surface::new(
             crate::row![
-                empty().least(50.0, 100.0),
-                empty().least(50.0, 100.0).on_pointer(Told::Pointed),
+                empty().min_size(50.0, 100.0),
+                empty().min_size(50.0, 100.0).on_pointer(Told::Pointed),
             ]
             .into(),
         );
@@ -2536,13 +2543,13 @@ mod tests {
     #[test]
     fn a_press_goes_to_what_is_drawn_under_it_in_content_starting_down_a_scroll_view() {
         let rows = crate::column![
-            empty().least(200.0, 40.0).on_press(Told::Pressed(1)),
-            empty().least(200.0, 40.0).on_press(Told::Pressed(2)),
-            empty().least(200.0, 400.0),
+            empty().min_size(200.0, 40.0).on_press(Told::Pressed(1)),
+            empty().min_size(200.0, 40.0).on_press(Told::Pressed(2)),
+            empty().min_size(200.0, 400.0),
         ]
-        .margin(crate::view::Sides {
+        .margin(crate::view::Insets {
             top: 30.0,
-            ..crate::view::Sides::default()
+            ..crate::view::Insets::default()
         });
         let mut surface = Surface::new(scroll(Axis::Down, rows).into());
         let pressed = |surface: &mut Surface, y| {
@@ -2558,16 +2565,16 @@ mod tests {
 
     #[test]
     fn a_finger_beside_the_tiles_turns_the_pages_on_a_card_holding_presses() {
-        let tile = || empty().least(100.0, 40.0).on_press(Told::Pressed(1));
+        let tile = || empty().min_size(100.0, 40.0).on_press(Told::Pressed(1));
         let mut surface = Surface::new(
-            crate::overlay![pages(
+            crate::overlay![carousel(
                 Axis::Across,
                 [
-                    crate::column![tile(), empty().least(100.0, 60.0)],
-                    crate::column![tile(), empty().least(100.0, 60.0)],
+                    crate::column![tile(), empty().min_size(100.0, 60.0)],
+                    crate::column![tile(), empty().min_size(100.0, 60.0)],
                 ],
             )]
-            .holds_presses(),
+            .absorbs_presses(),
         );
         surface.take(&down(150.0, 80.0));
         surface.take(&moved(130.0, 80.0));
@@ -2588,19 +2595,19 @@ mod tests {
         let tile = || {
             crate::overlay![
                 empty()
-                    .least(40.0, 40.0)
+                    .min_size(40.0, 40.0)
                     .on_press(Told::Pressed(2))
                     .tooltip("knob")
             ]
-            .least(100.0, 100.0)
-            .sinks()
+            .min_size(100.0, 100.0)
+            .press_scale()
             .tooltip("tile")
             .on_press(Told::Pressed(1))
             .on_long_press(Told::Held)
             .on_secondary_press(|_, _| Told::Held)
         };
         let mut surface = Surface::new(
-            pages(
+            carousel(
                 Axis::Across,
                 [crate::row![tile(), tile()], crate::row![tile(), tile()]],
             )
@@ -2621,7 +2628,7 @@ mod tests {
                 Axis::Across,
                 row((0..10).map(|_| {
                     empty()
-                        .least(100.0, 100.0)
+                        .min_size(100.0, 100.0)
                         .on_drag_along(Axis::Down, Told::Dragged)
                 })),
             )
@@ -2683,17 +2690,17 @@ mod tests {
         let mut surface = Surface::new(
             crate::row![
                 empty()
-                    .least(100.0, 100.0)
-                    .spring_loaded(|carried| (*carried == Carried::Files).then_some(Told::Held)),
-                empty().least(100.0, 100.0),
+                    .min_size(100.0, 100.0)
+                    .spring_loaded(|carried| (*carried == DragData::Files).then_some(Told::Held)),
+                empty().min_size(100.0, 100.0),
             ]
             .into(),
         );
         let carry = |surface: &mut Surface, x: f32| {
             let mut told = Vec::new();
-            let over = Carry {
-                carried: Carried::Files,
-                phase: CarryPhase::Over,
+            let over = DropEvent {
+                carried: DragData::Files,
+                phase: DropPhase::Over,
                 x,
                 y: 50.0,
             };
@@ -2765,8 +2772,8 @@ mod tests {
         let mut surface = Surface::new(
             crate::overlay![
                 empty()
-                    .least(100.0, 100.0)
-                    .holds_presses()
+                    .min_size(100.0, 100.0)
+                    .absorbs_presses()
                     .align(Align::Start, Align::Start)
             ]
             .on_press(Told::Pressed(1)),
@@ -2781,8 +2788,8 @@ mod tests {
     fn a_view_told_of_presses_within_hears_each_beside_what_takes_it() {
         let mut surface = Surface::new(
             crate::row![
-                empty().least(100.0, 100.0).on_press(Told::Pressed(1)),
-                empty().least(100.0, 100.0),
+                empty().min_size(100.0, 100.0).on_press(Told::Pressed(1)),
+                empty().min_size(100.0, 100.0),
             ]
             .on_press_within(|x, y| Told::Pointed(Some((x, y))))
             .into(),
@@ -2806,12 +2813,12 @@ mod tests {
     fn nothing_in_an_insensitive_view_is_pressed_or_touched() {
         let mut surface = Surface::new(
             crate::row![
-                crate::row![empty().least(100.0, 100.0).on_press(Told::Pressed(1))]
-                    .sensitive(false),
+                crate::row![empty().min_size(100.0, 100.0).on_press(Told::Pressed(1))]
+                    .enabled(false),
                 empty()
-                    .least(100.0, 100.0)
+                    .min_size(100.0, 100.0)
                     .on_touch(|touch| Some(Told::Touched(touch)))
-                    .sensitive(false),
+                    .enabled(false),
             ]
             .into(),
         );
@@ -2874,7 +2881,7 @@ mod tests {
         let mut surface = Surface::new(
             empty()
                 .on_press(Told::Pressed(1))
-                .on_finger_held(Told::Held),
+                .on_touch_long_press(Told::Held),
         );
         let by = Finger::Pointer;
         surface.take(&Input::Down {
@@ -2918,7 +2925,7 @@ mod tests {
         let mut surface = Surface::new(
             empty()
                 .on_press(Told::Pressed(1))
-                .on_finger_press(Told::Pressed(2)),
+                .on_touch_press(Told::Pressed(2)),
         );
         surface.take(&down(10.0, 10.0));
         assert_eq!(surface.take(&UP), [Told::Pressed(2)]);
@@ -3036,7 +3043,7 @@ mod tests {
         let mut surface = Surface::new(crate::overlay![
             crate::overlay![read].on_press(Told::Pressed(2)),
             empty()
-                .least(50.0, 50.0)
+                .min_size(50.0, 50.0)
                 .align(Align::Start, Align::Start)
                 .on_press(Told::Pressed(1)),
         ]);
@@ -3057,8 +3064,8 @@ mod tests {
 
     #[test]
     fn a_view_reading_fingers_takes_them_ahead_of_what_is_in_it() {
-        let read = crate::overlay![empty().least(50.0, 50.0).on_press(Told::Pressed(1))]
-            .least(100.0, 100.0)
+        let read = crate::overlay![empty().min_size(50.0, 50.0).on_press(Told::Pressed(1))]
+            .min_size(100.0, 100.0)
             .offset(50.0, 0.0)
             .on_touch(|touch| Some(Told::Touched(touch)));
         let mut surface = Surface::new(crate::row![read, empty()].into());
@@ -3091,7 +3098,7 @@ mod tests {
     }
 
     fn three_pages() -> View<Told> {
-        pages(
+        carousel(
             Axis::Across,
             (1..=3).map(|page| empty().on_press(Told::Pressed(page))),
         )
@@ -3219,7 +3226,7 @@ mod tests {
     #[test]
     fn a_finger_turns_pages_from_what_they_carry_until_held_long_and_then_lifts_it() {
         let carried = || {
-            empty().carries("carried", |_| empty()).on_drag(|drag| {
+            empty().draggable("carried", |_| empty()).on_drag(|drag| {
                 Told::Dragged(Drag {
                     dx: 0.0,
                     dy: 0.0,
@@ -3227,7 +3234,7 @@ mod tests {
                 })
             })
         };
-        let mut surface = Surface::new(pages(Axis::Across, [carried(), carried()]).into());
+        let mut surface = Surface::new(carousel(Axis::Across, [carried(), carried()]).into());
         surface.take(&down(150.0, 50.0));
         surface.take(&moved(130.0, 50.0));
         assert_eq!(surface.lifting(&moved(100.0, 50.0)), (vec![], vec![]));
@@ -3269,7 +3276,7 @@ mod tests {
 
     #[test]
     fn a_drag_let_go_of_on_its_surface_was_turned_down() {
-        let carried = empty().carries("carried", |_| empty()).on_drag(|drag| {
+        let carried = empty().draggable("carried", |_| empty()).on_drag(|drag| {
             Told::Dragged(Drag {
                 dx: 0.0,
                 dy: 0.0,

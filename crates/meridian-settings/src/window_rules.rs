@@ -9,7 +9,7 @@ use gio::prelude::*;
 use glib::{Variant, VariantDict};
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Sender, Side, Sides, Steps, View, action_row, boxed_list, column, combo_row, entry,
+    Align, Insets, Sender, Side, Steps, View, action_row, boxed_list, column, combo_row, entry,
     entry_row, expander_row, form_dialog, label, overlay, paint, popover_card, preferences_group,
     preferences_groups, preferences_page, spin_row, style::DIM, switch_row,
 };
@@ -479,7 +479,7 @@ impl Page for Rules {
                 .on_focus(move |focused| Shown::WindowRules(Message::Focused(field, focused)))
                 .align(Align::Fill, Align::Center);
             let typed = if field == Field::AppId {
-                typed.take_focus("app-id")
+                typed.focus_on_show("app-id")
             } else {
                 typed
             };
@@ -726,7 +726,7 @@ impl Page for Rules {
                 confirm,
                 can_save(rule).then_some(Shown::WindowRules(Message::Save)),
             ),
-            preferences_page(groups).grows_to(ui.dialog_room()),
+            preferences_page(groups).max_content_size(ui.dialog_room()),
         ))
     }
 }
@@ -763,14 +763,14 @@ fn either(
 fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
     let list = match windows {
         None => overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
-            .least(0.0, 48.0),
+            .min_size(0.0, 48.0),
         Some([]) => label(gettext("No Windows"))
             .opacity(DIM)
             .align(Align::Center, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 top: 12.0,
                 bottom: 12.0,
-                ..Sides::default()
+                ..Insets::default()
             })
             .into(),
         Some(windows) => column(windows.iter().map(|window| {
@@ -797,28 +797,28 @@ fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {
                         .align(Align::Start, Align::Center),
                 ]
                 .align(Align::Fill, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     left: 12.0,
                     right: 12.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
             ]
-            .least(0.0, 50.0)
+            .min_size(0.0, 50.0)
             .radius(6.0)
-            .hovered_fill(paint::ROW_HOVER)
-            .pressed_fill(paint::LIST_ROW_PRESSED)
+            .hover_background(paint::ROW_HOVER)
+            .pressed_background(paint::LIST_ROW_PRESSED)
             .on_press(Shown::Both(Rc::from([
                 Shown::Dismiss,
                 Shown::WindowRules(Message::Picked(window.clone())),
             ])))
         }))
-        .arrows()
+        .arrow_navigation()
         .into(),
     };
     popover_card(
         meridian_toolkit::scroll(meridian_toolkit::Axis::Down, list)
-            .grows_to(PICKS_HEIGHT)
-            .least(PICKS_WIDTH, 0.0),
+            .max_content_size(PICKS_HEIGHT)
+            .min_size(PICKS_WIDTH, 0.0),
     )
 }
 

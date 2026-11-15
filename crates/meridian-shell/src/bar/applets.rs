@@ -9,9 +9,9 @@ use meridian_applets::{Lane, Placement};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Anchor, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING, MenuItem, Output,
-    Side, Sides, Spring, Surface, View, empty, icon, label, layer, menu, menu_card, overlay, paint,
-    row, style::Style,
+    Align, Anchor, Insets, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING, MenuItem,
+    Output, Side, Spring, Surface, View, empty, icon, label, layer, menu, menu_card, overlay,
+    paint, row, style::Style,
 };
 
 use super::{Bars, Message, Spot, dots, privacy::is_streamed};
@@ -19,7 +19,7 @@ use crate::{apps, edge::Look, now_playing, program, search_card, session, system
 
 pub(super) const FONT: &str = "Adwaita Sans Bold 11 #tnum=1";
 /// The room around a button of the bar, which is as tall as the rest.
-pub(super) const BUTTON_MARGIN: Sides = Sides {
+pub(super) const BUTTON_MARGIN: Insets = Insets {
     top: 4.0,
     right: 1.0,
     bottom: 4.0,
@@ -41,13 +41,13 @@ const LAYOUT_WIDTH: f32 = 20.0;
 pub(super) const MENU_GAP: f32 = 12.0;
 const PRIVACY_ICON: f32 = 14.0;
 const PRIVACY_SPACING: f32 = 6.0;
-const PRIVACY_MARGIN: Sides = Sides {
+const PRIVACY_MARGIN: Insets = Insets {
     top: 5.0,
     right: 4.0,
     bottom: 5.0,
     left: 4.0,
 };
-const PRIVACY_PADDING: Sides = Sides {
+const PRIVACY_PADDING: Insets = Insets {
     top: 2.0,
     right: 8.0,
     bottom: 2.0,
@@ -142,9 +142,9 @@ impl Bars {
                         .margin(PRIVACY_MARGIN)
                         .align(Align::Start, Align::Center)
                         .opacity(0.0)
-                        .sensitive(false)
+                        .enabled(false)
                         .key(format!("balance:{}", placement.instance))
-                        .solid();
+                        .input_region();
                     pieces.push(Piece::Applet(Box::new(balance), None));
                 }
             }
@@ -174,12 +174,12 @@ impl Bars {
                 applet = self.fading(&output.name, applet);
             }
             if !self.stays(placement.kind()) {
-                applet = applet.gives_way(rank(lane, at, in_lane.len()));
+                applet = applet.overflow_priority(rank(lane, at, in_lane.len()));
                 gives_way = true;
             }
             // Solid, a press on an applet never reaches the bar under it.
             pieces.push(Piece::Applet(
-                Box::new(applet.solid()),
+                Box::new(applet.input_region()),
                 Some(placement.instance.clone()),
             ));
         }
@@ -209,7 +209,7 @@ impl Bars {
             } else {
                 more
             };
-            pieces.insert(at, Piece::Applet(Box::new(more.solid()), None));
+            pieces.insert(at, Piece::Applet(Box::new(more.input_region()), None));
         }
         Some(self.runs(style, output, lane, look == Look::Floating, pieces))
     }
@@ -235,7 +235,7 @@ impl Bars {
                     (output.name.clone(), std::mem::take(instances), runs);
                 runs += 1;
                 let row = row(std::mem::take(views))
-                    .on_left_out(move |left| {
+                    .on_overflow(move |left| {
                         Message::LeftOut(
                             name.clone(),
                             lane,
@@ -247,7 +247,8 @@ impl Bars {
                     })
                     .align(Align::Start, Align::Center);
                 shown.push(if islands {
-                    self.island(style, &output.name, row.into()).collapses()
+                    self.island(style, &output.name, row.into())
+                        .collapse_when_empty()
                 } else {
                     row.into()
                 });
@@ -260,7 +261,7 @@ impl Bars {
                 }
                 Piece::Space(width) => {
                     end_run(&mut shown, &mut run);
-                    shown.push(empty().least(width, 0.0));
+                    shown.push(empty().min_size(width, 0.0));
                 }
             }
         }
@@ -313,7 +314,7 @@ impl Bars {
         .on_press(Message::More(output.name.clone(), lane))
         .opens_menu()
         .tooltip(gettext("More Applets"))
-        .for_left_out()
+        .overflow_indicator()
         .key(&spot.instance);
         if !open || left.is_empty() {
             return button;
@@ -535,7 +536,7 @@ impl Bars {
                 label(text)
                     .font(FONT)
                     .ellipsize()
-                    .at_most(WINDOW_NAME_WIDEST)
+                    .max_text_width(WINDOW_NAME_WIDEST)
                     .align(Align::Start, Align::Center)
                     .into(),
             );
@@ -599,7 +600,10 @@ impl Bars {
                     .checked(usize::try_from(number).is_ok_and(|number| number == layouts.active))
             })
             .collect();
-        let content = label(short).font(FONT).centred().least(LAYOUT_WIDTH, 0.0);
+        let content = label(short)
+            .font(FONT)
+            .centered()
+            .min_size(LAYOUT_WIDTH, 0.0);
         let button = self.button(on_glass, spot, content.into(), LAYOUT_SIDES);
         Some(self.opening(spot, button, || menu([items])).tooltip(name))
     }
@@ -676,7 +680,7 @@ impl Bars {
         Some(
             overlay![row(icons).spacing(PRIVACY_SPACING).margin(PRIVACY_PADDING)]
                 .radius(f32::from(u8::MAX))
-                .fill(paint::WARNING)
+                .background(paint::WARNING)
                 .foreground(paint::ON_WARNING)
                 .focusable(false),
         )
@@ -753,9 +757,9 @@ impl Bars {
             (true, apps::Face::Picture(_)) => overlay![
                 face,
                 empty()
-                    .least(URGENT_DOT, URGENT_DOT)
+                    .min_size(URGENT_DOT, URGENT_DOT)
                     .radius(URGENT_DOT / 2.0)
-                    .fill(paint::ACCENT_TEXT)
+                    .background(paint::ACCENT_TEXT)
                     .align(Align::Center, Align::Center)
                     .offset(0.0, f32::midpoint(ICON, URGENT_DOT) + URGENT_DOT_GAP),
             ],
@@ -931,7 +935,7 @@ fn pressable(spot: &Spot, button: View<Message>) -> View<Message> {
 fn bar_pill(content: View<Message>, sides: f32, tall: f32) -> View<Message> {
     overlay![
         content
-            .margin(Sides {
+            .margin(Insets {
                 top: 0.0,
                 right: sides,
                 bottom: 0.0,
@@ -939,7 +943,7 @@ fn bar_pill(content: View<Message>, sides: f32, tall: f32) -> View<Message> {
             })
             .align(Align::Center, Align::Center)
     ]
-    .least(0.0, tall)
+    .min_size(0.0, tall)
     .radius(tall / 2.0)
 }
 

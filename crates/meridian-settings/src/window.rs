@@ -13,9 +13,9 @@ use meridian_i18n::{gettext, gettext_noop};
 use meridian_modem::Modem;
 use meridian_toolkit::{
     About, Align, Answer, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display,
-    Keystroke, Keysym, Modifiers, Output, Paint, Placed, Role, Secret, Sender, Sides, Surface,
-    Timer, View, WindowOptions, WlSurface, alert, column, empty, icon, label, overlay, paint, row,
-    scroll, secret_entry, shade, sidebar, sidebar_item, sidebar_title, toast,
+    Insets, Keystroke, Keysym, Modifiers, Output, Paint, Placed, Role, Secret, Sender, Surface,
+    Timer, View, WindowOptions, WlSurface, alert, column, empty, icon, label, overlay, paint,
+    password_entry, row, scrim, scroll, sidebar, sidebar_item, sidebar_title, toast,
 };
 
 use crate::{
@@ -694,18 +694,18 @@ impl Settings {
                     .key("field"),
             ]
             .spacing(6.0)
-            .margin(Sides {
+            .margin(Insets {
                 top: 0.0,
                 right: SEARCH_SIDES,
                 bottom: 0.0,
                 left: SEARCH_SIDES,
             })
         ]
-        .least(0.0, SEARCH_HEIGHT)
+        .min_size(0.0, SEARCH_HEIGHT)
         .radius(SEARCH_RADIUS)
-        .fill(Paint::Current(0.1))
+        .background(Paint::Foreground(0.1))
         .focus_within();
-        overlay![field].margin(Sides {
+        overlay![field].margin(Insets {
             top: 0.0,
             right: SIDEBAR_SIDES,
             bottom: SIDEBAR_SIDES,
@@ -769,9 +769,9 @@ impl Settings {
                 label(gettext("No Results"))
                     .opacity(SEARCH_SYMBOL_OPACITY)
                     .align(Align::Center, Align::Start)
-                    .margin(Sides {
+                    .margin(Insets {
                         top: SIDEBAR_SIDES * 2.0,
-                        ..Sides::default()
+                        ..Insets::default()
                     })
                     .key("none")
                     .into(),
@@ -811,7 +811,7 @@ impl Settings {
                         .wrap()
                         .align(Align::Start, Align::Start),
                 )
-                .grows_to(LISTING_HEIGHT)
+                .max_content_size(LISTING_HEIGHT)
                 .key("listing")
                 .into(),
             );
@@ -826,19 +826,19 @@ impl Settings {
         if let Some(placeholder) = &asked.field {
             let submitted = asked.answers.len().checked_sub(1).map(Message::Answer);
             let field = if asked.secret {
-                secret_entry(&self.asked_secret).on_secret_input(Message::AskedSecret)
+                password_entry(&self.asked_secret).on_password_input(Message::AskedSecret)
             } else {
                 meridian_toolkit::entry(text)
                     .on_input(|text| Message::Draft(ASKED_FIELD.to_owned(), text))
             };
             let field = field
                 .placeholder(placeholder.clone())
-                .take_focus(ASKED_FIELD)
+                .focus_on_show(ASKED_FIELD)
                 .align(Align::Fill, Align::Center)
-                .margin(Sides {
+                .margin(Insets {
                     left: 9.0,
                     right: 9.0,
-                    ..Sides::default()
+                    ..Insets::default()
                 });
             let field = match submitted {
                 Some(submitted) => field.on_submit(submitted),
@@ -846,9 +846,9 @@ impl Settings {
             };
             extra.push(
                 overlay![field]
-                    .least(0.0, 34.0)
+                    .min_size(0.0, 34.0)
                     .radius(9.0)
-                    .fill(meridian_toolkit::Paint::Current(0.1))
+                    .background(meridian_toolkit::Paint::Foreground(0.1))
                     .focus_within()
                     .key("field"),
             );
@@ -873,17 +873,17 @@ fn found_row(page: &'static str, found: &meridian_pages::Row) -> View<Message> {
         label(title.clone())
             .ellipsize()
             .align(Align::Start, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 top: 0.0,
                 right: SEARCH_SIDES,
                 bottom: 0.0,
                 left: FOUND_INDENT,
             })
     ]
-    .least(0.0, FOUND_HEIGHT)
+    .min_size(0.0, FOUND_HEIGHT)
     .radius(FOUND_RADIUS)
-    .hovered_fill(paint::LIST_ROW_HOVER)
-    .pressed_fill(paint::LIST_ROW_PRESSED)
+    .hover_background(paint::LIST_ROW_HOVER)
+    .pressed_background(paint::LIST_ROW_PRESSED)
     .on_press(Message::Found(page, found.key))
     .role(Role::Tab)
     .accessible_name(title)
@@ -1045,11 +1045,11 @@ impl Component for Settings {
         let mut over = Vec::new();
         over.extend(shown.and_then(|page| page.lifted()));
         if let Some(dialog) = shown.and_then(|page| page.dialog(&self.ui)) {
-            over.push(shade(None).key("shade"));
+            over.push(scrim(None).key("shade"));
             over.push(dialog.key("dialog"));
         }
         if let Some(asked) = &self.asked {
-            over.push(shade(None).key("asked shade"));
+            over.push(scrim(None).key("asked shade"));
             over.push(self.question(asked).key("asked"));
         }
         if let Some((count, shown)) = &self.toast {

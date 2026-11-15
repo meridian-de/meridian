@@ -5,7 +5,7 @@
 
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
-use meridian_toolkit::{Align, Sides, View, icon, label, overlay, row, style::Tier};
+use meridian_toolkit::{Align, Insets, View, icon, label, overlay, row, style::Tier};
 
 use super::{Message, Row, view::OnSurface};
 use crate::{app_grid::HomeCells, search_card, session};
@@ -43,16 +43,16 @@ impl Row {
         ]
         .spacing(SPACING)
         .opacity(OPACITY)
-        .margin(Sides {
+        .margin(Insets {
             left: SIDES,
             right: SIDES,
-            ..Sides::default()
+            ..Insets::default()
         });
         let pill = overlay![content]
             .radius(FIELD / 2.0)
             .part(Tier::Bar)
             .on_press(Message::HomeSearch)
-            .solid();
+            .input_region();
         let left = ((length - width) / 2.0).floor();
         Some(
             on.place(pill, (left, bottom - FIELD), (width, FIELD))

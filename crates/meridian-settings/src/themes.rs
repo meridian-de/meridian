@@ -7,8 +7,8 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, cursor_themes, folders, gtk_themes, icon_themes};
 use meridian_toolkit::{
-    Align, Image, Paint, Sender, Sides, View, boxed_list, column, image, label, lazy_grid, overlay,
-    paint, preferences_group, preferences_groups, row, style::DISABLED,
+    Align, Image, Insets, Paint, Sender, View, boxed_list, column, image, label, lazy_grid,
+    overlay, paint, preferences_group, preferences_groups, row, style::DISABLED,
 };
 
 use crate::{
@@ -202,7 +202,7 @@ impl Page for Themes {
                 if found.is_some() {
                     row
                 } else {
-                    row.sensitive(false).opacity(DISABLED)
+                    row.enabled(false).opacity(DISABLED)
                 }
             };
         let themes = preferences_group(
@@ -237,19 +237,19 @@ impl Page for Themes {
             light
         };
         let tiles = Rc::clone(&self.tiles);
-        let preview_fill = Paint::Current(0.06);
+        let preview_fill = Paint::Foreground(0.06);
         let grid = lazy_grid(1, tiles.len(), TILE, move |at| {
             let tile = &tiles[at];
             let pictures = row(tile
                 .pictures
                 .iter()
-                .map(|picture| image(picture).least(PREVIEW_SIZE, PREVIEW_SIZE)))
+                .map(|picture| image(picture).min_size(PREVIEW_SIZE, PREVIEW_SIZE)))
             .spacing(PREVIEW_SPACING)
             .align(Align::Center, Align::Center);
             let preview = overlay![pictures]
-                .least(0.0, PREVIEW_SIZE * 2.0)
+                .min_size(0.0, PREVIEW_SIZE * 2.0)
                 .radius(8.0)
-                .fill(preview_fill);
+                .background(preview_fill);
             let tile_view = column![
                 preview,
                 label(tile.theme.name.clone())
@@ -265,14 +265,14 @@ impl Page for Themes {
                 overlay![tile_view]
                     .radius(10.0)
                     .border(3.0, paint::ACCENT)
-                    .margin(Sides::all(-5.0))
+                    .margin(Insets::all(-5.0))
             } else {
                 tile_view.into()
             }
         })
         .fit_columns(2, 8)
         .spacing(TILE_SPACING)
-        .arrows();
+        .arrow_navigation();
         let cursor = preferences_group(
             gettext("Cursor"),
             "",

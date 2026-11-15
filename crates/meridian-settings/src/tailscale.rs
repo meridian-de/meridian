@@ -88,7 +88,7 @@ impl Tailscale {
         let tailnet = self.tailnet.as_ref()?;
         let running = tailnet.running();
         let header = switch(running)
-            .sensitive(tailnet.operator)
+            .enabled(tailnet.operator)
             .on_press(told(Message::Running(!running)))
             .align(Align::Center, Align::Center)
             .key("switch");
@@ -169,7 +169,7 @@ impl Tailscale {
                         },
                         Shown::Dismiss,
                     )
-                    .sensitive(tailnet.operator)
+                    .enabled(tailnet.operator)
                     .key("exit-node"),
                 );
             }

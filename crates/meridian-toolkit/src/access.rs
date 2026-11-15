@@ -645,12 +645,12 @@ mod tests {
     use super::{Asked, Role, Within, act, popup_space, tree};
     use crate::{
         controls::{check, progress, slider},
-        dialog::{Answer, alert, shade},
+        dialog::{Answer, alert, scrim},
         draw::drawn,
         entry::Secret,
         rows::{action_row, combo_row, popover_menu, switch_row},
         tree::Node,
-        view::{Keysym, Side, View, entry, label, secret_entry},
+        view::{Keysym, Side, View, entry, label, password_entry},
     };
 
     #[derive(Clone, Debug, PartialEq)]
@@ -869,7 +869,7 @@ mod tests {
     #[test]
     fn a_password_is_never_told_and_a_shade_is_left_out() {
         let secret = Secret::from("hunter2");
-        let field = secret_entry::<Told>(&secret).accessible_name("Password");
+        let field = password_entry::<Told>(&secret).accessible_name("Password");
         let dialog = alert(
             "Join",
             "",
@@ -878,7 +878,7 @@ mod tests {
         )
         .styled_in(&style());
         let (_, nodes) = described(crate::overlay![
-            shade(Some(Told::Closed)).styled_in(&style()),
+            scrim(Some(Told::Closed)).styled_in(&style()),
             dialog,
         ]);
         let passwords = with(&nodes, Kind::PasswordInput);

@@ -129,7 +129,7 @@ impl Page for Dock {
         let magnification_size = if magnified {
             magnification_size
         } else {
-            magnification_size.sensitive(false).opacity(DISABLED)
+            magnification_size.enabled(false).opacity(DISABLED)
         };
         let edges = || {
             vec![

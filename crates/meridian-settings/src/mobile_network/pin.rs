@@ -244,7 +244,7 @@ impl Pins {
             None,
             [boxed_list(false, None, rows)],
         )])
-        .grows_to(ui.dialog_room());
+        .max_content_size(ui.dialog_room());
         Some(form_dialog(
             title,
             DIALOG_WIDTH,

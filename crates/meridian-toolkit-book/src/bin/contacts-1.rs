@@ -1,8 +1,8 @@
 // ANCHOR: all
 use meridian_toolkit::prelude::*;
 use meridian_toolkit::{
-    About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Page,
-    Program, Sender, Sides, Surface, View, WindowOptions, action_row, avatar, boxed_list,
+    About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
+    Page, Program, Sender, Surface, View, WindowOptions, action_row, avatar, boxed_list,
     preferences_group, preferences_groups, scroll, status_page,
 };
 
@@ -84,7 +84,7 @@ impl AddressBook {
         scroll(
             Axis::Down,
             boxed_list(false, None, rows)
-                .margin(Sides::all(12.0))
+                .margin(Insets::all(12.0))
                 .align(Align::Fill, Align::Start),
         )
         .expand(true, true)

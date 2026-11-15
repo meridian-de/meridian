@@ -317,7 +317,7 @@ enum Message {
     PutBack,
     CarriedOver(bool, f32, f32),
     CarriedOff,
-    Dropped(meridian_toolkit::Dropped, f32, f32),
+    Dropped(meridian_toolkit::DropData, f32, f32),
     Rested(String),
     FileDragged(meridian_toolkit::DragPhase),
 }

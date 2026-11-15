@@ -3,8 +3,8 @@ use meridian_toolkit::prelude::*;
 use std::time::Duration;
 
 use meridian_toolkit::{
-    About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Page,
-    Program, Sender, Sides, Surface, Timer, View, WindowOptions, action_row, avatar, boxed_list,
+    About, Align, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display, Insets,
+    Page, Program, Sender, Surface, Timer, View, WindowOptions, action_row, avatar, boxed_list,
     button, column, entry, entry_row, icon_button, index_bar, overlay, preferences_group,
     preferences_groups, scroll, search_entry, status_page, toast,
 };
@@ -167,12 +167,13 @@ impl AddressBook {
             .enumerate()
             .filter(|(_, contact)| matches(contact, &wanted))
             .collect();
-        let search = search_entry(&self.search, "Search contacts", Message::Search).margin(Sides {
-            top: 0.0,
-            right: 12.0,
-            bottom: 0.0,
-            left: 12.0,
-        });
+        let search =
+            search_entry(&self.search, "Search contacts", Message::Search).margin(Insets {
+                top: 0.0,
+                right: 12.0,
+                bottom: 0.0,
+                left: 12.0,
+            });
         let shown = if found.is_empty() {
             status_page(
                 "system-search-symbolic",
@@ -216,7 +217,7 @@ impl AddressBook {
             preferences_group(letter.clone(), "", None, [boxed_list(false, None, rows)]).key(letter)
         }))
         .spacing(18.0)
-        .margin(Sides {
+        .margin(Insets {
             top: 0.0,
             right: INDEX_ROOM,
             bottom: 12.0,
@@ -306,7 +307,7 @@ impl Draft {
             let input = entry(text).on_input(move |text| Message::Typed(field, text));
             // A new form starts with the name to type.
             let input = if field == Field::Name {
-                input.take_focus("name")
+                input.focus_on_show("name")
             } else {
                 input
             };
@@ -332,7 +333,7 @@ impl Draft {
         let save = button("Save")
             .suggested()
             .on_press(Message::Save)
-            .sensitive(!self.name.trim().is_empty());
+            .enabled(!self.name.trim().is_empty());
         let page = Page::scrolled(preferences_groups([boxed_list(false, None, rows)])).title(title);
         let page = if narrow {
             page

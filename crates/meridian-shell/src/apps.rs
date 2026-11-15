@@ -464,8 +464,8 @@ impl Face {
         match self {
             Self::Icon(gicon) => icon_view(gicon, size),
             Self::Named(name) => icon(name.clone(), size).into(),
-            Self::Image(held) => image(held).least(size, size),
-            Self::Picture(path) => picture(path.clone()).least(size, size),
+            Self::Image(held) => image(held).min_size(size, size),
+            Self::Picture(path) => picture(path.clone()).min_size(size, size),
         }
     }
 }
@@ -475,13 +475,13 @@ impl Face {
 pub fn with_dot<M: 'static>(icon: View<M>, size: f32, dotted: bool) -> View<M> {
     let across = size * NOTIFIED_DOT;
     let dot = empty()
-        .least(across, across)
+        .min_size(across, across)
         .radius(across / 2.0)
-        .fill(paint::ACCENT_TEXT)
+        .background(paint::ACCENT_TEXT)
         .opacity(if dotted { 1.0 } else { 0.0 })
         .animate(Spring::QUICK)
         .align(Align::End, Align::Start);
-    overlay![icon, dot].least(size, size)
+    overlay![icon, dot].min_size(size, size)
 }
 
 /// The face of the app of `windows`, installed as `app` or not: its

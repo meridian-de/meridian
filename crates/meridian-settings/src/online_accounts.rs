@@ -12,9 +12,9 @@ use std::rc::Rc;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_records::{Account, Book, Calendar, Changed, Following, Records, Refusal};
 use meridian_toolkit::{
-    Align, Answer, Paint, Secret, Sender, Sides, Steps, View, action_row, boxed_list, empty, entry,
-    entry_row, expander_row, form_dialog, icon, label, overlay, preferences_group,
-    preferences_groups, preferences_page, row, secret_entry, spin_row, switch, switch_row,
+    Align, Answer, Insets, Paint, Secret, Sender, Steps, View, action_row, boxed_list, empty,
+    entry, entry_row, expander_row, form_dialog, icon, label, overlay, password_entry,
+    preferences_group, preferences_groups, preferences_page, row, spin_row, switch, switch_row,
 };
 
 use crate::{
@@ -318,9 +318,9 @@ impl OnlineAccounts {
             .filter(|calendar| mine(&calendar.account))
             .map(|calendar| {
                 let dot = empty()
-                    .least(DOT, DOT)
+                    .min_size(DOT, DOT)
                     .radius(DOT / 2.0)
-                    .fill(color(&calendar.color))
+                    .background(color(&calendar.color))
                     .align(Align::Center, Align::Center);
                 action_row(
                     calendar.name.clone(),
@@ -438,7 +438,7 @@ fn form_field(
                 Shown::Undraft(draft.clone())
             }
         })
-        .sensitive(!form.waiting)
+        .enabled(!form.waiting)
         .align(Align::Fill, Align::Center);
     entry_row(title, focused, text.is_empty(), field, []).key(id)
 }
@@ -446,8 +446,8 @@ fn form_field(
 fn password_row(ui: &Ui, form: &Form) -> View<Shown> {
     let draft = "online-accounts:password".to_owned();
     let focused = ui.draft(&draft).is_some();
-    let password = secret_entry(&form.password)
-        .on_secret_input(|text| told(Message::Password(text)))
+    let password = password_entry(&form.password)
+        .on_password_input(|text| told(Message::Password(text)))
         .on_submit(told(Message::Confirm))
         .on_focus(move |focus| {
             if focus {
@@ -456,7 +456,7 @@ fn password_row(ui: &Ui, form: &Form) -> View<Shown> {
                 Shown::Undraft(draft.clone())
             }
         })
-        .sensitive(!form.waiting)
+        .enabled(!form.waiting)
         .align(Align::Fill, Align::Center);
     entry_row(
         gettext("Password"),
@@ -548,7 +548,7 @@ fn form_view(ui: &Ui, form: &Form) -> View<Shown> {
         Some(Kind::Mail) => mail_form(ui, form),
         Some(Kind::ContactsAndCalendars) => dav_form(ui, form),
     };
-    let content = preferences_page(groups).grows_to(ui.dialog_room());
+    let content = preferences_page(groups).max_content_size(ui.dialog_room());
     form_dialog(
         gettext("Add Account"),
         DIALOG_WIDTH,
@@ -660,19 +660,19 @@ impl Page for OnlineAccounts {
                 label(gettext("Add")).align(Align::Center, Align::Center),
             ]
             .spacing(6.0)
-            .margin(Sides {
+            .margin(Insets {
                 left: 10.0,
                 right: 10.0,
-                ..Sides::default()
+                ..Insets::default()
             })
         ]
-        .least(0.0, 34.0)
+        .min_size(0.0, 34.0)
         .radius(8.0)
-        .hovered_fill(Paint::Current(0.07))
-        .pressed_fill(Paint::Current(0.16))
+        .hover_background(Paint::Foreground(0.07))
+        .pressed_background(Paint::Foreground(0.16))
         .tooltip(gettext("Add an Account"))
         .on_press(told(Message::Adding))
-        .sensitive(self.records.is_some())
+        .enabled(self.records.is_some())
         .align(Align::Center, Align::Center)
         .key("add");
         let description = if self.records.is_none() {
@@ -756,7 +756,7 @@ fn when(at: i64) -> String {
 
 fn color(text: &str) -> Paint {
     let text = text.get(..7).filter(|_| text.len() == 9).unwrap_or(text);
-    meridian_accent::parse(text).map_or(Paint::Current(0.4), |color| {
+    meridian_accent::parse(text).map_or(Paint::Foreground(0.4), |color| {
         Paint::Color(meridian_accent::rgba(color))
     })
 }

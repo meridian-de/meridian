@@ -7,9 +7,9 @@ use std::{cell::Cell, rc::Rc};
 
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, Anchor, Component, Context, HEADING_FONT, KeyboardInteractivity, Keysym, Label, Layer,
-    LayerOptions, Secret, Sender, Sides, Spring, Surface, TITLE_FONT, View, entry_row, icon, label,
-    layer, overlay, row, secret_entry, suffix,
+    Align, Anchor, Component, Context, HEADING_FONT, Insets, KeyboardInteractivity, Keysym, Label,
+    Layer, LayerOptions, Secret, Sender, Spring, Surface, TITLE_FONT, View, entry_row, icon, label,
+    layer, overlay, password_entry, row, suffix,
 };
 
 /// Total card width including padding; long text wraps inside this width.
@@ -168,15 +168,15 @@ impl Component for Overlay {
         let to = To(*shown);
         let content = card
             .view(to, self.caps_lock)
-            .margin(Sides::all(CARD_PADDING));
+            .margin(Insets::all(CARD_PADDING));
         let card = overlay![content]
-            .least(CARD_WIDTH, 0.0)
+            .min_size(CARD_WIDTH, 0.0)
             .radius(CARD_RADIUS)
             .dialog()
             .refused(card.refusals())
             .align(Align::Center, Align::Center);
         let dimmed = overlay![card]
-            .fill([0.0, 0.0, 0.0, DIMMED])
+            .background([0.0, 0.0, 0.0, DIMMED])
             .on_key(move |keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape)
                     .then(|| to.said(Said::Escape))
@@ -203,22 +203,22 @@ impl Component for Overlay {
 pub fn title<M>(text: impl Into<String>) -> View<M> {
     label(text)
         .font(TITLE_FONT)
-        .centred()
-        .at_most(CONTENT_WIDTH)
+        .centered()
+        .max_text_width(CONTENT_WIDTH)
         .into()
 }
 
 /// Text on a card.
 pub fn text<M>(text: impl Into<String>) -> Label<M> {
-    label(text).centred().at_most(CONTENT_WIDTH)
+    label(text).centered().max_text_width(CONTENT_WIDTH)
 }
 
 /// A heading on a card, as a name.
 pub fn heading<M>(text: impl Into<String>) -> View<M> {
     label(text)
         .font(HEADING_FONT)
-        .centred()
-        .at_most(CONTENT_WIDTH)
+        .centered()
+        .max_text_width(CONTENT_WIDTH)
         .into()
 }
 
@@ -233,7 +233,7 @@ pub fn button(
     let button = meridian_toolkit::button(text)
         .large()
         .on_glass()
-        .sensitive(sensitive)
+        .enabled(sensitive)
         .on_press(pressed);
     if suggested {
         button.suggested().into()
@@ -247,9 +247,9 @@ pub fn buttons(buttons: impl IntoIterator<Item = View<Message>>) -> View<Message
     row(buttons)
         .homogeneous()
         .spacing(SPACING)
-        .margin(Sides {
+        .margin(Insets {
             top: SPACING,
-            ..Sides::default()
+            ..Insets::default()
         })
         .into()
 }
@@ -272,12 +272,12 @@ pub struct PasswordRow<'a> {
 /// The row `password` describes, telling `to` what is typed in it.
 pub fn password_row(to: To, password: &PasswordRow<'_>) -> View<Message> {
     let field = password.field;
-    let mut entry = secret_entry(password.text)
-        .revealed(password.revealed)
-        .on_secret_input(move |text| to.said(Said::Typed(field, text)))
+    let mut entry = password_entry(password.text)
+        .show_password(password.revealed)
+        .on_password_input(move |text| to.said(Said::Typed(field, text)))
         .on_submit(to.said(Said::Entered(field)))
         .on_focus(move |focused| to.said(Said::Focused(field, focused)))
-        .take_focus(password.take_focus);
+        .focus_on_show(password.take_focus);
     if password.autofocus {
         entry = entry.autofocus();
     }
@@ -305,6 +305,6 @@ pub fn password_row(to: To, password: &PasswordRow<'_>) -> View<Message> {
         entry,
         caps_lock.into_iter().chain([peek]),
     )
-    .sensitive(password.sensitive)
+    .enabled(password.sensitive)
     .key(field)
 }

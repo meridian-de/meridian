@@ -18,7 +18,7 @@ use crate::{
     app::{Sender, Surface, window},
     button::{Button, icon_button},
     controls,
-    dialog::shade,
+    dialog::scrim,
     display::Display,
     i18n::gettext,
     menu::{MenuItem, menu},
@@ -28,7 +28,7 @@ use crate::{
     shortcuts::{ShortcutSection, shortcuts_dialog},
     surface::{WindowOptions, WindowState},
     view::{
-        Align, Axis, Fill, Keystroke, Paint, Placed, Side, Sides, TITLE_FONT, View, Widget, empty,
+        Align, Axis, Fill, Insets, Keystroke, Paint, Placed, Side, TITLE_FONT, View, Widget, empty,
         label, scroll,
     },
     window_buttons::window_buttons,
@@ -403,12 +403,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             .flatten()?;
         Some(
             crate::row![empty().expand(true, false), end]
-                .margin(Sides {
+                .margin(Insets {
                     right: PANEL_SIDES,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
-                .least(0.0, PANEL_ROW)
-                .moves_window()
+                .min_size(0.0, PANEL_ROW)
+                .window_handle()
                 .into(),
         )
     }
@@ -469,13 +469,13 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             ..end,
         ]
         .spacing(TOOLBAR_SPACING)
-        .margin(Sides {
+        .margin(Insets {
             right,
             left,
-            ..Sides::default()
+            ..Insets::default()
         })
-        .least(0.0, height)
-        .moves_window()
+        .min_size(0.0, height)
+        .window_handle()
         .into()
     }
 
@@ -488,8 +488,8 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         start: bool,
     ) -> View<M> {
         let panel: View<M> = crate::column![..top, content.expand(true, true)]
-            .least(width, 0.0)
-            .most_across(width)
+            .min_size(width, 0.0)
+            .max_width(width)
             .expand(false, true)
             .radius(PANEL_RADIUS)
             .clip()
@@ -503,7 +503,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                     look.glass = None;
                 }
             })
-            .margin(Sides {
+            .margin(Insets {
                 top: INSET,
                 right: if start { 0.0 } else { INSET },
                 bottom: INSET,
@@ -571,19 +571,19 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             ..end.map(centred("end")),
         ]
         .spacing(TOOLBAR_SPACING)
-        .margin(Sides {
+        .margin(Insets {
             right,
             left,
-            ..Sides::default()
+            ..Insets::default()
         })
-        .least(0.0, TOOLBAR);
+        .min_size(0.0, TOOLBAR);
         let bar = crate::overlay![
             bar,
             ..page
                 .middle
                 .map(|middle| middle.align(Align::Center, Align::Center)),
         ]
-        .moves_window()
+        .window_handle()
         .align(Align::Fill, Align::Start)
         .key("toolbar");
         let content = if page.scrolled {
@@ -601,9 +601,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             None => content,
         };
         let pinned = page.pinned.map(|pinned| {
-            pinned.align(Align::Fill, Align::Start).margin(Sides {
+            pinned.align(Align::Fill, Align::Start).margin(Insets {
                 top: TOOLBAR,
-                ..Sides::default()
+                ..Insets::default()
             })
         });
         let shown = crate::overlay![
@@ -615,7 +615,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         ]
         .expand(true, true)
         .clip()
-        .fill(paint::WINDOW);
+        .background(paint::WINDOW);
         match back {
             Some(back) => shown
                 .shortcut("Escape", back.clone())
@@ -656,9 +656,9 @@ impl<M: Clone + 'static> Chrome<'_, M> {
         };
         let page = self.page(page, !docked, !docked, None, false);
         crate::overlay![
-            page.margin(Sides {
+            page.margin(Insets {
                 left: left_room,
-                ..Sides::default()
+                ..Insets::default()
             })
             .key("page"),
             faded_shade(out, away).key("shade"),
@@ -681,7 +681,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
                 self.top_row(false, TOOLBAR, INSET + PANEL_SIDES, true),
                 list.expand(true, true),
             ]
-            .fill(paint::WINDOW)
+            .background(paint::WINDOW)
             .into(),
             (false, page) => {
                 let top = self.top_row(false, PANEL_ROW, PANEL_SIDES, false);
@@ -748,16 +748,18 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             UNDER_TOOLBAR
         };
         let heading = large.clone().map(|large| {
-            large_title(large).least(0.0, LARGE_TITLE).margin(Sides {
-                left: TOOLBAR_SIDES,
-                right: TOOLBAR_SIDES,
-                ..Sides::default()
-            })
+            large_title(large)
+                .min_size(0.0, LARGE_TITLE)
+                .margin(Insets {
+                    left: TOOLBAR_SIDES,
+                    right: TOOLBAR_SIDES,
+                    ..Insets::default()
+                })
         });
-        let column = crate::column![..heading, content].margin(Sides {
+        let column = crate::column![..heading, content].margin(Insets {
             top,
             bottom: below,
-            ..Sides::default()
+            ..Insets::default()
         });
         // Its bar, and what is sticky in it, keep clear of the toolbar; its
         // bar keeps clear of the window's corner too.
@@ -781,7 +783,7 @@ fn band<M>() -> View<M> {
     let height = TOOLBAR + FADE;
     let veiled = |style: &meridian_style::Style| if style.glass { VEIL } else { 1.0 };
     crate::overlay![
-        empty().least(0.0, height).styled(move |look, style| {
+        empty().min_size(0.0, height).styled(move |look, style| {
             if style.glass {
                 look.glass = Some(crate::view::Glass {
                     fade: height - TOOLBAR * SOLID,
@@ -791,13 +793,13 @@ fn band<M>() -> View<M> {
         }),
         crate::column![
             empty()
-                .least(0.0, TOOLBAR * SOLID)
+                .min_size(0.0, TOOLBAR * SOLID)
                 .styled(move |look, style| {
                     let page = style.dialog.background;
                     look.fill = Some(Fill::Paint(Paint::Color(alpha(page, veiled(style)))));
                 }),
             empty()
-                .least(0.0, TOOLBAR * (1.0 - SOLID) + FADE)
+                .min_size(0.0, TOOLBAR * (1.0 - SOLID) + FADE)
                 .styled(move |look, style| {
                     let page = style.dialog.background;
                     look.fill = Some(Fill::Gradient {
@@ -1031,9 +1033,9 @@ impl AppWindow {
             }
         };
         let main = main
-            .margin(Sides {
+            .margin(Insets {
                 right: right_room,
-                ..Sides::default()
+                ..Insets::default()
             })
             .key("main");
         let info = info.map(|info| {
@@ -1091,7 +1093,7 @@ impl AppWindow {
                 Shown::Shortcuts => shortcuts_dialog(&self.all_shortcuts(), dismissed.clone()),
             };
             crate::overlay![
-                shade(Some(dismissed.clone())),
+                scrim(Some(dismissed.clone())),
                 dialog.shortcut("Escape", dismissed),
             ]
         })
@@ -1147,15 +1149,15 @@ fn slid<M>(panel: View<M>, shown: bool, away: f32) -> View<M> {
     panel
         .offset(away, 0.0)
         .opacity(0.0)
-        .sensitive(false)
+        .enabled(false)
         .hidden_from_access()
 }
 
 #[track_caller]
 fn faded_shade<M: Clone>(shown: bool, away: M) -> View<M> {
-    shade(Some(away))
+    scrim(Some(away))
         .opacity(if shown { 1.0 } else { 0.0 })
-        .sensitive(shown)
+        .enabled(shown)
 }
 
 #[track_caller]

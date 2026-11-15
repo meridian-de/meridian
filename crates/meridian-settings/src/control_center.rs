@@ -6,8 +6,8 @@ use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{
-    Align, Sender, Sides, Steps, View, action_row, boxed_list, entry, entry_row, form_dialog, icon,
-    label, preferences_group, preferences_groups, preferences_page, spin_row, style::DIM,
+    Align, Insets, Sender, Steps, View, action_row, boxed_list, entry, entry_row, form_dialog,
+    icon, label, preferences_group, preferences_groups, preferences_page, spin_row, style::DIM,
     switch_row,
 };
 
@@ -286,7 +286,7 @@ impl Page for ControlCenter {
              sizes and which are on it.",
         ))
         .wrap()
-        .centred()
+        .centered()
         .opacity(DIM)
         .key("description");
         let Some(settings) = &self.settings else {
@@ -347,7 +347,7 @@ impl Page for ControlCenter {
                 .on_focus(move |focused| Shown::ControlCenter(Message::Focused(field, focused)))
                 .align(Align::Fill, Align::Center);
             let typed = if field == Field::Title {
-                typed.take_focus("title")
+                typed.focus_on_show("title")
             } else {
                 typed
             };
@@ -432,8 +432,8 @@ impl Page for ControlCenter {
                 can_save(tile).then_some(Shown::ControlCenter(Message::Save)),
             ),
             preferences_page(groups)
-                .grows_to(ui.dialog_room())
-                .margin(Sides::default()),
+                .max_content_size(ui.dialog_room())
+                .margin(Insets::default()),
         ))
     }
 }

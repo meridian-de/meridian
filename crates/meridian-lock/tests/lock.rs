@@ -1087,7 +1087,11 @@ fn a_phone_sleeps_soon_after_its_screen_goes_dark() {
         on: false,
     });
     thread::sleep(Duration::from_secs(3));
-    assert_eq!(suspends(), 0, "it waits for the screen to be lit again at once");
+    assert_eq!(
+        suspends(),
+        0,
+        "it waits for the screen to be lit again at once"
+    );
     wait_until("the phone asleep", || suspends() == 1);
     daemon.logind.emit(
         MANAGER_PATH,

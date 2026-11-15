@@ -112,7 +112,7 @@ impl Menu {
 
     fn button(choice: Choice) -> View<Message> {
         let round = overlay![symbol(choice.icon(), SYMBOL).align(Align::Center, Align::Center)]
-            .least(BUTTON, BUTTON)
+            .min_size(BUTTON, BUTTON)
             .radius(BUTTON / 2.0)
             .control(true)
             .on_press(Message::Chosen(choice));
@@ -166,7 +166,7 @@ impl Component for Menu {
         .spacing(SPACING)
         .align(Align::Center, Align::Center);
         let dimmed = overlay![buttons]
-            .fill([0.0, 0.0, 0.0, DIMMED])
+            .background([0.0, 0.0, 0.0, DIMMED])
             .on_press(Message::Close)
             .on_key(|keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape).then_some(Message::Close)

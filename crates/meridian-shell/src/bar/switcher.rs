@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
-    Align, Carried, MenuItem, Paint, Side, Sides, Spring, View, menu, overlay, paint, row,
+    Align, DragData, Insets, MenuItem, Paint, Side, Spring, View, menu, overlay, paint, row,
 };
 
 use super::{
@@ -141,13 +141,13 @@ impl Bars {
                 segment(output, workspace, body, opened, opens, tall)
             });
         let (left, wheeled) = (output.clone(), output.clone());
-        let pill = overlay![row(segments).margin(Sides {
+        let pill = overlay![row(segments).margin(Insets {
             top: 0.0,
             right: PILL_SIDES,
             bottom: 0.0,
             left: PILL_SIDES,
         })]
-        .least(0.0, tall)
+        .min_size(0.0, tall)
         .animate(SPRING)
         .on_pointer(move |at| {
             Message::Switcher(match at {
@@ -159,7 +159,7 @@ impl Bars {
         // A finger anywhere on it, and on each part of it the pointer
         // presses, only opens the overview and closes it.
         .on_press(Message::Switcher(Event::Moved))
-        .on_finger_press(OVERVIEW)
+        .on_touch_press(OVERVIEW)
         .on_wheel(move |dx, dy| Message::Wheel(wheeled.clone(), if dy == 0.0 { dx } else { dy }))
         .accessible_name(gettext("Workspaces"));
         Some(
@@ -184,7 +184,7 @@ impl Bars {
         .align(Align::Center, Align::Center);
         let width = capsule_width(residents.len()).max(least);
         let capsule = overlay![content]
-            .least(width, CAPSULE_HEIGHT)
+            .min_size(width, CAPSULE_HEIGHT)
             .radius(CAPSULE_HEIGHT / 2.0)
             .clip()
             .animate(SPRING);
@@ -195,14 +195,14 @@ impl Bars {
         let going = Message::Switcher(Event::Go(on, name));
         let secondary = going.clone();
         capsule
-            .fill(if on_glass {
+            .background(if on_glass {
                 paint::GLASS_CONTROL_PRESSED
             } else {
                 paint::CONTROL_PRESSED
             })
             .border(1.0, paint::INSET_RIM)
             .on_press(going)
-            .on_finger_press(OVERVIEW)
+            .on_touch_press(OVERVIEW)
             .on_secondary_press(move |_, _| secondary.clone())
     }
 
@@ -220,11 +220,11 @@ impl Bars {
         );
         let focus = Message::Switcher(Event::Focus(resident.windows[0].id));
         let icon = overlay![face.align(Align::Center, Align::Center)]
-            .least(ICON_ROOM, ICON_ROOM)
+            .min_size(ICON_ROOM, ICON_ROOM)
             .radius(ICON_ROOM / 4.0)
             .flat_control()
             .on_press(focus)
-            .on_finger_press(OVERVIEW)
+            .on_touch_press(OVERVIEW)
             .accessible_name(name)
             .animate(SPRING)
             .key(&resident.key);
@@ -359,7 +359,7 @@ fn segment(
     let (on, name) = (output.to_owned(), workspace.name.clone());
     let rested = Message::Rested(on.clone(), name.clone());
     let segment = overlay![
-        body.margin(Sides {
+        body.margin(Insets {
             top: 0.0,
             right: DOT_SIDES,
             bottom: 0.0,
@@ -367,14 +367,14 @@ fn segment(
         })
         .align(Align::Center, Align::Center)
     ]
-    .least(0.0, tall);
+    .min_size(0.0, tall);
     // A dot is taken all along its room.
     let segment = if opened {
         segment
     } else {
         segment
             .on_press(Message::Switcher(Event::Go(on.clone(), name.clone())))
-            .on_finger_press(OVERVIEW)
+            .on_touch_press(OVERVIEW)
     };
     segment
         .on_pointer(move |at| {
@@ -384,7 +384,7 @@ fn segment(
             })
         })
         .spring_loaded(move |carried| {
-            (!matches!(carried, Carried::Text(Some(_)))).then(|| rested.clone())
+            (!matches!(carried, DragData::Text(Some(_)))).then(|| rested.clone())
         })
         .animate(SPRING)
         .key(&workspace.name)
@@ -394,16 +394,16 @@ fn dot(workspace: &Workspace, holding: bool, long: bool) -> View<Message> {
     let fill = if workspace.active || workspace.urgent {
         paint::ACCENT_TEXT
     } else if holding {
-        Paint::Current(HOLDING)
+        Paint::Foreground(HOLDING)
     } else {
-        Paint::Current(EMPTY)
+        Paint::Foreground(EMPTY)
     };
     let width = if long { LONG } else { DOT };
     overlay(Vec::<View<Message>>::new())
-        .least(width, DOT)
+        .min_size(width, DOT)
         .radius(DOT / 2.0)
         .pulses(workspace.urgent && !workspace.active)
-        .fill(fill)
+        .background(fill)
         .clip()
         .animate(SPRING)
         .accessible_name(gettext_f(
@@ -417,17 +417,17 @@ fn stream_dot(workspace: &Workspace) -> View<Message> {
     let (width, fill) = if workspace.active {
         (STREAM_PILL, accent)
     } else {
-        (DOT, Paint::Current(HOLDING))
+        (DOT, Paint::Foreground(HOLDING))
     };
     overlay![
         overlay(Vec::<View<Message>>::new())
-            .least(width, DOT)
+            .min_size(width, DOT)
             .radius(DOT / 2.0)
-            .fill(fill)
+            .background(fill)
             .animate(SPRING)
             .align(Align::Center, Align::Center)
     ]
-    .least(width + 2.0 * RING_REACH, DOT + 2.0 * RING_REACH)
+    .min_size(width + 2.0 * RING_REACH, DOT + 2.0 * RING_REACH)
     .radius(DOT / 2.0 + RING_REACH)
     .border(RING, accent)
     .animate(SPRING)

@@ -9,7 +9,7 @@ use meridian_style::DIM;
 use crate::paint;
 
 use crate::access::Role;
-use crate::view::{Align, Axis, HEADING_FONT, Paint, Sides, View, column, icon, label, scroll};
+use crate::view::{Align, Axis, HEADING_FONT, Insets, Paint, View, column, icon, label, scroll};
 
 const WM_PREFERENCES: &str = "org.gnome.desktop.wm.preferences";
 const BUTTON_LAYOUT: &str = "button-layout";
@@ -150,12 +150,12 @@ pub fn sidebar_title<M>(title: impl Into<String>) -> View<M> {
         label(title)
             .font(HEADING_FONT)
             .align(Align::Start, Align::Center)
-            .margin(Sides {
+            .margin(Insets {
                 left: SIDEBAR_SIDES,
-                ..Sides::default()
+                ..Insets::default()
             })
     ]
-    .least(0.0, SIDEBAR_TITLE)
+    .min_size(0.0, SIDEBAR_TITLE)
 }
 
 /// A page in a sidebar, by its `icon` and `title`, telling `pressed` when
@@ -176,7 +176,7 @@ pub fn sidebar_item<M>(
             .expand(true, false),
     ]
     .spacing(SIDEBAR_ICON_SPACING)
-    .margin(Sides {
+    .margin(Insets {
         top: 0.0,
         right: SIDEBAR_ITEM_SIDES,
         bottom: 0.0,
@@ -188,16 +188,16 @@ pub fn sidebar_item<M>(
         shown
     };
     let item = crate::overlay![shown]
-        .least(0.0, SIDEBAR_ITEM)
+        .min_size(0.0, SIDEBAR_ITEM)
         .radius(SIDEBAR_ITEM_RADIUS)
-        .hovered_fill(paint::LIST_ROW_HOVER)
-        .pressed_fill(paint::LIST_ROW_PRESSED)
+        .hover_background(paint::LIST_ROW_HOVER)
+        .pressed_background(paint::LIST_ROW_PRESSED)
         .on_press(pressed)
         .role(Role::Tab)
         .accessible_name(title)
         .selected(chosen);
     if chosen {
-        item.fill(Paint::Current(0.1))
+        item.background(Paint::Foreground(0.1))
     } else {
         item
     }
@@ -212,7 +212,7 @@ pub fn sidebar<M>(sections: impl IntoIterator<Item = (View<M>, Vec<View<M>>)>) -
         .map(|(title, items)| column([title].into_iter().chain(items)).spacing(SIDEBAR_SPACING));
     scroll(
         Axis::Down,
-        column(sections).spacing(SIDEBAR_SECTIONS).margin(Sides {
+        column(sections).spacing(SIDEBAR_SECTIONS).margin(Insets {
             top: 0.0,
             right: SIDEBAR_SIDES,
             bottom: SIDEBAR_SIDES,
@@ -233,7 +233,7 @@ pub(crate) const PREFERENCES_DIALOG_MOST: f32 = 600.0;
 /// toolbar.
 #[track_caller]
 pub fn preferences_groups<M>(groups: impl IntoIterator<Item = View<M>>) -> View<M> {
-    crate::overlay![column(groups).spacing(PAGE_SPACING).margin(Sides {
+    crate::overlay![column(groups).spacing(PAGE_SPACING).margin(Insets {
         top: 0.0,
         right: PAGE_SIDES,
         bottom: PAGE_ENDS,
@@ -248,9 +248,9 @@ pub fn preferences_groups<M>(groups: impl IntoIterator<Item = View<M>>) -> View<
 pub fn preferences_page<M>(groups: impl IntoIterator<Item = View<M>>) -> crate::Scroll<M> {
     scroll(
         Axis::Down,
-        preferences_groups(groups).margin(Sides {
+        preferences_groups(groups).margin(Insets {
             top: PAGE_ENDS,
-            ..Sides::default()
+            ..Insets::default()
         }),
     )
 }
@@ -272,13 +272,13 @@ pub fn preferences_dialog<M: Clone + 'static>(
     let page = pages
         .into_iter()
         .nth(shown)
-        .map(|(name, page)| page.grows_to(PREFERENCES_DIALOG_MOST).key(name));
+        .map(|(name, page)| page.max_content_size(PREFERENCES_DIALOG_MOST).key(name));
     let content = crate::column![
         ..several.then(|| crate::view_switcher(names, shown, show)
             .align(Align::Center, Align::Start)
-            .margin(Sides {
+            .margin(Insets {
                 top: 8.0,
-                ..Sides::default()
+                ..Insets::default()
             })),
         ..page,
     ];
@@ -326,12 +326,12 @@ pub fn preferences_group<M>(
         ]
         .spacing(GROUP_SPACING);
         parts.push(if single_line {
-            header.least(0.0, SINGLE_LINE_HEADER).into()
+            header.min_size(0.0, SINGLE_LINE_HEADER).into()
         } else {
             header
-                .margin(Sides {
+                .margin(Insets {
                     bottom: GROUP_SPACING,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .into()
         });

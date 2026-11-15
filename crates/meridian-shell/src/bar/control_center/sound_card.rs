@@ -92,22 +92,23 @@ impl Bars {
                 label(gettext("Sound"))
                     .font(PAGE_TITLE_FONT)
                     .ellipsize()
-                    .least(0.0, TITLE)
+                    .min_size(0.0, TITLE)
                     .align(Align::Start, Align::Center),
-                scroll(Axis::Down, column(list).spacing(LIST_SPACING)).grows_to(most.max(0.0)),
+                scroll(Axis::Down, column(list).spacing(LIST_SPACING))
+                    .max_content_size(most.max(0.0)),
             ]
             .spacing(SPACING)
             .margin(CARD_PADDING)
         ]
-        .least(width, 0.0)
-        .most_across(width)
+        .min_size(width, 0.0)
+        .max_width(width)
         .radius(CARD_RADIUS)
         .part(Tier::Card)
-        .holds_presses()
+        .absorbs_presses()
         .align(Align::Center, Align::Center);
         let close = Message::Center(Event::CloseSoundCard);
         let root = overlay![card]
-            .fill([0.0, 0.0, 0.0, DIMMED])
+            .background([0.0, 0.0, 0.0, DIMMED])
             .on_press(close.clone())
             .on_key(move |keystroke| {
                 (keystroke.pressed && keystroke.keysym == Keysym::Escape).then(|| close.clone())

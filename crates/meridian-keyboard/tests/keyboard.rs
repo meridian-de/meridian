@@ -1457,7 +1457,10 @@ fn docked_keys_reaching_the_display_s_edges_are_square() {
     let corner_shows_behind = || {
         let (left, top, _, _) = keyboard.whole_plate();
         let shot = keyboard.session.compositor().screenshot();
-        let (corner, behind) = (shot.pixel(left + 1, top + 1), shot.pixel(left + 1, top - 60));
+        let (corner, behind) = (
+            shot.pixel(left + 1, top + 1),
+            shot.pixel(left + 1, top - 60),
+        );
         corner
             .iter()
             .zip(behind)
@@ -1471,7 +1474,10 @@ fn docked_keys_reaching_the_display_s_edges_are_square() {
     keyboard.docked_gap.set(0);
     std::thread::sleep(Duration::from_millis(300));
     keyboard.session.compositor().settle();
-    assert!(!corner_shows_behind(), "a round corner at the display's edge");
+    assert!(
+        !corner_shows_behind(),
+        "a round corner at the display's edge"
+    );
 }
 
 #[test]

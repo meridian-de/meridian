@@ -15,7 +15,8 @@ use std::borrow::Cow;
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
-    Align, Axis, Feel, Sides, Spring, View, column, empty, grid, label, overlay, pages, row, symbol,
+    Align, Axis, Haptic, Insets, Spring, View, carousel, column, empty, grid, label, overlay, row,
+    symbol,
 };
 
 use super::{CARD_PADDING, Event, airplane::AIRPLANE_MODE, custom::Made};
@@ -58,14 +59,14 @@ const SLIDER_SIZES: &[Size] = &[Size::Medium, Size::Wide];
 const SPACING: f32 = 10.0;
 const ROWS: u32 = 4;
 const DOTS_ABOVE: f32 = 4.0;
-const TILE_SIDES: Sides = Sides {
+const TILE_SIDES: Insets = Insets {
     top: 0.0,
     right: 14.0,
     bottom: 0.0,
     left: 9.0,
 };
 const TILE_SPACING: f32 = 8.0;
-const OPENER_SIDES: Sides = Sides {
+const OPENER_SIDES: Insets = Insets {
     top: 0.0,
     right: 14.0,
     bottom: 0.0,
@@ -489,37 +490,37 @@ impl Bars {
             .grid_spacing(spacing, spacing)
             .grid_homogeneous(true, false)
             .on_placed(|placed| Message::Center(Event::GridPlaced(placed)))
-            .spills()
-            .margin(Sides {
+            .input_overflow()
+            .margin(Insets {
                 left: CARD_PADDING.left,
                 right: CARD_PADDING.right,
-                ..Sides::default()
+                ..Insets::default()
             });
         // As many as the pages are, for them to turn; the grid holds them all.
-        let turning = pages(
+        let turning = carousel(
             Axis::Across,
             std::iter::once(grid.into()).chain((1..count).map(|_| empty())),
         )
-        .showing(showing)
-        .on_turned(|page| Message::Center(Event::TilesTurned(page)));
+        .page(showing)
+        .on_page_changed(|page| Message::Center(Event::TilesTurned(page)));
         let mut tiles = vec![View::from(turning.key("pages"))];
         tiles.extend(self.carried_tile());
         // Out to the card's edges, for a page to turn across all of it.
         let mut parts = vec![
             overlay(tiles)
-                .margin(Sides {
+                .margin(Insets {
                     left: -CARD_PADDING.left,
                     right: -CARD_PADDING.right,
-                    ..Sides::default()
+                    ..Insets::default()
                 })
                 .key("tiles"),
         ];
         if count > 1 {
             parts.push(
                 dots(whole(count), showing)
-                    .margin(Sides {
+                    .margin(Insets {
                         top: DOTS_ABOVE,
-                        ..Sides::default()
+                        ..Insets::default()
                     })
                     .key("dots"),
             );
@@ -730,7 +731,7 @@ fn plain_tile(
         return small_tile(tiles, icon, on, false)
             .tooltip(title.to_owned())
             .on_press(pressed)
-            .feels(Feel::Control);
+            .haptic(Haptic::Control);
     }
     plate(
         tiles,
@@ -744,10 +745,10 @@ fn plain_tile(
         ],
         on && tints,
     )
-    .sinks()
+    .press_scale()
     .tooltip(title.to_owned())
     .on_press(pressed)
-    .feels(Feel::Control)
+    .haptic(Haptic::Control)
 }
 
 fn small_tile(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
@@ -756,9 +757,9 @@ fn small_tile(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message
             .pulses(waiting)
             .align(Align::Center, Align::Center)
     ]
-    .least(tiles.height, tiles.height)
+    .min_size(tiles.height, tiles.height)
     .radius(tiles.height / 2.0);
-    if on { small.lit() } else { small.control(true) }.sinks()
+    if on { small.lit() } else { small.control(true) }.press_scale()
 }
 
 fn round_icon(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message> {
@@ -767,13 +768,13 @@ fn round_icon(tiles: Tiles, icon: &str, on: bool, waiting: bool) -> View<Message
             .pulses(waiting)
             .align(Align::Center, Align::Center)
     ]
-    .least(tiles.icon, tiles.icon)
+    .min_size(tiles.icon, tiles.icon)
     .radius(tiles.icon / 2.0);
     if on { round.lit() } else { round.control(true) }.animate(TILE_TURN)
 }
 
 fn plate(tiles: Tiles, tile: View<Message>, tinted: bool) -> View<Message> {
-    let tile = tile.least(0.0, tiles.height).radius(tiles.height / 2.0);
+    let tile = tile.min_size(0.0, tiles.height).radius(tiles.height / 2.0);
     if tinted {
         tile.tile_on()
     } else {
@@ -801,15 +802,15 @@ pub(super) fn switch_tile(
         return small_tile(tiles, shown.icon, shown.on, shown.waiting)
             .tooltip(shown.title.clone())
             .on_press(switched)
-            .feels(Feel::Control);
+            .haptic(Haptic::Control);
     }
     let inset = tiles.icon_inset();
     let round = round_icon(tiles, shown.icon, shown.on, shown.waiting)
-        .sinks()
+        .press_scale()
         .tooltip(shown.title.clone())
         .on_press(switched)
-        .feels(Feel::Control)
-        .margin(Sides {
+        .haptic(Haptic::Control)
+        .margin(Insets {
             top: inset,
             right: 0.0,
             bottom: inset,

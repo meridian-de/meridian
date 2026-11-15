@@ -281,7 +281,7 @@ impl Page for Privacy {
                         .collect(),
                     Some(describe_seconds),
                 )
-                .sensitive(enabled)
+                .enabled(enabled)
                 .opacity(if enabled { 1.0 } else { DISABLED }),
             );
         }

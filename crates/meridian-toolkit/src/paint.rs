@@ -62,26 +62,28 @@ pub const ERROR_TEXT: Paint = Paint::styled(|style| Paint::Color(style.error.col
 
 /// A control's fill, under the pointer, and pressed, as shares of the
 /// color drawn on it.
-pub const CONTROL: Paint = Paint::styled(|style| Paint::Current(style.controls(false).fill));
-pub const CONTROL_HOVER: Paint = Paint::styled(|style| Paint::Current(style.controls(false).hover));
+pub const CONTROL: Paint = Paint::styled(|style| Paint::Foreground(style.controls(false).fill));
+pub const CONTROL_HOVER: Paint =
+    Paint::styled(|style| Paint::Foreground(style.controls(false).hover));
 pub const CONTROL_PRESSED: Paint =
-    Paint::styled(|style| Paint::Current(style.controls(false).pressed));
+    Paint::styled(|style| Paint::Foreground(style.controls(false).pressed));
 
 /// The same of a control on glass, lighter where the style has glass for
 /// the glass to show through.
 pub const GLASS_CONTROL: Paint =
-    Paint::styled(|style| Paint::Current(style.controls(style.glass).fill));
+    Paint::styled(|style| Paint::Foreground(style.controls(style.glass).fill));
 pub const GLASS_CONTROL_HOVER: Paint =
-    Paint::styled(|style| Paint::Current(style.controls(style.glass).hover));
+    Paint::styled(|style| Paint::Foreground(style.controls(style.glass).hover));
 pub const GLASS_CONTROL_PRESSED: Paint =
-    Paint::styled(|style| Paint::Current(style.controls(style.glass).pressed));
+    Paint::styled(|style| Paint::Foreground(style.controls(style.glass).pressed));
 
 /// A row of a list under the pointer.
-pub const ROW_HOVER: Paint = Paint::styled(|style| Paint::Current(style.row_hover()));
+pub const ROW_HOVER: Paint = Paint::styled(|style| Paint::Foreground(style.row_hover()));
 /// A row of a boxed list that does something, under the pointer and
 /// pressed.
-pub const LIST_ROW_HOVER: Paint = Paint::styled(|style| Paint::Current(style.list_row().hover));
-pub const LIST_ROW_PRESSED: Paint = Paint::styled(|style| Paint::Current(style.list_row().pressed));
+pub const LIST_ROW_HOVER: Paint = Paint::styled(|style| Paint::Foreground(style.list_row().hover));
+pub const LIST_ROW_PRESSED: Paint =
+    Paint::styled(|style| Paint::Foreground(style.list_row().pressed));
 
 /// A switch's and a slider's knob.
 pub const KNOB: Paint = Paint::styled(|style| Paint::Color(style.knob()));

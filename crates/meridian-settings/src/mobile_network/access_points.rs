@@ -306,7 +306,7 @@ impl AccessPoints {
             None,
             [column(lists).spacing(12.0).into()],
         )])
-        .grows_to(ui.dialog_room());
+        .max_content_size(ui.dialog_room());
         dialog(
             gettext("Access Points"),
             DIALOG_WIDTH,
@@ -362,7 +362,7 @@ impl AccessPoints {
             None,
             [boxed_list(false, None, rows)],
         )])
-        .grows_to(ui.dialog_room());
+        .max_content_size(ui.dialog_room());
         let title = if form.editing.is_some() {
             gettext("Access Point")
         } else {

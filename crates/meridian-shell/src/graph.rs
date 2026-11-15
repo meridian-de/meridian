@@ -27,8 +27,8 @@ pub fn view<M: 'static>(
         ]
     });
     overlay(traced.into_iter().flatten())
-        .least(0.0, height)
-        .fill(color.opacity(TRACK_ALPHA))
+        .min_size(0.0, height)
+        .background(color.opacity(TRACK_ALPHA))
         .radius(TRACK_RADIUS)
         .clip()
 }

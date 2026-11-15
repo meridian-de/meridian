@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Align, SMALL_FONT, Sides, View, card_slider, column, gio_icon, icon, label, overlay, paint,
+    Align, Insets, SMALL_FONT, View, card_slider, column, gio_icon, icon, label, overlay, paint,
     row, style::Style, symbol,
 };
 
@@ -27,7 +27,7 @@ use crate::{
 pub(super) const STEP: f64 = 0.05;
 const LOUDER: f64 = 1.5;
 const KEY_HOLD_USEC: i64 = 1_000_000;
-const TILE_SIDES: Sides = Sides {
+const TILE_SIDES: Insets = Insets {
     top: 5.0,
     right: 9.0,
     bottom: 5.0,
@@ -37,7 +37,7 @@ pub(super) const ROW_SPACING: f32 = 5.0;
 const SLIDER_ICON: f32 = 28.0;
 const SLIDER_SYMBOL: f32 = 18.0;
 const APP_ICON: f32 = 24.0;
-const APP_SIDES: Sides = Sides {
+const APP_SIDES: Insets = Insets {
     top: 0.0,
     right: 16.0,
     bottom: 0.0,
@@ -174,7 +174,7 @@ impl Bars {
         let slider_row = |symbol: View<Message>, slider: View<Message>| {
             row![
                 symbol
-                    .least(SLIDER_ICON, SLIDER_ICON)
+                    .min_size(SLIDER_ICON, SLIDER_ICON)
                     .align(Align::Center, Align::Center),
                 slider,
             ]
@@ -332,7 +332,7 @@ impl Bars {
                 let slider = Slider::App(id);
                 let value = self.slid(&slider, volume);
                 row![
-                    face.least(APP_ICON, APP_ICON)
+                    face.min_size(APP_ICON, APP_ICON)
                         .align(Align::Center, Align::Center),
                     column![
                         label(name)
@@ -650,9 +650,9 @@ pub(super) fn slider_tile(tiles: Tiles, rows: Vec<View<Message>>) -> View<Messag
             .margin(TILE_SIDES)
             .align(Align::Fill, Align::Center)
     ]
-    .least(0.0, tiles.height)
+    .min_size(0.0, tiles.height)
     .radius(tiles.height / 2.0)
-    .fill(paint::GLASS_CONTROL)
+    .background(paint::GLASS_CONTROL)
     .inset()
 }
 
@@ -663,7 +663,7 @@ fn slider_button(name: &str, tooltip: String, pressed: Event) -> View<Message> {
         SLIDER_SYMBOL
     };
     overlay![symbol(name, size).align(Align::Center, Align::Center)]
-        .least(SLIDER_ICON, SLIDER_ICON)
+        .min_size(SLIDER_ICON, SLIDER_ICON)
         .radius(SLIDER_ICON / 2.0)
         .item_control(true)
         .tooltip(tooltip)

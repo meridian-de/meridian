@@ -14,7 +14,7 @@ use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_themes::Wallpaper;
 use meridian_toolkit::{
-    Align, BoxShadow, CarryPhase, Dropped, HEADING_FONT, Paint, Placed, Sender, Sides, Steps,
+    Align, BoxShadow, DropData, DropPhase, HEADING_FONT, Insets, Paint, Placed, Sender, Steps,
     TOOLBAR, View, action_row, boxed_list, canvas::Point, color_chooser, color_of, column,
     combo_row, empty, expander_row, hex, icon, label, overlay, paint, parse_hex, picture,
     preferences_group, preferences_groups, row, slider, spin_button, style::DISABLED,
@@ -412,8 +412,8 @@ impl Appearance {
 
     fn thumb(&self, light: &str, dark: &str, fill: Option<[f32; 4]>) -> View<Shown> {
         let mut layers = vec![match fill {
-            Some(fill) => empty().fill(fill),
-            None => empty().fill(Paint::Current(0.1)),
+            Some(fill) => empty().background(fill),
+            None => empty().background(Paint::Foreground(0.1)),
         }];
         layers.extend(self.thumbnail(light));
         if light != dark
@@ -440,12 +440,14 @@ impl Appearance {
                 (0xebebed, 0xfafafb)
             };
             let window = column![
-                empty().least(0.0, WINDOW_HEADER).fill(color_of(header)),
                 empty()
-                    .least(0.0, WINDOW.1 - WINDOW_HEADER)
-                    .fill(color_of(body)),
+                    .min_size(0.0, WINDOW_HEADER)
+                    .background(color_of(header)),
+                empty()
+                    .min_size(0.0, WINDOW.1 - WINDOW_HEADER)
+                    .background(color_of(body)),
             ]
-            .least(WINDOW.0, 0.0)
+            .min_size(WINDOW.0, 0.0)
             .radius(6.0)
             .clip()
             .box_shadow(BoxShadow {
@@ -457,7 +459,7 @@ impl Appearance {
             })
             .align(Align::Center, Align::Center);
             let preview = overlay![self.thumb(uri, uri, fill), window]
-                .least(0.0, card_height)
+                .min_size(0.0, card_height)
                 .radius(10.0)
                 .clip();
             let preview = outlined(preview, 10.0, 0.0, is_dark == dark_in_use);
@@ -570,9 +572,9 @@ impl Appearance {
             .enumerate()
             .map(|(at, &(name, title, color))| {
                 overlay![tick(!from_wallpaper && chosen == Some(at), white)]
-                    .least(SWATCH, SWATCH)
+                    .min_size(SWATCH, SWATCH)
                     .radius(SWATCH / 2.0)
-                    .fill(color_of(color))
+                    .background(color_of(color))
                     .tooltip(gettext(title))
                     .on_press(Shown::Appearance(Message::Accent(at)))
                     .key(name)
@@ -585,12 +587,13 @@ impl Appearance {
                 .unwrap_or_default();
             let colors = meridian_accent::parse(&light).zip(meridian_accent::parse(&dark));
             let inside = match colors {
-                Some((light, dark)) => {
-                    row![empty().fill(color_of(light)), empty().fill(color_of(dark))]
-                        .homogeneous()
-                        .into()
-                }
-                None => empty().fill(Paint::Current(0.1)),
+                Some((light, dark)) => row![
+                    empty().background(color_of(light)),
+                    empty().background(color_of(dark))
+                ]
+                .homogeneous()
+                .into(),
+                None => empty().background(Paint::Foreground(0.1)),
             };
             let foreground = colors.map_or(paint::ON_WINDOW, |(light, _)| {
                 Paint::Color(meridian_accent::foreground_rgba(light))
@@ -604,7 +607,7 @@ impl Appearance {
             };
             swatches.push(
                 overlay![inside, marked]
-                    .least(SWATCH, SWATCH)
+                    .min_size(SWATCH, SWATCH)
                     .radius(SWATCH / 2.0)
                     .clip()
                     .tooltip(gettext("From Wallpaper"))
@@ -619,7 +622,7 @@ impl Appearance {
                 .align(Align::Start, Align::Center),
         ]
         .spacing(12.0)
-        .margin(Sides {
+        .margin(Insets {
             top: ACCENT_ENDS,
             right: 12.0,
             bottom: ACCENT_ENDS,
@@ -659,10 +662,10 @@ impl Appearance {
             .spacing(6.0)
             .align(Align::Center, Align::Center)
         ]
-        .least(0.0, height)
+        .min_size(0.0, height)
         .radius(8.0)
-        .border(2.0, Paint::Current(0.25))
-        .hovered_fill(Paint::Current(0.05))
+        .border(2.0, Paint::Foreground(0.25))
+        .hover_background(Paint::Foreground(0.05))
         .on_press(Shown::Appearance(Message::Add))
         .key("add");
         let tiles = std::iter::once(add).chain(shown.into_iter().map(|wallpaper| {
@@ -671,24 +674,24 @@ impl Appearance {
             if wallpaper.added {
                 layers.push(
                     overlay![icon("user-trash-symbolic", 16.0).align(Align::Center, Align::Center)]
-                        .least(34.0, 34.0)
+                        .min_size(34.0, 34.0)
                         .radius(17.0)
-                        .fill([0.0, 0.0, 0.0, 0.65])
+                        .background([0.0, 0.0, 0.0, 0.65])
                         .foreground([1.0, 1.0, 1.0, 1.0])
-                        .hovered_fill([0.0, 0.0, 0.0, 0.75])
+                        .hover_background([0.0, 0.0, 0.0, 0.75])
                         .tooltip(gettext("Remove Picture"))
                         .on_press(Shown::Appearance(Message::Remove(wallpaper.light.clone())))
                         .align(Align::End, Align::Start)
-                        .margin(Sides {
+                        .margin(Insets {
                             top: 6.0,
                             right: 6.0,
-                            ..Sides::default()
+                            ..Insets::default()
                         })
                         .key("remove"),
                 );
             }
             let tile = overlay(layers)
-                .least(0.0, height)
+                .min_size(0.0, height)
                 .radius(8.0)
                 .clip()
                 .tooltip(wallpaper.name.clone())
@@ -707,8 +710,8 @@ impl Appearance {
         let tiles = column(lines)
             .spacing(TILE_SPACING)
             .on_sized(|width, _| Shown::Appearance(Message::Width(width)))
-            .on_carried(|carry| match carry.phase {
-                CarryPhase::Dropped(Dropped::Files(uris)) => {
+            .on_drop(|carry| match carry.phase {
+                DropPhase::Dropped(DropData::Files(uris)) => {
                     let paths: Vec<PathBuf> = uris
                         .iter()
                         .filter_map(|uri| gio::File::for_uri(uri).path())
@@ -716,7 +719,7 @@ impl Appearance {
                         .collect();
                     (!paths.is_empty()).then(|| Shown::Appearance(Message::Added(paths.into())))
                 }
-                CarryPhase::Dropped(_) => None,
+                DropPhase::Dropped(_) => None,
                 _ => Some(Shown::Refresh),
             })
             .key("wallpapers");
@@ -758,16 +761,16 @@ impl Appearance {
             Some(|_| gettext("None")),
         );
         let position = if light.is_empty() {
-            position.sensitive(false).opacity(DISABLED)
+            position.enabled(false).opacity(DISABLED)
         } else {
             position
         };
         let color = parse_hex(&background.string("primary-color"));
         let swatch = empty()
-            .least(24.0, 24.0)
+            .min_size(24.0, 24.0)
             .radius(6.0)
-            .fill(color.map_or([0.0; 4], color_of))
-            .border(1.0, Paint::Current(0.15))
+            .background(color.map_or([0.0; 4], color_of))
+            .border(1.0, Paint::Foreground(0.15))
             .align(Align::Center, Align::Center);
         let rows = vec![
             self.dark
@@ -820,17 +823,22 @@ impl Appearance {
                 .expand(true, false),
             toggle.align(Align::End, Align::Center),
         ]
-        .margin(Sides {
+        .margin(Insets {
             left: group.x - page.x,
             right: page.x + page.width - group.x - group.width,
-            ..Sides::default()
+            ..Insets::default()
         })
-        .least(0.0, PINNED_HEIGHT - 1.0);
+        .min_size(0.0, PINNED_HEIGHT - 1.0);
         Some(
-            column![header, empty().least(0.0, 1.0).fill(Paint::Current(0.1))]
-                .fill(paint::WINDOW)
-                .align(Align::Fill, Align::Start)
-                .into(),
+            column![
+                header,
+                empty()
+                    .min_size(0.0, 1.0)
+                    .background(Paint::Foreground(0.1))
+            ]
+            .background(paint::WINDOW)
+            .align(Align::Fill, Align::Start)
+            .into(),
         )
     }
 
@@ -840,7 +848,7 @@ impl Appearance {
             if on {
                 row
             } else {
-                row.sensitive(false).opacity(DISABLED)
+                row.enabled(false).opacity(DISABLED)
             }
         };
         let mut rows = vec![
@@ -988,7 +996,7 @@ impl Appearance {
             if own {
                 row
             } else {
-                row.sensitive(false).opacity(DISABLED)
+                row.enabled(false).opacity(DISABLED)
             }
         };
         Some(
@@ -1035,7 +1043,7 @@ impl Appearance {
                 if animated {
                     row
                 } else {
-                    row.sensitive(false).opacity(DISABLED)
+                    row.enabled(false).opacity(DISABLED)
                 }
             };
             // On a scale of doublings: half the usual speed at one end,
@@ -1054,7 +1062,7 @@ impl Appearance {
                         let speed = (speed * 100.0).round() / 100.0;
                         Shown::Slide(written.clone(), SPEED, speed.to_variant(), held)
                     })
-                    .least(SCALE, 0.0)],
+                    .min_size(SCALE, 0.0)],
                     None,
                 )
                 .key(SPEED),
@@ -1314,10 +1322,10 @@ fn gradient_row(
     let (start, end, angle) = gradient(settings, key);
     let swatch = |text: &str, end: bool| {
         empty()
-            .least(24.0, 24.0)
+            .min_size(24.0, 24.0)
             .radius(12.0)
-            .fill(parse_hex(text).map_or([0.0; 4], color_of))
-            .border(1.0, Paint::Current(0.15))
+            .background(parse_hex(text).map_or([0.0; 4], color_of))
+            .border(1.0, Paint::Foreground(0.15))
             .accessible_name(if end {
                 gettext("End Color")
             } else {
@@ -1374,7 +1382,7 @@ fn outlined(view: View<Shown>, radius: f32, offset: f32, chosen: bool) -> View<S
     } else {
         empty()
     };
-    overlay![ring, view.margin(Sides::all(out))].margin(Sides::all(-out))
+    overlay![ring, view.margin(Insets::all(out))].margin(Insets::all(-out))
 }
 
 fn share(
@@ -1394,7 +1402,7 @@ fn share(
         [slider(share, ui.is_held(key), move |share, held| {
             Shown::Slide(written.clone(), key, f64::from(share).to_variant(), held)
         })
-        .least(SCALE, 0.0)],
+        .min_size(SCALE, 0.0)],
         None,
     )
     .key(key)

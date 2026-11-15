@@ -1309,9 +1309,9 @@ impl Component for FileSource {
                 ..LayerOptions::default()
             },
             empty()
-                .fill([1.0, 0.0, 0.0, 1.0])
-                .carries_files(vec!["file:///notes.txt".to_owned()], |_| {
-                    empty().least(1.0, 1.0)
+                .background([1.0, 0.0, 0.0, 1.0])
+                .draggable_files(vec!["file:///notes.txt".to_owned()], |_| {
+                    empty().min_size(1.0, 1.0)
                 }),
         )]
     }

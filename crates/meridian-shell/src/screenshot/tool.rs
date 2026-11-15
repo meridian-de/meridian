@@ -12,9 +12,9 @@ use std::{
 
 use meridian_toolkit::meridian::OutputPictures;
 use meridian_toolkit::{
-    Align, Anchor, Component, Context, CopyError, Cursor, Display as Connection, Image,
+    Align, Anchor, Component, Context, CopyError, Cursor, Display as Connection, Image, Insets,
     KeyboardInteractivity, Keystroke, Keysym, Layer, LayerOptions, Output, Phase, Pixels, Sender,
-    Side, Sides, Surface, Touch, View, canvas::Color, copy, empty, image, image_part, label, layer,
+    Side, Surface, Touch, View, canvas::Color, copy, empty, image, image_part, label, layer,
     overlay, style::Style,
 };
 
@@ -558,7 +558,7 @@ impl Shots {
             let origin = (narrow(x), narrow(y));
             let mut drawn = vec![
                 image_part(&copying.picture, (part[0], part[1], part[2], part[3]), 0)
-                    .least(narrow(width), narrow(height)),
+                    .min_size(narrow(width), narrow(height)),
             ];
             drawn.extend(
                 copying
@@ -1374,7 +1374,7 @@ impl Tool {
     fn display_view(&self, index: usize) -> View<Message> {
         let display = &self.displays[index];
         let picture = display.frozen.picture(self.pointer);
-        let dim = || empty().fill([0.0, 0.0, 0.0, DIM]);
+        let dim = || empty().background([0.0, 0.0, 0.0, DIM]);
         let mut shown = vec![image(picture), dim()];
         let chosen = self
             .chosen
@@ -1387,7 +1387,7 @@ impl Tool {
         let place = display.whole().rect().map(narrow);
         if let Some(alone) = chosen.and_then(|chosen| chosen.alone.as_ref()) {
             let [x, y, width, height] = alone.place.rect().map(narrow);
-            shown.push(placed(image(&alone.picture).least(width, height), x, y));
+            shown.push(placed(image(&alone.picture).min_size(width, height), x, y));
             shown.push(self.marks_over(
                 &alone.picture,
                 alone.place.rect().map(narrow),
@@ -1400,7 +1400,7 @@ impl Tool {
             let [x, y, width, height] = area.rect().map(narrow);
             shown.push(placed(
                 image_part(picture, (part[0], part[1], part[2], part[3]), 0)
-                    .least(width, height)
+                    .min_size(width, height)
                     .radius(narrow(area.radius)),
                 x,
                 y,
@@ -1410,7 +1410,7 @@ impl Tool {
             }
             shown.push(placed(
                 empty()
-                    .least(width, height)
+                    .min_size(width, height)
                     .radius(narrow(area.radius))
                     .border(2.0, WHITE),
                 x,
@@ -1435,7 +1435,7 @@ impl Tool {
             .on_key(|keystroke| Some(Message::Key(keystroke.clone())))
             .focusable(true)
             .autofocus()
-            .ringless()
+            .no_focus_ring()
     }
 
     fn marks_over(&self, picture: &Image, place: [f32; 4], area: Area) -> View<Message> {
@@ -1449,7 +1449,7 @@ impl Tool {
                     .chain(self.drawing.iter())
                     .map(|mark| mark.view(Some(&beneath), origin, (width, height))),
             )
-            .least(width, height)
+            .min_size(width, height)
             .clip(),
             x,
             y,
@@ -1461,7 +1461,7 @@ fn writing_at(writing: &Writing) -> View<Message> {
     let (x, y) = (narrow(writing.at.0), narrow(writing.at.1));
     placed(
         empty()
-            .least(1.0, 1.0)
+            .min_size(1.0, 1.0)
             .popover(Side::Bottom, bars::text_field(&writing.text))
             .on_popover_dismissed(Message::StopWriting),
         x,
@@ -1549,9 +1549,9 @@ fn handles(area: &Area) -> impl Iterator<Item = View<Message>> {
     handle_points(area).into_iter().map(|(_, (x, y))| {
         placed(
             empty()
-                .least(HANDLE_RADIUS * 2.0, HANDLE_RADIUS * 2.0)
+                .min_size(HANDLE_RADIUS * 2.0, HANDLE_RADIUS * 2.0)
                 .radius(HANDLE_RADIUS)
-                .fill(WHITE)
+                .background(WHITE)
                 .border(1.0, [0.0, 0.0, 0.0, 0.35]),
             narrow(x) - HANDLE_RADIUS,
             narrow(y) - HANDLE_RADIUS,
@@ -1573,15 +1573,15 @@ fn size_label(area: &Area, scale: f64) -> View<Message> {
         (narrow(area.x) + 6.0, narrow(area.y) + 6.0)
     };
     placed(
-        overlay![label(text).color(WHITE).margin(Sides {
+        overlay![label(text).color(WHITE).margin(Insets {
             top: 3.0,
             right: 6.0,
             bottom: 3.0,
             left: 6.0,
         })]
-        .least(0.0, HEIGHT)
+        .min_size(0.0, HEIGHT)
         .radius(6.0)
-        .fill([0.0, 0.0, 0.0, 0.7])
+        .background([0.0, 0.0, 0.0, 0.7])
         .align(Align::Start, Align::Start),
         left,
         top,
