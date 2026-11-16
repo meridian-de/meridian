@@ -20,9 +20,8 @@ use meridian_text::Font;
 use tracing::warn;
 
 use super::{
-    AccelProfile, BorderGradient, ButtonLayout, ClickMethod, Desktop, Hinting, Input, KeyRepeat,
-    KeyboardLayout, MinimizeEffect, Placement, SendEvents, Shading, WindowBorder, WorkspaceCount,
-    parse_color,
+    BorderGradient, ButtonLayout, Desktop, Hinting, Input, KeyRepeat, KeyboardLayout,
+    MinimizeEffect, Placement, Shading, WindowBorder, WorkspaceCount, parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
     style,
 };
@@ -36,13 +35,10 @@ const INTERFACE: &str = "org.gnome.desktop.interface";
 const BACKGROUND: &str = "org.gnome.desktop.background";
 const INPUT_SOURCES: &str = "org.gnome.desktop.input-sources";
 const KEYBOARD: &str = "org.gnome.desktop.peripherals.keyboard";
-const MOUSE: &str = "org.gnome.desktop.peripherals.mouse";
-const TOUCHPAD: &str = "org.gnome.desktop.peripherals.touchpad";
 const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
 const A11Y: &str = "org.gnome.desktop.a11y.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
 const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
-const BEHAVIOUR: &str = "org.meridian.behaviour";
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
 thread_local! {
@@ -187,22 +183,13 @@ struct Store {
     background: Option<gio::Settings>,
     input_sources: Option<gio::Settings>,
     keyboard: Option<gio::Settings>,
-    mouse: Option<gio::Settings>,
-    touchpad: Option<gio::Settings>,
     keybindings: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
     meridian_keybindings: Option<gio::Settings>,
     config: Option<meridian_config::Store>,
-    behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 2] = ["pointer-hides-while-typing", "pointer-hides-when-still"];
-
 impl Store {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one schema after another, in the order they are read"
-    )]
     fn open(source: &SettingsSource) -> Self {
         let (schemas, backend) = match source {
             SettingsSource::Keyfile { file, schemas, .. } => (
@@ -270,25 +257,6 @@ impl Store {
             ),
             input_sources: open(INPUT_SOURCES, &["sources", "xkb-options"]),
             keyboard: open(KEYBOARD, &["repeat", "repeat-interval", "delay"]),
-            mouse: open(
-                MOUSE,
-                &["speed", "natural-scroll", "left-handed", "accel-profile"],
-            ),
-            touchpad: open(
-                TOUCHPAD,
-                &[
-                    "speed",
-                    "natural-scroll",
-                    "tap-to-click",
-                    "two-finger-scrolling-enabled",
-                    "edge-scrolling-enabled",
-                    "disable-while-typing",
-                    "left-handed",
-                    "accel-profile",
-                    "click-method",
-                    "send-events",
-                ],
-            ),
             keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
             appearance: open(
                 APPEARANCE,
@@ -305,7 +273,6 @@ impl Store {
                 SettingsSource::Session => Some(meridian_config::Store::desktop()),
                 SettingsSource::Fixed => None,
             },
-            behaviour: open(BEHAVIOUR, &BEHAVIOUR_KEYS),
         }
     }
 
@@ -322,12 +289,9 @@ impl Store {
             &self.background,
             &self.input_sources,
             &self.keyboard,
-            &self.mouse,
-            &self.touchpad,
             &self.keybindings,
             &self.appearance,
             &self.meridian_keybindings,
-            &self.behaviour,
         ]
         .into_iter()
         .flatten()
@@ -452,21 +416,18 @@ impl Store {
                 keyboard.uint("delay"),
             );
         }
-        self.read_pointers(input);
         self.read_shortcuts(input);
         if let Some(config) = &self.config {
             read_displays(&mut desktop, config.get());
             desktop.live_previews = config.get::<meridian_config::groups::Dock>().live_previews;
         }
-        if let Some(behaviour) = &self.behaviour {
-            desktop.behaviour.pointer_hides_while_typing =
-                behaviour.boolean("pointer-hides-while-typing");
-            let still = behaviour.uint("pointer-hides-when-still");
-            desktop.behaviour.pointer_hides_when_still =
-                (still > 0).then(|| Duration::from_secs(still.into()));
-        }
         if let Some(config) = &self.config {
             read_device(&mut desktop.behaviour, config);
+            let mouse = config.get::<meridian_config::groups::Mouse>();
+            desktop.behaviour.pointer_hides_while_typing = mouse.pointer_hides_while_typing;
+            desktop.behaviour.pointer_hides_when_still = (mouse.pointer_hides_when_still > 0)
+                .then(|| Duration::from_secs(mouse.pointer_hides_when_still.into()));
+            desktop.input.mouse = mouse;
             let performance = config.get::<meridian_config::groups::Performance>();
             desktop.behaviour.performance_overlay = performance.overlay;
             desktop.behaviour.cpu_for_focused_app = performance.cpu_for_focused_app;
@@ -538,32 +499,6 @@ impl Store {
                     .into_iter()
                     .map(|(_, command, accelerator)| (command, accelerator)),
             ));
-        }
-    }
-
-    fn read_pointers(&self, input: &mut Input) {
-        if let Some(mouse) = &self.mouse {
-            input.mouse.speed = mouse.double("speed");
-            input.mouse.natural_scroll = mouse.boolean("natural-scroll");
-            input.mouse.left_handed = mouse.boolean("left-handed");
-            input.mouse.accel = AccelProfile::parse(&mouse.string("accel-profile"));
-        }
-        if let Some(pad) = &self.touchpad {
-            let touchpad = &mut input.touchpad;
-            touchpad.speed = pad.double("speed");
-            touchpad.natural_scroll = pad.boolean("natural-scroll");
-            touchpad.tap_to_click = pad.boolean("tap-to-click");
-            touchpad.two_finger_scroll = pad.boolean("two-finger-scrolling-enabled");
-            touchpad.edge_scroll = pad.boolean("edge-scrolling-enabled");
-            touchpad.disable_while_typing = pad.boolean("disable-while-typing");
-            touchpad.left_handed = match pad.string("left-handed").as_str() {
-                "left" => Some(true),
-                "right" => Some(false),
-                _ => None,
-            };
-            touchpad.accel = AccelProfile::parse(&pad.string("accel-profile"));
-            touchpad.click = ClickMethod::parse(&pad.string("click-method"));
-            touchpad.send_events = SendEvents::parse(&pad.string("send-events"));
         }
     }
 }
@@ -670,7 +605,6 @@ fn path_text(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{Mouse, Touchpad};
 
     fn read(keyfile: &str) -> Desktop {
         read_configured(keyfile, |_| {})
@@ -759,54 +693,36 @@ mod tests {
     }
 
     #[test]
-    fn mice_and_touchpads_follow_the_session() {
-        let desktop = read(
-            "[org/gnome/desktop/peripherals/mouse]\n\
-             speed=-0.5\nnatural-scroll=true\nleft-handed=true\naccel-profile='flat'\n\
-             [org/gnome/desktop/peripherals/touchpad]\n\
-             speed=0.25\nnatural-scroll=false\ntap-to-click=true\n\
-             two-finger-scrolling-enabled=false\nedge-scrolling-enabled=true\n\
-             disable-while-typing=false\nleft-handed='right'\naccel-profile='adaptive'\n\
-             click-method='fingers'\nsend-events='disabled-on-external-mouse'\n",
-        );
+    fn mice_touchpads_and_the_pointer_hiding_follow_the_mouse_file() {
+        use meridian_config::groups::{Mouse, ScrollMethod};
+        let unset = read("");
+        assert_eq!(unset.input.mouse, Mouse::default());
+        assert!(!unset.behaviour.pointer_hides_while_typing);
+        assert_eq!(unset.behaviour.pointer_hides_when_still, None);
+        let set = read_configured("", |config| {
+            (config.update(|mouse: &mut Mouse| {
+                mouse.speed = -0.5;
+                mouse.touchpad_scrolling = ScrollMethod::Edge;
+                mouse.pointer_hides_while_typing = true;
+                mouse.pointer_hides_when_still = 3;
+            }))
+            .expect("the mouse settings written");
+        });
         assert_eq!(
-            desktop.input.mouse,
+            set.input.mouse,
             Mouse {
                 speed: -0.5,
-                natural_scroll: true,
-                left_handed: true,
-                accel: AccelProfile::Flat,
+                touchpad_scrolling: ScrollMethod::Edge,
+                pointer_hides_while_typing: true,
+                pointer_hides_when_still: 3,
+                ..Mouse::default()
             }
         );
+        assert!(set.behaviour.pointer_hides_while_typing);
         assert_eq!(
-            desktop.input.touchpad,
-            Touchpad {
-                speed: 0.25,
-                natural_scroll: false,
-                tap_to_click: true,
-                two_finger_scroll: false,
-                edge_scroll: true,
-                disable_while_typing: false,
-                left_handed: Some(false),
-                accel: AccelProfile::Adaptive,
-                click: ClickMethod::Fingers,
-                send_events: SendEvents::DisabledOnExternalMouse,
-            }
+            set.behaviour.pointer_hides_when_still,
+            Some(Duration::from_secs(3))
         );
-    }
-
-    #[test]
-    fn a_touchpad_is_held_in_either_hand_or_as_the_mouse_is() {
-        let hand = |setting: &str| {
-            read(&format!(
-                "[org/gnome/desktop/peripherals/touchpad]\nleft-handed='{setting}'\n"
-            ))
-            .input
-            .touchpad
-            .left_handed
-        };
-        assert_eq!(hand("mouse"), None);
-        assert_eq!(hand("left"), Some(true));
     }
 
     #[test]

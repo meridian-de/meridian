@@ -11,6 +11,7 @@ pub const GROUPS: &[Kind] = &[
     Kind::of::<groups::Keyboard>(),
     Kind::of::<groups::Mobile>(),
     Kind::of::<groups::MobileNetwork>(),
+    Kind::of::<groups::Mouse>(),
     Kind::of::<groups::Notifications>(),
     Kind::of::<groups::Panel>(),
     Kind::of::<groups::Performance>(),

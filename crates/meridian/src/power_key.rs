@@ -1,6 +1,6 @@
 //! The power button where no shell takes it from logind, as on the login
 //! screen: Meridian keeps logind from acting on it and suspends or powers
-//! off as `org.meridian.behaviour` asks. Should logind refuse, the displays
+//! off as the power settings ask. Should logind refuse, the displays
 //! go dark. On a phone or a tablet with the shell running, the button acts
 //! as it is let go of, and held a second opens the shell's power menu.
 

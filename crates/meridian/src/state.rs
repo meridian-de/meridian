@@ -1112,7 +1112,7 @@ impl State {
             self.configure_keyboard(&input.layout, input.repeat.rate, input.repeat.delay_ms);
             self.tell_keyboard_layout();
         }
-        if previous.input.mouse != input.mouse || previous.input.touchpad != input.touchpad {
+        if previous.input.mouse != input.mouse {
             self.backend.configure_devices(&input);
         }
     }

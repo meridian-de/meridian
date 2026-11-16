@@ -151,7 +151,9 @@ each set of displays, VRR, HDR peaks, night light and brightness), `dock`
 and folders), `keyboard` (the on-screen keyboard: how it is set out in landscape and
 portrait, gliding, suggestions, autocorrect and the words added), `mobile`
 (the bar, home and the dock on a display in the Mobile layout),
-`mobile-network` (access points added by hand), `notifications` (the Do
+`mobile-network` (access points added by hand), `mouse` (when the pointer
+hides, and the mouse's and the touchpad's speed, acceleration, scrolling and
+clicks), `notifications` (the Do
 Not Disturb schedule, dots and vibration by app), `panel` (the bar's style
 and size, the applets on it and where they come from, what each is set to,
 tray icons kept behind the chevron, world clocks), `performance` (the
@@ -185,7 +187,6 @@ The rest are still GSettings schemas:
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.behaviour` | Pointer hiding |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 
 Next to them, the session reads and writes the desktop's shared schemas
@@ -197,9 +198,8 @@ with minimize, maximize and close.
 
 Any key can be read or set from a terminal, and the session follows at once:
 
-    gsettings list-recursively org.meridian.behaviour
-    gsettings set org.meridian.behaviour pointer-hides-while-typing true
+    gsettings list-recursively org.meridian.appearance
+    gsettings set org.meridian.appearance glass false
     gsettings reset org.meridian.keybindings terminal
 
-`gsettings describe SCHEMA KEY` explains a key. Keys are never renamed once
-they exist, so what you set survives updates.
+`gsettings describe SCHEMA KEY` explains a key.

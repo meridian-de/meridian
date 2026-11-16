@@ -8,7 +8,7 @@ use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Align, Insets, IntoView, Paint, Sender, Steps, View, Widget, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMaterial, column, combo_row, entry, entry_row, icon, icon_button, label,
-    list_row, overlay, paint, row, section, slider, spin_button, spin_row, switch_row,
+    overlay, paint, row, section, spin_button, spin_row, switch_row,
 };
 
 use crate::window::{Message, Ui};
@@ -49,26 +49,6 @@ pub fn switch(
         title,
         on,
         Message::Write(settings.clone(), key, (!on).to_variant()),
-    )
-    .subtitle(subtitle)
-    .key(key)
-    .into()
-}
-
-/// A switch row for a key with more values than on and off: `off` is one
-/// of them, anything else shows as on, and turning it on writes `on`.
-pub fn switch_between(
-    settings: &gio::Settings,
-    key: &'static str,
-    (on, off): (Variant, Variant),
-    title: impl Into<String>,
-    subtitle: impl Into<String>,
-) -> View<Message> {
-    let shown_on = meridian_device::value(settings, key) != off;
-    switch_row(
-        title,
-        shown_on,
-        Message::Write(settings.clone(), key, if shown_on { off } else { on }),
     )
     .subtitle(subtitle)
     .key(key)
@@ -126,31 +106,6 @@ fn number_like(like: &Variant, value: f64) -> Variant {
     } else {
         value.to_variant()
     }
-}
-
-const SCALE: f32 = 200.0;
-
-/// A row with its `title` and a slider over the number `key` holds, from
-/// `lower` to `upper`.
-pub fn scale(
-    settings: &gio::Settings,
-    key: &'static str,
-    title: impl Into<String>,
-    (lower, upper): (f64, f64),
-) -> View<Message> {
-    let stored = meridian_device::value(settings, key);
-    let value = number(&stored);
-    #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
-    let share = ((value - lower) / (upper - lower)) as f32;
-    let written = settings.clone();
-    list_row(title)
-        .suffixes([slider(share, move |share, held| {
-            let value = lower + f64::from(share) * (upper - lower);
-            Message::Slide(written.clone(), key, number_like(&stored, value), held)
-        })
-        .min_size(SCALE, 0.0)])
-        .key(key)
-        .into()
 }
 
 /// One of a few values of a key, each with its label.

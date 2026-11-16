@@ -3,16 +3,7 @@
 
 use meridian_config::groups::Windows;
 
-use crate::{config, motion::settings_if_installed};
-
-thread_local! {
-    static BEHAVIOUR: Option<gio::Settings> = settings_if_installed("org.meridian.behaviour");
-}
-
-/// `org.meridian.behaviour`, when it is installed.
-pub fn behaviour() -> Option<gio::Settings> {
-    BEHAVIOUR.with(Clone::clone)
-}
+use crate::config;
 
 /// The room kept between tiled windows and the display's sides, tiling or
 /// not: none while gaps are off.

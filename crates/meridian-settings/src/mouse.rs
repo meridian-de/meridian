@@ -1,14 +1,12 @@
 //! The mouse and the touchpad, and when the pointer hides.
 
-use meridian_toolkit::Widget;
-use std::rc::Rc;
-
-use gio::prelude::*;
+use meridian_config::groups::{AccelProfile, ClickMethod, Mouse, ScrollMethod, SendEvents};
 use meridian_i18n::{gettext, ngettext_f};
-use meridian_toolkit::{Sender, View, combo_row, sections};
+use meridian_toolkit::{Sender, View, Widget, WidgetInput, sections, switch_row};
 
 use crate::{
-    rows::{Choice, choices, group, installed_settings, scale, switch, switch_between},
+    config,
+    rows::group,
     window::{Message, Page, Ui},
 };
 
@@ -18,139 +16,114 @@ const STILL_FOR: [u32; 5] = [0, 1, 3, 5, 10];
 
 const SPEEDS: (f64, f64) = (-1.0, 1.0);
 
-struct Mouse {
-    behaviour: Option<gio::Settings>,
-    mouse: Option<gio::Settings>,
-    touchpad: Option<gio::Settings>,
+struct MousePage;
+
+pub fn page(_: &Sender<Message>) -> Box<dyn Page> {
+    Box::new(MousePage)
 }
 
-pub fn page(sender: &Sender<Message>) -> Box<dyn Page> {
-    Box::new(Mouse {
-        behaviour: installed_settings(sender, "org.meridian.behaviour"),
-        mouse: installed_settings(sender, "org.gnome.desktop.peripherals.mouse"),
-        touchpad: installed_settings(sender, "org.gnome.desktop.peripherals.touchpad"),
-    })
-}
-
-impl Page for Mouse {
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, _: &Ui) -> View<Message> {
-        let mut groups = Vec::new();
-        if let Some(behaviour) = &self.behaviour {
-            groups.push(
-                group(
-                    gettext("Pointer"),
+impl Page for MousePage {
+    fn view(&self, ui: &Ui) -> View<Message> {
+        let pointer = group(
+            gettext("Pointer"),
+            "",
+            [
+                config::switch::<Mouse>(
+                    |mouse| &mut mouse.pointer_hides_while_typing,
+                    "pointer-hides-while-typing",
+                    gettext("Hide While Typing"),
+                    gettext("It shows again as the mouse, the touchpad or a pen moves it"),
+                ),
+                config::number_choices::<Mouse>(
+                    |mouse| &mut mouse.pointer_hides_when_still,
+                    "pointer-hides-when-still",
+                    gettext("Hide When Still"),
                     "",
-                    [
-                        switch(
-                            behaviour,
-                            "pointer-hides-while-typing",
-                            gettext("Hide While Typing"),
-                            gettext("It shows again as the mouse, the touchpad or a pen moves it"),
-                        ),
-                        choices(
-                            behaviour,
-                            "pointer-hides-when-still",
-                            gettext("Hide When Still"),
-                            "",
-                            STILL_FOR
-                                .iter()
-                                .map(|&seconds| Choice::new(seconds, still_for(seconds)))
-                                .collect(),
-                            Some(|seconds| still_for(seconds.get::<u32>().unwrap_or_default())),
-                        ),
-                    ],
-                )
-                .key("pointer"),
-            );
-        }
-        if let Some(mouse) = &self.mouse {
-            groups.push(
-                group(
-                    gettext("Mouse"),
+                    &STILL_FOR,
+                    still_for,
+                ),
+            ],
+        )
+        .key("pointer");
+        let mouse = group(
+            gettext("Mouse"),
+            "",
+            [
+                config::choices::<Mouse, _>(
+                    |mouse| &mut mouse.left_handed,
+                    "left-handed",
+                    gettext("Primary Button"),
+                    gettext("The button that clicks, on the mouse and the touchpad"),
+                    vec![(false, gettext("Left")), (true, gettext("Right"))],
+                ),
+                config::scale::<Mouse, _>(
+                    ui,
+                    |mouse| &mut mouse.speed,
+                    "speed",
+                    gettext("Pointer Speed"),
+                    SPEEDS,
+                ),
+                acceleration(
+                    |mouse| &mut mouse.accel_profile,
+                    "accel-profile",
+                    gettext("Mouse Acceleration"),
+                    gettext("The pointer goes further the faster the mouse moves"),
+                ),
+                config::switch::<Mouse>(
+                    |mouse| &mut mouse.natural_scroll,
+                    "natural-scroll",
+                    gettext("Natural Scrolling"),
+                    gettext("The content moves the way the wheel turns"),
+                ),
+            ],
+        )
+        .key("mouse");
+        let touchpad = group(
+            gettext("Touchpad"),
+            "",
+            vec![
+                touchpad_used(),
+                config::switch::<Mouse>(
+                    |mouse| &mut mouse.touchpad_disable_while_typing,
+                    "disable-while-typing",
+                    gettext("Disable While Typing"),
                     "",
-                    [
-                        choices(
-                            mouse,
-                            "left-handed",
-                            gettext("Primary Button"),
-                            gettext("The button that clicks, on the mouse and the touchpad"),
-                            vec![
-                                Choice::new(false, gettext("Left")),
-                                Choice::new(true, gettext("Right")),
-                            ],
-                            None,
-                        ),
-                        scale(mouse, "speed", gettext("Pointer Speed"), SPEEDS),
-                        switch_between(
-                            mouse,
-                            "accel-profile",
-                            ("default".to_variant(), "flat".to_variant()),
-                            gettext("Mouse Acceleration"),
-                            gettext("The pointer goes further the faster the mouse moves"),
-                        ),
-                        switch(
-                            mouse,
-                            "natural-scroll",
-                            gettext("Natural Scrolling"),
-                            gettext("The content moves the way the wheel turns"),
-                        ),
-                    ],
-                )
-                .key("mouse"),
-            );
-        }
-        if let Some(touchpad) = &self.touchpad {
-            groups.push(
-                group(
-                    gettext("Touchpad"),
+                ),
+                config::scale::<Mouse, _>(
+                    ui,
+                    |mouse| &mut mouse.touchpad_speed,
+                    "speed",
+                    gettext("Pointer Speed"),
+                    SPEEDS,
+                ),
+                config::switch::<Mouse>(
+                    |mouse| &mut mouse.touchpad_tap_to_click,
+                    "tap-to-click",
+                    gettext("Tap to Click"),
+                    "",
+                ),
+                config::switch::<Mouse>(
+                    |mouse| &mut mouse.touchpad_natural_scroll,
+                    "natural-scroll",
+                    gettext("Natural Scrolling"),
+                    gettext("The content moves the way the fingers do"),
+                ),
+                config::choices::<Mouse, _>(
+                    |mouse| &mut mouse.touchpad_scrolling,
+                    "scrolling",
+                    gettext("Scrolling"),
                     "",
                     vec![
-                        switch_between(
-                            touchpad,
-                            "send-events",
-                            ("enabled".to_variant(), "disabled".to_variant()),
-                            gettext("Touchpad"),
-                            "",
-                        ),
-                        switch(
-                            touchpad,
-                            "disable-while-typing",
-                            gettext("Disable While Typing"),
-                            "",
-                        ),
-                        scale(touchpad, "speed", gettext("Pointer Speed"), SPEEDS),
-                        switch(touchpad, "tap-to-click", gettext("Tap to Click"), ""),
-                        switch(
-                            touchpad,
-                            "natural-scroll",
-                            gettext("Natural Scrolling"),
-                            gettext("The content moves the way the fingers do"),
-                        ),
-                        scrolling(touchpad),
-                        choices(
-                            touchpad,
-                            "click-method",
-                            gettext("Secondary Click"),
-                            "",
-                            vec![
-                                Choice::new("fingers", gettext("Two Fingers")),
-                                Choice::new("areas", gettext("Bottom Right Corner")),
-                            ],
-                            Some(|method| {
-                                if method.str() == Some("none") {
-                                    gettext("Off")
-                                } else {
-                                    gettext("Device Default")
-                                }
-                            }),
-                        ),
+                        (ScrollMethod::TwoFingers, gettext("Two Fingers")),
+                        (ScrollMethod::Edge, gettext("Along the Edge")),
+                        (ScrollMethod::None, gettext("Off")),
                     ],
-                )
-                .key("touchpad"),
-            );
-        }
-        sections(groups).into()
+                ),
+                secondary_click(),
+            ],
+        )
+        .key("touchpad");
+        sections([pointer, mouse, touchpad]).into()
     }
 }
 
@@ -166,35 +139,64 @@ fn still_for(seconds: u32) -> String {
     )
 }
 
-fn scrolling(touchpad: &gio::Settings) -> View<Message> {
-    const KEY: &str = "scrolling";
-    let chosen = if touchpad.boolean("two-finger-scrolling-enabled") {
-        0
-    } else if touchpad.boolean("edge-scrolling-enabled") {
-        1
+fn acceleration(
+    field: fn(&mut Mouse) -> &mut AccelProfile,
+    key: &'static str,
+    title: String,
+    subtitle: String,
+) -> View<Message> {
+    let on = *field(&mut config::get::<Mouse>()) != AccelProfile::Flat;
+    let flipped = if on {
+        AccelProfile::Flat
     } else {
-        2
+        AccelProfile::Default
     };
-    let labels = [
-        gettext("Two Fingers"),
-        gettext("Along the Edge"),
-        gettext("Off"),
-    ];
-    let touchpad = Rc::new(touchpad.clone());
-    combo_row(gettext("Scrolling"), &labels, chosen, move |at| {
-        Message::Writes(vec![
-            (
-                (*touchpad).clone(),
-                "two-finger-scrolling-enabled",
-                (at == 0).to_variant(),
-            ),
-            (
-                (*touchpad).clone(),
-                "edge-scrolling-enabled",
-                (at == 1).to_variant(),
-            ),
-        ])
-    })
-    .key(KEY)
+    let locked = config::locked::<Mouse>(|mouse| *field(mouse) = flipped);
+    switch_row(
+        title,
+        on,
+        config::changing::<Mouse>(move |mouse| *field(mouse) = flipped),
+    )
+    .subtitle(config::subtitle_of(locked, subtitle))
+    .key(key)
+    .enabled(!locked)
     .into()
+}
+
+fn touchpad_used() -> View<Message> {
+    let on = config::get::<Mouse>().touchpad_send_events == SendEvents::Enabled;
+    let flipped = if on {
+        SendEvents::Disabled
+    } else {
+        SendEvents::Enabled
+    };
+    let locked = config::locked::<Mouse>(|mouse| mouse.touchpad_send_events = flipped);
+    switch_row(
+        gettext("Touchpad"),
+        on,
+        config::changing::<Mouse>(move |mouse| mouse.touchpad_send_events = flipped),
+    )
+    .subtitle(config::subtitle_of(locked, ""))
+    .key("send-events")
+    .enabled(!locked)
+    .into()
+}
+
+fn secondary_click() -> View<Message> {
+    let mut offered = vec![
+        (ClickMethod::Fingers, gettext("Two Fingers")),
+        (ClickMethod::Areas, gettext("Bottom Right Corner")),
+    ];
+    match config::get::<Mouse>().touchpad_click_method {
+        ClickMethod::None => offered.push((ClickMethod::None, gettext("Off"))),
+        ClickMethod::Default => offered.push((ClickMethod::Default, gettext("Device Default"))),
+        ClickMethod::Fingers | ClickMethod::Areas => {}
+    }
+    config::choices::<Mouse, _>(
+        |mouse| &mut mouse.touchpad_click_method,
+        "click-method",
+        gettext("Secondary Click"),
+        "",
+        offered,
+    )
 }

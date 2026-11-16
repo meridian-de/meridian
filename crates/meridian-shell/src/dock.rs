@@ -73,7 +73,6 @@ pub struct Dock {
 struct Listeners {
     wayland: ListenerId,
     apps: u64,
-    behaviour: Option<(gio::Settings, glib::SignalHandlerId)>,
     _following: [config::Following; 4],
     _enabled: Rc<Enabled>,
     devices: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
@@ -113,9 +112,6 @@ impl Drop for Dock {
         let listeners = &mut self.listeners;
         self.shell.wayland.disconnect(listeners.wayland);
         self.shell.apps.disconnect(listeners.apps);
-        if let Some((settings, handler)) = listeners.behaviour.take() {
-            settings.disconnect(handler);
-        }
         let (monitor, handlers) = &mut listeners.devices;
         for handler in handlers.drain(..) {
             monitor.disconnect(handler);
@@ -181,11 +177,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     shell
         .display
         .on_outputs(move |outputs| told.send(Message::Outputs(outputs.to_vec())));
-    let behaviour = room::behaviour().map(|behaviour| {
-        let told = sender.clone();
-        let handler = behaviour.connect_changed(None, move |_, _| told.send(Message::Refresh));
-        (behaviour, handler)
-    });
     let told = sender.clone();
     let mobile = config::follow::<groups::Mobile>(move |_| told.send(Message::Settings));
     let told = sender.clone();
@@ -215,7 +206,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     Listeners {
         wayland,
         apps,
-        behaviour,
         _following: [mobile, dock, panel, windows],
         _enabled: enabled,
         devices: devices::watch(sender),

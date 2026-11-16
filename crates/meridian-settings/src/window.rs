@@ -501,8 +501,6 @@ pub enum Message {
     /// Something a page shows changed.
     Refresh,
     Write(gio::Settings, &'static str, Variant),
-    /// Several keys written as one choice.
-    Writes(Vec<(gio::Settings, &'static str, Variant)>),
     /// A slider moved, still held or let go.
     Slide(gio::Settings, &'static str, Variant, bool),
     /// A slider over a settings file's number held at a value, or let go.
@@ -936,12 +934,6 @@ impl Component for Settings {
                 self.ui.open = None;
                 self.ui.drafts.remove(key);
                 write(&settings, key, &value);
-            }
-            Message::Writes(writes) => {
-                self.ui.open = None;
-                for (settings, key, value) in writes {
-                    write(&settings, key, &value);
-                }
             }
             Message::Slide(settings, key, value, held) => {
                 self.ui.held = held.then_some(key);

@@ -678,6 +678,117 @@ impl Group for Performance {
     const NAME: &'static str = "performance";
 }
 
+/// When the pointer hides, and how the mouse and the touchpad move it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Mouse {
+    /// A key typing into a window hides the pointer until the mouse, the
+    /// touchpad or a pen moves it.
+    pub pointer_hides_while_typing: bool,
+    /// The seconds the pointer lies still before it hides; 0 never hides
+    /// it.
+    pub pointer_hides_when_still: u32,
+    /// The right button clicks, on the mouse and on a touchpad that
+    /// follows it.
+    pub left_handed: bool,
+    /// From -1 to 1, as libinput takes it.
+    pub speed: f64,
+    pub accel_profile: AccelProfile,
+    /// The content moves the way the wheel turns.
+    pub natural_scroll: bool,
+    pub touchpad_send_events: SendEvents,
+    pub touchpad_disable_while_typing: bool,
+    /// From -1 to 1, as libinput takes it.
+    pub touchpad_speed: f64,
+    pub touchpad_accel_profile: AccelProfile,
+    pub touchpad_tap_to_click: bool,
+    /// The content moves the way the fingers do.
+    pub touchpad_natural_scroll: bool,
+    pub touchpad_scrolling: ScrollMethod,
+    pub touchpad_click_method: ClickMethod,
+    pub touchpad_hand: TouchpadHand,
+}
+
+impl Default for Mouse {
+    fn default() -> Self {
+        Self {
+            pointer_hides_while_typing: false,
+            pointer_hides_when_still: 0,
+            left_handed: false,
+            speed: 0.0,
+            accel_profile: AccelProfile::Default,
+            natural_scroll: false,
+            touchpad_send_events: SendEvents::Enabled,
+            touchpad_disable_while_typing: true,
+            touchpad_speed: 0.0,
+            touchpad_accel_profile: AccelProfile::Default,
+            touchpad_tap_to_click: true,
+            touchpad_natural_scroll: true,
+            touchpad_scrolling: ScrollMethod::TwoFingers,
+            touchpad_click_method: ClickMethod::Fingers,
+            touchpad_hand: TouchpadHand::Mouse,
+        }
+    }
+}
+
+impl Group for Mouse {
+    const NAME: &'static str = "mouse";
+}
+
+/// How pointer motion speeds up; `Default` is the device's own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AccelProfile {
+    #[default]
+    Default,
+    Flat,
+    Adaptive,
+}
+
+/// Whether a touchpad is used at all.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SendEvents {
+    #[default]
+    Enabled,
+    Disabled,
+    DisabledOnExternalMouse,
+}
+
+/// How a touchpad scrolls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScrollMethod {
+    #[default]
+    TwoFingers,
+    Edge,
+    None,
+}
+
+/// Which button a touchpad click is: `Default` is the device's own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClickMethod {
+    Default,
+    None,
+    /// Where on the pad it is pressed.
+    Areas,
+    /// How many fingers press it.
+    #[default]
+    Fingers,
+}
+
+/// The hand a touchpad is used with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TouchpadHand {
+    /// As the mouse's primary button says.
+    #[default]
+    Mouse,
+    Left,
+    Right,
+}
+
 /// What the desktop keeps of what was done, and when it locks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

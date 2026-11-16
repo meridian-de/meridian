@@ -5,23 +5,30 @@ use input::{
     SendEventsMode,
 };
 
-use crate::settings::{AccelProfile, ClickMethod, Input, SendEvents};
+use meridian_config::groups::{
+    AccelProfile, ClickMethod, ScrollMethod as Scrolling, SendEvents, TouchpadHand,
+};
+
+use crate::settings::Input;
 
 pub(super) fn configure(device: &mut libinput::Device, input: &Input) {
     let touchpad = device.config_tap_finger_count() > 0;
+    let mouse = &input.mouse;
     let (speed, accel, natural_scroll, left_handed) = if touchpad {
-        let pad = &input.touchpad;
         (
-            pad.speed,
-            pad.accel,
-            pad.natural_scroll,
-            pad.left_handed.unwrap_or(input.mouse.left_handed),
+            mouse.touchpad_speed,
+            mouse.touchpad_accel_profile,
+            mouse.touchpad_natural_scroll,
+            match mouse.touchpad_hand {
+                TouchpadHand::Mouse => mouse.left_handed,
+                TouchpadHand::Left => true,
+                TouchpadHand::Right => false,
+            },
         )
     } else {
-        let mouse = &input.mouse;
         (
             mouse.speed,
-            mouse.accel,
+            mouse.accel_profile,
             mouse.natural_scroll,
             mouse.left_handed,
         )
@@ -47,24 +54,23 @@ pub(super) fn configure(device: &mut libinput::Device, input: &Input) {
     if !touchpad {
         return;
     }
-    let pad = &input.touchpad;
-    let _ = device.config_tap_set_enabled(pad.tap_to_click);
+    let _ = device.config_tap_set_enabled(mouse.touchpad_tap_to_click);
     let scrolls = device.config_scroll_methods();
-    let scroll = if pad.two_finger_scroll && scrolls.contains(&ScrollMethod::TwoFinger) {
-        ScrollMethod::TwoFinger
-    } else if pad.edge_scroll && scrolls.contains(&ScrollMethod::Edge) {
-        ScrollMethod::Edge
-    } else {
-        ScrollMethod::NoScroll
+    let scroll = match mouse.touchpad_scrolling {
+        Scrolling::TwoFingers if scrolls.contains(&ScrollMethod::TwoFinger) => {
+            ScrollMethod::TwoFinger
+        }
+        Scrolling::Edge if scrolls.contains(&ScrollMethod::Edge) => ScrollMethod::Edge,
+        _ => ScrollMethod::NoScroll,
     };
     let _ = device.config_scroll_set_method(scroll);
     if device.config_dwt_is_available() {
-        let _ = device.config_dwt_set_enabled(pad.disable_while_typing);
+        let _ = device.config_dwt_set_enabled(mouse.touchpad_disable_while_typing);
     }
     let clicks = device.config_click_methods();
     // libinput's bindings cannot ask for no click method; the device's own
     // stands in for it.
-    let click = match pad.click {
+    let click = match mouse.touchpad_click_method {
         ClickMethod::Areas if clicks.contains(&LibinputClick::ButtonAreas) => {
             Some(LibinputClick::ButtonAreas)
         }
@@ -77,7 +83,7 @@ pub(super) fn configure(device: &mut libinput::Device, input: &Input) {
         let _ = device.config_click_set_method(click);
     }
     let modes = device.config_send_events_modes();
-    let mode = match pad.send_events {
+    let mode = match mouse.touchpad_send_events {
         SendEvents::Disabled if modes.contains(SendEventsMode::DISABLED) => {
             SendEventsMode::DISABLED
         }
