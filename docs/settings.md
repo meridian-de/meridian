@@ -139,7 +139,8 @@ change moves it aside as `GROUP.toml.damaged`. An administrator can give
 other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
-The groups in files so far are `records` (how many days of mail are kept
+The groups in files so far are `mobile-network` (access points added by
+hand), `records` (how many days of mail are kept
 whole), `stream` (asking before each stream, live previews, the PC streamed
 from last) and `workspaces` (dynamic workspaces and their number). The rest are still GSettings schemas:
 

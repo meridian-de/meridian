@@ -6219,9 +6219,19 @@ mod mobile_network {
     };
 
     use glib::{Variant, prelude::*, variant::ObjectPath};
+    use meridian_config::groups::{AccessPoint, MobileNetwork};
     use meridian_testing::{ICCID, MODEM_PATH, ModemManager, NETWORKS, PIN};
 
     use super::*;
+
+    fn mine(apn: &str) -> AccessPoint {
+        AccessPoint {
+            operator: "26201".to_owned(),
+            name: "Mine".to_owned(),
+            apn: apn.to_owned(),
+            ..AccessPoint::default()
+        }
+    }
 
     const NM: &str = "/org/freedesktop/NetworkManager";
     const DEVICE: &str = "/org/freedesktop/NetworkManager/Devices/1";
@@ -6369,6 +6379,12 @@ mod mobile_network {
     }
 
     impl Page {
+        fn own_points(&self) -> Vec<AccessPoint> {
+            (self.settings.session.config())
+                .get::<MobileNetwork>()
+                .access_points
+        }
+
         fn setting(&self, at: &str, group: &str, key: &str) -> Option<Variant> {
             let kept = self.kept.lock().unwrap();
             let (_, settings) = kept.iter().find(|(path, _)| path == at)?;
@@ -6613,11 +6629,9 @@ mod mobile_network {
         page.settings.session.compositor().type_text("Mine");
         page.type_at(APN_FIELD, "my.apn");
         page.settings.click(SAVE.0, SAVE.1);
-        page.settings.wait_value(
-            "org.meridian.mobile-network",
-            "access-points",
-            "[('26201', 'Mine', 'my.apn', '', '')]",
-        );
+        wait_until("the access point to be kept", || {
+            page.own_points() == [mine("my.apn")]
+        });
         wait_call(&page.network, SETTINGS_PATH, "AddConnection");
         assert_eq!(
             page.setting(ADDED, "gsm", "apn"),
@@ -6628,9 +6642,10 @@ mod mobile_network {
 
     #[test]
     fn an_access_point_of_one_s_own_is_changed_and_removed() {
-        const KEPT: (&str, &str) = ("org.meridian.mobile-network", "access-points");
         let page = open();
-        (page.settings).set(KEPT.0, KEPT.1, "[('26201', 'Mine', 'my.apn', '', '')]");
+        (page.settings.session.config())
+            .update::<MobileNetwork>(|network| network.access_points = vec![mine("my.apn")])
+            .unwrap();
         page.settings.click(ACCESS_POINT.0, ACCESS_POINT.1);
         page.settings.click(CHANGE_OWN.0, CHANGE_OWN.1);
         page.settings.click(APN_FIELD.0, APN_FIELD.1);
@@ -6638,10 +6653,14 @@ mod mobile_network {
         page.settings.session.compositor().type_text(".two");
         page.settings.session.compositor().settle();
         page.settings.click(SAVE.0, SAVE.1);
-        (page.settings).wait_value(KEPT.0, KEPT.1, "[('26201', 'Mine', 'my.apn.two', '', '')]");
+        wait_until("the access point to be changed", || {
+            page.own_points() == [mine("my.apn.two")]
+        });
         page.settings.wait_still();
         page.settings.click(REMOVE_OWN.0, REMOVE_OWN.1);
-        page.settings.wait_value(KEPT.0, KEPT.1, "@a(sssss) []");
+        wait_until("the access point to be removed", || {
+            page.own_points().is_empty()
+        });
         // It was not the one in use, which stays.
         assert!(page.network.calls_to("AddConnection").is_empty());
     }

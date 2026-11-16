@@ -49,6 +49,33 @@ impl Group for Stream {
     const NAME: &'static str = "stream";
 }
 
+/// Mobile data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct MobileNetwork {
+    /// The access points added in Settings. Those an operator gives out
+    /// are read from the operator database and not kept here.
+    pub access_points: Vec<AccessPoint>,
+}
+
+impl Group for MobileNetwork {
+    const NAME: &'static str = "mobile-network";
+}
+
+/// An access point added by hand.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct AccessPoint {
+    /// The country and network code of the operator it is for.
+    pub operator: String,
+    /// What it is listed by.
+    pub name: String,
+    pub apn: String,
+    /// Empty for none, as the password.
+    pub username: String,
+    pub password: String,
+}
+
 /// What the records service keeps on this device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

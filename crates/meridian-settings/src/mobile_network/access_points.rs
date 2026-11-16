@@ -1,11 +1,11 @@
 //! The access points mobile data can go through: those the SIM's operator
 //! gives out, read from the operator database, and the user's own, kept in
-//! `org.meridian.mobile-network` by the operator's code.
+//! the mobile-network settings by the operator's code.
 
 use meridian_toolkit::{Widget, WidgetInput};
 use std::rc::Rc;
 
-use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_modem::{AccessPoint, Sim};
 use meridian_toolkit::{
@@ -15,14 +15,10 @@ use meridian_toolkit::{
 
 use super::{DIALOG_WIDTH, secret_field, text_field};
 use crate::{
-    rows::{SUFFIX_SPACING, button_row, installed_settings, row_button},
+    config,
+    rows::{SUFFIX_SPACING, button_row, row_button},
     window::{Message as Shown, Ui},
 };
-
-const SCHEMA: &str = "org.meridian.mobile-network";
-const KEY: &str = "access-points";
-
-type Kept = (String, String, String, String, String);
 
 #[derive(Clone)]
 pub enum Message {
@@ -80,7 +76,6 @@ enum Open {
 
 pub struct AccessPoints {
     sender: Sender<Shown>,
-    own: Option<gio::Settings>,
     listed: Option<(String, Rc<[AccessPoint]>)>,
     reading: Option<String>,
     open: Option<Open>,
@@ -90,7 +85,6 @@ impl AccessPoints {
     pub fn new(sender: &Sender<Shown>) -> Self {
         Self {
             sender: sender.clone(),
-            own: installed_settings(sender, SCHEMA),
             listed: None,
             reading: None,
             open: None,
@@ -124,48 +118,40 @@ impl AccessPoints {
         });
     }
 
-    fn kept(&self) -> Vec<Kept> {
-        (self.own.as_ref())
-            .and_then(|own| own.value(KEY).get())
-            .unwrap_or_default()
+    fn kept() -> Vec<groups::AccessPoint> {
+        config::get::<groups::MobileNetwork>().access_points
     }
 
-    fn keep(&self, kept: &[Kept]) {
-        if let Some(own) = &self.own
-            && let Err(error) = own.set_value(KEY, &kept.to_variant())
-        {
-            tracing::warn!("cannot keep the access points: {error}");
-        }
+    fn keep(kept: Vec<groups::AccessPoint>) {
+        config::change::<groups::MobileNetwork>(|network| network.access_points = kept);
     }
 
-    fn own(&self, code: &str) -> Vec<AccessPoint> {
-        self.kept()
+    fn own(code: &str) -> Vec<AccessPoint> {
+        Self::kept()
             .into_iter()
-            .filter(|(of, ..)| of == code)
-            .map(|(_, name, apn, username, password)| AccessPoint {
+            .filter(|kept| kept.operator == code)
+            .map(|kept| AccessPoint {
                 operator: String::new(),
-                name,
-                apn,
-                username,
-                password,
+                name: kept.name,
+                apn: kept.apn,
+                username: kept.username,
+                password: kept.password,
             })
             .collect()
     }
 
-    fn keep_point(&self, code: &str, place: Option<usize>, point: &AccessPoint) {
-        let entry = || {
-            (
-                code.to_owned(),
-                point.name.clone(),
-                point.apn.clone(),
-                point.username.clone(),
-                point.password.clone(),
-            )
+    fn keep_point(code: &str, place: Option<usize>, point: &AccessPoint) {
+        let entry = || groups::AccessPoint {
+            operator: code.to_owned(),
+            name: point.name.clone(),
+            apn: point.apn.clone(),
+            username: point.username.clone(),
+            password: point.password.clone(),
         };
-        let mut kept = self.kept();
+        let mut kept = Self::kept();
         let at = place.and_then(|place| {
             (kept.iter().enumerate())
-                .filter(|(_, (of, ..))| of == code)
+                .filter(|(_, kept)| kept.operator == code)
                 .map(|(at, _)| at)
                 .nth(place)
         });
@@ -173,18 +159,18 @@ impl AccessPoints {
             Some(at) => kept[at] = entry(),
             None => kept.push(entry()),
         }
-        self.keep(&kept);
+        Self::keep(kept);
     }
 
-    fn remove(&self, code: &str, place: usize) {
-        let mut kept = self.kept();
+    fn remove(code: &str, place: usize) {
+        let mut kept = Self::kept();
         let at = (kept.iter().enumerate())
-            .filter(|(_, (of, ..))| of == code)
+            .filter(|(_, kept)| kept.operator == code)
             .map(|(at, _)| at)
             .nth(place);
         if let Some(at) = at {
             kept.remove(at);
-            self.keep(&kept);
+            Self::keep(kept);
         }
     }
 
@@ -208,7 +194,7 @@ impl AccessPoints {
             Message::Use(point) => return Some(AccessPoint::clone(point)),
             Message::Add => self.open = Some(Open::Form(Form::default())),
             &Message::Edit(place) => {
-                if let Some(point) = self.own(code).into_iter().nth(place) {
+                if let Some(point) = Self::own(code).into_iter().nth(place) {
                     self.open = Some(Open::Form(Form {
                         editing: Some(place),
                         name: point.name,
@@ -218,7 +204,7 @@ impl AccessPoints {
                     }));
                 }
             }
-            &Message::Remove(place) => self.remove(code, place),
+            &Message::Remove(place) => Self::remove(code, place),
             Message::Name(name) => self.typed(|form| form.name.clone_from(name)),
             Message::Apn(apn) => self.typed(|form| form.apn.clone_from(apn)),
             Message::Username(username) => self.typed(|form| form.username.clone_from(username)),
@@ -228,8 +214,8 @@ impl AccessPoints {
                 if let (true, Some(Open::Form(form))) = (ready, self.open.replace(Open::List)) {
                     let point = form.point();
                     let before =
-                        (form.editing).and_then(|place| self.own(code).into_iter().nth(place));
-                    self.keep_point(code, form.editing, &point);
+                        (form.editing).and_then(|place| Self::own(code).into_iter().nth(place));
+                    Self::keep_point(code, form.editing, &point);
                     // One added is for use at once; one changed stays in
                     // use if it was.
                     let was_in_use = match (&before, in_use) {
@@ -269,7 +255,7 @@ impl AccessPoints {
             .filter(|(iccid, _)| sim.is_some_and(|sim| sim.iccid == *iccid))
             .map(|(_, listed)| Rc::clone(listed))
             .unwrap_or_default();
-        let own = self.own(sim.map_or("", |sim| sim.operator_code.as_str()));
+        let own = Self::own(sim.map_or("", |sim| sim.operator_code.as_str()));
         let ticked = |point: &AccessPoint| in_use.is_some_and(|in_use| same(point, in_use));
         let mut rows: Vec<View<Shown>> = (listed.iter().enumerate())
             .map(|(at, point)| point_row(point, ticked(point), None).key(("listed", at)))
