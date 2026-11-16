@@ -479,13 +479,6 @@ fn opening_line<M>() -> View<M> {
     line
 }
 
-fn with_menu<M>(value: View<M>, menu: View<M>, closed: Option<M>) -> View<M> {
-    let mut value = value.popover(Side::Bottom, menu);
-    value.popover_options.owned = true;
-    value.popover_options.dismissed = closed;
-    value
-}
-
 impl<M> ComboRow<M> {
     /// Its subtitle, under its title; none while empty.
     pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
@@ -524,7 +517,7 @@ impl<M: 'static> From<ComboRow<M>> for View<M> {
         ]
         .spacing(6.0)
         .align(Align::End, Align::Center);
-        let value = with_menu(value.into(), menu, closed);
+        let value = View::from(value).owned_popover(Side::Bottom, menu, closed);
         let access = line.handlers.access.get_or_insert_with(Box::default);
         access.role.get_or_insert(Role::ComboBox);
         access.name.get_or_insert(title.clone());
@@ -728,8 +721,8 @@ impl<M: 'static> From<SearchComboRow<M>> for View<M> {
         } = search_combo_row;
         let several = menu.is_some();
         if let Some(menu) = menu {
-            value.push(with_menu(
-                icon("pan-down-symbolic", 16.0).into(),
+            value.push(View::from(icon("pan-down-symbolic", 16.0)).owned_popover(
+                Side::Bottom,
                 menu,
                 closed,
             ));

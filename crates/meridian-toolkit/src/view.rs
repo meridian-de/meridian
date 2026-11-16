@@ -1726,6 +1726,14 @@ impl<M> View<M> {
     }
 
     #[must_use]
+    pub(crate) fn owned_popover(self, side: Side, content: Self, closed: Option<M>) -> Self {
+        let mut view = self.popover(side, content);
+        view.popover_options.owned = true;
+        view.popover_options.dismissed = closed;
+        view
+    }
+
+    #[must_use]
     pub(crate) fn held_scale(mut self, scale: f32) -> Self {
         self.look.held_scale = Some(scale);
         self

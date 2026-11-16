@@ -1,10 +1,13 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    About, App, AppWindow, AppWindowMessage, Body, Component, Context, Display, Page, PillAction,
-    Placed, Sender, Surface, WidgetLayout, WidgetLook, WindowOptions, column, empty,
+    About, App, AppWindow, AppWindowMessage, Body, Component, Context, Display, MenuItem, Page,
+    PillAction, Placed, Sender, Surface, WidgetInput, WidgetLayout, WidgetLook, WindowOptions,
+    column, empty, overlay,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
     let context = glib::MainContext::ref_thread_default();
@@ -19,12 +22,17 @@ enum Told {
     Window(AppWindowMessage),
     Close,
     Typed(String),
+    Counted,
+    Pressed,
 }
 
 struct Kit {
     window: AppWindow,
     closes: usize,
     typed: String,
+    counting: bool,
+    counted: usize,
+    pressed: usize,
 }
 
 impl Kit {
@@ -39,6 +47,9 @@ impl Kit {
             window: AppWindow::new(display, about, sender, Told::Window),
             closes: 0,
             typed: String::new(),
+            counting: false,
+            counted: 0,
+            pressed: 0,
         }
     }
 }
@@ -51,6 +62,8 @@ impl Component for Kit {
             Told::Window(message) => self.window.update(message),
             Told::Close => self.closes += 1,
             Told::Typed(text) => self.typed.push_str(&text),
+            Told::Counted => self.counted += 1,
+            Told::Pressed => self.pressed += 1,
         }
     }
 
@@ -61,8 +74,20 @@ impl Component for Kit {
             size: (700, 500),
             ..WindowOptions::default()
         };
-        let page = Page::new(empty().background(GREEN).expand());
-        let body = Body::page(page).keys(|keystroke| {
+        let square = self.counting.then(|| {
+            empty()
+                .min_size(60.0, 40.0)
+                .background(RED)
+                .on_press(Told::Pressed)
+                .center()
+        });
+        let page = Page::new(overlay![empty().background(GREEN).expand(), ..square].expand());
+        let menu = if self.counting {
+            vec![vec![MenuItem::new("Count", Told::Counted)]]
+        } else {
+            Vec::new()
+        };
+        let body = Body::page(page).menu(menu).keys(|keystroke| {
             let held = keystroke.modifiers;
             (keystroke.pressed && !held.control && !held.alt && !keystroke.text.is_empty())
                 .then(|| Told::Typed(keystroke.text.clone()))
@@ -146,8 +171,45 @@ fn an_app_window_closes_by_its_button_and_keys_and_shows_its_shortcuts_and_about
         .unwrap();
 }
 
-const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
-const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+#[test]
+fn a_press_after_an_item_of_the_apps_own_was_picked_in_the_main_menu_goes_through() {
+    let session = Session::builder().size(1000, 700).start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |sender| Kit {
+                counting: true,
+                ..Kit::new(&sender, &display)
+            });
+            let mut id = None;
+            run_until("the window", || {
+                id = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == "org.example.Kit")
+                    .map(|window| window.id);
+                id.is_some()
+            });
+            compositor.move_window(id.unwrap(), 50, 50);
+            let pixel = |x: i32, y: i32| compositor.screenshot().pixel(50 + x, 50 + y);
+            run_until("the page", || pixel(120, 200) == [0, 0xFF, 0]);
+            compositor.click(50 + 700 - 18 - 60 - 8 - 17, 50 + 26);
+            run_until("the menu", || pixel(560, 90) != [0, 0xFF, 0]);
+            // Its first item, Count, has the focus as it opens.
+            compositor.tap("Return");
+            run_until("told the item picked", || app.with(|kit| kit.counted) == 1);
+            run_until("the menu gone", || pixel(560, 90) == [0, 0xFF, 0]);
+            // The square in the middle of the window, the page going on
+            // under the toolbar.
+            compositor.click(50 + 350, 50 + 250);
+            run_until("the first press on the page told", || {
+                app.with(|kit| kit.pressed) == 1
+            });
+        })
+        .unwrap();
+}
 
 #[derive(Clone, Debug)]
 enum Shown {

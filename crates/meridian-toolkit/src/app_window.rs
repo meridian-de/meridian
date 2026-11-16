@@ -87,8 +87,6 @@ pub enum AppWindowMessage {
     Info,
     /// The info sidebar shown over the page was done with.
     InfoAway,
-    /// The main menu opened, or closed.
-    Menu(bool),
     About,
     Shortcuts,
     /// The dialog shown was closed.
@@ -349,7 +347,6 @@ pub struct AppWindow {
     has_sidebar: Cell<bool>,
     has_info: Cell<bool>,
     left_room: Cell<f32>,
-    menu: bool,
     shown: Option<Shown>,
     mobile: bool,
     title_under: Option<String>,
@@ -428,14 +425,12 @@ impl<M: Clone + 'static> Chrome<'_, M> {
     #[track_caller]
     fn menu_button(&self) -> View<M> {
         let told = &self.told;
-        let button = icon_button("open-menu-symbolic", gettext("Main Menu"))
+        let mut button: View<M> = icon_button("open-menu-symbolic", gettext("Main Menu"))
             .flat()
             .small()
-            .on_press(told(AppWindowMessage::Menu(true)))
-            .key("menu");
-        if !self.window.menu {
-            return button.into();
-        }
+            .key("menu")
+            .into();
+        button.handlers.opens_popover = true;
         let about = gettext("About {name}").replace("{name}", &self.window.about.name);
         let mut sections = self.menu.take();
         sections.push(vec![
@@ -445,10 +440,7 @@ impl<M: Clone + 'static> Chrome<'_, M> {
             ),
             MenuItem::new(about, told(AppWindowMessage::About)),
         ]);
-        button
-            .popover(Side::Bottom, menu(sections))
-            .on_popover_dismissed(told(AppWindowMessage::Menu(false)))
-            .into()
+        button.owned_popover(Side::Bottom, menu(sections), None)
     }
 
     #[track_caller]
@@ -839,7 +831,6 @@ impl AppWindow {
             has_sidebar: Cell::new(false),
             has_info: Cell::new(false),
             left_room: Cell::new(0.0),
-            menu: false,
             shown: None,
             mobile,
             title_under: None,
@@ -887,7 +878,6 @@ impl AppWindow {
                 }
             }
             AppWindowMessage::InfoAway => self.info_out = false,
-            AppWindowMessage::Menu(open) => self.menu = open,
             AppWindowMessage::About => self.show(Shown::About),
             AppWindowMessage::Shortcuts => self.show(Shown::Shortcuts),
             AppWindowMessage::Dismissed => self.shown = None,
@@ -905,7 +895,6 @@ impl AppWindow {
     }
 
     fn show(&mut self, shown: Shown) {
-        self.menu = false;
         self.sidebar_out = false;
         self.info_out = false;
         self.shown = Some(shown);
