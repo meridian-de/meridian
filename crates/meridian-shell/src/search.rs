@@ -2,12 +2,10 @@
 //! names and keywords, what the session can be asked to do, and how often
 //! and how lately each app was started.
 
-use std::{cmp::Reverse, collections::HashMap};
+use std::{cmp::Reverse, collections::HashMap, fs, path::PathBuf};
 
-use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_noop};
-
-use crate::motion;
+use serde_json::{Value, json};
 
 /// How many of the apps started last are kept.
 const RECENT_COUNT: usize = 12;
@@ -123,48 +121,30 @@ impl Searchable {
     }
 }
 
-pub(crate) fn finds(settings: Option<&gio::Settings>, key: &str) -> bool {
-    settings.is_none_or(|settings| !motion::has_key(settings, key) || settings.boolean(key))
+fn launches_path() -> PathBuf {
+    glib::user_state_dir()
+        .join("meridian")
+        .join("launches.json")
 }
 
-pub(crate) fn recent(settings: &gio::Settings) -> Vec<String> {
-    settings
-        .strv("launcher-recent")
-        .iter()
-        .map(ToString::to_string)
-        .collect()
-}
-
-fn counted(settings: &gio::Settings) -> HashMap<String, u32> {
-    if !motion::has_key(settings, "launcher-usage") {
-        return HashMap::new();
-    }
-    settings
-        .value("launcher-usage")
-        .get::<HashMap<String, u32>>()
-        .unwrap_or_default()
-}
-
-pub(crate) fn remember_started(settings: &gio::Settings, app: &gio_unix::DesktopAppInfo) {
+pub(crate) fn remember_started(app: &gio_unix::DesktopAppInfo) {
     let Some(id) = gio::prelude::AppInfoExt::id(app) else {
         return;
     };
-    let mut last = recent(settings);
-    last.retain(|kept| *kept != id);
-    last.insert(0, id.to_string());
-    last.truncate(RECENT_COUNT);
-    let last: Vec<&str> = last.iter().map(String::as_str).collect();
-    let _ = settings.set_strv("launcher-recent", last);
-    if motion::has_key(settings, "launcher-usage") {
-        let mut starts = counted(settings);
-        *starts.entry(id.to_string()).or_default() += 1;
-        if starts.len() > USAGE_KEPT {
-            let mut counts: Vec<u32> = starts.values().copied().collect();
-            counts.sort_unstable();
-            let lowest_kept = counts[counts.len() - USAGE_KEPT];
-            starts.retain(|kept, count| *count >= lowest_kept || *kept == id);
-        }
-        let _ = settings.set_value("launcher-usage", &starts.to_variant());
+    let mut usage = Usage::read();
+    usage.recent.retain(|kept| *kept != id);
+    usage.recent.insert(0, id.to_string());
+    usage.recent.truncate(RECENT_COUNT);
+    let starts = &mut usage.starts;
+    *starts.entry(id.to_string()).or_default() += 1;
+    if starts.len() > USAGE_KEPT {
+        let mut counts: Vec<u32> = starts.values().copied().collect();
+        counts.sort_unstable();
+        let lowest_kept = counts[counts.len() - USAGE_KEPT];
+        starts.retain(|kept, count| *count >= lowest_kept || *kept == id);
+    }
+    if let Err(error) = usage.write() {
+        tracing::warn!("{} was not written: {error}", launches_path().display());
     }
 }
 
@@ -175,11 +155,42 @@ pub(crate) struct Usage {
 }
 
 impl Usage {
-    pub(crate) fn read(settings: Option<&gio::Settings>) -> Self {
-        settings.map_or_else(Self::default, |settings| Self {
-            starts: counted(settings),
-            recent: recent(settings),
-        })
+    pub(crate) fn read() -> Self {
+        let Ok(text) = fs::read_to_string(launches_path()) else {
+            return Self::default();
+        };
+        let Ok(kept) = serde_json::from_str::<Value>(&text) else {
+            return Self::default();
+        };
+        let starts = kept["starts"]
+            .as_object()
+            .map_or_else(HashMap::new, |starts| {
+                starts
+                    .iter()
+                    .filter_map(|(id, count)| {
+                        Some((id.clone(), u32::try_from(count.as_u64()?).ok()?))
+                    })
+                    .collect()
+            });
+        let recent = kept["recent"].as_array().map_or_else(Vec::new, |recent| {
+            recent
+                .iter()
+                .filter_map(|id| Some(id.as_str()?.to_owned()))
+                .collect()
+        });
+        Self { starts, recent }
+    }
+
+    /// Replaces what is kept at once, so a reader never sees half of it.
+    fn write(&self) -> std::io::Result<()> {
+        let path = launches_path();
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let written = path.with_extension("json.new");
+        let text = json!({ "starts": self.starts, "recent": self.recent }).to_string();
+        fs::write(&written, text)?;
+        fs::rename(written, path)
     }
 
     #[cfg(test)]

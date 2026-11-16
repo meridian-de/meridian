@@ -49,6 +49,32 @@ impl Group for Stream {
     const NAME: &'static str = "stream";
 }
 
+/// What Search finds besides the apps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Search {
+    /// Sums are worked out as they are typed, and Enter copies the result.
+    pub sums: bool,
+    /// Open windows are found by their titles, and brought forward.
+    pub open_windows: bool,
+    /// The Settings app's pages, opened where they are found.
+    pub settings_pages: bool,
+}
+
+impl Default for Search {
+    fn default() -> Self {
+        Self {
+            sums: true,
+            open_windows: true,
+            settings_pages: true,
+        }
+    }
+}
+
+impl Group for Search {
+    const NAME: &'static str = "search";
+}
+
 /// The Control Center.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

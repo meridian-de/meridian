@@ -139,17 +139,19 @@ change moves it aside as `GROUP.toml.damaged`. An administrator can give
 other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
-The groups in files so far are `control-center` (the tiles and their sizes,
-rows a page, tiles of one's own), `displays` (the setup kept for each set
-of displays, VRR, HDR peaks, night light and brightness), `keyboard` (the on-screen keyboard: how it
-is set out in landscape and portrait, gliding, suggestions, autocorrect and
-the words added), `mobile` (the bar, home and the dock on a
-display in the Mobile layout), `mobile-network` (access points added by
-hand), `notifications` (the Do Not Disturb schedule, dots and vibration by
-app), `records` (how many days of mail are kept whole), `sound` (the volume
-keys' step and slider, louder than 100%, how loud the desktop's sounds are,
-vibration), `stream` (asking before each stream, live previews, the PC
-streamed from last) and `workspaces` (dynamic workspaces and their number).
+The groups in files so far are `control-center` (the tiles and their
+sizes, rows a page, tiles of one's own), `displays` (the setup kept for
+each set of displays, VRR, HDR peaks, night light and brightness),
+`keyboard` (the on-screen keyboard: how it is set out in landscape and
+portrait, gliding, suggestions, autocorrect and the words added), `mobile`
+(the bar, home and the dock on a display in the Mobile layout),
+`mobile-network` (access points added by hand), `notifications` (the Do
+Not Disturb schedule, dots and vibration by app), `records` (how many days
+of mail are kept whole), `search` (sums, open windows and Settings pages
+found besides the apps), `sound` (the volume keys' step and slider, louder
+than 100%, how loud the desktop's sounds are, vibration), `stream` (asking
+before each stream, live previews, the PC streamed from last) and
+`workspaces` (dynamic workspaces and their number).
 A key not set follows the kind of device: a phone's Control Center starts
 with fewer tiles than a computer's. The rest are still GSettings schemas:
 

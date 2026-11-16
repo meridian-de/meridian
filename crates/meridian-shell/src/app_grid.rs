@@ -764,9 +764,7 @@ impl Grid {
     }
 
     fn started(&mut self, app: &gio_unix::DesktopAppInfo) {
-        if let Some(settings) = &self.settings {
-            remember_started(settings, app);
-        }
+        remember_started(app);
         self.close();
     }
 

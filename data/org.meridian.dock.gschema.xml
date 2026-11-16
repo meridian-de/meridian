@@ -83,30 +83,6 @@
       <summary>The order of the icons in Show Apps</summary>
       <description>Desktop file ids, and the folders as "folder:" and their id, in the order they were dragged into. What is not listed comes after the rest; empty, the folders come first and then the apps, each by name.</description>
     </key>
-    <key name="launcher-recent" type="as">
-      <default>[]</default>
-      <summary>The apps started last from Search or Show Apps</summary>
-      <description>Desktop file ids, the last one first.</description>
-    </key>
-    <key name="launcher-usage" type="a{su}">
-      <default>{}</default>
-      <summary>How often each app was started from Search or Show Apps</summary>
-      <description>Desktop file ids and the number of times each was started, which order the apps a search finds alike.</description>
-    </key>
-    <key name="launcher-calculator" type="b">
-      <default>true</default>
-      <summary>Whether Search works out sums typed into it</summary>
-      <description>The result comes first, and Enter copies it.</description>
-    </key>
-    <key name="launcher-windows" type="b">
-      <default>true</default>
-      <summary>Whether Search finds open windows by their titles</summary>
-      <description>A window found is brought forward when chosen.</description>
-    </key>
-    <key name="launcher-settings" type="b">
-      <default>true</default>
-      <summary>Whether Search finds the pages of Settings</summary>
-    </key>
     <key name="applets" type="a(ss)">
       <default>[('center', 'show-apps'), ('center', 'apps'), ('center', 'separator'), ('center', 'minimized'), ('center', 'separator#2'), ('center', 'folders'), ('center', 'drives'), ('center', 'trash')]</default>
       <summary>Everything on the dock, in order, each at its start, middle or end</summary>

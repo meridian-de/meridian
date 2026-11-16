@@ -4,7 +4,7 @@
 
 use std::{fs, path::PathBuf, time::Duration};
 
-use meridian_config::groups::Mobile;
+use meridian_config::groups::{self, Mobile};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Rect, Session, SessionBuilder, TouchAction, Window, WindowId,
     wait_until,
@@ -13,6 +13,10 @@ use meridian_testing::{
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
 const ALPHA: &str = "org.example.Alpha";
 const BETA: &str = "org.example.Beta";
+
+fn launches_path(session: &Session) -> PathBuf {
+    session.directory().join("state/meridian/launches.json")
+}
 
 fn launched(session: &Session, app: &str) -> PathBuf {
     session.directory().join(format!("{app}.launched"))
@@ -118,6 +122,13 @@ impl Searching {
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
+    fn launches_kept(&self) -> serde_json::Value {
+        fs::read_to_string(launches_path(&self.session))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
     fn start_first(&self, text: &str) {
         let compositor = self.session.compositor();
         self.open_overview();
@@ -133,11 +144,8 @@ fn an_app_typed_for_is_started_with_enter_and_the_overview_closes() {
     searching.start_first("beta");
     wait_until("Beta to start", || searching.launches(BETA) == 1);
     assert_eq!(searching.launches(ALPHA), 0);
-    assert!(
-        searching.setting("launcher-usage").contains(BETA),
-        "{}",
-        searching.setting("launcher-usage")
-    );
+    let kept = searching.launches_kept();
+    assert_eq!(kept["starts"][format!("{BETA}.desktop")], 1, "{kept}");
 }
 
 #[test]
@@ -315,8 +323,8 @@ fn an_app_found_is_started_with_enter_and_the_card_goes() {
     wait_until("the card gone", || !searching.field_shown());
     assert_eq!(searching.launches(ALPHA), 0);
     assert_eq!(
-        searching.setting("launcher-recent"),
-        format!("['{BETA}.desktop']")
+        searching.launches_kept()["recent"],
+        serde_json::json!([format!("{BETA}.desktop")])
     );
 }
 
@@ -534,11 +542,9 @@ fn an_open_window_is_found_by_its_title_and_brought_forward() {
 
 #[test]
 fn windows_are_not_searched_when_turned_off() {
-    let searching = Searching::start_in(Session::builder().setting(
-        "org/meridian/dock",
-        "launcher-windows",
-        "false",
-    ));
+    let searching = Searching::start_in(
+        Session::builder().config::<groups::Search>(|search| search.open_windows = false),
+    );
     let (_ducks, _other, ducks) = ducks_behind(&searching);
     searching.open();
     searching.typed("ducks");
@@ -795,15 +801,19 @@ fn every_key_typed_on_a_mobile_display_reaches_the_field() {
 }
 
 fn mobile_with_starts() -> Searching {
-    let searching = Searching::start_in(
-        Session::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/dock",
-                "launcher-usage",
-                "{'org.example.Alpha.desktop': uint32 1, 'org.example.Beta.desktop': uint32 3}",
-            ),
-    );
+    let searching = Searching::start_in(Session::builder().setting(
+        "org/meridian/behaviour",
+        "device-type",
+        "'phone'",
+    ));
+    let path = launches_path(&searching.session);
+    fs::create_dir_all(searching.session.directory().join("state/meridian"))
+        .expect("the state folder made");
+    fs::write(
+        path,
+        r#"{"starts": {"org.example.Alpha.desktop": 1, "org.example.Beta.desktop": 3}}"#,
+    )
+    .expect("the launches written");
     let compositor = searching.session.compositor();
     compositor.chord(&["Super_L", "x"]);
     wait_until("the sheet", || sheet(&searching).is_some());

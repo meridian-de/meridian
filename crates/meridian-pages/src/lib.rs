@@ -355,8 +355,8 @@ pub const PAGES: &[Page] = &[
         icon: "system-search-symbolic",
         keywords: "find sums calculator windows settings pages",
         rows: &[
-            row(gettext_noop("Sums"), "launcher-calculator"),
-            row(gettext_noop("Open Windows"), "launcher-windows"),
+            row(gettext_noop("Sums"), "sums"),
+            row(gettext_noop("Open Windows"), "open-windows"),
         ],
     },
     Page {

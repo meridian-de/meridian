@@ -18,6 +18,7 @@ use std::{
 };
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_pages::{Needs, Page};
 use meridian_toolkit::{
@@ -32,8 +33,8 @@ use crate::{
     Shell,
     app_grid::Pull,
     apps::{self, AppChoice},
-    calculator, motion,
-    search::{SESSION_ACTIONS, Searchable, Usage, find_apps, finds, remember_started, suggested},
+    calculator, config, motion,
+    search::{SESSION_ACTIONS, Searchable, Usage, find_apps, remember_started, suggested},
     session,
 };
 
@@ -351,7 +352,7 @@ impl Card {
 
     fn suggest(&mut self) {
         let columns = sheet::columns(&self.shell);
-        let usage = Usage::read(self.settings.as_ref());
+        let usage = Usage::read();
         let ids = suggested(
             self.apps.iter().map(|(id, _, _)| id.as_str()),
             &usage,
@@ -378,9 +379,7 @@ impl Card {
         } else {
             apps::launch(app, false);
         }
-        if let Some(settings) = &self.settings {
-            remember_started(settings, app);
-        }
+        remember_started(app);
     }
 
     fn show(&mut self) {
@@ -469,8 +468,8 @@ impl Card {
             return;
         }
         let mut hits = Vec::new();
-        let settings = self.settings.as_ref();
-        if finds(settings, "launcher-calculator")
+        let finds = config::get::<groups::Search>();
+        if finds.sums
             && let Some(value) = calculator::evaluate(&text)
         {
             let result = calculator::written(value);
@@ -486,7 +485,7 @@ impl Card {
                 .iter()
                 .map(|(id, _, searchable)| (id.as_str(), searchable)),
             &text,
-            &Usage::read(settings),
+            &Usage::read(),
         );
         hits.extend(
             found
@@ -501,10 +500,10 @@ impl Card {
                     opens: Opens::App(app.clone()),
                 }),
         );
-        if finds(settings, "launcher-windows") {
+        if finds.open_windows {
             hits.extend(self.windows_found(&text));
         }
-        if finds(settings, "launcher-settings") {
+        if finds.settings_pages {
             hits.extend(
                 meridian_pages::PAGES
                     .iter()
@@ -622,9 +621,7 @@ impl Card {
             }
         };
         if started {
-            if let Some(settings) = &self.settings {
-                remember_started(settings, &app);
-            }
+            remember_started(&app);
             self.done();
         }
     }

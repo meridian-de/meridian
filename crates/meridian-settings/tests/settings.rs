@@ -2218,14 +2218,18 @@ mod search {
     fn search_finding_only_apps() {
         let settings = Settings::standard();
         settings.open(Page::Search);
-        for (y, key) in [
-            (153, "launcher-calculator"),
-            (208, "launcher-windows"),
-            (263, "launcher-settings"),
-        ] {
-            settings.click(840, y);
-            settings.wait_value("org.meridian.dock", key, "false");
-        }
+        let finds = || {
+            settings
+                .session
+                .config()
+                .get::<meridian_config::groups::Search>()
+        };
+        settings.click(840, 153);
+        wait_until("sums not found", || !finds().sums);
+        settings.click(840, 208);
+        wait_until("windows not found", || !finds().open_windows);
+        settings.click(840, 263);
+        wait_until("settings not found", || !finds().settings_pages);
     }
 }
 
