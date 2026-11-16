@@ -9,6 +9,7 @@ use std::{
 };
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, View, Widget, WidgetInput, WidgetLayout,
@@ -18,6 +19,7 @@ use meridian_toolkit::{
 use serde::Deserialize;
 
 use crate::{
+    config,
     rows::{button_row, group, installed_settings, row_button, switch, write},
     window::{Message as Shown, Page, Ui},
 };
@@ -50,7 +52,6 @@ pub enum Message {
 struct Keyboard {
     sources: Option<gio::Settings>,
     keys: Option<gio::Settings>,
-    on_screen: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
     layouts: HashMap<String, String>,
     adding: Option<String>,
@@ -60,7 +61,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Keyboard {
         sources: installed_settings(sender, "org.gnome.desktop.input-sources"),
         keys: installed_settings(sender, "org.gnome.desktop.peripherals.keyboard"),
-        on_screen: installed_settings(sender, "org.meridian.keyboard"),
         behaviour: installed_settings(sender, "org.meridian.behaviour"),
         layouts: known_layouts(),
         adding: None,
@@ -219,13 +219,9 @@ impl Page for Keyboard {
             }
             Message::Close => self.adding = None,
             Message::Forget(word) => {
-                if let Some(settings) = &self.on_screen {
-                    let words: Vec<String> = own_words(settings)
-                        .into_iter()
-                        .filter(|kept| kept != word)
-                        .collect();
-                    write(settings, "words", &words.to_variant());
-                }
+                config::change::<groups::Keyboard>(|keyboard| {
+                    keyboard.words.retain(|kept| kept != word);
+                });
             }
         }
     }
@@ -247,49 +243,43 @@ impl Page for Keyboard {
                 gettext("Comes up when a text field is touched"),
             ));
         }
-        if let Some(keyboard) = &self.on_screen {
-            on_screen.push(switch(
-                keyboard,
+        on_screen.extend([
+            config::switch::<groups::Keyboard>(
+                |keyboard| &mut keyboard.number_row,
                 "number-row",
                 gettext("Number Row"),
                 gettext(
                     "Digits over the letters. Without it, a long press on the top row of \
                      letters types them",
                 ),
-            ));
-            on_screen.extend([
-                switch(
-                    keyboard,
-                    "glide",
-                    gettext("Glide Typing"),
-                    gettext("A finger moving across the letters types a word"),
-                ),
-                switch(
-                    keyboard,
-                    "glide-trail",
-                    gettext("Glide Trail"),
-                    gettext("A line follows the gliding finger"),
-                ),
-                switch(
-                    keyboard,
-                    "completions",
-                    gettext("Word Suggestions"),
-                    gettext("Words a typed one may become, over the keys"),
-                ),
-                switch(
-                    keyboard,
-                    "autocorrect",
-                    gettext("Autocorrect"),
-                    gettext("Space corrects a mistyped word, Backspace puts it back"),
-                ),
-            ]);
-        }
-        if !on_screen.is_empty() {
-            groups.push(group(gettext("On-Screen Keyboard"), "", on_screen).key("on-screen"));
-        }
-        if let Some(keyboard) = &self.on_screen {
-            groups.extend(own_words_group(keyboard));
-        }
+            ),
+            config::switch::<groups::Keyboard>(
+                |keyboard| &mut keyboard.glide,
+                "glide",
+                gettext("Glide Typing"),
+                gettext("A finger moving across the letters types a word"),
+            ),
+            config::switch::<groups::Keyboard>(
+                |keyboard| &mut keyboard.glide_trail,
+                "glide-trail",
+                gettext("Glide Trail"),
+                gettext("A line follows the gliding finger"),
+            ),
+            config::switch::<groups::Keyboard>(
+                |keyboard| &mut keyboard.completions,
+                "completions",
+                gettext("Word Suggestions"),
+                gettext("Words a typed one may become, over the keys"),
+            ),
+            config::switch::<groups::Keyboard>(
+                |keyboard| &mut keyboard.autocorrect,
+                "autocorrect",
+                gettext("Autocorrect"),
+                gettext("Space corrects a mistyped word, Backspace puts it back"),
+            ),
+        ]);
+        groups.push(group(gettext("On-Screen Keyboard"), "", on_screen).key("on-screen"));
+        groups.extend(own_words_group());
         sections(groups).into()
     }
 
@@ -344,8 +334,8 @@ impl Page for Keyboard {
     }
 }
 
-fn own_words_group(keyboard: &gio::Settings) -> Option<View<Shown>> {
-    let words = own_words(keyboard);
+fn own_words_group() -> Option<View<Shown>> {
+    let words = config::get::<groups::Keyboard>().words;
     if words.is_empty() {
         return None;
     }
@@ -369,14 +359,6 @@ fn own_words_group(keyboard: &gio::Settings) -> Option<View<Shown>> {
         )
         .key("words"),
     )
-}
-
-fn own_words(keyboard: &gio::Settings) -> Vec<String> {
-    keyboard
-        .strv("words")
-        .iter()
-        .map(ToString::to_string)
-        .collect()
 }
 
 fn milliseconds(

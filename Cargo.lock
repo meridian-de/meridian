@@ -2924,6 +2924,7 @@ dependencies = [
  "gio",
  "glib",
  "glib-unix",
+ "meridian-config",
  "meridian-control",
  "meridian-device",
  "meridian-emoji",

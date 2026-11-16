@@ -4,6 +4,7 @@ use std::{
 };
 
 use glib::prelude::*;
+use meridian_config::groups::{self, KeysMode};
 use meridian_testing::{
     Client, Fake, LayerInfo, Path, Service, Session, SessionBuilder, Switch, TouchAction, Window,
     wait_until,
@@ -331,10 +332,8 @@ impl Keyboard {
         self.surface().expect("the keyboard's surface").height
     }
 
-    fn set_setting(&self, key: &str, value: &str) {
-        let mut command = self.session.command("gsettings");
-        command.args(["set", "org.meridian.keyboard", key, value]);
-        assert!(command.status().expect("gsettings runs").success());
+    fn change(&self, change: impl FnOnce(&mut groups::Keyboard)) {
+        (self.session.config().update(change)).expect("the keyboard's settings written");
         std::thread::sleep(Duration::from_millis(300));
         self.session.compositor().settle();
     }
@@ -372,11 +371,8 @@ impl Keyboard {
         assert!(compositor.on_screen_keyboard(None), "the keys down");
     }
 
-    fn setting(&self, key: &str) -> String {
-        let mut command = self.session.command("gsettings");
-        command.args(["get", "org.meridian.keyboard", key]);
-        let output = command.output().expect("gsettings runs");
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    fn kept(&self) -> groups::Keyboard {
+        self.session.config().get()
     }
 }
 
@@ -542,16 +538,15 @@ fn the_user_s_words_glide_until_taken_out() {
         (1, 4.0),
         (2, 28.0),
     ];
-    let keyboard = Keyboard::start_with(Session::builder().setting(
-        "org/meridian/keyboard",
-        "words",
-        "['Meridian']",
-    ));
+    let keyboard =
+        Keyboard::start_with(Session::builder().config::<groups::Keyboard>(|keyboard| {
+            keyboard.words = vec!["Meridian".to_owned()];
+        }));
     let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
     keyboard.bring_up();
     keyboard.glide(&MERIDIAN, false);
     editor.wait_typed("Meridian ");
-    keyboard.set_setting("words", "[]");
+    keyboard.change(|keyboard| keyboard.words.clear());
     keyboard.glide(&MERIDIAN, false);
     editor.wait_typed("Meridian meridian ");
 }
@@ -600,18 +595,16 @@ fn a_word_held_on_the_strip_is_kept_and_no_longer_corrected() {
     keyboard.bring_up();
     keyboard.type_word(&editor, &[T, (0, 10.0), H], "teh");
     keyboard.hold_at(keyboard.strip_word(1));
-    wait_until("the word kept", || keyboard.setting("words") == "['teh']");
+    wait_until("the word kept", || keyboard.kept().words == ["teh"]);
     keyboard.tap(SPACE);
     editor.wait_typed("teh ");
 }
 
 #[test]
 fn with_autocorrect_off_space_corrects_nothing() {
-    let keyboard = Keyboard::start_with(Session::builder().setting(
-        "org/meridian/keyboard",
-        "autocorrect",
-        "false",
-    ));
+    let keyboard = Keyboard::start_with(
+        Session::builder().config::<groups::Keyboard>(|keyboard| keyboard.autocorrect = false),
+    );
     let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
     keyboard.bring_up();
     keyboard.type_word(&editor, &[T, (0, 10.0), H], "teh");
@@ -741,7 +734,7 @@ fn with_glides_off_a_finger_moved_across_the_letters_types_the_one_it_came_down_
     let keyboard = Keyboard::start();
     let window = Window::open(keyboard.session.compositor(), "terminal");
     keyboard.bring_up();
-    keyboard.set_setting("glide", "false");
+    keyboard.change(|keyboard| keyboard.glide = false);
     keyboard.glide(&HELLO, false);
     window.wait_typed("h");
 }
@@ -828,7 +821,7 @@ fn the_menu_floats_the_keys_and_they_float_still_when_started_again() {
     wait_until("the keyboard floating", || keyboard.width() < display / 2);
     keyboard.tap_in(Mode::Floating, Q);
     editor.wait_typed("q");
-    assert_eq!(keyboard.setting("mode-landscape"), "'floating'");
+    assert_eq!(keyboard.kept().mode_landscape, KeysMode::Floating);
 
     keyboard.restart();
     keyboard.bring_up();
@@ -843,9 +836,9 @@ fn the_menu_floats_the_keys_and_they_float_still_when_started_again() {
 fn pulled_in_from_a_side_the_keys_float_until_gone() {
     let keyboard = Keyboard::start();
     let display = keyboard.display_width();
-    let mode = keyboard.setting("mode-landscape");
+    let mode = keyboard.kept().mode_landscape;
     keyboard.pull_in();
-    assert_eq!(keyboard.setting("mode-landscape"), mode);
+    assert_eq!(keyboard.kept().mode_landscape, mode);
     keyboard
         .session
         .compositor()
@@ -896,7 +889,7 @@ fn pulled_keys_dragged_up_a_little_aside_stay_on_a_narrow_display() {
 #[test]
 fn pulled_keys_dragged_partly_off_a_side_go_down() {
     let keyboard = Keyboard::start();
-    let kept = keyboard.setting("floating-landscape");
+    let kept = keyboard.kept().floating_landscape;
     keyboard.pull_in();
     let surface = keyboard.surface().expect("the keyboard's surface");
     let handle = (
@@ -908,7 +901,7 @@ fn pulled_keys_dragged_partly_off_a_side_go_down() {
     wait_until("the keys down", || {
         !keyboard.session.compositor().on_screen_keyboard(None)
     });
-    assert_eq!(keyboard.setting("floating-landscape"), kept);
+    assert_eq!(keyboard.kept().floating_landscape, kept);
 }
 
 #[test]
@@ -930,7 +923,7 @@ fn a_mode_picked_on_keys_pulled_in_holds() {
 fn the_login_screen_s_keys_are_docked_and_dark() {
     let keyboard = Keyboard::start_for_login_screen(
         Session::builder()
-            .setting("org/meridian/keyboard", "mode-landscape", "'floating'")
+            .config::<groups::Keyboard>(|keyboard| keyboard.mode_landscape = KeysMode::Floating)
             .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
     );
     keyboard.bring_up();
@@ -972,7 +965,7 @@ fn one_handed_the_keys_keep_to_a_side_and_go_over_to_the_other() {
     let middle = x / 2;
     keyboard.tap_at((middle, y + height / 2 + 22));
     wait_until("the side kept", || {
-        keyboard.setting("one-handed-side") == "'left'"
+        keyboard.kept().one_handed_side == groups::Side::Left
     });
     std::thread::sleep(Duration::from_millis(300));
     let (left, ..) = keyboard.plate();
@@ -1005,10 +998,7 @@ fn resized_the_keys_along_the_bottom_grow_taller_and_stay_so() {
     keyboard.tap_at(keyboard.last_tool());
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(editor.typed(), "", "a key typed while resized");
-    let kept: f64 = keyboard
-        .setting("height-landscape")
-        .parse()
-        .expect("a height");
+    let kept = keyboard.kept().height_landscape;
     assert!(kept > 1.2, "{kept}");
     keyboard.tap(W);
     editor.wait_typed("w");
@@ -1034,11 +1024,10 @@ fn resized_with_the_pointer_the_keys_grow_only_as_far_as_it_went() {
 
 #[test]
 fn resized_the_floating_keys_grow_from_the_corner_dragged() {
-    let keyboard = Keyboard::start_with(Session::builder().setting(
-        "org/meridian/keyboard",
-        "mode-landscape",
-        "'floating'",
-    ));
+    let keyboard =
+        Keyboard::start_with(Session::builder().config::<groups::Keyboard>(|keyboard| {
+            keyboard.mode_landscape = KeysMode::Floating;
+        }));
     keyboard.bring_up();
     let (width, height) = (keyboard.width(), keyboard.height());
     keyboard.tap_at(keyboard.tool(RESIZE));
@@ -1053,7 +1042,7 @@ fn resized_the_floating_keys_grow_from_the_corner_dragged() {
     let grown = (keyboard.width(), keyboard.height());
     keyboard.tap_at(keyboard.last_tool());
     wait_until("the size kept", || {
-        keyboard.setting("floating-landscape") != "(-1, -1, -1, -1)"
+        keyboard.kept().floating_landscape != groups::FloatingKeys::default()
     });
     std::thread::sleep(Duration::from_millis(300));
     keyboard.session.compositor().settle();
@@ -1066,11 +1055,10 @@ fn resized_the_floating_keys_grow_from_the_corner_dragged() {
 
 #[test]
 fn resized_the_floating_keys_move_from_the_middle_of_the_frame() {
-    let keyboard = Keyboard::start_with(Session::builder().setting(
-        "org/meridian/keyboard",
-        "mode-landscape",
-        "'floating'",
-    ));
+    let keyboard =
+        Keyboard::start_with(Session::builder().config::<groups::Keyboard>(|keyboard| {
+            keyboard.mode_landscape = KeysMode::Floating;
+        }));
     keyboard.bring_up();
     let before = keyboard.surface().expect("the keyboard's surface");
     keyboard.tap_at(keyboard.tool(RESIZE));
@@ -1256,11 +1244,10 @@ fn keys_typed_on_after_a_resize_do_not_hold_the_window_back_from_fitting() {
 
 #[test]
 fn floating_keys_with_no_place_kept_stand_in_the_middle() {
-    let keyboard = Keyboard::start_with(Session::builder().setting(
-        "org/meridian/keyboard",
-        "mode-landscape",
-        "'floating'",
-    ));
+    let keyboard =
+        Keyboard::start_with(Session::builder().config::<groups::Keyboard>(|keyboard| {
+            keyboard.mode_landscape = KeysMode::Floating;
+        }));
     keyboard.bring_up();
     let display = keyboard.display_width();
     let (left, _, right, _) = keyboard.plate();
@@ -1272,11 +1259,10 @@ fn floating_keys_with_no_place_kept_stand_in_the_middle() {
 
 #[test]
 fn the_floating_keys_follow_their_handle_and_stay_where_let_go() {
-    let keyboard = Keyboard::start_with(Session::builder().setting(
-        "org/meridian/keyboard",
-        "mode-landscape",
-        "'floating'",
-    ));
+    let keyboard =
+        Keyboard::start_with(Session::builder().config::<groups::Keyboard>(|keyboard| {
+            keyboard.mode_landscape = KeysMode::Floating;
+        }));
     keyboard.bring_up();
     let before = keyboard.surface().expect("the keyboard's surface");
     let (left, _, right, bottom) = keyboard.plate();
@@ -1287,17 +1273,16 @@ fn the_floating_keys_follow_their_handle_and_stay_where_let_go() {
         (after.x - before.x + 150).abs() <= 2 && (after.y - before.y + 80).abs() <= 2
     });
     wait_until("the place kept", || {
-        keyboard.setting("floating-landscape") != "(-1, -1, -1, -1)"
+        keyboard.kept().floating_landscape != groups::FloatingKeys::default()
     });
 }
 
 #[test]
 fn gone_over_to_a_built_in_display_the_floating_keys_still_follow_their_handle() {
-    let keyboard = Keyboard::start_with(Session::builder().setting(
-        "org/meridian/keyboard",
-        "mode-landscape",
-        "'floating'",
-    ));
+    let keyboard =
+        Keyboard::start_with(Session::builder().config::<groups::Keyboard>(|keyboard| {
+            keyboard.mode_landscape = KeysMode::Floating;
+        }));
     let compositor = keyboard.session.compositor();
     let built_in = compositor.plug("eDP-1");
     wait_until("the keys on the built-in display", || {
@@ -1331,9 +1316,7 @@ fn the_extra_keys_go_as_they_came_and_the_keys_are_as_tall_again() {
             .is_some_and(|surface| surface.height > before.height)
     });
     keyboard.tap_at(keyboard.tool(EXTRA_KEYS));
-    wait_until("the row of extra keys gone", || {
-        keyboard.setting("extra-keys") == "false"
-    });
+    wait_until("the row of extra keys gone", || !keyboard.kept().extra_keys);
     wait_until("the keys as tall as before", || {
         keyboard
             .surface()
@@ -1351,7 +1334,7 @@ fn a_terminal_s_field_has_the_extra_keys_and_the_slash() {
     let terminal = Window::open_with_terminal_field(compositor, "terminal");
     keyboard.bring_up();
     wait_until("the keys taller by a row", || keyboard.height() > height);
-    assert_eq!(keyboard.setting("extra-keys"), "false");
+    assert!(!keyboard.kept().extra_keys);
     let (widest, rows) = LETTERS;
     keyboard.grid.set((widest, rows + 1.0));
     keyboard.tap((0, 18.0));
@@ -1365,7 +1348,7 @@ fn control_held_down_holds_for_every_key_tapped_meanwhile() {
     let window = Window::open(keyboard.session.compositor(), "terminal");
     keyboard.bring_up();
     keyboard.show_extra_keys();
-    assert_eq!(keyboard.setting("extra-keys"), "true");
+    assert!(keyboard.kept().extra_keys);
     let below = |(row, across): (usize, f64)| (row + 1, across);
     keyboard.finger_down(0, EXTRA_CONTROL);
     keyboard.finger_down(1, below(E));
@@ -1419,7 +1402,7 @@ fn a_top_letter_held_types_its_digit_and_the_number_row_types_them_at_once() {
     keyboard.hold(Q);
     keyboard.finger_up(0);
     window.wait_typed("1");
-    keyboard.set_setting("number-row", "true");
+    keyboard.change(|keyboard| keyboard.number_row = true);
     keyboard.grid.set((40.0, 5.0));
     keyboard.tap((0, 6.0));
     keyboard.tap((1, 2.0));
@@ -1533,11 +1516,10 @@ fn the_pin_keeps_the_keys_up_and_lets_them_go() {
 
 #[test]
 fn the_pages_leave_the_floating_keys_their_size_and_they_resize_after_them() {
-    let keyboard = Keyboard::start_with(Session::builder().setting(
-        "org/meridian/keyboard",
-        "mode-landscape",
-        "'floating'",
-    ));
+    let keyboard =
+        Keyboard::start_with(Session::builder().config::<groups::Keyboard>(|keyboard| {
+            keyboard.mode_landscape = KeysMode::Floating;
+        }));
     keyboard.bring_up();
     let pages_shown = || {
         let size = (keyboard.width(), keyboard.height());
@@ -1590,7 +1572,7 @@ fn centred_the_keys_keep_to_the_middle_and_widen_at_both_sides() {
     keyboard.tap_at(docked_q);
     keyboard.tap_in(Mode::Centred, Q);
     editor.wait_typed("q");
-    assert_eq!(keyboard.setting("mode-landscape"), "'centred'");
+    assert_eq!(keyboard.kept().mode_landscape, KeysMode::Centred);
     // The word ended, the toolbar has its buttons again.
     keyboard.tap_in(Mode::Centred, SPACE);
     editor.wait_typed("q ");
@@ -1612,7 +1594,7 @@ fn centred_the_keys_keep_to_the_middle_and_widen_at_both_sides() {
     });
     keyboard.tap_at(keyboard.last_tool());
     wait_until("the width kept", || {
-        keyboard.setting("centred-width-landscape") == (CENTRED + 100).to_string()
+        keyboard.kept().centred_width_landscape == u32::try_from(CENTRED + 100).ok()
     });
     std::thread::sleep(Duration::from_millis(300));
     keyboard.session.compositor().settle();

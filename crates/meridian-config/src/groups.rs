@@ -439,3 +439,117 @@ pub struct HomePlace {
     pub column: u32,
     pub row: u32,
 }
+
+/// The on-screen keyboard: how it was set out, apart for landscape and
+/// portrait since what suits one rarely suits the other, and how it types.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Keyboard {
+    pub mode_landscape: KeysMode,
+    pub mode_portrait: KeysMode,
+    /// How tall the keys along the bottom are, docked, centered, split or
+    /// one-handed, of the height that suits the display, from 0.7 to 1.5.
+    pub height_landscape: f64,
+    pub height_portrait: f64,
+    /// How wide the centered keys are, in pixels, until resized the width
+    /// that suits the display.
+    pub centred_width_landscape: Option<u32>,
+    pub centred_width_portrait: Option<u32>,
+    pub floating_landscape: FloatingKeys,
+    pub floating_portrait: FloatingKeys,
+    /// The side the one-handed keys are narrowed to.
+    pub one_handed_side: Side,
+    /// Escape, Tab, Control, Alt and the arrows, as terminals and shortcuts
+    /// need them, over every page but the one of control keys.
+    pub extra_keys: bool,
+    /// Digits over the letters. Without it, a long press on a key of the
+    /// top row of letters types the digit its corner shows.
+    pub number_row: bool,
+    /// A finger moving from letter to letter without lifting types the word
+    /// it traced, from the words of the layout's language.
+    pub glide: bool,
+    /// A line in the accent color follows the finger as it glides,
+    /// thinning and fading behind it.
+    pub glide_trail: bool,
+    /// Over the keys while a word is tapped out, the words it may go on to
+    /// or have been meant as, to tap in its place.
+    pub completions: bool,
+    /// Space after a word the lists do not have types the likeliest one
+    /// meant in its place; Backspace right after puts it back.
+    pub autocorrect: bool,
+    /// Words held on the strip over the keys to keep them, glided and
+    /// offered beside the lists' words in every language.
+    pub words: Vec<String>,
+}
+
+impl Keyboard {
+    pub const HEIGHTS: std::ops::RangeInclusive<f64> = 0.7..=1.5;
+}
+
+impl Default for Keyboard {
+    fn default() -> Self {
+        Self {
+            mode_landscape: KeysMode::Docked,
+            mode_portrait: KeysMode::Docked,
+            height_landscape: 1.0,
+            height_portrait: 1.0,
+            centred_width_landscape: None,
+            centred_width_portrait: None,
+            floating_landscape: FloatingKeys::default(),
+            floating_portrait: FloatingKeys::default(),
+            one_handed_side: Side::Right,
+            extra_keys: false,
+            number_row: false,
+            glide: true,
+            glide_trail: true,
+            completions: true,
+            autocorrect: true,
+            words: Vec::new(),
+        }
+    }
+}
+
+impl Group for Keyboard {
+    const NAME: &'static str = "keyboard";
+
+    /// On a phone held on its side the keys float, so that the app keeps
+    /// its whole height.
+    fn default_on(device: Device) -> Self {
+        Self {
+            mode_landscape: if device == Device::Phone {
+                KeysMode::Floating
+            } else {
+                KeysMode::Docked
+            },
+            ..Self::default()
+        }
+    }
+}
+
+/// Where the on-screen keys are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeysMode {
+    /// Along the bottom of the display.
+    Docked,
+    /// Along the bottom, the keys a block in its middle.
+    Centred,
+    /// Where they were dragged.
+    Floating,
+    /// Along the bottom, in two halves for the thumbs.
+    Split,
+    /// Along the bottom, narrowed to one side for one hand.
+    OneHanded,
+}
+
+/// The floating keys' place and size, in pixels: how far from the left
+/// and the bottom of the display, how wide the keys and how tall their
+/// rows; each unset until moved or resized.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct FloatingKeys {
+    pub left: Option<i32>,
+    pub bottom: Option<i32>,
+    pub width: Option<i32>,
+    pub row: Option<i32>,
+}

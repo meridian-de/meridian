@@ -4,13 +4,20 @@
 //! rows it adds; the room windows keep from the display's sides, which the
 //! keys along the bottom keep too, and whether the keys are pinned up.
 
-use std::rc::Rc;
+use std::{
+    cell::RefCell,
+    os::fd::{AsFd, AsRawFd},
+    rc::Rc,
+};
 
 use gio::prelude::*;
+use meridian_config::{
+    Group, Store,
+    groups::{self, FloatingKeys, KeysMode},
+};
 
 use crate::layout::Extras;
 
-const SCHEMA: &str = "org.meridian.keyboard";
 const BEHAVIOUR: &str = "org.meridian.behaviour";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,23 +41,6 @@ impl Mode {
         Self::Split,
         Self::OneHanded,
     ];
-
-    fn nick(self) -> &'static str {
-        match self {
-            Self::Docked => "docked",
-            Self::Centred => "centred",
-            Self::Floating => "floating",
-            Self::Split => "split",
-            Self::OneHanded => "one-handed",
-        }
-    }
-
-    fn from_nick(nick: &str) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|mode| mode.nick() == nick)
-            .unwrap_or(Self::Docked)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,13 +55,6 @@ impl Orientation {
             Self::Landscape
         } else {
             Self::Portrait
-        }
-    }
-
-    fn key(self, name: &str) -> String {
-        match self {
-            Self::Landscape => format!("{name}-landscape"),
-            Self::Portrait => format!("{name}-portrait"),
         }
     }
 }
@@ -102,11 +85,11 @@ pub struct Floating {
     pub row: Option<i32>,
 }
 
-/// The keyboard's settings, or defaults kept in memory where they are not
-/// installed.
+/// The keyboard's settings, read once until they change.
 pub struct Kept {
-    settings: Option<gio::Settings>,
+    keyboard: Rc<RefCell<Option<groups::Keyboard>>>,
     behaviour: Option<gio::Settings>,
+    changed: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 fn installed(schema: &str) -> bool {
@@ -115,15 +98,84 @@ fn installed(schema: &str) -> bool {
         .is_some()
 }
 
+fn store() -> Store {
+    Store::desktop().on(meridian_device::current())
+}
+
+impl From<KeysMode> for Mode {
+    fn from(mode: KeysMode) -> Self {
+        match mode {
+            KeysMode::Docked => Self::Docked,
+            KeysMode::Centred => Self::Centred,
+            KeysMode::Floating => Self::Floating,
+            KeysMode::Split => Self::Split,
+            KeysMode::OneHanded => Self::OneHanded,
+        }
+    }
+}
+
+impl From<Mode> for KeysMode {
+    fn from(mode: Mode) -> Self {
+        match mode {
+            Mode::Docked => Self::Docked,
+            Mode::Centred => Self::Centred,
+            Mode::Floating => Self::Floating,
+            Mode::Split => Self::Split,
+            Mode::OneHanded => Self::OneHanded,
+        }
+    }
+}
+
+impl Orientation {
+    fn kept_in(
+        self,
+        keyboard: &mut groups::Keyboard,
+    ) -> (&mut KeysMode, &mut f64, &mut Option<u32>, &mut FloatingKeys) {
+        match self {
+            Self::Landscape => (
+                &mut keyboard.mode_landscape,
+                &mut keyboard.height_landscape,
+                &mut keyboard.centred_width_landscape,
+                &mut keyboard.floating_landscape,
+            ),
+            Self::Portrait => (
+                &mut keyboard.mode_portrait,
+                &mut keyboard.height_portrait,
+                &mut keyboard.centred_width_portrait,
+                &mut keyboard.floating_portrait,
+            ),
+        }
+    }
+}
+
 impl Kept {
     pub fn new() -> Self {
-        let installed_here = installed(SCHEMA);
-        if !installed_here {
-            tracing::warn!("{SCHEMA} is not installed, so nothing is kept");
-        }
         Self {
-            settings: installed_here.then(|| gio::Settings::new(SCHEMA)),
+            keyboard: Rc::default(),
             behaviour: installed(BEHAVIOUR).then(|| gio::Settings::new(BEHAVIOUR)),
+            changed: RefCell::new(None),
+        }
+    }
+
+    fn read(&self) -> groups::Keyboard {
+        if let Some(keyboard) = &*self.keyboard.borrow() {
+            return keyboard.clone();
+        }
+        let keyboard = store().get::<groups::Keyboard>();
+        self.keyboard.replace(Some(keyboard.clone()));
+        keyboard
+    }
+
+    fn change(&self, change: impl FnOnce(&mut groups::Keyboard)) {
+        match store().update(change) {
+            Ok(keyboard) => {
+                self.keyboard.replace(Some(keyboard));
+                let changed = self.changed.borrow().clone();
+                if let Some(changed) = changed {
+                    changed();
+                }
+            }
+            Err(error) => tracing::warn!("the keyboard's settings were not kept: {error}"),
         }
     }
 
@@ -141,149 +193,112 @@ impl Kept {
 
     /// The mode kept for `orientation`, else the device's default.
     pub fn mode(&self, orientation: Orientation) -> Mode {
-        self.settings.as_ref().map_or(Mode::Docked, |settings| {
-            let mode = meridian_device::value(settings, &orientation.key("mode"));
-            Mode::from_nick(mode.str().unwrap_or_default())
-        })
+        Mode::from(*orientation.kept_in(&mut self.read()).0)
     }
 
     pub fn set_mode(&self, orientation: Orientation, mode: Mode) {
-        self.write(&orientation.key("mode"), &mode.nick().to_variant());
+        self.change(|keyboard| *orientation.kept_in(keyboard).0 = mode.into());
     }
 
     /// How tall the keys are along the bottom, of the height that suits
     /// the display.
     pub fn height(&self, orientation: Orientation) -> f64 {
-        self.settings
-            .as_ref()
-            .map_or(1.0, |settings| settings.double(&orientation.key("height")))
+        let heights = groups::Keyboard::HEIGHTS;
+        (*orientation.kept_in(&mut self.read()).1).clamp(*heights.start(), *heights.end())
     }
 
     pub fn set_height(&self, orientation: Orientation, height: f64) {
-        self.write(&orientation.key("height"), &height.to_variant());
+        self.change(|keyboard| *orientation.kept_in(keyboard).1 = height);
     }
 
     /// How wide the centered keys are, none until resized.
     pub fn centred_width(&self, orientation: Orientation) -> Option<i32> {
-        self.settings
-            .as_ref()
-            .map(|settings| settings.int(&orientation.key("centred-width")))
-            .filter(|width| *width >= 0)
+        (*orientation.kept_in(&mut self.read()).2).and_then(|width| i32::try_from(width).ok())
     }
 
     pub fn set_centred_width(&self, orientation: Orientation, width: Option<i32>) {
-        self.write(
-            &orientation.key("centred-width"),
-            &width.unwrap_or(-1).to_variant(),
-        );
+        let width = width.and_then(|width| u32::try_from(width).ok());
+        self.change(|keyboard| *orientation.kept_in(keyboard).2 = width);
     }
 
     pub fn floating(&self, orientation: Orientation) -> Floating {
-        let Some(settings) = &self.settings else {
-            return Floating::default();
-        };
-        let (left, bottom, width, row): (i32, i32, i32, i32) =
-            settings.get(&orientation.key("floating"));
-        let set = |value: i32| (value >= 0).then_some(value);
+        let kept = *orientation.kept_in(&mut self.read()).3;
         Floating {
-            left: set(left),
-            bottom: set(bottom),
-            width: set(width),
-            row: set(row),
+            left: kept.left,
+            bottom: kept.bottom,
+            width: kept.width,
+            row: kept.row,
         }
     }
 
     pub fn set_floating(&self, orientation: Orientation, floating: Floating) {
-        let unset = |value: Option<i32>| value.unwrap_or(-1);
-        let value = (
-            unset(floating.left),
-            unset(floating.bottom),
-            unset(floating.width),
-            unset(floating.row),
-        );
-        self.write(&orientation.key("floating"), &value.to_variant());
+        let kept = FloatingKeys {
+            left: floating.left,
+            bottom: floating.bottom,
+            width: floating.width,
+            row: floating.row,
+        };
+        self.change(|keyboard| *orientation.kept_in(keyboard).3 = kept);
     }
 
     pub fn side(&self) -> Side {
-        match self
-            .settings
-            .as_ref()
-            .map(|settings| settings.string("one-handed-side"))
-        {
-            Some(side) if side == "left" => Side::Left,
-            _ => Side::Right,
+        match self.read().one_handed_side {
+            groups::Side::Left => Side::Left,
+            groups::Side::Right => Side::Right,
         }
     }
 
     pub fn set_side(&self, side: Side) {
-        let nick = match side {
-            Side::Left => "left",
-            Side::Right => "right",
+        let side = match side {
+            Side::Left => groups::Side::Left,
+            Side::Right => groups::Side::Right,
         };
-        self.write("one-handed-side", &nick.to_variant());
+        self.change(|keyboard| keyboard.one_handed_side = side);
     }
 
     pub fn extras(&self) -> Extras {
-        self.settings
-            .as_ref()
-            .map_or_else(Extras::default, |settings| Extras {
-                keys: settings.boolean("extra-keys"),
-                digits: settings.boolean("number-row"),
-            })
+        let keyboard = self.read();
+        Extras {
+            keys: keyboard.extra_keys,
+            digits: keyboard.number_row,
+        }
     }
 
     /// Whether a finger moving across the letters glides a word.
     pub fn glides(&self) -> bool {
-        self.settings
-            .as_ref()
-            .is_none_or(|settings| settings.boolean("glide"))
+        self.read().glide
     }
 
     /// Whether a trail follows the gliding finger.
     pub fn glide_trail(&self) -> bool {
-        self.settings
-            .as_ref()
-            .is_none_or(|settings| settings.boolean("glide-trail"))
+        self.read().glide_trail
     }
 
     /// Whether words are offered as one is typed, and whether space
     /// corrects one the words do not know.
     pub fn completes(&self) -> bool {
-        self.settings
-            .as_ref()
-            .is_none_or(|settings| settings.boolean("completions"))
+        self.read().completions
     }
 
     pub fn corrects(&self) -> bool {
-        self.settings
-            .as_ref()
-            .is_none_or(|settings| settings.boolean("autocorrect"))
+        self.read().autocorrect
     }
 
     /// The words the user added.
     pub fn own_words(&self) -> Vec<String> {
-        self.settings
-            .as_ref()
-            .map(|settings| {
-                settings
-                    .strv("words")
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.read().words
     }
 
     pub fn keep_word(&self, word: &str) {
-        let mut words = self.own_words();
-        if !words.iter().any(|kept| kept == word) {
-            words.push(word.to_owned());
-            self.write("words", &words.to_variant());
-        }
+        self.change(|keyboard| {
+            if !keyboard.words.iter().any(|kept| kept == word) {
+                keyboard.words.push(word.to_owned());
+            }
+        });
     }
 
     pub fn set_extra_keys(&self, shown: bool) {
-        self.write("extra-keys", &shown.to_variant());
+        self.change(|keyboard| keyboard.extra_keys = shown);
     }
 
     /// Whether the keys are pinned up, staying until sent down by hand.
@@ -303,13 +318,33 @@ impl Kept {
 
     /// Runs `changed` as any of it changes, here or elsewhere.
     pub fn connect_changed(&self, changed: impl Fn() + 'static) {
-        let changed = Rc::new(changed);
-        if let Some(settings) = &self.settings {
-            let changed = Rc::clone(&changed);
-            settings.connect_changed(None, move |_, _| changed());
+        let changed: Rc<dyn Fn()> = Rc::new(changed);
+        self.changed.replace(Some(Rc::clone(&changed)));
+        match Store::desktop().watch() {
+            Ok(mut watcher) => {
+                let (keyboard, changed) = (Rc::clone(&self.keyboard), Rc::clone(&changed));
+                glib_unix::unix_fd_add_local(
+                    watcher.as_fd().as_raw_fd(),
+                    glib::IOCondition::IN,
+                    move |_, _| {
+                        let written = watcher.changed();
+                        if written.iter().any(|name| name == groups::Keyboard::NAME) {
+                            keyboard.take();
+                            changed();
+                        }
+                        glib::ControlFlow::Continue
+                    },
+                );
+            }
+            Err(error) => tracing::warn!("the keyboard's settings are not followed: {error}"),
         }
         if let Some(behaviour) = &self.behaviour {
+            let keyboard = Rc::clone(&self.keyboard);
             behaviour.connect_changed(None, move |_, key| {
+                if key == meridian_device::DEVICE_TYPE {
+                    // Its defaults are another device's.
+                    keyboard.take();
+                }
                 if matches!(
                     key,
                     "edge-tiling"
@@ -321,14 +356,6 @@ impl Kept {
                     changed();
                 }
             });
-        }
-    }
-
-    fn write(&self, key: &str, value: &glib::Variant) {
-        if let Some(settings) = &self.settings
-            && let Err(error) = settings.set_value(key, value)
-        {
-            tracing::warn!("cannot keep the keyboard's {key}: {error}");
         }
     }
 }

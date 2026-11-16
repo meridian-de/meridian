@@ -16,7 +16,6 @@ pub const DEVICE_TYPE: &str = "device-type";
 
 const PANEL_SCHEMA: &str = "org.meridian.panel";
 const DOCK_SCHEMA: &str = "org.meridian.dock";
-const KEYBOARD_SCHEMA: &str = "org.meridian.keyboard";
 const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
 const SCREENSAVER_SCHEMA: &str = "org.gnome.desktop.screensaver";
@@ -62,12 +61,6 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         "[('center', 'apps')]",
     ),
     (DOCK_SCHEMA, "show-running-apps", &[Device::Phone], "false"),
-    (
-        KEYBOARD_SCHEMA,
-        "mode-landscape",
-        &[Device::Phone],
-        "'floating'",
-    ),
     (
         INTERFACE_SCHEMA,
         "clock-show-date",

@@ -296,9 +296,15 @@ impl Group for Chosen {
 fn a_list_set_empty_stays_apart_from_one_never_set() {
     let (_root, store) = store();
     assert_eq!(store.get::<Chosen>().apps, None);
-    store.update::<Chosen>(|chosen| chosen.apps = Some(Vec::new())).unwrap();
+    store
+        .update::<Chosen>(|chosen| chosen.apps = Some(Vec::new()))
+        .unwrap();
     assert_eq!(store.get::<Chosen>().apps, Some(Vec::new()));
     store.update::<Chosen>(|chosen| chosen.apps = None).unwrap();
     assert_eq!(store.get::<Chosen>().apps, None);
-    assert!(!fs::read_to_string(store.file("chosen")).unwrap().contains("apps"));
+    assert!(
+        !fs::read_to_string(store.file("chosen"))
+            .unwrap()
+            .contains("apps")
+    );
 }

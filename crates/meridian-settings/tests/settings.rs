@@ -1546,15 +1546,21 @@ mod keyboard {
     fn the_on_screen_keyboard_s_number_row() {
         let settings = settings();
         settings.click(NUMBER_ROW_SWITCH.0, NUMBER_ROW_SWITCH.1);
-        settings.wait_value("org.meridian.keyboard", "number-row", "true");
+        wait_until("the number row", || on_screen(&settings).number_row);
+    }
+
+    fn on_screen(settings: &Settings) -> meridian_config::groups::Keyboard {
+        settings.session.config().get()
     }
 
     fn words_settings() -> Settings {
-        Settings::start(Session::builder().size(1600, WORDS_HEIGHT).setting(
-            "org/meridian/keyboard",
-            "words",
-            "['Meridian', 'teh']",
-        ))
+        Settings::start(
+            Session::builder()
+                .size(1600, WORDS_HEIGHT)
+                .config::<meridian_config::groups::Keyboard>(|keyboard| {
+                    keyboard.words = vec!["Meridian".to_owned(), "teh".to_owned()];
+                }),
+        )
         .tall(WORDS_HEIGHT)
         .at(Page::Keyboard)
     }
@@ -1562,9 +1568,15 @@ mod keyboard {
     #[test]
     fn the_on_screen_keyboard_s_glides_and_words_turned_off() {
         let settings = words_settings();
-        for (index, key) in (0..).zip(["glide", "glide-trail", "completions", "autocorrect"]) {
+        let switches: [fn(&meridian_config::groups::Keyboard) -> bool; 4] = [
+            |keyboard| keyboard.glide,
+            |keyboard| keyboard.glide_trail,
+            |keyboard| keyboard.completions,
+            |keyboard| keyboard.autocorrect,
+        ];
+        for (index, on) in (0..).zip(switches) {
             settings.click(GLIDE_SWITCH.0, GLIDE_SWITCH.1 + index * SWITCH_STEP);
-            settings.wait_value("org.meridian.keyboard", key, "false");
+            wait_until("switched off", || !on(&on_screen(&settings)));
         }
     }
 
@@ -1572,7 +1584,7 @@ mod keyboard {
     fn one_of_the_user_s_words_taken_out() {
         let settings = words_settings();
         settings.click(FORGET_FIRST_WORD.0, FORGET_FIRST_WORD.1);
-        settings.wait_value("org.meridian.keyboard", "words", "['teh']");
+        wait_until("only teh", || on_screen(&settings).words == ["teh"]);
     }
 
     #[test]

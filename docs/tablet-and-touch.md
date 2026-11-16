@@ -396,9 +396,9 @@ further in moves it. Reset puts the size back as it
 was at first, and Done keeps it. Windows fitted above the keys follow once the
 size stops changing, rather than at every step.
 
-The mode, the sizes and where the floating keyboard was are kept, in the
-`org.meridian.keyboard` settings, separately for landscape and portrait, so a
-tablet turned round comes back to how its keyboard was that way.
+The mode, the sizes and where the floating keyboard was are kept in
+`~/.config/meridian/keyboard.toml`, separately for landscape and portrait, so
+a tablet turned round comes back to how its keyboard was that way.
 
 From scripts or a shortcut, `meridian on-screen-keyboard on`, `off` or
 `toggle` brings the keyboard up or sends it down.
