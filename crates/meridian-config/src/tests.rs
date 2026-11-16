@@ -235,3 +235,49 @@ fn a_key_set_by_name_is_checked_against_its_group() {
     assert_eq!(table.get("icon-size"), Some(&toml::Value::Integer(48)));
     assert!(faults.is_empty());
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct Panel {
+    height: u32,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self { height: 32 }
+    }
+}
+
+impl Group for Panel {
+    const NAME: &'static str = "panel";
+
+    fn default_on(device: super::Device) -> Self {
+        match device {
+            super::Device::Phone => Self { height: 40 },
+            _ => Self::default(),
+        }
+    }
+}
+
+#[test]
+fn a_key_not_set_follows_the_devices_default() {
+    let (_root, desktop) = store();
+    let phone = desktop.clone().on(super::Device::Phone);
+    assert_eq!(desktop.read::<Panel>().value.height, 32);
+    assert_eq!(phone.read::<Panel>().value.height, 40);
+    phone
+        .update::<Panel>(|panel| panel.height = 32)
+        .expect("written");
+    assert_eq!(
+        fs::read_to_string(phone.file("panel")).expect("the file"),
+        "height = 32\n",
+        "32 differs from a phone's default"
+    );
+    phone
+        .update::<Panel>(|panel| panel.height = 40)
+        .expect("written");
+    assert_eq!(
+        fs::read_to_string(phone.file("panel")).expect("the file"),
+        ""
+    );
+}

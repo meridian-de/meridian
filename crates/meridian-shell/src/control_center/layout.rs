@@ -6,8 +6,6 @@
 pub const COLUMNS: u32 = 4;
 /// Between columns, and between rows.
 pub const SPACING: i32 = 12;
-/// The rows a page has: as many as the tallest control takes at the least.
-pub const ROWS: std::ops::RangeInclusive<i32> = 2..=6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {

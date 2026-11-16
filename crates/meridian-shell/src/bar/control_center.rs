@@ -25,6 +25,8 @@ mod stream;
 mod torch;
 mod whole;
 
+use crate::config;
+use meridian_config::groups;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
@@ -39,8 +41,8 @@ use meridian_toolkit::{
 };
 
 use self::{
-    airplane::{AIRPLANE_MODE, AIRPLANE_MODE_PLACED},
-    controls::{AUTO_BRIGHTNESS, AUTO_BRIGHTNESS_PLACED, MOBILE_DATA, MOBILE_DATA_PLACED},
+    airplane::AIRPLANE_MODE,
+    controls::{AUTO_BRIGHTNESS, MOBILE_DATA},
     parts::{TOP_BUTTON, TOP_SYMBOL, choice, page, top_button},
     sound::{KeyStep, Slider, volume_icon},
 };
@@ -170,7 +172,6 @@ pub(super) enum Event {
 struct Settings {
     sound: Option<KeptSettings>,
     displays: Option<KeptSettings>,
-    layout: Option<KeptSettings>,
     behaviour: Option<KeptSettings>,
     appearance: Option<KeptSettings>,
 }
@@ -212,6 +213,7 @@ pub(super) struct Center {
     connecting: Vec<glib::JoinHandle<()>>,
     settings: Settings,
     followed: Vec<(gio::Settings, glib::SignalHandlerId)>,
+    _following: config::Following,
     held: Option<(Slider, f64)>,
     asking_for_light: bool,
     key_volume: KeyStep,
@@ -238,8 +240,6 @@ impl Center {
         let settings = Settings {
             sound: motion::settings_if_installed("org.meridian.sound").map(KeptSettings::new),
             displays: motion::settings_if_installed("org.meridian.displays").map(KeptSettings::new),
-            layout: motion::settings_if_installed("org.meridian.control-center")
-                .map(KeptSettings::new),
             behaviour: motion::settings_if_installed("org.meridian.behaviour")
                 .map(KeptSettings::new),
             appearance: motion::appearance().map(KeptSettings::new),
@@ -247,7 +247,6 @@ impl Center {
         let followed = [
             &settings.sound,
             &settings.displays,
-            &settings.layout,
             &settings.behaviour,
             &settings.appearance,
         ]
@@ -261,6 +260,10 @@ impl Center {
             (gio::Settings::clone(followed), handler)
         })
         .collect();
+        let changed = sender.clone();
+        let following = config::follow::<groups::ControlCenter>(move |_| {
+            changed.send(Message::Center(Event::Changed));
+        });
         let changed = sender.clone();
         display.on_touchscreen(move |_| changed.send(Message::Center(Event::Changed)));
         let airplane = (settings.behaviour.as_ref()).is_some_and(|behaviour| {
@@ -278,6 +281,7 @@ impl Center {
             connecting,
             settings,
             followed,
+            _following: following,
             held: None,
             asking_for_light: false,
             key_volume: KeyStep::default(),
@@ -311,16 +315,8 @@ impl Center {
         self.pulled = false;
     }
 
-    fn kept(&self, key: &str, fallback: bool) -> bool {
-        self.settings
-            .layout
-            .as_ref()
-            .filter(|settings| settings.has_key(key))
-            .map_or(fallback, |settings| settings.boolean(key))
-    }
-
-    fn top_row_backed(&self) -> bool {
-        self.kept("top-row-glass", false)
+    pub(super) fn top_row_backed() -> bool {
+        config::get::<groups::ControlCenter>().top_row_glass
     }
 
     fn light_sensor(&self) -> bool {
@@ -329,9 +325,9 @@ impl Center {
     }
 
     fn place_auto_brightness(&self) {
-        self.place_once(
+        Self::place_once(
             AUTO_BRIGHTNESS,
-            AUTO_BRIGHTNESS_PLACED,
+            |center| &mut center.auto_brightness_placed,
             self.light_sensor(),
             |layout| (layout.iter()).position(|(id, _)| id == "display" || id == "sound"),
         );
@@ -341,9 +337,9 @@ impl Center {
     /// Automatic Brightness is: after the sliders, which the default has at
     /// the end of its first page, so that nothing on that page moves.
     fn place_mobile_data(&self) {
-        self.place_once(
+        Self::place_once(
             MOBILE_DATA,
-            MOBILE_DATA_PLACED,
+            |center| &mut center.mobile_data_placed,
             self.network.mobile_shows(),
             |layout| {
                 (layout.iter())
@@ -354,9 +350,9 @@ impl Center {
     }
 
     fn place_airplane_mode(&self) {
-        self.place_once(
+        Self::place_once(
             AIRPLANE_MODE,
-            AIRPLANE_MODE_PLACED,
+            |center| &mut center.airplane_mode_placed,
             self.network.mobile_shows(),
             |layout| {
                 (layout.iter())
@@ -367,32 +363,21 @@ impl Center {
     }
 
     fn place_once(
-        &self,
         id: &str,
-        placed: &str,
+        placed: fn(&mut groups::ControlCenter) -> &mut bool,
         seen: bool,
         before: impl Fn(&[(String, Size)]) -> Option<usize>,
     ) {
-        let Some(settings) = self
-            .settings
-            .layout
-            .as_ref()
-            .filter(|settings| settings.has_key(placed))
-        else {
-            return;
-        };
-        if settings.boolean(placed) || !seen {
+        if *placed(&mut config::get()) || !seen {
             return;
         }
-        let mut layout = self.layout();
+        let mut layout = Self::layout();
         if !layout.iter().any(|(kept, _)| kept == id) {
             let at = before(&layout).unwrap_or(layout.len());
             layout.insert(at, (id.to_owned(), Size::Medium));
-            self.keep(&layout);
+            Self::keep(&layout);
         }
-        if let Err(error) = settings.set_boolean(placed, true) {
-            tracing::warn!("cannot keep that {id} was placed: {error}");
-        }
+        config::change::<groups::ControlCenter>(|center| *placed(center) = true);
     }
 
     fn battery(&self) -> Option<(f64, u32)> {
@@ -669,7 +654,7 @@ impl Bars {
             Event::Edit => self.edit(),
             Event::Step(id) => self.step(&id),
             Event::Dragged(id, drag) => self.dragged(&id, drag),
-            Event::TakeOff(id) => self.take_off(&id),
+            Event::TakeOff(id) => Self::take_off(&id),
             Event::ControlPlaced(id, placed) => self.center.editing.placed(id, placed),
             Event::GridPlaced(placed) => self.center.editing.grid = Some(placed),
             Event::TilesRoom(height) => self.center.tiles_room = Some(height),
@@ -991,7 +976,7 @@ impl Bars {
             Page::Card if let Some(output) = self.whole_on() => self.whole_card(style, output),
             Page::Card => {
                 let mut parts = vec![self.top_row()];
-                parts.extend(self.controls_view());
+                parts.push(self.controls_view());
                 parts.extend(self.notices_view(style));
                 column(parts).spacing(SPACING).into()
             }
@@ -1030,7 +1015,7 @@ impl Bars {
     }
 
     fn top_row(&self) -> View<Message> {
-        let backed = self.center.top_row_backed();
+        let backed = Center::top_row_backed();
         let button = |name: &str, tooltip: String, pressed: Event| {
             top_button(backed, name, tooltip, Message::Center(pressed))
         };
@@ -1049,7 +1034,7 @@ impl Bars {
         }
         top.push(empty().expand_width());
         top.extend(after);
-        top.extend(self.edit_button());
+        top.push(self.edit_button());
         top.push(button(
             "emblem-system-symbolic",
             gettext("Settings"),
@@ -1083,7 +1068,7 @@ impl Bars {
             .align(Align::Start, Align::Center)
             .into(),
         ];
-        if !self.center.top_row_backed() {
+        if !Center::top_row_backed() {
             return Some(shown);
         }
         Some(vec![

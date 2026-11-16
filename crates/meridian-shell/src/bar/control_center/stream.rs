@@ -76,7 +76,7 @@ impl Bars {
         switch_tile(
             self.tiles(),
             &Switchable {
-                tinted: self.center.tints(),
+                tinted: super::Center::tints(),
                 icon: "video-display-symbolic",
                 title: gettext("Stream"),
                 subtitle,

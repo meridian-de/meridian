@@ -46,7 +46,7 @@ impl KeptSettings {
                     values.borrow_mut().clear();
                 });
             // Told only of keys read since connecting.
-            meridian_device::Device::of(Some(&behaviour));
+            meridian_device::of(Some(&behaviour));
             (behaviour, changed)
         });
         Self(Rc::new(Kept {

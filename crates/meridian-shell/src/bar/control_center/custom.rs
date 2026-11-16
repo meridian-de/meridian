@@ -7,18 +7,16 @@
 
 use std::{collections::HashMap, ffi::OsStr, time::Duration};
 
-use gio::prelude::*;
+use meridian_config::groups;
 use meridian_toolkit::Sender;
 
 use super::{Event, controls::Control};
 use crate::{
     apps,
     bar::{Bars, Message},
-    motion,
+    config,
 };
 
-const SCHEMA: &str = "org.meridian.control-center";
-const KEY: &str = "custom-tiles";
 const DEFAULT_ICON: &str = "utilities-terminal-symbolic";
 /// How long a check has to tell, before it is stopped.
 const CHECK_TIME: Duration = Duration::from_secs(2);
@@ -43,11 +41,8 @@ pub(super) struct Told {
     pub(super) line: String,
 }
 
-type Kept = (String, String, String, String, String, String, String);
-
 pub(super) struct Custom {
-    settings: Option<gio::Settings>,
-    followed: Option<glib::SignalHandlerId>,
+    _following: config::Following,
     controls: Vec<Control>,
     told: HashMap<String, Told>,
     checking: HashMap<String, glib::JoinHandle<()>>,
@@ -59,42 +54,37 @@ fn heard(heard: Heard) -> Message {
 
 impl Custom {
     pub(super) fn new(sender: &Sender<Message>) -> Self {
-        let settings = motion::settings_if_installed(SCHEMA);
-        let followed = settings.as_ref().map(|settings| {
-            let sender = sender.clone();
-            settings.connect_changed(Some(KEY), move |_, _| sender.send(heard(Heard::Kept)))
+        let sender = sender.clone();
+        let following = config::follow::<groups::ControlCenter>(move |_| {
+            sender.send(heard(Heard::Kept));
         });
         let mut custom = Self {
-            settings,
-            followed,
+            _following: following,
             controls: Vec::new(),
             told: HashMap::new(),
             checking: HashMap::new(),
         };
-        custom.controls = custom.kept();
+        custom.controls = Self::kept();
         custom
     }
 
-    fn kept(&self) -> Vec<Control> {
-        let kept: Vec<Kept> = self
-            .settings
-            .as_ref()
-            .map(|settings| settings.get(KEY))
-            .unwrap_or_default();
-        kept.into_iter()
-            .map(|(id, title, icon, kind, command, off_command, check)| {
-                let icon = if icon.is_empty() {
+    fn kept() -> Vec<Control> {
+        config::get::<groups::ControlCenter>()
+            .custom_tiles
+            .into_iter()
+            .map(|tile| {
+                let icon = if tile.icon.is_empty() {
                     DEFAULT_ICON.to_owned()
                 } else {
-                    icon
+                    tile.icon
                 };
                 let made = Made {
-                    toggle: kind == "toggle",
-                    command,
-                    off_command,
-                    check,
+                    toggle: tile.kind == "toggle",
+                    command: tile.command,
+                    off_command: tile.off_command,
+                    check: tile.check,
                 };
-                Control::made(&id, title, icon, made)
+                Control::made(&tile.id, tile.title, icon, made)
             })
             .collect()
     }
@@ -113,9 +103,6 @@ impl Drop for Custom {
         for (_, checking) in self.checking.drain() {
             checking.abort();
         }
-        if let (Some(settings), Some(followed)) = (&self.settings, self.followed.take()) {
-            settings.disconnect(followed);
-        }
     }
 }
 
@@ -124,7 +111,7 @@ impl Bars {
         match event {
             Heard::Kept => {
                 let custom = &mut self.center.custom;
-                custom.controls = custom.kept();
+                custom.controls = Custom::kept();
                 let ids: Vec<String> = custom
                     .controls
                     .iter()

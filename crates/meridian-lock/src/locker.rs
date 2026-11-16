@@ -323,7 +323,7 @@ impl Locker {
     }
 
     fn sleep_when_dark(self: &Rc<Self>) {
-        if !meridian_device::Device::current().handheld() {
+        if !meridian_device::current().handheld() {
             return;
         }
         self.suspend_while(
@@ -426,7 +426,7 @@ impl Locker {
         let idle_delay = delay(daemon.session.as_ref(), "idle-delay", 300);
         let lock_delay = delay(daemon.screensaver.as_ref(), "lock-delay", 0);
         if let Some(idle) = &daemon.idle {
-            let sleeps = meridian_device::Device::current().handheld();
+            let sleeps = meridian_device::current().handheld();
             #[expect(clippy::cast_possible_truncation, reason = "a few seconds")]
             idle.watch(
                 Watch::Sleep,

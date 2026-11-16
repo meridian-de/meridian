@@ -96,23 +96,15 @@ impl Bars {
         let ends_tiles = |view: View<Message>| {
             view.on_placed(|placed| Message::Center(Event::TilesEnd(placed.y + placed.height)))
         };
-        let controls = self.controls_view();
-        let top_row = self.top_row();
-        let mut tiles = vec![if controls.is_some() {
-            top_row
+        let controls = ends_tiles(self.controls_view());
+        let controls = if sideways {
+            overlay![controls.align(Align::Fill, Align::Start)]
+                .expand()
+                .on_placed(|placed| Message::Center(Event::TilesRoom(placed.height)))
         } else {
-            ends_tiles(top_row)
-        }];
-        tiles.extend(controls.map(|controls| {
-            let controls = ends_tiles(controls);
-            if sideways {
-                overlay![controls.align(Align::Fill, Align::Start)]
-                    .expand()
-                    .on_placed(|placed| Message::Center(Event::TilesRoom(placed.height)))
-            } else {
-                controls.expand_width()
-            }
-        }));
+            controls.expand_width()
+        };
+        let mut tiles = vec![self.top_row(), controls];
         if !sideways {
             tiles.push(notices);
             tiles.extend(tray);
@@ -155,7 +147,7 @@ impl Bars {
 
     fn tray_corner(&self) -> Option<View<Message>> {
         let spot = self.open.clone()?;
-        let backed = self.center.top_row_backed();
+        let backed = super::Center::top_row_backed();
         let face = |(key, face, tooltip): (String, View<Message>, String)| {
             let pressed = Message::Tray(tray::Event::Pressed(spot.clone(), key.clone(), 3));
             top_face(backed, face, tooltip, pressed).key(key)

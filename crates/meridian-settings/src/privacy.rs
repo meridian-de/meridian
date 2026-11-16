@@ -255,7 +255,7 @@ impl Page for Privacy {
                 gettext("Automatic Screen Lock"),
                 gettext("Lock after the screen turns off, and before the computer sleeps"),
             ));
-            let delays: &[u32] = if meridian_device::Device::current().handheld() {
+            let delays: &[u32] = if meridian_device::current().handheld() {
                 &[0, 5, 15, 30, 60, 120, 300, 1800]
             } else {
                 &[0, 30, 60, 120, 180, 300, 1800, 3600]

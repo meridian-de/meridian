@@ -308,7 +308,7 @@ impl Bars {
         switch_tile(
             self.tiles(),
             &Switchable {
-                tinted: self.center.tints(),
+                tinted: super::super::Center::tints(),
                 icon: if on { ON_ICON } else { OFF_ICON },
                 title: gettext("Mobile Data"),
                 subtitle: status(modem, on),

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Group;
+use crate::{Device, Group};
 
 /// The workspaces.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +47,119 @@ pub struct Stream {
 
 impl Group for Stream {
     const NAME: &'static str = "stream";
+}
+
+/// The Control Center.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct ControlCenter {
+    /// Each control's id and size: "small" takes one of the card's four
+    /// columns, "medium" two, "large" two across and two down, "wide" all
+    /// four. They go in this order, each into the first room it fits in.
+    /// Tiles of one's own are named "custom:" and their id.
+    pub layout: Vec<(String, String)>,
+    /// How many rows of tiles a page has, from 2 to 6; tiles that do not
+    /// fit go on to the next page.
+    pub visible_rows: u32,
+    /// A big tile is tinted while it is on; otherwise only its round icon
+    /// lights up.
+    pub tint_tiles: bool,
+    /// The top row's buttons and battery have a background.
+    pub top_row_glass: bool,
+    /// Automatic Brightness, Mobile Data and Airplane Mode were put on the
+    /// layout once a light sensor or a modem was first seen; taken off
+    /// after that, they are not put back.
+    pub auto_brightness_placed: bool,
+    pub mobile_data_placed: bool,
+    pub airplane_mode_placed: bool,
+    pub custom_tiles: Vec<CustomTile>,
+}
+
+impl ControlCenter {
+    pub const FEWEST_ROWS: u32 = 2;
+    pub const MOST_ROWS: u32 = 6;
+
+    fn laid_out(tiles: &[(&str, &str)]) -> Vec<(String, String)> {
+        (tiles.iter())
+            .map(|&(id, size)| (id.to_owned(), size.to_owned()))
+            .collect()
+    }
+}
+
+impl Default for ControlCenter {
+    fn default() -> Self {
+        Self {
+            layout: Self::laid_out(&[
+                ("network", "medium"),
+                ("media", "large"),
+                ("bluetooth", "medium"),
+                ("dark-style", "small"),
+                ("keep-awake", "small"),
+                ("power-mode", "small"),
+                ("night-light", "small"),
+                ("display", "medium"),
+                ("sound", "medium"),
+                ("mobile-data", "medium"),
+                ("do-not-disturb", "medium"),
+                ("glass", "medium"),
+                ("auto-brightness", "medium"),
+                ("rotation-lock", "medium"),
+                ("stream", "medium"),
+            ]),
+            visible_rows: 4,
+            tint_tiles: true,
+            top_row_glass: false,
+            auto_brightness_placed: false,
+            mobile_data_placed: false,
+            airplane_mode_placed: false,
+            custom_tiles: Vec::new(),
+        }
+    }
+}
+
+impl Group for ControlCenter {
+    const NAME: &'static str = "control-center";
+
+    fn default_on(device: Device) -> Self {
+        let mut center = Self::default();
+        if device == Device::Phone {
+            center.layout = Self::laid_out(&[
+                ("network", "medium"),
+                ("media", "large"),
+                ("mobile-data", "medium"),
+                ("bluetooth", "medium"),
+                ("do-not-disturb", "small"),
+                ("torch", "small"),
+                ("display", "medium"),
+                ("sound", "medium"),
+                ("airplane-mode", "small"),
+                ("rotation-lock", "small"),
+                ("dark-style", "small"),
+                ("night-light", "small"),
+                ("power-mode", "medium"),
+                ("auto-brightness", "medium"),
+                ("glass", "medium"),
+            ]);
+        }
+        center
+    }
+}
+
+/// A Control Center tile of one's own, which runs commands.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct CustomTile {
+    pub id: String,
+    pub title: String,
+    pub icon: String,
+    /// "button" or "toggle".
+    pub kind: String,
+    pub command: String,
+    /// What switches a toggle off.
+    pub off_command: String,
+    /// What tells whether a toggle is on: it is while this exits with 0,
+    /// and the first line it prints shows under the title.
+    pub check: String,
 }
 
 /// Mobile data.

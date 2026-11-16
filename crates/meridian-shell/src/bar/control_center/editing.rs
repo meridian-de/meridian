@@ -8,9 +8,11 @@
 //! with a second. The two come in split from a seam between them, and go
 //! back into it.
 
+use crate::config;
+use meridian_config::groups;
 use std::{collections::HashMap, time::Duration};
 
-use gio::prelude::*;
+use meridian_config::Group as _;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Drag, DragPhase, Font, Insets, Placed, Spring, Timer, View, Weight, Widget,
@@ -84,19 +86,18 @@ struct Moving {
 }
 
 impl Bars {
-    pub(super) fn edit_button(&self) -> Option<View<Message>> {
-        self.center.settings.layout.as_ref()?;
+    pub(super) fn edit_button(&self) -> View<Message> {
         let (name, tooltip) = if self.center.editing.on {
             ("object-select-symbolic", gettext("Done"))
         } else {
             ("document-edit-symbolic", gettext("Edit Controls"))
         };
-        Some(top_button(
-            self.center.top_row_backed(),
+        top_button(
+            super::Center::top_row_backed(),
             name,
             tooltip,
             Message::Center(Event::Edit),
-        ))
+        )
     }
 
     pub(super) fn layout_shown(&self) -> Vec<(String, Size)> {
@@ -104,7 +105,7 @@ impl Bars {
             .editing
             .moving
             .as_ref()
-            .map_or_else(|| self.center.layout(), |moving| moving.layout.clone())
+            .map_or_else(super::Center::layout, |moving| moving.layout.clone())
     }
 
     pub(super) fn laid_out(
@@ -151,11 +152,9 @@ impl Bars {
         let center = &self.center;
         let id = control.id.as_ref();
         let mut badges = Vec::new();
-        if center.settings.layout.is_some() {
-            badges.push(badge(id, center.editing.on).key("badge"));
-            if control.sizes.len() > 1 {
-                badges.push(size_badge(id, center.editing.on).key("size badge"));
-            }
+        badges.push(badge(id, center.editing.on).key("badge"));
+        if control.sizes.len() > 1 {
+            badges.push(size_badge(id, center.editing.on).key("size badge"));
         }
         badges
     }
@@ -199,9 +198,8 @@ impl Bars {
         layout::pack(&sizes, self.tile_rows())
     }
 
-    pub(super) fn edit_pills(&self) -> Option<View<Message>> {
+    pub(super) fn edit_pills(&self) -> View<Message> {
         let center = &self.center;
-        center.settings.layout.as_ref()?;
         let editing = center.editing.on;
         // Apart slower than the room opens, for most of the way to show
         // in it, and together quicker than it closes, for the same.
@@ -265,15 +263,15 @@ impl Bars {
             ..Insets::default()
         });
         let pills = overlay![pills];
-        Some(if editing {
+        if editing {
             pills
         } else {
             pills.visible_height(0.0)
-        })
+        }
     }
 
     pub(super) fn gallery_page(&self, style: &Style) -> View<Message> {
-        let layout = self.center.layout();
+        let layout = super::Center::layout();
         let left_out = self
             .controls()
             .filter(|control| {
@@ -311,7 +309,7 @@ impl Bars {
         let Some(control) = self.control(id) else {
             return;
         };
-        let mut layout = self.center.layout();
+        let mut layout = super::Center::layout();
         if let Some((_, size)) = layout.iter_mut().find(|(kept, _)| kept == id) {
             let at = control
                 .sizes
@@ -320,7 +318,7 @@ impl Bars {
                 .unwrap_or(0);
             *size = control.sizes[(at + 1) % control.sizes.len()];
         }
-        self.center.keep(&layout);
+        super::Center::keep(&layout);
     }
 
     pub(super) fn dragged(&mut self, id: &str, drag: Drag) {
@@ -344,7 +342,7 @@ impl Bars {
                         from,
                         by: (0.0, 0.0),
                         at: (from.x, from.y),
-                        layout: center.layout(),
+                        layout: super::Center::layout(),
                         turning: None,
                         gliding: false,
                     });
@@ -357,7 +355,7 @@ impl Bars {
             }
             DragPhase::Ended | DragPhase::Refused => {
                 if let Some(moving) = self.center.editing.moving.take() {
-                    self.center.keep(&moving.layout);
+                    super::Center::keep(&moving.layout);
                 }
             }
         }
@@ -521,17 +519,17 @@ impl Bars {
         layout.insert(before, dragged);
     }
 
-    pub(super) fn take_off(&self, id: &str) {
-        let mut layout = self.center.layout();
+    pub(super) fn take_off(id: &str) {
+        let mut layout = super::Center::layout();
         layout.retain(|(kept, _)| kept != id);
-        self.center.keep(&layout);
+        super::Center::keep(&layout);
     }
 
     pub(super) fn put_back(&mut self, id: &str) {
         if let Some(control) = self.control(id) {
-            let mut layout = self.center.layout();
+            let mut layout = super::Center::layout();
             layout.push((id.to_owned(), control.sizes[0]));
-            self.center.keep(&layout);
+            super::Center::keep(&layout);
             if let Some(cell) = self
                 .shown_in(&layout)
                 .iter()
@@ -547,9 +545,9 @@ impl Bars {
     pub(super) fn reset_pressed(&mut self) {
         let center = &mut self.center;
         if center.editing.armed.take().is_some() {
-            if let Some(settings) = &center.settings.layout {
-                settings.reset("layout");
-            }
+            config::change::<groups::ControlCenter>(|kept| {
+                kept.layout = groups::ControlCenter::default_on(meridian_device::current()).layout;
+            });
             return;
         }
         center.editing.armed = Some(self.sender.after(ARMED, Message::Center(Event::Disarm)));
@@ -567,12 +565,8 @@ impl Bars {
 }
 
 impl super::Center {
-    pub(super) fn keep(&self, layout: &[(String, Size)]) {
-        if let Some(settings) = &self.settings.layout
-            && let Err(error) = settings.set("layout", layout::written(layout))
-        {
-            tracing::warn!("cannot keep the Control Center's layout: {error}");
-        }
+    pub(super) fn keep(layout: &[(String, Size)]) {
+        config::change::<groups::ControlCenter>(|kept| kept.layout = layout::written(layout));
     }
 }
 

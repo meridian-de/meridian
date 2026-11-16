@@ -7,6 +7,7 @@ use std::{cell::OnceCell, sync::OnceLock};
 
 use gio::prelude::*;
 use glib::Variant;
+pub use meridian_config::Device;
 
 pub const BEHAVIOUR_SCHEMA: &str = "org.meridian.behaviour";
 /// Which device the session is on: `automatic`, as its chassis tells, or
@@ -15,30 +16,14 @@ pub const DEVICE_TYPE: &str = "device-type";
 
 const PANEL_SCHEMA: &str = "org.meridian.panel";
 const DOCK_SCHEMA: &str = "org.meridian.dock";
-const CONTROL_CENTER_SCHEMA: &str = "org.meridian.control-center";
 const KEYBOARD_SCHEMA: &str = "org.meridian.keyboard";
 const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
 const SCREENSAVER_SCHEMA: &str = "org.gnome.desktop.screensaver";
 const HOSTNAMED_PATIENCE_MS: i32 = 2000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Device {
-    Phone,
-    Tablet,
-    Laptop,
-    Desktop,
-}
-
 const PHONE_PANEL: &str = "{'': [('start', 'space'), ('start', 'clock'), \
      ('end', 'privacy'), ('end', 'control-center'), ('end', 'space#2')]}";
-
-const PHONE_CONTROLS: &str = "[('network', 'medium'), ('media', 'large'), \
-     ('mobile-data', 'medium'), ('bluetooth', 'medium'), ('do-not-disturb', 'small'), \
-     ('torch', 'small'), ('display', 'medium'), ('sound', 'medium'), \
-     ('airplane-mode', 'small'), ('rotation-lock', 'small'), ('dark-style', 'small'), \
-     ('night-light', 'small'), ('power-mode', 'medium'), \
-     ('auto-brightness', 'medium'), ('glass', 'medium')]";
 
 const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
     (
@@ -48,12 +33,6 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         "40",
     ),
     (PANEL_SCHEMA, "layouts", &[Device::Phone], PHONE_PANEL),
-    (
-        CONTROL_CENTER_SCHEMA,
-        "layout",
-        &[Device::Phone],
-        PHONE_CONTROLS,
-    ),
     (DOCK_SCHEMA, "visibility", &[Device::Phone], "'dodge'"),
     (PANEL_SCHEMA, "style", &[Device::Phone], "'app-color'"),
     (DOCK_SCHEMA, "style", &[Device::Phone], "'transparent'"),
@@ -97,68 +76,34 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
     ),
 ];
 
-impl Device {
-    /// Held in the hand, with the power button and the screen of a phone.
-    pub fn handheld(self) -> bool {
-        matches!(self, Self::Phone | Self::Tablet)
-    }
+/// The device `behaviour`'s Device Type names, else what this machine's
+/// chassis is.
+pub fn of(behaviour: Option<&gio::Settings>) -> Device {
+    behaviour
+        .filter(|behaviour| has_key(behaviour, DEVICE_TYPE))
+        .and_then(|behaviour| Device::from_name(&behaviour.string(DEVICE_TYPE)))
+        .unwrap_or_else(of_this_machine)
+}
 
-    pub const ALL: [Self; 4] = [Self::Phone, Self::Tablet, Self::Laptop, Self::Desktop];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Phone => "phone",
-            Self::Tablet => "tablet",
-            Self::Laptop => "laptop",
-            Self::Desktop => "desktop",
-        }
+/// The device the session runs on, as its own settings say.
+pub fn current() -> Device {
+    thread_local! {
+        static BEHAVIOUR: OnceCell<Option<gio::Settings>> = const { OnceCell::new() };
     }
+    BEHAVIOUR.with(|behaviour| of(behaviour.get_or_init(behaviour_settings).as_ref()))
+}
 
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|device| device.name() == name)
-    }
-
-    /// What a machine is whose chassis hostnamed tells as `chassis`: a
-    /// convertible counts as a laptop, and a server, a virtual machine or
-    /// anything not told as a desktop.
-    pub fn of_chassis(chassis: &str) -> Self {
-        match chassis {
-            "handset" => Self::Phone,
-            "tablet" => Self::Tablet,
-            "laptop" | "convertible" => Self::Laptop,
-            _ => Self::Desktop,
-        }
-    }
-
-    /// The device `behaviour`'s Device Type names, else what this machine's
-    /// chassis is.
-    pub fn of(behaviour: Option<&gio::Settings>) -> Self {
-        behaviour
-            .filter(|behaviour| has_key(behaviour, DEVICE_TYPE))
-            .and_then(|behaviour| Self::from_name(&behaviour.string(DEVICE_TYPE)))
-            .unwrap_or_else(Self::of_this_machine)
-    }
-
-    /// The device the session runs on, as its own settings say.
-    pub fn current() -> Self {
-        thread_local! {
-            static BEHAVIOUR: OnceCell<Option<gio::Settings>> = const { OnceCell::new() };
-        }
-        BEHAVIOUR.with(|behaviour| Self::of(behaviour.get_or_init(behaviour_settings).as_ref()))
-    }
-
-    /// What this machine's chassis is, asked of hostnamed once.
-    pub fn of_this_machine() -> Self {
-        static OF_THIS_MACHINE: OnceLock<Device> = OnceLock::new();
-        *OF_THIS_MACHINE
-            .get_or_init(|| chassis().map_or(Self::Desktop, |chassis| Self::of_chassis(&chassis)))
-    }
+/// What this machine's chassis is, asked of hostnamed once.
+pub fn of_this_machine() -> Device {
+    static OF_THIS_MACHINE: OnceLock<Device> = OnceLock::new();
+    *OF_THIS_MACHINE
+        .get_or_init(|| chassis().map_or(Device::Desktop, |chassis| Device::of_chassis(&chassis)))
 }
 
 /// Whether the built-in display, or the only one, is in the Mobile layout,
 /// as it is on a phone.
 pub fn mobile_layout(behaviour: Option<&gio::Settings>) -> bool {
-    Device::of(behaviour) == Device::Phone
+    of(behaviour) == Device::Phone
 }
 
 /// `org.meridian.behaviour`, if it is installed.
@@ -170,7 +115,7 @@ pub fn behaviour_settings() -> Option<gio::Settings> {
 /// The value of `key`: the one the user set, else its default on the
 /// device the session runs on.
 pub fn value(settings: &gio::Settings, key: &str) -> Variant {
-    value_on(settings, key, Device::current())
+    value_on(settings, key, current())
 }
 
 /// The value of `key`: the one the user set, else its default on `device`.
@@ -305,11 +250,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let source = schemas(directory.path());
         let behaviour = settings(&source, BEHAVIOUR_SCHEMA);
-        assert_eq!(Device::of(Some(&behaviour)), Device::of_this_machine());
+        assert_eq!(of(Some(&behaviour)), of_this_machine());
         behaviour.set_string(DEVICE_TYPE, "phone").unwrap();
-        assert_eq!(Device::of(Some(&behaviour)), Device::Phone);
+        assert_eq!(of(Some(&behaviour)), Device::Phone);
         behaviour.set_string(DEVICE_TYPE, "desktop").unwrap();
-        assert_eq!(Device::of(Some(&behaviour)), Device::Desktop);
+        assert_eq!(of(Some(&behaviour)), Device::Desktop);
     }
 
     #[test]

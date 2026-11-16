@@ -184,7 +184,7 @@ pub fn default_layout(panel: Option<&gio::Settings>) -> Vec<Placement> {
         return layouts_from(&meridian_device::default_on(
             panel,
             LAYOUTS,
-            meridian_device::Device::current(),
+            meridian_device::current(),
         ))
         .remove(EVERY_DISPLAY)
         .unwrap_or_default();

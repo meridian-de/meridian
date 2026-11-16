@@ -575,7 +575,7 @@ impl Store {
                 behaviour.boolean("on-screen-keyboard-opens");
             desktop.behaviour.on_screen_keyboard_pinned =
                 behaviour.boolean("on-screen-keyboard-pinned");
-            let device = meridian_device::Device::of(Some(behaviour));
+            let device = meridian_device::of(Some(behaviour));
             desktop.behaviour.mobile_layout = meridian_device::mobile_layout(Some(behaviour));
             desktop.behaviour.handheld = device.handheld();
             desktop.behaviour.double_tap_to_wake = followed_device(behaviour, "double-tap-to-wake")
@@ -674,7 +674,7 @@ impl Store {
 
 fn followed_device(behaviour: &gio::Settings, key: &str) -> glib::Variant {
     behaviour.user_value(key).unwrap_or_else(|| {
-        let device = meridian_device::Device::of(Some(behaviour));
+        let device = meridian_device::of(Some(behaviour));
         meridian_device::default_on(behaviour, key, device)
     })
 }

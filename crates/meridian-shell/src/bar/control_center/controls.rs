@@ -9,6 +9,8 @@
 //! each page before its own, so that a tile going from one page to another
 //! glides there and goes on being dragged.
 
+use crate::config;
+use meridian_config::groups;
 use std::borrow::Cow;
 
 use gio::prelude::*;
@@ -30,34 +32,14 @@ use crate::{
     kept_settings::KeptSettings,
 };
 
-const DEFAULT_LAYOUT: &[(&str, Size)] = &[
-    ("network", Size::Medium),
-    ("media", Size::Large),
-    ("bluetooth", Size::Medium),
-    ("dark-style", Size::Small),
-    ("keep-awake", Size::Small),
-    ("power-mode", Size::Small),
-    ("night-light", Size::Small),
-    ("display", Size::Medium),
-    ("sound", Size::Medium),
-    (MOBILE_DATA, Size::Medium),
-    ("do-not-disturb", Size::Medium),
-    ("glass", Size::Medium),
-    (AUTO_BRIGHTNESS, Size::Medium),
-    ("rotation-lock", Size::Medium),
-    ("stream", Size::Medium),
-];
 pub(super) const AUTO_BRIGHTNESS: &str = "auto-brightness";
-pub(super) const AUTO_BRIGHTNESS_PLACED: &str = "auto-brightness-placed";
 pub(super) const MOBILE_DATA: &str = "mobile-data";
-pub(super) const MOBILE_DATA_PLACED: &str = "mobile-data-placed";
 const MADE_PREFIX: &str = "custom:";
 const BUTTON_SIZES: &[Size] = &[Size::Small, Size::Medium];
 const TILE_SIZES: &[Size] = &[Size::Medium, Size::Small];
 const MEDIA_SIZES: &[Size] = &[Size::Large, Size::Wide, Size::Medium];
 const SLIDER_SIZES: &[Size] = &[Size::Medium, Size::Wide];
 const SPACING: f32 = 10.0;
-const ROWS: u32 = 4;
 const DOTS_ABOVE: f32 = 4.0;
 const TILE_SIDES: Insets = Insets {
     top: 0.0,
@@ -445,9 +427,9 @@ impl Bars {
         }
     }
 
-    pub(super) fn controls_view(&self) -> Option<View<Message>> {
+    pub(super) fn controls_view(&self) -> View<Message> {
         let shown = self.shown_in(&self.layout_shown());
-        let pills = self.edit_pills().map(|pills| pills.key("pills"));
+        let pills = self.edit_pills().key("pills");
         if shown.is_empty() {
             return pills;
         }
@@ -525,8 +507,8 @@ impl Bars {
                     .key("dots"),
             );
         }
-        parts.extend(pills);
-        Some(column(parts).into())
+        parts.push(pills);
+        column(parts).into()
     }
 
     pub(super) fn tile_rows(&self) -> u32 {
@@ -534,21 +516,18 @@ impl Bars {
             .whole_on()
             .filter(|output| Self::sideways(output))
             .and(self.center.tiles_room);
-        room.map_or_else(
-            || self.center.rows(),
-            |room| {
-                let tiles = self.tiles();
-                let fit = (room - DOTS_ABOVE - crate::app_grid::DOTS + tiles.spacing)
-                    / (tiles.height + tiles.spacing);
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "a few rows, at least the two a large tile takes"
-                )]
-                let rows = fit.floor().max(2.0) as u32;
-                rows
-            },
-        )
+        room.map_or_else(super::Center::rows, |room| {
+            let tiles = self.tiles();
+            let fit = (room - DOTS_ABOVE - crate::app_grid::DOTS + tiles.spacing)
+                / (tiles.height + tiles.spacing);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a few rows, at least the two a large tile takes"
+            )]
+            let rows = fit.floor().max(2.0) as u32;
+            rows
+        })
     }
 
     fn settings_page(&self, control: &Control) -> Option<&'static str> {
@@ -582,7 +561,7 @@ impl Bars {
                     self.tiles(),
                     (icon, &control.title(), Some(&mode)),
                     size,
-                    (active != "balanced", self.center.tints()),
+                    (active != "balanced", super::Center::tints()),
                     id,
                 )
                 .tooltip(tooltip)
@@ -593,7 +572,7 @@ impl Bars {
                     self.tiles(),
                     (&control.icon, &control.title(), Some(&told.line)),
                     size,
-                    (told.on, self.center.tints()),
+                    (told.on, super::Center::tints()),
                     id,
                 )
             }
@@ -605,7 +584,7 @@ impl Bars {
                     self.tiles(),
                     (&control.icon, &title, Some(&state)),
                     size,
-                    (on, self.center.tints()),
+                    (on, super::Center::tints()),
                     id,
                 )
                 .tooltip(control.title())
@@ -653,41 +632,20 @@ impl Bars {
 }
 
 impl super::Center {
-    pub(super) fn rows(&self) -> u32 {
-        self.settings
-            .layout
-            .as_ref()
-            .filter(|settings| settings.has_key("visible-rows"))
-            .map_or(ROWS, |settings| {
-                u32::try_from(
-                    settings
-                        .int("visible-rows")
-                        .clamp(*layout::ROWS.start(), *layout::ROWS.end()),
-                )
-                .unwrap_or(ROWS)
-            })
-    }
-
-    pub(super) fn tints(&self) -> bool {
-        self.kept("tint-tiles", true)
-    }
-
-    pub(super) fn layout(&self) -> Vec<(String, Size)> {
-        self.settings.layout.as_ref().map_or_else(
-            || {
-                DEFAULT_LAYOUT
-                    .iter()
-                    .map(|&(id, size)| (id.to_owned(), size))
-                    .collect()
-            },
-            |settings| {
-                layout::read(
-                    meridian_device::value(settings, "layout")
-                        .get()
-                        .unwrap_or_default(),
-                )
-            },
+    pub(super) fn rows() -> u32 {
+        let rows = config::get::<groups::ControlCenter>().visible_rows;
+        rows.clamp(
+            groups::ControlCenter::FEWEST_ROWS,
+            groups::ControlCenter::MOST_ROWS,
         )
+    }
+
+    pub(super) fn tints() -> bool {
+        config::get::<groups::ControlCenter>().tint_tiles
+    }
+
+    pub(super) fn layout() -> Vec<(String, Size)> {
+        layout::read(config::get::<groups::ControlCenter>().layout)
     }
 
     fn power_modes(&self) -> (Vec<&'static str>, String) {
@@ -865,28 +823,17 @@ fn whole(count: u32) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::DEFAULT_LAYOUT;
+    use meridian_config::groups::ControlCenter;
+
     use crate::control_center::layout::{self, Size};
-
-    const SCHEMA: &str =
-        include_str!("../../../../../data/org.meridian.control-center.gschema.xml");
-
-    #[test]
-    fn the_layout_without_the_schema_is_the_schema_s_default() {
-        let written: Vec<String> = DEFAULT_LAYOUT
-            .iter()
-            .map(|(id, size)| format!("('{id}', '{}')", size.name()))
-            .collect();
-        let default = format!("<default>[{}]</default>", written.join(", "));
-        assert!(SCHEMA.contains(&default), "not in the schema: {default}");
-    }
 
     #[test]
     fn the_default_ends_its_first_page_with_the_sliders() {
-        let sizes: Vec<Size> = DEFAULT_LAYOUT.iter().map(|&(_, size)| size).collect();
+        let default = layout::read(ControlCenter::default().layout);
+        let sizes: Vec<Size> = default.iter().map(|&(_, size)| size).collect();
         let cells = layout::pack(&sizes, 4);
         for id in ["display", "sound"] {
-            let at = DEFAULT_LAYOUT
+            let at = default
                 .iter()
                 .position(|(kept, _)| *kept == id)
                 .expect("a slider in the default");

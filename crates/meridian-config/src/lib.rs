@@ -12,6 +12,7 @@
 //! moves it aside as `dock.toml.damaged`. A value that does not fit its
 //! key leaves only that key on its default.
 
+mod device;
 pub mod groups;
 mod kind;
 mod watch;
@@ -26,14 +27,20 @@ use std::{
 use serde::{Serialize, de::DeserializeOwned};
 use toml::{Table, Value};
 
+pub use device::Device;
 pub use kind::{GROUPS, Kind, group};
 pub use watch::Watcher;
 
 /// A group of settings: one file, its keys the struct's fields in kebab
 /// case, their defaults its `Default`.
-pub trait Group: Serialize + DeserializeOwned + Default + Clone + PartialEq {
+pub trait Group: Serialize + DeserializeOwned + Default + Clone + PartialEq + 'static {
     /// Its file's name, without `.toml`.
     const NAME: &'static str;
+
+    /// Its defaults on `device`, where some differ from those elsewhere.
+    fn default_on(_device: Device) -> Self {
+        Self::default()
+    }
 }
 
 /// Where a set of settings files are.
@@ -42,6 +49,7 @@ pub struct Store {
     config: PathBuf,
     state: PathBuf,
     system: PathBuf,
+    device: Device,
 }
 
 /// A group as read, and what in its files could not be.
@@ -132,6 +140,7 @@ impl Store {
             config: config_home.join("meridian"),
             state: state_home.join("meridian/settings"),
             system: PathBuf::from("/etc/meridian"),
+            device: Device::default(),
         }
     }
 
@@ -142,7 +151,15 @@ impl Store {
             config: root.join("config"),
             state: root.join("state"),
             system: root.join("system"),
+            device: Device::default(),
         }
+    }
+
+    /// The same settings, their defaults those of `device`.
+    #[must_use]
+    pub fn on(mut self, device: Device) -> Self {
+        self.device = device;
+        self
     }
 
     /// The file a person's settings of group `name` are kept in.
@@ -176,7 +193,7 @@ impl Store {
     /// administrator's, then a person's, then the values locked.
     pub fn read<G: Group>(&self) -> Read<G> {
         let mut faults = Vec::new();
-        let mut value = table_of(&G::default());
+        let mut value = table_of(&G::default_on(self.device));
         for path in [
             self.system_file(G::NAME),
             self.file(G::NAME),
@@ -188,7 +205,7 @@ impl Store {
         }
         let value = Value::Table(value)
             .try_into()
-            .unwrap_or_else(|_| G::default());
+            .unwrap_or_else(|_| G::default_on(self.device));
         Read { value, faults }
     }
 
@@ -281,7 +298,7 @@ impl Store {
     }
 
     pub(crate) fn defaults<G: Group>(&self) -> Table {
-        let mut defaults = table_of(&G::default());
+        let mut defaults = table_of(&G::default_on(self.device));
         if let Some(layer) = layer(&self.system_file(G::NAME), &mut Vec::new()) {
             merge::<G>(&mut defaults, &layer, &mut Vec::new());
         }

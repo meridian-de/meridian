@@ -64,7 +64,7 @@ impl PowerButton {
             .screensaver
             .as_ref()
             .is_none_or(|screensaver| screensaver.boolean("lock-enabled"));
-        if meridian_device::Device::current().handheld() {
+        if meridian_device::current().handheld() {
             if lock {
                 session::lock();
             }

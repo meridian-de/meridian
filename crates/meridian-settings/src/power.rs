@@ -203,7 +203,7 @@ impl Page for Power {
             }
         }
         if let Some(session) = &self.session {
-            let delays: &[u32] = if meridian_device::Device::current().handheld() {
+            let delays: &[u32] = if meridian_device::current().handheld() {
                 &[15, 30, 60, 120, 300, 600, 1800, 0]
             } else {
                 &[60, 120, 180, 240, 300, 480, 600, 720, 900, 0]
@@ -251,7 +251,7 @@ impl Page for Power {
                     .key("suspend"),
             );
             // A phone's or a tablet's button turns the screen off and on.
-            if meridian_device::Device::current().handheld() {
+            if meridian_device::current().handheld() {
                 groups.push(
                     section("")
                         .rows([switch(

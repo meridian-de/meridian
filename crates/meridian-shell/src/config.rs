@@ -1,44 +1,106 @@
-//! Meridian's settings files, as the shell reads and follows them.
+//! Meridian's settings files, as the shell reads and follows them. A
+//! group is kept as it was read until its file or the device type
+//! changes: views built anew on every redraw read the same groups many
+//! times over.
 
 use std::{
+    any::Any,
     cell::{Cell, RefCell},
+    collections::HashMap,
     os::fd::{AsFd, AsRawFd},
     rc::Rc,
 };
 
+use gio::prelude::*;
 use meridian_config::{Group, Store};
 
-type Follower = (&'static str, Rc<dyn Fn()>);
+type Follower = (u64, &'static str, Rc<dyn Fn()>);
 
 thread_local! {
     static FOLLOWERS: RefCell<Vec<Follower>> = const { RefCell::new(Vec::new()) };
     static WATCHING: Cell<bool> = const { Cell::new(false) };
+    static FOLLOWED: Cell<u64> = const { Cell::new(0) };
+    static DEVICE: RefCell<Option<gio::Settings>> = const { RefCell::new(None) };
+    static KEPT: RefCell<HashMap<&'static str, Rc<dyn Any>>> = RefCell::new(HashMap::new());
+}
+
+fn store() -> Store {
+    Store::desktop().on(meridian_device::current())
 }
 
 /// Group `G` as it is.
 pub fn get<G: Group>() -> G {
-    Store::desktop().get()
+    watch();
+    let kept = KEPT.with_borrow(|kept| kept.get(G::NAME).cloned());
+    if let Some(group) = kept.and_then(|kept| kept.downcast::<G>().ok()) {
+        return G::clone(&group);
+    }
+    let group: G = store().get();
+    KEPT.with_borrow_mut(|kept| kept.insert(G::NAME, Rc::new(group.clone())));
+    group
 }
 
 /// Changes group `G` as `change` does.
 pub fn change<G: Group>(change: impl FnOnce(&mut G)) {
-    if let Err(error) = Store::desktop().update(change) {
-        tracing::warn!("{} was not changed: {error}", G::NAME);
+    match store().update(change) {
+        Ok(group) => {
+            KEPT.with_borrow_mut(|kept| kept.insert(G::NAME, Rc::new(group)));
+        }
+        Err(error) => tracing::warn!("{} was not changed: {error}", G::NAME),
     }
 }
 
-/// Calls `changed` with group `G` each time its files change, for as long
-/// as the shell runs.
-pub fn follow<G: Group>(changed: impl Fn(G) + 'static) {
+/// Following a group until dropped.
+#[must_use = "following stops as it is dropped"]
+pub struct Following(u64);
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        let id = self.0;
+        FOLLOWERS.with_borrow_mut(|followers| followers.retain(|(kept, ..)| *kept != id));
+    }
+}
+
+/// Calls `changed` with group `G` each time its files or the device type
+/// change, until what it gives is dropped.
+pub fn follow<G: Group>(changed: impl Fn(G) + 'static) -> Following {
     watch();
+    let id = FOLLOWED.get();
+    FOLLOWED.set(id + 1);
     FOLLOWERS.with_borrow_mut(|followers| {
-        followers.push((G::NAME, Rc::new(move || changed(get::<G>()))));
+        followers.push((id, G::NAME, Rc::new(move || changed(get::<G>()))));
     });
+    Following(id)
+}
+
+fn tell(changed: Option<&[String]>) {
+    KEPT.with_borrow_mut(|kept| match changed {
+        Some(changed) => kept.retain(|name, _| !changed.iter().any(|changed| changed == name)),
+        None => kept.clear(),
+    });
+    // Taken out first, as a follower may follow more.
+    let told: Vec<Rc<dyn Fn()>> = FOLLOWERS.with_borrow(|followers| {
+        (followers.iter())
+            .filter(|(_, name, _)| {
+                changed.is_none_or(|changed| changed.iter().any(|changed| changed == name))
+            })
+            .map(|(_, _, follower)| Rc::clone(follower))
+            .collect()
+    });
+    for follower in told {
+        follower();
+    }
 }
 
 fn watch() {
     if WATCHING.replace(true) {
         return;
+    }
+    if let Some(behaviour) = meridian_device::behaviour_settings() {
+        behaviour.connect_changed(Some(meridian_device::DEVICE_TYPE), |_, _| tell(None));
+        // Told only of keys read since connecting.
+        meridian_device::of(Some(&behaviour));
+        DEVICE.set(Some(behaviour));
     }
     let mut watcher = match Store::desktop().watch() {
         Ok(watcher) => watcher,
@@ -52,15 +114,8 @@ fn watch() {
         glib::IOCondition::IN,
         move |_, _| {
             let changed = watcher.changed();
-            // Taken out first, as a follower may follow more.
-            let told: Vec<Rc<dyn Fn()>> = FOLLOWERS.with_borrow(|followers| {
-                (followers.iter())
-                    .filter(|(name, _)| changed.iter().any(|changed| changed == name))
-                    .map(|(_, follower)| Rc::clone(follower))
-                    .collect()
-            });
-            for follower in told {
-                follower();
+            if !changed.is_empty() {
+                tell(Some(&changed));
             }
             glib::ControlFlow::Continue
         },

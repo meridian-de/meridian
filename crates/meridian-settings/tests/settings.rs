@@ -7295,32 +7295,47 @@ mod mobile {
 }
 
 mod control_center {
+    use meridian_config::groups::{ControlCenter, CustomTile};
+
     use super::*;
 
-    const SCHEMA: &str = "org.meridian.control-center";
     const ADD: (i32, i32) = (859, 389);
     const FIRST_TILE: i32 = 458;
     const EDIT_X: i32 = 799;
     const REMOVE_X: i32 = 845;
-    const LAMP: &str =
-        "('t', 'Lamp', 'weather-clear-symbolic', 'toggle', 'touch on', 'rm on', 'test -e on')";
+
+    fn lamp() -> CustomTile {
+        CustomTile {
+            id: "t".to_owned(),
+            title: "Lamp".to_owned(),
+            icon: "weather-clear-symbolic".to_owned(),
+            kind: "toggle".to_owned(),
+            command: "touch on".to_owned(),
+            off_command: "rm on".to_owned(),
+            check: "test -e on".to_owned(),
+        }
+    }
+
+    fn laid_out(tiles: &[(&str, &str)]) -> Vec<(String, String)> {
+        (tiles.iter())
+            .map(|&(id, size)| (id.to_owned(), size.to_owned()))
+            .collect()
+    }
 
     fn with_lamp() -> Settings {
         Settings::start(
             Session::builder()
                 .size(1600, 900)
-                .setting(
-                    "org/meridian/control-center",
-                    "custom-tiles",
-                    &format!("[{LAMP}]"),
-                )
-                .setting(
-                    "org/meridian/control-center",
-                    "layout",
-                    "[('network', 'medium'), ('custom:t', 'small')]",
-                ),
+                .config::<ControlCenter>(|center| {
+                    center.custom_tiles = vec![lamp()];
+                    center.layout = laid_out(&[("network", "medium"), ("custom:t", "small")]);
+                }),
         )
         .at(Page::ControlCenter)
+    }
+
+    fn center(settings: &Settings) -> ControlCenter {
+        settings.session.config().get()
     }
 
     #[test]
@@ -7328,15 +7343,16 @@ mod control_center {
         const UP: (i32, i32) = (848, 198);
         const DOWN: (i32, i32) = (808, 198);
         let settings = with_lamp();
+        let rows = || center(&settings).visible_rows;
         settings.click(UP.0, UP.1);
-        settings.wait_value(SCHEMA, "visible-rows", "5");
+        wait_until("five rows", || rows() == 5);
         settings.click(UP.0, UP.1);
-        settings.wait_value(SCHEMA, "visible-rows", "6");
+        wait_until("six rows", || rows() == 6);
         settings.click(UP.0, UP.1);
         settings.session.compositor().settle();
-        assert_eq!(settings.get(SCHEMA, "visible-rows"), "6");
+        assert_eq!(rows(), 6);
         settings.click(DOWN.0, DOWN.1);
-        settings.wait_value(SCHEMA, "visible-rows", "5");
+        wait_until("five rows again", || rows() == 5);
     }
 
     #[test]
@@ -7344,9 +7360,9 @@ mod control_center {
         const SWITCH_X: i32 = 840;
         let settings = with_lamp();
         settings.click(SWITCH_X, 253);
-        settings.wait_value(SCHEMA, "tint-tiles", "false");
+        wait_until("tiles not tinted", || !center(&settings).tint_tiles);
         settings.click(SWITCH_X, 308);
-        settings.wait_value(SCHEMA, "top-row-glass", "true");
+        wait_until("the top row backed", || center(&settings).top_row_glass);
     }
 
     #[test]
@@ -7359,15 +7375,22 @@ mod control_center {
         compositor.type_text("fan on");
         settings.keys(&["Return"]);
         wait_until("the tile kept", || {
-            settings
-                .get(SCHEMA, "custom-tiles")
-                .contains("', 'Fan', '', 'button', 'fan on', '', '')]")
+            center(&settings).custom_tiles.len() == 2
         });
-        let layout = settings.get(SCHEMA, "layout");
-        assert!(
-            layout.starts_with("[('network', 'medium'), ('custom:t', 'small'), ('custom:")
-                && layout.ends_with("', 'small')]"),
-            "not put at the end: {layout}"
+        let kept = center(&settings);
+        let fan = &kept.custom_tiles[1];
+        assert_eq!(
+            (fan.title.as_str(), fan.kind.as_str(), fan.command.as_str()),
+            ("Fan", "button", "fan on")
+        );
+        assert_eq!(
+            kept.layout,
+            laid_out(&[
+                ("network", "medium"),
+                ("custom:t", "small"),
+                (&format!("custom:{}", fan.id), "small"),
+            ]),
+            "not put at the end"
         );
     }
 
@@ -7378,20 +7401,23 @@ mod control_center {
         // Its title is chosen, and goes as it is typed over.
         settings.session.compositor().type_text("Desk Lamp");
         settings.keys(&["Return"]);
-        settings.wait_value(
-            SCHEMA,
-            "custom-tiles",
-            "[('t', 'Desk Lamp', 'weather-clear-symbolic', 'toggle', 'touch on', 'rm on', \
-             'test -e on')]",
-        );
+        let edited = CustomTile {
+            title: "Desk Lamp".to_owned(),
+            ..lamp()
+        };
+        wait_until("the tile edited", || {
+            center(&settings).custom_tiles == [edited.clone()]
+        });
     }
 
     #[test]
     fn a_tile_removed_leaves_the_card() {
         let settings = with_lamp();
         settings.click(REMOVE_X, FIRST_TILE);
-        settings.wait_value(SCHEMA, "custom-tiles", "@a(sssssss) []");
-        settings.wait_value(SCHEMA, "layout", "[('network', 'medium')]");
+        wait_until("the tile gone", || {
+            let center = center(&settings);
+            center.custom_tiles.is_empty() && center.layout == laid_out(&[("network", "medium")])
+        });
     }
 }
 

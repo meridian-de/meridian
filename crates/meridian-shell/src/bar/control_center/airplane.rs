@@ -8,7 +8,6 @@ use gio::prelude::*;
 use crate::bar::Bars;
 
 pub(super) const AIRPLANE_MODE: &str = "airplane-mode";
-pub(super) const AIRPLANE_MODE_PLACED: &str = "airplane-mode-placed";
 const RESTORES: &str = "airplane-mode-restores";
 const WIFI: &str = "wifi";
 const BLUETOOTH: &str = "bluetooth";

@@ -74,6 +74,7 @@ fn range_of(schema: &str, name: &str) -> (String, String, String) {
 
 fn cited() -> Cited {
     use crate::bar::control_center::{CARD_ACROSS, CARD_RADIUS, controls, editing};
+    use meridian_config::groups::ControlCenter;
     let mut cited = Cited::default();
     let (least, most, default) = range_of("panel", "height");
     cited.value(
@@ -133,11 +134,15 @@ fn cited() -> Cited {
         "How tall a tile is over the whole of a phone's screen",
         px(controls::WHOLE_TILES.height),
     );
-    let (least, most, default) = range_of("control-center", "visible-rows");
     cited.value(
         "card-rows",
         "How many rows of tiles a page holds, and how many it can be set to",
-        format!("{default}, from {least} to {most}"),
+        format!(
+            "{}, from {} to {}",
+            ControlCenter::default().visible_rows,
+            ControlCenter::FEWEST_ROWS,
+            ControlCenter::MOST_ROWS
+        ),
     );
     cited.value(
         "reset-armed",

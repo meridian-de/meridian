@@ -263,7 +263,8 @@ pub struct Notifications {
     settings: Option<gio::Settings>,
     display: meridian_toolkit::Display,
     urgent: Cell<Option<u32>>,
-    _quiet_hours: Option<Rc<Schedule>>,
+    _quiet_hours: Option<(Rc<Schedule>, config::Following)>,
+    following: RefCell<Option<config::Following>>,
     connection: RefCell<Option<gio::DBusConnection>>,
     owner: RefCell<Option<gio::OwnerId>>,
     registrations: RefCell<Vec<gio::RegistrationId>>,
@@ -285,6 +286,7 @@ impl Notifications {
             settings,
             display: display.clone(),
             urgent: Cell::new(None),
+            following: RefCell::default(),
             connection: RefCell::default(),
             owner: RefCell::default(),
             registrations: RefCell::default(),
@@ -306,12 +308,13 @@ impl Notifications {
             });
         }
         let weak = Rc::downgrade(&notifications);
-        config::follow::<groups::Notifications>(move |_| {
+        let following = config::follow::<groups::Notifications>(move |_| {
             if let Some(notifications) = weak.upgrade() {
                 notifications.dotted.take();
                 notifications.changed();
             }
         });
+        notifications.following.replace(Some(following));
         notifications.restore();
         notifications.serve();
         notifications
@@ -922,7 +925,7 @@ impl Notifications {
     }
 }
 
-fn quiet_hours(notifications: Option<&gio::Settings>) -> Option<Rc<Schedule>> {
+fn quiet_hours(notifications: Option<&gio::Settings>) -> Option<(Rc<Schedule>, config::Following)> {
     let notifications = notifications?.clone();
     let hours: Hours = Box::new(|| {
         let settings = config::get::<groups::Notifications>();
@@ -934,12 +937,12 @@ fn quiet_hours(notifications: Option<&gio::Settings>) -> Option<Rc<Schedule>> {
         let _ = notifications.set_boolean("show-banners", !quiet);
     });
     let weak = Rc::downgrade(&schedule);
-    config::follow::<groups::Notifications>(move |_| {
+    let following = config::follow::<groups::Notifications>(move |_| {
         if let Some(schedule) = weak.upgrade() {
             schedule.look();
         }
     });
-    Some(schedule)
+    Some((schedule, following))
 }
 
 fn dotted(notifications: &[Notification], on: bool, off: &[String]) -> HashSet<String> {

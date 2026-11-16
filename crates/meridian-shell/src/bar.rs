@@ -206,7 +206,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         Message::Settings,
     );
     // Told only of keys read since connecting.
-    meridian_device::Device::of(device.as_ref());
+    meridian_device::of(device.as_ref());
     let enabled = panel.as_ref().map(|panel| {
         let told = sender.clone();
         Enabled::new(panel, move || told.send(Message::Settings))

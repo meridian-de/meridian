@@ -910,6 +910,28 @@ fn clock_app(session: &Session) {
 /// under it.
 const SIZE: (i32, i32) = (960, 760);
 const LAID_OUT: &str = "[('network', 'medium'), ('bluetooth', 'medium'), ('media', 'large'), ('dark-style', 'small'), ('do-not-disturb', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('auto-brightness', 'small')]";
+fn tiles(written: &str) -> Vec<(String, String)> {
+    let inside = written.trim_start_matches('[').trim_end_matches(']');
+    (inside.split("), ("))
+        .filter(|tile| !tile.is_empty())
+        .map(|tile| {
+            let (id, size) =
+                (tile.trim_matches(['(', ')']).split_once(", ")).expect("an id and a size");
+            (
+                id.trim_matches('\'').to_owned(),
+                size.trim_matches('\'').to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn written(tiles: &[(String, String)]) -> String {
+    let tiles: Vec<String> = (tiles.iter())
+        .map(|(id, size)| format!("('{id}', '{size}')"))
+        .collect();
+    format!("[{}]", tiles.join(", "))
+}
+
 const DEFAULT: &str = "[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), ('dark-style', 'small'), ('keep-awake', 'small'), ('power-mode', 'small'), ('night-light', 'small'), ('display', 'medium'), ('sound', 'medium'), ('mobile-data', 'medium'), ('do-not-disturb', 'medium'), ('glass', 'medium'), ('auto-brightness', 'medium'), ('rotation-lock', 'medium'), ('stream', 'medium')]";
 
 struct Center {
@@ -947,6 +969,15 @@ impl Center {
         Self::started(&[], &[], true, None, SIZE, |builder| builder)
     }
 
+    fn start_panel(
+        settings: &[(&str, &str, &str)],
+        change: impl FnOnce(&mut groups::ControlCenter) + 'static,
+    ) -> Self {
+        Self::started(settings, &[], false, None, SIZE, |builder| {
+            builder.config(change)
+        })
+    }
+
     fn start_configured(configure: impl FnOnce(SessionBuilder) -> SessionBuilder) -> Self {
         Self::started(&[], &[], false, None, SIZE, configure)
     }
@@ -972,7 +1003,7 @@ impl Center {
                     // The clock as wide whatever the day, so the rest stays
                     // put.
                     .setting("org/gnome/desktop/interface", "clock-show-date", "false")
-                    .setting("org/meridian/control-center", "layout", LAID_OUT)
+                    .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
                     .dark(),
                 |builder, &(path, key, value)| builder.setting(path, key, value),
             ),
@@ -1480,7 +1511,7 @@ const MOBILE_PAGE: (i32, i32) = (NETWORK_PAGE.0, NETWORK_PAGE.1 + 62);
 const MOBILE_FILL: (i32, i32) = (MOBILE_TOGGLE.0 - 14, MOBILE_TOGGLE.1);
 
 fn with_modem() -> (Center, ModemManager) {
-    let center = Center::start_with(&[("org/meridian/control-center", "layout", WITH_MOBILE_DATA)]);
+    let center = Center::start_panel(&[], |c| c.layout = tiles(WITH_MOBILE_DATA));
     let before = bar(&center.screenshot());
     let modems = ModemManager::start(&center.session);
     wait_until("the modem's signal in the bar", || {
@@ -1652,7 +1683,7 @@ fn a_blocked_sim_is_opened_with_its_puk_and_given_a_new_pin() {
 
 #[test]
 fn a_question_for_the_pin_left_comes_back_only_from_the_page_of_mobile_data() {
-    let center = Center::start_with(&[("org/meridian/control-center", "layout", WITH_MOBILE_DATA)]);
+    let center = Center::start_panel(&[], |c| c.layout = tiles(WITH_MOBILE_DATA));
     let lit = center.screenshot().pixel(DESKTOP.0, DESKTOP.1);
     let modems = ModemManager::start_locked(&center.session);
     wait_until("the PIN to be asked", || {
@@ -1677,11 +1708,10 @@ fn a_question_for_the_pin_left_comes_back_only_from_the_page_of_mobile_data() {
 #[test]
 fn mobile_data_is_put_after_the_sliders_the_first_time_a_modem_is_seen() {
     let center = Center::start();
-    let layout = || center.setting("org.meridian.control-center", "layout");
-    assert!(!layout().contains("mobile-data"));
+    assert!(!layout(&center).contains("mobile-data"));
     let _modems = ModemManager::start(&center.session);
     wait_until("Mobile Data and Airplane Mode on the controls", || {
-        layout()
+        layout(&center)
             .contains("('sound', 'medium'), ('mobile-data', 'medium'), ('airplane-mode', 'medium')")
     });
 }
@@ -2321,7 +2351,7 @@ fn light_sensor(center: &Center, found: bool) -> Service {
 
 #[test]
 fn automatic_brightness_is_switched_on_where_there_is_a_light_sensor() {
-    let center = Center::start_with(&[("org/meridian/control-center", "visible-rows", "5")]);
+    let center = Center::start_panel(&[], |c| c.visible_rows = 5);
     center.open_menu();
     assert!(
         !center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR),
@@ -2358,7 +2388,7 @@ fn light_sensor_still_looking(center: &Center, found: bool) -> Service {
 
 #[test]
 fn a_light_sensor_found_after_the_service_starts_is_heard_of() {
-    let center = Center::start_with(&[("org/meridian/control-center", "visible-rows", "5")]);
+    let center = Center::start_panel(&[], |c| c.visible_rows = 5);
     center.open_menu();
     let sensors = light_sensor_still_looking(&center, true);
     wait_until("the tile, the slider under it", || {
@@ -2392,37 +2422,25 @@ fn without_a_light_sensor_automatic_brightness_takes_no_room() {
         !center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR),
         "no slider"
     );
-    assert_eq!(
-        center.setting("org.meridian.control-center", "auto-brightness-placed"),
-        "false"
-    );
+    assert!(!panel(&center).auto_brightness_placed);
 }
 
 #[test]
 fn a_light_sensor_puts_automatic_brightness_on_one_s_own_layout_once() {
     const OWN: &str = "[('network', 'medium'), ('display', 'wide')]";
-    let center = Center::start_with(&[("org/meridian/control-center", "layout", OWN)]);
+    let center = Center::start_panel(&[], |c| c.layout = tiles(OWN));
     let sensors = light_sensor(&center, true);
     wait_until("the control put before the sliders", || {
-        center.setting("org.meridian.control-center", "layout")
+        layout(&center)
             == "[('network', 'medium'), ('auto-brightness', 'medium'), ('display', 'wide')]"
     });
-    assert_eq!(
-        center.setting("org.meridian.control-center", "auto-brightness-placed"),
-        "true"
-    );
-    let status = center
-        .session
-        .command("gsettings")
-        .args(["set", "org.meridian.control-center", "layout", OWN])
-        .status()
-        .expect("gsettings runs");
-    assert!(status.success());
+    assert!(panel(&center).auto_brightness_placed);
+    set_layout(&center, OWN);
     sensors
         .properties(SENSORS_PATH)
         .set("LightLevel", 500.0.to_variant());
     center.session.compositor().settle();
-    assert_eq!(center.setting("org.meridian.control-center", "layout"), OWN);
+    assert_eq!(layout(&center), OWN);
 }
 
 fn tile_ends(center: &Center, (x, y): (i32, i32)) -> (i32, i32) {
@@ -2764,14 +2782,7 @@ fn without_connections_the_media_takes_their_place() {
 fn the_controls_go_where_the_layout_puts_them() {
     let center =
         Center::start_with(&[("org/gnome/desktop/interface", "color-scheme", "'default'")]);
-    let mut command = center.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.control-center",
-        "layout",
-        "[('dark-style', 'medium'), ('media', 'wide')]",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    set_layout(&center, "[('dark-style', 'medium'), ('media', 'wide')]");
     center.click(STATUS);
     wait_until("the menu to open, light", || {
         center.shows(MENU, [0xFF, 0xFF, 0xFF])
@@ -2875,8 +2886,20 @@ const DARK_STYLE_BADGE: (i32, i32) = (773, 169);
 const ADD_CONTROLS: (i32, i32) = (720, 358);
 const RESET: (i32, i32) = (819, 358);
 
+fn panel(center: &Center) -> groups::ControlCenter {
+    center.session.config().get()
+}
+
 fn layout(center: &Center) -> String {
-    center.setting("org.meridian.control-center", "layout")
+    written(&panel(center).layout)
+}
+
+fn change_panel(center: &Center, change: impl FnOnce(&mut groups::ControlCenter)) {
+    (center.session.config().update(change)).expect("the Control Center's settings written");
+}
+
+fn set_layout(center: &Center, layout: &str) {
+    change_panel(center, |c| c.layout = tiles(layout));
 }
 
 #[test]
@@ -2942,10 +2965,21 @@ fn closing_the_card_ends_laying_out() {
     });
 }
 
-fn set_control_center(center: &Center, key: &str, value: &str) {
-    let mut command = center.session.command("gsettings");
-    command.args(["set", "org.meridian.control-center", key, value]);
-    assert!(command.status().expect("gsettings runs").success());
+fn custom_tile(
+    id: &str,
+    title: &str,
+    kind: &str,
+    [command, off_command, check]: [String; 3],
+) -> groups::CustomTile {
+    groups::CustomTile {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        icon: String::new(),
+        kind: kind.to_owned(),
+        command,
+        off_command,
+        check,
+    }
 }
 
 #[test]
@@ -2953,15 +2987,16 @@ fn a_button_of_one_s_own_runs_its_command_and_held_opens_its_settings() {
     let center = Center::start();
     let opened = settings_writing_down(&center.session);
     let ran = center.session.directory().join("ran");
-    set_control_center(
-        &center,
-        "custom-tiles",
-        &format!(
-            "[('b', 'Run', '', 'button', 'touch {}', '', '')]",
-            ran.display()
-        ),
-    );
-    set_control_center(&center, "layout", "[('custom:b', 'medium')]");
+    let run = format!("touch {}", ran.display());
+    change_panel(&center, |c| {
+        c.custom_tiles = vec![custom_tile(
+            "b",
+            "Run",
+            "button",
+            [run, String::new(), String::new()],
+        )];
+    });
+    set_layout(&center, "[('custom:b', 'medium')]");
     center.open_menu();
     center.click(NETWORK_TOGGLE);
     wait_until("the command run", || ran.exists());
@@ -2983,12 +3018,19 @@ fn a_toggle_of_one_s_own_follows_what_its_check_tells() {
     let center = Center::start();
     let on = center.session.directory().join("on");
     let on = on.display();
-    set_control_center(
-        &center,
-        "custom-tiles",
-        &format!("[('t', 'Lamp', '', 'toggle', 'touch {on}', 'rm {on}', 'test -e {on}')]"),
-    );
-    set_control_center(&center, "layout", "[('custom:t', 'medium')]");
+    change_panel(&center, |c| {
+        c.custom_tiles = vec![custom_tile(
+            "t",
+            "Lamp",
+            "toggle",
+            [
+                format!("touch {on}"),
+                format!("rm {on}"),
+                format!("test -e {on}"),
+            ],
+        )];
+    });
+    set_layout(&center, "[('custom:t', 'medium')]");
     // The round icon's fill, clear of its glyph.
     let fill = (NETWORK_TOGGLE.0 - 14, NETWORK_TOGGLE.1);
     center.open_menu();
@@ -3007,11 +3049,7 @@ fn a_toggle_of_one_s_own_follows_what_its_check_tells() {
 #[test]
 fn glass_and_the_microphone_are_switched_from_their_controls() {
     let center = Center::start();
-    set_control_center(
-        &center,
-        "layout",
-        "[('glass', 'medium'), ('microphone', 'medium')]",
-    );
+    set_layout(&center, "[('glass', 'medium'), ('microphone', 'medium')]");
     center.open_menu();
     let glass = center.setting("org.meridian.appearance", "glass");
     center.click(NETWORK_TOGGLE);
@@ -3026,7 +3064,7 @@ fn glass_and_the_microphone_are_switched_from_their_controls() {
 #[test]
 fn a_behaviour_switched_from_the_card_leaves_it_open() {
     let center = Center::start();
-    set_control_center(&center, "layout", "[('performance-overlay', 'medium')]");
+    set_layout(&center, "[('performance-overlay', 'medium')]");
     center.open_menu();
     center.click(NETWORK_TOGGLE);
     wait_until("the overlay switched", || {
@@ -3041,7 +3079,7 @@ fn a_behaviour_switched_from_the_card_leaves_it_open() {
 #[test]
 fn the_rotation_lock_holds_the_screen_as_it_is() {
     let center = Center::start();
-    set_control_center(&center, "layout", "[('rotation-lock', 'medium')]");
+    set_layout(&center, "[('rotation-lock', 'medium')]");
     center.open_menu();
     center.click(NETWORK_TOGGLE);
     wait_until("the rotation locked", || {
@@ -3099,20 +3137,18 @@ fn lit_across(center: &Center, y: i32) -> Option<(i32, i32)> {
 #[test]
 fn a_control_put_at_another_size_shrinks_to_it() {
     const DARK: (i32, i32) = NETWORK_TOGGLE;
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        (
-            "org/gnome/desktop/interface",
-            "color-scheme",
-            "'prefer-dark'",
-        ),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-        (
-            "org/meridian/control-center",
-            "layout",
-            "[('dark-style', 'medium'), ('do-not-disturb', 'small')]",
-        ),
-    ]);
+    let center = Center::start_panel(
+        &[
+            ("org/gnome/desktop/interface", "enable-animations", "true"),
+            (
+                "org/gnome/desktop/interface",
+                "color-scheme",
+                "'prefer-dark'",
+            ),
+            ("org/meridian/appearance", "animation-speed", "0.25"),
+        ],
+        |c| c.layout = tiles("[('dark-style', 'medium'), ('do-not-disturb', 'small')]"),
+    );
     center.open_menu();
     center.click_and_settle(EDIT);
     let icon = lit_across(&center, DARK.1).map(|(from, to)| to - from);
@@ -3152,13 +3188,13 @@ fn a_control_dragged_over_the_sliders_leaves_the_others_where_they_are() {
     const DARK: (i32, i32) = (668, 247);
     const OVER_DISPLAY: i32 = 309;
     const OVER_SOUND: i32 = 371;
-    let center = Center::start_with(&[(
-        "org/meridian/control-center",
-        "layout",
-        "[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), \
+    let center = Center::start_panel(&[], |c| {
+        c.layout = tiles(
+            "[('network', 'medium'), ('media', 'large'), ('bluetooth', 'medium'), \
          ('dark-style', 'medium'), ('keep-awake', 'small'), ('power-mode', 'small'), \
          ('display', 'wide'), ('sound', 'wide')]",
-    )]);
+        );
+    });
     center.open_menu();
     center.click_and_settle(EDIT);
     let kept = layout(&center);
@@ -3213,18 +3249,14 @@ fn the_badges_fade_in_as_the_controls_are_laid_out_and_out_after() {
 fn a_control_dragged_off_the_card_stays_at_its_edge() {
     // First on the card, at its left edge, and filling its columns.
     const FIRST: (i32, i32) = (668, 123);
-    let center = Center::start_with(&[
-        (
+    let center = Center::start_panel(
+        &[(
             "org/gnome/desktop/interface",
             "color-scheme",
             "'prefer-dark'",
-        ),
-        (
-            "org/meridian/control-center",
-            "layout",
-            "[('dark-style', 'medium'), ('do-not-disturb', 'small')]",
-        ),
-    ]);
+        )],
+        |c| c.layout = tiles("[('dark-style', 'medium'), ('do-not-disturb', 'small')]"),
+    );
     center.open_menu();
     center.click_and_settle(EDIT);
     let compositor = center.session.compositor();
@@ -4246,7 +4278,7 @@ fn clear_all_closes_the_card_up_to_the_end() {
         .system_bus()
         .dark()
         .size(960, 1000)
-        .setting("org/meridian/control-center", "layout", LAID_OUT)
+        .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
         .setting("org/gnome/desktop/interface", "enable-animations", "true")
         .setting("org/meridian/appearance", "animation-speed", "0.25")
         .start();
@@ -4367,7 +4399,7 @@ fn listed(count: usize, check: impl FnOnce(&Image, i32, i32)) {
         .system_bus()
         .dark()
         .size(960, 1000)
-        .setting("org/meridian/control-center", "layout", LAID_OUT)
+        .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
         .start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
@@ -4413,7 +4445,7 @@ fn notifications_are_listed_again_once_the_shell_starts_again() {
         .system_bus()
         .dark()
         .size(960, 1000)
-        .setting("org/meridian/control-center", "layout", LAID_OUT)
+        .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
         .start();
     let compositor = session.compositor();
     let bus = session.session_bus();
@@ -4820,7 +4852,7 @@ fn an_app_s_notifications_go_together_until_all_are_asked_for() {
         .system_bus()
         .dark()
         .size(960, 1000)
-        .setting("org/meridian/control-center", "layout", LAID_OUT)
+        .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
         .start();
     let _shell = session.client(session.command(SHELL));
     let bus = session.session_bus();
@@ -5792,16 +5824,16 @@ fn on_a_mobile_display_on_its_side_a_page_of_tiles_fits_its_height() {
     // them in a third row: on the next page with two rows a page.
     const THIRD_ROW: (i32, i32) = (520, 240);
     const EMPTY: (i32, i32) = (520, 600);
-    let center = Center::start_with(&[
-        ("org/meridian/behaviour", "device-type", "'phone'"),
-        ("org/meridian/control-center", "visible-rows", "2"),
-        (
-            "org/meridian/control-center",
-            "layout",
-            "[('media', 'large'), ('glass', 'medium'), ('dark-style', 'medium'), \
-             ('do-not-disturb', 'medium')]",
-        ),
-    ]);
+    let center = Center::start_panel(
+        &[("org/meridian/behaviour", "device-type", "'phone'")],
+        |c| {
+            c.visible_rows = 2;
+            c.layout = tiles(
+                "[('media', 'large'), ('glass', 'medium'), ('dark-style', 'medium'), \
+                 ('do-not-disturb', 'medium')]",
+            );
+        },
+    );
     center
         .session
         .compositor()
@@ -5983,7 +6015,7 @@ fn the_player_and_the_sliders_take_their_sizes_by_a_corner_badge() {
     wait_until("the player across the card", || {
         layout(&center).contains("('media', 'wide')")
     });
-    set_control_center(&center, "layout", "[('media', 'medium')]");
+    set_layout(&center, "[('media', 'medium')]");
     center.session.compositor().settle();
     // One row tall, its cover round, with only the button that plays.
     assert!(center.shows((610, 123), [255, 0, 0]), "the cover");
@@ -6086,22 +6118,23 @@ fn the_notifications_scroll_at_the_foot_of_the_display() {
     );
 }
 
-/// Two rows on a page, four tiles on the first and Rotation Lock on the
-/// second.
-const TWO_PAGES: &[(&str, &str, &str)] = &[
-    ("org/meridian/control-center", "visible-rows", "2"),
-    (
-        "org/meridian/control-center",
-        "layout",
-        "[('dark-style', 'medium'), ('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
-         ('performance-overlay', 'medium'), ('rotation-lock', 'medium')]",
-    ),
-    (
-        "org/gnome/desktop/interface",
-        "color-scheme",
-        "'prefer-dark'",
-    ),
-];
+fn two_pages() -> Center {
+    Center::start_panel(
+        &[(
+            "org/gnome/desktop/interface",
+            "color-scheme",
+            "'prefer-dark'",
+        )],
+        |c| {
+            c.visible_rows = 2;
+            c.layout = tiles(
+                "[('dark-style', 'medium'), ('keep-awake', 'medium'), \
+                 ('do-not-disturb', 'medium'), ('performance-overlay', 'medium'), \
+                 ('rotation-lock', 'medium')]",
+            );
+        },
+    )
+}
 const FIRST_ON_PAGE: (i32, i32) = (707, 123);
 
 fn rotation_locked(center: &Center) -> bool {
@@ -6110,7 +6143,7 @@ fn rotation_locked(center: &Center) -> bool {
 
 #[test]
 fn tiles_past_the_rows_go_on_to_the_next_page_the_wheel_turns_to() {
-    let center = Center::start_with(TWO_PAGES);
+    let center = two_pages();
     center.open_menu();
     let compositor = center.session.compositor();
     center.click(FIRST_ON_PAGE);
@@ -6129,7 +6162,7 @@ fn tiles_past_the_rows_go_on_to_the_next_page_the_wheel_turns_to() {
 
 #[test]
 fn a_finger_swiping_over_a_tile_turns_the_page_rather_than_press_it() {
-    let center = Center::start_with(TWO_PAGES);
+    let center = two_pages();
     let compositor = center.session.compositor();
     compositor.fake(meridian_testing::Fake::Touchscreen(true));
     center.open_menu();
@@ -6149,7 +6182,7 @@ fn a_finger_swiping_over_a_tile_turns_the_page_rather_than_press_it() {
 
 #[test]
 fn the_card_opens_on_the_first_page_again() {
-    let center = Center::start_with(TWO_PAGES);
+    let center = two_pages();
     center.open_menu();
     let compositor = center.session.compositor();
     compositor.move_pointer(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);
@@ -6170,7 +6203,7 @@ fn a_tile_held_at_the_side_of_the_card_turns_the_page_and_keeps_within_the_last(
     // the tile is as far right as it goes on the last page.
     const SIDE: (i32, i32) = (940, 123);
     const AT_THE_END: i32 = 789;
-    let center = Center::start_with(TWO_PAGES);
+    let center = two_pages();
     center.open_menu();
     center.click_and_settle(EDIT);
     let compositor = center.session.compositor();
@@ -6190,7 +6223,7 @@ fn a_tile_held_at_the_side_of_the_card_turns_the_page_and_keeps_within_the_last(
 
 #[test]
 fn a_tile_let_go_before_the_wait_at_the_side_stays_on_its_page() {
-    let center = Center::start_with(TWO_PAGES);
+    let center = two_pages();
     center.open_menu();
     center.click_and_settle(EDIT);
     let compositor = center.session.compositor();
@@ -6208,7 +6241,7 @@ fn a_tile_let_go_before_the_wait_at_the_side_stays_on_its_page() {
 fn a_tile_that_is_on_keeps_to_its_round_icon_where_tiles_are_not_tinted() {
     // In its round icon, clear of its symbol.
     const ROUND: (i32, i32) = (BLUETOOTH_TOGGLE.0 - 14, BLUETOOTH_TOGGLE.1);
-    let center = Center::start_with(&[("org/meridian/control-center", "tint-tiles", "false")]);
+    let center = Center::start_panel(&[], |c| c.tint_tiles = false);
     center.open_menu();
     glass_on(&center);
     let on = center
@@ -6242,7 +6275,7 @@ fn the_top_row_has_a_background_only_where_that_is_kept() {
         center.shows(BESIDE_BATTERY, MENU_COLOR) && center.shows(IN_BUTTON, MENU_COLOR),
         "a background by default"
     );
-    set_control_center(&center, "top-row-glass", "true");
+    change_panel(&center, |c| c.top_row_glass = true);
     wait_until("the backgrounds", || {
         !center.shows(BESIDE_BATTERY, MENU_COLOR) && !center.shows(IN_BUTTON, MENU_COLOR)
     });
@@ -6253,7 +6286,7 @@ fn dots_show_the_page_only_while_there_are_pages() {
     // Under the two rows, the dots' row and its middle.
     const ROW: i32 = 223;
     const MIDDLE: i32 = 757;
-    let center = Center::start_with(TWO_PAGES);
+    let center = two_pages();
     center.open_menu();
     let compositor = center.session.compositor();
     compositor.settle();
@@ -6276,9 +6309,8 @@ fn dots_show_the_page_only_while_there_are_pages() {
         let (left, right) = long();
         right > left && left + right > 20
     });
-    set_control_center(
+    set_layout(
         &center,
-        "layout",
         "[('dark-style', 'medium'), ('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
          ('performance-overlay', 'medium')]",
     );
@@ -6290,15 +6322,13 @@ fn dots_show_the_page_only_while_there_are_pages() {
 
 #[test]
 fn a_finger_sets_a_slider_on_a_later_page() {
-    let center = Center::start_with(&[
-        ("org/meridian/control-center", "visible-rows", "2"),
-        (
-            "org/meridian/control-center",
-            "layout",
+    let center = Center::start_panel(&[], |c| {
+        c.visible_rows = 2;
+        c.layout = tiles(
             "[('dark-style', 'medium'), ('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
              ('performance-overlay', 'medium'), ('sound', 'medium')]",
-        ),
-    ]);
+        );
+    });
     let compositor = center.session.compositor();
     compositor.fake(meridian_testing::Fake::Touchscreen(true));
     let_services_be_read();
@@ -6312,7 +6342,7 @@ fn a_finger_sets_a_slider_on_a_later_page() {
 
 #[test]
 fn pages_dragged_by_the_mouse_off_the_card_go_on_following_it_and_turn() {
-    let center = Center::start_with(TWO_PAGES);
+    let center = two_pages();
     center.open_menu();
     let compositor = center.session.compositor();
     // Less than half a page by the card's edge, more than half by the end.
@@ -6342,7 +6372,7 @@ fn a_tile_goes_past_the_card_s_side_only_where_there_is_a_page_that_way() {
     // within the card.
     const REST: i32 = 610;
     const WITHIN: i32 = 789;
-    let first = Center::start_with(TWO_PAGES);
+    let first = two_pages();
     first.open_menu();
     first.click_and_settle(EDIT);
     let held = round_with_pointer_at(&first, 650).expect("Dark Style carried");
@@ -6353,21 +6383,21 @@ fn a_tile_goes_past_the_card_s_side_only_where_there_is_a_page_that_way() {
     let past = round_with_pointer_at(&first, 940).expect("Dark Style carried");
     assert!(past > WITHIN + 30, "held back from the next page: {past}");
 
-    let second = Center::start_with(&[
-        ("org/meridian/control-center", "visible-rows", "2"),
-        (
-            "org/meridian/control-center",
-            "layout",
-            "[('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
-             ('performance-overlay', 'medium'), ('rotation-lock', 'medium'), \
-             ('dark-style', 'medium')]",
-        ),
-        (
+    let second = Center::start_panel(
+        &[(
             "org/gnome/desktop/interface",
             "color-scheme",
             "'prefer-dark'",
-        ),
-    ]);
+        )],
+        |c| {
+            c.visible_rows = 2;
+            c.layout = tiles(
+                "[('keep-awake', 'medium'), ('do-not-disturb', 'medium'), \
+                 ('performance-overlay', 'medium'), ('rotation-lock', 'medium'), \
+                 ('dark-style', 'medium')]",
+            );
+        },
+    );
     second.open_menu();
     let compositor = second.session.compositor();
     compositor.move_pointer(FIRST_ON_PAGE.0, FIRST_ON_PAGE.1);
@@ -6423,7 +6453,7 @@ fn read(path: &std::path::Path) -> String {
 
 #[test]
 fn a_pc_paired_with_is_connected_to_from_its_tile_with_the_password() {
-    let center = Center::start_with(&[("org/meridian/control-center", "layout", STREAM_LAYOUT)]);
+    let center = Center::start_panel(&[], |c| c.layout = tiles(STREAM_LAYOUT));
     center.open_menu();
     let unpaired = center.screenshot().pixel(STREAM_PAGE.0, STREAM_PAGE.1);
     let (started, heard) = pair_with_desk(&center.session);

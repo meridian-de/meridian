@@ -2,7 +2,7 @@
 //! makes, changes and removes them. A new one goes at the end of the card, and
 //! one removed leaves it.
 
-use gio::prelude::*;
+use meridian_config::groups::{self, CustomTile};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Insets, Sender, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list,
@@ -12,45 +12,26 @@ use meridian_toolkit::{
 
 use crate::{
     applets::flat_button,
-    rows::{installed_settings, row_button, write},
+    config,
+    rows::row_button,
     window::{Message as Shown, Page, Ui},
 };
 
-const TILES: &str = "custom-tiles";
-const LAYOUT: &str = "layout";
-const ROWS: &str = "visible-rows";
-const TINT: &str = "tint-tiles";
-const TOP_ROW_GLASS: &str = "top-row-glass";
-const FEWEST_ROWS: f64 = 2.0;
-const MOST_ROWS: f64 = 6.0;
 /// How a tile of one's own is named in the layout, before its id.
 const PREFIX: &str = "custom:";
 const DEFAULT_ICON: &str = "utilities-terminal-symbolic";
 const DIALOG_WIDTH: f32 = 460.0;
 
-#[derive(Clone, Default, PartialEq, glib::Variant)]
-struct Tile {
-    id: String,
-    title: String,
-    icon: String,
-    kind: String,
-    command: String,
-    off_command: String,
-    check: String,
+fn icon_of(tile: &CustomTile) -> &str {
+    if tile.icon.trim().is_empty() {
+        DEFAULT_ICON
+    } else {
+        tile.icon.trim()
+    }
 }
 
-impl Tile {
-    fn icon(&self) -> &str {
-        if self.icon.trim().is_empty() {
-            DEFAULT_ICON
-        } else {
-            self.icon.trim()
-        }
-    }
-
-    fn toggles(&self) -> bool {
-        self.kind == "toggle"
-    }
+fn toggles(tile: &CustomTile) -> bool {
+    tile.kind == "toggle"
 }
 
 /// A field of a tile being made or changed.
@@ -67,8 +48,8 @@ pub enum Field {
 pub enum Message {
     /// The rows of a page set.
     Rows(f64),
-    /// A switch of the schema flipped, by its key.
-    Flip(&'static str),
+    /// A switch of its look flipped.
+    Flip(fn(&mut groups::ControlCenter) -> &mut bool),
     Edit(Option<String>),
     Typed(Field, String),
     Toggles,
@@ -78,35 +59,21 @@ pub enum Message {
 }
 
 struct Editing {
-    tile: Tile,
+    tile: CustomTile,
     new: bool,
 }
 
 struct ControlCenter {
-    settings: Option<gio::Settings>,
     editing: Option<Editing>,
 }
 
-pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
-    Box::new(ControlCenter {
-        settings: installed_settings(sender, "org.meridian.control-center"),
-        editing: None,
-    })
+pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
+    Box::new(ControlCenter { editing: None })
 }
 
 impl ControlCenter {
-    fn tiles(settings: &gio::Settings) -> Vec<Tile> {
-        settings.get(TILES)
-    }
-
-    fn layout(settings: &gio::Settings) -> Vec<(String, String)> {
-        meridian_device::value(settings, LAYOUT)
-            .get()
-            .unwrap_or_default()
-    }
-
     fn save(&mut self) {
-        let (Some(settings), Some(editing)) = (&self.settings, self.editing.take()) else {
+        let Some(editing) = self.editing.take() else {
             return;
         };
         let mut tile = editing.tile;
@@ -119,56 +86,59 @@ impl ControlCenter {
         ] {
             *text = text.trim().to_owned();
         }
-        if !tile.toggles() {
+        if !toggles(&tile) {
             tile.off_command.clear();
             tile.check.clear();
         }
-        let mut all = Self::tiles(settings);
-        if editing.new {
-            let placed = format!("{PREFIX}{}", tile.id);
-            all.push(tile);
-            write(settings, TILES, &all.to_variant());
-            let mut layout = Self::layout(settings);
-            layout.push((placed, "small".to_owned()));
-            write(settings, LAYOUT, &layout.to_variant());
-        } else if let Some(kept) = all.iter_mut().find(|kept| kept.id == tile.id) {
-            *kept = tile;
-            write(settings, TILES, &all.to_variant());
-        }
+        config::change::<groups::ControlCenter>(|center| {
+            if editing.new {
+                let placed = format!("{PREFIX}{}", tile.id);
+                center.custom_tiles.push(tile);
+                center.layout.push((placed, "small".to_owned()));
+            } else if let Some(kept) =
+                (center.custom_tiles.iter_mut()).find(|kept| kept.id == tile.id)
+            {
+                *kept = tile;
+            }
+        });
     }
 }
 
 impl ControlCenter {
-    fn look(settings: &gio::Settings) -> View<Shown> {
-        let flip = |key, title: String, subtitle: String| {
-            switch_row(
-                title,
-                settings.boolean(key),
-                Shown::ControlCenter(Message::Flip(key)),
-            )
-            .subtitle(subtitle)
-            .key(key)
+    fn look() -> View<Shown> {
+        let center = config::get::<groups::ControlCenter>();
+        let flip = |key, on, flipped, title: String, subtitle: String| {
+            switch_row(title, on, Shown::ControlCenter(Message::Flip(flipped)))
+                .subtitle(subtitle)
+                .key(key)
         };
-        let rows_on_page = settings.int(ROWS);
         let look = [
             View::from(
                 spin_row(
                     gettext("Rows of Tiles"),
-                    f64::from(rows_on_page),
-                    Steps::new(FEWEST_ROWS, MOST_ROWS, 1.0),
+                    f64::from(center.visible_rows),
+                    Steps::new(
+                        f64::from(groups::ControlCenter::FEWEST_ROWS),
+                        f64::from(groups::ControlCenter::MOST_ROWS),
+                        1.0,
+                    ),
                     |rows| Shown::ControlCenter(Message::Rows(rows)),
                 )
                 .subtitle(gettext("Tiles that do not fit go on to the next page"))
-                .key(ROWS),
+                .key("visible-rows"),
             ),
             flip(
-                TINT,
+                "tint-tiles",
+                center.tint_tiles,
+                |center| &mut center.tint_tiles,
                 gettext("Tint Tiles That Are On"),
                 gettext("Otherwise only a tile's round icon lights up"),
             )
             .into(),
             flip(
-                TOP_ROW_GLASS,
+                "top-row-glass",
+                center.top_row_glass,
+                |center| &mut center.top_row_glass,
                 gettext("Top Row Background"),
                 gettext("Behind its buttons and the battery"),
             )
@@ -188,29 +158,34 @@ impl Page for ControlCenter {
             Shown::Escape if self.editing.is_some() => &Message::Cancel,
             _ => return,
         };
-        let Some(settings) = &self.settings else {
-            return;
-        };
         match message {
-            Message::Rows(rows) => {
-                #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
-                write(settings, ROWS, &(rows.round() as i32).to_variant());
+            &Message::Rows(rows) => {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "within its steps"
+                )]
+                let rows = rows.round() as u32;
+                config::change::<groups::ControlCenter>(|center| center.visible_rows = rows);
             }
-            Message::Flip(key) => {
-                write(settings, key, &(!settings.boolean(key)).to_variant());
+            &Message::Flip(flipped) => {
+                config::change::<groups::ControlCenter>(|center| {
+                    let on = flipped(center);
+                    *on = !*on;
+                });
             }
             Message::Edit(id) => {
                 let kept = id.as_ref().and_then(|id| {
-                    Self::tiles(settings)
+                    (config::get::<groups::ControlCenter>().custom_tiles)
                         .into_iter()
                         .find(|tile| tile.id == *id)
                 });
                 self.editing = Some(Editing {
                     new: kept.is_none(),
-                    tile: kept.unwrap_or_else(|| Tile {
+                    tile: kept.unwrap_or_else(|| CustomTile {
                         id: glib::uuid_string_random().to_string(),
                         kind: "button".to_owned(),
-                        ..Tile::default()
+                        ..CustomTile::default()
                     }),
                 });
             }
@@ -229,7 +204,7 @@ impl Page for ControlCenter {
             }
             Message::Toggles => {
                 if let Some(editing) = &mut self.editing {
-                    let kind = if editing.tile.toggles() {
+                    let kind = if toggles(&editing.tile) {
                         "button"
                     } else {
                         "toggle"
@@ -247,13 +222,11 @@ impl Page for ControlCenter {
                 }
             }
             Message::Remove(id) => {
-                let mut tiles = Self::tiles(settings);
-                tiles.retain(|tile| tile.id != *id);
-                write(settings, TILES, &tiles.to_variant());
                 let placed = format!("{PREFIX}{id}");
-                let mut layout = Self::layout(settings);
-                layout.retain(|(kept, _)| *kept != placed);
-                write(settings, LAYOUT, &layout.to_variant());
+                config::change::<groups::ControlCenter>(|center| {
+                    center.custom_tiles.retain(|tile| tile.id != *id);
+                    center.layout.retain(|(kept, _)| *kept != placed);
+                });
             }
             Message::Cancel => self.editing = None,
         }
@@ -268,16 +241,14 @@ impl Page for ControlCenter {
         .centered()
         .opacity(DIM)
         .key("description");
-        let Some(settings) = &self.settings else {
-            return sections([description]).into();
-        };
-        let rows: Vec<View<Shown>> = Self::tiles(settings)
+        let rows: Vec<View<Shown>> = config::get::<groups::ControlCenter>()
+            .custom_tiles
             .into_iter()
             .map(|tile| {
                 let edit = Shown::ControlCenter(Message::Edit(Some(tile.id.clone())));
                 list_row(tile.title.clone())
                     .subtitle(tile.command.clone())
-                    .prefix(icon(tile.icon(), 16.0))
+                    .prefix(icon(icon_of(&tile), 16.0))
                     .suffix(row_button(
                         "document-edit-symbolic",
                         &gettext("Edit"),
@@ -302,7 +273,7 @@ impl Page for ControlCenter {
         .key("add");
         sections([
             description.into(),
-            Self::look(settings),
+            Self::look(),
             section(gettext("Tiles of Your Own"))
                 .description(gettext(
                     "Buttons that run a command, and switches that run one to turn on and \
@@ -345,7 +316,7 @@ impl Page for ControlCenter {
                         gettext("Icon Name"),
                         &tile.icon,
                         Some(
-                            icon(tile.icon(), 16.0)
+                            icon(icon_of(tile), 16.0)
                                 .align(Align::Center, Align::Center)
                                 .into(),
                         ),
@@ -357,14 +328,14 @@ impl Page for ControlCenter {
         let mut toggle: Vec<View<_>> = vec![
             switch_row(
                 gettext("Switches On and Off"),
-                tile.toggles(),
+                toggles(tile),
                 Shown::ControlCenter(Message::Toggles),
             )
             .subtitle(gettext("The command turns it on"))
             .key("toggles")
             .into(),
         ];
-        if tile.toggles() {
+        if toggles(tile) {
             toggle.push(field(
                 Field::OffCommand,
                 gettext("Command to Turn It Off"),
@@ -379,7 +350,7 @@ impl Page for ControlCenter {
             ));
         }
         groups.push(section("").rows(toggle).key("toggle").into());
-        if tile.toggles() {
+        if toggles(tile) {
             groups.push(
                 label(gettext(
                     "It shows as on while that command exits with 0, and the first line it \
@@ -414,6 +385,6 @@ impl Page for ControlCenter {
     }
 }
 
-fn can_save(tile: &Tile) -> bool {
+fn can_save(tile: &CustomTile) -> bool {
     !tile.title.trim().is_empty() && !tile.command.trim().is_empty()
 }

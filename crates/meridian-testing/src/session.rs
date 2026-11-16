@@ -136,7 +136,7 @@ impl SessionBuilder {
     /// Group `G` of Meridian's settings to start with, as `change` makes
     /// it.
     #[must_use]
-    pub fn config<G: meridian_config::Group + 'static>(
+    pub fn config<G: meridian_config::Group>(
         mut self,
         change: impl FnOnce(&mut G) + 'static,
     ) -> Self {

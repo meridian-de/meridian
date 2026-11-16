@@ -33,14 +33,18 @@ pub fn follow(sender: &Sender<Message>) {
     );
 }
 
+fn store() -> Store {
+    Store::desktop().on(meridian_device::current())
+}
+
 /// Group `G` as it is.
 pub fn get<G: Group>() -> G {
-    Store::desktop().get()
+    store().get()
 }
 
 /// Changes group `G` as `change` does.
 pub fn change<G: Group>(change: impl FnOnce(&mut G)) {
-    if let Err(error) = Store::desktop().update(change) {
+    if let Err(error) = store().update(change) {
         tracing::warn!("{} was not changed: {error}", G::NAME);
     }
 }

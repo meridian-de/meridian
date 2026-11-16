@@ -139,17 +139,19 @@ change moves it aside as `GROUP.toml.damaged`. An administrator can give
 other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
-The groups in files so far are `mobile-network` (access points added by
-hand), `notifications` (the Do Not Disturb schedule, dots and vibration
-by app), `records` (how many days of mail are kept
-whole), `stream` (asking before each stream, live previews, the PC streamed
-from last) and `workspaces` (dynamic workspaces and their number). The rest are still GSettings schemas:
+The groups in files so far are `control-center` (the tiles and their sizes,
+rows a page, tiles of one's own), `mobile-network` (access points added by
+hand), `notifications` (the Do Not Disturb schedule, dots and vibration by
+app), `records` (how many days of mail are kept whole), `stream` (asking
+before each stream, live previews, the PC streamed from last) and
+`workspaces` (dynamic workspaces and their number). A key not set follows
+the kind of device: a phone's Control Center starts with fewer tiles than a
+computer's. The rest are still GSettings schemas:
 
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
 | `org.meridian.behaviour` | Windows, tiling, the overview, screenshots, recording, idle suspend, window rules and the rotation lock |
-| `org.meridian.control-center` | The Control Center's layout and custom tiles |
 | `org.meridian.displays` | Kept display setups, VRR, night light, brightness |
 | `org.meridian.dock` | Pinned apps, visibility, the dock's applets, the app grid's order, Search |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |

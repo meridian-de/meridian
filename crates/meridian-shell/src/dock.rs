@@ -218,7 +218,7 @@ fn follow(
                 Message::Refresh
             });
         });
-        meridian_device::Device::of(Some(&behaviour));
+        meridian_device::of(Some(&behaviour));
         (behaviour, handler)
     });
     let mobile = crate::mobile::settings().map(|mobile| {
