@@ -59,7 +59,7 @@ fn capitals_are_typed_with_shift() {
 
 #[test]
 fn text_with_characters_no_key_gives_reaches_the_window_and_the_layout_stays() {
-    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "ru")]);
+    let (session, client) = with_layouts(&["us", "ru"]);
     session.type_text("hello wörld ✓ д é 😀");
     client.heard().wait_for("the last of it", |heard| {
         *heard == Heard::Text("😀".to_owned())
@@ -99,7 +99,7 @@ fn a_character_no_key_gives_keeps_its_key_between_texts() {
 
 #[test]
 fn text_is_typed_as_it_is_on_a_layout_that_lacks_it() {
-    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "ru")]);
+    let (session, client) = with_layouts(&["us", "ru"]);
     session.chord(&["Super_L", "space"]);
     client.heard().wait_for("the Russian layout", |heard| {
         matches!(heard, Heard::Modifiers { group: 1, .. })
@@ -122,7 +122,7 @@ fn text_is_typed_as_it_is_on_a_layout_that_lacks_it() {
 #[test]
 fn a_character_past_shift_is_not_typed_with_shift() {
     // The German layout has @ on Q with AltGr.
-    let (session, client) = with_layouts(&[("xkb", "de")]);
+    let (session, client) = with_layouts(&["de"]);
     session.type_text("@");
     client
         .heard()
@@ -564,8 +564,9 @@ fn ctrl_alt_backspace_ends_the_session() {
     wait_until(|| !session.alive(), "the session ending");
 }
 
-fn with_layouts(sources: &[(&str, &str)]) -> (Session, Running) {
-    let layout = KeyboardLayout::from_sources(sources.iter().copied(), &[]);
+fn with_layouts(layouts: &[&str]) -> (Session, Running) {
+    let layouts: Vec<String> = layouts.iter().map(|&layout| layout.to_owned()).collect();
+    let layout = KeyboardLayout::from_layouts(&layouts, &[]);
     let session = Session::configured(|config| config.desktop.input.layout = layout);
     let (client, _) = open(&session, "probe", 100);
     client
@@ -587,7 +588,7 @@ fn typed(session: &Session, client: &Running, keysym: &str) -> u32 {
 
 #[test]
 fn the_layout_comes_from_the_settings() {
-    let (session, client) = with_layouts(&[("xkb", "de")]);
+    let (session, client) = with_layouts(&["de"]);
     assert_eq!(typed(&session, &client, "z"), KEY_Y);
 }
 
@@ -596,7 +597,7 @@ fn a_new_layout_applies_at_once() {
     let (session, client) = with_layouts(&[]);
     assert_eq!(typed(&session, &client, "z"), KEY_Z);
     session.change_settings(|desktop| {
-        desktop.input.layout = KeyboardLayout::from_sources([("xkb", "de+nodeadkeys")], &[]);
+        desktop.input.layout = KeyboardLayout::from_layouts(&["de+nodeadkeys".to_owned()], &[]);
     });
     wait_until(
         || typed(&session, &client, "z") == KEY_Y,
@@ -606,7 +607,7 @@ fn a_new_layout_applies_at_once() {
 
 #[test]
 fn super_space_goes_through_the_layouts() {
-    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "de")]);
+    let (session, client) = with_layouts(&["us", "de"]);
     session.chord(&["Super_L", "space"]);
     client.heard().wait_for("the second layout", |heard| {
         matches!(heard, Heard::Modifiers { group: 1, .. })
@@ -627,7 +628,7 @@ fn super_space_goes_through_the_layouts() {
 
 #[test]
 fn shortcuts_are_found_while_a_layout_without_latin_keys_is_active() {
-    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "ru")]);
+    let (session, client) = with_layouts(&["us", "ru"]);
     session.chord(&["Super_L", "space"]);
     client.heard().wait_for("the Russian layout", |heard| {
         matches!(heard, Heard::Modifiers { group: 1, .. })
@@ -654,7 +655,7 @@ fn repeat_follows_the_settings() {
             }
     });
     session.change_settings(|desktop| {
-        desktop.input.repeat = KeyRepeat::from_session(true, 50, 300);
+        desktop.input.repeat = KeyRepeat::from_settings(true, 50, 300);
     });
     heard.wait_for("a faster repeat", |heard| {
         *heard
@@ -664,7 +665,7 @@ fn repeat_follows_the_settings() {
             }
     });
     session.change_settings(|desktop| {
-        desktop.input.repeat = KeyRepeat::from_session(false, 50, 300);
+        desktop.input.repeat = KeyRepeat::from_settings(false, 50, 300);
     });
     heard.wait_for("no repeat", |heard| {
         *heard
@@ -677,7 +678,7 @@ fn repeat_follows_the_settings() {
 
 #[test]
 fn subscribers_hear_the_layout_in_use_change() {
-    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "de")]);
+    let (session, client) = with_layouts(&["us", "de"]);
     let events = session.subscribe(&["keyboard-layout"]);
     session.request(Request::KeyboardLayouts(Some(LayoutSwitch::Next)));
     let heard = events
@@ -698,7 +699,7 @@ fn subscribers_hear_the_layout_in_use_change() {
 
 #[test]
 fn the_layouts_are_told_and_switched_on_request() {
-    let (session, client) = with_layouts(&[("xkb", "us"), ("xkb", "de")]);
+    let (session, client) = with_layouts(&["us", "de"]);
     let layouts = |switch| match session.request(Request::KeyboardLayouts(switch)) {
         Response::KeyboardLayouts { names, active, .. } => (names.len(), active),
         other => panic!("not the layouts: {other:?}"),

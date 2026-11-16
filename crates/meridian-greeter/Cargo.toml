@@ -24,6 +24,7 @@ tracing-subscriber.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+meridian-config.workspace = true
 meridian-testing.workspace = true
 
 [lints]

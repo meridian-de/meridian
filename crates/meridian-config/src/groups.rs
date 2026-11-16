@@ -1447,6 +1447,17 @@ pub struct HomePlace {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Keyboard {
+    /// The layouts of a hardware keyboard, in the order the layout
+    /// shortcut goes through them, each an xkb layout or "layout+variant",
+    /// as "us" or "de+nodeadkeys"; none for the system's keymap.
+    pub layouts: Vec<String>,
+    /// xkb options, as "ctrl:nocaps".
+    pub xkb_options: Vec<String>,
+    /// A held key types again after `repeat_delay` milliseconds, and then
+    /// every `repeat_interval`.
+    pub repeat: bool,
+    pub repeat_delay: u32,
+    pub repeat_interval: u32,
     /// The keys come up as a text field is touched; otherwise only when
     /// asked for, from the bar or with `meridian on-screen-keyboard on`.
     pub opens: bool,
@@ -1494,6 +1505,11 @@ impl Keyboard {
 impl Default for Keyboard {
     fn default() -> Self {
         Self {
+            layouts: Vec::new(),
+            xkb_options: Vec::new(),
+            repeat: true,
+            repeat_delay: 500,
+            repeat_interval: 30,
             opens: true,
             mode_landscape: KeysMode::Docked,
             mode_portrait: KeysMode::Docked,

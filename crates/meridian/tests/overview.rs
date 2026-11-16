@@ -2322,7 +2322,7 @@ fn a_key_held_goes_on_being_told_to_the_shell_until_it_is_let_go() {
     searching
         .overview
         .session
-        .change_settings(|desktop| desktop.input.repeat = KeyRepeat::from_session(true, 50, 100));
+        .change_settings(|desktop| desktop.input.repeat = KeyRepeat::from_settings(true, 50, 100));
     searching.overview.open();
     searching.overview.session.type_text("a");
     searching

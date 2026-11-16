@@ -2894,6 +2894,7 @@ version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
+ "meridian-config",
  "meridian-dm",
  "meridian-face",
  "meridian-i18n",

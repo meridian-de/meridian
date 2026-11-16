@@ -1535,11 +1535,9 @@ const LAYOUT: (i32, i32) = (661, 519);
 const SECOND_LAYOUT: (i32, i32) = (662, 469);
 
 fn two_layouts() -> SessionBuilder {
-    Session::builder().setting(
-        "org/gnome/desktop/input-sources",
-        "sources",
-        "[('xkb', 'us'), ('xkb', 'de')]",
-    )
+    Session::builder().config(|keyboard: &mut meridian_config::groups::Keyboard| {
+        keyboard.layouts = vec!["us".to_owned(), "de".to_owned()];
+    })
 }
 
 #[test]

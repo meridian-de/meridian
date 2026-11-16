@@ -196,7 +196,7 @@ fn a_key_at_the_pc_brings_the_lock_on_the_monitors_alone() {
 
 #[test]
 fn keys_at_the_pc_reach_the_lock_in_the_layout_in_use() {
-    let layout = KeyboardLayout::from_sources([("xkb", "us"), ("xkb", "de")], &[]);
+    let layout = KeyboardLayout::from_layouts(&["us".to_owned(), "de".to_owned()], &[]);
     let session = Session::configured(|config| config.desktop.input.layout = layout);
     session.request(Request::KeyboardLayouts(Some(LayoutSwitch::Next)));
     let _taker = take(&session);

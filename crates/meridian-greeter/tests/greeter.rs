@@ -245,11 +245,9 @@ const SECOND_LAYOUT: (i32, i32) = (662, 469);
 #[test]
 fn the_layout_beside_the_password_switches_the_keyboard() {
     let session = Session::builder()
-        .setting(
-            "org/gnome/desktop/input-sources",
-            "sources",
-            "[('xkb', 'us'), ('xkb', 'de')]",
-        )
+        .config(|keyboard: &mut meridian_config::groups::Keyboard| {
+            keyboard.layouts = vec!["us".to_owned(), "de".to_owned()];
+        })
         .start();
     session.compositor().settle();
     let desktop = middle(&session);

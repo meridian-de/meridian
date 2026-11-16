@@ -576,16 +576,11 @@ pub struct KeyboardLayout {
 }
 
 impl KeyboardLayout {
-    /// From input sources as the session lists them, `("xkb", "de+nodeadkeys")`;
-    /// input method engines have no layout of their own and are left out.
-    pub fn from_sources<'a>(
-        sources: impl IntoIterator<Item = (&'a str, &'a str)>,
-        options: &[String],
-    ) -> Self {
-        let (layouts, variants): (Vec<&str>, Vec<&str>) = sources
-            .into_iter()
-            .filter(|&(kind, _)| kind == "xkb")
-            .map(|(_, id)| id.split_once('+').unwrap_or((id, "")))
+    /// From layouts as the keyboard settings list them, `"de+nodeadkeys"`.
+    pub fn from_layouts(listed: &[String], options: &[String]) -> Self {
+        let (layouts, variants): (Vec<&str>, Vec<&str>) = listed
+            .iter()
+            .map(|id| id.split_once('+').unwrap_or((id, "")))
             .unzip();
         let variants = if variants.iter().all(|variant| variant.is_empty()) {
             String::new()
@@ -653,8 +648,9 @@ impl Default for KeyRepeat {
 }
 
 impl KeyRepeat {
-    /// From the session's `repeat`, `repeat-interval` and `delay`.
-    pub fn from_session(repeat: bool, interval_ms: u32, delay_ms: u32) -> Self {
+    /// From the keyboard settings' `repeat`, `repeat-interval` and
+    /// `repeat-delay`.
+    pub fn from_settings(repeat: bool, interval_ms: u32, delay_ms: u32) -> Self {
         let rate = if repeat {
             (1000 / interval_ms.max(1)).max(1)
         } else {
@@ -708,8 +704,8 @@ mod tests {
 
     #[test]
     fn layouts_and_their_variants_line_up() {
-        let layout = KeyboardLayout::from_sources(
-            [("xkb", "us"), ("ibus", "anthy"), ("xkb", "de+nodeadkeys")],
+        let layout = KeyboardLayout::from_layouts(
+            &["us".to_owned(), "de+nodeadkeys".to_owned()],
             &["caps:escape".to_owned()],
         );
         assert_eq!(layout.layouts, "us,de");
@@ -719,7 +715,7 @@ mod tests {
 
     #[test]
     fn layouts_without_variants_leave_the_variants_out() {
-        let layout = KeyboardLayout::from_sources([("xkb", "us"), ("xkb", "ru")], &[]);
+        let layout = KeyboardLayout::from_layouts(&["us".to_owned(), "ru".to_owned()], &[]);
         assert_eq!(layout.variants, "");
     }
 
@@ -754,12 +750,12 @@ mod tests {
     #[test]
     fn repeat_is_counted_in_keys_a_second() {
         assert_eq!(
-            KeyRepeat::from_session(true, 50, 300),
+            KeyRepeat::from_settings(true, 50, 300),
             KeyRepeat {
                 rate: 20,
                 delay_ms: 300
             }
         );
-        assert_eq!(KeyRepeat::from_session(false, 30, 500).rate, 0);
+        assert_eq!(KeyRepeat::from_settings(false, 30, 500).rate, 0);
     }
 }

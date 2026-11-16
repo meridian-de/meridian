@@ -265,10 +265,12 @@ fn a_custom_shortcut_from_the_session_runs_its_command() {
 }
 
 #[test]
-fn the_keyboard_follows_the_session() {
-    const SOURCES: &str = "org/gnome/desktop/input-sources";
-    const KEYBOARD: &str = "org/gnome/desktop/peripherals/keyboard";
-    let keyfile = Keyfile::new(&[(SOURCES, &[("sources", "[('xkb', 'de')]")])]);
+fn the_keyboard_follows_its_file() {
+    use meridian_config::groups::Keyboard;
+    let keyfile = Keyfile::new(&[]);
+    (keyfile.config)
+        .update(|keyboard: &mut Keyboard| keyboard.layouts = vec!["de".to_owned()])
+        .expect("the keyboard settings written");
     let session = keyfile.session();
     let (client, _) = session.open_window(Solid::new("probe", 0xFF0000).with_input());
     let heard = client.heard();
@@ -283,14 +285,13 @@ fn the_keyboard_follows_the_session() {
             }
     });
 
-    keyfile.write(&[
-        (SOURCES, &[("sources", "[('xkb', 'de')]")]),
-        (
-            KEYBOARD,
-            &[("repeat-interval", "uint32 50"), ("delay", "uint32 300")],
-        ),
-    ]);
-    heard.wait_for("the repeat from the session", |heard| {
+    (keyfile.config)
+        .update(|keyboard: &mut Keyboard| {
+            keyboard.repeat_interval = 50;
+            keyboard.repeat_delay = 300;
+        })
+        .expect("the keyboard settings written");
+    heard.wait_for("the repeat from the file", |heard| {
         *heard
             == Heard::Repeat {
                 rate: 20,
@@ -307,14 +308,17 @@ fn num_locked(heard: &Heard) -> bool {
 
 #[test]
 fn num_lock_is_on_from_the_start_and_through_a_new_layout() {
-    const SOURCES: &str = "org/gnome/desktop/input-sources";
     let keyfile = Keyfile::new(&[]);
     let session = keyfile.session();
     let (client, _) = session.open_window(Solid::new("probe", 0xFF0000).with_input());
     let heard = client.heard();
     heard.wait_for("Num Lock on", num_locked);
 
-    keyfile.write(&[(SOURCES, &[("sources", "[('xkb', 'de')]")])]);
+    (keyfile.config)
+        .update(|keyboard: &mut meridian_config::groups::Keyboard| {
+            keyboard.layouts = vec!["de".to_owned()];
+        })
+        .expect("the keyboard settings written");
     wait_until(
         || {
             let mark = heard.mark();

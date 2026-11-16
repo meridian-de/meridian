@@ -33,8 +33,6 @@ use crate::{
 const WM: &str = "org.gnome.desktop.wm.preferences";
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const BACKGROUND: &str = "org.gnome.desktop.background";
-const INPUT_SOURCES: &str = "org.gnome.desktop.input-sources";
-const KEYBOARD: &str = "org.gnome.desktop.peripherals.keyboard";
 const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
 const A11Y: &str = "org.gnome.desktop.a11y.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
@@ -181,8 +179,6 @@ struct Store {
     interface: Option<gio::Settings>,
     a11y: Option<gio::Settings>,
     background: Option<gio::Settings>,
-    input_sources: Option<gio::Settings>,
-    keyboard: Option<gio::Settings>,
     keybindings: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
     meridian_keybindings: Option<gio::Settings>,
@@ -255,8 +251,6 @@ impl Store {
                     "picture-options",
                 ],
             ),
-            input_sources: open(INPUT_SOURCES, &["sources", "xkb-options"]),
-            keyboard: open(KEYBOARD, &["repeat", "repeat-interval", "delay"]),
             keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
             appearance: open(
                 APPEARANCE,
@@ -287,8 +281,6 @@ impl Store {
             &self.interface,
             &self.a11y,
             &self.background,
-            &self.input_sources,
-            &self.keyboard,
             &self.keybindings,
             &self.appearance,
             &self.meridian_keybindings,
@@ -397,25 +389,6 @@ impl Store {
         look.accent =
             meridian_accent::from_settings(self.interface.as_ref(), self.appearance.as_ref());
         let input = &mut desktop.input;
-        if let Some(sources) = &self.input_sources {
-            let listed: Vec<(String, String)> = sources.value("sources").get().unwrap_or_default();
-            let options: Vec<String> = sources
-                .strv("xkb-options")
-                .iter()
-                .map(ToString::to_string)
-                .collect();
-            input.layout = KeyboardLayout::from_sources(
-                listed.iter().map(|(kind, id)| (kind.as_str(), id.as_str())),
-                &options,
-            );
-        }
-        if let Some(keyboard) = &self.keyboard {
-            input.repeat = KeyRepeat::from_session(
-                keyboard.boolean("repeat"),
-                keyboard.uint("repeat-interval"),
-                keyboard.uint("delay"),
-            );
-        }
         self.read_shortcuts(input);
         if let Some(config) = &self.config {
             read_displays(&mut desktop, config.get());
@@ -432,8 +405,15 @@ impl Store {
             desktop.behaviour.performance_overlay = performance.overlay;
             desktop.behaviour.cpu_for_focused_app = performance.cpu_for_focused_app;
             desktop.behaviour.vram_for_focused_app = performance.vram_for_focused_app;
-            desktop.behaviour.on_screen_keyboard_opens =
-                config.get::<meridian_config::groups::Keyboard>().opens;
+            let keyboard = config.get::<meridian_config::groups::Keyboard>();
+            desktop.behaviour.on_screen_keyboard_opens = keyboard.opens;
+            desktop.input.layout =
+                KeyboardLayout::from_layouts(&keyboard.layouts, &keyboard.xkb_options);
+            desktop.input.repeat = KeyRepeat::from_settings(
+                keyboard.repeat,
+                keyboard.repeat_interval,
+                keyboard.repeat_delay,
+            );
             desktop.behaviour.screen_time =
                 config.get::<meridian_config::groups::Privacy>().screen_time;
             let toggles = config.get::<meridian_config::groups::Toggles>();

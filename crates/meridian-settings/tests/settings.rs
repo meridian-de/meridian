@@ -1560,7 +1560,6 @@ mod displays {
 mod keyboard {
     use super::*;
 
-    const SOURCES: &str = "org.gnome.desktop.input-sources";
     // With two input sources: rows 55 px apart, the add row after them.
     const FIRST_SOURCE: i32 = 171;
     const SOURCE_STEP: i32 = 55;
@@ -1578,13 +1577,20 @@ mod keyboard {
     const FORGET_FIRST_WORD: (i32, i32) = (846, 882);
 
     fn settings() -> Settings {
-        let settings = Settings::start(Session::builder().size(1600, 900).setting(
-            "org/gnome/desktop/input-sources",
-            "sources",
-            "[('xkb', 'us'), ('xkb', 'de')]",
+        let settings = Settings::start(Session::builder().size(1600, 900).config(
+            |keyboard: &mut groups::Keyboard| {
+                keyboard.layouts = vec!["us".to_owned(), "de".to_owned()];
+            },
         ));
         settings.open(Page::Keyboard);
         settings
+    }
+
+    #[track_caller]
+    fn wait_layouts(settings: &Settings, wanted: &[&str]) {
+        wait_until(&format!("the layouts {wanted:?}"), || {
+            keyboard(settings).layouts == wanted
+        });
     }
 
     #[test]
@@ -1593,37 +1599,33 @@ mod keyboard {
         settings.click_to_open(ROW_X, FIRST_SOURCE + 2 * SOURCE_STEP);
         settings.session.compositor().type_text("Greek (simple)");
         settings.keys(&["Return"]);
-        settings.wait_value(
-            SOURCES,
-            "sources",
-            "[('xkb', 'us'), ('xkb', 'de'), ('xkb', 'gr+simple')]",
-        );
+        wait_layouts(&settings, &["us", "de", "gr+simple"]);
     }
 
     #[test]
     fn moving_a_layout_up_and_removing_one() {
         let settings = settings();
         settings.click(MOVE_UP_X, FIRST_SOURCE + SOURCE_STEP);
-        settings.wait_value(SOURCES, "sources", "[('xkb', 'de'), ('xkb', 'us')]");
+        wait_layouts(&settings, &["de", "us"]);
         settings.click(REMOVE_X, FIRST_SOURCE);
-        settings.wait_value(SOURCES, "sources", "[('xkb', 'us')]");
+        wait_layouts(&settings, &["us"]);
     }
 
     #[test]
     fn key_repeat() {
         let settings = settings();
         settings.click(REPEAT_SWITCH.0, REPEAT_SWITCH.1);
-        settings.wait_value("org.gnome.desktop.peripherals.keyboard", "repeat", "false");
+        wait_until("key repeat off", || !keyboard(&settings).repeat);
     }
 
     #[test]
     fn the_on_screen_keyboard_s_number_row() {
         let settings = settings();
         settings.click(NUMBER_ROW_SWITCH.0, NUMBER_ROW_SWITCH.1);
-        wait_until("the number row", || on_screen(&settings).number_row);
+        wait_until("the number row", || keyboard(&settings).number_row);
     }
 
-    fn on_screen(settings: &Settings) -> meridian_config::groups::Keyboard {
+    fn keyboard(settings: &Settings) -> meridian_config::groups::Keyboard {
         settings.session.config().get()
     }
 
@@ -1650,7 +1652,7 @@ mod keyboard {
         ];
         for (index, on) in (0..).zip(switches) {
             settings.click(GLIDE_SWITCH.0, GLIDE_SWITCH.1 + index * SWITCH_STEP);
-            wait_until("switched off", || !on(&on_screen(&settings)));
+            wait_until("switched off", || !on(&keyboard(&settings)));
         }
     }
 
@@ -1658,7 +1660,7 @@ mod keyboard {
     fn one_of_the_user_s_words_taken_out() {
         let settings = words_settings();
         settings.click(FORGET_FIRST_WORD.0, FORGET_FIRST_WORD.1);
-        wait_until("only teh", || on_screen(&settings).words == ["teh"]);
+        wait_until("only teh", || keyboard(&settings).words == ["teh"]);
     }
 
     #[test]
@@ -1666,7 +1668,7 @@ mod keyboard {
         let settings = settings();
         settings.click(OPENS_SWITCH.0, OPENS_SWITCH.1);
         wait_until("the keys opening only when asked", || {
-            !on_screen(&settings).opens
+            !keyboard(&settings).opens
         });
     }
 }

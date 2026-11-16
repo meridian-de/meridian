@@ -2737,11 +2737,9 @@ fn layout_name(panel: &Panel) -> Vec<(i32, i32)> {
 fn with_two_layouts() -> Panel {
     let panel = Panel::start_in(
         Panel::builder()
-            .setting(
-                "org/gnome/desktop/input-sources",
-                "sources",
-                "[('xkb', 'us'), ('xkb', 'ru')]",
-            )
+            .config::<groups::Keyboard>(|keyboard| {
+                keyboard.layouts = vec!["us".to_owned(), "ru".to_owned()];
+            })
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Solid),
     );
     wait_until("the keyboard layout on the bar", || {

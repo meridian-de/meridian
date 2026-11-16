@@ -8,7 +8,6 @@ use std::{
     rc::Rc,
 };
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -20,11 +19,9 @@ use serde::Deserialize;
 
 use crate::{
     config,
-    rows::{button_row, group, installed_settings, row_button, write},
+    rows::{button_row, group, row_button},
     window::{Message as Shown, Page, Ui},
 };
-
-type Source = (String, String);
 
 const ADD_WIDTH: f32 = 420.0;
 const ADD_HEIGHT: f32 = 480.0;
@@ -35,11 +32,11 @@ const DELAY: (f64, f64) = (100.0, 2000.0);
 const INTERVAL: (f64, f64) = (10.0, 110.0);
 const REPEAT: &str = "repeat-keys";
 
-type Edit = Rc<dyn Fn(&mut Vec<Source>)>;
+type Edit = Rc<dyn Fn(&mut Vec<String>)>;
 
 #[derive(Clone)]
 pub enum Message {
-    /// The sources changed by `change`, if there are still `shown` of them.
+    /// The layouts changed by `change`, if there are still `shown` of them.
     Change(usize, Edit),
     Adding,
     Search(String),
@@ -50,47 +47,33 @@ pub enum Message {
 }
 
 struct Keyboard {
-    sources: Option<gio::Settings>,
-    keys: Option<gio::Settings>,
     layouts: HashMap<String, String>,
     adding: Option<String>,
 }
 
-pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Keyboard {
-        sources: installed_settings(sender, "org.gnome.desktop.input-sources"),
-        keys: installed_settings(sender, "org.gnome.desktop.peripherals.keyboard"),
         layouts: known_layouts(),
         adding: None,
     })
 }
 
 impl Keyboard {
-    fn sources(&self) -> Vec<Source> {
-        self.sources
-            .as_ref()
-            .map(|settings| settings.get("sources"))
-            .unwrap_or_default()
+    fn sources() -> Vec<String> {
+        config::get::<groups::Keyboard>().layouts
     }
 
-    fn describe<'a>(&'a self, (kind, id): &'a Source) -> &'a str {
-        match self.layouts.get(id) {
-            Some(description) if kind == "xkb" => description,
-            _ => id,
-        }
+    fn describe<'a>(&'a self, id: &'a str) -> &'a str {
+        self.layouts.get(id).map_or(id, String::as_str)
     }
 
     fn offered(&self, search: &str) -> Vec<(&str, &str)> {
-        let current = self.sources();
+        let current = Self::sources();
         let searched = search.trim().to_lowercase();
         let mut offered: Vec<(&str, &str)> = self
             .layouts
             .iter()
-            .filter(|(id, _)| {
-                !current
-                    .iter()
-                    .any(|(kind, known)| kind == "xkb" && known == *id)
-            })
+            .filter(|(id, _)| !current.contains(id))
             .filter(|(_, description)| description.to_lowercase().contains(&searched))
             .map(|(id, description)| (description.as_str(), id.as_str()))
             .collect();
@@ -99,7 +82,7 @@ impl Keyboard {
     }
 
     fn sources_group(&self) -> View<Shown> {
-        let sources = self.sources();
+        let sources = Self::sources();
         let shown = sources.len();
         let change = |change: Edit| Shown::Keyboard(Message::Change(shown, change));
         let mut rows: Vec<View<Shown>> = if sources.is_empty() {
@@ -154,26 +137,38 @@ impl Keyboard {
             .into()
     }
 
-    fn typing_group(ui: &Ui, keys: &gio::Settings) -> View<Shown> {
-        let repeat = keys.boolean("repeat");
+    fn typing_group(ui: &Ui) -> View<Shown> {
+        let repeat = config::get::<groups::Keyboard>().repeat;
         let expanded = ui.is_expanded(REPEAT);
+        let flip = config::changing::<groups::Keyboard>(move |keyboard| keyboard.repeat = !repeat);
         let enable = if repeat {
-            Shown::Write(keys.clone(), "repeat", false.to_variant())
+            flip
         } else {
-            Shown::Both(Rc::from([
-                Shown::Write(keys.clone(), "repeat", true.to_variant()),
-                Shown::Expand(REPEAT.to_owned(), true),
-            ]))
+            Shown::Both(Rc::from([flip, Shown::Expand(REPEAT.to_owned(), true)]))
         };
         let row = expander_row(
             gettext("Repeat Keys"),
             expanded,
             Shown::Expand(REPEAT.to_owned(), !expanded),
             [
-                milliseconds(keys, "delay", gettext("Delay"), DELAY, false),
-                // The key holds the time between repeats; faster is to the
-                // right.
-                milliseconds(keys, "repeat-interval", gettext("Speed"), INTERVAL, true),
+                milliseconds(
+                    ui,
+                    |keyboard| &mut keyboard.repeat_delay,
+                    "delay",
+                    gettext("Delay"),
+                    DELAY,
+                    false,
+                ),
+                // The setting holds the time between repeats; faster is to
+                // the right.
+                milliseconds(
+                    ui,
+                    |keyboard| &mut keyboard.repeat_interval,
+                    "repeat-interval",
+                    gettext("Speed"),
+                    INTERVAL,
+                    true,
+                ),
             ],
         )
         .subtitle(gettext("A held key types again and again"))
@@ -192,14 +187,13 @@ impl Page for Keyboard {
         };
         match message {
             Message::Change(shown, change) => {
-                // Read again, as it may have changed since it was shown.
-                let mut sources = self.sources();
-                if let Some(settings) = &self.sources
-                    && sources.len() == *shown
-                {
-                    change(&mut sources);
-                    write(settings, "sources", &sources.to_variant());
-                }
+                // Changed as they are now, which may not be as they were
+                // shown.
+                config::change::<groups::Keyboard>(|keyboard| {
+                    if keyboard.layouts.len() == *shown {
+                        change(&mut keyboard.layouts);
+                    }
+                });
             }
             Message::Adding => self.adding = Some(String::new()),
             Message::Search(text) => {
@@ -208,11 +202,7 @@ impl Page for Keyboard {
                 }
             }
             Message::Add(id) => {
-                if let Some(settings) = &self.sources {
-                    let mut sources = self.sources();
-                    sources.push(("xkb".to_owned(), id.clone()));
-                    write(settings, "sources", &sources.to_variant());
-                }
+                config::change::<groups::Keyboard>(|keyboard| keyboard.layouts.push(id.clone()));
                 self.adding = None;
             }
             Message::Close => self.adding = None,
@@ -226,12 +216,8 @@ impl Page for Keyboard {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
-        if self.sources.is_some() {
-            groups.push(self.sources_group());
-        }
-        if let Some(keys) = &self.keys {
-            groups.push(Self::typing_group(ui, keys));
-        }
+        groups.push(self.sources_group());
+        groups.push(Self::typing_group(ui));
         let on_screen = [
             config::switch::<groups::Keyboard>(
                 |keyboard| &mut keyboard.opens,
@@ -357,29 +343,40 @@ fn own_words_group() -> Option<View<Shown>> {
 }
 
 fn milliseconds(
-    settings: &gio::Settings,
+    ui: &Ui,
+    field: fn(&mut groups::Keyboard) -> &mut u32,
     key: &'static str,
     title: String,
     (lower, upper): (f64, f64),
     inverted: bool,
 ) -> View<Shown> {
-    let share = (f64::from(settings.uint(key)) - lower) / (upper - lower);
+    let set = f64::from(*field(&mut config::get::<groups::Keyboard>()));
+    let value = ui.sliding(key).unwrap_or(set);
+    let share = (value - lower) / (upper - lower);
     let share = if inverted { 1.0 - share } else { share };
     #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
     let share = share.clamp(0.0, 1.0) as f32;
-    let written = settings.clone();
     list_row(title)
         .suffix(
             slider(share, move |share, held| {
                 let share = f64::from(share);
                 let share = if inverted { 1.0 - share } else { share };
+                let value = lower + share * (upper - lower);
+                if held {
+                    return Shown::Sliding(key, Some(value));
+                }
                 #[expect(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
                     reason = "milliseconds within the slider's range"
                 )]
-                let value = (lower + share * (upper - lower)).round() as u32;
-                Shown::Slide(written.clone(), key, value.to_variant(), held)
+                let milliseconds = value.round() as u32;
+                Shown::Both(Rc::from([
+                    Shown::Sliding(key, None),
+                    config::changing::<groups::Keyboard>(move |keyboard| {
+                        *field(keyboard) = milliseconds;
+                    }),
+                ]))
             })
             .min_size(SCALE, 0.0),
         )
