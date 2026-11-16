@@ -943,16 +943,9 @@ fn the_pcs_pointer_taking_another_size_is_drawn_so_on_the_client() {
     };
     hands.move_pointer(at_x, at_y);
     wait_for("no pointer was drawn", 0, 16);
-    assert!(
-        streaming
-            .pc
-            .session
-            .command("gsettings")
-            .args(["set", "org.gnome.desktop.interface", "cursor-size", "96"])
-            .status()
-            .unwrap()
-            .success()
-    );
+    (streaming.pc.session.config())
+        .update::<meridian_config::groups::Themes>(|themes| themes.cursor_size = 96)
+        .expect("the themes written");
     wait_for("the pointer stayed small", 32, 48);
 }
 

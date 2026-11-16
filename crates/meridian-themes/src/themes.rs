@@ -78,6 +78,32 @@ pub fn folders(kind: &str) -> Vec<PathBuf> {
     folders
 }
 
+/// The GTK 3 theme shown for `theme` with the dark style or the light
+/// one, which GTK 3 does not follow itself: its variant for that style,
+/// "-dark" after its name, where `bases` hold one, else `theme`.
+pub fn gtk_theme_shown(theme: &str, dark: bool, bases: &[PathBuf]) -> String {
+    let installed = |name: &str| {
+        matches!(name, "Adwaita" | "Adwaita-dark")
+            || bases
+                .iter()
+                .any(|base| base.join(name).join("gtk-3.0").is_dir())
+    };
+    variant(theme, dark, installed).unwrap_or_else(|| theme.to_owned())
+}
+
+fn variant(theme: &str, dark: bool, installed: impl Fn(&str) -> bool) -> Option<String> {
+    let light = theme
+        .strip_suffix("-dark")
+        .or_else(|| theme.strip_suffix("-Dark"));
+    match (dark, light) {
+        (true, None) => [format!("{theme}-dark"), format!("{theme}-Dark")]
+            .into_iter()
+            .find(|name| installed(name)),
+        (false, Some(light)) => installed(light).then(|| light.to_owned()),
+        _ => None,
+    }
+}
+
 const ICON_SECTION: &str = "Icon Theme";
 const SOUND_SECTION: &str = "Sound Theme";
 
@@ -141,6 +167,28 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn each_style_takes_its_own_variant_of_a_theme_that_has_both() {
+        let installed = |name: &str| matches!(name, "paper" | "paper-dark" | "Ink" | "Ink-Dark");
+        assert_eq!(
+            variant("paper", true, installed).as_deref(),
+            Some("paper-dark")
+        );
+        assert_eq!(
+            variant("paper-dark", false, installed).as_deref(),
+            Some("paper")
+        );
+        assert_eq!(variant("Ink", true, installed).as_deref(), Some("Ink-Dark"));
+        assert_eq!(variant("paper-dark", true, installed), None, "already dark");
+        assert_eq!(variant("paper", false, installed), None, "already light");
+        assert_eq!(variant("plain", true, installed), None, "no dark variant");
+        assert_eq!(
+            variant("lone-dark", false, installed),
+            None,
+            "no light variant"
+        );
+    }
 
     struct Scratch(PathBuf);
 

@@ -337,6 +337,10 @@ fn fonts(settings: &Settings) -> groups::Fonts {
     settings.session.config().get()
 }
 
+fn themes(settings: &Settings) -> groups::Themes {
+    settings.session.config().get()
+}
+
 fn windows(settings: &Settings) -> groups::Windows {
     settings.session.config().get()
 }
@@ -1294,11 +1298,11 @@ mod appearance {
     fn themes_installed_are_offered() {
         let settings = with_themes();
         settings.pick(ICONS, &["End"]);
-        settings.wait_value(INTERFACE, "icon-theme", "'zz-icons'");
+        wait_until("the icons picked", || themes(&settings).icons == "zz-icons");
         pick_last_cursor(&settings);
-        settings.wait_value(INTERFACE, "cursor-theme", "'zz-cursor'");
+        wait_until("the cursor picked", || themes(&settings).cursor == "zz-cursor");
         settings.pick(GTK_3, &["End"]);
-        settings.wait_value(INTERFACE, "gtk-theme", "'Zz'");
+        wait_until("the GTK 3 theme picked", || themes(&settings).gtk == "Zz");
     }
 
     #[test]
@@ -1307,13 +1311,18 @@ mod appearance {
         // The light style is in use, so its cursor is the one shown.
         settings.click(CURSOR_DIFFERS.0, CURSOR_DIFFERS.1);
         pick_last_cursor(&settings);
-        settings.wait_value(APPEARANCE, "cursor-theme-light", "'zz-cursor'");
-        settings.wait_value(APPEARANCE, "cursor-theme-dark", "'Adwaita'");
+        let cursors = || {
+            let themes = themes(&settings);
+            (themes.cursor, themes.dark_cursor)
+        };
+        wait_until("a cursor for the light style", || {
+            cursors() == ("zz-cursor".to_owned(), "Adwaita".to_owned())
+        });
         // Off, the cursor of the style in use is the only one.
         settings.click(CURSOR_DIFFERS.0, CURSOR_DIFFERS.1);
-        settings.wait_value(APPEARANCE, "cursor-theme-light", "''");
-        settings.wait_value(APPEARANCE, "cursor-theme-dark", "''");
-        settings.wait_value(INTERFACE, "cursor-theme", "'zz-cursor'");
+        wait_until("one cursor", || {
+            cursors() == ("zz-cursor".to_owned(), String::new())
+        });
     }
 
     #[test]
@@ -1321,7 +1330,7 @@ mod appearance {
         let settings = settings();
         open_themes(&settings);
         settings.pick(CURSOR_SIZE, &["End"]);
-        settings.wait_value(INTERFACE, "cursor-size", "96");
+        wait_until("the largest cursor", || themes(&settings).cursor_size == 96);
     }
 
     #[test]

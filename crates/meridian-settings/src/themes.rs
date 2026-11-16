@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gio::prelude::*;
+use meridian_config::groups::Themes as Kept;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, cursor_themes, folders, gtk_themes, icon_themes};
 use meridian_toolkit::{
@@ -12,13 +12,12 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    cursors,
+    config, cursors,
     dark_choice::DarkChoice,
-    rows::{Choice, choices, installed_settings, write},
     window::{Message as Shown, Page, Ui},
 };
 
-const CURSOR_SIZES: [i32; 5] = [24, 32, 48, 64, 96];
+const CURSOR_SIZES: [u32; 5] = [24, 32, 48, 64, 96];
 /// How large a cursor shows in its theme's tile, in logical pixels, and
 /// how far apart; how large a tile is at least.
 const PREVIEW_SIZE: f32 = 32.0;
@@ -48,8 +47,6 @@ struct Tile {
 }
 
 struct Themes {
-    interface: Option<gio::Settings>,
-    appearance: Option<gio::Settings>,
     found: Option<Rc<Found>>,
     tiles: Rc<[Tile]>,
     dark: DarkChoice,
@@ -89,14 +86,7 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
             told.send(Shown::Themes(Message::Found(Rc::new(found))));
         }
     });
-    let appearance = installed_settings(sender, "org.meridian.appearance").filter(|appearance| {
-        appearance
-            .settings_schema()
-            .is_some_and(|schema| schema.has_key("cursor-theme-dark"))
-    });
     Box::new(Themes {
-        interface: installed_settings(sender, "org.gnome.desktop.interface"),
-        appearance,
         found: None,
         tiles: Rc::from([]),
         dark: DarkChoice::default(),
@@ -104,36 +94,17 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
 }
 
 impl Themes {
-    fn kept(&self, interface: &gio::Settings) -> (String, String) {
-        let shown = interface.string("cursor-theme").to_string();
-        let kept = |key| {
-            self.appearance
-                .as_ref()
-                .map(|appearance| appearance.string(key).to_string())
-                .filter(|kept| !kept.is_empty())
-        };
-        (
-            kept("cursor-theme-light").unwrap_or_else(|| shown.clone()),
-            kept("cursor-theme-dark").unwrap_or(shown),
-        )
+    fn kept() -> (String, String) {
+        let themes = config::get::<Kept>();
+        (themes.cursor.clone(), themes.cursor_of(true).to_owned())
     }
 
-    fn set_themes(&self, interface: &gio::Settings, light: String, dark: String) {
-        let Some(appearance) = &self.appearance else {
-            write(interface, "cursor-theme", &light.to_variant());
-            return;
-        };
-        let (day, night) = if light == dark {
-            write(interface, "cursor-theme", &light.to_variant());
-            (String::new(), String::new())
-        } else {
-            (light, dark)
-        };
-        // Both at once, for the shell never to see one without the other.
-        appearance.delay();
-        write(appearance, "cursor-theme-light", &day.to_variant());
-        write(appearance, "cursor-theme-dark", &night.to_variant());
-        appearance.apply();
+    fn set_themes(light: String, dark: String) {
+        let dark = if dark == light { String::new() } else { dark };
+        config::change::<Kept>(|themes| {
+            themes.cursor = light;
+            themes.dark_cursor = dark;
+        });
     }
 }
 
@@ -142,10 +113,7 @@ impl Page for Themes {
         let Shown::Themes(message) = message else {
             return;
         };
-        let Some(interface) = self.interface.clone() else {
-            return;
-        };
-        let (light, dark) = self.kept(&interface);
+        let (light, dark) = Self::kept();
         match message {
             Message::Found(found) => {
                 self.tiles = found
@@ -169,14 +137,14 @@ impl Page for Themes {
                 self.found = Some(Rc::clone(found));
             }
             Message::Cursor(id) => match self.dark.editing_dark(light != dark) {
-                Some(false) => self.set_themes(&interface, id.clone(), dark),
-                Some(true) => self.set_themes(&interface, light, id.clone()),
-                None => self.set_themes(&interface, id.clone(), id.clone()),
+                Some(false) => Self::set_themes(id.clone(), dark),
+                Some(true) => Self::set_themes(light, id.clone()),
+                None => Self::set_themes(id.clone(), id.clone()),
             },
             Message::Differs => {
                 if let Some(dark_in_use) = self.dark.flip(light != dark) {
                     let kept = if dark_in_use { dark } else { light };
-                    self.set_themes(&interface, kept.clone(), kept);
+                    Self::set_themes(kept.clone(), kept);
                 }
             }
             Message::Shown(dark) => self.dark.show(*dark),
@@ -185,35 +153,39 @@ impl Page for Themes {
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, _: &Ui) -> View<Shown> {
-        let Some(interface) = &self.interface else {
-            return sections(Vec::<View<_>>::new()).into();
-        };
-        let listed = |themes: Option<&Vec<Theme>>| {
-            themes
-                .into_iter()
-                .flatten()
-                .map(|theme| Choice::new(theme.id.as_str(), theme.name.clone()))
-                .collect::<Vec<_>>()
-        };
+        let kept = config::get::<Kept>();
         let found = self.found.as_deref();
-        let row_of =
-            |key: &'static str, title: String, subtitle: String, themes: Option<&Vec<Theme>>| {
-                let row = choices(interface, key, title, subtitle, listed(themes), None);
-                if found.is_some() {
-                    row
-                } else {
-                    row.enabled(false).opacity(DISABLED)
-                }
-            };
+        let row_of = |field: fn(&mut Kept) -> &mut String,
+                      key: &'static str,
+                      title: String,
+                      subtitle: String,
+                      themes: Option<&Vec<Theme>>| {
+            let set = field(&mut kept.clone()).clone();
+            let mut listed: Vec<(String, String)> = (themes.into_iter().flatten())
+                .map(|theme| (theme.id.clone(), theme.name.clone()))
+                .collect();
+            // A theme set elsewhere and not found shows as it is named.
+            if !listed.iter().any(|(id, _)| *id == set) {
+                listed.push((set.clone(), set));
+            }
+            let row = config::choices::<Kept, _>(field, key, title, subtitle, listed);
+            if found.is_some() {
+                row
+            } else {
+                row.enabled(false).opacity(DISABLED)
+            }
+        };
         let themes = section("")
             .rows([
                 row_of(
+                    |themes| &mut themes.icons,
                     "icon-theme",
                     gettext("Icons"),
                     String::new(),
                     found.map(|found| &found.icons),
                 ),
                 row_of(
+                    |themes| &mut themes.gtk,
                     "gtk-theme",
                     gettext("GTK 3 Apps"),
                     gettext("Newer apps keep their own look"),
@@ -221,7 +193,7 @@ impl Page for Themes {
                 ),
             ])
             .key("themes");
-        let (light, dark) = self.kept(interface);
+        let (light, dark) = Self::kept();
         let differ = light != dark;
         let chosen = if self.dark.editing_dark(differ) == Some(true) {
             dark
@@ -278,40 +250,37 @@ impl Page for Themes {
             None => cursor,
         };
         let cursor = cursor.content(grid.key("cursors")).key("cursor");
-        let mut size_rows = Vec::new();
-        if self.appearance.is_some() {
-            size_rows.push(
-                self.dark
-                    .row(differ, Shown::Themes(Message::Differs))
-                    .key("differs"),
+        let mut sizes: Vec<(u32, String)> = CURSOR_SIZES.into_iter().zip([
+            gettext("Default"),
+            gettext("Medium"),
+            gettext("Large"),
+            gettext("Larger"),
+            gettext("Largest"),
+        ])
+        .collect();
+        // A size set elsewhere shows as it is.
+        if !CURSOR_SIZES.contains(&kept.cursor_size) {
+            let size = kept.cursor_size;
+            let named = ngettext_f(
+                "{size} Pixel",
+                "{size} Pixels",
+                size,
+                &[("size", &size.to_string())],
             );
+            sizes.push((size, named));
         }
-        size_rows.push(choices(
-            interface,
-            "cursor-size",
-            gettext("Cursor Size"),
-            "",
-            CURSOR_SIZES
-                .iter()
-                .zip([
-                    gettext("Default"),
-                    gettext("Medium"),
-                    gettext("Large"),
-                    gettext("Larger"),
-                    gettext("Largest"),
-                ])
-                .map(|(size, name)| Choice::new(*size, name))
-                .collect(),
-            Some(|size| {
-                let size = size.get::<i32>().unwrap_or_default();
-                ngettext_f(
-                    "{size} Pixel",
-                    "{size} Pixels",
-                    size.unsigned_abs(),
-                    &[("size", &size.to_string())],
-                )
-            }),
-        ));
+        let size_rows = [
+            self.dark
+                .row(differ, Shown::Themes(Message::Differs))
+                .key("differs"),
+            config::choices::<Kept, _>(
+                |themes| &mut themes.cursor_size,
+                "cursor-size",
+                gettext("Cursor Size"),
+                "",
+                sizes,
+            ),
+        ];
         let sizes = section("").rows(size_rows).key("size");
         sections([themes, cursor, sizes]).into()
     }

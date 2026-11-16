@@ -178,6 +178,13 @@ impl SessionBuilder {
                 "Inter Variable 11".clone_into(&mut fonts.interface);
             })
             .expect("the fonts written");
+        // Icons and cursors found on any machine the tests run on.
+        config
+            .update(|themes: &mut meridian_config::groups::Themes| {
+                "Adwaita".clone_into(&mut themes.icons);
+                "Adwaita".clone_into(&mut themes.cursor);
+            })
+            .expect("the themes written");
         // A flat backdrop.
         config
             .update(|wallpaper: &mut meridian_config::groups::Wallpaper| {

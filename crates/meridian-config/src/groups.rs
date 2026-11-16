@@ -2080,3 +2080,47 @@ pub enum Antialiasing {
     /// By the display's red, green and blue apart.
     Subpixel,
 }
+
+/// The themes of apps, icons and the pointer, each by its folder's name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Themes {
+    /// GTK 3 apps' theme. One with a dark variant of its own, its name
+    /// with "-dark" after it, shows that with the dark style.
+    pub gtk: String,
+    pub icons: String,
+    /// The pointer's.
+    pub cursor: String,
+    /// The pointer's with the dark style; empty for the same as with the
+    /// light one.
+    pub dark_cursor: String,
+    /// How large the pointer is, in logical pixels.
+    pub cursor_size: u32,
+}
+
+impl Themes {
+    /// The pointer's theme with the dark style or the light one.
+    pub fn cursor_of(&self, dark: bool) -> &str {
+        if dark && !self.dark_cursor.is_empty() {
+            &self.dark_cursor
+        } else {
+            &self.cursor
+        }
+    }
+}
+
+impl Default for Themes {
+    fn default() -> Self {
+        Self {
+            gtk: "Adwaita".to_owned(),
+            icons: "Meridian".to_owned(),
+            cursor: "Meridian".to_owned(),
+            dark_cursor: String::new(),
+            cursor_size: 24,
+        }
+    }
+}
+
+impl Group for Themes {
+    const NAME: &'static str = "themes";
+}

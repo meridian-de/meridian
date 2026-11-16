@@ -943,14 +943,7 @@ fn mute_button(name: &str, muted: bool, pressed: Shown) -> View<Shown> {
 }
 
 fn find_app_icon(icon: &str, app_id: &str, name: &str) -> gio::Icon {
-    let theme = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
-        .map(|_| {
-            gio::Settings::new("org.gnome.desktop.interface")
-                .string("icon-theme")
-                .to_string()
-        })
-        .unwrap_or_default();
+    let theme = config::get::<groups::Themes>().icons;
     if !icon.is_empty()
         && meridian_icons::IconTheme::load(&theme)
             .find(icon, 32, 1)

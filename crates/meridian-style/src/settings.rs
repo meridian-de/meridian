@@ -1,7 +1,10 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
-use meridian_config::{Group, Store, groups::Fonts};
+use meridian_config::{
+    Group, Store,
+    groups::{Fonts, Themes},
+};
 
 use crate::{Choices, Scheme};
 
@@ -151,13 +154,19 @@ impl Session {
                     == Some(1)
             }
         };
-        let hinting = match &self.0 {
-            Source::Settings { config, .. } => config.get::<Fonts>().hinting.name().to_owned(),
-            Source::Portal(_) => self.string(INTERFACE, "font-hinting").unwrap_or_default(),
+        let (hinting, icon_theme) = match &self.0 {
+            Source::Settings { config, .. } => (
+                config.get::<Fonts>().hinting.name().to_owned(),
+                config.get::<Themes>().icons,
+            ),
+            Source::Portal(_) => (
+                self.string(INTERFACE, "font-hinting").unwrap_or_default(),
+                self.string(INTERFACE, "icon-theme").unwrap_or_default(),
+            ),
         };
         Rendering {
             hinting,
-            icon_theme: self.string(INTERFACE, "icon-theme").unwrap_or_default(),
+            icon_theme,
             animations: self
                 .value(INTERFACE, "enable-animations")
                 .and_then(|value| value.get::<bool>())
@@ -195,7 +204,7 @@ impl Session {
                 let files = changed.clone();
                 following
                     .borrow_mut()
-                    .extend(config.follow(&[Fonts::NAME], move |_| files()));
+                    .extend(config.follow(&[Fonts::NAME, Themes::NAME], move |_| files()));
                 for settings in [interface, appearance, a11y].into_iter().flatten() {
                     let changed = changed.clone();
                     settings.connect_changed(None, move |_, key| {

@@ -30,6 +30,7 @@ meridian-displays.workspace = true
 meridian-i18n.workspace = true
 meridian-malloc.workspace = true
 meridian-protocols = { workspace = true, features = ["client"] }
+meridian-themes.workspace = true
 meridian-toolkit.workspace = true
 meridian-watchdog.workspace = true
 pipewire = { workspace = true, features = ["v1_2_0"] }

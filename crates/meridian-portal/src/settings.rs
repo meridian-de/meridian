@@ -62,7 +62,7 @@ const APPEARANCE_KEYS: [&str; 4] = ["color-scheme", "accent-color", "contrast", 
 const MERIDIAN_SCHEMA: &str = "org.meridian.appearance";
 const WM_SCHEMA: &str = "org.gnome.desktop.wm.preferences";
 const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
-const SERVED_FROM: &[&str] = &[groups::Fonts::NAME, groups::Sound::NAME];
+const SERVED_FROM: &[&str] = &[groups::Fonts::NAME, groups::Sound::NAME, groups::Themes::NAME];
 const BUTTON_LAYOUT: &str = "button-layout";
 const NO_BUTTONS: &str = ":";
 
@@ -115,12 +115,15 @@ impl Settings {
                 .chain([MERIDIAN_SCHEMA])
                 .filter_map(|name| installed(name).map(|settings| (name, settings)))
                 .collect(),
-            served: RefCell::new(served(&Store::desktop())),
+            served: RefCell::default(),
             store: Store::desktop(),
             wayland: wayland.cloned(),
             no_buttons: Cell::new(false),
         });
         schemas.no_buttons.set(schemas.mobile_alone());
+        schemas
+            .served
+            .replace(served(&schemas.store, schemas.dark()));
         if let Some(wayland) = wayland {
             let (connection, weak) = (connection.clone(), Rc::downgrade(&schemas));
             wayland.on_outputs_changed(move || {
@@ -182,7 +185,14 @@ fn has_key(settings: &gio::Settings, key: &str) -> bool {
         .is_some_and(|schema| schema.has_key(key))
 }
 
-fn served(store: &Store) -> Vec<Served> {
+fn served(store: &Store, dark: bool) -> Vec<Served> {
+    let themes = store.get::<groups::Themes>();
+    let gtk = meridian_themes::gtk_theme_shown(
+        &themes.gtk,
+        dark,
+        &meridian_themes::folders("themes"),
+    );
+    let cursor_size = i32::try_from(themes.cursor_size).unwrap_or(i32::MAX);
     let fonts = store.get::<groups::Fonts>();
     // A title in the interface font set bold where none is set for it.
     let titlebar = if fonts.titlebar.is_empty() {
@@ -224,6 +234,10 @@ fn served(store: &Store) -> Vec<Served> {
             fonts.text_scaling.to_variant(),
         ),
         (WM_SCHEMA, "titlebar-font", titlebar.to_variant()),
+        (INTERFACE_SCHEMA, "gtk-theme", gtk.to_variant()),
+        (INTERFACE_SCHEMA, "icon-theme", themes.icons.to_variant()),
+        (INTERFACE_SCHEMA, "cursor-theme", themes.cursor_of(dark).to_variant()),
+        (INTERFACE_SCHEMA, "cursor-size", cursor_size.to_variant()),
         (SOUND_SCHEMA, "theme-name", sound.theme.to_variant()),
         (
             SOUND_SCHEMA,
@@ -287,8 +301,13 @@ impl Schemas {
             .map(|(_, _, value)| value.clone())
     }
 
+    fn dark(&self) -> bool {
+        self.key(INTERFACE_SCHEMA, "color-scheme")
+            .is_some_and(|settings| settings.string("color-scheme") == "prefer-dark")
+    }
+
     fn follow_served(&self, connection: &DBusConnection) {
-        let now = served(&self.store);
+        let now = served(&self.store, self.dark());
         let was = self.served.replace(now.clone());
         for (namespace, key, value) in now {
             let same = was
@@ -437,6 +456,10 @@ impl Schemas {
             if let Some(value) = self.appearance(mirrored) {
                 emit(connection, APPEARANCE, mirrored, value);
             }
+        }
+        // The themes shown follow the style.
+        if (schema, key) == (INTERFACE_SCHEMA, "color-scheme") {
+            self.follow_served(connection);
         }
     }
 }

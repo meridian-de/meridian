@@ -179,8 +179,9 @@ differ from those in [shortcuts](shortcuts.md), commands of one's own on
 shortcuts, and the shortcuts apps were allowed), `sound` (the volume keys' step and slider, louder
 than 100%, the sound theme, whether alerts and apps' bells are heard, how
 loud the desktop's sounds are, vibration), `stream` (asking
-before each stream, live previews, the PC streamed from last),
-`wallpaper` (each style's picture, how it is laid, and the colours around
+before each stream, live previews, the PC streamed from last), `themes`
+(the theme of GTK 3 apps, the icons, the cursor of each style and its
+size), `wallpaper` (each style's picture, how it is laid, and the colours around
 it), `window-rules` (see [windows](windows.md#window-rules)), `windows`
 (how windows are moved, tiled and opened, the room kept between and around
 them, snap layouts, the hot corner and what the overview hides) and

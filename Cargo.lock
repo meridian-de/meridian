@@ -2729,6 +2729,7 @@ version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
+ "meridian-config",
  "meridian-icons",
  "tracing",
 ]
@@ -3152,6 +3153,7 @@ dependencies = [
  "meridian-malloc",
  "meridian-protocols",
  "meridian-testing",
+ "meridian-themes",
  "meridian-toolkit",
  "meridian-watchdog",
  "pipewire",

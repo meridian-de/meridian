@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 gio.workspace = true
 glib.workspace = true
+meridian-config.workspace = true
 meridian-icons.workspace = true
 tracing.workspace = true
 

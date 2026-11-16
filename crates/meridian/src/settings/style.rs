@@ -3,6 +3,7 @@
 
 use gio::prelude::*;
 use meridian_accent::NAMED;
+use meridian_config::groups::Themes;
 use meridian_themes::{
     Theme, Wallpaper, cursor_themes, folders, gtk_themes, icon_themes, sound_themes,
 };
@@ -17,8 +18,6 @@ const APPEARANCE: &str = "org.meridian.appearance";
 
 const COLOR_SCHEME: &str = "color-scheme";
 const ACCENT_FROM_WALLPAPER: &str = "accent-from-wallpaper";
-const CURSOR_LIGHT: &str = "cursor-theme-light";
-const CURSOR_DARK: &str = "cursor-theme-dark";
 const WALLPAPER_ACCENT: &str = "wallpaper";
 const IN_USE: &str = "in use";
 const LIGHT: &str = "light";
@@ -47,6 +46,17 @@ impl Keys {
         self.config
             .as_ref()
             .ok_or_else(|| "no settings files here".to_owned())
+    }
+
+    fn themes(&self) -> Result<Themes, String> {
+        Ok(self.config()?.get())
+    }
+
+    fn change_themes(&self, change: impl FnOnce(&mut Themes)) -> Result<(), String> {
+        self.config()?
+            .update(change)
+            .map(drop)
+            .map_err(|error| format!("cannot set the themes: {error}"))
     }
 
     fn sound_theme(&self) -> Result<String, String> {
@@ -111,18 +121,8 @@ impl Keys {
     }
 
     fn cursors(&self) -> Result<(String, String), String> {
-        let shown: String = self
-            .interface("cursor-theme")?
-            .string("cursor-theme")
-            .into();
-        let kept = |key: &str| {
-            self.settings(APPEARANCE, &[key])
-                .ok()
-                .map(|appearance| appearance.string(key).to_string())
-                .filter(|kept| !kept.is_empty())
-                .unwrap_or_else(|| shown.clone())
-        };
-        Ok((kept(CURSOR_LIGHT), kept(CURSOR_DARK)))
+        let themes = self.themes()?;
+        Ok((themes.cursor.clone(), themes.cursor_of(true).to_owned()))
     }
 
     fn pictures(&self) -> Result<(String, String), String> {
@@ -133,15 +133,16 @@ impl Keys {
     fn in_use(&self) -> Result<StyleInUse, String> {
         let (cursor_light, cursor_dark) = self.cursors()?;
         let (picture_light, picture_dark) = self.pictures()?;
+        let themes = self.themes()?;
         Ok(StyleInUse {
             style: style_word(self.dark()?),
             accent: self.accent()?,
-            gtk: self.interface("gtk-theme")?.string("gtk-theme").into(),
-            icon: self.interface("icon-theme")?.string("icon-theme").into(),
+            gtk: themes.gtk,
+            icon: themes.icons,
             cursor: StyleCursor {
                 light: cursor_light,
                 dark: cursor_dark,
-                size: self.interface("cursor-size")?.int("cursor-size"),
+                size: i32::try_from(themes.cursor_size).unwrap_or(i32::MAX),
             },
             wallpaper: StylePictures {
                 light: picture_light,
@@ -153,14 +154,8 @@ impl Keys {
 
     fn choices(&self, kind: StyleKind) -> Result<Vec<StyleChoice>, String> {
         Ok(match kind {
-            StyleKind::Gtk => one_in_use(
-                gtk_themes(&folders("themes")),
-                &self.interface("gtk-theme")?.string("gtk-theme"),
-            ),
-            StyleKind::Icon => one_in_use(
-                icon_themes(&folders("icons")),
-                &self.interface("icon-theme")?.string("icon-theme"),
-            ),
+            StyleKind::Gtk => one_in_use(gtk_themes(&folders("themes")), &self.themes()?.gtk),
+            StyleKind::Icon => one_in_use(icon_themes(&folders("icons")), &self.themes()?.icons),
             StyleKind::Sound => one_in_use(sound_themes(&folders("sounds")), &self.sound_theme()?),
             StyleKind::Accent => {
                 let in_use = self.accent()?;
@@ -194,11 +189,11 @@ impl Keys {
         match kind {
             StyleKind::Gtk => {
                 listed(kind, &gtk_themes(&folders("themes")), name)?;
-                set(&self.interface("gtk-theme")?, "gtk-theme", name)
+                self.change_themes(|themes| name.clone_into(&mut themes.gtk))
             }
             StyleKind::Icon => {
                 listed(kind, &icon_themes(&folders("icons")), name)?;
-                set(&self.interface("icon-theme")?, "icon-theme", name)
+                self.change_themes(|themes| name.clone_into(&mut themes.icons))
             }
             StyleKind::Sound => {
                 listed(kind, &sound_themes(&folders("sounds")), name)?;
@@ -244,9 +239,9 @@ impl Keys {
         pixels: Option<i32>,
     ) -> Result<(), String> {
         if let Some(pixels) = pixels {
-            self.interface("cursor-size")?
-                .set_int("cursor-size", pixels)
-                .map_err(|error| format!("cannot set the cursor size to {pixels}: {error}"))?;
+            let cursor_size = u32::try_from(pixels)
+                .map_err(|_| format!("a cursor cannot be {pixels} pixels large"))?;
+            self.change_themes(|themes| themes.cursor_size = cursor_size)?;
         }
         let Some(name) = name else {
             return Ok(());
@@ -254,20 +249,11 @@ impl Keys {
         listed(StyleKind::Cursor, &cursor_themes(&folders("icons")), name)?;
         let (light, dark) = self.cursors()?;
         let (light, dark) = sided(name, side, &light, &dark);
-        // Once the styles have one theme, it is only the one in use.
-        let (kept_light, kept_dark) = if light == dark {
-            set(&self.interface("cursor-theme")?, "cursor-theme", light)?;
-            ("", "")
-        } else {
-            (light, dark)
-        };
-        // Both at once, for the shell never to see one without the other.
-        let appearance = self.settings(APPEARANCE, &[CURSOR_LIGHT, CURSOR_DARK])?;
-        appearance.delay();
-        set(&appearance, CURSOR_LIGHT, kept_light)?;
-        set(&appearance, CURSOR_DARK, kept_dark)?;
-        appearance.apply();
-        Ok(())
+        let dark = if dark == light { "" } else { dark };
+        self.change_themes(|themes| {
+            light.clone_into(&mut themes.cursor);
+            dark.clone_into(&mut themes.dark_cursor);
+        })
     }
 
     fn wallpaper(&self, name: &str, side: Option<StyleSide>) -> Result<(), String> {

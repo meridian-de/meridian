@@ -10,7 +10,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
-use meridian_config::groups::{DeviceSettings, DeviceType, Fonts, Sound};
+use meridian_config::groups::{DeviceSettings, DeviceType, Fonts, Sound, Themes};
 use meridian_testing::{PATIENCE, Session, Window, wait_until};
 use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
 
@@ -159,6 +159,38 @@ mod settings {
             told("org.gnome.desktop.interface", "font-name").as_deref() == Some("Serif 12")
                 && titlebar().as_deref() == Some("Sans 10")
         });
+    }
+
+    #[test]
+    fn the_themes_shown_follow_the_style() {
+        let portal = Portal::start();
+        for theme in ["paper", "paper-dark", "plain"] {
+            let folder = portal.session.directory().join("data/themes").join(theme);
+            std::fs::create_dir_all(folder.join("gtk-3.0")).unwrap();
+        }
+        let told = |key: &str| {
+            portal
+                .read_one("org.gnome.desktop.interface", key)
+                .ok()
+                .and_then(|value| value.str().map(str::to_owned))
+        };
+        let shown = |gtk: &str, cursor: &str| {
+            told("gtk-theme").as_deref() == Some(gtk) && told("cursor-theme").as_deref() == Some(cursor)
+        };
+        (portal.session.config())
+            .update::<Themes>(|themes| {
+                themes.gtk = "paper".to_owned();
+                themes.cursor = "day".to_owned();
+                themes.dark_cursor = "night".to_owned();
+            })
+            .expect("the themes written");
+        wait_until("the light style's", || shown("paper", "day"));
+        portal.set("org.gnome.desktop.interface", "color-scheme", "prefer-dark");
+        wait_until("the dark style's", || shown("paper-dark", "night"));
+        (portal.session.config())
+            .update::<Themes>(|themes| "plain".clone_into(&mut themes.gtk))
+            .expect("the themes written");
+        wait_until("no dark variant", || shown("plain", "night"));
     }
 
     fn set_device(session: &Session, device_type: DeviceType) {

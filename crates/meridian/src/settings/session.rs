@@ -217,9 +217,6 @@ impl Store {
                 &[
                     "color-scheme",
                     "enable-animations",
-                    "icon-theme",
-                    "cursor-theme",
-                    "cursor-size",
                 ],
             ),
             a11y: open(A11Y, &["reduced-motion"]),
@@ -295,10 +292,13 @@ impl Store {
         }
         if let Some(interface) = &self.interface {
             look.dark = interface.string("color-scheme") == "prefer-dark";
-            look.icon_theme = interface.string("icon-theme").into();
-            look.cursor_theme = interface.string("cursor-theme").into();
-            look.cursor_size = u32::try_from(interface.int("cursor-size")).unwrap_or_default();
             desktop.animations.enabled = interface.boolean("enable-animations");
+        }
+        if let Some(config) = &self.config {
+            let themes = config.get::<meridian_config::groups::Themes>();
+            look.cursor_theme = themes.cursor_of(look.dark).into();
+            look.cursor_size = themes.cursor_size;
+            look.icon_theme = themes.icons;
         }
         if let Some(a11y) = &self.a11y {
             desktop.animations.reduced = reduces_motion(&a11y.value("reduced-motion"));

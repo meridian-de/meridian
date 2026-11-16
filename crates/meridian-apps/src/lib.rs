@@ -80,14 +80,9 @@ fn icon_file(icon: &gio::Icon) -> Option<PathBuf> {
 
 /// The icon theme the session has.
 pub fn theme_name() -> String {
-    const INTERFACE: &str = "org.gnome.desktop.interface";
-    gio::SettingsSchemaSource::default()
-        .and_then(|schemas| schemas.lookup(INTERFACE, true))
-        .filter(|schema| schema.has_key("icon-theme"))
-        .map_or_else(
-            || "Adwaita".to_owned(),
-            |_| gio::Settings::new(INTERFACE).string("icon-theme").into(),
-        )
+    meridian_config::Store::desktop()
+        .get::<meridian_config::groups::Themes>()
+        .icons
 }
 
 fn write(folder: &Path, file: &str, name: &str, icon: Option<&Path>) -> std::io::Result<()> {

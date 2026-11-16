@@ -30,7 +30,6 @@ use super::{
 use crate::{
     apps::Face,
     config,
-    motion::has_key,
     program::{Picked, described_menu},
 };
 
@@ -410,14 +409,7 @@ impl Bars {
             return;
         };
         let (service, path, known) = (item.service.clone(), item.path.clone(), item.app.clone());
-        let theme = self
-            .interface
-            .as_ref()
-            .filter(|interface| has_key(interface, "icon-theme"))
-            .map_or_else(
-                || "Adwaita".to_owned(),
-                |interface| interface.string("icon-theme").into(),
-            );
+        let theme = config::get::<groups::Themes>().icons;
         let (told, key) = (self.sender.clone(), key.to_owned());
         glib::spawn_future_local(async move {
             let app = match known {

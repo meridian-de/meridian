@@ -12,13 +12,11 @@ mod color_picker;
 mod config;
 mod control_center;
 mod cover;
-mod cursor;
 mod dock;
 mod edge;
 mod emoji_picker;
 mod graph;
 mod gtk_loupe;
-mod gtk_theme;
 mod kept_settings;
 mod low_battery;
 mod mobile;
@@ -134,8 +132,6 @@ struct Started {
     _search: Rc<SearchCard>,
     _dark_style_hours: Option<Rc<Schedule>>,
     _accent: Option<Rc<Accent>>,
-    _cursor: Option<Rc<cursor::Cursor>>,
-    _gtk_theme: Option<Rc<gtk_theme::GtkTheme>>,
     _window_buttons: Option<Rc<window_buttons::WindowButtons>>,
     _sounds: Rc<sounds::Changes>,
     _low_battery: Rc<low_battery::LowBattery>,
@@ -209,8 +205,6 @@ fn main() -> glib::ExitCode {
             _search: SearchCard::install(&shell, application),
             _dark_style_hours: dark_style_hours(),
             _accent: Accent::follow(),
-            _cursor: cursor::Cursor::follow(),
-            _gtk_theme: gtk_theme::GtkTheme::follow(),
             _window_buttons: window_buttons::WindowButtons::follow(&shell),
             _sounds: sounds::Changes::follow(),
             _low_battery: low_battery::LowBattery::follow(),
