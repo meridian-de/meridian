@@ -178,10 +178,13 @@ fn the_administrators_defaults_and_locks_apply() {
             .contains("icon-size = 48"),
         "48 differs from the administrator's default"
     );
+    assert!(store.is_locked::<Dock>(|dock| dock.position = Position::Bottom));
     assert!(matches!(
         store.update::<Dock>(|dock| dock.position = Position::Bottom),
         Err(Error::Locked { .. })
     ));
+    assert!(!store.is_locked::<Dock>(|dock| dock.icon_size = 64));
+    assert!(!store.is_locked::<Dock>(|dock| dock.position = Position::Left));
 }
 
 #[test]

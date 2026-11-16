@@ -211,6 +211,22 @@ impl Store {
         Read { value, faults }
     }
 
+    /// Whether `change` would change a key of group `G` the administrator
+    /// locked, which `update` refuses.
+    pub fn is_locked<G: Group>(&self, change: impl FnOnce(&mut G)) -> bool {
+        let was = self.read::<G>().value;
+        let mut now = was.clone();
+        change(&mut now);
+        let locked = self.locked(G::NAME);
+        changed_keys(&table_of(&was), &table_of(&now)).any(|key| locked.contains_key(key))
+    }
+
+    fn locked(&self, name: &str) -> Table {
+        layer(&self.locked_file(name), &mut Vec::new())
+            .map(|layer| layer.table)
+            .unwrap_or_default()
+    }
+
     /// Changes group `G` as `change` does, writing only the keys whose
     /// values differ, and taking out of the file those back at their
     /// defaults. Gives the group as written.
@@ -228,20 +244,14 @@ impl Store {
         }
         let (was_table, now_table) = (table_of(&was), table_of(&now));
         let defaults = self.defaults::<G>();
-        let locked = layer(&self.locked_file(G::NAME), &mut Vec::new())
-            .map(|layer| layer.table)
-            .unwrap_or_default();
+        let locked = self.locked(G::NAME);
         let encoded = toml_edit::ser::to_document(&now).map_err(|error| Error::Encode {
             group: G::NAME.to_owned(),
             message: error.to_string(),
         })?;
         let path = self.file(G::NAME);
         let mut document = self.document(G::NAME)?;
-        let keys: BTreeSet<&String> = was_table.keys().chain(now_table.keys()).collect();
-        let changed = keys
-            .into_iter()
-            .filter(|key| was_table.get(*key) != now_table.get(*key));
-        for key in changed {
+        for key in changed_keys(&was_table, &now_table) {
             if locked.contains_key(key) {
                 return Err(Error::Locked {
                     group: G::NAME.to_owned(),
@@ -374,6 +384,12 @@ impl Store {
         fs::create_dir_all(&self.config).map_err(io_error(&self.config))?;
         Watcher::new(&self.config, &self.system).map_err(io_error(&self.config))
     }
+}
+
+fn changed_keys<'a>(was: &'a Table, now: &'a Table) -> impl Iterator<Item = &'a String> {
+    let keys: BTreeSet<&String> = was.keys().chain(now.keys()).collect();
+    keys.into_iter()
+        .filter(|key| was.get(*key) != now.get(*key))
 }
 
 fn as_written(item: toml_edit::Item) -> toml_edit::Item {

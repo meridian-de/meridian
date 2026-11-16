@@ -3,8 +3,10 @@
 use std::rc::Rc;
 
 use meridian_config::{Group, Store, groups::DeviceSettings};
+use meridian_i18n::gettext;
 use meridian_toolkit::{
-    Sender, Steps, View, Widget, WidgetLayout, combo_row, list_row, slider, spin_row, switch_row,
+    Sender, Steps, View, Widget, WidgetInput, WidgetLayout, combo_row, list_row, slider, spin_row,
+    switch_row,
 };
 
 use crate::window::{Message, Ui};
@@ -42,6 +44,20 @@ pub fn changing<G: Group>(change: impl Fn(&mut G) + 'static) -> Message {
     Message::Choose(Rc::new(move || self::change::<G>(&change)))
 }
 
+/// Whether the administrator locked what `change` changes in group `G`, so
+/// that a row over it cannot change it.
+fn locked<G: Group>(change: impl FnOnce(&mut G)) -> bool {
+    store().is_locked(change)
+}
+
+fn subtitle_of(locked: bool, subtitle: impl Into<String>) -> String {
+    if locked {
+        gettext("Set by the administrator")
+    } else {
+        subtitle.into()
+    }
+}
+
 /// A switch row over the flag `field` of group `G`, flipping it as it is
 /// pressed; `key` names the row on its page.
 pub fn switch<G: Group>(
@@ -51,9 +67,11 @@ pub fn switch<G: Group>(
     subtitle: impl Into<String>,
 ) -> View<Message> {
     let on = *field(&mut get::<G>());
+    let locked = locked::<G>(|group| *field(group) = !on);
     switch_row(title, on, changing::<G>(move |group| *field(group) = !on))
-        .subtitle(subtitle)
+        .subtitle(subtitle_of(locked, subtitle))
         .key(key)
+        .enabled(!locked)
         .into()
 }
 
@@ -65,8 +83,9 @@ pub fn spin<G: Group>(
     subtitle: impl Into<String>,
     steps: Steps,
 ) -> View<Message> {
-    let value = f64::from(*field(&mut get::<G>()));
-    spin_row(title, value, steps, move |value| {
+    let set = *field(&mut get::<G>());
+    let locked = locked::<G>(|group| *field(group) = set.wrapping_add(1));
+    spin_row(title, f64::from(set), steps, move |value| {
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -75,8 +94,9 @@ pub fn spin<G: Group>(
         let value = value.round().max(0.0) as u32;
         changing::<G>(move |group| *field(group) = value)
     })
-    .subtitle(subtitle)
+    .subtitle(subtitle_of(locked, subtitle))
     .key(key)
+    .enabled(!locked)
     .into()
 }
 
@@ -123,7 +143,15 @@ pub fn scale<G: Group, T: Number>(
     title: impl Into<String>,
     (lower, upper): (f64, f64),
 ) -> View<Message> {
-    let value = (ui.sliding(key)).unwrap_or_else(|| field(&mut get::<G>()).to_f64());
+    let set = field(&mut get::<G>()).to_f64();
+    // The farther end, which is never the value set.
+    let other = T::from_f64(if set - lower < upper - set {
+        upper
+    } else {
+        lower
+    });
+    let locked = locked::<G>(|group| *field(group) = other);
+    let value = (ui.sliding(key)).unwrap_or(set);
     #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
     let share = ((value - lower) / (upper - lower)) as f32;
     list_row(title)
@@ -139,7 +167,9 @@ pub fn scale<G: Group, T: Number>(
             }
         })
         .min_size(SCALE, 0.0)])
+        .subtitle(subtitle_of(locked, ""))
         .key(key)
+        .enabled(!locked)
         .into()
 }
 
@@ -177,6 +207,8 @@ pub fn choices<G: Group, T: PartialEq + Clone + 'static>(
 ) -> View<Message> {
     let chosen = field(&mut get::<G>()).clone();
     let (values, labels): (Vec<T>, Vec<String>) = choices.into_iter().unzip();
+    let locked = (values.iter().find(|value| **value != chosen).cloned())
+        .is_some_and(|other| locked::<G>(|group| *field(group) = other));
     let at = values
         .iter()
         .position(|value| *value == chosen)
@@ -186,7 +218,8 @@ pub fn choices<G: Group, T: PartialEq + Clone + 'static>(
         let value = values[at].clone();
         changing::<G>(move |group| *field(group) = value.clone())
     })
-    .subtitle(subtitle)
+    .subtitle(subtitle_of(locked, subtitle))
     .key(key)
+    .enabled(!locked)
     .into()
 }
