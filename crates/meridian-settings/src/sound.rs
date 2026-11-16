@@ -921,7 +921,6 @@ impl Page for Sound {
         groups.extend(self.vibration_group(ui));
         if let Some(sound) = &self.sound {
             let mut rows = vec![spin(
-                ui,
                 sound,
                 "volume-step",
                 gettext("Volume Step"),

@@ -290,10 +290,10 @@ impl Page for Displays {
             );
         }
         for head in &heads {
-            groups.push(self.head_group(ui, head, head.enabled && enabled == 1));
+            groups.push(self.head_group(head, head.enabled && enabled == 1));
         }
         if let Some(settings) = &self.settings {
-            groups.push(brightness_group(ui, settings));
+            groups.push(brightness_group(settings));
             groups.push(night_light_group(ui, settings));
         }
         sections(groups).into()
@@ -361,7 +361,7 @@ impl Displays {
         clippy::too_many_lines,
         reason = "a row for each of a display's settings"
     )]
-    fn head_group(&self, ui: &Ui, head: &Head, only_enabled: bool) -> View<Shown> {
+    fn head_group(&self, head: &Head, only_enabled: bool) -> View<Shown> {
         let name = head.name.clone();
         let change = {
             let name = name.clone();
@@ -487,7 +487,6 @@ impl Displays {
             && head.hdr
         {
             rows.push(crate::rows::spin(
-                ui,
                 settings,
                 SDR_BRIGHTNESS,
                 gettext("SDR Brightness"),
@@ -495,34 +494,24 @@ impl Displays {
                 Steps::new(80.0, 480.0, 10.0),
             ));
             if let Some(peak) = head.hdr_peak {
-                let id = format!("display:{name}:peak");
-                let text = ui
-                    .draft(&id)
-                    .map_or_else(|| peak.drawn.to_string(), str::to_owned);
-                let (typed, set) = (id.clone(), name.clone());
+                let set = name.clone();
                 rows.push(
                     spin_row(
                         gettext("Peak Brightness"),
-                        if peak.from_edid {
-                            gettext_f(
-                                "Brightest HDR is drawn, in cd/m²; the display says {peak}",
-                                &[("peak", &peak.default.to_string())],
-                            )
-                        } else {
-                            gettext("Brightest HDR is drawn, in cd/m²; the display does not say")
-                        },
-                        &text,
                         f64::from(peak.drawn),
                         Steps::new(100.0, 10_000.0, 10.0),
-                        move |text| Shown::Draft(typed.clone(), text),
-                        move |value| {
-                            Shown::Both(Rc::from([
-                                Shown::Undraft(id.clone()),
-                                told(Message::Peak(set.clone(), value)),
-                            ]))
-                        },
+                        move |value| told(Message::Peak(set.clone(), value)),
                     )
-                    .key("peak"),
+                    .subtitle(if peak.from_edid {
+                        gettext_f(
+                            "Brightest HDR is drawn, in cd/m²; the display says {peak}",
+                            &[("peak", &peak.default.to_string())],
+                        )
+                    } else {
+                        gettext("Brightest HDR is drawn, in cd/m²; the display does not say")
+                    })
+                    .key("peak")
+                    .into(),
                 );
             }
         }
@@ -766,12 +755,9 @@ impl Displays {
     }
 }
 
-fn brightness_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
+fn brightness_group(settings: &gio::Settings) -> View<Shown> {
     // Kept from 0 to 1, shown in percent.
     let lowest = settings.double(LOWEST_BRIGHTNESS) * 100.0;
-    let text = ui
-        .draft(LOWEST_BRIGHTNESS)
-        .map_or_else(|| format!("{lowest:.0}"), str::to_owned);
     let written = settings.clone();
     group(
         gettext("Brightness"),
@@ -791,11 +777,8 @@ fn brightness_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
             ),
             spin_row(
                 gettext("Lowest Brightness"),
-                gettext("In percent; sliders and keys stop there"),
-                &text,
                 lowest,
                 Steps::new(0.0, 50.0, 5.0),
-                |text| Shown::Draft(LOWEST_BRIGHTNESS.to_owned(), text),
                 move |value| {
                     Shown::Write(
                         written.clone(),
@@ -804,7 +787,9 @@ fn brightness_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
                     )
                 },
             )
-            .key(LOWEST_BRIGHTNESS),
+            .subtitle(gettext("In percent; sliders and keys stop there"))
+            .key(LOWEST_BRIGHTNESS)
+            .into(),
         ],
     )
     .key("brightness")
@@ -837,15 +822,8 @@ fn night_light_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
             ("night-light-to", gettext("To"), gettext("The hour it ends")),
         ] {
             rows.push(
-                crate::rows::spin(
-                    ui,
-                    settings,
-                    key,
-                    title,
-                    subtitle,
-                    Steps::new(0.0, 23.0, 1.0),
-                )
-                .enabled(on),
+                crate::rows::spin(settings, key, title, subtitle, Steps::new(0.0, 23.0, 1.0))
+                    .enabled(on),
             );
         }
     }

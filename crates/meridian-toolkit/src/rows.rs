@@ -1,6 +1,8 @@
 //! The rows a card list is made of: a field under its title, a switch,
 //! a choice among a few.
 
+use std::rc::Rc;
+
 use crate::i18n::gettext;
 use meridian_canvas::Point;
 use meridian_style::{DIM, DISABLED, Scheme, Tier};
@@ -49,16 +51,6 @@ pub(crate) const MENU_PADDING: f32 = 6.0;
 pub(crate) const MENU_ROW: f32 = 37.0;
 pub(crate) const MENU_ROW_SIDES: f32 = 12.0;
 pub(crate) const MENU_ROW_RADIUS: f32 = 6.0;
-
-#[track_caller]
-fn line<M>(content: View<M>, pressed: Option<M>) -> View<M> {
-    let line = crate::overlay(Vec::<View<M>>::new());
-    let line = match pressed {
-        Some(pressed) => line.on_press(pressed),
-        None => line,
-    };
-    fill_line(line, content)
-}
 
 fn fill_line<M>(mut line: View<M>, content: View<M>) -> View<M> {
     line.kind = Kind::Overlay(vec![content.min_size(0.0, ROW).margin(Insets {
@@ -824,65 +816,151 @@ impl Steps {
     }
 }
 
-/// A row with its `title`, its `subtitle` unless empty, and a number:
-/// `text` in a field, typed in telling `edited`, then a button down and a
-/// button up a step. What is typed is read as Enter is pressed or the
-/// field is left, `set` told the number within `steps`, as it is told the
-/// number a button gives.
-#[track_caller]
-pub fn spin_row<M: Clone + 'static>(
-    title: impl Into<String>,
-    subtitle: impl Into<String>,
-    text: &str,
+/// A row with a number, from [`spin_row`]: its title, a subtitle under
+/// it, the number in a field, then a button down and a button up a step.
+/// What is typed stays in the field until Enter is pressed or the field is
+/// left, when it is read within its steps.
+#[must_use]
+pub struct SpinRow<M> {
+    line: View<M>,
+    title: String,
+    subtitle: String,
+    number: Number<M>,
+}
+
+struct Number<M> {
+    text: String,
     value: f64,
     steps: Steps,
-    edited: impl Fn(String) -> M + 'static,
-    set: impl Fn(f64) -> M + 'static,
-) -> View<M> {
-    let (title, subtitle) = (title.into(), subtitle.into());
-    let typed = text
-        .trim()
-        .parse::<f64>()
-        .map_or(value, |typed| steps.within(typed));
-    let read = set(typed);
-    let left = read.clone();
-    let field = entry(text)
-        .accessible_name(title.clone())
-        .accessible_description(subtitle.clone())
-        .numeric()
-        .centered()
-        .max_width(SPIN_FIELD)
-        .on_input(edited)
-        .on_submit(read)
-        .on_focus(move |_| left.clone())
-        .align(Align::End, Align::Center)
-        .key("field");
-    let button = |name: &str, to: f64, can: bool| {
+    set: Rc<dyn Fn(f64) -> M>,
+}
+
+impl<M: 'static> Number<M> {
+    fn new(value: f64, steps: Steps, set: impl Fn(f64) -> M + 'static) -> Self {
+        let text = if value.fract() == 0.0 {
+            format!("{value:.0}")
+        } else {
+            value.to_string()
+        };
+        Self {
+            text,
+            value,
+            steps,
+            set: Rc::new(set),
+        }
+    }
+
+    fn field(&self, field: crate::widgets::Entry<M>) -> View<M> {
+        let (value, steps, set) = (self.value, self.steps, Rc::clone(&self.set));
+        View::from(field.numeric()).on_read(move |typed| {
+            let typed = steps.within(typed.trim().parse::<f64>().ok()?);
+            #[expect(
+                clippy::float_cmp,
+                reason = "the number shown, read back unchanged, is the same number"
+            )]
+            let changed = typed != value;
+            changed.then(|| set(typed))
+        })
+    }
+
+    fn step(&self, name: &str, by: f64) -> View<M> {
+        let can = if by < 0.0 {
+            self.steps.can_lower(self.value)
+        } else {
+            self.steps.can_raise(self.value)
+        };
         crate::overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
             .accessible_name(step_name(name))
-            .min_size(SPIN_BUTTON, SPIN_BUTTON)
-            .radius(SPIN_BUTTON / 2.0)
-            .align(Align::Center, Align::Center)
-            .background(Paint::Foreground(0.1))
-            .hover_background(Paint::Foreground(0.15))
-            .pressed_background(Paint::Foreground(0.3))
-            .on_press(set(steps.within(to)))
+            .on_press((self.set)(
+                self.steps.within(self.value + by * self.steps.step),
+            ))
             .enabled(can)
             .opacity(if can { 1.0 } else { DISABLED })
             .key(name.to_owned())
-    };
-    let content = crate::row![
-        titles(title, subtitle),
-        field,
-        button(
-            "list-remove-symbolic",
-            value - steps.step,
-            value > steps.lower,
-        ),
-        button("list-add-symbolic", value + steps.step, value < steps.upper),
-    ]
-    .spacing(SPIN_SPACING);
-    line(content.into(), None).focus_within()
+    }
+}
+
+/// A row titled `title` with `value` kept within `steps`, telling `set`
+/// with each number it is set to.
+#[track_caller]
+pub fn spin_row<M: 'static>(
+    title: impl Into<String>,
+    value: f64,
+    steps: Steps,
+    set: impl Fn(f64) -> M + 'static,
+) -> SpinRow<M> {
+    SpinRow {
+        line: crate::overlay(Vec::<View<M>>::new()),
+        title: title.into(),
+        subtitle: String::new(),
+        number: Number::new(value, steps, set),
+    }
+}
+
+impl<M> SpinRow<M> {
+    /// Its subtitle, under its title; none while empty.
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = subtitle.into();
+        self
+    }
+
+    /// Its number written as `text`, in place of in plain digits.
+    pub fn shown_as(mut self, text: impl Into<String>) -> Self {
+        self.number.text = text.into();
+        self
+    }
+}
+
+impl<M: 'static> From<SpinRow<M>> for View<M> {
+    fn from(spin_row: SpinRow<M>) -> Self {
+        let SpinRow {
+            line,
+            title,
+            subtitle,
+            number,
+        } = spin_row;
+        let field = number
+            .field(
+                entry(&number.text)
+                    .accessible_name(title.clone())
+                    .accessible_description(subtitle.clone())
+                    .centered()
+                    .max_width(SPIN_FIELD),
+            )
+            .align(Align::End, Align::Center)
+            .key("field");
+        let step = |name: &str, by: f64| {
+            number
+                .step(name, by)
+                .min_size(SPIN_BUTTON, SPIN_BUTTON)
+                .radius(SPIN_BUTTON / 2.0)
+                .align(Align::Center, Align::Center)
+                .background(Paint::Foreground(0.1))
+                .hover_background(Paint::Foreground(0.15))
+                .pressed_background(Paint::Foreground(0.3))
+        };
+        let content = crate::row![
+            titles(title, subtitle),
+            field,
+            step("list-remove-symbolic", -1.0),
+            step("list-add-symbolic", 1.0),
+        ]
+        .spacing(SPIN_SPACING);
+        fill_line(line, content.into()).focus_within()
+    }
+}
+
+impl<M: 'static> IntoView<M> for SpinRow<M> {}
+
+impl<M: 'static> Widget for SpinRow<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            line: change(self.line),
+            ..self
+        }
+    }
 }
 
 fn step_name(icon: &str) -> String {
@@ -898,74 +976,92 @@ pub(crate) const SPIN_BUTTON_RADIUS: f32 = 9.0;
 pub(crate) const SPIN_BUTTON_STEP: f32 = 32.0;
 pub(crate) const SPIN_BUTTON_TEXT: f32 = 9.0;
 
-/// A number in a field, `text`, with a button down and a button up a step
-/// after it, all on one pill: typed in, it tells `edited`, and once Enter
-/// is pressed or it is left, `set` with the number read within `steps`,
-/// as the buttons do with theirs.
+/// A number in a field with a button down and a button up a step after
+/// it, all on one pill, from [`spin_button`]. What is typed stays in the
+/// field until Enter is pressed or the field is left, when it is read
+/// within its steps.
+#[must_use]
+pub struct SpinButton<M> {
+    pill: View<M>,
+    number: Number<M>,
+}
+
+/// A spin button with `value` kept within `steps`, telling `set` with each
+/// number it is set to.
 #[track_caller]
-pub fn spin_button<M: Clone + 'static>(
-    text: &str,
+pub fn spin_button<M: 'static>(
     value: f64,
     steps: Steps,
-    edited: impl Fn(String) -> M + 'static,
     set: impl Fn(f64) -> M + 'static,
-) -> View<M> {
-    let typed = text
-        .trim()
-        .parse::<f64>()
-        .map_or(value, |typed| steps.within(typed));
-    let read = set(typed);
-    let left = read.clone();
-    let field = entry(text)
-        .numeric()
-        .max_width(FIELD_WIDTH.0)
-        .on_input(edited)
-        .on_submit(read)
-        .on_focus(move |_| left.clone())
-        .align(Align::Start, Align::Center)
-        .margin(Insets {
-            left: SPIN_BUTTON_TEXT,
-            ..Insets::default()
-        })
-        .key("field");
-    let line = |at: &str| {
-        empty()
-            .min_size(1.0, 0.0)
+) -> SpinButton<M> {
+    SpinButton {
+        pill: crate::row(Vec::<View<M>>::new())
+            .min_size(0.0, SPIN_BUTTON_HEIGHT)
+            .radius(SPIN_BUTTON_RADIUS)
+            .clip()
             .background(Paint::Foreground(0.1))
-            .key(("line", at.to_owned()))
-    };
-    let button = |name: &str, to: f64, can: bool| {
-        crate::overlay![icon(name, 16.0).align(Align::Center, Align::Center)]
-            .accessible_name(step_name(name))
-            .min_size(SPIN_BUTTON_STEP, 0.0)
-            .hover_background(Paint::Foreground(0.05))
-            .pressed_background(Paint::Foreground(0.15))
-            .on_press(set(steps.within(to)))
-            .enabled(can)
-            .opacity(if can { 1.0 } else { DISABLED })
-            .key(name.to_owned())
-    };
-    crate::row![
-        field,
-        line("down"),
-        button(
-            "list-remove-symbolic",
-            value - steps.step,
-            steps.can_lower(value),
-        ),
-        line("up"),
-        button(
-            "list-add-symbolic",
-            value + steps.step,
-            steps.can_raise(value),
-        ),
-    ]
-    .min_size(0.0, SPIN_BUTTON_HEIGHT)
-    .radius(SPIN_BUTTON_RADIUS)
-    .clip()
-    .background(Paint::Foreground(0.1))
-    .focus_within()
-    .into()
+            .focus_within()
+            .into(),
+        number: Number::new(value, steps, set),
+    }
+}
+
+impl<M> SpinButton<M> {
+    /// Its number written as `text`, in place of in plain digits.
+    pub fn shown_as(mut self, text: impl Into<String>) -> Self {
+        self.number.text = text.into();
+        self
+    }
+}
+
+impl<M: 'static> From<SpinButton<M>> for View<M> {
+    fn from(spin_button: SpinButton<M>) -> Self {
+        let SpinButton { mut pill, number } = spin_button;
+        let field = number
+            .field(entry(&number.text).max_width(FIELD_WIDTH.0))
+            .align(Align::Start, Align::Center)
+            .margin(Insets {
+                left: SPIN_BUTTON_TEXT,
+                ..Insets::default()
+            })
+            .key("field");
+        let line = |at: &str| {
+            empty()
+                .min_size(1.0, 0.0)
+                .background(Paint::Foreground(0.1))
+                .key(("line", at.to_owned()))
+        };
+        let step = |name: &str, by: f64| {
+            number
+                .step(name, by)
+                .min_size(SPIN_BUTTON_STEP, 0.0)
+                .hover_background(Paint::Foreground(0.05))
+                .pressed_background(Paint::Foreground(0.15))
+        };
+        if let Kind::Boxed(boxed) = &mut pill.kind {
+            boxed.children = vec![
+                field,
+                line("down"),
+                step("list-remove-symbolic", -1.0),
+                line("up"),
+                step("list-add-symbolic", 1.0),
+            ];
+        }
+        pill
+    }
+}
+
+impl<M: 'static> IntoView<M> for SpinButton<M> {}
+
+impl<M: 'static> Widget for SpinButton<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            pill: change(self.pill),
+            ..self
+        }
+    }
 }
 
 /// A row over rows of its own, from [`expander_row`]: its title, a
@@ -1216,13 +1312,11 @@ mod tests {
     fn a_spin_rows_buttons_are_round_in_a_row_of_two_lines() {
         let row = spin_row(
             "Room Between Tiled Windows",
-            "In pixels",
-            "8",
             8.0,
             Steps::new(0.0, 48.0, 1.0),
             |_| (),
-            |_| (),
-        );
+        )
+        .subtitle("In pixels");
         let node = drawn(row, 600.0, 200.0);
         for name in ["list-remove-symbolic", "list-add-symbolic"] {
             let button = keyed(&node, Key::of(name)).expect(name);

@@ -2,6 +2,8 @@
 //! then the views it is in, moved by Tab and by presses; Enter and Space
 //! press it, and a text field with it is typed in.
 
+use std::ops::ControlFlow;
+
 use meridian_canvas::NodeId;
 use meridian_text::Typesetter;
 
@@ -134,19 +136,9 @@ impl Focus {
         }
         let focused = self.node.filter(|_| !path.is_empty());
         if let Some(id) = focused
-            && let Some((node, _)) = find_mut(root, id, Frame::SURFACE)
-            && let Shown::Entry(field) = &mut node.shown
+            && let ControlFlow::Break(clip) = field_key(root, id, keystroke, typesetter, told)
         {
-            let struck = field.key(keystroke, typesetter);
-            if matches!(struck, Struck::Changed | Struck::Copy { cut: true, .. }) {
-                edited(&node.handlers, &field.text, told);
-            }
-            match struck {
-                Struck::Passed => {}
-                Struck::Moved | Struck::Changed => return None,
-                Struck::Paste => return Some(Clip::Paste(id)),
-                Struck::Copy { text, .. } => return Some(Clip::Copy(text)),
-            }
+            return clip;
         }
         let mut path = Vec::new();
         if let Some(id) = focused {
@@ -414,16 +406,18 @@ impl Focus {
             holding(root, id, &mut path);
         }
         for node in path {
-            if let (Some(focused), Some(id)) = (&node.handlers.focus, id_of(node)) {
+            let reads = node.handlers.focus.is_some() || node.handlers.read.is_some();
+            if let Some(id) = id_of(node).filter(|_| reads) {
                 within.push(id);
                 if !self.within.contains(&id) {
-                    came.push(focused(true));
+                    came.extend(node.handlers.focus.as_ref().map(|focused| focused(true)));
                 }
             }
         }
         for &id in self.within.iter().filter(|id| !within.contains(id)) {
             if let Some((node, _)) = find_mut(root, id, Frame::SURFACE) {
                 told.extend(node.handlers.focus.as_ref().map(|focused| focused(false)));
+                told.extend(node.read_field());
             }
         }
         told.append(&mut came);
@@ -468,6 +462,40 @@ fn take_asked<M>(node: &mut Node<M>, asked: &mut Option<NodeId>) {
         }
     }
     node.sum();
+}
+
+fn field_key<M>(
+    root: &mut Node<M>,
+    id: NodeId,
+    keystroke: &Keystroke,
+    typesetter: &mut Typesetter,
+    told: &mut Vec<M>,
+) -> ControlFlow<Option<Clip>> {
+    let Some((node, _)) = find_mut(root, id, Frame::SURFACE) else {
+        return ControlFlow::Continue(());
+    };
+    let Shown::Entry(field) = &mut node.shown else {
+        return ControlFlow::Continue(());
+    };
+    let struck = field.key(keystroke, typesetter);
+    if matches!(struck, Struck::Changed | Struck::Copy { cut: true, .. }) {
+        edited(&node.handlers, &field.text, told);
+    }
+    let entered = keystroke.pressed
+        && matches!(
+            keystroke.keysym,
+            Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter
+        );
+    ControlFlow::Break(match struck {
+        Struck::Passed if entered && node.handlers.read.is_some() => {
+            told.extend(node.read_field());
+            None
+        }
+        Struck::Passed => return ControlFlow::Continue(()),
+        Struck::Moved | Struck::Changed => None,
+        Struck::Paste => Some(Clip::Paste(id)),
+        Struck::Copy { text, .. } => Some(Clip::Copy(text)),
+    })
 }
 
 fn edited<M>(handlers: &Handlers<M>, text: &Secret, told: &mut Vec<M>) {

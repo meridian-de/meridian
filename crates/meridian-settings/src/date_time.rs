@@ -503,22 +503,18 @@ fn time_dialog(chosen: &Chosen) -> View<Shown> {
         });
     }
     let time = row![
-        spin_button(
-            &format!("{:02}", chosen.hour),
-            chosen.hour,
-            Steps::new(0.0, 23.0, 1.0).wrapping(),
-            |_| Shown::Refresh,
-            |hour| Shown::DateTime(Message::Hour(hour)),
-        )
+        spin_button(chosen.hour, Steps::new(0.0, 23.0, 1.0).wrapping(), |hour| {
+            Shown::DateTime(Message::Hour(hour))
+        })
+        .shown_as(format!("{:02}", chosen.hour))
         .key("hour"),
         label(":").align(Align::Center, Align::Center),
         spin_button(
-            &format!("{:02}", chosen.minute),
             chosen.minute,
             Steps::new(0.0, 59.0, 1.0).wrapping(),
-            |_| Shown::Refresh,
-            |minute| Shown::DateTime(Message::Minute(minute)),
+            |minute| { Shown::DateTime(Message::Minute(minute)) }
         )
+        .shown_as(format!("{:02}", chosen.minute))
         .key("minute"),
     ]
     .spacing(6.0)

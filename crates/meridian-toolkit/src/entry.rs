@@ -101,6 +101,9 @@ pub(crate) struct Marks {
 
 pub(crate) struct Field {
     pub(crate) text: Secret,
+    described: Secret,
+    pub(crate) kept: bool,
+    pub(crate) awaits: bool,
     pub(crate) secret: bool,
     pub(crate) revealed: bool,
     pub(crate) placeholder: String,
@@ -129,6 +132,9 @@ impl Field {
     pub(crate) fn new(text: Secret, secret: bool, placeholder: String, font: Font) -> Self {
         let end = text.0.len();
         Self {
+            described: text.clone(),
+            kept: false,
+            awaits: false,
             text,
             secret,
             revealed: false,
@@ -160,19 +166,33 @@ impl Field {
             self.font = font;
             self.line = None;
         }
-        if text != self.text {
-            self.undos.clear();
-            self.redos.clear();
-            self.typing = false;
-            self.text = text;
-            self.anchor = self.text.0.len();
-            self.caret = self.anchor;
-            self.line = None;
-            self.reflowed = true;
+        let taken = if self.kept {
+            text != self.described || std::mem::take(&mut self.awaits)
+        } else {
+            text != self.text
+        };
+        self.described = text;
+        if taken {
+            self.revert();
         }
     }
 
+    pub(crate) fn revert(&mut self) {
+        if self.text == self.described {
+            return;
+        }
+        self.undos.clear();
+        self.redos.clear();
+        self.typing = false;
+        self.text = self.described.clone();
+        self.anchor = self.text.0.len();
+        self.caret = self.anchor;
+        self.line = None;
+        self.reflowed = true;
+    }
+
     pub(crate) fn redescribed(&mut self, new: &Self) -> bool {
+        self.kept = new.kept;
         self.describe(new.text.clone(), new.secret, new.revealed, new.font.clone());
         self.placeholder.clone_from(&new.placeholder);
         self.digits = new.digits;

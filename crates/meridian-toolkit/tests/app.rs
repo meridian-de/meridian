@@ -1694,6 +1694,101 @@ fn a_combo_rows_menu_on_a_window_opens_again_by_a_click_after_escape() {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+enum Spun {
+    Set(f64),
+    Poked,
+}
+
+#[derive(Default)]
+struct Spin {
+    value: f64,
+    told: Vec<f64>,
+    poked: bool,
+}
+
+impl Component for Spin {
+    type Message = Spun;
+
+    fn update(&mut self, told: Spun) {
+        match told {
+            Spun::Set(value) => {
+                self.value = value;
+                self.told.push(value);
+            }
+            Spun::Poked => self.poked = true,
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Spun>> {
+        vec![layer(
+            "spin",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            column![
+                empty()
+                    .min_size(20.0, 20.0)
+                    .background(if self.poked { GREEN } else { RED }),
+                meridian_toolkit::spin_row(
+                    "Copies",
+                    self.value,
+                    meridian_toolkit::Steps::new(1.0, 10.0, 1.0),
+                    Spun::Set,
+                )
+                .min_size(300.0, 0.0),
+            ],
+        )]
+    }
+}
+
+#[test]
+fn a_spin_row_keeps_what_is_typed_until_enter_or_leaving_reads_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Spin {
+                value: 3.0,
+                ..Spin::default()
+            });
+            let shows = |x, y, color: [u8; 3]| compositor.screenshot().pixel(x, y) == color;
+            run_until("the row", || shows(10, 10, [0xFF, 0, 0]));
+            let told = |values: &[f64]| app.with(|spin| spin.told == values);
+            let clear = || {
+                for _ in 0..3 {
+                    compositor.tap("BackSpace");
+                }
+            };
+            compositor.tap("Tab");
+            clear();
+            compositor.type_text("7");
+            // The view made again keeps what is typed.
+            app.sender().send(Spun::Poked);
+            run_until("the view made again", || shows(10, 10, [0, 0xFF, 0]));
+            compositor.tap("Return");
+            run_until("told what Enter read", || told(&[7.0]));
+
+            clear();
+            compositor.type_text("50");
+            compositor.tap("Return");
+            run_until("told it within its steps", || told(&[7.0, 10.0]));
+
+            clear();
+            compositor.type_text("4");
+            compositor.tap("Tab");
+            run_until("told what leaving read", || told(&[7.0, 10.0, 4.0]));
+            assert_eq!(app.with(|spin| spin.value), 4.0);
+        })
+        .unwrap();
+}
+
+#[derive(Debug, Clone, PartialEq)]
 enum Focusing {
     Open,
     Typed(u8, String),

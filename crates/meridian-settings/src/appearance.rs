@@ -524,8 +524,8 @@ impl Appearance {
                     expanded,
                     Shown::Expand(SCHEDULE.to_owned(), !expanded),
                     [
-                        list_row(gettext("From")).suffix(time(ui, appearance, "dark-style-from")),
-                        list_row(gettext("Until")).suffix(time(ui, appearance, "dark-style-until")),
+                        list_row(gettext("From")).suffix(time(appearance, "dark-style-from")),
+                        list_row(gettext("Until")).suffix(time(appearance, "dark-style-until")),
                     ],
                 )
                 .subtitle(subtitle)
@@ -955,7 +955,7 @@ impl Appearance {
         };
         let own = !appearance.boolean("window-border-default");
         let colors = |key, title: String| {
-            let row = gradient_row(ui, appearance, key, title);
+            let row = gradient_row(appearance, key, title);
             if own {
                 row
             } else {
@@ -975,7 +975,6 @@ impl Appearance {
                         String::new(),
                     ),
                     spin(
-                        ui,
                         appearance,
                         "window-border-width",
                         gettext("Width"),
@@ -1268,12 +1267,7 @@ impl Page for Appearance {
     }
 }
 
-fn gradient_row(
-    ui: &Ui,
-    settings: &gio::Settings,
-    key: &'static str,
-    title: String,
-) -> View<Shown> {
+fn gradient_row(settings: &gio::Settings, key: &'static str, title: String) -> View<Shown> {
     let (start, end, angle) = gradient(settings, key);
     let swatch = |text: &str, end: bool| {
         empty()
@@ -1293,16 +1287,10 @@ fn gradient_row(
             .align(Align::Center, Align::Center)
             .key(("swatch", end))
     };
-    let id = format!("{key}:angle");
-    let text = ui
-        .draft(&id)
-        .map_or_else(|| angle.to_string(), str::to_owned);
-    let (written, edited) = (settings.clone(), id.clone());
+    let written = settings.clone();
     let angle = spin_button(
-        &text,
         f64::from(angle),
         Steps::new(0.0, 359.0, 15.0).wrapping(),
-        move |text| Shown::Draft(edited.clone(), text),
         move |angle| {
             #[expect(
                 clippy::cast_possible_truncation,
@@ -1311,10 +1299,7 @@ fn gradient_row(
             )]
             let angle = angle.round() as u32;
             let (start, end, _) = gradient(&written, key);
-            Shown::Both(Rc::from([
-                Shown::Write(written.clone(), key, (start, end, angle).to_variant()),
-                Shown::Undraft(id.clone()),
-            ]))
+            Shown::Write(written.clone(), key, (start, end, angle).to_variant())
         },
     )
     .accessible_name(gettext("Angle"))

@@ -64,7 +64,6 @@ pub enum Message {
     /// An address book or calendar shown or hidden.
     ShowBook(String, bool),
     ShowCalendar(String, bool),
-    MailDaysTyped(String),
     MailDays(f64),
 }
 
@@ -141,7 +140,6 @@ struct OnlineAccounts {
     read: Rc<Read>,
     adding: Option<Form>,
     settings: Option<gio::Settings>,
-    mail_days_typed: Option<String>,
 }
 
 fn told(message: Message) -> Shown {
@@ -164,7 +162,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         read: Rc::default(),
         adding: None,
         settings: installed_settings(sender, "org.meridian.records"),
-        mail_days_typed: None,
     })
 }
 
@@ -569,9 +566,7 @@ impl Page for OnlineAccounts {
             Message::Read(read) => self.read = Rc::clone(read),
             Message::Changed => self.reread(),
             Message::Adding => self.adding = Some(Form::default()),
-            Message::MailDaysTyped(text) => self.mail_days_typed = Some(text.clone()),
             Message::MailDays(days) => {
-                self.mail_days_typed = None;
                 if let Some(settings) = &self.settings {
                     #[expect(
                         clippy::cast_possible_truncation,
@@ -677,13 +672,13 @@ impl Page for OnlineAccounts {
             let days = settings.uint(MAIL_DAYS);
             let kept = spin_row(
                 gettext("Days of Mail Kept Whole"),
-                gettext("To read without a network; older mail is fetched as it is opened"),
-                self.mail_days_typed.as_deref().unwrap_or(&days.to_string()),
                 f64::from(days),
                 Steps::new(0.0, MOST_MAIL_DAYS, 1.0),
-                |text| told(Message::MailDaysTyped(text)),
                 |days| told(Message::MailDays(days)),
             )
+            .subtitle(gettext(
+                "To read without a network; older mail is fetched as it is opened",
+            ))
             .key(MAIL_DAYS);
             groups.push(section(gettext("Mail")).rows([kept]).key("mail").into());
         }

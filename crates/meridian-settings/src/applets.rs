@@ -1529,26 +1529,16 @@ impl Applets {
             }
             SettingKind::Number(least, most) => {
                 let number = value.get::<i32>().unwrap_or(*least);
-                let shown = ui
-                    .draft(&id)
-                    .map_or_else(|| number.to_string(), str::to_owned);
-                let edited = id.clone();
-                spin_row(
+                View::from(spin_row(
                     setting.name.clone(),
-                    "",
-                    &shown,
                     f64::from(number),
                     Steps::new(f64::from(*least), f64::from(*most), 1.0),
-                    move |text| Shown::Draft(edited.clone(), text),
                     move |number| {
                         #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
                         let number = number.round() as i32;
-                        Shown::Both(Rc::from([
-                            set(number.to_variant()),
-                            Shown::Undraft(id.clone()),
-                        ]))
+                        set(number.to_variant())
                     },
-                )
+                ))
             }
             SettingKind::Choice(choices) => {
                 let names: Vec<String> = choices.iter().map(|(_, name)| name.clone()).collect();

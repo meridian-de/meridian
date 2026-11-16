@@ -972,6 +972,21 @@ impl<M> Node<M> {
         true
     }
 
+    pub(crate) fn read_field(&mut self) -> Option<M> {
+        let (Shown::Entry(field), Some(read)) = (&mut self.shown, &self.handlers.read) else {
+            return None;
+        };
+        let told = read(field.text.as_str());
+        // Told, it keeps what was read until the component describes what
+        // came of it, avoiding a one-frame flash of the previous value.
+        if told.is_some() {
+            field.awaits = true;
+        } else {
+            field.revert();
+        }
+        told
+    }
+
     pub(crate) fn popover_open_within(&self) -> bool {
         self.popover
             .as_ref()
@@ -1336,6 +1351,7 @@ fn split<M>(kind: Kind<M>) -> (Shown<M>, Vec<View<M>>) {
             field.digits = entry.digits;
             field.centred = entry.centred;
             field.lines = entry.lines;
+            field.kept = entry.kept;
             (Shown::Entry(Box::new(field)), Vec::new())
         }
         Kind::Empty => (Shown::Empty, Vec::new()),

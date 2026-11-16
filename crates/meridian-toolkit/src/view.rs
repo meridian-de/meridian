@@ -864,6 +864,7 @@ pub(crate) struct Entry {
     pub(crate) color: Option<Paint>,
     pub(crate) centred: bool,
     pub(crate) lines: bool,
+    pub(crate) kept: bool,
 }
 
 /// What points at a view.
@@ -1054,6 +1055,8 @@ pub(crate) type KeyReader<M> = Rc<dyn Fn(&Keystroke) -> Option<M>>;
 
 pub(crate) type Edited<M> = Rc<dyn Fn(&str) -> M>;
 
+pub(crate) type Read<M> = Rc<dyn Fn(&str) -> Option<M>>;
+
 pub(crate) type Focused<M> = Rc<dyn Fn(bool) -> M>;
 
 pub(crate) type Past<M> = (f32, Rc<dyn Fn(bool) -> M>);
@@ -1094,6 +1097,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) shortcuts: Vec<(String, M)>,
     pub(crate) input: Option<Edited<M>>,
     pub(crate) submit: Option<M>,
+    pub(crate) read: Option<Read<M>>,
     pub(crate) focusable: Option<bool>,
     pub(crate) autofocus: bool,
     pub(crate) modal: bool,
@@ -1155,6 +1159,7 @@ impl<M> Default for Handlers<M> {
             key: None,
             shortcuts: Vec::new(),
             input: None,
+            read: None,
             submit: None,
             focusable: None,
             autofocus: false,
@@ -1316,6 +1321,7 @@ pub fn entry<M>(text: &str) -> widgets::Entry<M> {
         color: None,
         centred: false,
         lines: false,
+        kept: false,
     })))
 }
 
@@ -1333,6 +1339,7 @@ pub fn password_entry<M>(text: &Secret) -> widgets::Entry<M> {
         color: None,
         centred: false,
         lines: false,
+        kept: false,
     })))
 }
 
@@ -1713,6 +1720,15 @@ impl<M> View<M> {
     #[must_use]
     pub(crate) fn on_secret_input(mut self, edited: impl Fn(Secret) -> M + 'static) -> Self {
         self.handlers.input = Some(Rc::new(move |text: &str| edited(Secret::from(text))));
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn on_read(mut self, read: impl Fn(&str) -> Option<M> + 'static) -> Self {
+        if let Kind::Entry(entry) = &mut self.kind {
+            entry.kept = true;
+        }
+        self.handlers.read = Some(Rc::new(read));
         self
     }
 

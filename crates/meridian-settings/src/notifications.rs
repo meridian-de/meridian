@@ -161,12 +161,8 @@ impl Page for Notifications {
                     expanded,
                     Message::Expand(SCHEDULE.to_owned(), !expanded),
                     [
-                        list_row(gettext("From")).suffix(time(ui, schedule, "do-not-disturb-from")),
-                        list_row(gettext("Until")).suffix(time(
-                            ui,
-                            schedule,
-                            "do-not-disturb-until",
-                        )),
+                        list_row(gettext("From")).suffix(time(schedule, "do-not-disturb-from")),
+                        list_row(gettext("Until")).suffix(time(schedule, "do-not-disturb-until")),
                     ],
                 )
                 .enable_switch(scheduled, enable)

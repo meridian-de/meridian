@@ -83,7 +83,7 @@ fn gaps_row(ui: &Ui, behaviour: &gio::Settings) -> View<Shown> {
             Shown::Expand(GAPS.to_owned(), true),
         ]))
     };
-    let room = |key, title: String| spin(ui, behaviour, key, title, "", Steps::new(1.0, 48.0, 1.0));
+    let room = |key, title: String| spin(behaviour, key, title, "", Steps::new(1.0, 48.0, 1.0));
     expander_row(
         gettext("Window Gaps"),
         expanded,

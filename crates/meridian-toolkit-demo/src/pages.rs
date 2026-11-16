@@ -108,13 +108,7 @@ impl Demo {
             .spacing(12.0),
             progress(paint::ACCENT, value),
             row![
-                spin_button(
-                    &self.spun.0,
-                    self.spun.1,
-                    Steps::new(0.0, 100.0, 1.0),
-                    Message::SpinTyped,
-                    Message::Spun,
-                ),
+                spin_button(self.spun, Steps::new(0.0, 100.0, 1.0), Message::Spun),
                 spinner().align(Align::End, Align::Center).expand_width(),
             ]
             .spacing(12.0),
@@ -143,19 +137,18 @@ impl Demo {
         ]);
         let colours: Vec<String> = COLOURS.iter().map(|&colour| colour.to_owned()).collect();
         let holding = card_list([
-            switch_row("A Switch", self.row_switched, Message::RowSwitched)
-                .subtitle("Turned on and off from anywhere on the row")
-                .into(),
+            View::from(
+                switch_row("A Switch", self.row_switched, Message::RowSwitched)
+                    .subtitle("Turned on and off from anywhere on the row"),
+            ),
             combo_row("Colour", &colours, self.combo, Message::Picked).into(),
             spin_row(
                 "Copies",
-                "",
-                &self.rows.0,
-                self.rows.1,
+                self.rows,
                 Steps::new(1.0, 10.0, 1.0),
-                Message::RowsTyped,
                 Message::Rows,
-            ),
+            )
+            .into(),
             expander_row(
                 "More",
                 self.expanded,

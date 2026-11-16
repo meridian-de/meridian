@@ -203,6 +203,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
             .map(|(accelerator, message)| (accelerator, told(message)))
             .collect(),
         input: handlers.input.map(|input| then(input, told)),
+        read: handlers.read.map(|read| maybe(read, told)),
         submit: message(handlers.submit),
         focusable: handlers.focusable,
         autofocus: handlers.autofocus,

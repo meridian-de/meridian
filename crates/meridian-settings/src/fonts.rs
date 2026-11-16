@@ -30,7 +30,6 @@ struct Picking {
     styles: Vec<String>,
     first_family: String,
     size: f64,
-    size_text: Option<String>,
     search: String,
 }
 
@@ -42,7 +41,6 @@ pub enum Message {
     Family(String),
     /// Picks the family and chooses it at once.
     ChooseFamily(String),
-    SizeText(String),
     Size(f64),
     Choose,
     Cancel,
@@ -125,7 +123,6 @@ impl Page for Fonts {
                     family,
                     styles,
                     size: size.and_then(|size| size.parse().ok()).unwrap_or(11.0),
-                    size_text: None,
                     search: String::new(),
                 });
                 self.read_families();
@@ -141,15 +138,9 @@ impl Page for Fonts {
                     picking.family.clone_from(family);
                 }
             }
-            Message::SizeText(text) => {
-                if let Some(picking) = &mut self.picking {
-                    picking.size_text = Some(text.clone());
-                }
-            }
             &Message::Size(size) => {
                 if let Some(picking) = &mut self.picking {
                     picking.size = size;
-                    picking.size_text = None;
                 }
             }
             Message::ChooseFamily(family) => {
@@ -163,7 +154,7 @@ impl Page for Fonts {
         }
     }
 
-    fn view(&self, ui: &Ui) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let mut fonts = Vec::new();
         if let Some(interface) = &self.interface {
             for (key, title) in [
@@ -210,7 +201,6 @@ impl Page for Fonts {
                             None,
                         ),
                         spin(
-                            ui,
                             interface,
                             "text-scaling-factor",
                             gettext("Scaling Factor"),
@@ -273,10 +263,7 @@ impl Page for Fonts {
             overlay![meridian_toolkit::spinner().align(Align::Center, Align::Center)]
                 .min_size(0.0, LIST_HEIGHT)
         };
-        let size_text = picking
-            .size_text
-            .clone()
-            .unwrap_or_else(|| format!("{}", picking.size.round()));
+        let size_text = format!("{}", picking.size.round());
         let content = column![
             search_entry(&picking.search, gettext("Search font name"), |text| {
                 Shown::Fonts(Message::Search(text))
@@ -284,15 +271,10 @@ impl Page for Fonts {
             .on_key(move |keystroke| picked_by_key(keystroke, &found, at))
             .key("search"),
             list.key("list"),
-            card_list([spin_row(
-                gettext("Size"),
-                "",
-                &size_text,
-                picking.size,
-                SIZES,
-                |text| Shown::Fonts(Message::SizeText(text)),
-                |size| Shown::Fonts(Message::Size(size)),
-            )])
+            card_list([spin_row(gettext("Size"), picking.size, SIZES, |size| {
+                Shown::Fonts(Message::Size(size))
+            })
+            .shown_as(size_text)])
             .key("size"),
             row![
                 button(gettext("Cancel"))

@@ -221,12 +221,6 @@ pub enum Number {
     Opacity,
 }
 
-impl Number {
-    fn id(self) -> String {
-        format!("rule:{self:?}")
-    }
-}
-
 /// A switch of the rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flag {
@@ -473,26 +467,13 @@ impl Page for Rules {
                 .key(format!("{field:?}"))
         };
         let number = |number: Number, title: String, subtitle: String, value: i32, steps: Steps| {
-            let id = number.id();
-            let text = ui
-                .draft(&id)
-                .map_or_else(|| value.to_string(), str::to_owned);
-            let edited = id.clone();
-            spin_row(
-                title,
-                subtitle,
-                &text,
-                f64::from(value),
-                steps,
-                move |text| Shown::Draft(edited.clone(), text),
-                move |value| {
-                    Shown::Both(Rc::from([
-                        Shown::WindowRules(Message::Set(number, value)),
-                        Shown::Undraft(id.clone()),
-                    ]))
-                },
+            View::from(
+                spin_row(title, f64::from(value), steps, move |value| {
+                    Shown::WindowRules(Message::Set(number, value))
+                })
+                .subtitle(subtitle)
+                .key(format!("{number:?}")),
             )
-            .key(format!("{number:?}"))
         };
         let flag = |flag: Flag, title: String, subtitle: String, on: bool| {
             switch_row(title, on, Shown::WindowRules(Message::Flip(flag)))

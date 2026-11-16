@@ -65,8 +65,7 @@ pub enum Field {
 
 #[derive(Clone)]
 pub enum Message {
-    /// The rows of a page typed, or set.
-    RowsTyped(String),
+    /// The rows of a page set.
     Rows(f64),
     /// A switch of the schema flipped, by its key.
     Flip(&'static str),
@@ -85,14 +84,12 @@ struct Editing {
 
 struct ControlCenter {
     settings: Option<gio::Settings>,
-    rows_typed: Option<String>,
     editing: Option<Editing>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(ControlCenter {
         settings: installed_settings(sender, "org.meridian.control-center"),
-        rows_typed: None,
         editing: None,
     })
 }
@@ -142,7 +139,7 @@ impl ControlCenter {
 }
 
 impl ControlCenter {
-    fn look(&self, settings: &gio::Settings) -> View<Shown> {
+    fn look(settings: &gio::Settings) -> View<Shown> {
         let flip = |key, title: String, subtitle: String| {
             switch_row(
                 title,
@@ -154,18 +151,16 @@ impl ControlCenter {
         };
         let rows_on_page = settings.int(ROWS);
         let look = [
-            spin_row(
-                gettext("Rows of Tiles"),
-                gettext("Tiles that do not fit go on to the next page"),
-                self.rows_typed
-                    .as_deref()
-                    .unwrap_or(&rows_on_page.to_string()),
-                f64::from(rows_on_page),
-                Steps::new(FEWEST_ROWS, MOST_ROWS, 1.0),
-                |text| Shown::ControlCenter(Message::RowsTyped(text)),
-                |rows| Shown::ControlCenter(Message::Rows(rows)),
-            )
-            .key(ROWS),
+            View::from(
+                spin_row(
+                    gettext("Rows of Tiles"),
+                    f64::from(rows_on_page),
+                    Steps::new(FEWEST_ROWS, MOST_ROWS, 1.0),
+                    |rows| Shown::ControlCenter(Message::Rows(rows)),
+                )
+                .subtitle(gettext("Tiles that do not fit go on to the next page"))
+                .key(ROWS),
+            ),
             flip(
                 TINT,
                 gettext("Tint Tiles That Are On"),
@@ -197,11 +192,9 @@ impl Page for ControlCenter {
             return;
         };
         match message {
-            Message::RowsTyped(text) => self.rows_typed = Some(text.clone()),
             Message::Rows(rows) => {
                 #[expect(clippy::cast_possible_truncation, reason = "within its steps")]
                 write(settings, ROWS, &(rows.round() as i32).to_variant());
-                self.rows_typed = None;
             }
             Message::Flip(key) => {
                 write(settings, key, &(!settings.boolean(key)).to_variant());
@@ -309,7 +302,7 @@ impl Page for ControlCenter {
         .key("add");
         sections([
             description.into(),
-            self.look(settings),
+            Self::look(settings),
             section(gettext("Tiles of Your Own"))
                 .description(gettext(
                     "Buttons that run a command, and switches that run one to turn on and \

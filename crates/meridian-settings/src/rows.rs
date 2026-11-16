@@ -87,7 +87,6 @@ pub fn group(
 
 /// A spin row over the number `key` holds, kept within `steps`.
 pub fn spin(
-    ui: &Ui,
     settings: &gio::Settings,
     key: &'static str,
     title: impl Into<String>,
@@ -96,20 +95,13 @@ pub fn spin(
 ) -> View<Message> {
     let stored = meridian_device::value(settings, key);
     let value = number(&stored);
-    let text = ui
-        .draft(key)
-        .map_or_else(|| format_number(value), str::to_owned);
     let written = settings.clone();
-    spin_row(
-        title,
-        subtitle,
-        &text,
-        value,
-        steps,
-        move |text| Message::Draft(key.to_owned(), text),
-        move |value| Message::Write(written.clone(), key, number_like(&stored, value)),
-    )
+    spin_row(title, value, steps, move |value| {
+        Message::Write(written.clone(), key, number_like(&stored, value))
+    })
+    .subtitle(subtitle)
     .key(key)
+    .into()
 }
 
 fn number(value: &Variant) -> f64 {
@@ -133,14 +125,6 @@ fn number_like(like: &Variant, value: f64) -> Variant {
         (value.round() as i32).to_variant()
     } else {
         value.to_variant()
-    }
-}
-
-fn format_number(value: f64) -> String {
-    if value.fract() == 0.0 {
-        format!("{value:.0}")
-    } else {
-        format!("{value}")
     }
 }
 
@@ -356,37 +340,25 @@ pub fn row_button(icon: &str, tooltip: &str, pressed: Message) -> View<Message> 
 
 /// Minutes after midnight that `key` holds, as an hour and a minute each
 /// in a spin button going round, shown as a clock shows them: 07:05.
-pub fn time(ui: &Ui, settings: &gio::Settings, key: &'static str) -> View<Message> {
+pub fn time(settings: &gio::Settings, key: &'static str) -> View<Message> {
     let minutes = settings.uint(key);
     let (hour, minute) = (minutes / 60, minutes % 60);
     let part = |part: &'static str, value: u32, steps: Steps, minutes: fn(u32, u32) -> u32| {
-        let id = format!("{key}:{part}");
-        let text = ui
-            .draft(&id)
-            .map_or_else(|| format!("{value:02}"), str::to_owned);
-        let (written, edited) = (settings.clone(), id.clone());
-        spin_button(
-            &text,
-            f64::from(value),
-            steps,
-            move |text| Message::Draft(edited.clone(), text),
-            move |value| {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "an hour or a minute within its steps"
-                )]
-                let value = value.round() as u32;
-                Message::Both(Rc::from([
-                    Message::Write(
-                        written.clone(),
-                        key,
-                        minutes(value, written.uint(key)).to_variant(),
-                    ),
-                    Message::Undraft(id.clone()),
-                ]))
-            },
-        )
+        let written = settings.clone();
+        spin_button(f64::from(value), steps, move |value| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "an hour or a minute within its steps"
+            )]
+            let value = value.round() as u32;
+            Message::Write(
+                written.clone(),
+                key,
+                minutes(value, written.uint(key)).to_variant(),
+            )
+        })
+        .shown_as(format!("{value:02}"))
         .key(part)
     };
     row![

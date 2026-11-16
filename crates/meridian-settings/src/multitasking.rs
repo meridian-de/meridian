@@ -22,7 +22,7 @@ pub fn page(sender: &Sender<Message>) -> Box<dyn Page> {
 }
 
 impl Page for Multitasking {
-    fn view(&self, ui: &Ui) -> View<Message> {
+    fn view(&self, _: &Ui) -> View<Message> {
         let groups = self.settings.iter().map(|(workspaces, wm)| {
             let dynamic = workspaces.boolean("dynamic");
             group(
@@ -36,9 +36,7 @@ impl Page for Multitasking {
                             "One empty workspace is always kept at the end, and empty ones go once left",
                         ),
                     ),
-                    spin(
-                        ui,
-                        wm,
+                    spin(wm,
                         "num-workspaces",
                         gettext("Number of Workspaces"),
                         "",
