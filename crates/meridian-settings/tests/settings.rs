@@ -1300,7 +1300,9 @@ mod appearance {
         settings.pick(ICONS, &["End"]);
         wait_until("the icons picked", || themes(&settings).icons == "zz-icons");
         pick_last_cursor(&settings);
-        wait_until("the cursor picked", || themes(&settings).cursor == "zz-cursor");
+        wait_until("the cursor picked", || {
+            themes(&settings).cursor == "zz-cursor"
+        });
         settings.pick(GTK_3, &["End"]);
         wait_until("the GTK 3 theme picked", || themes(&settings).gtk == "Zz");
     }

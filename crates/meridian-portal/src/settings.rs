@@ -62,7 +62,11 @@ const APPEARANCE_KEYS: [&str; 4] = ["color-scheme", "accent-color", "contrast", 
 const MERIDIAN_SCHEMA: &str = "org.meridian.appearance";
 const WM_SCHEMA: &str = "org.gnome.desktop.wm.preferences";
 const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
-const SERVED_FROM: &[&str] = &[groups::Fonts::NAME, groups::Sound::NAME, groups::Themes::NAME];
+const SERVED_FROM: &[&str] = &[
+    groups::Fonts::NAME,
+    groups::Sound::NAME,
+    groups::Themes::NAME,
+];
 const BUTTON_LAYOUT: &str = "button-layout";
 const NO_BUTTONS: &str = ":";
 
@@ -187,11 +191,8 @@ fn has_key(settings: &gio::Settings, key: &str) -> bool {
 
 fn served(store: &Store, dark: bool) -> Vec<Served> {
     let themes = store.get::<groups::Themes>();
-    let gtk = meridian_themes::gtk_theme_shown(
-        &themes.gtk,
-        dark,
-        &meridian_themes::folders("themes"),
-    );
+    let gtk =
+        meridian_themes::gtk_theme_shown(&themes.gtk, dark, &meridian_themes::folders("themes"));
     let cursor_size = i32::try_from(themes.cursor_size).unwrap_or(i32::MAX);
     let fonts = store.get::<groups::Fonts>();
     // A title in the interface font set bold where none is set for it.
@@ -236,7 +237,11 @@ fn served(store: &Store, dark: bool) -> Vec<Served> {
         (WM_SCHEMA, "titlebar-font", titlebar.to_variant()),
         (INTERFACE_SCHEMA, "gtk-theme", gtk.to_variant()),
         (INTERFACE_SCHEMA, "icon-theme", themes.icons.to_variant()),
-        (INTERFACE_SCHEMA, "cursor-theme", themes.cursor_of(dark).to_variant()),
+        (
+            INTERFACE_SCHEMA,
+            "cursor-theme",
+            themes.cursor_of(dark).to_variant(),
+        ),
         (INTERFACE_SCHEMA, "cursor-size", cursor_size.to_variant()),
         (SOUND_SCHEMA, "theme-name", sound.theme.to_variant()),
         (

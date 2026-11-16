@@ -250,14 +250,16 @@ impl Page for Themes {
             None => cursor,
         };
         let cursor = cursor.content(grid.key("cursors")).key("cursor");
-        let mut sizes: Vec<(u32, String)> = CURSOR_SIZES.into_iter().zip([
-            gettext("Default"),
-            gettext("Medium"),
-            gettext("Large"),
-            gettext("Larger"),
-            gettext("Largest"),
-        ])
-        .collect();
+        let mut sizes: Vec<(u32, String)> = CURSOR_SIZES
+            .into_iter()
+            .zip([
+                gettext("Default"),
+                gettext("Medium"),
+                gettext("Large"),
+                gettext("Larger"),
+                gettext("Largest"),
+            ])
+            .collect();
         // A size set elsewhere shows as it is.
         if !CURSOR_SIZES.contains(&kept.cursor_size) {
             let size = kept.cursor_size;

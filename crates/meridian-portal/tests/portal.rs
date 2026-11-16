@@ -175,7 +175,8 @@ mod settings {
                 .and_then(|value| value.str().map(str::to_owned))
         };
         let shown = |gtk: &str, cursor: &str| {
-            told("gtk-theme").as_deref() == Some(gtk) && told("cursor-theme").as_deref() == Some(cursor)
+            told("gtk-theme").as_deref() == Some(gtk)
+                && told("cursor-theme").as_deref() == Some(cursor)
         };
         (portal.session.config())
             .update::<Themes>(|themes| {
