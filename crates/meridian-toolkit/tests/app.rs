@@ -16,9 +16,9 @@ use meridian_toolkit::{
     WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, WindowControl,
     WindowOptions, WindowState,
     canvas::Point,
-    carousel, column, combo_row, copy, empty, entry, grid, icon, image, image_part, label, layer,
-    layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture, row,
-    scroll, slider, spinner, stack,
+    carousel, column, combo_row, copy, dialog, empty, entry, grid, icon, image, image_part, label,
+    layer, layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture,
+    row, scroll, slider, spinner, stack,
     style::{self, Scheme, Style},
     switch_row, window,
 };
@@ -1532,12 +1532,14 @@ fn a_menu_opened_from_the_keyboard_holds_it_and_escape_dismisses_it() {
 enum Chose {
     Picked(usize),
     Closed,
+    Shut,
 }
 
 #[derive(Default)]
 struct Combo {
     chosen: usize,
     told: Vec<Chose>,
+    windowed: bool,
 }
 
 impl Component for Combo {
@@ -1552,6 +1554,23 @@ impl Component for Combo {
 
     fn view(&self, _: &Context) -> Vec<Surface<Chose>> {
         let choices = ["Left".to_owned(), "Right".to_owned()];
+        let row = combo_row("Hand", &choices, self.chosen, Chose::Picked)
+            .on_close(Chose::Closed)
+            .autofocus()
+            .min_size(300.0, 0.0)
+            .background(WHITE);
+        if self.windowed {
+            let options = WindowOptions {
+                title: "Combo".to_owned(),
+                app_id: "org.example.Combo".to_owned(),
+                size: (300, 200),
+                ..WindowOptions::default()
+            };
+            let sheet = dialog("Settings", 280.0, Chose::Shut, column![row])
+                .shortcut("Escape", Chose::Shut);
+            let content = overlay![empty().background(GREEN).expand(), sheet];
+            return vec![window("combo", options, content)];
+        }
         vec![layer(
             "combo",
             LayerOptions {
@@ -1561,11 +1580,7 @@ impl Component for Combo {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            combo_row("Hand", &choices, self.chosen, Chose::Picked)
-                .on_close(Chose::Closed)
-                .autofocus()
-                .min_size(300.0, 0.0)
-                .background(WHITE),
+            row,
         )]
     }
 }
@@ -1610,6 +1625,8 @@ fn a_combo_row_opens_its_menu_and_closes_it_as_a_choice_is_picked() {
             compositor.tap("Escape");
             run_until("told it closed by Escape", || told(6));
             run_until("the menu gone at last", || !open());
+            compositor.click(250, 25);
+            run_until("the menu opened by a click after Escape", open);
             assert_eq!(
                 app.with(|combo| combo.told.clone()),
                 [
@@ -1620,6 +1637,57 @@ fn a_combo_row_opens_its_menu_and_closes_it_as_a_choice_is_picked() {
                     Chose::Closed,
                     Chose::Closed,
                 ]
+            );
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_combo_rows_menu_on_a_window_opens_again_by_a_click_after_escape() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Combo {
+                windowed: true,
+                ..Combo::default()
+            });
+            let mut shown = None;
+            run_until("the window", || {
+                shown = compositor
+                    .windows()
+                    .into_iter()
+                    .find(|window| window.app_id == "org.example.Combo");
+                shown.is_some()
+            });
+            let shown = shown.unwrap();
+            let (x, y) = (shown.x, shown.y);
+            // The dialog's sheet at the window's foot, its row 165 down.
+            run_until("the row", || {
+                compositor.screenshot().pixel(x + 100, y + 165) == [0xFF, 0xFF, 0xFF]
+            });
+            let closed = compositor.screenshot();
+            let open = || {
+                compositor.screenshot().pixel(x + 250, y + 234) != closed.pixel(x + 250, y + 234)
+            };
+            let told = |count| app.with(|combo| combo.told.len() == count);
+            compositor.click(x + 242, y + 165);
+            run_until("the menu", open);
+            compositor.tap("Escape");
+            run_until("told it closed by Escape", || told(1));
+            run_until("the menu gone", || !open());
+            compositor.click(x + 242, y + 165);
+            run_until("the menu opened by a click after Escape", open);
+            compositor.tap("Escape");
+            run_until("told it closed by Escape again", || told(2));
+            run_until("the menu gone again", || !open());
+            compositor.tap("Escape");
+            run_until("told the dialog shut by Escape", || told(3));
+            assert_eq!(
+                app.with(|combo| combo.told.clone()),
+                [Chose::Closed, Chose::Closed, Chose::Shut]
             );
         })
         .unwrap();
