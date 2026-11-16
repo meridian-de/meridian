@@ -24,7 +24,7 @@ use meridian_toolkit::{
 use crate::{
     config,
     dark_choice::DarkChoice,
-    rows::{Choice, choices, installed_settings, spin, switch, time, write},
+    rows::{Choice, choices, installed_settings, switch, time, write},
     wallpapers,
     window::{Message as Shown, Page, Toast, Ui},
 };
@@ -97,15 +97,19 @@ pub enum Message {
 }
 
 /// What a color chosen in the dialog goes to: the background, or the start
-/// or end of a border's gradient that `key` holds.
+/// or end of the border gradient of the focused window or of the `others`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Chosen {
     Background,
-    Border { key: &'static str, end: bool },
+    Border { others: bool, end: bool },
 }
 
-fn gradient(settings: &gio::Settings, key: &str) -> (String, String, u32) {
-    settings.value(key).get().unwrap_or_default()
+fn gradient(borders: &mut groups::WindowBorders, others: bool) -> &mut groups::BorderGradient {
+    if others {
+        &mut borders.others
+    } else {
+        &mut borders.focused
+    }
 }
 
 struct Removed {
@@ -885,7 +889,7 @@ impl Appearance {
         Some(config::get::<groups::Mobile>().kept_button_layout).filter(|kept| !kept.is_empty())
     }
 
-    fn windows_group(&self, ui: &Ui, wm: &gio::Settings) -> View<Shown> {
+    fn windows_group(ui: &Ui, wm: &gio::Settings) -> View<Shown> {
         // The rows offer three sets of buttons on either side. A layout
         // written elsewhere shows as the set it comes closest to, and is
         // only rewritten when one of the rows is changed.
@@ -922,62 +926,56 @@ impl Appearance {
             .key("button-side")
             .into(),
         ];
-        rows.extend(self.borders_row(ui));
+        rows.push(Self::borders_row(ui));
         section(gettext("Windows")).rows(rows).key("windows").into()
     }
 
-    fn borders_row(&self, ui: &Ui) -> Option<View<Shown>> {
+    fn borders_row(ui: &Ui) -> View<Shown> {
         const BORDERS: &str = "window-borders";
-        let appearance = self
-            .appearance
-            .as_ref()
-            .filter(|appearance| has_key(appearance, BORDERS))?;
-        let on = appearance.boolean(BORDERS);
+        let borders = config::get::<groups::WindowBorders>();
         let expanded = ui.is_expanded(BORDERS);
-        let enable = if on {
-            Shown::Write(appearance.clone(), BORDERS, false.to_variant())
+        let enable = if borders.enabled {
+            config::changing::<groups::WindowBorders>(|borders| borders.enabled = false)
         } else {
             Shown::Both(Rc::from([
-                Shown::Write(appearance.clone(), BORDERS, true.to_variant()),
+                config::changing::<groups::WindowBorders>(|borders| borders.enabled = true),
                 Shown::Expand(BORDERS.to_owned(), true),
             ]))
         };
-        let own = !appearance.boolean("window-border-default");
-        let colors = |key, title: String| {
-            let row = gradient_row(appearance, key, title);
-            if own {
-                row
-            } else {
+        let colors = |others, title: String| {
+            let row = gradient_row(&borders, others, title);
+            if borders.default_colors {
                 row.enabled(false).opacity(DISABLED)
+            } else {
+                row
             }
         };
-        Some(
-            expander_row(
-                gettext("Window Borders"),
-                expanded,
-                Shown::Expand(BORDERS.to_owned(), !expanded),
-                [
-                    switch(
-                        appearance,
-                        "window-border-default",
-                        gettext("Default Colors"),
-                        String::new(),
-                    ),
-                    spin(
-                        appearance,
-                        "window-border-width",
-                        gettext("Width"),
-                        "",
-                        Steps::new(1.0, 4.0, 1.0),
-                    ),
-                    colors("window-border-focused", gettext("Focused Window")),
-                    colors("window-border-others", gettext("Other Windows")),
-                ],
-            )
-            .enable_switch(on, enable)
-            .key(BORDERS)
-            .into(),
+        let (least, most) = groups::WindowBorders::WIDTH.into_inner();
+        expander_row(
+            gettext("Window Borders"),
+            expanded,
+            Shown::Expand(BORDERS.to_owned(), !expanded),
+            [
+                config::switch::<groups::WindowBorders>(
+                    |borders| &mut borders.default_colors,
+                    "window-border-default",
+                    gettext("Default Colors"),
+                    String::new(),
+                ),
+                config::spin::<groups::WindowBorders>(
+                    |borders| &mut borders.width,
+                    "window-border-width",
+                    gettext("Width"),
+                    "",
+                    Steps::new(f64::from(least), f64::from(most), 1.0),
+                ),
+                colors(false, gettext("Focused Window")),
+                colors(true, gettext("Other Windows")),
+            ],
         )
+        .enable_switch(borders.enabled, enable)
+        .key(BORDERS)
+        .into()
     }
 
     fn motion_group(&self, interface: &gio::Settings) -> View<Shown> {
@@ -1151,12 +1149,15 @@ impl Page for Appearance {
                     let color = hex(color);
                     config::change::<groups::Wallpaper>(|wallpaper| wallpaper.color = color);
                 }
-                Some(Chosen::Border { key, end }) => {
-                    if let Some(appearance) = &self.appearance {
-                        let (mut start, mut finish, angle) = gradient(appearance, key);
-                        *(if end { &mut finish } else { &mut start }) = hex(color);
-                        write(appearance, key, &(start, finish, angle).to_variant());
-                    }
+                Some(Chosen::Border { others, end }) => {
+                    config::change::<groups::WindowBorders>(|borders| {
+                        let gradient = gradient(borders, others);
+                        *(if end {
+                            &mut gradient.end
+                        } else {
+                            &mut gradient.start
+                        }) = hex(color);
+                    });
                 }
                 None => {}
             },
@@ -1202,7 +1203,7 @@ impl Page for Appearance {
             parts.push(Self::shell_group(appearance));
         }
         if let Some(wm) = &self.wm {
-            parts.push(self.windows_group(ui, wm));
+            parts.push(Self::windows_group(ui, wm));
         }
         if let Some(interface) = &self.interface {
             parts.push(self.motion_group(interface));
@@ -1227,10 +1228,11 @@ impl Page for Appearance {
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         let current = match self.choosing_color? {
             Chosen::Background => parse_hex(&config::get::<groups::Wallpaper>().color),
-            Chosen::Border { key, end } => self.appearance.as_ref().and_then(|appearance| {
-                let (start, finish, _) = gradient(appearance, key);
-                parse_hex(if end { &finish } else { &start })
-            }),
+            Chosen::Border { others, end } => {
+                let mut borders = config::get::<groups::WindowBorders>();
+                let gradient = gradient(&mut borders, others);
+                parse_hex(if end { &gradient.end } else { &gradient.start })
+            }
         };
         let text = ui
             .draft(DRAFT)
@@ -1251,8 +1253,9 @@ impl Page for Appearance {
     }
 }
 
-fn gradient_row(settings: &gio::Settings, key: &'static str, title: String) -> View<Shown> {
-    let (start, end, angle) = gradient(settings, key);
+fn gradient_row(borders: &groups::WindowBorders, others: bool, title: String) -> View<Shown> {
+    let mut borders = borders.clone();
+    let groups::BorderGradient { start, end, angle } = gradient(&mut borders, others).clone();
     let swatch = |text: &str, end: bool| {
         empty()
             .min_size(24.0, 24.0)
@@ -1265,13 +1268,12 @@ fn gradient_row(settings: &gio::Settings, key: &'static str, title: String) -> V
                 gettext("Start Color")
             })
             .on_press(Shown::Appearance(Message::ChooseColor(Chosen::Border {
-                key,
+                others,
                 end,
             })))
             .align(Align::Center, Align::Center)
             .key(("swatch", end))
     };
-    let written = settings.clone();
     let angle = spin_button(
         f64::from(angle),
         Steps::new(0.0, 359.0, 15.0).wrapping(),
@@ -1282,8 +1284,9 @@ fn gradient_row(settings: &gio::Settings, key: &'static str, title: String) -> V
                 reason = "an angle within its steps"
             )]
             let angle = angle.round() as u32;
-            let (start, end, _) = gradient(&written, key);
-            Shown::Write(written.clone(), key, (start, end, angle).to_variant())
+            config::changing::<groups::WindowBorders>(move |borders| {
+                gradient(borders, others).angle = angle;
+            })
         },
     )
     .accessible_name(gettext("Angle"))
@@ -1293,7 +1296,11 @@ fn gradient_row(settings: &gio::Settings, key: &'static str, title: String) -> V
         .suffix(swatch(&start, false))
         .suffix(swatch(&end, true))
         .suffix(angle)
-        .key(key)
+        .key(if others {
+            "window-border-others"
+        } else {
+            "window-border-focused"
+        })
         .into()
 }
 

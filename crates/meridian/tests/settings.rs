@@ -524,17 +524,18 @@ fn minimized_windows_draw_on_for_docks_when_set() {
 }
 
 fn left_half(windows: impl FnOnce(&mut Windows)) -> (i32, i32, i32, i32) {
-    left_half_of(
-        &[("org/meridian/appearance", &[("window-borders", "false")])],
-        windows,
-    )
+    left_half_of(|borders| borders.enabled = false, windows)
 }
 
 fn left_half_of(
-    groups: &[(&str, &[(&str, &str)])],
+    borders: impl FnOnce(&mut meridian_config::groups::WindowBorders),
     windows: impl FnOnce(&mut Windows),
 ) -> (i32, i32, i32, i32) {
-    let keyfile = Keyfile::new(groups);
+    let keyfile = Keyfile::new(&[]);
+    keyfile
+        .config
+        .update(borders)
+        .expect("the window borders written");
     keyfile
         .config
         .update(windows)
@@ -569,12 +570,12 @@ fn with_gaps_a_tile_keeps_a_pixel_of_room_at_least() {
 #[test]
 fn a_tile_makes_room_for_the_border_set() {
     let (_, height) = support::SIZE;
-    let border = [
-        ("window-borders", "true"),
-        ("window-border-width", "3"),
-        ("window-border-default", "false"),
-    ];
-    let (x, y, _, tall) = left_half_of(&[("org/meridian/appearance", &border)], |_| {});
+    let border = |borders: &mut meridian_config::groups::WindowBorders| {
+        borders.enabled = true;
+        borders.width = 3;
+        borders.default_colors = false;
+    };
+    let (x, y, _, tall) = left_half_of(border, |_| {});
     assert_eq!((x, y, tall), (11, 11, height - 22));
 }
 

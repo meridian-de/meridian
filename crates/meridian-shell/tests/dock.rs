@@ -482,11 +482,9 @@ fn handle(session: &Session, kind: &str, app: &str) {
 
 #[test]
 fn the_dock_keeps_the_bottom_of_the_display_to_itself() {
-    let dock = Dock::start_with(Dock::builder().setting(
-        "org/meridian/appearance",
-        "window-borders",
-        "false",
-    ));
+    let dock = Dock::start_with(
+        Dock::builder().config::<groups::WindowBorders>(|borders| borders.enabled = false),
+    );
     let area = dock.usable();
     assert_eq!((area.x, area.width), (0, dock.width));
     assert!(dock.usable_bottom() > dock.height - 150, "{area:?}");

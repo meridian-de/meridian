@@ -70,31 +70,5 @@
       <summary>Whether the shell is always dark</summary>
       <description>The dock, the top bar, its menus and the Control Center stay dark in the light style too.</description>
     </key>
-    <key name="window-borders" type="b">
-      <default>true</default>
-      <summary>Draw a border around windows</summary>
-      <description>Round windows get a border around their content: floating ones, and tiled and maximized ones while window gaps are on. Fullscreen and square windows get none.</description>
-    </key>
-    <key name="window-border-default" type="b">
-      <default>true</default>
-      <summary>Default border colours</summary>
-      <description>A neutral border that follows the style, the same on every window. Turned off, window-border-focused and window-border-others colour it.</description>
-    </key>
-    <key name="window-border-width" type="i">
-      <range min="1" max="4"/>
-      <default>1</default>
-      <summary>Border width</summary>
-      <description>In pixels. Tiled and maximized windows are made smaller by it so the border fits their place.</description>
-    </key>
-    <key name="window-border-focused" type="(ssu)">
-      <default>('#3584e4', '#9141ac', 45)</default>
-      <summary>The focused window's border</summary>
-      <description>A gradient from the first colour to the second, at an angle in degrees: 0 runs left to right, 90 top to bottom. The same colour twice is a plain border.</description>
-    </key>
-    <key name="window-border-others" type="(ssu)">
-      <default>('#77767b', '#77767b', 0)</default>
-      <summary>Other windows' border</summary>
-      <description>As window-border-focused, for every window but the focused one.</description>
-    </key>
   </schema>
 </schemalist>

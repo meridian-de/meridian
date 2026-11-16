@@ -212,13 +212,7 @@ impl Store {
         Self {
             style_keys,
             wm: open(WM, &["button-layout"]),
-            interface: open(
-                INTERFACE,
-                &[
-                    "color-scheme",
-                    "enable-animations",
-                ],
-            ),
+            interface: open(INTERFACE, &["color-scheme", "enable-animations"]),
             a11y: open(A11Y, &["reduced-motion"]),
             appearance: open(
                 APPEARANCE,
@@ -321,7 +315,9 @@ impl Store {
             if appearance.string("minimize-effect") == "magic-lamp" {
                 desktop.animations.minimize = MinimizeEffect::MagicLamp;
             }
-            look.border = window_border(appearance);
+        }
+        if let Some(config) = &self.config {
+            look.border = window_border(&config.get());
         }
         look.accent =
             meridian_accent::from_settings(self.interface.as_ref(), self.appearance.as_ref());
@@ -481,37 +477,23 @@ fn read_displays(desktop: &mut Desktop, displays: meridian_config::groups::Displ
     };
 }
 
-fn window_border(appearance: &gio::Settings) -> Option<WindowBorder> {
-    let installed = appearance
-        .settings_schema()
-        .is_some_and(|schema| schema.has_key("window-borders"));
-    if !installed || !appearance.boolean("window-borders") {
+fn window_border(borders: &meridian_config::groups::WindowBorders) -> Option<WindowBorder> {
+    if !borders.enabled {
         return None;
     }
-    let gradient = |key: &str| {
-        let value = appearance.value(key);
-        let (start, end, angle) = value.get::<(String, String, u32)>().unwrap_or_else(|| {
-            warn!(
-                "the window border colours in {key} are not {}",
-                value.type_()
-            );
-            Default::default()
-        });
+    let gradient = |set: &meridian_config::groups::BorderGradient| {
         let grey = [0.47, 0.46, 0.48, 1.0];
         BorderGradient {
-            start: parse_color(&start).unwrap_or(grey),
-            end: parse_color(&end).unwrap_or(grey),
-            angle: f64::from(angle % 360),
+            start: parse_color(&set.start).unwrap_or(grey),
+            end: parse_color(&set.end).unwrap_or(grey),
+            angle: f64::from(set.angle % 360),
         }
     };
+    let (least, most) = meridian_config::groups::WindowBorders::WIDTH.into_inner();
     Some(WindowBorder {
-        width: appearance.int("window-border-width").clamp(1, 4),
-        colors: (!appearance.boolean("window-border-default")).then(|| {
-            [
-                gradient("window-border-focused"),
-                gradient("window-border-others"),
-            ]
-        }),
+        width: i32::try_from(borders.width.clamp(least, most)).unwrap_or(1),
+        colors: (!borders.default_colors)
+            .then(|| [gradient(&borders.focused), gradient(&borders.others)]),
     })
 }
 

@@ -8,7 +8,7 @@ use meridian_i18n::{gettext, ngettext_f};
 use meridian_toolkit::{
     Align, Insets, IntoView, Paint, Sender, Steps, View, Widget, WidgetInput, WidgetLayout,
     WidgetLook, WidgetMaterial, column, combo_row, entry, entry_row, icon, icon_button, label,
-    overlay, paint, row, section, spin_button, spin_row, switch_row,
+    overlay, paint, row, section, spin_button, switch_row,
 };
 
 use crate::window::{Message, Ui};
@@ -61,49 +61,6 @@ pub fn group(
     rows: impl IntoIterator<Item = impl IntoView<Message>>,
 ) -> View<Message> {
     section(title).description(description).rows(rows).into()
-}
-
-/// A spin row over the number `key` holds, kept within `steps`.
-pub fn spin(
-    settings: &gio::Settings,
-    key: &'static str,
-    title: impl Into<String>,
-    subtitle: impl Into<String>,
-    steps: Steps,
-) -> View<Message> {
-    let stored = settings.value(key);
-    let value = number(&stored);
-    let written = settings.clone();
-    spin_row(title, value, steps, move |value| {
-        Message::Write(written.clone(), key, number_like(&stored, value))
-    })
-    .subtitle(subtitle)
-    .key(key)
-    .into()
-}
-
-fn number(value: &Variant) -> f64 {
-    value
-        .get::<u32>()
-        .map(f64::from)
-        .or_else(|| value.get::<i32>().map(f64::from))
-        .or_else(|| value.get::<f64>())
-        .unwrap_or_default()
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "whole numbers within a spin row's steps"
-)]
-fn number_like(like: &Variant, value: f64) -> Variant {
-    if like.get::<u32>().is_some() {
-        (value.round().max(0.0) as u32).to_variant()
-    } else if like.get::<i32>().is_some() {
-        (value.round() as i32).to_variant()
-    } else {
-        value.to_variant()
-    }
 }
 
 /// One of a few values of a key, each with its label.

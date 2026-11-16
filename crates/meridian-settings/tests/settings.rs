@@ -341,6 +341,10 @@ fn themes(settings: &Settings) -> groups::Themes {
     settings.session.config().get()
 }
 
+fn borders(settings: &Settings) -> groups::WindowBorders {
+    settings.session.config().get()
+}
+
 fn windows(settings: &Settings) -> groups::Windows {
     settings.session.config().get()
 }
@@ -1165,7 +1169,7 @@ mod appearance {
     fn no_window_borders() {
         let settings = settings();
         settings.click(BORDERS_SWITCH, BORDERS);
-        settings.wait_value(APPEARANCE, "window-borders", "false");
+        wait_until("no borders", || !borders(&settings).enabled);
     }
 
     #[test]
@@ -1173,20 +1177,18 @@ mod appearance {
         let settings = settings();
         settings.click(ROW_X, BORDERS);
         settings.click(SWITCH_X, DEFAULT_COLORS);
-        settings.wait_value(APPEARANCE, "window-border-default", "false");
+        wait_until("colours of its own", || !borders(&settings).default_colors);
         settings.click(WIDER.0, WIDER.1);
-        settings.wait_value(APPEARANCE, "window-border-width", "2");
+        wait_until("a wider border", || borders(&settings).width == 2);
         settings.click(FOCUSED_TURNED.0, FOCUSED_TURNED.1);
-        settings.wait_value(
-            APPEARANCE,
-            "window-border-focused",
-            "('#3584e4', '#9141ac', uint32 60)",
-        );
+        wait_until("the gradient turned", || {
+            borders(&settings).focused.angle == 60
+        });
         settings.click(FOCUSED_END.0, FOCUSED_END.1);
         settings.click(PALETTE_RED.0, PALETTE_RED.1);
         wait_until("the end colour picked", || {
-            let gradient = settings.get(APPEARANCE, "window-border-focused");
-            gradient.starts_with("('#3584e4', '#") && !gradient.contains("9141ac")
+            let focused = borders(&settings).focused;
+            focused.start == "#3584e4" && focused.end != "#9141ac"
         });
     }
 
@@ -1197,10 +1199,7 @@ mod appearance {
         settings.session.compositor().settle();
         settings.click(FOCUSED_TURNED.0, FOCUSED_TURNED.1);
         settings.session.compositor().settle();
-        assert_eq!(
-            settings.get(APPEARANCE, "window-border-focused"),
-            "('#3584e4', '#9141ac', uint32 45)"
-        );
+        assert_eq!(borders(&settings).focused.angle, 45);
     }
 
     #[test]

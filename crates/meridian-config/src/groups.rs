@@ -2124,3 +2124,66 @@ impl Default for Themes {
 impl Group for Themes {
     const NAME: &'static str = "themes";
 }
+
+/// The border round windows with round corners: floating ones, and tiled
+/// and maximized ones while window gaps are on. Fullscreen and square
+/// windows get none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct WindowBorders {
+    pub enabled: bool,
+    /// A neutral border that follows the style, the same on every window;
+    /// off, `focused` and `others` color it.
+    pub default_colors: bool,
+    /// In pixels, from 1 to 4. Tiled and maximized windows are made
+    /// smaller by it, for the border to fit their place.
+    pub width: u32,
+    pub focused: BorderGradient,
+    /// Every window's but the focused one.
+    pub others: BorderGradient,
+}
+
+impl WindowBorders {
+    pub const WIDTH: std::ops::RangeInclusive<u32> = 1..=4;
+}
+
+impl Default for WindowBorders {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_colors: true,
+            width: 1,
+            focused: BorderGradient {
+                start: "#3584e4".to_owned(),
+                end: "#9141ac".to_owned(),
+                angle: 45,
+            },
+            others: BorderGradient::default(),
+        }
+    }
+}
+
+impl Group for WindowBorders {
+    const NAME: &'static str = "window-borders";
+}
+
+/// A gradient from `start` to `end`, each `#rrggbb`, at `angle` degrees: 0
+/// runs left to right, 90 top to bottom. The same color twice is a plain
+/// border.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BorderGradient {
+    pub start: String,
+    pub end: String,
+    pub angle: u32,
+}
+
+impl Default for BorderGradient {
+    fn default() -> Self {
+        Self {
+            start: "#77767b".to_owned(),
+            end: "#77767b".to_owned(),
+            angle: 0,
+        }
+    }
+}

@@ -26,6 +26,7 @@ pub const GROUPS: &[Kind] = &[
     Kind::of::<groups::Stream>(),
     Kind::of::<groups::Themes>(),
     Kind::of::<groups::Wallpaper>(),
+    Kind::of::<groups::WindowBorders>(),
     Kind::of::<groups::WindowRules>(),
     Kind::of::<groups::Windows>(),
     Kind::of::<groups::Workspaces>(),
