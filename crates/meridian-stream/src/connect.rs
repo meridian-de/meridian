@@ -16,7 +16,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine};
 use meridian_video::nal;
@@ -1223,14 +1222,11 @@ fn connect(cli: &ConnectArgs) -> Result<(), ConnectError> {
 }
 
 const LIVE_PREVIEW_MILLIHERTZ: u32 = 4000;
-const SCHEMA: &str = "org.meridian.stream";
-const LIVE_PREVIEWS: &str = "live-previews";
 
 fn live_previews() -> bool {
-    let installed = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup(SCHEMA, true))
-        .is_some_and(|schema| schema.has_key(LIVE_PREVIEWS));
-    installed && gio::Settings::new(SCHEMA).boolean(LIVE_PREVIEWS)
+    meridian_config::Store::desktop()
+        .get::<meridian_config::groups::Stream>()
+        .live_previews
 }
 
 impl Player {

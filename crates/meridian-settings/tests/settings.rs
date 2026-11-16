@@ -7831,7 +7831,13 @@ mod streaming {
     fn asking_each_time_is_kept_in_settings() {
         let (settings, _systemd) = open();
         settings.click(CONFIRM.0, CONFIRM.1);
-        settings.wait_value("org.meridian.stream", "confirm-connections", "true");
+        wait_until("asking each time to be kept", || {
+            settings
+                .session
+                .config()
+                .get::<meridian_config::groups::Stream>()
+                .confirm_connections
+        });
     }
 
     #[test]
@@ -7930,7 +7936,13 @@ mod streaming {
     fn live_previews_are_kept_in_settings() {
         let (settings, _systemd) = open();
         settings.click(LIVE_PREVIEWS.0, LIVE_PREVIEWS.1);
-        settings.wait_value("org.meridian.stream", "live-previews", "true");
+        wait_until("live previews to be kept", || {
+            settings
+                .session
+                .config()
+                .get::<meridian_config::groups::Stream>()
+                .live_previews
+        });
     }
 
     #[test]

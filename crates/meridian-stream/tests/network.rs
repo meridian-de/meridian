@@ -667,16 +667,12 @@ fn a_stream_not_shown_plays_on_slowly_with_live_previews() {
     let Some(streaming) = streaming() else {
         return;
     };
-    assert!(
-        streaming
-            .client
-            .session
-            .command("gsettings")
-            .args(["set", "org.meridian.stream", "live-previews", "true"])
-            .status()
-            .unwrap()
-            .success()
-    );
+    streaming
+        .client
+        .session
+        .config()
+        .update::<meridian_config::groups::Stream>(|stream| stream.live_previews = true)
+        .unwrap();
     let hands = streaming.hands();
     hands.show_workspace(1);
     hands.settle();
@@ -1761,14 +1757,10 @@ fn asked_at_pc() -> Option<(Machine, Machine, Killed, Killed, Service, Window)> 
         return None;
     }
     let (pc, client, port, window) = paired_with_window(0xff_0000);
-    assert!(
-        pc.session
-            .command("gsettings")
-            .args(["set", "org.meridian.stream", "confirm-connections", "true"])
-            .status()
-            .unwrap()
-            .success()
-    );
+    pc.session
+        .config()
+        .update::<meridian_config::groups::Stream>(|stream| stream.confirm_connections = true)
+        .unwrap();
     let notifications = Service::builder(NOTIFICATIONS)
         .object(NOTIFICATIONS_PATH, NOTIFICATIONS_XML, |call| {
             Ok((call.method == "Notify").then(|| (7_u32,).to_variant()))

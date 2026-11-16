@@ -20,6 +20,7 @@ glib.workspace = true
 imap-proto.workspace = true
 mail-builder.workspace = true
 mail-parser.workspace = true
+meridian-config.workspace = true
 meridian-records.workspace = true
 meridian-malloc.workspace = true
 meridian-watchdog.workspace = true

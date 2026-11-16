@@ -9,17 +9,19 @@
 use std::{collections::HashMap, ffi::OsStr, net::Ipv4Addr};
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_displays::client::Outputs;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine, Quality, Size};
 use meridian_toolkit::{
     Align, Font, Sender, View, Widget, WidgetInput, WidgetLayout, WidgetLook, card_list, column,
     combo_row, dialog, entry, entry_row, form_dialog, icon, label, list_row, section, sections,
-    style::DIM,
+    style::DIM, switch_row,
 };
 
 use crate::{
-    rows::{Pill, button_row, installed_settings, pill, row_button, switch},
+    config,
+    rows::{Pill, button_row, pill, row_button},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -62,6 +64,9 @@ pub enum Message {
     Quality(String, usize),
     Connect(String),
     ForgetPc(String),
+    /// Whether someone here allows each connection.
+    Confirm(bool),
+    LivePreviews(bool),
     Close,
 }
 
@@ -161,7 +166,6 @@ struct Panel {
 
 struct Streaming {
     sender: Sender<Shown>,
-    settings: Option<gio::Settings>,
     allowed: Option<bool>,
     devices: Vec<Machine>,
     pairing: Option<Pairing>,
@@ -178,7 +182,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     });
     Box::new(Streaming {
         sender: sender.clone(),
-        settings: installed_settings(sender, "org.meridian.stream"),
         allowed: None,
         devices: meridian_paired::machines(List::Devices),
         pairing: None,
@@ -513,7 +516,7 @@ impl Streaming {
         let mut allowing: Vec<View<_>> = Vec::new();
         if let Some(allowed) = self.allowed {
             allowing.push(
-                meridian_toolkit::switch_row(
+                switch_row(
                     gettext("Allow Connections"),
                     allowed,
                     Shown::Streaming(Message::Allow(!allowed)),
@@ -528,14 +531,17 @@ impl Streaming {
                     .into(),
             );
         }
-        if let Some(settings) = &self.settings {
-            allowing.push(switch(
-                settings,
-                "confirm-connections",
+        let confirm = config::get::<groups::Stream>().confirm_connections;
+        allowing.push(
+            switch_row(
                 gettext("Ask Here Each Time"),
-                gettext("Someone at this PC allows each connection"),
-            ));
-        }
+                confirm,
+                Shown::Streaming(Message::Confirm(!confirm)),
+            )
+            .subtitle(gettext("Someone at this PC allows each connection"))
+            .key("confirm-connections")
+            .into(),
+        );
         let mut paired: Vec<View<Shown>> = self
             .devices
             .iter()
@@ -593,18 +599,18 @@ impl Streaming {
             )
             .key("pair-pc"),
         );
-        let mut lists = vec![card_list(pcs).key("pcs")];
-        if let Some(settings) = &self.settings {
-            lists.push(
-                card_list([switch(
-                    settings,
-                    "live-previews",
-                    gettext("Live Previews"),
-                    gettext("Streams not shown keep playing in the overview"),
-                )])
-                .key("previews"),
-            );
-        }
+        let live = config::get::<groups::Stream>().live_previews;
+        let previews = switch_row(
+            gettext("Live Previews"),
+            live,
+            Shown::Streaming(Message::LivePreviews(!live)),
+        )
+        .subtitle(gettext("Streams not shown keep playing in the overview"))
+        .key("live-previews");
+        let lists = vec![
+            card_list(pcs).key("pcs"),
+            card_list([previews]).key("previews"),
+        ];
         section(gettext("Connect to Another PC"))
             .description(gettext("Its screen shows here, on a workspace of its own."))
             .contents(lists)
@@ -815,6 +821,12 @@ impl Page for Streaming {
         };
         match message {
             Message::Allowed(allowed) => self.allowed = *allowed,
+            &Message::Confirm(confirm) => {
+                config::change::<groups::Stream>(|stream| stream.confirm_connections = confirm);
+            }
+            &Message::LivePreviews(live) => {
+                config::change::<groups::Stream>(|stream| stream.live_previews = live);
+            }
             Message::Allow(allowing) => {
                 let (allowing, told) = (*allowing, self.sender.clone());
                 self.allowed = Some(allowing);

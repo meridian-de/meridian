@@ -13,6 +13,7 @@ use std::{
 };
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine};
 use zeroize::Zeroizing;
@@ -20,8 +21,6 @@ use zeroize::Zeroizing;
 use crate::question::{Answer, Asked, Question, Questions, Typed};
 
 const ACTION: &str = "stream-connect";
-const SCHEMA: &str = "org.meridian.stream";
-const LAST_PC: &str = "last-pc";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 
@@ -48,21 +47,16 @@ pub struct Streams {
     pcs: RefCell<Vec<Machine>>,
     running: RefCell<HashMap<String, Stream>>,
     followers: RefCell<Vec<Box<dyn Fn()>>>,
-    settings: Option<gio::Settings>,
     watching: Cell<Option<gio::FileMonitor>>,
 }
 
 impl Streams {
     pub fn new(questions: Rc<Questions>, application: &gio::Application) -> Rc<Self> {
-        let installed = gio::SettingsSchemaSource::default()
-            .and_then(|source| source.lookup(SCHEMA, true))
-            .is_some_and(|schema| schema.has_key(LAST_PC));
         let streams = Rc::new(Self {
             questions,
             pcs: RefCell::new(meridian_paired::machines(List::Pcs)),
             running: RefCell::default(),
             followers: RefCell::default(),
-            settings: installed.then(|| gio::Settings::new(SCHEMA)),
             watching: Cell::new(None),
         });
         streams.watch_pcs();
@@ -134,12 +128,14 @@ impl Streams {
 
     /// The key of the PC streamed from last, while it is still paired.
     pub fn last(&self) -> Option<String> {
-        let last = self.settings.as_ref()?.string(LAST_PC);
+        let last = meridian_config::Store::desktop()
+            .get::<groups::Stream>()
+            .last_pc;
         self.pcs
             .borrow()
             .iter()
             .any(|machine| machine.key() == last)
-            .then(|| last.to_string())
+            .then_some(last)
     }
 
     /// Connects to the PC with `key`, or shows its stream when it is
@@ -247,8 +243,8 @@ impl Streams {
             _ => return,
         };
         if state == State::Playing
-            && let Some(settings) = &self.settings
-            && let Err(error) = settings.set_string(LAST_PC, key)
+            && let Err(error) = meridian_config::Store::desktop()
+                .update::<groups::Stream>(|stream| key.clone_into(&mut stream.last_pc))
         {
             tracing::warn!("the PC streamed from last is not kept: {error}");
         }

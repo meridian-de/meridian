@@ -15,8 +15,6 @@ use gio::prelude::*;
 use glib::variant::Handle;
 use meridian_i18n::{gettext, gettext_f};
 
-const SCHEMA: &str = "org.meridian.stream";
-const CONFIRM: &str = "confirm-connections";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const ALLOW: &str = "allow";
@@ -25,10 +23,9 @@ const BUS_TIMEOUT_MS: i32 = 2000;
 
 /// Whether someone at the PC is to allow each connection.
 pub fn confirm_connections() -> bool {
-    let installed = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup(SCHEMA, true))
-        .is_some();
-    installed && gio::Settings::new(SCHEMA).boolean(CONFIRM)
+    meridian_config::Store::desktop()
+        .get::<meridian_config::groups::Stream>()
+        .confirm_connections
 }
 
 /// Asks with a notification whether `device` may have the session: the answer

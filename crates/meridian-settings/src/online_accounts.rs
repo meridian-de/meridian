@@ -5,9 +5,9 @@
 //! shows how its last sync went, its address books and calendars turned on
 //! and off, synced now or removed.
 
-use gio::prelude::*;
 use std::rc::Rc;
 
+use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_records::{Account, Book, Calendar, Changed, Following, Records, Refusal};
 use meridian_toolkit::{
@@ -17,13 +17,10 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    rows::{installed_settings, row_button, write},
+    config,
+    rows::row_button,
     window::{Asked, Message as Shown, Page, Reply, Ui},
 };
-
-const MAIL_DAYS: &str = "mail-days";
-/// The days of mail kept whole, as the schema's range has them.
-const MOST_MAIL_DAYS: f64 = 365.0;
 
 const DIALOG_WIDTH: f32 = 420.0;
 const DOT: f32 = 12.0;
@@ -139,7 +136,6 @@ struct OnlineAccounts {
     following: Option<Following>,
     read: Rc<Read>,
     adding: Option<Form>,
-    settings: Option<gio::Settings>,
 }
 
 fn told(message: Message) -> Shown {
@@ -161,7 +157,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         following: None,
         read: Rc::default(),
         adding: None,
-        settings: installed_settings(sender, "org.meridian.records"),
     })
 }
 
@@ -567,14 +562,13 @@ impl Page for OnlineAccounts {
             Message::Changed => self.reread(),
             Message::Adding => self.adding = Some(Form::default()),
             Message::MailDays(days) => {
-                if let Some(settings) = &self.settings {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "a whole number of days within the schema's range"
-                    )]
-                    write(settings, MAIL_DAYS, &(days.round() as u32).to_variant());
-                }
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a whole number of days within its steps"
+                )]
+                let days = days.round() as u32;
+                config::change::<groups::Records>(|records| records.mail_days = days);
             }
             Message::Confirm => self.add(),
             Message::Added(Ok(_)) => {
@@ -662,24 +656,23 @@ impl Page for OnlineAccounts {
                 .iter()
                 .map(|account| self.account_group(account)),
         );
-        if let Some(settings) = &self.settings
-            && self
-                .read
-                .accounts
-                .iter()
-                .any(|account| !account.address.is_empty())
+        if self
+            .read
+            .accounts
+            .iter()
+            .any(|account| !account.address.is_empty())
         {
-            let days = settings.uint(MAIL_DAYS);
+            let days = config::get::<groups::Records>().mail_days;
             let kept = spin_row(
                 gettext("Days of Mail Kept Whole"),
                 f64::from(days),
-                Steps::new(0.0, MOST_MAIL_DAYS, 1.0),
+                Steps::new(0.0, f64::from(groups::Records::MOST_MAIL_DAYS), 1.0),
                 |days| told(Message::MailDays(days)),
             )
             .subtitle(gettext(
                 "To read without a network; older mail is fetched as it is opened",
             ))
-            .key(MAIL_DAYS);
+            .key("mail-days");
             groups.push(section(gettext("Mail")).rows([kept]).key("mail").into());
         }
         sections(groups).into()

@@ -22,6 +22,7 @@ gio.workspace = true
 glib.workspace = true
 hex = "0.4"
 libc.workspace = true
+meridian-config.workspace = true
 meridian-dm = { path = "../meridian-dm" }
 meridian-i18n.workspace = true
 meridian-paired.workspace = true

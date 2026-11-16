@@ -3,7 +3,11 @@ use toml::{Table, Value};
 use crate::{Error, Fault, Group, Store, groups, table_of};
 
 /// The desktop's groups, by name.
-pub const GROUPS: &[Kind] = &[Kind::of::<groups::Workspaces>()];
+pub const GROUPS: &[Kind] = &[
+    Kind::of::<groups::Records>(),
+    Kind::of::<groups::Stream>(),
+    Kind::of::<groups::Workspaces>(),
+];
 
 /// The group of the desktop's called `name`.
 pub fn group(name: &str) -> Option<Kind> {
