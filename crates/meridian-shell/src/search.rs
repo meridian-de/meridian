@@ -2,10 +2,12 @@
 //! names and keywords, what the session can be asked to do, and how often
 //! and how lately each app was started.
 
-use std::{cmp::Reverse, collections::HashMap, fs, path::PathBuf};
+use std::{cmp::Reverse, collections::HashMap};
 
 use meridian_i18n::{gettext, gettext_noop};
-use serde_json::{Value, json};
+use serde_json::json;
+
+use crate::state;
 
 /// How many of the apps started last are kept.
 const RECENT_COUNT: usize = 12;
@@ -121,11 +123,7 @@ impl Searchable {
     }
 }
 
-fn launches_path() -> PathBuf {
-    glib::user_state_dir()
-        .join("meridian")
-        .join("launches.json")
-}
+const LAUNCHES: &str = "launches.json";
 
 pub(crate) fn remember_started(app: &gio_unix::DesktopAppInfo) {
     let Some(id) = gio::prelude::AppInfoExt::id(app) else {
@@ -143,9 +141,7 @@ pub(crate) fn remember_started(app: &gio_unix::DesktopAppInfo) {
         let lowest_kept = counts[counts.len() - USAGE_KEPT];
         starts.retain(|kept, count| *count >= lowest_kept || *kept == id);
     }
-    if let Err(error) = usage.write() {
-        tracing::warn!("{} was not written: {error}", launches_path().display());
-    }
+    usage.write();
 }
 
 #[derive(Default)]
@@ -156,12 +152,7 @@ pub(crate) struct Usage {
 
 impl Usage {
     pub(crate) fn read() -> Self {
-        let Ok(text) = fs::read_to_string(launches_path()) else {
-            return Self::default();
-        };
-        let Ok(kept) = serde_json::from_str::<Value>(&text) else {
-            return Self::default();
-        };
+        let kept = state::read(LAUNCHES);
         let starts = kept["starts"]
             .as_object()
             .map_or_else(HashMap::new, |starts| {
@@ -181,16 +172,9 @@ impl Usage {
         Self { starts, recent }
     }
 
-    /// Replaces what is kept at once, so a reader never sees half of it.
-    fn write(&self) -> std::io::Result<()> {
-        let path = launches_path();
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let written = path.with_extension("json.new");
-        let text = json!({ "starts": self.starts, "recent": self.recent }).to_string();
-        fs::write(&written, text)?;
-        fs::rename(written, path)
+    fn write(&self) {
+        let kept = json!({ "starts": self.starts, "recent": self.recent });
+        state::write(LAUNCHES, &kept);
     }
 
     #[cfg(test)]

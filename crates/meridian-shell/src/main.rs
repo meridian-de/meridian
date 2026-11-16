@@ -42,6 +42,7 @@ mod search;
 mod search_card;
 mod session;
 mod sounds;
+mod state;
 mod streams;
 mod system_monitor;
 mod wayland;
