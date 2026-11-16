@@ -6,21 +6,6 @@
       <summary>Keep screen time</summary>
       <description>How long the screen is on and unlocked each day, and each app in front, is kept on this computer for four weeks. Turned off, what was kept is forgotten.</description>
     </key>
-    <key name="performance-overlay" type="b">
-      <default>false</default>
-      <summary>Show how fast frames come</summary>
-      <description>The frames a second, how long drawing takes and how long input waits for the screen, in a corner of every display.</description>
-    </key>
-    <key name="cpu-for-focused-app" type="b">
-      <default>true</default>
-      <summary>Prioritize CPU for the focused app</summary>
-      <description>While every CPU is busy, the focused app gets most of their time and apps in the background wait longer. Needs the cpu controller handed to the user's systemd, as it is by default.</description>
-    </key>
-    <key name="vram-for-focused-app" type="b">
-      <default>true</default>
-      <summary>Prioritize VRAM for the focused app</summary>
-      <description>When video memory runs out, the focused app keeps most of it and apps in the background are moved to system memory first. Needs Linux 6.15 or later and the meridian-dmem system service.</description>
-    </key>
     <key name="on-screen-keyboard-opens" type="b">
       <default>true</default>
       <summary>Open the on-screen keyboard for a text field touched</summary>

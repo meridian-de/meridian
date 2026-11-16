@@ -341,6 +341,10 @@ fn device(settings: &Settings) -> groups::DeviceSettings {
     settings.session.config().get()
 }
 
+fn performance(settings: &Settings) -> groups::Performance {
+    settings.session.config().get()
+}
+
 fn power(settings: &Settings) -> groups::Power {
     settings.session.config().get()
 }
@@ -2347,8 +2351,6 @@ mod search {
 mod behaviour {
     use super::*;
 
-    const BEHAVIOUR: &str = "org.meridian.behaviour";
-
     fn settings() -> Settings {
         let settings = Settings::standard();
         settings.open(Page::Behaviour);
@@ -2458,7 +2460,7 @@ mod behaviour {
         let settings = Settings::start(Session::builder().size(1600, 1300)).tall(1260);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, 1159);
-        settings.wait_value(BEHAVIOUR, "performance-overlay", "true");
+        wait_until("the overlay on", || performance(&settings).overlay);
     }
 
     /// Where the CPU row is, below the frame rates, and the VRAM row below
@@ -2479,7 +2481,9 @@ mod behaviour {
         settings.open(Page::Behaviour);
         wait_priority_rows(&settings);
         settings.click(SWITCH_X, CPU);
-        settings.wait_value(BEHAVIOUR, "cpu-for-focused-app", "false");
+        wait_until("CPU priority off", || {
+            !performance(&settings).cpu_for_focused_app
+        });
     }
 
     #[test]
@@ -2488,7 +2492,9 @@ mod behaviour {
         settings.open(Page::Behaviour);
         wait_priority_rows(&settings);
         settings.click(SWITCH_X, VRAM);
-        settings.wait_value(BEHAVIOUR, "vram-for-focused-app", "false");
+        wait_until("VRAM priority off", || {
+            !performance(&settings).vram_for_focused_app
+        });
     }
 
     #[test]
@@ -2499,8 +2505,7 @@ mod behaviour {
         settings.click(SWITCH_X, CPU);
         settings.click(SWITCH_X, VRAM);
         settings.session.compositor().settle();
-        assert_eq!(settings.get(BEHAVIOUR, "cpu-for-focused-app"), "true");
-        assert_eq!(settings.get(BEHAVIOUR, "vram-for-focused-app"), "true");
+        assert_eq!(performance(&settings), groups::Performance::default());
     }
 
     #[test]

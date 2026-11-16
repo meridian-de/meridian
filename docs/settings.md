@@ -154,8 +154,9 @@ portrait, gliding, suggestions, autocorrect and the words added), `mobile`
 `mobile-network` (access points added by hand), `notifications` (the Do
 Not Disturb schedule, dots and vibration by app), `panel` (the bar's style
 and size, the applets on it and where they come from, what each is set to,
-tray icons kept behind the chevron, world clocks), `power` (how long
-without input before suspending, on battery and plugged in, the low and
+tray icons kept behind the chevron, world clocks), `performance` (the
+frame rate overlay, and the CPU and VRAM kept for the app in use), `power`
+(how long without input before suspending, on battery and plugged in, the low and
 critical battery levels, Power Saver on a low battery, what the power
 button does), `records` (how many days
 of mail are kept whole), `screenshots` (where screenshots and
@@ -182,7 +183,7 @@ The rest are still GSettings schemas:
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.behaviour` | The on-screen keyboard, pointer hiding, screen time, performance and the clipboard |
+| `org.meridian.behaviour` | The on-screen keyboard, pointer hiding, screen time and the clipboard |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 
 Next to them, the session reads and writes the desktop's shared schemas

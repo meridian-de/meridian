@@ -14,7 +14,7 @@ use meridian_config::groups;
 
 use crate::{
     config,
-    rows::{group, installed_settings, row_button, switch},
+    rows::{group, row_button},
     window::{Message as Shown, Page, Ui},
 };
 use meridian_toolkit::files::{self, Asked};
@@ -57,7 +57,6 @@ pub enum Message {
 }
 
 struct Behaviour {
-    behaviour: Option<gio::Settings>,
     cpu: bool,
     vram: bool,
 }
@@ -74,7 +73,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         }
     });
     Box::new(Behaviour {
-        behaviour: installed_settings(sender, "org.meridian.behaviour"),
         cpu: false,
         vram: false,
     })
@@ -150,12 +148,6 @@ impl Page for Behaviour {
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, ui: &Ui) -> View<Shown> {
-        let Some(behaviour) = &self.behaviour else {
-            return sections(Vec::<View<_>>::new()).into();
-        };
-        let switch = |key, title: &str, subtitle: &str| {
-            switch(behaviour, key, gettext(title), gettext(subtitle))
-        };
         let windows = |field, key, title: &str, subtitle: &str| {
             config::switch::<groups::Windows>(field, key, gettext(title), gettext(subtitle))
         };
@@ -269,20 +261,26 @@ impl Page for Behaviour {
             )
             .key("recordings"),
         ];
-        let mut performance = vec![switch(
+        let speed = |field, key, title: &str, subtitle: &str| {
+            config::switch::<groups::Performance>(field, key, gettext(title), gettext(subtitle))
+        };
+        let mut performance = vec![speed(
+            |performance| &mut performance.overlay,
             "performance-overlay",
             "Frame Rate and Delays",
             "Frames a second, drawing time and input delay in a corner of every display",
         )];
         if self.cpu {
-            performance.push(switch(
+            performance.push(speed(
+                |performance| &mut performance.cpu_for_focused_app,
                 "cpu-for-focused-app",
                 "Prioritize CPU for the Focused App",
                 "When the CPU is fully busy, background apps wait longer",
             ));
         }
         if self.vram {
-            performance.push(switch(
+            performance.push(speed(
+                |performance| &mut performance.vram_for_focused_app,
                 "vram-for-focused-app",
                 "Prioritize VRAM for the Focused App",
                 "When VRAM runs out, background apps are moved to system memory first",

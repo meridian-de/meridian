@@ -649,6 +649,35 @@ impl DeviceType {
     }
 }
 
+/// What the desktop shows of its own speed, and how it favors the app in
+/// use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Performance {
+    /// Frames a second, drawing time and input delay in a corner of every
+    /// display.
+    pub overlay: bool,
+    /// While the CPU is fully busy, apps in the background wait longer.
+    pub cpu_for_focused_app: bool,
+    /// As VRAM runs out, apps in the background are moved to system
+    /// memory first.
+    pub vram_for_focused_app: bool,
+}
+
+impl Default for Performance {
+    fn default() -> Self {
+        Self {
+            overlay: false,
+            cpu_for_focused_app: true,
+            vram_for_focused_app: true,
+        }
+    }
+}
+
+impl Group for Performance {
+    const NAME: &'static str = "performance";
+}
+
 /// Switches flipped often that hold no preference, kept as state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

@@ -196,11 +196,8 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 7] = [
+const BEHAVIOUR_KEYS: [&str; 4] = [
     "screen-time",
-    "performance-overlay",
-    "cpu-for-focused-app",
-    "vram-for-focused-app",
     "on-screen-keyboard-opens",
     "pointer-hides-while-typing",
     "pointer-hides-when-still",
@@ -468,9 +465,6 @@ impl Store {
         }
         if let Some(behaviour) = &self.behaviour {
             desktop.behaviour.screen_time = behaviour.boolean("screen-time");
-            desktop.behaviour.performance_overlay = behaviour.boolean("performance-overlay");
-            desktop.behaviour.cpu_for_focused_app = behaviour.boolean("cpu-for-focused-app");
-            desktop.behaviour.vram_for_focused_app = behaviour.boolean("vram-for-focused-app");
             desktop.behaviour.on_screen_keyboard_opens =
                 behaviour.boolean("on-screen-keyboard-opens");
             desktop.behaviour.pointer_hides_while_typing =
@@ -481,6 +475,10 @@ impl Store {
         }
         if let Some(config) = &self.config {
             read_device(&mut desktop.behaviour, config);
+            let performance = config.get::<meridian_config::groups::Performance>();
+            desktop.behaviour.performance_overlay = performance.overlay;
+            desktop.behaviour.cpu_for_focused_app = performance.cpu_for_focused_app;
+            desktop.behaviour.vram_for_focused_app = performance.vram_for_focused_app;
             let toggles = config.get::<meridian_config::groups::Toggles>();
             desktop.behaviour.rotation_locked = toggles.rotation_locked;
             desktop.behaviour.on_screen_keyboard_pinned = toggles.on_screen_keyboard_pinned;
@@ -824,6 +822,24 @@ mod tests {
                 .expect("the power settings written");
         });
         assert_eq!(set.behaviour.power_button, PowerButton::PowerOff);
+    }
+
+    #[test]
+    fn performance_follows_its_file() {
+        use meridian_config::groups::Performance;
+        let read = read("");
+        assert!(read.behaviour.cpu_for_focused_app && read.behaviour.vram_for_focused_app);
+        assert!(!read.behaviour.performance_overlay);
+        let set = read_configured("", |config| {
+            (config.update(|performance: &mut Performance| {
+                performance.overlay = true;
+                performance.cpu_for_focused_app = false;
+            }))
+            .expect("the performance settings written");
+        });
+        assert!(set.behaviour.performance_overlay);
+        assert!(!set.behaviour.cpu_for_focused_app);
+        assert!(set.behaviour.vram_for_focused_app);
     }
 
     #[test]

@@ -169,7 +169,6 @@ pub(super) enum Event {
 }
 
 struct Settings {
-    behaviour: Option<KeptSettings>,
     appearance: Option<KeptSettings>,
 }
 
@@ -210,7 +209,7 @@ pub(super) struct Center {
     connecting: Vec<glib::JoinHandle<()>>,
     settings: Settings,
     followed: Vec<(gio::Settings, glib::SignalHandlerId)>,
-    _following: [config::Following; 4],
+    _following: [config::Following; 5],
     held: Option<(Slider, f64)>,
     asking_for_light: bool,
     key_volume: KeyStep,
@@ -235,13 +234,11 @@ impl Center {
     pub(super) fn new(sender: &Sender<Message>, display: &meridian_toolkit::Display) -> Self {
         let connecting = connect(sender);
         let settings = Settings {
-            behaviour: motion::settings_if_installed("org.meridian.behaviour")
-                .map(KeptSettings::new),
             appearance: motion::appearance().map(KeptSettings::new),
         };
-        let followed = [&settings.behaviour, &settings.appearance]
-            .into_iter()
-            .flatten()
+        let followed = settings
+            .appearance
+            .iter()
             .map(|followed| {
                 let sender = sender.clone();
                 let handler = followed.connect_changed(None, move |_, _| {
@@ -270,6 +267,12 @@ impl Center {
             {
                 let changed = sender.clone();
                 config::follow::<groups::Toggles>(move |_| {
+                    changed.send(Message::Center(Event::Changed));
+                })
+            },
+            {
+                let changed = sender.clone();
+                config::follow::<groups::Performance>(move |_| {
                     changed.send(Message::Center(Event::Changed));
                 })
             },

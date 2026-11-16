@@ -3087,13 +3087,10 @@ fn a_behaviour_switched_from_the_card_leaves_it_open() {
     set_layout(&center, "[('performance-overlay', 'medium')]");
     center.open_menu();
     center.click(NETWORK_TOGGLE);
-    wait_until("the overlay switched", || {
-        center.setting("org.meridian.behaviour", "performance-overlay") == "true"
-    });
+    let overlay = || center.session.config().get::<groups::Performance>().overlay;
+    wait_until("the overlay switched", overlay);
     center.click(NETWORK_TOGGLE);
-    wait_until("the overlay switched back on the card", || {
-        center.setting("org.meridian.behaviour", "performance-overlay") == "false"
-    });
+    wait_until("the overlay switched back on the card", || !overlay());
 }
 
 #[test]
