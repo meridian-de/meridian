@@ -1,17 +1,14 @@
-//! What an app's notifications may do, as its own notification settings
-//! say, org.gnome.desktop.notifications.application under the app's name
-//! in `application-children`; and the sounds of a notification and of an
-//! app's bell.
+//! What an app's notifications may do, as the notification settings say
+//! by the name the app's settings go by, each app that sent one listed;
+//! and the sounds of a notification and of an app's bell.
 
 use std::path::PathBuf;
 
 use gio::prelude::*;
+use meridian_config::groups::{Notifications, NotifyingApp, NotifyingApps};
 
-use crate::sounds;
+use crate::{config, sounds};
 
-const APP_SCHEMA: &str = "org.gnome.desktop.notifications.application";
-const APP_PATH: &str = "/org/gnome/desktop/notifications/application";
-const CHILDREN: &str = "application-children";
 const WINDOWS: &str = "org.gnome.desktop.wm.preferences";
 const BELL_SOUND: &str = "bell-window-system";
 const MESSAGE_SOUND: &str = "message-new-instant";
@@ -80,53 +77,44 @@ pub fn entry_named(app: &str) -> Option<String> {
         .map(|id| id.trim_end_matches(".desktop").to_owned())
 }
 
-fn app_settings(name: &str) -> Option<gio::Settings> {
-    let schema = gio::SettingsSchemaSource::default()?.lookup(APP_SCHEMA, true)?;
-    (!name.is_empty()).then(|| {
-        gio::Settings::new_full(
-            &schema,
-            None::<&gio::SettingsBackend>,
-            Some(&format!("{APP_PATH}/{name}/")),
-        )
-    })
-}
-
 /// Whether the app whose settings go by `name` lets the lock screen show
 /// its notifications.
 pub fn on_lock_screen(name: &str) -> bool {
-    app_settings(name).is_none_or(|settings| settings.boolean("show-in-lock-screen"))
+    !config::get::<Notifications>()
+        .apps_hidden_when_locked
+        .iter()
+        .any(|hidden| hidden == name)
 }
 
 /// What the app sending a notification allows it, the app listed among
 /// those that sent some the first time, so that its settings can be found.
-pub fn allowed(notifications: Option<&gio::Settings>, entry: &str, app: &str) -> Allowed {
+pub fn allowed(entry: &str, app: &str) -> Allowed {
     let name = settings_name(entry, app);
-    let (Some(notifications), Some(settings)) = (notifications, app_settings(&name)) else {
+    if name.is_empty() {
         return Allowed::default();
-    };
-    let mut children: Vec<String> = notifications
-        .strv(CHILDREN)
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    if !children.contains(&name) {
+    }
+    let listed = (config::get::<NotifyingApps>().apps.iter()).any(|listed| listed.name == name);
+    if !listed {
         let id = if entry.is_empty() {
             app.to_owned()
         } else {
             format!("{}.desktop", entry.trim_end_matches(".desktop"))
         };
-        let _ = settings.set_string("application-id", &id);
         // For Settings to show it after it is removed too.
         if let Some(app) = gio_unix::DesktopAppInfo::new(&id) {
             meridian_apps::keep(&id, &app);
         }
-        children.push(name);
-        let _ = notifications.set_strv(CHILDREN, children);
+        let name = name.clone();
+        config::change(|notifying: &mut NotifyingApps| {
+            notifying.apps.push(NotifyingApp { name, id });
+        });
     }
+    let settings = config::get::<Notifications>();
+    let without = |apps: &[String]| apps.contains(&name);
     Allowed {
-        shown: settings.boolean("enable"),
-        banners: settings.boolean("show-banners"),
-        sound: settings.boolean("enable-sound-alerts"),
+        shown: !without(&settings.apps_off),
+        banners: !without(&settings.apps_without_banners),
+        sound: !without(&settings.apps_without_sound),
     }
 }
 

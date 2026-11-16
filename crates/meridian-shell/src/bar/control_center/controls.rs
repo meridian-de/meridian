@@ -394,7 +394,7 @@ impl Bars {
                 .then(|| self.shell.wayland.kept_awake()),
             "power-mode" => bus::owned(center.services.profiles.as_ref())
                 .then(|| center.power_modes().1 != "balanced"),
-            "do-not-disturb" => self.quiet(),
+            "do-not-disturb" => Some(Self::quiet()),
             "torch" => self.center.torch.as_ref().map(super::torch::Torch::lit),
             "hdr" => {
                 let capable = self.center.hdr.as_ref()?.capable();
@@ -645,11 +645,7 @@ impl Bars {
             "hdr" => self.hdr_pressed(),
             "torch" => self.torch_pressed(),
             made if made.starts_with(MADE_PREFIX) => self.made_pressed(made),
-            "do-not-disturb" => {
-                if let Some(quiet) = self.quiet() {
-                    self.set_quiet(!quiet);
-                }
-            }
+            "do-not-disturb" => Self::set_quiet(!Self::quiet()),
             "microphone" => {
                 if let Some(audio) = &self.center.services.audio {
                     let muted = bus::flag(Some(audio), "InputMuted");

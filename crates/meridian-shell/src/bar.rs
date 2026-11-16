@@ -87,7 +87,7 @@ struct Listeners {
     _enabled: Rc<Enabled>,
     meridian: Vec<glib::JoinHandle<()>>,
     _recording: crate::screenshot::Following,
-    _following: [config::Following; 4],
+    _following: [config::Following; 5],
 }
 
 impl Bar {
@@ -182,11 +182,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         Message::Clock,
     );
     watch(
-        motion::settings_if_installed("org.gnome.desktop.notifications"),
-        Some("show-banners"),
-        Message::Quiet,
-    );
-    watch(
         motion::settings_if_installed("org.gnome.desktop.calendar"),
         Some(calendar::WEEK_NUMBERS),
         Message::Weeks,
@@ -234,6 +229,8 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     let told = sender.clone();
     // For the room kept around tiles.
     let windows = config::follow::<groups::Windows>(move |_| told.send(Message::Room));
+    let told = sender.clone();
+    let toggles = config::follow::<groups::Toggles>(move |_| told.send(Message::Quiet));
     Listeners {
         wayland,
         apps,
@@ -241,7 +238,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         _enabled: enabled,
         meridian: vec![keyboard, layouts, follow_home(sender)],
         _recording: recording,
-        _following: [mobile, panel, power, windows],
+        _following: [mobile, panel, power, windows, toggles],
     }
 }
 
@@ -323,7 +320,6 @@ struct Bars {
     shell: Rc<Shell>,
     application: gio::Application,
     interface: Option<KeptSettings>,
-    notifications: Option<KeptSettings>,
     enabled: Option<Rc<Enabled>>,
     outputs: Vec<Output>,
     placed: HashMap<String, Vec<Placement>>,
@@ -377,8 +373,6 @@ impl Bars {
             shell: Rc::clone(shell),
             application: application.clone(),
             interface: motion::settings_if_installed("org.gnome.desktop.interface")
-                .map(KeptSettings::new),
-            notifications: motion::settings_if_installed("org.gnome.desktop.notifications")
                 .map(KeptSettings::new),
             enabled: None,
             outputs: shell.display.outputs(),
@@ -620,16 +614,12 @@ impl Bars {
             .unwrap_or(fallback)
     }
 
-    fn quiet(&self) -> Option<bool> {
-        self.notifications
-            .as_ref()
-            .map(|settings| !settings.boolean("show-banners"))
+    fn quiet() -> bool {
+        config::get::<groups::Toggles>().do_not_disturb
     }
 
-    fn set_quiet(&self, quiet: bool) {
-        if let Some(settings) = &self.notifications {
-            let _ = settings.set_boolean("show-banners", !quiet);
-        }
+    fn set_quiet(quiet: bool) {
+        config::change(|toggles: &mut groups::Toggles| toggles.do_not_disturb = quiet);
     }
 
     fn recording(&mut self, recording: bool) {

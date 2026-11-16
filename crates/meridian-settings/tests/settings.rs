@@ -345,6 +345,10 @@ fn performance(settings: &Settings) -> groups::Performance {
     settings.session.config().get()
 }
 
+fn toggles(settings: &Settings) -> groups::Toggles {
+    settings.session.config().get()
+}
+
 fn privacy(settings: &Settings) -> groups::Privacy {
     settings.session.config().get()
 }
@@ -4895,16 +4899,12 @@ mod notifications {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 900)
-                .setting(
-                    "org/gnome/desktop/notifications",
-                    "application-children",
-                    "['tester']",
-                )
-                .setting(
-                    "org/gnome/desktop/notifications/application/tester",
-                    "application-id",
-                    "'Tester'",
-                ),
+                .config(|notifying: &mut groups::NotifyingApps| {
+                    notifying.apps = vec![groups::NotifyingApp {
+                        name: "tester".to_owned(),
+                        id: "Tester".to_owned(),
+                    }];
+                }),
             |session| {
                 if motor {
                     session.compositor().fake(Fake::Motor(true));
@@ -4928,7 +4928,7 @@ mod notifications {
         const DO_NOT_DISTURB: (i32, i32) = (840, 152);
         let settings = with_an_app();
         settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
-        settings.wait_value("org.gnome.desktop.notifications", "show-banners", "false");
+        wait_until("Do Not Disturb on", || toggles(&settings).do_not_disturb);
     }
 
     #[test]
@@ -4956,11 +4956,9 @@ mod notifications {
         let settings = with_an_app();
         settings.click(TESTER.0, TESTER.1);
         settings.click(SOUND.0, SOUND.1);
-        settings.wait_value(
-            "org.gnome.desktop.notifications.application:/org/gnome/desktop/notifications/application/tester/",
-            "enable-sound-alerts",
-            "false",
-        );
+        wait_until("the tester quiet", || {
+            own(&settings).apps_without_sound == ["tester"]
+        });
     }
 
     #[test]
@@ -7508,7 +7506,7 @@ mod mobile {
         settings.session.compositor().settle();
         settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
         settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
-        settings.wait_value("org.gnome.desktop.notifications", "show-banners", "false");
+        wait_until("Do Not Disturb on", || toggles(&settings).do_not_disturb);
         assert!(!mobile(&settings).battery_percentage);
     }
 

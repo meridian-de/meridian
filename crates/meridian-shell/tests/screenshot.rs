@@ -347,11 +347,10 @@ fn shots_taken_in_the_same_second_are_both_kept() {
 #[test]
 fn shots_are_smaller_when_asked() {
     // Without the first shot's banner in the second.
-    let shots = Shots::start_with(Session::builder().setting(
-        "org/gnome/desktop/notifications",
-        "show-banners",
-        "false",
-    ));
+    let shots = Shots::start_with(
+        Session::builder()
+            .config(|toggles: &mut meridian_config::groups::Toggles| toggles.do_not_disturb = true),
+    );
     let size = |shots: &Shots| {
         shots.session.compositor().chord(&["Control_L", "Print"]);
         let saved = shots.saved();

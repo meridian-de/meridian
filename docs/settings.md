@@ -155,7 +155,9 @@ portrait, gliding, suggestions, autocorrect and the words added), `mobile`
 `mobile-network` (access points added by hand), `mouse` (when the pointer
 hides, and the mouse's and the touchpad's speed, acceleration, scrolling and
 clicks), `notifications` (the Do
-Not Disturb schedule, dots and vibration by app), `panel` (the bar's style
+Not Disturb schedule, notifications on the lock screen, and what each app's
+may do: show at all, as banners, with a sound, on the lock screen, with a
+dot, vibrating), `panel` (the bar's style
 and size, the applets on it and where they come from, what each is set to,
 tray icons kept behind the chevron, world clocks), `performance` (the
 frame rate overlay, and the CPU and VRAM kept for the app in use), `power`
@@ -178,10 +180,11 @@ them, snap layouts, the hot corner and what the overview hides) and
 A key not set follows the kind of device: a phone's Control Center starts
 with fewer tiles than a computer's.
 
-The rotation lock, the on-screen keyboard's pin and Airplane Mode, with the
-radios it switches back on, are flipped often and are no preference, so they
-are kept apart in `~/.local/state/meridian/toggles.toml`, and the emoji picked
-last beside them in `emoji.toml`. No administrator's defaults or locks apply
+The rotation lock, the on-screen keyboard's pin, Do Not Disturb and Airplane
+Mode, with the radios it switches back on, are flipped often and are no
+preference, so they are kept apart in `~/.local/state/meridian/toggles.toml`.
+Beside them are the emoji picked last, in `emoji.toml`, and the apps that
+sent a notification, in `notifying-apps.toml`. No administrator's defaults or locks apply
 to them, and `meridian settings` leaves them out.
 
 The rest are still GSettings schemas:

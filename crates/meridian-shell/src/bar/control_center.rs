@@ -810,7 +810,7 @@ impl Bars {
         }
         indicators.extend(self.network_indicators());
         indicators.extend(self.bluetooth_indicator());
-        if self.quiet() == Some(true) {
+        if Self::quiet() {
             indicators.push(
                 symbol("notifications-disabled-symbolic", ICON).align(Align::Center, Align::Center),
             );

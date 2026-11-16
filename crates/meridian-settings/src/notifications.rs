@@ -1,55 +1,41 @@
 //! Notifications: dots on the icons of apps with notifications, Do Not
 //! Disturb, by hand and on a schedule, whether they show on the lock
-//! screen, and what each app that sent one may do, in its own
-//! org.gnome.desktop.notifications.application settings and, for its dot
-//! and vibration, in Meridian's notification settings.
+//! screen, and what each app that sent one may do.
 
 use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
-use meridian_config::groups;
-use meridian_i18n::{gettext, gettext_noop};
+use meridian_config::groups::{self, NotifyingApp, NotifyingApps, Toggles};
+use meridian_i18n::gettext;
 use meridian_toolkit::{
     Sender, View, expander_row, gio_icon, list_row, section, sections, switch_row,
 };
 
 use crate::{
     config,
-    rows::{app_name_and_icon, clock, group, installed_settings, switch},
+    rows::{app_name_and_icon, clock, group},
     window::{Message, Page, Ui},
 };
 
-const APP_SCHEMA: &str = "org.gnome.desktop.notifications.application";
-const APP_PATH: &str = "/org/gnome/desktop/notifications/application";
-const CHILDREN: &str = "application-children";
 const SCHEDULE: &str = "schedule";
-const APP_SWITCHES: [(&str, &str); 4] = [
-    ("enable", gettext_noop("Notifications")),
-    ("show-banners", gettext_noop("Banners")),
-    ("enable-sound-alerts", gettext_noop("Sound")),
-    ("show-in-lock-screen", gettext_noop("On the Lock Screen")),
-];
+
+type List = fn(&mut groups::Notifications) -> &mut Vec<String>;
 
 struct App {
     child: String,
-    settings: gio::Settings,
     name: String,
     icon: Option<gio::Icon>,
 }
 
 struct Notifications {
-    sender: Sender<Message>,
-    notifications: Option<gio::Settings>,
-    children: Vec<String>,
+    listed: Vec<NotifyingApp>,
     apps: Vec<App>,
 }
 
-pub fn page(sender: &Sender<Message>) -> Box<dyn Page> {
+pub fn page(_: &Sender<Message>) -> Box<dyn Page> {
     let mut page = Notifications {
-        sender: sender.clone(),
-        notifications: installed_settings(sender, "org.gnome.desktop.notifications"),
-        children: Vec::new(),
+        listed: Vec::new(),
         apps: Vec::new(),
     };
     page.read_apps();
@@ -58,42 +44,21 @@ pub fn page(sender: &Sender<Message>) -> Box<dyn Page> {
 
 impl Notifications {
     fn read_apps(&mut self) {
-        let Some(notifications) = &self.notifications else {
-            return;
-        };
-        let children: Vec<String> = notifications
-            .strv(CHILDREN)
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        if children == self.children {
+        let listed = config::get::<NotifyingApps>().apps;
+        if listed == self.listed {
             return;
         }
-        let Some(schema) =
-            gio::SettingsSchemaSource::default().and_then(|source| source.lookup(APP_SCHEMA, true))
-        else {
-            return;
-        };
-        self.apps = children
-            .iter()
-            .map(|child| {
-                let settings = gio::Settings::new_full(
-                    &schema,
-                    None::<&gio::SettingsBackend>,
-                    Some(&format!("{APP_PATH}/{child}/")),
-                );
-                let sender = self.sender.clone();
-                settings.connect_changed(None, move |_, _| sender.send(Message::Refresh));
-                let (name, icon) = name_and_icon(&settings, child);
+        self.apps = (listed.iter())
+            .map(|app| {
+                let (name, icon) = name_and_icon(&app.id, &app.name);
                 App {
-                    child: child.clone(),
-                    settings,
+                    child: app.name.clone(),
                     name,
                     icon,
                 }
             })
             .collect();
-        self.children = children;
+        self.listed = listed;
     }
 }
 
@@ -105,10 +70,6 @@ impl Page for Notifications {
     }
 
     fn view(&self, ui: &Ui) -> View<Message> {
-        let Some(notifications) = &self.notifications else {
-            return sections(Vec::<View<_>>::new()).into();
-        };
-        let quiet = notifications.boolean("show-banners");
         let own = config::get::<groups::Notifications>();
         let dots = own.dots;
         let mut rows: Vec<View<Message>> = vec![
@@ -121,18 +82,12 @@ impl Page for Notifications {
             .key("dots")
             .into(),
         ];
-        rows.push(
-            switch_row(
-                gettext("Do Not Disturb"),
-                !quiet,
-                Message::Write(notifications.clone(), "show-banners", (!quiet).to_variant()),
-            )
-            .subtitle(gettext(
-                "Only critical notifications show as banners, and none make a sound",
-            ))
-            .key("do-not-disturb")
-            .into(),
-        );
+        rows.push(config::switch::<Toggles>(
+            |toggles| &mut toggles.do_not_disturb,
+            "do-not-disturb",
+            gettext("Do Not Disturb"),
+            gettext("Only critical notifications show as banners, and none make a sound"),
+        ));
         let scheduled = own.do_not_disturb_scheduled;
         let schedule = config::changing::<groups::Notifications>(move |own| {
             own.do_not_disturb_scheduled = !scheduled;
@@ -170,8 +125,8 @@ impl Page for Notifications {
             .key(SCHEDULE)
             .into(),
         );
-        rows.push(switch(
-            notifications,
+        rows.push(config::switch::<groups::Notifications>(
+            |own| &mut own.on_lock_screen,
             "show-in-lock-screen",
             gettext("On the Lock Screen"),
             "",
@@ -198,15 +153,40 @@ fn app_row(ui: &Ui, app: &App, own: &groups::Notifications) -> View<Message> {
         || meridian_toolkit::icon("application-x-executable-symbolic", 32.0).into(),
         |icon| gio_icon(icon, 32.0),
     );
-    let subtitle = if app.settings.boolean("enable") {
-        String::new()
-    } else {
+    let subtitle = if own.apps_off.contains(&app.child) {
         gettext("Off")
+    } else {
+        String::new()
     };
-    let mut switches: Vec<View<Message>> = APP_SWITCHES
-        .iter()
-        .map(|&(key, title)| switch(&app.settings, key, gettext(title), ""))
-        .collect();
+    let switch = |without: &[String], list: List, title: String, key: &'static str| {
+        unlisted_switch(without, list, title, &app.child).key(key)
+    };
+    let mut switches = vec![
+        switch(
+            &own.apps_off,
+            |own| &mut own.apps_off,
+            gettext("Notifications"),
+            "enable",
+        ),
+        switch(
+            &own.apps_without_banners,
+            |own| &mut own.apps_without_banners,
+            gettext("Banners"),
+            "show-banners",
+        ),
+        switch(
+            &own.apps_without_sound,
+            |own| &mut own.apps_without_sound,
+            gettext("Sound"),
+            "enable-sound-alerts",
+        ),
+        switch(
+            &own.apps_hidden_when_locked,
+            |own| &mut own.apps_hidden_when_locked,
+            gettext("On the Lock Screen"),
+            "show-in-lock-screen",
+        ),
+    ];
     if ui.motor() {
         let vibrate = unlisted_switch(
             &own.apps_without_vibration,
@@ -238,12 +218,7 @@ fn app_row(ui: &Ui, app: &App, own: &groups::Notifications) -> View<Message> {
     .into()
 }
 
-fn unlisted_switch(
-    without: &[String],
-    list: fn(&mut groups::Notifications) -> &mut Vec<String>,
-    title: String,
-    child: &str,
-) -> View<Message> {
+fn unlisted_switch(without: &[String], list: List, title: String, child: &str) -> View<Message> {
     let on = !without.iter().any(|app| app == child);
     let child = child.to_owned();
     switch_row(
@@ -260,13 +235,12 @@ fn unlisted_switch(
     .into()
 }
 
-fn name_and_icon(settings: &gio::Settings, child: &str) -> (String, Option<gio::Icon>) {
-    let id = settings.string("application-id");
+fn name_and_icon(id: &str, child: &str) -> (String, Option<gio::Icon>) {
     let (name, icon) = if id.ends_with(".desktop") {
         let info = gio::AppInfo::all()
             .into_iter()
             .find(|info| info.id().is_some_and(|known| known == id));
-        app_name_and_icon(&id, info.as_ref())
+        app_name_and_icon(id, info.as_ref())
     } else {
         (None, None)
     };
@@ -274,7 +248,7 @@ fn name_and_icon(settings: &gio::Settings, child: &str) -> (String, Option<gio::
         if id.is_empty() {
             child.to_owned()
         } else {
-            id.to_string()
+            id.to_owned()
         }
     });
     (name, icon)

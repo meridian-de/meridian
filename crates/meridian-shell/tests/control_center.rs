@@ -3412,7 +3412,11 @@ fn do_not_disturb_hides_banners() {
     center.open_menu();
     center.click(DO_NOT_DISTURB);
     wait_until("banners to be hidden", || {
-        center.setting("org.gnome.desktop.notifications", "show-banners") == "false"
+        center
+            .session
+            .config()
+            .get::<groups::Toggles>()
+            .do_not_disturb
     });
 }
 
@@ -3884,8 +3888,7 @@ fn a_banner_dragged_aside_goes_and_stays_listed() {
 
 #[test]
 fn a_notification_dragged_aside_in_the_list_is_dismissed() {
-    let center =
-        Center::start_with(&[("org/gnome/desktop/notifications", "show-banners", "false")]);
+    let center = Center::start_configured(quiet);
     let notifier = Notifier::send(&center.session, false);
     center.open_menu();
     let compositor = center.session.compositor();
@@ -4279,8 +4282,7 @@ fn an_action_button() {
 
 #[test]
 fn do_not_disturb_keeps_it_to_the_list() {
-    let center =
-        Center::start_with(&[("org/gnome/desktop/notifications", "show-banners", "false")]);
+    let center = Center::start_configured(quiet);
     let notifier = Notifier::send(&center.session, false);
     center.session.compositor().settle();
     assert!(!center.banner_shown(), "a banner showed");
@@ -4346,8 +4348,7 @@ fn clear_all_closes_the_card_up_to_the_end() {
 
 #[test]
 fn clear_all_dismisses_every_one() {
-    let center =
-        Center::start_with(&[("org/gnome/desktop/notifications", "show-banners", "false")]);
+    let center = Center::start_configured(quiet);
     let notifiers: Vec<Notifier> = ["Tester", "Tester", "Other"]
         .into_iter()
         .map(|app| Notifier::send_from(&center.session, app, false))
@@ -4572,11 +4573,11 @@ fn a_notification_plays_the_message_sound() {
 
 #[test]
 fn an_app_kept_quiet_shows_a_banner_without_a_sound() {
-    let center = Center::start_with(&[(
-        "org/gnome/desktop/notifications/application/tester",
-        "enable-sound-alerts",
-        "false",
-    )]);
+    let center = Center::start_configured(|builder| {
+        builder.config::<groups::Notifications>(|notifications| {
+            notifications.apps_without_sound = vec!["tester".to_owned()];
+        })
+    });
     let _notifier = Notifier::send(&center.session, false);
     wait_until("a banner", || center.banner_shown());
     thread::sleep(Duration::from_millis(500));
@@ -4585,11 +4586,11 @@ fn an_app_kept_quiet_shows_a_banner_without_a_sound() {
 
 #[test]
 fn an_app_turned_off_shows_nothing() {
-    let center = Center::start_with(&[(
-        "org/gnome/desktop/notifications/application/tester",
-        "enable",
-        "false",
-    )]);
+    let center = Center::start_configured(|builder| {
+        builder.config::<groups::Notifications>(|notifications| {
+            notifications.apps_off = vec!["tester".to_owned()];
+        })
+    });
     let _notifier = Notifier::send(&center.session, false);
     thread::sleep(Duration::from_millis(800));
     assert!(!center.banner_shown(), "a banner shown");
@@ -4787,19 +4788,13 @@ fn a_network_growing_stronger_or_faster_is_not_read_again() {
 fn an_app_that_sent_one_is_listed_for_its_settings() {
     let center = Center::start();
     let _notifier = Notifier::send(&center.session, false);
-    wait_until("the app listed", || {
-        center.setting("org.gnome.desktop.notifications", "application-children") == "['tester']"
-    });
-    let mut command = center.session.command("gsettings");
-    command.args([
-        "get",
-        "org.gnome.desktop.notifications.application:/org/gnome/desktop/notifications/application/tester/",
-        "application-id",
-    ]);
-    let output = command.output().expect("gsettings runs");
+    wait_until("the app listed", || !notifying(&center).is_empty());
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout).trim(),
-        "'tester.desktop'",
+        notifying(&center),
+        [groups::NotifyingApp {
+            name: "tester".to_owned(),
+            id: "tester.desktop".to_owned(),
+        }],
         "not the entry of the app installed under its name"
     );
 }
@@ -4812,18 +4807,20 @@ fn an_app_naming_no_entry_has_the_settings_of_the_one_installed_by_its_name() {
     let center = Center::start();
     let _notifier = Notifier::send_from(&center.session, "Clock", false);
     wait_until("the app listed under its entry", || {
-        center.setting("org.gnome.desktop.notifications", "application-children")
-            == "['org-example-clock']"
+        let names: Vec<String> = (notifying(&center).into_iter())
+            .map(|app| app.name)
+            .collect();
+        names == ["org-example-clock"]
     });
 }
 
 #[test]
 fn the_lock_screen_is_told_how_many_wait_from_the_apps_it_may_show() {
-    let center = Center::start_with(&[(
-        "org/gnome/desktop/notifications/application/private",
-        "show-in-lock-screen",
-        "false",
-    )]);
+    let center = Center::start_configured(|builder| {
+        builder.config::<groups::Notifications>(|notifications| {
+            notifications.apps_hidden_when_locked = vec!["private".to_owned()];
+        })
+    });
     let connection = center.session.session_bus().connect();
     let waiting = || -> Vec<(String, u32)> {
         let (apps,): (Vec<(String, String, u32)>,) = connection
@@ -4850,14 +4847,9 @@ fn the_lock_screen_is_told_how_many_wait_from_the_apps_it_may_show() {
         .map(|app| Notifier::send_from(&center.session, app, false))
         .collect();
     assert_eq!(waiting(), [("Tester".to_owned(), 2)]);
-    let mut command = center.session.command("gsettings");
-    command.args([
-        "set",
-        "org.gnome.desktop.notifications",
-        "show-in-lock-screen",
-        "false",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    (center.session.config())
+        .update(|notifications: &mut groups::Notifications| notifications.on_lock_screen = false)
+        .expect("the notification settings written");
     wait_until("none for the lock screen", || waiting().is_empty());
 }
 
@@ -4908,15 +4900,21 @@ fn do_not_disturb_comes_on_for_the_quiet_hours_and_goes_as_they_end() {
             notifications.do_not_disturb_until = (minute + 2) % 1440;
         })
     });
-    let banners = || center.setting("org.gnome.desktop.notifications", "show-banners");
-    wait_until("Do Not Disturb on", || banners() == "false");
+    let quiet = || {
+        center
+            .session
+            .config()
+            .get::<groups::Toggles>()
+            .do_not_disturb
+    };
+    wait_until("Do Not Disturb on", quiet);
     // The quiet hours end as they start: they are no more.
     (center.session.config())
         .update::<groups::Notifications>(|notifications| {
             notifications.do_not_disturb_until = (minute + 1439) % 1440;
         })
         .expect("the hours changed");
-    wait_until("Do Not Disturb off", || banners() == "true");
+    wait_until("Do Not Disturb off", || !quiet());
 }
 
 #[test]
@@ -5359,11 +5357,17 @@ fn a_level_shown_over_a_song_takes_its_own_size() {
 
 #[test]
 fn the_notifications_move_down_for_add_controls_rather_than_jump() {
-    let center = Center::start_with(&[
-        ("org/gnome/desktop/notifications", "show-banners", "false"),
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::started(
+        &[
+            ("org/gnome/desktop/interface", "enable-animations", "true"),
+            ("org/meridian/appearance", "animation-speed", "0.25"),
+        ],
+        &[],
+        false,
+        None,
+        SIZE,
+        quiet,
+    );
     let _notifier = Notifier::send(&center.session, false);
     center.open_menu();
     // The top of what is listed, down the side Clear All is on.
@@ -6049,11 +6053,7 @@ fn plate_shown(image: &Image, height: i32) -> bool {
 #[test]
 fn the_dock_gives_way_only_while_the_card_reaches_it() {
     const HEIGHT: i32 = 800;
-    let center = Center::start_sized(
-        960,
-        HEIGHT,
-        &[("org/gnome/desktop/notifications", "show-banners", "false")],
-    );
+    let center = Center::started(&[], &[], false, None, (960, HEIGHT), quiet);
     let plate = |shown: bool, what: &str| {
         wait_until(what, || {
             center.session.compositor().settle();
@@ -6079,11 +6079,7 @@ fn the_dock_gives_way_only_while_the_card_reaches_it() {
 #[test]
 fn a_press_where_the_dock_was_reaches_the_card() {
     const HEIGHT: i32 = 800;
-    let center = Center::start_sized(
-        960,
-        HEIGHT,
-        &[("org/gnome/desktop/notifications", "show-banners", "false")],
-    );
+    let center = Center::started(&[], &[], false, None, (960, HEIGHT), quiet);
     let sent: Vec<Notifier> = ["A", "B", "C", "D", "E", "F"]
         .iter()
         .map(|app| Notifier::send_from(&center.session, app, false))
@@ -6103,11 +6099,7 @@ fn a_press_where_the_dock_was_reaches_the_card() {
 
 #[test]
 fn the_notifications_scroll_at_the_foot_of_the_display() {
-    let center = Center::start_sized(
-        960,
-        600,
-        &[("org/gnome/desktop/notifications", "show-banners", "false")],
-    );
+    let center = Center::started(&[], &[], false, None, (960, 600), quiet);
     let _sent: Vec<Notifier> = ["A", "B", "C", "D", "E", "F"]
         .iter()
         .map(|app| Notifier::send_from(&center.session, app, false))
@@ -6513,4 +6505,12 @@ fn settings_connects_to_a_pc_through_the_shell() {
     wait_until("the stream started", || {
         read(&started).ends_with("desk.lan\n")
     });
+}
+
+fn quiet(builder: SessionBuilder) -> SessionBuilder {
+    builder.config::<groups::Toggles>(|toggles| toggles.do_not_disturb = true)
+}
+
+fn notifying(center: &Center) -> Vec<groups::NotifyingApp> {
+    center.session.config().get::<groups::NotifyingApps>().apps
 }

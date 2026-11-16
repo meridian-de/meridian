@@ -5266,12 +5266,12 @@ fn do_not_disturb_on_the_bar_mutes_banners_and_shows_so() {
     }));
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
-    let banners = || {
-        let mut get = panel.session.command("gsettings");
-        get.args(["get", "org.gnome.desktop.notifications", "show-banners"]);
-        String::from_utf8_lossy(&get.output().expect("gsettings runs").stdout)
-            .trim()
-            .to_owned()
+    let quiet = || {
+        panel
+            .session
+            .config()
+            .get::<groups::Toggles>()
+            .do_not_disturb
     };
     // On, its icon is in the accent color.
     let on = || {
@@ -5288,16 +5288,11 @@ fn do_not_disturb_on_the_bar_mutes_banners_and_shows_so() {
         - 6;
     assert!(!on());
     compositor.click(x, 16);
-    wait_until("banners muted", || banners() == "false");
+    wait_until("banners muted", quiet);
     wait_until("it shown on", on);
-    let mut set = panel.session.command("gsettings");
-    set.args([
-        "set",
-        "org.gnome.desktop.notifications",
-        "show-banners",
-        "true",
-    ]);
-    assert!(set.status().expect("gsettings runs").success());
+    (panel.session.config())
+        .update(|toggles: &mut groups::Toggles| toggles.do_not_disturb = false)
+        .expect("the toggles written");
     wait_until("it shown off", || !on());
 }
 

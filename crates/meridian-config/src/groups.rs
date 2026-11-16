@@ -852,6 +852,8 @@ pub struct Toggles {
     /// The on-screen keyboard stays up until sent down by hand, whatever
     /// text field is in use and whatever is typed on a hardware keyboard.
     pub on_screen_keyboard_pinned: bool,
+    /// Only critical notifications show as banners and make a sound.
+    pub do_not_disturb: bool,
     /// Wi-Fi, Bluetooth and the modems are off together while it is set;
     /// Wi-Fi or Bluetooth can be switched on again inside it.
     pub airplane_mode: bool,
@@ -863,6 +865,29 @@ pub struct Toggles {
 impl Group for Toggles {
     const NAME: &'static str = "toggles";
     const STATE: bool = true;
+}
+
+/// The apps that sent a notification, first to last, so that their
+/// notification settings can be listed, kept as state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct NotifyingApps {
+    pub apps: Vec<NotifyingApp>,
+}
+
+impl Group for NotifyingApps {
+    const NAME: &'static str = "notifying-apps";
+    const STATE: bool = true;
+}
+
+/// An app that sent a notification.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct NotifyingApp {
+    /// The name its notification settings go by.
+    pub name: String,
+    /// Its desktop entry's id, or the name it gave without one.
+    pub id: String,
 }
 
 /// The emoji picked last, which the shell's picker and the on-screen
@@ -1151,6 +1176,17 @@ pub struct AccessPoint {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Notifications {
+    /// The lock screen tells how many notifications wait from each app,
+    /// but for the apps in `apps_hidden_when_locked`.
+    pub on_lock_screen: bool,
+    pub apps_hidden_when_locked: Vec<String>,
+    /// The apps whose notifications are kept from sight, by the name their
+    /// notification settings go by.
+    pub apps_off: Vec<String>,
+    /// The apps whose notifications are listed but not shown as banners.
+    pub apps_without_banners: Vec<String>,
+    /// The apps whose notifications make no sound.
+    pub apps_without_sound: Vec<String>,
     /// Do Not Disturb turns on at `do_not_disturb_from` each day and off
     /// at `do_not_disturb_until`, both minutes after midnight; the hours
     /// may run past midnight.
@@ -1174,6 +1210,11 @@ impl Notifications {
 impl Default for Notifications {
     fn default() -> Self {
         Self {
+            on_lock_screen: true,
+            apps_hidden_when_locked: Vec::new(),
+            apps_off: Vec::new(),
+            apps_without_banners: Vec::new(),
+            apps_without_sound: Vec::new(),
             do_not_disturb_scheduled: false,
             do_not_disturb_from: 22 * 60,
             do_not_disturb_until: 7 * 60,

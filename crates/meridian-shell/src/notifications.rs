@@ -2,9 +2,9 @@
 //! notification shows as a banner at the top right, under the bar, for a
 //! few seconds, or until it is clicked when it is critical, and stays in
 //! the list at the bottom of the Control Center until it is dismissed
-//! there, kept for when the shell starts again. Do Not Disturb,
-//! org.gnome.desktop.notifications show-banners off, keeps all but critical
-//! ones out of the banners and quiet, and can be on a schedule. Each app's
+//! there, kept for when the shell starts again. Do Not Disturb keeps all
+//! but critical ones out of the banners and quiet, and can be on a
+//! schedule. Each app's
 //! own settings can keep its notifications out, or out of the banners, or
 //! quiet. The lock screen is told how many wait from each app, of those it
 //! may show, over org.meridian.Notifications. An app with notifications
@@ -26,7 +26,6 @@ use gio::prelude::*;
 use crate::control_center::alerts;
 use crate::{
     config,
-    motion::settings_if_installed,
     schedule::{Hours, Schedule},
 };
 use meridian_config::groups;
@@ -260,10 +259,9 @@ fn kept_path() -> PathBuf {
 type BannerFollowers = RefCell<Vec<Box<dyn Fn(Banner)>>>;
 
 pub struct Notifications {
-    settings: Option<gio::Settings>,
     display: meridian_toolkit::Display,
     urgent: Cell<Option<u32>>,
-    _quiet_hours: Option<(Rc<Schedule>, config::Following)>,
+    _quiet_hours: (Rc<Schedule>, config::Following),
     following: RefCell<Option<config::Following>>,
     connection: RefCell<Option<gio::DBusConnection>>,
     owner: RefCell<Option<gio::OwnerId>>,
@@ -280,10 +278,8 @@ pub struct Notifications {
 
 impl Notifications {
     pub fn new(display: &meridian_toolkit::Display) -> Rc<Self> {
-        let settings = settings_if_installed("org.gnome.desktop.notifications");
         let notifications = Rc::new(Self {
-            _quiet_hours: quiet_hours(settings.as_ref()),
-            settings,
+            _quiet_hours: quiet_hours(),
             display: display.clone(),
             urgent: Cell::new(None),
             following: RefCell::default(),
@@ -299,18 +295,11 @@ impl Notifications {
             followers: RefCell::default(),
             banner_followers: RefCell::default(),
         });
-        if let Some(settings) = &notifications.settings {
-            let weak = Rc::downgrade(&notifications);
-            settings.connect_changed(Some("show-in-lock-screen"), move |_, _| {
-                if let Some(notifications) = weak.upgrade() {
-                    notifications.emit(LOCK_SCREEN, "Changed", None);
-                }
-            });
-        }
         let weak = Rc::downgrade(&notifications);
         let following = config::follow::<groups::Notifications>(move |_| {
             if let Some(notifications) = weak.upgrade() {
                 notifications.dotted.take();
+                notifications.emit(LOCK_SCREEN, "Changed", None);
                 notifications.changed();
             }
         });
@@ -420,11 +409,7 @@ impl Notifications {
     }
 
     fn lock_screen(&self) -> Vec<(String, String, u32)> {
-        if self
-            .settings
-            .as_ref()
-            .is_some_and(|settings| !settings.boolean("show-in-lock-screen"))
-        {
+        if !config::get::<groups::Notifications>().on_lock_screen {
             return Vec::new();
         }
         by_app(&self.notifications.borrow())
@@ -630,7 +615,7 @@ impl Notifications {
         if notification.icon.is_empty() {
             notification.icon = icon;
         }
-        let allowed = alerts::allowed(self.settings.as_ref(), &entry, &notification.app);
+        let allowed = alerts::allowed(&entry, &notification.app);
         if !allowed.shown {
             // Taken, with an id as any, but kept from sight.
             let id = self.last_id.get() + 1;
@@ -645,11 +630,7 @@ impl Notifications {
 
         self.take_in(&mut notification, replaces);
         self.keep();
-        let quiet = self
-            .settings
-            .as_ref()
-            .is_some_and(|settings| !settings.boolean("show-banners"))
-            && !notification.critical;
+        let quiet = config::get::<groups::Toggles>().do_not_disturb && !notification.critical;
         if !quiet && (allowed.banners || notification.critical) {
             self.tell(Banner::Came(notification.id));
         }
@@ -925,8 +906,7 @@ impl Notifications {
     }
 }
 
-fn quiet_hours(notifications: Option<&gio::Settings>) -> Option<(Rc<Schedule>, config::Following)> {
-    let notifications = notifications?.clone();
+fn quiet_hours() -> (Rc<Schedule>, config::Following) {
     let hours: Hours = Box::new(|| {
         let settings = config::get::<groups::Notifications>();
         settings
@@ -934,7 +914,7 @@ fn quiet_hours(notifications: Option<&gio::Settings>) -> Option<(Rc<Schedule>, c
             .then_some((settings.do_not_disturb_from, settings.do_not_disturb_until))
     });
     let schedule = Schedule::watch(hours, move |quiet| {
-        let _ = notifications.set_boolean("show-banners", !quiet);
+        config::change(|toggles: &mut groups::Toggles| toggles.do_not_disturb = quiet);
     });
     let weak = Rc::downgrade(&schedule);
     let following = config::follow::<groups::Notifications>(move |_| {
@@ -942,7 +922,7 @@ fn quiet_hours(notifications: Option<&gio::Settings>) -> Option<(Rc<Schedule>, c
             schedule.look();
         }
     });
-    Some((schedule, following))
+    (schedule, following)
 }
 
 fn dotted(notifications: &[Notification], on: bool, off: &[String]) -> HashSet<String> {

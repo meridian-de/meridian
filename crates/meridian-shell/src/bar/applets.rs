@@ -429,7 +429,7 @@ impl Bars {
                 .tooltip(gettext("Keep the Screen On"))
             }
             "do-not-disturb" => {
-                let quiet = self.quiet()?;
+                let quiet = Self::quiet();
                 let name = if quiet {
                     "notifications-disabled-symbolic"
                 } else {
@@ -833,11 +833,7 @@ impl Bars {
                 let awake = !self.shell.wayland.kept_awake();
                 self.shell.wayland.keep_awake(awake);
             }
-            "do-not-disturb" => {
-                if let Some(quiet) = self.quiet() {
-                    self.set_quiet(!quiet);
-                }
-            }
+            "do-not-disturb" => Self::set_quiet(!Self::quiet()),
             "record" => {
                 if self.shell.screenshots.recording() {
                     self.shell.screenshots.stop_recording();
