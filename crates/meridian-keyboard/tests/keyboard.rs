@@ -4,7 +4,7 @@ use std::{
 };
 
 use glib::prelude::*;
-use meridian_config::groups::{self, KeysMode, Windows};
+use meridian_config::groups::{self, DeviceType, KeysMode, Windows};
 use meridian_testing::{
     Client, Fake, LayerInfo, Path, Service, Session, SessionBuilder, Switch, TouchAction, Window,
     wait_until,
@@ -1465,11 +1465,8 @@ fn docked_keys_reaching_the_display_s_edges_are_square() {
 
 #[test]
 fn on_a_mobile_display_docked_keys_leave_a_strip_under_the_space_bar() {
-    let keyboard = Keyboard::start_with(Session::builder().size(600, 1000).setting(
-        "org/meridian/behaviour",
-        "device-type",
-        "'phone'",
-    ));
+    let keyboard =
+        Keyboard::start_with(Session::builder().size(600, 1000).device(DeviceType::Phone));
     let editor = Window::open_with_text_field(keyboard.session.compositor(), "editor");
     keyboard.bring_up();
     let surface = keyboard.surface().expect("the keyboard's surface");
@@ -1487,11 +1484,7 @@ fn on_a_mobile_display_docked_keys_leave_a_strip_under_the_space_bar() {
 /// app keeps its whole height.
 #[test]
 fn a_phone_on_its_side_floats_its_keys() {
-    let keyboard = Keyboard::start_with(Session::builder().setting(
-        "org/meridian/behaviour",
-        "device-type",
-        "'phone'",
-    ));
+    let keyboard = Keyboard::start_with(Session::builder().device(DeviceType::Phone));
     keyboard.bring_up();
     let surface = keyboard.surface().expect("the keyboard's surface");
     assert!(surface.width < keyboard.display_width(), "{surface:?}");

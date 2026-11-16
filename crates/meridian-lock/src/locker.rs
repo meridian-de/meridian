@@ -18,7 +18,10 @@ use std::{
 };
 
 use gio::{ApplicationCommandLine, ApplicationHoldGuard, prelude::*};
-use meridian_config::{Group, Store, groups::Power};
+use meridian_config::{
+    Device, Group, Store,
+    groups::{DeviceSettings, Power},
+};
 use meridian_face::settings_if_installed;
 use meridian_media::Players;
 use meridian_toolkit::{App, Display};
@@ -50,6 +53,7 @@ struct Daemon {
     session: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
     power: RefCell<Power>,
+    device: Cell<Device>,
     upower: Option<gio::DBusProxy>,
     idle: Option<Rc<Idle>>,
     suspend_due: Cell<bool>,
@@ -136,14 +140,8 @@ impl Locker {
             let weak = Rc::downgrade(self);
             settings.connect_changed(None, move |_, _| with(&weak, Self::update_idle_timeout));
         }
-        self.follow_power();
+        self.follow_files();
         let behaviour = settings_if_installed("org.meridian.behaviour");
-        if let Some(behaviour) = &behaviour {
-            let weak = Rc::downgrade(self);
-            behaviour.connect_changed(Some(meridian_device::DEVICE_TYPE), move |_, _| {
-                with(&weak, Self::update_idle_timeout);
-            });
-        }
         let upower = gio::DBusProxy::for_bus_sync(
             gio::BusType::System,
             gio::DBusProxyFlags::NONE,
@@ -189,6 +187,7 @@ impl Locker {
             session,
             behaviour,
             power: RefCell::new(Store::desktop().get()),
+            device: Cell::new(meridian_device::current()),
             upower,
             idle,
             suspend_due: Cell::new(false),
@@ -204,7 +203,7 @@ impl Locker {
         self.update_suspend_timeout();
     }
 
-    fn follow_power(self: &Rc<Self>) {
+    fn follow_files(self: &Rc<Self>) {
         let mut watcher = match Store::desktop().watch() {
             Ok(watcher) => watcher,
             Err(error) => {
@@ -217,8 +216,12 @@ impl Locker {
             watcher.as_fd().as_raw_fd(),
             glib::IOCondition::IN,
             move |_, _| {
-                if watcher.changed().iter().any(|name| name == Power::NAME) {
+                let changed = watcher.changed();
+                if changed.iter().any(|name| name == Power::NAME) {
                     with(&weak, Self::reread_power);
+                }
+                if changed.iter().any(|name| name == DeviceSettings::NAME) {
+                    with(&weak, Self::reread_device);
                 }
                 glib::ControlFlow::Continue
             },
@@ -238,6 +241,16 @@ impl Locker {
         };
         if changed {
             self.update_suspend_timeout();
+        }
+    }
+
+    fn reread_device(&self) {
+        meridian_device::forget();
+        let device = meridian_device::current();
+        let changed = (self.daemon.borrow().as_ref())
+            .is_some_and(|daemon| daemon.device.replace(device) != device);
+        if changed {
+            self.update_idle_timeout();
         }
     }
 

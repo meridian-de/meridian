@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use meridian_config::groups::{self, AppletValue};
+use meridian_config::groups::{self, AppletValue, DeviceType};
 use meridian_testing::{
     Client, Fake, Paster, Service, ServiceBuilder, Session, SessionBuilder, Tailscaled, Window,
     WindowId, wait_until,
@@ -334,6 +334,10 @@ fn panel(settings: &Settings) -> groups::Panel {
 }
 
 fn windows(settings: &Settings) -> groups::Windows {
+    settings.session.config().get()
+}
+
+fn device(settings: &Settings) -> groups::DeviceSettings {
     settings.session.config().get()
 }
 
@@ -2057,7 +2061,7 @@ mod dock {
                 .size(1600, 900)
                 .config::<groups::Dock>(|dock| dock.icon_size = 40)
                 .config::<groups::Dock>(|dock| dock.magnification = true)
-                .setting("org/meridian/behaviour", "device-type", "'phone'"),
+                .device(DeviceType::Phone),
         );
         let compositor = settings.session.compositor();
         wait_until("the window filling the display", || {
@@ -2444,7 +2448,9 @@ mod behaviour {
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, 695);
-        settings.wait_value(BEHAVIOUR, "bottom-edge-gestures", "true");
+        wait_until("bottom-edge-gestures on", || {
+            device(&settings).bottom_edge_gestures
+        });
     }
 
     #[test]
@@ -2503,7 +2509,9 @@ mod behaviour {
         let settings = Settings::start(Session::builder().size(1600, 1500)).tall(1430);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, NUM_LOCK);
-        settings.wait_value(BEHAVIOUR, "num-lock-at-start", "false");
+        wait_until("num-lock-at-start off", || {
+            !device(&settings).num_lock_at_start
+        });
     }
 
     #[test]
@@ -2930,11 +2938,9 @@ Directories=stereo
         const VOLUME_SLIDER: (i32, i32) = (900, 1148);
         let mut started = None;
         let settings = Settings::prepared(
-            Session::builder().size(1600, 1700).setting(
-                "org/meridian/behaviour",
-                "device-type",
-                "'phone'",
-            ),
+            Session::builder()
+                .size(1600, 1700)
+                .device(DeviceType::Phone),
             |session| started = Some(daemon(session)),
         )
         .tall(1700);
@@ -7446,11 +7452,11 @@ mod mobile {
     }
 
     fn on_a_phone_this_tall(height: i32) -> Settings {
-        Settings::start(Session::builder().size(1600, height).setting(
-            "org/meridian/behaviour",
-            "device-type",
-            "'phone'",
-        ))
+        Settings::start(
+            Session::builder()
+                .size(1600, height)
+                .device(DeviceType::Phone),
+        )
     }
 
     #[test]
@@ -7469,7 +7475,11 @@ mod mobile {
         const UNDER_DOCK: (i32, i32) = (148, 900);
         const DO_NOT_DISTURB: (i32, i32) = (1190, 162);
         let settings = on_a_phone_this_tall(1000).at(Page::Dock);
-        settings.set("org.meridian.behaviour", "device-type", "'desktop'");
+        (settings.session.config())
+            .update(|device: &mut groups::DeviceSettings| {
+                device.device_type = DeviceType::Desktop;
+            })
+            .expect("the device type written");
         settings.session.compositor().settle();
         settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
         settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);

@@ -6,7 +6,7 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
-use meridian_config::groups::Mobile;
+use meridian_config::groups::{DeviceSettings, DeviceType, Mobile};
 use meridian_testing::{Client, Session, SessionBuilder};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -67,21 +67,19 @@ impl Shell {
 
 #[test]
 fn a_mobile_display_alone_has_windows_without_buttons_until_it_is_left() {
-    let shell = Shell::start(
-        Session::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/gnome/desktop/wm/preferences",
-                "button-layout",
-                &format!("'{CHOSEN}'"),
-            ),
-    );
+    let shell = Shell::start(Session::builder().device(DeviceType::Phone).setting(
+        "org/gnome/desktop/wm/preferences",
+        "button-layout",
+        &format!("'{CHOSEN}'"),
+    ));
     shell.wait_buttons(":", CHOSEN);
 
     shell.set(WM, "'close,minimize:appmenu'");
     shell.wait_buttons(":", "close,minimize:appmenu");
 
-    shell.set(("org.meridian.behaviour", "device-type"), "'desktop'");
+    (shell.session.config())
+        .update(|device: &mut DeviceSettings| device.device_type = DeviceType::Desktop)
+        .unwrap();
     shell.wait_buttons("close,minimize:appmenu", "");
 }
 

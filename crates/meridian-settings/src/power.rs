@@ -87,7 +87,6 @@ pub enum Message {
 
 struct Power {
     session: Option<gio::Settings>,
-    behaviour: Option<gio::Settings>,
     interface: Option<gio::Settings>,
     profiles: Option<gio::DBusProxy>,
     offered: Vec<String>,
@@ -104,7 +103,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     follow_device(sender);
     Box::new(Power {
         session: installed_settings(sender, "org.gnome.desktop.session"),
-        behaviour: installed_settings(sender, "org.meridian.behaviour"),
         interface: installed_settings(sender, "org.gnome.desktop.interface"),
         profiles: None,
         offered: Vec::new(),
@@ -249,18 +247,16 @@ impl Page for Power {
         );
         // A phone's or a tablet's button turns the screen off and on.
         if meridian_device::current().handheld() {
-            if let Some(behaviour) = &self.behaviour {
-                groups.push(
-                    section("")
-                        .rows([switch(
-                            behaviour,
-                            "double-tap-to-wake",
-                            gettext("Double Tap to Wake"),
-                            gettext("Two quick taps on the dark screen turn it on"),
-                        )])
-                        .key("wake"),
-                );
-            }
+            groups.push(
+                section("")
+                    .rows([config::switch::<groups::DeviceSettings>(
+                        |device| &mut device.double_tap_to_wake,
+                        "double-tap-to-wake",
+                        gettext("Double Tap to Wake"),
+                        gettext("Two quick taps on the dark screen turn it on"),
+                    )])
+                    .key("wake"),
+            );
         } else {
             groups.push(
                 section("")

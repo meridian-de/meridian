@@ -4,7 +4,7 @@
 
 use std::{fs, path::PathBuf, time::Duration};
 
-use meridian_config::groups::{self, Mobile};
+use meridian_config::groups::{self, DeviceType, Mobile};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Rect, Session, SessionBuilder, TouchAction, Window, WindowId,
     wait_until,
@@ -763,11 +763,7 @@ fn the_glass_under_the_card_is_as_tall_as_the_card() {
 }
 
 fn mobile() -> Searching {
-    Searching::start_in(Session::builder().setting(
-        "org/meridian/behaviour",
-        "device-type",
-        "'phone'",
-    ))
+    Searching::start_in(Session::builder().device(DeviceType::Phone))
 }
 
 #[test]
@@ -791,11 +787,7 @@ fn every_key_typed_on_a_mobile_display_reaches_the_field() {
 }
 
 fn mobile_with_starts() -> Searching {
-    let searching = Searching::start_in(Session::builder().setting(
-        "org/meridian/behaviour",
-        "device-type",
-        "'phone'",
-    ));
+    let searching = Searching::start_in(Session::builder().device(DeviceType::Phone));
     let path = launches_path(&searching.session);
     fs::create_dir_all(searching.session.directory().join("state/meridian"))
         .expect("the state folder made");

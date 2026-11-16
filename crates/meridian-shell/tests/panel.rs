@@ -15,7 +15,7 @@ use std::{
 };
 
 use glib::variant::{Handle, ToVariant};
-use meridian_config::groups::{self, AppletValue, Mobile};
+use meridian_config::groups::{self, AppletValue, DeviceSettings, DeviceType, Mobile};
 use meridian_testing::{
     Client, Fake, Image, Input, KeyAction, Keys, LayerInfo, OutputInfo, Reply, Service, Session,
     SessionBuilder, Song, Switch, TouchAction, Window, WindowId, wait_until,
@@ -1611,7 +1611,7 @@ fn an_app_color_bar_runs_on_into_the_window_under_it() {
 fn a_mobile_display_s_bar_has_no_plate_whatever_the_style() {
     let panel = Panel::start_in(
         Panel::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Solid)
             .config::<groups::Panel>(|panel| panel.solid_color = "#ff0000".to_owned()),
     );
@@ -1632,7 +1632,7 @@ fn a_mobile_display_s_bar_has_no_plate_whatever_the_style() {
 fn a_banner_leaves_an_app_color_bar_the_window_s_colour() {
     let panel = Panel::start_in(
         Panel::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::AppColor),
     );
     let compositor = panel.session.compositor();
@@ -2456,26 +2456,53 @@ fn the_bar_is_as_tall_as_set_and_its_buttons_with_it() {
 }
 
 #[test]
-fn a_phone_s_bar_is_as_tall_as_the_mobile_layout_sets() {
-    let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
-    wait_until("the phone's bar 40 high", || panel.usable_top() == 40);
-    let set = |schema: &str, key: &str, value: &str| {
-        let mut command = panel.session.command("gsettings");
-        command.args(["set", schema, key, value]);
-        assert!(command.status().expect("gsettings runs").success());
+fn a_device_type_changed_while_running_gives_the_shell_its_defaults() {
+    let panel = Panel::start();
+    let output = || panel.session.compositor().outputs().remove(0);
+    let dock_room = || {
+        let output = output();
+        output.height - (output.usable.y + output.usable.height)
     };
+    wait_until("the desktop's bar and dock", || {
+        panel.usable_top() == 32 && dock_room() > 0
+    });
+    let set = |device_type| {
+        (panel.session.config())
+            .update::<DeviceSettings>(|device| device.device_type = device_type)
+            .unwrap();
+    };
+    set(DeviceType::Tablet);
+    wait_until("the tablet's bar 40 high beside the dock", || {
+        panel.usable_top() == 40 && dock_room() > 0
+    });
+    set(DeviceType::Phone);
+    wait_until("the phone's bar 40 high and the dock's room given back", || {
+        panel.usable_top() == 40 && dock_room() == 0
+    });
+    panel.activate("control-center");
+    wait_until("the Control Center over the whole display", || {
+        panel.center_whole()
+    });
+}
+
+#[test]
+fn a_phone_s_bar_is_as_tall_as_the_mobile_layout_sets() {
+    let panel = Panel::start_in(Panel::builder().device(DeviceType::Phone));
+    wait_until("the phone's bar 40 high", || panel.usable_top() == 40);
     panel.change_panel(|panel| panel.height = 56);
     (panel.session.config())
         .update::<Mobile>(|mobile| mobile.bar_height = 48)
         .unwrap();
     wait_until("the bar 48 high", || panel.usable_top() == 48);
-    set("org.meridian.behaviour", "device-type", "desktop");
+    (panel.session.config())
+        .update::<DeviceSettings>(|device| device.device_type = DeviceType::Desktop)
+        .unwrap();
     wait_until("the desktop's bar 56 high", || panel.usable_top() == 56);
 }
 
 #[test]
 fn a_phone_s_bar_keeps_clear_of_its_corners_as_set() {
-    let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let panel = Panel::start_in(Panel::builder().device(DeviceType::Phone));
     wait_until("the phone's bar", || panel.usable_top() == 40);
     // Where the first thing drawn on the bar is, from its left end.
     let first_drawn = || {
@@ -2763,7 +2790,7 @@ impl Panel {
 
 #[test]
 fn over_a_mobile_display_the_tray_is_at_the_bottom_of_the_control_center() {
-    let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let panel = Panel::start_in(Panel::builder().device(DeviceType::Phone));
     let app = tray_app(&panel, &["Open"]);
     let compositor = panel.session.compositor();
     panel.activate("control-center");
@@ -2787,7 +2814,7 @@ fn over_a_mobile_display_the_tray_is_at_the_bottom_of_the_control_center() {
 fn the_control_center_s_tray_keeps_the_side_room_from_the_corners() {
     let panel = Panel::start_in(
         Panel::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<Mobile>(|mobile| mobile.side_room = 60),
     );
     let _app = tray_app(&panel, &["Open"]);
@@ -2801,7 +2828,7 @@ fn the_control_center_s_tray_keeps_the_side_room_from_the_corners() {
 
 #[test]
 fn over_a_mobile_display_a_tray_icon_goes_behind_the_chevron_and_back() {
-    let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let panel = Panel::start_in(Panel::builder().device(DeviceType::Phone));
     let app = tray_app(&panel, &["Open"]);
     let compositor = panel.session.compositor();
     panel.activate("control-center");
@@ -5364,7 +5391,7 @@ fn clicks_under_a_bar_s_shadow_reach_the_window_there() {
 
 #[test]
 fn over_a_mobile_display_the_control_center_s_tiles_are_large() {
-    let panel = Panel::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let panel = Panel::start_in(Panel::builder().device(DeviceType::Phone));
     panel.activate("control-center");
     wait_until("the Control Center", || panel.center_whole());
     // The first run of the plate's lighter gray down the rightmost column

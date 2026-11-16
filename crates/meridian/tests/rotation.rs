@@ -2,6 +2,7 @@
 //! on the session's own system bus tells it.
 
 use glib::prelude::*;
+use meridian_config::groups::DeviceType;
 use meridian_testing::{Locker, Locking, Service, Session, Window, wait_until};
 
 const SENSORS: &str = "net.hadess.SensorProxy";
@@ -212,7 +213,7 @@ fn a_phone_on_its_side_keeps_home_upright_and_turns_an_app() {
     let session = Session::builder()
         .system_bus()
         .size(640, 960)
-        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .device(DeviceType::Phone)
         .start();
     let sensors = sensors(&session);
     turn(&sensors, "left-up");
@@ -230,7 +231,7 @@ fn a_phone_on_its_side_shows_the_lock_screen_upright() {
     let session = Session::builder()
         .system_bus()
         .size(640, 960)
-        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .device(DeviceType::Phone)
         .start();
     let sensors = sensors(&session);
     turn(&sensors, "left-up");

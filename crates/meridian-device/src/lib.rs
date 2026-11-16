@@ -3,16 +3,12 @@
 //! with it as the device type is changed; one the user set stays as set,
 //! and resetting it brings the device's default back.
 
-use std::{cell::OnceCell, sync::OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use gio::prelude::*;
 use glib::Variant;
 pub use meridian_config::Device;
-
-pub const BEHAVIOUR_SCHEMA: &str = "org.meridian.behaviour";
-/// Which device the session is on: `automatic`, as its chassis tells, or
-/// one named.
-pub const DEVICE_TYPE: &str = "device-type";
+use meridian_config::{Store, groups::DeviceSettings};
 
 const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
@@ -28,18 +24,6 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
         "5",
     ),
     (
-        BEHAVIOUR_SCHEMA,
-        "double-tap-to-wake",
-        &[Device::Phone, Device::Tablet],
-        "true",
-    ),
-    (
-        BEHAVIOUR_SCHEMA,
-        "bottom-edge-gestures",
-        &[Device::Phone],
-        "true",
-    ),
-    (
         INTERFACE_SCHEMA,
         "clock-show-date",
         &[Device::Phone],
@@ -47,21 +31,27 @@ const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
     ),
 ];
 
-/// The device `behaviour`'s Device Type names, else what this machine's
-/// chassis is.
-pub fn of(behaviour: Option<&gio::Settings>) -> Device {
-    behaviour
-        .filter(|behaviour| has_key(behaviour, DEVICE_TYPE))
-        .and_then(|behaviour| Device::from_name(&behaviour.string(DEVICE_TYPE)))
+/// The device `settings` name, else what this machine's chassis is.
+pub fn of(settings: &DeviceSettings) -> Device {
+    settings
+        .device_type
+        .device()
         .unwrap_or_else(of_this_machine)
 }
 
-/// The device the session runs on, as its own settings say.
+static CURRENT: Mutex<Option<Device>> = Mutex::new(None);
+
+/// The device the session runs on, as its settings file says. It is kept
+/// as read, since some processes ask for it on every setting they look
+/// up, until `forget` is called as the file is seen to change.
 pub fn current() -> Device {
-    thread_local! {
-        static BEHAVIOUR: OnceCell<Option<gio::Settings>> = const { OnceCell::new() };
-    }
-    BEHAVIOUR.with(|behaviour| of(behaviour.get_or_init(behaviour_settings).as_ref()))
+    let mut current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
+    *current.get_or_insert_with(|| of(&Store::desktop().get()))
+}
+
+/// Has `current` read the device's settings again, as their file changed.
+pub fn forget() {
+    *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// What this machine's chassis is, asked of hostnamed once.
@@ -69,18 +59,6 @@ pub fn of_this_machine() -> Device {
     static OF_THIS_MACHINE: OnceLock<Device> = OnceLock::new();
     *OF_THIS_MACHINE
         .get_or_init(|| chassis().map_or(Device::Desktop, |chassis| Device::of_chassis(&chassis)))
-}
-
-/// Whether the built-in display, or the only one, is in the Mobile layout,
-/// as it is on a phone.
-pub fn mobile_layout(behaviour: Option<&gio::Settings>) -> bool {
-    of(behaviour) == Device::Phone
-}
-
-/// `org.meridian.behaviour`, if it is installed.
-pub fn behaviour_settings() -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(BEHAVIOUR_SCHEMA, true)?;
-    Some(gio::Settings::new(BEHAVIOUR_SCHEMA))
 }
 
 /// The value of `key`: the one the user set, else its default on the
@@ -129,12 +107,6 @@ fn own_default(settings: &gio::Settings, key: &str, device: Device) -> Option<Va
             );
         })
         .ok()
-}
-
-fn has_key(settings: &gio::Settings, key: &str) -> bool {
-    settings
-        .settings_schema()
-        .is_some_and(|schema| schema.has_key(key))
 }
 
 fn chassis() -> Option<String> {
@@ -218,52 +190,43 @@ mod tests {
 
     #[test]
     fn device_type_names_the_device_unless_automatic() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = schemas(directory.path());
-        let behaviour = settings(&source, BEHAVIOUR_SCHEMA);
-        assert_eq!(of(Some(&behaviour)), of_this_machine());
-        behaviour.set_string(DEVICE_TYPE, "phone").unwrap();
-        assert_eq!(of(Some(&behaviour)), Device::Phone);
-        behaviour.set_string(DEVICE_TYPE, "desktop").unwrap();
-        assert_eq!(of(Some(&behaviour)), Device::Desktop);
-    }
-
-    #[test]
-    fn only_a_phone_is_laid_out_as_mobile() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = schemas(directory.path());
-        let behaviour = settings(&source, BEHAVIOUR_SCHEMA);
-        let mobile = |device: Device| {
-            behaviour.set_string(DEVICE_TYPE, device.name()).unwrap();
-            mobile_layout(Some(&behaviour))
+        use meridian_config::groups::DeviceType;
+        let named = |device_type| {
+            of(&DeviceSettings {
+                device_type,
+                ..DeviceSettings::default()
+            })
         };
-        let laid_out: Vec<bool> = Device::ALL.into_iter().map(mobile).collect();
-        assert_eq!(laid_out, [true, false, false, false]);
-        assert!(!has_key(&behaviour, "layout"), "a layout to choose");
+        assert_eq!(named(DeviceType::Automatic), of_this_machine());
+        assert_eq!(named(DeviceType::Phone), Device::Phone);
+        assert_eq!(named(DeviceType::Desktop), Device::Desktop);
     }
 
     #[test]
     fn a_setting_follows_the_device_until_it_is_set_and_after_it_is_reset() {
-        const KEY: &str = "double-tap-to-wake";
+        const KEY: &str = "clock-show-date";
         let directory = tempfile::tempdir().unwrap();
         let source = schemas(directory.path());
-        let behaviour = settings(&source, BEHAVIOUR_SCHEMA);
-        let wakes = |device| value_on(&behaviour, KEY, device).get::<bool>().unwrap();
+        let interface = settings(&source, INTERFACE_SCHEMA);
+        let dated = |device| value_on(&interface, KEY, device).get::<bool>().unwrap();
         assert_eq!(
-            (wakes(Device::Phone), wakes(Device::Desktop)),
-            (true, false)
+            (dated(Device::Phone), dated(Device::Desktop)),
+            (false, true)
         );
-        behaviour.set_boolean(KEY, true).unwrap();
-        assert!(is_set(&behaviour, KEY));
-        assert_eq!((wakes(Device::Phone), wakes(Device::Desktop)), (true, true));
-        behaviour.reset(KEY);
+        interface.set_boolean(KEY, false).unwrap();
+        assert!(is_set(&interface, KEY));
         assert_eq!(
-            (wakes(Device::Phone), wakes(Device::Desktop)),
-            (true, false)
+            (dated(Device::Phone), dated(Device::Desktop)),
+            (false, false)
+        );
+        interface.reset(KEY);
+        assert_eq!(
+            (dated(Device::Phone), dated(Device::Desktop)),
+            (false, true)
         );
         // Set to the schema's own default, it stays so on a phone.
-        behaviour.set_boolean(KEY, false).unwrap();
-        assert!(!wakes(Device::Phone));
+        interface.set_boolean(KEY, true).unwrap();
+        assert!(dated(Device::Phone));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use meridian_config::{Group, Store};
+use meridian_config::{Group, Store, groups::DeviceSettings};
 use meridian_toolkit::{
     Sender, Steps, View, Widget, WidgetLayout, combo_row, list_row, slider, spin_row, switch_row,
 };
@@ -27,7 +27,11 @@ pub fn follow(sender: &Sender<Message>) {
         watcher.as_fd().as_raw_fd(),
         glib::IOCondition::IN,
         move |_, _| {
-            if !watcher.changed().is_empty() {
+            let changed = watcher.changed();
+            if changed.iter().any(|name| name == DeviceSettings::NAME) {
+                meridian_device::forget();
+            }
+            if !changed.is_empty() {
                 sender.send(Message::Refresh);
             }
             glib::ControlFlow::Continue

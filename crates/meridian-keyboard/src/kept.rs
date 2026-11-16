@@ -335,10 +335,15 @@ impl Kept {
                     glib::IOCondition::IN,
                     move |_, _| {
                         let written = watcher.changed();
-                        if written.iter().any(|name| name == groups::Keyboard::NAME) {
+                        let any = |group: &str| written.iter().any(|name| name == group);
+                        if any(groups::DeviceSettings::NAME) {
+                            meridian_device::forget();
+                        }
+                        // The device type gives the keyboard another device's defaults.
+                        if any(groups::Keyboard::NAME) || any(groups::DeviceSettings::NAME) {
                             keyboard.take();
                             changed();
-                        } else if written.iter().any(|name| name == groups::Windows::NAME) {
+                        } else if any(groups::Windows::NAME) {
                             windows.take();
                             changed();
                         }
@@ -349,19 +354,7 @@ impl Kept {
             Err(error) => tracing::warn!("the keyboard's settings are not followed: {error}"),
         }
         if let Some(behaviour) = &self.behaviour {
-            let keyboard = Rc::clone(&self.keyboard);
-            behaviour.connect_changed(None, move |_, key| {
-                if key == meridian_device::DEVICE_TYPE {
-                    // Its defaults are another device's.
-                    keyboard.take();
-                }
-                if matches!(
-                    key,
-                    "on-screen-keyboard-pinned" | meridian_device::DEVICE_TYPE
-                ) {
-                    changed();
-                }
-            });
+            behaviour.connect_changed(Some("on-screen-keyboard-pinned"), move |_, _| changed());
         }
     }
 }

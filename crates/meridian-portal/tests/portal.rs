@@ -10,6 +10,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
+use meridian_config::groups::{DeviceSettings, DeviceType};
 use meridian_testing::{PATIENCE, Session, Window, wait_until};
 use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
 
@@ -114,6 +115,12 @@ mod settings {
         });
     }
 
+    fn set_device(session: &Session, device_type: DeviceType) {
+        (session.config())
+            .update(|device: &mut DeviceSettings| device.device_type = device_type)
+            .expect("the device type written");
+    }
+
     #[test]
     fn no_window_buttons_are_read_while_the_only_display_is_laid_out_mobile() {
         let portal = Portal::start();
@@ -128,9 +135,9 @@ mod settings {
         wait_until("the buttons read as set", || {
             buttons().as_deref() == Some(layout)
         });
-        portal.set("org.meridian.behaviour", "device-type", "phone");
+        set_device(&portal.session, DeviceType::Phone);
         wait_until("no buttons read", || buttons().as_deref() == Some(":"));
-        portal.set("org.meridian.behaviour", "device-type", "desktop");
+        set_device(&portal.session, DeviceType::Desktop);
         wait_until("the buttons read as set again", || {
             buttons().as_deref() == Some(layout)
         });

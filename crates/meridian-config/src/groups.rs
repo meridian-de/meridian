@@ -571,6 +571,84 @@ impl Group for Windows {
     const NAME: &'static str = "windows";
 }
 
+/// The kind of device the desktop runs on, and how it answers the
+/// device's dark screen, keypad and edges.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct DeviceSettings {
+    /// Picks the defaults that differ between phones, tablets, laptops and
+    /// desktops, such as the bar's height and when the dock shows; a
+    /// setting changed by hand keeps its value. A phone's built-in
+    /// display, or its only one, is laid out as a phone's.
+    pub device_type: DeviceType,
+    /// Two quick taps close together on the dark screen light it; a touch
+    /// there otherwise goes to no app and leaves it dark.
+    pub double_tap_to_wake: bool,
+    /// A finger up from the bottom edge and held opens the overview, and
+    /// one along the bottom edge goes between workspaces, as three fingers
+    /// do. A short swipe up still only brings out a hidden dock.
+    pub bottom_edge_gestures: bool,
+    /// The keypad types numbers from the start of the session.
+    pub num_lock_at_start: bool,
+}
+
+impl Default for DeviceSettings {
+    fn default() -> Self {
+        Self {
+            device_type: DeviceType::Automatic,
+            double_tap_to_wake: false,
+            bottom_edge_gestures: false,
+            num_lock_at_start: true,
+        }
+    }
+}
+
+impl Group for DeviceSettings {
+    const NAME: &'static str = "device";
+
+    fn default_on(device: Device) -> Self {
+        Self {
+            double_tap_to_wake: device.handheld(),
+            bottom_edge_gestures: device == Device::Phone,
+            ..Self::default()
+        }
+    }
+}
+
+/// Which kind of device the desktop runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceType {
+    /// What the chassis the system tells is; set another only where it
+    /// tells it wrong.
+    Automatic,
+    Phone,
+    Tablet,
+    Laptop,
+    Desktop,
+}
+
+impl DeviceType {
+    pub const ALL: [Self; 5] = [
+        Self::Automatic,
+        Self::Phone,
+        Self::Tablet,
+        Self::Laptop,
+        Self::Desktop,
+    ];
+
+    /// The device named, or none for automatic.
+    pub fn device(self) -> Option<Device> {
+        match self {
+            Self::Automatic => None,
+            Self::Phone => Some(Device::Phone),
+            Self::Tablet => Some(Device::Tablet),
+            Self::Laptop => Some(Device::Laptop),
+            Self::Desktop => Some(Device::Desktop),
+        }
+    }
+}
+
 /// Rules for windows as they open; where two rules matching a window both
 /// say, the later one wins.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

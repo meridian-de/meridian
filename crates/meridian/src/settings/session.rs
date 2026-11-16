@@ -196,17 +196,14 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 12] = [
+const BEHAVIOUR_KEYS: [&str; 9] = [
     "screen-time",
     "performance-overlay",
     "cpu-for-focused-app",
     "vram-for-focused-app",
-    "num-lock-at-start",
     "rotation-locked",
     "on-screen-keyboard-opens",
     "on-screen-keyboard-pinned",
-    "bottom-edge-gestures",
-    meridian_device::DEVICE_TYPE,
     "pointer-hides-while-typing",
     "pointer-hides-when-still",
 ];
@@ -476,22 +473,11 @@ impl Store {
             desktop.behaviour.performance_overlay = behaviour.boolean("performance-overlay");
             desktop.behaviour.cpu_for_focused_app = behaviour.boolean("cpu-for-focused-app");
             desktop.behaviour.vram_for_focused_app = behaviour.boolean("vram-for-focused-app");
-            desktop.behaviour.num_lock_at_start = behaviour.boolean("num-lock-at-start");
             desktop.behaviour.rotation_locked = behaviour.boolean("rotation-locked");
             desktop.behaviour.on_screen_keyboard_opens =
                 behaviour.boolean("on-screen-keyboard-opens");
             desktop.behaviour.on_screen_keyboard_pinned =
                 behaviour.boolean("on-screen-keyboard-pinned");
-            let device = meridian_device::of(Some(behaviour));
-            desktop.behaviour.mobile_layout = meridian_device::mobile_layout(Some(behaviour));
-            desktop.behaviour.handheld = device.handheld();
-            desktop.behaviour.double_tap_to_wake = followed_device(behaviour, "double-tap-to-wake")
-                .get()
-                .unwrap_or_default();
-            desktop.behaviour.bottom_edge_gestures =
-                followed_device(behaviour, "bottom-edge-gestures")
-                    .get()
-                    .unwrap_or_default();
             desktop.behaviour.pointer_hides_while_typing =
                 behaviour.boolean("pointer-hides-while-typing");
             let still = behaviour.uint("pointer-hides-when-still");
@@ -499,6 +485,7 @@ impl Store {
                 (still > 0).then(|| Duration::from_secs(still.into()));
         }
         if let Some(config) = &self.config {
+            read_device(&mut desktop.behaviour, config);
             read_windows(&mut desktop.behaviour, &config.get());
             desktop.window_rules = super::rules::read_window_rules(&config.get());
             desktop.behaviour.power_button =
@@ -605,11 +592,15 @@ fn read_windows(behaviour: &mut super::Behaviour, windows: &meridian_config::gro
     behaviour.overview_hides_dock = windows.overview_hides_dock;
 }
 
-fn followed_device(behaviour: &gio::Settings, key: &str) -> glib::Variant {
-    behaviour.user_value(key).unwrap_or_else(|| {
-        let device = meridian_device::of(Some(behaviour));
-        meridian_device::default_on(behaviour, key, device)
-    })
+fn read_device(behaviour: &mut super::Behaviour, config: &meridian_config::Store) {
+    use meridian_config::{Device, groups::DeviceSettings};
+    let device = meridian_device::of(&config.get());
+    let settings: DeviceSettings = config.clone().on(device).get();
+    behaviour.mobile_layout = device == Device::Phone;
+    behaviour.handheld = device.handheld();
+    behaviour.num_lock_at_start = settings.num_lock_at_start;
+    behaviour.double_tap_to_wake = settings.double_tap_to_wake;
+    behaviour.bottom_edge_gestures = settings.bottom_edge_gestures;
 }
 
 fn read_displays(desktop: &mut Desktop, displays: meridian_config::groups::Displays) {

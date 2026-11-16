@@ -1,3 +1,4 @@
+use meridian_config::groups::DeviceType;
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
     About, App, AppWindow, AppWindowMessage, Body, Component, Context, Display, MenuItem, Page,
@@ -439,7 +440,7 @@ fn dark_in(image: &meridian_testing::Image, (x, y): (i32, i32)) -> usize {
 fn on_a_phone_a_page_opens_under_its_title_large_which_goes_onto_the_toolbar_scrolled_under_it() {
     let session = Session::builder()
         .size(412, 892)
-        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .device(DeviceType::Phone)
         .start();
     let compositor = session.compositor();
     let context = glib::MainContext::new();

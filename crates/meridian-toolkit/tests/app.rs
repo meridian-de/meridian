@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use meridian_config::groups::DeviceType;
 use meridian_testing::{
     Compositor, ContentPurpose, Copier, Fake, InputMethod, KeyAction, Keys, Paster, Session,
     TouchAction, WindowId, sandbox::Sandbox, wait_until,
@@ -5169,9 +5170,7 @@ fn a_window_moves_by_what_takes_no_presses_and_not_by_controls_or_text() {
 
 #[test]
 fn a_window_on_a_phone_is_told_it_stays_maximized() {
-    let session = Session::builder()
-        .setting("org/meridian/behaviour", "device-type", "'phone'")
-        .start();
+    let session = Session::builder().device(DeviceType::Phone).start();
     let compositor = session.compositor();
     let context = glib::MainContext::new();
     context

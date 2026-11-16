@@ -955,6 +955,12 @@ impl Center {
         Self::started(settings, &[], false, None, SIZE, |builder| builder)
     }
 
+    fn start_phone(settings: &[(&str, &str, &str)]) -> Self {
+        Self::started(settings, &[], false, None, SIZE, |builder| {
+            builder.device(groups::DeviceType::Phone)
+        })
+    }
+
     fn start_sized(width: i32, height: i32, settings: &[(&str, &str, &str)]) -> Self {
         Self::started(settings, &[], false, None, (width, height), |builder| {
             builder
@@ -5442,7 +5448,7 @@ fn a_banner_casts_its_shadow_all_round() {
 
 #[test]
 fn on_a_mobile_display_banners_are_centred() {
-    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let center = Center::start_phone(&[]);
     let _notifier = Notifier::send(&center.session, true);
     let compositor = center.session.compositor();
     let banners = || {
@@ -5491,7 +5497,7 @@ fn activate(center: &Center, name: &str, parameters: Vec<Variant>) {
 fn on_a_mobile_display_the_power_button_opens_the_power_menu_which_acts_at_once() {
     const POWER_BUTTON: (i32, i32) = (927, 69);
     const SUSPEND: (i32, i32) = (424, 436);
-    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let center = Center::start_phone(&[]);
     let compositor = center.session.compositor();
     let shown = |namespace: &str| {
         compositor
@@ -5531,7 +5537,7 @@ fn edge_volume(center: &Center) -> Option<meridian_testing::LayerInfo> {
 
 #[test]
 fn on_a_phone_a_volume_key_shows_a_slider_at_the_edge() {
-    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let center = Center::start_phone(&[]);
     let compositor = center.session.compositor();
     center.key("XF86AudioRaiseVolume");
     center.wait_volume(0.55);
@@ -5565,10 +5571,11 @@ fn on_a_phone_a_volume_key_shows_a_slider_at_the_edge() {
 
 #[test]
 fn the_edge_slider_opens_the_sound_card_and_goes_to_the_left_edge() {
-    let center = Center::start_sound(
-        &[("org/meridian/behaviour", "device-type", "'phone'")],
-        |sound| sound.volume_slider_side = groups::Side::Left,
-    );
+    let center = Center::start_configured(|builder| {
+        (builder.device(groups::DeviceType::Phone)).config(|sound: &mut groups::Sound| {
+            sound.volume_slider_side = groups::Side::Left;
+        })
+    });
     let compositor = center.session.compositor();
     let card = || {
         compositor
@@ -5619,7 +5626,7 @@ fn the_edge_slider_opens_the_sound_card_and_goes_to_the_left_edge() {
 
 #[test]
 fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
-    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let center = Center::start_phone(&[]);
     let compositor = center.session.compositor();
     let whole = || {
         compositor
@@ -5660,7 +5667,7 @@ fn on_a_mobile_display_the_control_center_takes_the_whole_screen() {
 
 #[test]
 fn on_a_mobile_display_the_control_center_is_round_at_its_bottom() {
-    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let center = Center::start_phone(&[]);
     let compositor = center.session.compositor();
     let output = compositor.outputs().remove(0);
     let (width, height) = (output.width, output.height);
@@ -5694,7 +5701,7 @@ fn on_a_mobile_display_the_control_center_is_round_at_its_bottom() {
 
 #[test]
 fn a_finger_down_on_mobile_home_brings_the_control_center() {
-    let center = Center::start_with(&[("org/meridian/behaviour", "device-type", "'phone'")]);
+    let center = Center::start_phone(&[]);
     let compositor = center.session.compositor();
     compositor.fake(meridian_testing::Fake::Touchscreen(true));
     compositor.settle();
@@ -5717,10 +5724,7 @@ const HEADER_ROOM: i32 = 64;
 #[test]
 fn on_a_mobile_display_the_bar_becomes_the_header_of_the_control_center() {
     // The bar's clock shows the date too, the header's time alone.
-    let center = Center::start_with(&[
-        ("org/meridian/behaviour", "device-type", "'phone'"),
-        ("org/gnome/desktop/interface", "clock-show-date", "true"),
-    ]);
+    let center = Center::start_phone(&[("org/gnome/desktop/interface", "clock-show-date", "true")]);
     let compositor = center.session.compositor();
     compositor.settle();
     let output = compositor.outputs()[0].clone();
@@ -5801,10 +5805,7 @@ fn drawn_on_mobile_bar(center: &Center, right: bool) -> usize {
 /// Mobile layout's settings say otherwise.
 #[test]
 fn a_mobile_display_s_clock_follows_the_system_until_set() {
-    let center = Center::start_with(&[
-        ("org/meridian/behaviour", "device-type", "'phone'"),
-        ("org/gnome/desktop/interface", "clock-format", "'12h'"),
-    ]);
+    let center = Center::start_phone(&[("org/gnome/desktop/interface", "clock-format", "'12h'")]);
     let_services_be_read();
     let twelve_hours = drawn_on_mobile_bar(&center, false);
     change_mobile(&center.session, |mobile| {
@@ -5817,14 +5818,11 @@ fn a_mobile_display_s_clock_follows_the_system_until_set() {
 
 #[test]
 fn a_mobile_display_s_bar_writes_the_battery_s_percentage_as_set() {
-    let center = Center::start_with(&[
-        ("org/meridian/behaviour", "device-type", "'phone'"),
-        (
-            "org/gnome/desktop/interface",
-            "show-battery-percentage",
-            "true",
-        ),
-    ]);
+    let center = Center::start_phone(&[(
+        "org/gnome/desktop/interface",
+        "show-battery-percentage",
+        "true",
+    )]);
     let_services_be_read();
     let without = drawn_on_mobile_bar(&center, true);
     change_mobile(&center.session, |mobile| mobile.battery_percentage = true);
@@ -5839,16 +5837,15 @@ fn on_a_mobile_display_on_its_side_a_page_of_tiles_fits_its_height() {
     // them in a third row: on the next page with two rows a page.
     const THIRD_ROW: (i32, i32) = (520, 240);
     const EMPTY: (i32, i32) = (520, 600);
-    let center = Center::start_panel(
-        &[("org/meridian/behaviour", "device-type", "'phone'")],
-        |c| {
+    let center = Center::start_configured(|builder| {
+        (builder.device(groups::DeviceType::Phone)).config(|c: &mut groups::ControlCenter| {
             c.visible_rows = 2;
             c.layout = tiles(
                 "[('media', 'large'), ('glass', 'medium'), ('dark-style', 'medium'), \
                  ('do-not-disturb', 'medium')]",
             );
-        },
-    );
+        })
+    });
     center
         .session
         .compositor()

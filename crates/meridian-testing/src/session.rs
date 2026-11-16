@@ -146,6 +146,16 @@ impl SessionBuilder {
         self
     }
 
+    /// Set as the kind of device `device_type` names.
+    #[must_use]
+    pub fn device(self, device_type: meridian_config::groups::DeviceType) -> Self {
+        self.config(
+            move |device: &mut meridian_config::groups::DeviceSettings| {
+                device.device_type = device_type;
+            },
+        )
+    }
+
     pub fn start(self) -> Session {
         let directory = tempfile::Builder::new()
             .prefix("meridian-test-")

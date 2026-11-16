@@ -191,14 +191,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         Some(calendar::WEEK_NUMBERS),
         Message::Weeks,
     );
-    let device = meridian_device::behaviour_settings();
-    watch(
-        device.clone(),
-        Some(meridian_device::DEVICE_TYPE),
-        Message::Settings,
-    );
-    // Told only of keys read since connecting.
-    meridian_device::of(device.as_ref());
     let told = sender.clone();
     let enabled = Enabled::new(move || told.send(Message::Settings));
     sender.send(Message::Enabled(Rc::clone(&enabled)));

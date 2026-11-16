@@ -86,8 +86,8 @@ between a phone, a tablet, a laptop and a desktop: the panel's and the
 dock's, the bottom edge's gestures and the power button. A setting changed
 by hand keeps its value whatever the kind. A phone's own screen is laid out
 as a phone's (the Mobile layout), every other screen as a desktop. Where the
-system tells the kind wrong, `gsettings set org.meridian.behaviour
-device-type phone` (or `tablet`, `laptop`, `desktop`) names it.
+system tells the kind wrong, `meridian settings set device device-type
+phone` (or `tablet`, `laptop`, `desktop`) names it.
 - **Multitasking** (`multitasking`): workspaces as many as are used, or a
   fixed number.
 - **Window Rules** (`window-rules`): see [windows](windows.md#window-rules).
@@ -140,7 +140,9 @@ other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
 The groups in files so far are `control-center` (the tiles and their
-sizes, rows a page, tiles of one's own), `displays` (the setup kept for
+sizes, rows a page, tiles of one's own), `device` (the kind of device,
+double tap to wake, the bottom edge's gestures, Num Lock at start),
+`displays` (the setup kept for
 each set of displays, VRR, HDR peaks, night light and brightness), `dock`
 (the pinned apps, how it hides and looks, its applets, the app grid's order
 and folders), `keyboard` (the on-screen keyboard: how it is set out in landscape and
@@ -170,7 +172,7 @@ with fewer tiles than a computer's. The rest are still GSettings schemas:
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.behaviour` | The kind of device, the rotation lock and the on-screen keyboard |
+| `org.meridian.behaviour` | The rotation lock and the on-screen keyboard |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 
 Next to them, the session reads and writes the desktop's shared schemas

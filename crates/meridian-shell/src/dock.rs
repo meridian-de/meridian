@@ -183,15 +183,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         .on_outputs(move |outputs| told.send(Message::Outputs(outputs.to_vec())));
     let behaviour = room::behaviour().map(|behaviour| {
         let told = sender.clone();
-        let handler = behaviour.connect_changed(None, move |_, key| {
-            // A device type of its own has defaults of its own.
-            told.send(if key == meridian_device::DEVICE_TYPE {
-                Message::Settings
-            } else {
-                Message::Refresh
-            });
-        });
-        meridian_device::of(Some(&behaviour));
+        let handler = behaviour.connect_changed(None, move |_, _| told.send(Message::Refresh));
         (behaviour, handler)
     });
     let told = sender.clone();

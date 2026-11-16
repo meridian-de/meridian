@@ -11,8 +11,7 @@ use std::{
     rc::Rc,
 };
 
-use gio::prelude::*;
-use meridian_config::{Group, Store};
+use meridian_config::{Device, Group, Store, groups::DeviceSettings};
 
 type Follower = (u64, &'static str, Rc<dyn Fn()>);
 
@@ -20,12 +19,20 @@ thread_local! {
     static FOLLOWERS: RefCell<Vec<Follower>> = const { RefCell::new(Vec::new()) };
     static WATCHING: Cell<bool> = const { Cell::new(false) };
     static FOLLOWED: Cell<u64> = const { Cell::new(0) };
-    static DEVICE: RefCell<Option<gio::Settings>> = const { RefCell::new(None) };
+    static DEVICE: Cell<Option<Device>> = const { Cell::new(None) };
     static KEPT: RefCell<HashMap<&'static str, Rc<dyn Any>>> = RefCell::new(HashMap::new());
 }
 
 fn store() -> Store {
-    Store::desktop().on(meridian_device::current())
+    Store::desktop().on(device())
+}
+
+fn device() -> Device {
+    DEVICE.get().unwrap_or_else(|| {
+        let device = meridian_device::current();
+        DEVICE.set(Some(device));
+        device
+    })
 }
 
 /// Group `G` as it is.
@@ -75,7 +82,19 @@ pub fn follow<G: Group>(changed: impl Fn(G) + 'static) -> Following {
     Following(id)
 }
 
-fn tell(changed: Option<&[String]>) {
+fn tell(changed: &[String]) {
+    if changed.iter().any(|name| name == DeviceSettings::NAME) {
+        meridian_device::forget();
+        let was = DEVICE.take();
+        if was.is_some_and(|was| was != device()) {
+            forget(None);
+            return;
+        }
+    }
+    forget(Some(changed));
+}
+
+fn forget(changed: Option<&[String]>) {
     KEPT.with_borrow_mut(|kept| match changed {
         Some(changed) => kept.retain(|name, _| !changed.iter().any(|changed| changed == name)),
         None => kept.clear(),
@@ -102,12 +121,6 @@ fn watch() {
     if WATCHING.replace(true) {
         return;
     }
-    if let Some(behaviour) = meridian_device::behaviour_settings() {
-        behaviour.connect_changed(Some(meridian_device::DEVICE_TYPE), |_, _| tell(None));
-        // Told only of keys read since connecting.
-        meridian_device::of(Some(&behaviour));
-        DEVICE.set(Some(behaviour));
-    }
     let mut watcher = match Store::desktop().watch() {
         Ok(watcher) => watcher,
         Err(error) => {
@@ -121,7 +134,7 @@ fn watch() {
         move |_, _| {
             let changed = watcher.changed();
             if !changed.is_empty() {
-                tell(Some(&changed));
+                tell(&changed);
             }
             glib::ControlFlow::Continue
         },

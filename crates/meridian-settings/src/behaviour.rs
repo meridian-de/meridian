@@ -159,6 +159,9 @@ impl Page for Behaviour {
         let windows = |field, key, title: &str, subtitle: &str| {
             config::switch::<groups::Windows>(field, key, gettext(title), gettext(subtitle))
         };
+        let device = |field, key, title: &str, subtitle: &str| {
+            config::switch::<groups::DeviceSettings>(field, key, gettext(title), gettext(subtitle))
+        };
         let mut groups = vec![
             group(
                 gettext("Windows"),
@@ -220,7 +223,8 @@ impl Page for Behaviour {
                         "Hide the Dock",
                         "While the overview is open",
                     ),
-                    switch(
+                    device(
+                        |device| &mut device.bottom_edge_gestures,
                         "bottom-edge-gestures",
                         "One Finger from the Bottom",
                         "On a touchscreen, up and held opens the overview and along the edge goes between workspaces, as three fingers do",
@@ -289,7 +293,8 @@ impl Page for Behaviour {
             group(
                 gettext("Keyboard"),
                 "",
-                [switch(
+                [device(
+                    |device| &mut device.num_lock_at_start,
                     "num-lock-at-start",
                     "Num Lock On at Start",
                     "The keypad types numbers from the start of the session",

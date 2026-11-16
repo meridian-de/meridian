@@ -22,7 +22,7 @@ struct Kept {
     keys: HashSet<String>,
     values: Rc<RefCell<HashMap<String, glib::Variant>>>,
     changed: Option<glib::SignalHandlerId>,
-    device: Option<(gio::Settings, glib::SignalHandlerId)>,
+    _device: crate::config::Following,
 }
 
 impl KeptSettings {
@@ -39,22 +39,16 @@ impl KeptSettings {
                 values.borrow_mut().remove(key);
             }
         });
-        let device = meridian_device::behaviour_settings().map(|behaviour| {
+        let device = crate::config::follow::<meridian_config::groups::DeviceSettings>({
             let values = Rc::clone(&values);
-            let changed =
-                behaviour.connect_changed(Some(meridian_device::DEVICE_TYPE), move |_, _| {
-                    values.borrow_mut().clear();
-                });
-            // Told only of keys read since connecting.
-            meridian_device::of(Some(&behaviour));
-            (behaviour, changed)
+            move |_| values.borrow_mut().clear()
         });
         Self(Rc::new(Kept {
             settings,
             keys,
             values,
             changed: Some(changed),
-            device,
+            _device: device,
         }))
     }
 
@@ -112,9 +106,6 @@ impl Drop for Kept {
     fn drop(&mut self) {
         if let Some(changed) = self.changed.take() {
             self.settings.disconnect(changed);
-        }
-        if let Some((behaviour, changed)) = self.device.take() {
-            behaviour.disconnect(changed);
         }
     }
 }

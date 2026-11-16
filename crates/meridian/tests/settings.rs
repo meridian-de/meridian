@@ -18,7 +18,9 @@ use meridian::{
         TouchAction,
     },
 };
-use meridian_config::groups::{DisplayIdentity, Displays, KeptDisplay, Sound, Windows, Workspaces};
+use meridian_config::groups::{
+    DeviceSettings, DeviceType, DisplayIdentity, Displays, KeptDisplay, Sound, Windows, Workspaces,
+};
 use tempfile::TempDir;
 
 use support::{
@@ -339,7 +341,11 @@ fn num_lock_is_on_from_the_start_and_through_a_new_layout() {
 
 #[test]
 fn num_lock_stays_off_when_set_to() {
-    let keyfile = Keyfile::new(&[("org/meridian/behaviour", &[("num-lock-at-start", "false")])]);
+    let keyfile = Keyfile::new(&[]);
+    keyfile
+        .config
+        .update(|device: &mut DeviceSettings| device.num_lock_at_start = false)
+        .expect("the device's settings written");
     let session = keyfile.session();
     let (client, _) = session.open_window(Solid::new("probe", 0xFF0000).with_input());
     let heard = client.heard();
@@ -585,9 +591,18 @@ fn along_the_bottom(session: &Session, x: f64, by: f64) {
     touch(TouchAction::Up { finger: 1 });
 }
 
+fn phone() -> Keyfile {
+    let keyfile = Keyfile::new(&[]);
+    keyfile
+        .config
+        .update(|device: &mut DeviceSettings| device.device_type = DeviceType::Phone)
+        .expect("the device's settings written");
+    keyfile
+}
+
 #[test]
 fn on_a_phone_one_finger_along_the_bottom_goes_between_windows_until_set_not_to() {
-    let keyfile = Keyfile::new(&[("org/meridian/behaviour", &[("device-type", "'phone'")])]);
+    let keyfile = phone();
     let session = keyfile.session();
     session.request(Request::Fake(Fake::Touchscreen(true)));
     let active = || match session.request(Request::Workspaces(None)) {
@@ -599,13 +614,10 @@ fn on_a_phone_one_finger_along_the_bottom_goes_between_windows_until_set_not_to(
     wait_until(|| active() == (2, 2), "a workspace for each window");
     along_the_bottom(&session, 100.0, 500.0);
     wait_until(|| active() == (2, 1), "the first window shown");
-    keyfile.write(&[(
-        "org/meridian/behaviour",
-        &[
-            ("device-type", "'phone'"),
-            ("bottom-edge-gestures", "false"),
-        ],
-    )]);
+    // Written on a phone's defaults, as Settings writes it there.
+    (keyfile.config.clone().on(meridian_config::Device::Phone))
+        .update(|device: &mut DeviceSettings| device.bottom_edge_gestures = false)
+        .expect("the device's settings written");
     std::thread::sleep(std::time::Duration::from_millis(500));
     along_the_bottom(&session, 600.0, -500.0);
     session.settle();
@@ -617,7 +629,7 @@ fn on_a_phone_one_finger_along_the_bottom_goes_between_windows_until_set_not_to(
 
 #[test]
 fn set_as_a_phone_the_session_fills_its_display_with_each_window() {
-    let keyfile = Keyfile::new(&[("org/meridian/behaviour", &[("device-type", "'phone'")])]);
+    let keyfile = phone();
     let session = keyfile.session();
     let (_client, window) = session.open_window(Solid::new("held", 0xFF0000));
     wait_until(
@@ -633,7 +645,7 @@ fn set_as_a_phone_the_session_fills_its_display_with_each_window() {
 
 #[test]
 fn a_phone_fills_its_display_with_each_window_and_a_tablet_does_not() {
-    let keyfile = Keyfile::new(&[("org/meridian/behaviour", &[("device-type", "'phone'")])]);
+    let keyfile = phone();
     let session = keyfile.session();
     let (_client, window) = session.open_window(Solid::new("held", 0xFF0000).size(300, 200));
     let maximized = |session: &Session, id| {
@@ -643,7 +655,10 @@ fn a_phone_fills_its_display_with_each_window_and_a_tablet_does_not() {
             .any(|shown| shown.id == id && shown.maximized)
     };
     wait_until(|| maximized(&session, window.id), "the window maximized");
-    keyfile.write(&[("org/meridian/behaviour", &[("device-type", "'tablet'")])]);
+    keyfile
+        .config
+        .update(|device: &mut DeviceSettings| device.device_type = DeviceType::Tablet)
+        .expect("the device's settings written");
     std::thread::sleep(std::time::Duration::from_millis(500));
     let (_other, free) = session.open_window(Solid::new("free", 0x00FF00).size(300, 200));
     session.settle();

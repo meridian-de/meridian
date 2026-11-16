@@ -43,6 +43,7 @@ wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 zeroize.workspace = true
 
 [dev-dependencies]
+meridian-config.workspace = true
 meridian-testing.workspace = true
 png.workspace = true
 rustix = { workspace = true, features = ["pipe"] }

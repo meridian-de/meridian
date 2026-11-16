@@ -24,7 +24,7 @@ use std::{
 };
 
 use glib::{prelude::*, variant::Handle};
-use meridian_config::groups::Power;
+use meridian_config::groups::{DeviceType, Power};
 use meridian_dm::pin::{self, Pins};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Locker, Locking, PATIENCE, Reply, Request, Service, Session,
@@ -543,7 +543,27 @@ impl Daemon {
         settings: &[(&str, &str, &str)],
         services: impl FnOnce(&str) -> Vec<Service>,
     ) -> Option<Self> {
-        let builder = Session::builder()
+        let builder = settings
+            .iter()
+            .fold(Session::builder(), |builder, &(path, key, value)| {
+                builder.setting(path, key, value)
+            });
+        Self::start_in(builder, idle_delay, lock_delay, services)
+    }
+
+    fn start_on(device_type: DeviceType) -> Option<Self> {
+        Self::start_in(Session::builder().device(device_type), 60, 0, |_| {
+            Vec::new()
+        })
+    }
+
+    fn start_in(
+        builder: SessionBuilder,
+        idle_delay: u32,
+        lock_delay: u32,
+        services: impl FnOnce(&str) -> Vec<Service>,
+    ) -> Option<Self> {
+        let builder = builder
             .system_bus()
             .setting(
                 "org/gnome/desktop/session",
@@ -555,13 +575,7 @@ impl Daemon {
                 "lock-delay",
                 &format!("uint32 {lock_delay}"),
             );
-        let locking = Setup::start(
-            settings
-                .iter()
-                .fold(builder, |builder, &(path, key, value)| {
-                    builder.setting(path, key, value)
-                }),
-        )?;
+        let locking = Setup::start(builder)?;
         let inhibitors = Arc::new(Mutex::new(Vec::new()));
         let handed = Arc::clone(&inhibitors);
         let inhibit = Arc::new(AtomicU8::new(0));
@@ -1047,12 +1061,7 @@ fn idling_suspends_once_asked_to() {
 
 #[test]
 fn a_phone_sleeps_soon_after_its_screen_goes_dark() {
-    let Some(daemon) = Daemon::start_with(
-        60,
-        0,
-        &[("org/meridian/behaviour", "device-type", "'phone'")],
-        |_| Vec::new(),
-    ) else {
+    let Some(daemon) = Daemon::start_on(DeviceType::Phone) else {
         return;
     };
     let suspends = || daemon.logind.calls_to("Suspend").len();
@@ -1078,13 +1087,8 @@ fn a_phone_sleeps_soon_after_its_screen_goes_dark() {
 
 #[test]
 fn a_computer_s_or_a_phone_s_screen_lit_again_does_not_sleep() {
-    for device in ["'desktop'", "'phone'"] {
-        let Some(daemon) = Daemon::start_with(
-            60,
-            0,
-            &[("org/meridian/behaviour", "device-type", device)],
-            |_| Vec::new(),
-        ) else {
+    for device in [DeviceType::Desktop, DeviceType::Phone] {
+        let Some(daemon) = Daemon::start_on(device) else {
             return;
         };
         let compositor = daemon.session.compositor();
@@ -1092,12 +1096,12 @@ fn a_computer_s_or_a_phone_s_screen_lit_again_does_not_sleep() {
             output: None,
             on: false,
         });
-        if device == "'phone'" {
+        if device == DeviceType::Phone {
             thread::sleep(Duration::from_secs(2));
             compositor.move_pointer(200, 200);
         }
         thread::sleep(Duration::from_secs(7));
-        assert!(daemon.logind.calls_to("Suspend").is_empty(), "{device}");
+        assert!(daemon.logind.calls_to("Suspend").is_empty(), "{device:?}");
     }
 }
 

@@ -14,7 +14,7 @@ use std::{
 };
 
 use glib::prelude::*;
-use meridian_config::groups::{self, AppletValue, Mobile};
+use meridian_config::groups::{self, AppletValue, DeviceType, Mobile};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Keys, OutputInfo, Rect, Service, Session, SessionBuilder, Song,
     TouchAction, Window, WindowId, WindowInfo, wait_until,
@@ -315,6 +315,12 @@ impl Dock {
         self.session.compositor().click(x, y);
     }
 
+    fn set_device(&self, device_type: DeviceType) {
+        (self.session.config())
+            .update(|device: &mut groups::DeviceSettings| device.device_type = device_type)
+            .expect("the device type written");
+    }
+
     fn gsettings(&self, schema: &str, key: &str, value: &str) {
         let mut command = self.session.command("gsettings");
         command.args(["set", schema, key, value]);
@@ -564,7 +570,7 @@ fn a_dock_moved_to_a_side_keeps_its_size() {
 #[test]
 fn a_phone_s_dock_gives_its_room_to_windows_whatever_set() {
     let dock = Dock::start_with(Dock::builder().size(400, 869));
-    dock.gsettings("org.meridian.behaviour", "device-type", "phone");
+    dock.set_device(DeviceType::Phone);
     let given_back = || {
         let area = dock.usable();
         dock.usable_bottom() == dock.height && area.x + area.width == dock.width
@@ -582,7 +588,7 @@ fn a_phone_s_dock_gives_its_room_to_windows_whatever_set() {
 fn a_phone_s_dock_holds_the_pinned_apps_alone() {
     let dock = Dock::start_mobile(
         Dock::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<groups::Dock>(|dock| dock.applets = list(&["show-apps", "trash", "apps"])),
     );
     let (_alpha, alpha) = dock.open(ALPHA);
@@ -693,7 +699,7 @@ fn an_app_s_icon_on_home_has_its_dot() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .size(400, 869)
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<groups::Dock>(move |dock| {
                 dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
             }),
@@ -740,7 +746,7 @@ fn a_mobile_display_s_home_starts_the_apps_not_in_its_dock() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .size(400, 869)
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<groups::Dock>(move |dock| {
                 dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
             }),
@@ -761,7 +767,7 @@ fn a_mobile_display_s_home_starts_the_apps_not_in_its_dock() {
     dock.click((drawn.0 + 4, drawn.1 + 12));
     dock.wait_launched(BETA);
     assert_eq!(dock.launches(ALPHA), 0, "the app in the dock started");
-    dock.gsettings("org.meridian.behaviour", "device-type", "desktop");
+    dock.set_device(DeviceType::Desktop);
     wait_until("home gone", || home().is_none());
 }
 
@@ -770,7 +776,7 @@ fn a_tap_on_home_brings_back_the_window_of_an_app_running() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .size(400, 869)
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<groups::Dock>(move |dock| {
                 dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
             }),
@@ -794,7 +800,7 @@ fn home_tells_where_a_window_s_app_has_its_icon() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .size(400, 869)
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<groups::Dock>(move |dock| {
                 dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
             }),
@@ -824,7 +830,7 @@ fn home_tells_where_a_window_s_app_has_its_icon() {
 fn a_launch_from_home_that_opens_no_window_goes_back_into_its_icon() {
     let builder = Dock::builder()
         .size(400, 869)
-        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .device(DeviceType::Phone)
         .setting("org/gnome/desktop/interface", "enable-animations", "true")
         .config::<groups::Dock>(move |dock| {
             dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
@@ -866,7 +872,7 @@ fn a_name_on_home_takes_the_width_of_its_cell() {
     let dock = Dock::start_mobile_with(
         Dock::builder()
             .size(400, 869)
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<groups::Dock>(move |dock| {
                 dock.app_grid_order = vec![format!("{BETA}.desktop"), format!("{GAMMA}.desktop")];
             }),
@@ -927,11 +933,7 @@ fn a_name_on_home_takes_the_width_of_its_cell() {
 
 #[test]
 fn home_s_icons_grow_with_fewer_columns() {
-    let dock = Dock::start_mobile(Dock::builder().size(400, 869).setting(
-        "org/meridian/behaviour",
-        "device-type",
-        "'phone'",
-    ));
+    let dock = Dock::start_mobile(Dock::builder().size(400, 869).device(DeviceType::Phone));
     let mut first = None;
     wait_until("an icon on home", || {
         first = dock.first_home_icon();
@@ -952,7 +954,7 @@ fn home_s_icons_grow_with_fewer_columns() {
 fn a_mobile_display_s_dock_holds_its_own_apps() {
     let dock = Dock::start_mobile(
         Dock::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec![format!("{BETA}.desktop")])),
     );
     let (_alpha, alpha) = dock.open(ALPHA);
@@ -965,7 +967,7 @@ fn a_mobile_display_s_dock_holds_its_own_apps() {
 fn a_mobile_display_s_dock_stays_on_home_under_the_apps() {
     let dock = Dock::start_mobile(
         Dock::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec![format!("{BETA}.desktop")])),
     );
     let (_beta, beta) = dock.open(BETA);
@@ -992,11 +994,7 @@ fn a_mobile_display_s_dock_stays_on_home_under_the_apps() {
 
 #[test]
 fn show_apps_on_a_mobile_display_goes_home() {
-    let dock = Dock::start_mobile(Dock::builder().setting(
-        "org/meridian/behaviour",
-        "device-type",
-        "'phone'",
-    ));
+    let dock = Dock::start_mobile(Dock::builder().device(DeviceType::Phone));
     let (_beta, beta) = dock.open(BETA);
     wait_until("the app focused", || dock.info(beta.id).focused);
     let compositor = dock.session.compositor();
@@ -1015,7 +1013,7 @@ fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .size(400, 869)
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec![format!("{ALPHA}.desktop")]))
             .config::<groups::Dock>(move |dock| {
                 dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
@@ -1050,7 +1048,7 @@ fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
 fn home_of_two() -> Dock {
     let builder = Dock::builder()
         .size(400, 869)
-        .setting("org/meridian/behaviour", "device-type", "'phone'")
+        .device(DeviceType::Phone)
         .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec!["none.desktop".to_owned()]))
         .config::<groups::Dock>(move |dock| {
             dock.app_grid_order = vec![format!("{ALPHA}.desktop"), format!("{BETA}.desktop")];
@@ -1134,11 +1132,7 @@ fn an_icon_let_go_on_another_s_cell_moves_that_one_to_the_nearest_free_cell() {
 
 #[test]
 fn a_phone_on_its_side_has_its_dock_along_the_bottom() {
-    let dock = Dock::start_mobile(Dock::builder().setting(
-        "org/meridian/behaviour",
-        "device-type",
-        "'phone'",
-    ));
+    let dock = Dock::start_mobile(Dock::builder().device(DeviceType::Phone));
     let compositor = dock.session.compositor();
     let mut along = None;
     wait_until("the dock", || {
@@ -1221,7 +1215,7 @@ fn a_mobile_display_s_dock_is_in_its_own_style() {
     const RED: u32 = 0xc0_1c_28;
     let dock = Dock::start_mobile(
         Dock::builder()
-            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .device(DeviceType::Phone)
             .config::<groups::Dock>(|dock| dock.style = groups::EdgeStyle::Scheme),
     );
     dock.change_mobile(|mobile| {
