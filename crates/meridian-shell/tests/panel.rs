@@ -3330,6 +3330,23 @@ fn a_city_kept_has_its_time_under_the_month() {
 }
 
 #[test]
+fn week_numbers_are_a_column_before_the_days() {
+    let panel = Panel::start();
+    let width = |panel: &Panel| {
+        let (left, right) = panel.card_ends(panel.calendar_bottom() - 100);
+        right - left
+    };
+    panel.click_clock();
+    let bare = width(&panel);
+    panel.click_clock();
+    (panel.session.config())
+        .update(|panel: &mut groups::Panel| panel.week_numbers = true)
+        .expect("the panel's settings written");
+    panel.click_clock();
+    wait_until("a column of week numbers", || width(&panel) > bare);
+}
+
+#[test]
 fn the_calendar_keeps_its_size_from_month_to_month() {
     let panel = Panel::start();
     let compositor = panel.session.compositor();

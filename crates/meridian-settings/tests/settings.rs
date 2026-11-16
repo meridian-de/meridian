@@ -4616,6 +4616,13 @@ mod clock {
         settings.click(SWITCH_X, 474);
         settings.wait_value(INTERFACE, "clock-show-seconds", "true");
     }
+
+    #[test]
+    fn week_numbers_in_the_calendar() {
+        let settings = settings();
+        settings.click(SWITCH_X, 529);
+        wait_until("week numbers on", || panel(&settings).week_numbers);
+    }
 }
 
 mod power {

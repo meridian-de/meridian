@@ -181,11 +181,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         None,
         Message::Clock,
     );
-    watch(
-        motion::settings_if_installed("org.gnome.desktop.calendar"),
-        Some(calendar::WEEK_NUMBERS),
-        Message::Weeks,
-    );
     let told = sender.clone();
     let enabled = Enabled::new(move || told.send(Message::Settings));
     sender.send(Message::Enabled(Rc::clone(&enabled)));
@@ -258,7 +253,6 @@ enum Message {
     Settings,
     Room,
     Clock,
-    Weeks,
     Tick,
     Quiet,
     Enabled(Rc<Enabled>),
@@ -818,7 +812,6 @@ impl Component for Bars {
             | Message::Workspaces
             | Message::Room
             | Message::Quiet
-            | Message::Weeks
             | Message::Recorded
             | Message::Readings => {}
             Message::Settings => {

@@ -288,6 +288,8 @@ pub struct Panel {
     /// Cities whose time the calendar shows, by time zone names such as
     /// "Asia/Tokyo", each a row under the month.
     pub world_clocks: Vec<String>,
+    /// The calendar has each week's number beside it.
+    pub week_numbers: bool,
 }
 
 impl Panel {
@@ -330,6 +332,7 @@ impl Default for Panel {
             battery_percentage_place: BatteryPercentagePlace::Beside,
             hidden_tray_items: Vec::new(),
             world_clocks: Vec::new(),
+            week_numbers: false,
         }
     }
 }

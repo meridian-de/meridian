@@ -18,7 +18,6 @@ use crate::{
 
 struct Panel {
     interface: Option<gio::Settings>,
-    calendar: Option<gio::Settings>,
     applets: Applets,
     sources: Sources,
     style: EdgeStyle,
@@ -30,7 +29,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         applets: Applets::new(Owner::Panel, sender),
         style: EdgeStyle::new(Box::new(PanelSettings), "panel-color", Shown::Panel),
         interface: installed_settings(sender, "org.gnome.desktop.interface"),
-        calendar: installed_settings(sender, "org.gnome.desktop.calendar"),
     })
 }
 
@@ -95,14 +93,12 @@ impl Page for Panel {
                 ),
                 switch(interface, "clock-show-seconds", gettext("Show Seconds"), ""),
             ];
-            if let Some(calendar) = &self.calendar {
-                rows.push(switch(
-                    calendar,
-                    "show-weekdate",
-                    gettext("Week Numbers in the Calendar"),
-                    "",
-                ));
-            }
+            rows.push(config::switch::<groups::Panel>(
+                |panel| &mut panel.week_numbers,
+                "show-weekdate",
+                gettext("Week Numbers in the Calendar"),
+                "",
+            ));
             groups.push(group(gettext("Clock"), "", rows).key("clock"));
         }
         {

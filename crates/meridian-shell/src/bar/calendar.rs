@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Font, Insets, Paint, View, Weight, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
@@ -16,11 +17,10 @@ use super::{
     Bars, Message,
     events::{Event, Events},
 };
-use crate::motion::{has_key, settings_if_installed};
+use crate::config;
 
 /// Rows of days, as many as any month takes.
 const WEEKS: i32 = 6;
-pub(super) const WEEK_NUMBERS: &str = "show-weekdate";
 /// Around what the card holds, beyond a menu's own padding.
 const CARD_PADDING: Insets = Insets {
     top: 4.0,
@@ -72,7 +72,6 @@ const NO_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 
 pub(super) struct Calendar {
     events: Rc<Events>,
-    settings: Option<gio::Settings>,
     first_weekday: i32,
     today: Option<glib::DateTime>,
     month: Option<glib::DateTime>,
@@ -85,8 +84,6 @@ impl Default for Calendar {
     fn default() -> Self {
         Self {
             events: Rc::default(),
-            settings: settings_if_installed("org.gnome.desktop.calendar")
-                .filter(|settings| has_key(settings, WEEK_NUMBERS)),
             first_weekday: first_weekday(),
             today: None,
             month: None,
@@ -98,10 +95,8 @@ impl Default for Calendar {
 }
 
 impl Calendar {
-    fn weeks_shown(&self) -> bool {
-        self.settings
-            .as_ref()
-            .is_some_and(|settings| settings.boolean(WEEK_NUMBERS))
+    fn weeks_shown() -> bool {
+        config::get::<groups::Panel>().week_numbers
     }
 
     /// Tells `changed` each time the events or calendars change.
@@ -307,7 +302,7 @@ impl Bars {
         let month = calendar.month.as_ref().map_or(0, glib::DateTime::month);
         let today = calendar.today.as_ref().map(glib::DateTime::ymd);
         let chosen = calendar.chosen.as_ref().map(glib::DateTime::ymd);
-        let weeks = calendar.weeks_shown();
+        let weeks = Calendar::weeks_shown();
         let column_of = |column: i32| usize::try_from(column).unwrap_or(0) + usize::from(weeks);
         let small = |text: String| {
             label(text)
