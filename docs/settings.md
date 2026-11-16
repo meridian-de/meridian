@@ -172,7 +172,9 @@ of mail are kept whole), `screenshots` (where screenshots and
 recordings are saved, how they are compressed and how good recordings
 look, and whether they take in the pointer, the computer's sound and the
 microphone), `search` (sums, open windows and Settings pages
-found besides the apps), `sound` (the volume keys' step and slider, louder
+found besides the apps), `shortcuts` (each action's shortcuts where they
+differ from those in [shortcuts](shortcuts.md), commands of one's own on
+shortcuts, and the shortcuts apps were allowed), `sound` (the volume keys' step and slider, louder
 than 100%, how loud the desktop's sounds are, vibration), `stream` (asking
 before each stream, live previews, the PC streamed from last),
 `window-rules` (see [windows](windows.md#window-rules)), `windows`
@@ -186,19 +188,17 @@ The rotation lock, the on-screen keyboard's pin, Do Not Disturb and Airplane
 Mode, with the radios it switches back on, are flipped often and are no
 preference, so they are kept apart in `~/.local/state/meridian/toggles.toml`.
 Beside them are the emoji picked last, in `emoji.toml`, and the apps that
-sent a notification, in `notifying-apps.toml`. No administrator's defaults or locks apply
-to them, and `meridian settings` leaves them out.
+sent a notification, in `notifying-apps.toml`. No administrator's defaults or
+locks apply to them, and `meridian settings` leaves them out.
 
 The rest are still GSettings schemas:
 
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 
 Next to them, the session reads and writes the desktop's shared schemas
-(`org.gnome.desktop.interface`, `org.gnome.desktop.wm.keybindings`,
-`org.gnome.desktop.sound` and others) that apps already follow, so the colour
+(`org.gnome.desktop.interface`, `org.gnome.desktop.sound` and others) that apps already follow, so the colour
 scheme, fonts, cursor and the like reach every app. A Meridian session changes
 a few of their defaults: Meridian's icons, cursors and sounds, and titlebars
 with minimize, maximize and close.
@@ -207,6 +207,6 @@ Any key can be read or set from a terminal, and the session follows at once:
 
     gsettings list-recursively org.meridian.appearance
     gsettings set org.meridian.appearance glass false
-    gsettings reset org.meridian.keybindings terminal
+    gsettings reset org.meridian.appearance glass
 
 `gsettings describe SCHEMA KEY` explains a key.

@@ -1,6 +1,7 @@
 //! The shortcuts meridian takes before the focused window sees the keys.
 
 use gio::prelude::*;
+use meridian_config::groups::{AppShortcut, CustomShortcut, Shortcuts as Kept};
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Font, Insets, Keystroke, Keysym, Modifiers, Sender, View, Weight, Widget, WidgetInput,
@@ -10,7 +11,8 @@ use meridian_toolkit::{
 
 use crate::{
     applets::flat_button,
-    rows::{Pill, installed_settings, pill, row_button, write},
+    config,
+    rows::{Pill, pill, row_button},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -18,7 +20,6 @@ struct Action {
     key: &'static str,
     title: &'static str,
     group: &'static str,
-    meridian: bool,
     subtitle: Option<&'static str>,
 }
 
@@ -27,15 +28,7 @@ const fn action(key: &'static str, title: &'static str, group: &'static str) -> 
         key,
         title,
         group,
-        meridian: false,
         subtitle: None,
-    }
-}
-
-const fn meridian(key: &'static str, title: &'static str, group: &'static str) -> Action {
-    Action {
-        meridian: true,
-        ..action(key, title, group)
     }
 }
 
@@ -64,14 +57,14 @@ const ACTIONS: [Action; 56] = [
     action("minimize", gettext_noop("Minimize Window"), "windows"),
     action("maximize", gettext_noop("Maximize Window"), "windows"),
     action("unmaximize", gettext_noop("Restore Window"), "windows"),
-    meridian("tile-left", gettext_noop("Tile Window Left"), "windows"),
-    meridian("tile-right", gettext_noop("Tile Window Right"), "windows"),
+    action("tile-left", gettext_noop("Tile Window Left"), "windows"),
+    action("tile-right", gettext_noop("Tile Window Right"), "windows"),
     action(
         "toggle-maximized",
         gettext_noop("Maximize or Restore Window"),
         "windows",
     ),
-    meridian(
+    action(
         "toggle-fullscreen",
         gettext_noop("Fullscreen or Restore Window"),
         "windows",
@@ -146,12 +139,12 @@ const ACTIONS: [Action; 56] = [
         gettext_noop("Move Window to Last Workspace"),
         "workspaces",
     ),
-    meridian(
+    action(
         "scratchpad",
         gettext_noop("Show or Hide the Scratchpad"),
         "workspaces",
     ),
-    meridian(
+    action(
         "move-to-scratchpad",
         gettext_noop("Move Window to or From the Scratchpad"),
         "workspaces",
@@ -166,72 +159,69 @@ const ACTIONS: [Action; 56] = [
         gettext_noop("Previous Input Source"),
         "typing",
     ),
-    meridian("terminal", gettext_noop("Open Terminal"), "system"),
-    meridian("home-folder", gettext_noop("Open Home Folder"), "system"),
-    meridian("lock-screen", gettext_noop("Lock Screen"), "system"),
+    action("terminal", gettext_noop("Open Terminal"), "system"),
+    action("home-folder", gettext_noop("Open Home Folder"), "system"),
+    action("lock-screen", gettext_noop("Lock Screen"), "system"),
     Action {
         subtitle: Some(gettext_noop("Pressing Super alone shows it too")),
-        ..meridian("overview", gettext_noop("Show the Overview"), "system")
+        ..action("overview", gettext_noop("Show the Overview"), "system")
     },
-    meridian("show-desktop", gettext_noop("Show the Desktop"), "system"),
+    action("show-desktop", gettext_noop("Show the Desktop"), "system"),
     Action {
         subtitle: Some(gettext_noop(
             "From a window that has every key to itself, such as a remote desktop",
         )),
-        ..meridian(
+        ..action(
             "restore-shortcuts",
             gettext_noop("Take Back Shortcuts"),
             "system",
         )
     },
-    meridian("show-apps", gettext_noop("Show the Apps"), "system"),
-    meridian("search", gettext_noop("Search"), "system"),
-    meridian("screenshot", gettext_noop("Take a Screenshot"), "system"),
-    meridian(
+    action("show-apps", gettext_noop("Show the Apps"), "system"),
+    action("search", gettext_noop("Search"), "system"),
+    action("screenshot", gettext_noop("Take a Screenshot"), "system"),
+    action(
         "screenshot-screen",
         gettext_noop("Take a Screenshot of the Screen"),
         "system",
     ),
-    meridian(
+    action(
         "screenshot-window",
         gettext_noop("Take a Screenshot of a Window"),
         "system",
     ),
-    meridian("record-screen", gettext_noop("Record the Screen"), "system"),
-    meridian(
+    action("record-screen", gettext_noop("Record the Screen"), "system"),
+    action(
         "clipboard-history",
         gettext_noop("Show the Clipboard History"),
         "system",
     ),
-    meridian("emoji-picker", gettext_noop("Pick an Emoji"), "system"),
-    meridian(
+    action("emoji-picker", gettext_noop("Pick an Emoji"), "system"),
+    action(
         "pick-color",
         gettext_noop("Pick a Colour on the Screen"),
         "system",
     ),
-    meridian(
+    action(
         "performance-overlay",
         gettext_noop("Show Frame Rate and Delays"),
         "system",
     ),
-    meridian(
+    action(
         "toggle-style",
         gettext_noop("Switch Between Light and Dark"),
         "system",
     ),
-    meridian("volume-up", gettext_noop("Volume Up"), "media"),
-    meridian("volume-down", gettext_noop("Volume Down"), "media"),
-    meridian("volume-mute", gettext_noop("Mute"), "media"),
-    meridian("mic-mute", gettext_noop("Mute Microphone"), "media"),
-    meridian("play-pause", gettext_noop("Play or Pause"), "media"),
-    meridian("next-track", gettext_noop("Next Track"), "media"),
-    meridian("previous-track", gettext_noop("Previous Track"), "media"),
-    meridian("brightness-up", gettext_noop("Brightness Up"), "media"),
-    meridian("brightness-down", gettext_noop("Brightness Down"), "media"),
+    action("volume-up", gettext_noop("Volume Up"), "media"),
+    action("volume-down", gettext_noop("Volume Down"), "media"),
+    action("volume-mute", gettext_noop("Mute"), "media"),
+    action("mic-mute", gettext_noop("Mute Microphone"), "media"),
+    action("play-pause", gettext_noop("Play or Pause"), "media"),
+    action("next-track", gettext_noop("Next Track"), "media"),
+    action("previous-track", gettext_noop("Previous Track"), "media"),
+    action("brightness-up", gettext_noop("Brightness Up"), "media"),
+    action("brightness-down", gettext_noop("Brightness Down"), "media"),
 ];
-
-const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
-const APP_SHORTCUTS: &str = "app-shortcuts";
 
 const GROUPS: [(&str, &str); 5] = [
     ("windows", gettext_noop("Windows")),
@@ -253,31 +243,6 @@ pub enum Holder {
     Action(usize),
     Custom(usize),
     App(usize),
-}
-
-#[derive(Clone, glib::Variant)]
-struct CustomShortcut {
-    name: String,
-    command: String,
-    accelerator: String,
-}
-
-impl CustomShortcut {
-    fn title(&self) -> &str {
-        if self.name.is_empty() {
-            &self.command
-        } else {
-            &self.name
-        }
-    }
-}
-
-#[derive(Clone, glib::Variant)]
-struct AppShortcut {
-    app_id: String,
-    id: String,
-    description: String,
-    accelerator: String,
 }
 
 #[derive(Clone)]
@@ -313,63 +278,31 @@ pub enum Message {
 }
 
 struct Shortcuts {
-    keybindings: Option<gio::Settings>,
-    meridian: Option<gio::Settings>,
     recording: Option<Recording>,
     editing: Option<Editing>,
 }
 
-pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Shortcuts {
-        keybindings: installed_settings(sender, "org.gnome.desktop.wm.keybindings"),
-        meridian: installed_settings(sender, "org.meridian.keybindings"),
         recording: None,
         editing: None,
     })
 }
 
 impl Shortcuts {
-    fn settings_of(&self, action: &Action) -> Option<&gio::Settings> {
-        if action.meridian {
-            self.meridian.as_ref()
-        } else {
-            self.keybindings.as_ref()
-        }
+    fn actions() -> impl Iterator<Item = (usize, &'static Action)> {
+        ACTIONS.iter().enumerate()
     }
 
-    fn actions(&self) -> impl Iterator<Item = (usize, &'static Action)> + '_ {
-        ACTIONS
-            .iter()
-            .enumerate()
-            .filter(|(_, action)| self.settings_of(action).is_some())
-    }
-
-    fn accelerators_of(&self, holder: Holder) -> Vec<String> {
+    fn accelerators_of(holder: Holder) -> Vec<String> {
         match holder {
-            Holder::Action(index) => {
-                let action = &ACTIONS[index];
-                self.settings_of(action)
-                    .map(|settings| {
-                        settings
-                            .strv(action.key)
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            }
-            Holder::Custom(index) => self
-                .custom_shortcuts()
-                .into_iter()
-                .nth(index)
+            Holder::Action(index) => config::get::<Kept>().of(ACTIONS[index].key),
+            Holder::Custom(index) => (Self::custom_shortcuts().into_iter().nth(index))
                 .map(|shortcut| shortcut.accelerator)
                 .filter(|accelerator| !accelerator.is_empty())
                 .into_iter()
                 .collect(),
-            Holder::App(index) => self
-                .app_shortcuts()
-                .into_iter()
-                .nth(index)
+            Holder::App(index) => (Self::app_shortcuts().into_iter().nth(index))
                 .map(|shortcut| shortcut.accelerator)
                 .filter(|accelerator| !accelerator.is_empty())
                 .into_iter()
@@ -377,114 +310,91 @@ impl Shortcuts {
         }
     }
 
-    fn set_accelerators(&self, holder: Holder, accelerators: &[String]) {
-        match holder {
-            Holder::Action(index) => {
-                let action = &ACTIONS[index];
-                if let Some(settings) = self.settings_of(action) {
-                    write(settings, action.key, &accelerators.to_variant());
-                }
-            }
+    fn set_accelerators(holder: Holder, accelerators: &[String]) {
+        let first = accelerators.first().cloned().unwrap_or_default();
+        config::change::<Kept>(|kept| match holder {
+            Holder::Action(index) => kept.set(ACTIONS[index].key, accelerators.to_vec()),
             Holder::Custom(index) => {
-                let mut shortcuts = self.custom_shortcuts();
-                if let Some(shortcut) = shortcuts.get_mut(index) {
-                    shortcut.accelerator = accelerators.first().cloned().unwrap_or_default();
-                    self.set_custom_shortcuts(&shortcuts);
+                if let Some(shortcut) = kept.custom.get_mut(index) {
+                    shortcut.accelerator = first;
                 }
             }
             Holder::App(index) => {
-                let mut shortcuts = self.app_shortcuts();
-                if let Some(shortcut) = shortcuts.get_mut(index) {
-                    shortcut.accelerator = accelerators.first().cloned().unwrap_or_default();
-                    self.set_app_shortcuts(&shortcuts);
+                if let Some(shortcut) = kept.apps.get_mut(index) {
+                    shortcut.accelerator = first;
                 }
             }
-        }
+        });
     }
 
-    fn title_of(&self, holder: Holder) -> String {
+    fn title_of(holder: Holder) -> String {
         match holder {
             Holder::Action(index) => gettext(ACTIONS[index].title),
-            Holder::Custom(index) => self
-                .custom_shortcuts()
+            Holder::Custom(index) => Self::custom_shortcuts()
                 .get(index)
                 .map(|shortcut| shortcut.title().to_owned())
                 .unwrap_or_default(),
-            Holder::App(index) => self
-                .app_shortcuts()
+            Holder::App(index) => Self::app_shortcuts()
                 .get(index)
                 .map(|shortcut| shortcut.description.clone())
                 .unwrap_or_default(),
         }
     }
 
-    fn custom_shortcuts(&self) -> Vec<CustomShortcut> {
-        self.meridian
-            .as_ref()
-            .map(|meridian| meridian.get(CUSTOM_SHORTCUTS))
-            .unwrap_or_default()
+    fn custom_shortcuts() -> Vec<CustomShortcut> {
+        config::get::<Kept>().custom
     }
 
-    fn set_custom_shortcuts(&self, shortcuts: &[CustomShortcut]) {
-        if let Some(meridian) = &self.meridian {
-            write(meridian, CUSTOM_SHORTCUTS, &shortcuts.to_variant());
-        }
+    fn set_custom_shortcuts(shortcuts: &[CustomShortcut]) {
+        config::change::<Kept>(|kept| kept.custom = shortcuts.to_vec());
     }
 
-    fn app_shortcuts(&self) -> Vec<AppShortcut> {
-        self.meridian
-            .as_ref()
-            .map(|meridian| meridian.get(APP_SHORTCUTS))
-            .unwrap_or_default()
+    fn app_shortcuts() -> Vec<AppShortcut> {
+        config::get::<Kept>().apps
     }
 
-    fn set_app_shortcuts(&self, shortcuts: &[AppShortcut]) {
-        if let Some(meridian) = &self.meridian {
-            write(meridian, APP_SHORTCUTS, &shortcuts.to_variant());
-        }
+    fn set_app_shortcuts(shortcuts: &[AppShortcut]) {
+        config::change::<Kept>(|kept| kept.apps = shortcuts.to_vec());
     }
 
-    fn holder_of(&self, accelerator: &str, except: Holder) -> Option<Holder> {
+    fn holder_of(accelerator: &str, except: Holder) -> Option<Holder> {
         let holds = |holder: Holder| {
             holder != except
-                && self
-                    .accelerators_of(holder)
+                && Self::accelerators_of(holder)
                     .iter()
                     .any(|candidate| accelerator::same(candidate, accelerator))
         };
-        let actions = self.actions().map(|(index, _)| Holder::Action(index));
-        let custom = (0..self.custom_shortcuts().len()).map(Holder::Custom);
-        let apps = (0..self.app_shortcuts().len()).map(Holder::App);
+        let actions = Self::actions().map(|(index, _)| Holder::Action(index));
+        let custom = (0..Self::custom_shortcuts().len()).map(Holder::Custom);
+        let apps = (0..Self::app_shortcuts().len()).map(Holder::App);
         actions
             .chain(custom)
             .chain(apps)
             .find(|holder| holds(*holder))
     }
 
-    fn release(&self, holder: Holder, accelerator: &str) {
-        let kept: Vec<String> = self
-            .accelerators_of(holder)
+    fn release(holder: Holder, accelerator: &str) {
+        let kept: Vec<String> = Self::accelerators_of(holder)
             .into_iter()
             .filter(|candidate| !accelerator::same(candidate, accelerator))
             .collect();
-        self.set_accelerators(holder, &kept);
+        Self::set_accelerators(holder, &kept);
     }
 
-    fn restore_shortcut(&self) -> Option<String> {
-        self.meridian
-            .as_ref()?
-            .strv("restore-shortcuts")
-            .first()
-            .map(ToString::to_string)
+    fn restore_shortcut() -> Option<String> {
+        config::get::<Kept>()
+            .of("restore-shortcuts")
+            .into_iter()
+            .next()
     }
 
     fn record(&mut self, accelerator: &str) {
         let Some(target) = self.recording.as_ref().map(|recording| recording.target) else {
             return;
         };
-        match self.holder_of(accelerator, target) {
+        match Self::holder_of(accelerator, target) {
             None => {
-                self.set_accelerators(target, &[accelerator.to_owned()]);
+                Self::set_accelerators(target, &[accelerator.to_owned()]);
                 self.recording = None;
             }
             Some(holder) => {
@@ -510,7 +420,7 @@ impl Shortcuts {
         }
         if bare && keystroke.keysym == Keysym::BackSpace {
             if let Some(recording) = self.recording.take() {
-                self.set_accelerators(recording.target, &[]);
+                Self::set_accelerators(recording.target, &[]);
             }
             return;
         }
@@ -529,19 +439,18 @@ impl Shortcuts {
         }
     }
 
-    fn action_row(&self, index: usize, action: &Action) -> View<Shown> {
+    fn action_row(index: usize, action: &Action) -> View<Shown> {
         let subtitle = action.subtitle.map(gettext).unwrap_or_default();
         list_row(gettext(action.title))
             .subtitle(subtitle)
-            .suffix(keycaps(&self.accelerators_of(Holder::Action(index))))
+            .suffix(keycaps(&Self::accelerators_of(Holder::Action(index))))
             .on_press(Shown::Shortcuts(Message::Record(Holder::Action(index))))
             .key(action.key)
             .into()
     }
 
-    fn custom_group(&self) -> View<Shown> {
-        let rows: Vec<View<Shown>> = self
-            .custom_shortcuts()
+    fn custom_group() -> View<Shown> {
+        let rows: Vec<View<Shown>> = Self::custom_shortcuts()
             .into_iter()
             .enumerate()
             .map(|(index, shortcut)| {
@@ -552,7 +461,7 @@ impl Shortcuts {
                 };
                 list_row(shortcut.title())
                     .subtitle(subtitle)
-                    .suffix(keycaps(&self.accelerators_of(Holder::Custom(index))))
+                    .suffix(keycaps(&Self::accelerators_of(Holder::Custom(index))))
                     .suffix(row_button(
                         "document-edit-symbolic",
                         &gettext("Edit"),
@@ -583,15 +492,14 @@ impl Shortcuts {
             .into()
     }
 
-    fn apps_group(&self) -> Option<View<Shown>> {
-        let rows: Vec<View<Shown>> = self
-            .app_shortcuts()
+    fn apps_group() -> Option<View<Shown>> {
+        let rows: Vec<View<Shown>> = Self::app_shortcuts()
             .into_iter()
             .enumerate()
             .map(|(index, shortcut)| {
                 list_row(shortcut.description.clone())
                     .subtitle(app_name(&shortcut.app_id))
-                    .suffix(keycaps(&self.accelerators_of(Holder::App(index))))
+                    .suffix(keycaps(&Self::accelerators_of(Holder::App(index))))
                     .suffix(row_button(
                         "user-trash-symbolic",
                         &gettext("Remove"),
@@ -611,14 +519,10 @@ impl Shortcuts {
         })
     }
 
-    fn recording_dialog(&self, recording: &Recording) -> View<Shown> {
+    fn recording_dialog(recording: &Recording) -> View<Shown> {
         // A custom or an app's shortcut has no default to go back to.
         let customized = match recording.target {
-            Holder::Action(index) => {
-                let action = &ACTIONS[index];
-                self.settings_of(action)
-                    .is_some_and(|settings| settings.user_value(action.key).is_some())
-            }
+            Holder::Action(index) => config::get::<Kept>().is_set(ACTIONS[index].key),
             Holder::Custom(_) | Holder::App(_) => false,
         };
         let description = match &recording.taken {
@@ -627,7 +531,7 @@ impl Shortcuts {
                 "{shortcut} is used for {action}. Replace it there, or press another shortcut",
                 &[
                     ("shortcut", &accelerator::label(&taken.accelerator)),
-                    ("action", &self.title_of(taken.holder)),
+                    ("action", &Self::title_of(taken.holder)),
                 ],
             ),
         };
@@ -654,7 +558,7 @@ impl Shortcuts {
             )
             .opacity(0.5)
             .align(Align::Center, Align::Center),
-            label(self.title_of(recording.target))
+            label(Self::title_of(recording.target))
                 .font(STATUS_TITLE_FONT)
                 .wrap()
                 .centered()
@@ -752,7 +656,7 @@ impl Page for Shortcuts {
                 // while this one waits on Replace, any other shortcut pressed
                 // is meridian's.
                 if self.recording.is_some()
-                    && let Some(restore) = self.restore_shortcut()
+                    && let Some(restore) = Self::restore_shortcut()
                     && accelerator::modifiers(&restore) == Some(held)
                 {
                     self.record(&restore);
@@ -778,7 +682,7 @@ impl Page for Shortcuts {
                     .as_mut()
                     .and_then(|recording| recording.taken.take())
                 {
-                    self.release(holder, &accelerator);
+                    Self::release(holder, &accelerator);
                     self.record(&accelerator);
                 }
             }
@@ -788,15 +692,14 @@ impl Page for Shortcuts {
                     ..
                 }) = self.recording.take()
                 {
-                    let action = &ACTIONS[index];
-                    if let Some(settings) = self.settings_of(action) {
-                        settings.reset(action.key);
-                    }
+                    config::change::<Kept>(|kept| {
+                        kept.actions.remove(ACTIONS[index].key);
+                    });
                 }
             }
             Message::CloseRecording => self.recording = None,
             &Message::Edit(index) => {
-                let shortcuts = self.custom_shortcuts();
+                let shortcuts = Self::custom_shortcuts();
                 let editing =
                     index.and_then(|index| shortcuts.get(index).map(|shown| (index, shown)));
                 self.editing = Some(match editing {
@@ -829,7 +732,7 @@ impl Page for Shortcuts {
                 else {
                     return;
                 };
-                let mut shortcuts = self.custom_shortcuts();
+                let mut shortcuts = Self::custom_shortcuts();
                 let (name, command) = (
                     editing.name.trim().to_owned(),
                     editing.command.trim().to_owned(),
@@ -848,7 +751,7 @@ impl Page for Shortcuts {
                     });
                     Some(shortcuts.len() - 1)
                 };
-                self.set_custom_shortcuts(&shortcuts);
+                Self::set_custom_shortcuts(&shortcuts);
                 // A new one is no use until it has a shortcut.
                 if let Some(added) = added {
                     self.recording = Some(Recording {
@@ -859,17 +762,17 @@ impl Page for Shortcuts {
             }
             Message::CloseEditing => self.editing = None,
             &Message::RemoveCustom(index) => {
-                let mut kept = self.custom_shortcuts();
+                let mut kept = Self::custom_shortcuts();
                 if index < kept.len() {
                     kept.remove(index);
-                    self.set_custom_shortcuts(&kept);
+                    Self::set_custom_shortcuts(&kept);
                 }
             }
             &Message::RemoveApp(index) => {
-                let mut kept = self.app_shortcuts();
+                let mut kept = Self::app_shortcuts();
                 if index < kept.len() {
                     kept.remove(index);
-                    self.set_app_shortcuts(&kept);
+                    Self::set_app_shortcuts(&kept);
                 }
             }
         }
@@ -879,25 +782,22 @@ impl Page for Shortcuts {
         let mut groups: Vec<View<Shown>> = GROUPS
             .iter()
             .filter_map(|&(id, title)| {
-                let rows: Vec<View<Shown>> = self
-                    .actions()
+                let rows: Vec<View<Shown>> = Self::actions()
                     .filter(|(_, action)| action.group == id)
-                    .map(|(index, action)| self.action_row(index, action))
+                    .map(|(index, action)| Self::action_row(index, action))
                     .collect();
                 (!rows.is_empty()).then(|| section(gettext(title)).rows(rows).key(id))
             })
             .map(Into::into)
             .collect();
-        if self.meridian.is_some() {
-            groups.push(self.custom_group());
-            groups.extend(self.apps_group());
-        }
+        groups.push(Self::custom_group());
+        groups.extend(Self::apps_group());
         sections(groups).into()
     }
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         if let Some(recording) = &self.recording {
-            return Some(self.recording_dialog(recording));
+            return Some(Self::recording_dialog(recording));
         }
         let editing = self.editing.as_ref()?;
         Some(Self::editing_dialog(ui, editing))

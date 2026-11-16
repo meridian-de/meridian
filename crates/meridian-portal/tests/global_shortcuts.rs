@@ -11,13 +11,12 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, VariantDict, variant::ObjectPath};
+use meridian_config::groups;
 use meridian_testing::wait_until;
 use support::{BACKEND, OBJECT, Portal, response};
 
 const INTERFACE: &str = "GlobalShortcuts";
 const APP: &str = "org.example.Talk";
-const KEPT: &str = "app-shortcuts";
-const SCHEMA: &str = "org.meridian.keybindings";
 
 type Described = Vec<(String, HashMap<String, Variant>)>;
 
@@ -108,11 +107,16 @@ impl Shortcuts {
             .expect("closed");
     }
 
-    fn kept(&self) -> String {
-        let mut command = self.portal.session.command("gsettings");
-        command.args(["get", SCHEMA, KEPT]);
-        let output = command.output().expect("gsettings runs");
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    fn kept(&self) -> Vec<String> {
+        (self
+            .portal
+            .session
+            .config()
+            .get::<groups::Shortcuts>()
+            .apps
+            .into_iter())
+        .map(|shortcut| shortcut.accelerator)
+        .collect()
     }
 }
 
@@ -242,7 +246,7 @@ fn an_app_allowed_once_is_not_asked_again() {
         Some(&["Tab", "space"]),
     );
     shortcuts.close(&first);
-    assert!(shortcuts.kept().contains("'<Control><Alt>m'"));
+    assert_eq!(shortcuts.kept(), ["<Control><Alt>m"]);
 
     let second = shortcuts.create(APP);
     let (code, described) = shortcuts.bind(&second, &[("mute", "Mute", "CTRL+ALT+k")], None);
@@ -262,7 +266,7 @@ fn shortcuts_not_allowed_are_neither_bound_nor_kept() {
         Some(&["Escape"]),
     );
     assert_eq!(code, 1);
-    assert_eq!(shortcuts.kept(), "@a(ssss) []");
+    assert!(shortcuts.kept().is_empty());
     compositor.chord(&["Control_L", "Alt_L", "m"]);
     compositor.settle();
     shortcuts.portal.version(INTERFACE);
@@ -280,11 +284,16 @@ fn a_shortcut_changed_in_settings_moves_to_its_new_keys() {
         &[("mute", "Mute", "CTRL+ALT+m")],
         Some(&["Tab", "space"]),
     );
-    shortcuts.portal.set(
-        SCHEMA,
-        KEPT,
-        &format!("[('{APP}', 'mute', 'Mute', '<Control><Alt>j')]"),
-    );
+    (shortcuts.portal.session.config())
+        .update(|kept: &mut groups::Shortcuts| {
+            kept.apps = vec![groups::AppShortcut {
+                app_id: APP.to_owned(),
+                id: "mute".to_owned(),
+                description: "Mute".to_owned(),
+                accelerator: "<Control><Alt>j".to_owned(),
+            }];
+        })
+        .expect("the shortcuts written");
     let described = shortcuts.heard.wait_changed(&session);
     assert_eq!(triggers(&described), pairs(&[("mute", "Ctrl+Alt+J")]));
     compositor.chord(&["Control_L", "Alt_L", "j"]);

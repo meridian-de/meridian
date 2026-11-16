@@ -490,167 +490,108 @@ pub fn lower(keysym: Keysym) -> Keysym {
     }
 }
 
-/// A setting naming the accelerators for an action, and those it has by
-/// default.
+/// An action by the name its accelerators are set under.
 pub struct Binding {
     pub key: &'static str,
     pub action: Action,
-    pub defaults: &'static [&'static str],
 }
 
-/// The window manager's shortcuts, as `org.gnome.desktop.wm.keybindings`
-/// names them. Windows are not grouped by application, so switching
-/// applications switches windows.
+/// The window manager's shortcuts. Windows are not grouped by
+/// application, so switching applications switches windows.
 pub fn window_bindings() -> Vec<Binding> {
     let mut bindings = vec![
-        binding("close", Action::Close, &["<Alt>F4"]),
-        binding(
-            "switch-applications",
-            Action::SwitchWindows,
-            &["<Super>Tab", "<Alt>Tab"],
-        ),
+        binding("close", Action::Close),
+        binding("switch-applications", Action::SwitchWindows),
         binding(
             "switch-applications-backward",
             Action::SwitchWindowsBackward,
-            &["<Shift><Super>Tab", "<Shift><Alt>Tab"],
         ),
-        binding("switch-windows", Action::SwitchWindows, &[]),
-        binding(
-            "switch-windows-backward",
-            Action::SwitchWindowsBackward,
-            &[],
-        ),
-        binding("switch-group", Action::SwitchGroup, &["<Alt>Above_Tab"]),
-        binding(
-            "switch-group-backward",
-            Action::SwitchGroupBackward,
-            &["<Shift><Alt>Above_Tab"],
-        ),
-        binding("minimize", Action::Minimize, &["<Super>h"]),
-        binding("maximize", Action::Maximize, &["<Super>Up"]),
-        binding(
-            "unmaximize",
-            Action::Unmaximize,
-            &["<Super>Down", "<Alt>F5"],
-        ),
-        binding("toggle-maximized", Action::ToggleMaximized, &["<Alt>F10"]),
-        binding(
-            "switch-input-source",
-            Action::SwitchLayout,
-            &["<Super>space", "XF86Keyboard"],
-        ),
-        binding(
-            "switch-input-source-backward",
-            Action::SwitchLayoutBackward,
-            &["<Shift><Super>space", "<Shift>XF86Keyboard"],
-        ),
+        binding("switch-windows", Action::SwitchWindows),
+        binding("switch-windows-backward", Action::SwitchWindowsBackward),
+        binding("switch-group", Action::SwitchGroup),
+        binding("switch-group-backward", Action::SwitchGroupBackward),
+        binding("minimize", Action::Minimize),
+        binding("maximize", Action::Maximize),
+        binding("unmaximize", Action::Unmaximize),
+        binding("toggle-maximized", Action::ToggleMaximized),
+        binding("switch-input-source", Action::SwitchLayout),
+        binding("switch-input-source-backward", Action::SwitchLayoutBackward),
         binding(
             "switch-to-workspace-left",
             Action::SwitchWorkspace(WorkspaceTarget::Left),
-            &["<Super>Page_Up", "<Super><Alt>Left"],
         ),
         binding(
             "switch-to-workspace-right",
             Action::SwitchWorkspace(WorkspaceTarget::Right),
-            &["<Super>Page_Down", "<Super><Alt>Right"],
         ),
         binding(
             "switch-to-workspace-last",
             Action::SwitchWorkspace(WorkspaceTarget::Last),
-            &["<Super>End"],
         ),
         binding(
             "move-to-workspace-left",
             Action::MoveToWorkspace(WorkspaceTarget::Left),
-            &["<Shift><Super>Page_Up", "<Shift><Super><Alt>Left"],
         ),
         binding(
             "move-to-workspace-right",
             Action::MoveToWorkspace(WorkspaceTarget::Right),
-            &["<Shift><Super>Page_Down", "<Shift><Super><Alt>Right"],
         ),
         binding(
             "move-to-workspace-last",
             Action::MoveToWorkspace(WorkspaceTarget::Last),
-            &["<Shift><Super>End"],
         ),
     ];
     for (number, (switch, moving)) in SWITCH_TO.into_iter().zip(MOVE_TO).enumerate() {
-        let first = number == 0;
         let target = WorkspaceTarget::Number(number + 1);
-        bindings.push(binding(
-            switch,
-            Action::SwitchWorkspace(target),
-            if first { &["<Super>Home"] } else { &[] },
-        ));
-        bindings.push(binding(
-            moving,
-            Action::MoveToWorkspace(target),
-            if first { &["<Shift><Super>Home"] } else { &[] },
-        ));
+        bindings.push(binding(switch, Action::SwitchWorkspace(target)));
+        bindings.push(binding(moving, Action::MoveToWorkspace(target)));
     }
     bindings
 }
 
-/// Meridian's own, as `org.meridian.keybindings` names them.
+/// Meridian's own.
 pub fn meridian_bindings() -> Vec<Binding> {
     vec![
-        binding("terminal", Action::Terminal, &["<Super>Return"]),
-        binding("home-folder", Action::HomeFolder, &["<Super>e"]),
-        binding("lock-screen", Action::LockScreen, &["<Super>l"]),
-        binding("overview", Action::Overview, &["<Super>s"]),
-        binding("show-desktop", Action::ShowDesktop, &["<Super>d"]),
-        binding("scratchpad", Action::Scratchpad, &["<Super>Above_Tab"]),
-        binding(
-            "move-to-scratchpad",
-            Action::MoveToScratchpad,
-            &["<Shift><Super>Above_Tab"],
-        ),
-        binding("tile-left", Action::Tile(Side::Left), &["<Super>Left"]),
-        binding("tile-right", Action::Tile(Side::Right), &["<Super>Right"]),
-        binding("toggle-fullscreen", Action::ToggleFullscreen, &["<Super>f"]),
-        shell_binding(ShellAction::ShowApps, &["<Super>a"]),
-        shell_binding(ShellAction::Search, &["<Super>x"]),
-        shell_binding(ShellAction::Screenshot, &["Print"]),
-        shell_binding(ShellAction::ScreenshotScreen, &["<Control>Print"]),
-        shell_binding(ShellAction::ScreenshotWindow, &["<Shift>Print"]),
-        shell_binding(ShellAction::RecordScreen, &["<Control><Shift>Print"]),
-        shell_binding(ShellAction::ClipboardHistory, &["<Super>v"]),
-        shell_binding(ShellAction::EmojiPicker, &["<Super>period"]),
-        shell_binding(ShellAction::PickColor, &["<Shift><Super>c"]),
-        binding(
-            "restore-shortcuts",
-            Action::RestoreShortcuts,
-            &["<Super>Escape", "<Super>Insert"],
-        ),
-        binding(
-            "performance-overlay",
-            Action::PerformanceOverlay,
-            &["<Shift><Super>F12"],
-        ),
-        binding("toggle-style", Action::ToggleStyle, &["<Control><Super>t"]),
-        shell_binding(ShellAction::VolumeUp, &["XF86AudioRaiseVolume"]),
-        shell_binding(ShellAction::VolumeDown, &["XF86AudioLowerVolume"]),
-        shell_binding(ShellAction::VolumeMute, &["XF86AudioMute"]),
-        shell_binding(ShellAction::MicMute, &["XF86AudioMicMute"]),
-        shell_binding(ShellAction::BrightnessUp, &["XF86MonBrightnessUp"]),
-        shell_binding(ShellAction::BrightnessDown, &["XF86MonBrightnessDown"]),
-        shell_binding(ShellAction::PlayPause, &["XF86AudioPlay", "XF86AudioPause"]),
-        shell_binding(ShellAction::NextTrack, &["XF86AudioNext"]),
-        shell_binding(ShellAction::PreviousTrack, &["XF86AudioPrev"]),
+        binding("terminal", Action::Terminal),
+        binding("home-folder", Action::HomeFolder),
+        binding("lock-screen", Action::LockScreen),
+        binding("overview", Action::Overview),
+        binding("show-desktop", Action::ShowDesktop),
+        binding("scratchpad", Action::Scratchpad),
+        binding("move-to-scratchpad", Action::MoveToScratchpad),
+        binding("tile-left", Action::Tile(Side::Left)),
+        binding("tile-right", Action::Tile(Side::Right)),
+        binding("toggle-fullscreen", Action::ToggleFullscreen),
+        shell_binding(ShellAction::ShowApps),
+        shell_binding(ShellAction::Search),
+        shell_binding(ShellAction::Screenshot),
+        shell_binding(ShellAction::ScreenshotScreen),
+        shell_binding(ShellAction::ScreenshotWindow),
+        shell_binding(ShellAction::RecordScreen),
+        shell_binding(ShellAction::ClipboardHistory),
+        shell_binding(ShellAction::EmojiPicker),
+        shell_binding(ShellAction::PickColor),
+        binding("restore-shortcuts", Action::RestoreShortcuts),
+        binding("performance-overlay", Action::PerformanceOverlay),
+        binding("toggle-style", Action::ToggleStyle),
+        shell_binding(ShellAction::VolumeUp),
+        shell_binding(ShellAction::VolumeDown),
+        shell_binding(ShellAction::VolumeMute),
+        shell_binding(ShellAction::MicMute),
+        shell_binding(ShellAction::BrightnessUp),
+        shell_binding(ShellAction::BrightnessDown),
+        shell_binding(ShellAction::PlayPause),
+        shell_binding(ShellAction::NextTrack),
+        shell_binding(ShellAction::PreviousTrack),
     ]
 }
 
-fn shell_binding(action: ShellAction, defaults: &'static [&'static str]) -> Binding {
-    binding(action.name(), Action::Shell(action), defaults)
+fn shell_binding(action: ShellAction) -> Binding {
+    binding(action.name(), Action::Shell(action))
 }
 
-fn binding(key: &'static str, action: Action, defaults: &'static [&'static str]) -> Binding {
-    Binding {
-        key,
-        action,
-        defaults,
-    }
+fn binding(key: &'static str, action: Action) -> Binding {
+    Binding { key, action }
 }
 
 /// The shortcuts of each binding's accelerators.
@@ -695,11 +636,7 @@ pub fn default_shortcuts() -> Vec<Shortcut> {
             .into_iter()
             .chain(window_bindings())
             .map(|binding| {
-                let defaults = binding
-                    .defaults
-                    .iter()
-                    .map(|&text| text.to_owned())
-                    .collect();
+                let defaults = meridian_config::groups::Shortcuts::defaults_of(binding.key);
                 (binding, defaults)
             }),
     )
@@ -763,6 +700,18 @@ mod tests {
         assert_eq!(WorkspaceTarget::Number(3).index(0, 3), Some(2));
         assert_eq!(WorkspaceTarget::Number(4).index(0, 3), None);
         assert_eq!(WorkspaceTarget::Number(0).index(0, 3), None);
+    }
+
+    #[test]
+    fn every_default_is_for_an_action_bound() {
+        let bound: Vec<&str> = meridian_bindings()
+            .into_iter()
+            .chain(window_bindings())
+            .map(|binding| binding.key)
+            .collect();
+        for (action, _) in meridian_config::groups::Shortcuts::DEFAULTS {
+            assert!(bound.contains(action), "{action} is bound to nothing");
+        }
     }
 
     #[test]

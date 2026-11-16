@@ -1733,3 +1733,161 @@ pub struct HdrPeak {
     pub identity: DisplayIdentity,
     pub peak: f64,
 }
+
+/// The shortcuts the desktop takes before the window in front sees the
+/// keys.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Shortcuts {
+    /// The accelerators of each action set by hand, by its name, as
+    /// "<Super>Return"; an action not listed has its defaults, one listed
+    /// with none has no shortcut.
+    pub actions: BTreeMap<String, Vec<String>>,
+    /// Commands of one's own, each on its accelerator.
+    pub custom: Vec<CustomShortcut>,
+    /// The shortcuts apps were allowed, which they asked for through the
+    /// portal.
+    pub apps: Vec<AppShortcut>,
+}
+
+impl Shortcuts {
+    /// Each action's accelerators unless set by hand; an action not here
+    /// has none.
+    pub const DEFAULTS: &[(&str, &[&str])] = &[
+        ("terminal", &["<Super>Return"]),
+        ("home-folder", &["<Super>e"]),
+        ("lock-screen", &["<Super>l"]),
+        ("overview", &["<Super>s"]),
+        ("show-desktop", &["<Super>d"]),
+        ("scratchpad", &["<Super>Above_Tab"]),
+        ("move-to-scratchpad", &["<Shift><Super>Above_Tab"]),
+        ("tile-left", &["<Super>Left"]),
+        ("tile-right", &["<Super>Right"]),
+        ("toggle-fullscreen", &["<Super>f"]),
+        ("show-apps", &["<Super>a"]),
+        ("search", &["<Super>x"]),
+        ("screenshot", &["Print"]),
+        ("screenshot-screen", &["<Control>Print"]),
+        ("screenshot-window", &["<Shift>Print"]),
+        ("record-screen", &["<Control><Shift>Print"]),
+        ("clipboard-history", &["<Super>v"]),
+        ("emoji-picker", &["<Super>period"]),
+        ("pick-color", &["<Shift><Super>c"]),
+        ("restore-shortcuts", &["<Super>Escape", "<Super>Insert"]),
+        ("performance-overlay", &["<Shift><Super>F12"]),
+        ("toggle-style", &["<Control><Super>t"]),
+        ("volume-up", &["XF86AudioRaiseVolume"]),
+        ("volume-down", &["XF86AudioLowerVolume"]),
+        ("volume-mute", &["XF86AudioMute"]),
+        ("mic-mute", &["XF86AudioMicMute"]),
+        ("brightness-up", &["XF86MonBrightnessUp"]),
+        ("brightness-down", &["XF86MonBrightnessDown"]),
+        ("play-pause", &["XF86AudioPlay", "XF86AudioPause"]),
+        ("next-track", &["XF86AudioNext"]),
+        ("previous-track", &["XF86AudioPrev"]),
+        ("close", &["<Alt>F4"]),
+        ("switch-applications", &["<Super>Tab", "<Alt>Tab"]),
+        (
+            "switch-applications-backward",
+            &["<Shift><Super>Tab", "<Shift><Alt>Tab"],
+        ),
+        ("switch-group", &["<Alt>Above_Tab"]),
+        ("switch-group-backward", &["<Shift><Alt>Above_Tab"]),
+        ("minimize", &["<Super>h"]),
+        ("maximize", &["<Super>Up"]),
+        ("unmaximize", &["<Super>Down", "<Alt>F5"]),
+        ("toggle-maximized", &["<Alt>F10"]),
+        ("switch-input-source", &["<Super>space", "XF86Keyboard"]),
+        (
+            "switch-input-source-backward",
+            &["<Shift><Super>space", "<Shift>XF86Keyboard"],
+        ),
+        (
+            "switch-to-workspace-left",
+            &["<Super>Page_Up", "<Super><Alt>Left"],
+        ),
+        (
+            "switch-to-workspace-right",
+            &["<Super>Page_Down", "<Super><Alt>Right"],
+        ),
+        ("switch-to-workspace-last", &["<Super>End"]),
+        (
+            "move-to-workspace-left",
+            &["<Shift><Super>Page_Up", "<Shift><Super><Alt>Left"],
+        ),
+        (
+            "move-to-workspace-right",
+            &["<Shift><Super>Page_Down", "<Shift><Super><Alt>Right"],
+        ),
+        ("move-to-workspace-last", &["<Shift><Super>End"]),
+        ("switch-to-workspace-1", &["<Super>Home"]),
+        ("move-to-workspace-1", &["<Shift><Super>Home"]),
+    ];
+
+    /// The accelerators `action` has by default.
+    pub fn defaults_of(action: &str) -> Vec<String> {
+        Self::DEFAULTS
+            .iter()
+            .find(|(name, _)| *name == action)
+            .map(|(_, defaults)| defaults.iter().map(|&text| text.to_owned()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The accelerators of `action`: as set by hand, else its defaults.
+    pub fn of(&self, action: &str) -> Vec<String> {
+        self.actions
+            .get(action)
+            .cloned()
+            .unwrap_or_else(|| Self::defaults_of(action))
+    }
+
+    /// Whether `action` has accelerators set by hand.
+    pub fn is_set(&self, action: &str) -> bool {
+        self.actions.contains_key(action)
+    }
+
+    /// Gives `action` `accelerators`, by hand unless they are its defaults.
+    pub fn set(&mut self, action: &str, accelerators: Vec<String>) {
+        if accelerators == Self::defaults_of(action) {
+            self.actions.remove(action);
+        } else {
+            self.actions.insert(action.to_owned(), accelerators);
+        }
+    }
+}
+
+impl Group for Shortcuts {
+    const NAME: &'static str = "shortcuts";
+}
+
+/// A command of one's own on a shortcut; without a command or an
+/// accelerator it is off.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct CustomShortcut {
+    pub name: String,
+    pub command: String,
+    pub accelerator: String,
+}
+
+impl CustomShortcut {
+    /// Its name, else its command.
+    pub fn title(&self) -> &str {
+        if self.name.is_empty() {
+            &self.command
+        } else {
+            &self.name
+        }
+    }
+}
+
+/// A shortcut an app was allowed: the app's id, the shortcut's own, what
+/// it does, and its accelerator, empty when it has none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct AppShortcut {
+    pub app_id: String,
+    pub id: String,
+    pub description: String,
+    pub accelerator: String,
+}

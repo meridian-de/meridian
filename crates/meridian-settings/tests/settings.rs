@@ -1674,10 +1674,10 @@ mod keyboard {
 }
 
 mod shortcuts {
+    use meridian_config::groups::{AppShortcut, CustomShortcut, Shortcuts};
+
     use super::*;
 
-    const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
-    const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
     const CLOSE_WINDOW: i32 = 137;
     const MINIMIZE_WINDOW: i32 = 411;
     const RESET_SHORTCUT: (i32, i32) = (479, 471);
@@ -1706,6 +1706,49 @@ mod shortcuts {
         settings
     }
 
+    fn kept(settings: &Settings) -> Shortcuts {
+        settings.session.config().get()
+    }
+
+    fn of(settings: &Settings, action: &str) -> Vec<String> {
+        kept(settings).of(action)
+    }
+
+    #[track_caller]
+    fn wait_action(settings: &Settings, action: &str, wanted: &[&str]) {
+        wait_until(&format!("{action} on {wanted:?}"), || {
+            of(settings, action) == wanted
+        });
+    }
+
+    fn customs(listed: &[(&str, &str, &str)]) -> Vec<CustomShortcut> {
+        listed
+            .iter()
+            .map(|&(name, command, accelerator)| CustomShortcut {
+                name: name.to_owned(),
+                command: command.to_owned(),
+                accelerator: accelerator.to_owned(),
+            })
+            .collect()
+    }
+
+    #[track_caller]
+    fn wait_custom(settings: &Settings, wanted: &[(&str, &str, &str)]) {
+        let wanted = customs(wanted);
+        wait_until(&format!("the custom shortcuts {wanted:?}"), || {
+            kept(settings).custom == wanted
+        });
+    }
+
+    fn mute(accelerator: &str) -> AppShortcut {
+        AppShortcut {
+            app_id: "org.example.Talk".to_owned(),
+            id: "mute".to_owned(),
+            description: "Mute".to_owned(),
+            accelerator: accelerator.to_owned(),
+        }
+    }
+
     impl Settings {
         fn chord(&self, keysyms: &[&str]) {
             let compositor = self.session.compositor();
@@ -1719,7 +1762,7 @@ mod shortcuts {
         let settings = settings();
         settings.click_to_open(ROW_X, CLOSE_WINDOW);
         settings.chord(&["Shift_L", "Super_L", "q"]);
-        settings.wait_value(KEYBINDINGS, "close", "['<Shift><Super>q']");
+        wait_action(&settings, "close", &["<Shift><Super>q"]);
     }
 
     #[test]
@@ -1734,10 +1777,10 @@ mod shortcuts {
                 .any(|window| window.app_id == "org.meridian.Settings")
         );
         // Close Window has it, until Replace.
-        assert_eq!(settings.get(KEYBINDINGS, "minimize"), "['<Super>h']");
+        assert_eq!(of(&settings, "minimize"), ["<Super>h"]);
         settings.click(REPLACE_SHORTCUT.0, REPLACE_SHORTCUT.1);
-        settings.wait_value(KEYBINDINGS, "minimize", "['<Alt>F4']");
-        assert_eq!(settings.get(KEYBINDINGS, "close"), "@as []");
+        wait_action(&settings, "minimize", &["<Alt>F4"]);
+        assert!(of(&settings, "close").is_empty());
     }
 
     #[test]
@@ -1745,12 +1788,13 @@ mod shortcuts {
         let settings = settings();
         settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
         settings.keys(&["BackSpace"]);
-        settings.wait_value(KEYBINDINGS, "minimize", "@as []");
+        wait_action(&settings, "minimize", &[]);
         // The dialog takes a moment to go.
         settings.session.compositor().settle();
         settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
         settings.click(RESET_SHORTCUT.0, RESET_SHORTCUT.1);
-        settings.wait_value(KEYBINDINGS, "minimize", "['<Super>h']");
+        wait_action(&settings, "minimize", &["<Super>h"]);
+        assert!(!kept(&settings).is_set("minimize"));
     }
 
     fn system() -> Settings {
@@ -1765,7 +1809,7 @@ mod shortcuts {
         let settings = system();
         settings.click_to_open(ROW_X, OPEN_TERMINAL);
         settings.chord(&["Control_L", "Alt_L", "t"]);
-        settings.wait_value(MERIDIAN_KEYBINDINGS, "terminal", "['<Control><Alt>t']");
+        wait_action(&settings, "terminal", &["<Control><Alt>t"]);
     }
 
     #[test]
@@ -1775,18 +1819,18 @@ mod shortcuts {
         settings.chord(&["Super_L", "Escape"]);
         // Take Back Shortcuts has it, until Replace.
         settings.click(SYSTEM_REPLACE_SHORTCUT.0, SYSTEM_REPLACE_SHORTCUT.1);
-        settings.wait_value(MERIDIAN_KEYBINDINGS, "terminal", "['<Super>Escape']");
-        assert_eq!(
-            settings.get(MERIDIAN_KEYBINDINGS, "restore-shortcuts"),
-            "['<Super>Insert']"
-        );
+        wait_action(&settings, "terminal", &["<Super>Escape"]);
+        assert_eq!(of(&settings, "restore-shortcuts"), ["<Super>Insert"]);
     }
 
     fn custom() -> Settings {
-        let settings = Settings::start(Session::builder().size(1600, TALLER_HEIGHT).setting(
-            "org/meridian/keybindings",
-            "custom-shortcuts",
-            "[('Files', 'nautilus --new-window', '<Super>n'), ('', 'foot -e htop', '')]",
+        let settings = Settings::start(Session::builder().size(1600, TALLER_HEIGHT).config(
+            |kept: &mut Shortcuts| {
+                kept.custom = customs(&[
+                    ("Files", "nautilus --new-window", "<Super>n"),
+                    ("", "foot -e htop", ""),
+                ]);
+            },
         ))
         .tall(TALLER_HEIGHT);
         settings.open(Page::Shortcuts);
@@ -1802,20 +1846,24 @@ mod shortcuts {
         settings.keys(&["Tab"]);
         compositor.type_text("foot -e top");
         settings.keys(&["Return"]);
-        settings.wait_value(
-            MERIDIAN_KEYBINDINGS,
-            "custom-shortcuts",
-            "[('Files', 'nautilus --new-window', '<Super>n'), ('', 'foot -e htop', ''), \
-             ('Top', 'foot -e top', '')]",
+        wait_custom(
+            &settings,
+            &[
+                ("Files", "nautilus --new-window", "<Super>n"),
+                ("", "foot -e htop", ""),
+                ("Top", "foot -e top", ""),
+            ],
         );
         compositor.settle();
         // Its shortcut is asked for next.
         settings.chord(&["Super_L", "t"]);
-        settings.wait_value(
-            MERIDIAN_KEYBINDINGS,
-            "custom-shortcuts",
-            "[('Files', 'nautilus --new-window', '<Super>n'), ('', 'foot -e htop', ''), \
-             ('Top', 'foot -e top', '<Super>t')]",
+        wait_custom(
+            &settings,
+            &[
+                ("Files", "nautilus --new-window", "<Super>n"),
+                ("", "foot -e htop", ""),
+                ("Top", "foot -e top", "<Super>t"),
+            ],
         );
     }
 
@@ -1825,12 +1873,14 @@ mod shortcuts {
         settings.click_to_open(ROW_X, SECOND_CUSTOM);
         settings.chord(&["Super_L", "h"]);
         settings.click(TALLER_REPLACE_SHORTCUT.0, TALLER_REPLACE_SHORTCUT.1);
-        settings.wait_value(
-            MERIDIAN_KEYBINDINGS,
-            "custom-shortcuts",
-            "[('Files', 'nautilus --new-window', '<Super>n'), ('', 'foot -e htop', '<Super>h')]",
+        wait_custom(
+            &settings,
+            &[
+                ("Files", "nautilus --new-window", "<Super>n"),
+                ("", "foot -e htop", "<Super>h"),
+            ],
         );
-        assert_eq!(settings.get(KEYBINDINGS, "minimize"), "@as []");
+        assert!(of(&settings, "minimize").is_empty());
     }
 
     #[test]
@@ -1839,10 +1889,13 @@ mod shortcuts {
         settings.click_to_open(ROW_X, MINIMIZE_WINDOW);
         settings.chord(&["Super_L", "n"]);
         settings.click(TALLER_REPLACE_SHORTCUT.0, TALLER_REPLACE_SHORTCUT.1);
-        settings.wait_value(KEYBINDINGS, "minimize", "['<Super>n']");
+        wait_action(&settings, "minimize", &["<Super>n"]);
         assert_eq!(
-            settings.get(MERIDIAN_KEYBINDINGS, "custom-shortcuts"),
-            "[('Files', 'nautilus --new-window', ''), ('', 'foot -e htop', '')]"
+            kept(&settings).custom,
+            customs(&[
+                ("Files", "nautilus --new-window", ""),
+                ("", "foot -e htop", "")
+            ])
         );
     }
 
@@ -1852,26 +1905,24 @@ mod shortcuts {
         settings.click_to_open(EDIT_CUSTOM_X, SECOND_CUSTOM);
         settings.session.compositor().type_text("Htop");
         settings.keys(&["Return"]);
-        settings.wait_value(
-            MERIDIAN_KEYBINDINGS,
-            "custom-shortcuts",
-            "[('Files', 'nautilus --new-window', '<Super>n'), ('Htop', 'foot -e htop', '')]",
+        wait_custom(
+            &settings,
+            &[
+                ("Files", "nautilus --new-window", "<Super>n"),
+                ("Htop", "foot -e htop", ""),
+            ],
         );
         settings.session.compositor().settle();
         settings.click(REMOVE_CUSTOM_X, FIRST_CUSTOM);
-        settings.wait_value(
-            MERIDIAN_KEYBINDINGS,
-            "custom-shortcuts",
-            "[('Htop', 'foot -e htop', '')]",
-        );
+        wait_custom(&settings, &[("Htop", "foot -e htop", "")]);
     }
 
     fn apps() -> Settings {
-        let settings = Settings::start(Session::builder().size(1600, APPS_HEIGHT).setting(
-            "org/meridian/keybindings",
-            "app-shortcuts",
-            "[('org.example.Talk', 'mute', 'Mute', '<Control><Alt>m')]",
-        ))
+        let settings = Settings::start(
+            Session::builder()
+                .size(1600, APPS_HEIGHT)
+                .config(|kept: &mut Shortcuts| kept.apps = vec![mute("<Control><Alt>m")]),
+        )
         .tall(APPS_HEIGHT);
         settings.open(Page::Shortcuts);
         settings
@@ -1882,18 +1933,18 @@ mod shortcuts {
         let settings = apps();
         settings.click_to_open(ROW_X, APP_SHORTCUT);
         settings.chord(&["Control_L", "Alt_L", "j"]);
-        settings.wait_value(
-            MERIDIAN_KEYBINDINGS,
-            "app-shortcuts",
-            "[('org.example.Talk', 'mute', 'Mute', '<Control><Alt>j')]",
-        );
+        wait_until("the app's shortcut moved", || {
+            kept(&settings).apps == [mute("<Control><Alt>j")]
+        });
     }
 
     #[test]
     fn an_apps_shortcut_removed_is_asked_for_again() {
         let settings = apps();
         settings.click(REMOVE_APP_X, APP_SHORTCUT);
-        settings.wait_value(MERIDIAN_KEYBINDINGS, "app-shortcuts", "@a(ssss) []");
+        wait_until("the app's shortcut gone", || {
+            kept(&settings).apps.is_empty()
+        });
     }
 }
 

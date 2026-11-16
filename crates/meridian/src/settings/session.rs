@@ -33,11 +33,8 @@ use crate::{
 const WM: &str = "org.gnome.desktop.wm.preferences";
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const BACKGROUND: &str = "org.gnome.desktop.background";
-const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
 const A11Y: &str = "org.gnome.desktop.a11y.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
-const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
-const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
 thread_local! {
     static CONFIG: RefCell<Option<meridian_config::Store>> = const { RefCell::new(None) };
@@ -179,9 +176,7 @@ struct Store {
     interface: Option<gio::Settings>,
     a11y: Option<gio::Settings>,
     background: Option<gio::Settings>,
-    keybindings: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
-    meridian_keybindings: Option<gio::Settings>,
     config: Option<meridian_config::Store>,
 }
 
@@ -216,14 +211,6 @@ impl Store {
             };
             Some(gio::Settings::new_full(&schema, backend.as_ref(), None))
         };
-        let binding_keys = |bindings: &[Binding]| {
-            bindings
-                .iter()
-                .map(|binding| binding.key)
-                .collect::<Vec<_>>()
-        };
-        let mut meridian_keys = binding_keys(&meridian_bindings());
-        meridian_keys.push(CUSTOM_SHORTCUTS);
         Self {
             style_keys,
             wm: open(WM, &["button-layout", "titlebar-font"]),
@@ -251,7 +238,6 @@ impl Store {
                     "picture-options",
                 ],
             ),
-            keybindings: open(KEYBINDINGS, &binding_keys(&window_bindings())),
             appearance: open(
                 APPEARANCE,
                 &[
@@ -261,7 +247,6 @@ impl Store {
                     "glass-clarity",
                 ],
             ),
-            meridian_keybindings: open(MERIDIAN_KEYBINDINGS, &meridian_keys),
             config: match source {
                 SettingsSource::Keyfile { config, .. } => Some(config.clone()),
                 SettingsSource::Session => Some(meridian_config::Store::desktop()),
@@ -281,9 +266,7 @@ impl Store {
             &self.interface,
             &self.a11y,
             &self.background,
-            &self.keybindings,
             &self.appearance,
-            &self.meridian_keybindings,
         ]
         .into_iter()
         .flatten()
@@ -443,43 +426,32 @@ impl Store {
     }
 
     fn read_shortcuts(&self, input: &mut Input) {
-        let accelerators = |settings: &Option<gio::Settings>, bindings: Vec<Binding>| {
+        let Some(config) = &self.config else {
+            return;
+        };
+        let shortcuts = config.get::<meridian_config::groups::Shortcuts>();
+        let accelerators = |bindings: Vec<Binding>| {
             bindings
                 .into_iter()
                 .map(|binding| {
-                    let listed = match settings {
-                        Some(settings) => settings
-                            .strv(binding.key)
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect(),
-                        None => binding
-                            .defaults
-                            .iter()
-                            .map(|&text| text.to_owned())
-                            .collect(),
-                    };
+                    let listed = shortcuts.of(binding.key);
                     (binding, listed)
                 })
                 .collect::<Vec<_>>()
         };
-        // Meridian's own first, which win where the window manager's
-        // settings name the same keys: the system's switch-group takes
-        // Super with the key above Tab, the scratchpad's.
+        // Meridian's own first, which win where one of the window
+        // manager's is given the same keys.
         input.shortcuts = shortcuts_of(
-            accelerators(&self.meridian_keybindings, meridian_bindings())
+            accelerators(meridian_bindings())
                 .into_iter()
-                .chain(accelerators(&self.keybindings, window_bindings())),
+                .chain(accelerators(window_bindings())),
         );
-        if let Some(meridian) = &self.meridian_keybindings {
-            let custom: Vec<(String, String, String)> =
-                meridian.value(CUSTOM_SHORTCUTS).get().unwrap_or_default();
-            input.shortcuts.extend(command_shortcuts(
-                custom
-                    .into_iter()
-                    .map(|(_, command, accelerator)| (command, accelerator)),
-            ));
-        }
+        input.shortcuts.extend(command_shortcuts(
+            shortcuts
+                .custom
+                .into_iter()
+                .map(|custom| (custom.command, custom.accelerator)),
+        ));
     }
 }
 

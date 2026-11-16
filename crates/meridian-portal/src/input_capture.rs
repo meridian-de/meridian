@@ -502,15 +502,11 @@ fn number(options: &VariantDict, key: &str) -> u32 {
 }
 
 async fn ask(app_id: &str, parent_window: &str) -> bool {
-    let back = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup("org.meridian.keybindings", true))
-        .filter(|schema| schema.has_key("restore-shortcuts"))
-        .and_then(|_| {
-            gio::Settings::new("org.meridian.keybindings")
-                .strv("restore-shortcuts")
-                .first()
-                .map(|accelerator| accelerator::label(accelerator))
-        })
+    let back = (meridian_config::Store::desktop())
+        .get::<meridian_config::groups::Shortcuts>()
+        .of("restore-shortcuts")
+        .first()
+        .map(|accelerator| accelerator::label(accelerator))
         .filter(|back| !back.is_empty());
     let who = question::app_name(app_id);
     let mut body = gettext_f(

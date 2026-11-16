@@ -5,6 +5,14 @@ turned off on the Keyboard Shortcuts page of Settings, which also takes
 shortcuts of your own. `meridian shortcut` prints what is bound right now,
 custom and app shortcuts included.
 
+What is changed is kept in `~/.config/meridian/shortcuts.toml`, by the
+action's name; an action listed with no shortcuts has none:
+
+    # ~/.config/meridian/shortcuts.toml
+    [actions]
+    terminal = ["<Super>t"]
+    minimize = []
+
 Super is the key with the system's logo. ` is the key above Tab, whatever it
 types in your layout.
 

@@ -233,11 +233,12 @@ fn the_titlebar_buttons_follow_the_setting() {
 }
 
 #[test]
-fn shortcuts_come_from_the_session() {
-    let keyfile = Keyfile::new(&[(
-        "org/gnome/desktop/wm/keybindings",
-        &[("close", "['<Super>q']")],
-    )]);
+fn shortcuts_come_from_their_file() {
+    use meridian_config::groups::Shortcuts;
+    let keyfile = Keyfile::new(&[]);
+    (keyfile.config)
+        .update(|shortcuts: &mut Shortcuts| shortcuts.set("close", vec!["<Super>q".to_owned()]))
+        .expect("the shortcuts written");
     let session = keyfile.session();
     let (client, window) = session.open_window(Solid::new("solid", 0xFF0000).with_input());
     session.chord(&["Alt_L", "F4"]);
@@ -251,14 +252,21 @@ fn shortcuts_come_from_the_session() {
 }
 
 #[test]
-fn a_custom_shortcut_from_the_session_runs_its_command() {
+fn a_custom_shortcut_from_its_file_runs_its_command() {
+    use meridian_config::groups::{CustomShortcut, Shortcuts};
     let directory = tempfile::tempdir().unwrap();
     let ran = directory.path().join("ran");
-    let shortcuts = format!("[('Probe', 'touch {}', '<Super>b')]", ran.display());
-    let keyfile = Keyfile::new(&[(
-        "org/meridian/keybindings",
-        &[("custom-shortcuts", shortcuts.as_str())],
-    )]);
+    let command = format!("touch {}", ran.display());
+    let keyfile = Keyfile::new(&[]);
+    (keyfile.config)
+        .update(|shortcuts: &mut Shortcuts| {
+            shortcuts.custom = vec![CustomShortcut {
+                name: "Probe".to_owned(),
+                command,
+                accelerator: "<Super>b".to_owned(),
+            }];
+        })
+        .expect("the shortcuts written");
     let session = keyfile.session();
     session.chord(&["Super_L", "b"]);
     wait_until(|| Path::new(&ran).exists(), "the command running");

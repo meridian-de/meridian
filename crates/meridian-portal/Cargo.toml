@@ -25,6 +25,7 @@ glib.workspace = true
 glib-unix.workspace = true
 libc.workspace = true
 meridian-accent = { workspace = true, features = ["gio"] }
+meridian-config = { workspace = true, features = ["glib"] }
 meridian-displays.workspace = true
 meridian-i18n.workspace = true
 meridian-malloc.workspace = true
@@ -43,7 +44,6 @@ wayland-protocols = { workspace = true, features = ["unstable", "staging"] }
 zeroize.workspace = true
 
 [dev-dependencies]
-meridian-config.workspace = true
 meridian-testing.workspace = true
 png.workspace = true
 rustix = { workspace = true, features = ["pipe"] }

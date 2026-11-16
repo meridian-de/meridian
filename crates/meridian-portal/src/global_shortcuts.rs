@@ -15,6 +15,10 @@ use futures_util::StreamExt;
 use gio::prelude::*;
 use gio::{DBusConnection, DBusMethodInvocation};
 use glib::{Variant, VariantDict, variant::ObjectPath};
+use meridian_config::{
+    Group, Store,
+    groups::{self, AppShortcut},
+};
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::accelerator;
 
@@ -78,10 +82,6 @@ const INTERFACE: &str = r#"<node>
   </interface>
 </node>"#;
 const VERSION: u32 = 2;
-const SCHEMA: &str = "org.meridian.keybindings";
-const KEY: &str = "app-shortcuts";
-
-type Kept = (String, String, String, String);
 
 struct Asked {
     id: String,
@@ -151,7 +151,6 @@ pub struct GlobalShortcuts {
 struct Shortcuts {
     connection: DBusConnection,
     wayland: Option<Rc<Wayland>>,
-    settings: Option<gio::Settings>,
     sessions: RefCell<HashMap<String, Rc<AppSession>>>,
     weak: Weak<Self>,
 }
@@ -161,25 +160,18 @@ impl GlobalShortcuts {
         connection: &DBusConnection,
         wayland: Option<&Rc<Wayland>>,
     ) -> Result<Self, glib::Error> {
-        let settings = gio::SettingsSchemaSource::default()
-            .and_then(|source| source.lookup(SCHEMA, true))
-            .filter(|schema| schema.has_key(KEY))
-            .map(|_| gio::Settings::new(SCHEMA));
         let shortcuts = Rc::new_cyclic(|weak| Shortcuts {
             connection: connection.clone(),
             wayland: wayland.cloned(),
-            settings,
             sessions: RefCell::default(),
             weak: weak.clone(),
         });
-        if let Some(settings) = &shortcuts.settings {
-            let weak = Rc::downgrade(&shortcuts);
-            settings.connect_changed(Some(KEY), move |_, _| {
-                if let Some(shortcuts) = weak.upgrade() {
-                    shortcuts.follow_kept();
-                }
-            });
-        }
+        let weak = Rc::downgrade(&shortcuts);
+        Store::desktop().follow(&[groups::Shortcuts::NAME], move |_| {
+            if let Some(shortcuts) = weak.upgrade() {
+                shortcuts.follow_kept();
+            }
+        });
         let answering = Rc::clone(&shortcuts);
         let id = connection
             .register_object(OBJECT_PATH, &portal::interface(INTERFACE, NAME))
@@ -306,11 +298,8 @@ impl Shortcuts {
         Ok(())
     }
 
-    fn kept(&self) -> Vec<Kept> {
-        self.settings
-            .as_ref()
-            .map(|settings| settings.get(KEY))
-            .unwrap_or_default()
+    fn kept() -> Vec<AppShortcut> {
+        Store::desktop().get::<groups::Shortcuts>().apps
     }
 
     async fn bind(
@@ -330,12 +319,12 @@ impl Shortcuts {
         let Some(wayland) = self.wayland.clone() else {
             return Ok(portal::response(Response::Other, &VariantDict::new(None)));
         };
-        let kept = self.kept();
-        let remembers = !session.app_id.is_empty() && self.settings.is_some();
+        let kept = Self::kept();
+        let remembers = !session.app_id.is_empty();
         let mut chosen: HashMap<String, String> = kept
             .iter()
-            .filter(|(app_id, ..)| remembers && *app_id == session.app_id)
-            .map(|(_, id, _, accelerator)| (id.clone(), accelerator.clone()))
+            .filter(|kept| remembers && kept.app_id == session.app_id)
+            .map(|kept| (kept.id.clone(), kept.accelerator.clone()))
             .collect();
         let new: Vec<&Asked> = asked
             .iter()
@@ -347,8 +336,8 @@ impl Shortcuts {
             }
             let taken: Vec<&str> = kept
                 .iter()
-                .filter(|(app_id, ..)| *app_id != session.app_id)
-                .map(|(.., accelerator)| accelerator.as_str())
+                .filter(|kept| kept.app_id != session.app_id)
+                .map(|kept| kept.accelerator.as_str())
                 .collect();
             let proposed: Vec<(&Asked, String)> = new
                 .iter()
@@ -368,17 +357,17 @@ impl Shortcuts {
             if granted != Some(true) {
                 return cancelled();
             }
-            if remembers && let Some(settings) = &self.settings {
-                let mut kept = kept.clone();
-                kept.extend(proposed.iter().map(|(asked, accelerator)| {
-                    (
-                        session.app_id.clone(),
-                        asked.id.clone(),
-                        asked.description.clone(),
-                        accelerator.clone(),
-                    )
-                }));
-                if let Err(error) = settings.set(KEY, kept) {
+            if remembers {
+                let allowed = proposed.iter().map(|(asked, accelerator)| AppShortcut {
+                    app_id: session.app_id.clone(),
+                    id: asked.id.clone(),
+                    description: asked.description.clone(),
+                    accelerator: accelerator.clone(),
+                });
+                let kept = Store::desktop().update(|shortcuts: &mut groups::Shortcuts| {
+                    shortcuts.apps.extend(allowed);
+                });
+                if let Err(error) = kept {
                     tracing::warn!("cannot keep the shortcuts allowed: {error}");
                 }
             }
@@ -408,15 +397,15 @@ impl Shortcuts {
         let Some(wayland) = self.wayland.clone() else {
             return;
         };
-        let kept = self.kept();
+        let kept = Self::kept();
         let sessions: Vec<Rc<AppSession>> = self.sessions.borrow().values().cloned().collect();
         for session in sessions {
             let mut changed = Vec::new();
             for held in session.held.borrow_mut().iter_mut() {
                 let accelerator = kept
                     .iter()
-                    .find(|(app_id, id, ..)| *app_id == session.app_id && *id == held.id)
-                    .map(|(.., accelerator)| accelerator);
+                    .find(|kept| kept.app_id == session.app_id && kept.id == held.id)
+                    .map(|kept| &kept.accelerator);
                 if let Some(accelerator) = accelerator.filter(|&kept| *kept != held.accelerator) {
                     held.accelerator.clone_from(accelerator);
                     changed.push(held.id.clone());
