@@ -124,69 +124,6 @@
       <summary>Hide the pointer when still</summary>
       <description>In seconds the pointer lies still before it hides, until the mouse, the touchpad or a pen moves it; 0 never hides it.</description>
     </key>
-    <key name="screenshot-folder" type="s">
-      <default>''</default>
-      <summary>Where screenshots are saved</summary>
-      <description>A folder's path; empty for Screenshots in the Pictures folder.</description>
-    </key>
-    <key name="screenshot-pointer" type="b">
-      <default>false</default>
-      <summary>Whether screenshots show the pointer</summary>
-      <description>Set from the screenshot tool, for the shots after too.</description>
-    </key>
-    <key name="screenshot-compression" type="s">
-      <choices>
-        <choice value="fast"/>
-        <choice value="small"/>
-      </choices>
-      <default>'fast'</default>
-      <summary>How screenshots are compressed</summary>
-      <description>Fast saves at once in larger files; small takes longer for smaller ones.</description>
-    </key>
-    <key name="screenshot-mode" type="s">
-      <choices>
-        <choice value="selection"/>
-        <choice value="window"/>
-        <choice value="screen"/>
-      </choices>
-      <default>'selection'</default>
-      <summary>What the screenshot tool takes</summary>
-      <description>Set from the screenshot tool, which opens as it was last left.</description>
-    </key>
-    <key name="screenshot-selections" type="a{s(iiii)}">
-      <default>{}</default>
-      <summary>The last part of each display taken</summary>
-      <description>By the display's connector: x, y, width and height in its logical pixels. Set from the screenshot tool, which opens with the last selection on the display it opens on.</description>
-    </key>
-    <key name="screenshot-video" type="b">
-      <default>false</default>
-      <summary>Whether the screenshot tool records</summary>
-      <description>Set from the screenshot tool's Photo and Video buttons, which opens as it was last left.</description>
-    </key>
-    <key name="recording-system-sound" type="b">
-      <default>false</default>
-      <summary>Whether recordings take in what the computer plays</summary>
-      <description>Set from the screenshot tool, for the recordings after too.</description>
-    </key>
-    <key name="recording-microphone" type="b">
-      <default>false</default>
-      <summary>Whether recordings take in the microphone</summary>
-      <description>Set from the screenshot tool, for the recordings after too.</description>
-    </key>
-    <key name="recording-quality" type="s">
-      <choices>
-        <choice value="standard"/>
-        <choice value="high"/>
-      </choices>
-      <default>'standard'</default>
-      <summary>How good recordings look</summary>
-      <description>High keeps more detail in larger files.</description>
-    </key>
-    <key name="recording-folder" type="s">
-      <default>''</default>
-      <summary>Where screen recordings are saved</summary>
-      <description>A folder's path; empty for Screencasts in the Videos folder.</description>
-    </key>
     <key name="emoji-recent" type="as">
       <default>[]</default>
       <summary>The emoji picked last</summary>

@@ -150,7 +150,10 @@ portrait, gliding, suggestions, autocorrect and the words added), `mobile`
 Not Disturb schedule, dots and vibration by app), `panel` (the bar's style
 and size, the applets on it and where they come from, what each is set to,
 tray icons kept behind the chevron, world clocks), `records` (how many days
-of mail are kept whole), `search` (sums, open windows and Settings pages
+of mail are kept whole), `screenshots` (where screenshots and
+recordings are saved, how they are compressed and how good recordings
+look, and whether they take in the pointer, the computer's sound and the
+microphone), `search` (sums, open windows and Settings pages
 found besides the apps), `sound` (the volume keys' step and slider, louder
 than 100%, how loud the desktop's sounds are, vibration), `stream` (asking
 before each stream, live previews, the PC streamed from last) and
@@ -161,7 +164,7 @@ with fewer tiles than a computer's. The rest are still GSettings schemas:
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.behaviour` | Windows, tiling, the overview, screenshots, recording, idle suspend, window rules and the rotation lock |
+| `org.meridian.behaviour` | Windows, tiling, the overview, idle suspend, window rules and the rotation lock |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 
 Next to them, the session reads and writes the desktop's shared schemas

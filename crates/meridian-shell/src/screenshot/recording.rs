@@ -9,11 +9,11 @@ use std::{
 };
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 
-use super::{
-    Follower, MICROPHONE, QUALITY, RECORDING_FOLDER, SYSTEM_SOUND, Screenshots, ShotError, name_new,
-};
+use super::{Follower, Screenshots, ShotError, name_new};
+use crate::config;
 
 #[derive(Clone)]
 pub(super) enum Source {
@@ -57,41 +57,28 @@ impl Recording {
 }
 
 impl Screenshots {
-    fn recordings_folder(&self) -> PathBuf {
-        self.setting(RECORDING_FOLDER, |settings| {
-            settings.string(RECORDING_FOLDER)
-        })
-        .filter(|folder| !folder.is_empty())
-        .map_or_else(
-            || {
-                glib::user_special_dir(glib::UserDirectory::Videos)
-                    .unwrap_or_else(glib::home_dir)
-                    .join("Screencasts")
-            },
-            |folder| PathBuf::from(folder.as_str()),
-        )
+    fn recordings_folder() -> PathBuf {
+        let folder = config::get::<groups::Screenshots>().recording_folder;
+        if folder.is_empty() {
+            glib::user_special_dir(glib::UserDirectory::Videos)
+                .unwrap_or_else(glib::home_dir)
+                .join("Screencasts")
+        } else {
+            PathBuf::from(folder)
+        }
     }
 
-    pub(super) fn records_system_sound(&self) -> bool {
-        self.setting(SYSTEM_SOUND, |settings| settings.boolean(SYSTEM_SOUND))
-            .unwrap_or(false)
-    }
-
-    pub(super) fn records_microphone(&self) -> bool {
-        self.setting(MICROPHONE, |settings| settings.boolean(MICROPHONE))
-            .unwrap_or(false)
-    }
-
-    fn recorder_options(&self) -> Vec<String> {
-        let quality = self
-            .setting(QUALITY, |settings| settings.string(QUALITY))
-            .filter(|quality| quality == "high")
-            .map_or("standard", |_| "high");
+    fn recorder_options() -> Vec<String> {
+        let settings = config::get::<groups::Screenshots>();
+        let quality = match settings.recording_quality {
+            groups::RecordingQuality::Standard => "standard",
+            groups::RecordingQuality::High => "high",
+        };
         let mut options = vec!["--quality".to_owned(), quality.to_owned()];
-        if self.records_system_sound() {
+        if settings.recording_system_sound {
             options.push("--system-sound".to_owned());
         }
-        if self.records_microphone() {
+        if settings.recording_microphone {
             options.push("--microphone".to_owned());
         }
         options
@@ -112,7 +99,7 @@ impl Screenshots {
 
     /// Opens the tool set to record, as a click to record asks.
     pub fn open_to_record(self: &Rc<Self>) {
-        self.keep_setting(super::VIDEO, &true.to_variant());
+        Self::keep_video(true);
         self.open(None);
     }
 
@@ -158,7 +145,7 @@ impl Screenshots {
             // Translators: a file name, with the date and time as strftime writes them.
             .and_then(|now| now.format(&gettext("Screencast From %Y-%m-%d %H-%M-%S.mp4")))
             .map_or_else(|_| gettext("Screencast.mp4"), |name| name.to_string());
-        let (weak, folder) = (Rc::downgrade(self), self.recordings_folder());
+        let (weak, folder) = (Rc::downgrade(self), Self::recordings_folder());
         let mut arguments = match source {
             Source::Display { connector, area } => {
                 let mut arguments = vec!["--output".to_owned(), connector];
@@ -169,7 +156,7 @@ impl Screenshots {
             }
             Source::Window(identifier) => vec!["--window".to_owned(), identifier],
         };
-        arguments.extend(self.recorder_options());
+        arguments.extend(Self::recorder_options());
         glib::spawn_future_local(async move {
             let started = start(&folder, arguments).await;
             let Some(screenshots) = weak.upgrade() else {

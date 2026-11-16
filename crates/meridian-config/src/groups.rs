@@ -434,6 +434,64 @@ impl Group for Search {
     const NAME: &'static str = "search";
 }
 
+/// Where screenshots and recordings go, and how they are made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Screenshots {
+    /// A folder's path; empty for Screenshots in the Pictures folder.
+    pub folder: String,
+    /// Screenshots show the pointer. Set from the screenshot tool, for the
+    /// shots after too.
+    pub pointer: bool,
+    pub compression: Compression,
+    /// Recordings take in what the computer plays. Set from the screenshot
+    /// tool, for the recordings after too.
+    pub recording_system_sound: bool,
+    /// Recordings take in the microphone. Set from the screenshot tool,
+    /// for the recordings after too.
+    pub recording_microphone: bool,
+    pub recording_quality: RecordingQuality,
+    /// A folder's path; empty for Screencasts in the Videos folder.
+    pub recording_folder: String,
+}
+
+impl Default for Screenshots {
+    fn default() -> Self {
+        Self {
+            folder: String::new(),
+            pointer: false,
+            compression: Compression::Fast,
+            recording_system_sound: false,
+            recording_microphone: false,
+            recording_quality: RecordingQuality::Standard,
+            recording_folder: String::new(),
+        }
+    }
+}
+
+impl Group for Screenshots {
+    const NAME: &'static str = "screenshots";
+}
+
+/// How screenshots are compressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Compression {
+    /// Saved at once, in larger files.
+    Fast,
+    /// Takes longer, for smaller files.
+    Small,
+}
+
+/// How good recordings look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RecordingQuality {
+    Standard,
+    /// More detail, in larger files.
+    High,
+}
+
 /// The Control Center.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

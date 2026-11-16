@@ -11,8 +11,11 @@ use std::rc::Rc;
 use meridian_toolkit::{Sender, Steps, View, expander_row, list_row, sections};
 use serde::Deserialize;
 
+use meridian_config::groups;
+
 use crate::{
-    rows::{Choice, choices, group, installed_settings, row_button, spin, switch, write},
+    config,
+    rows::{group, installed_settings, row_button, spin, switch},
     window::{Message as Shown, Page, Ui},
 };
 use meridian_toolkit::files::{self, Asked};
@@ -30,6 +33,13 @@ impl Folder {
         match self {
             Self::Screenshots => "screenshot-folder",
             Self::Recordings => "recording-folder",
+        }
+    }
+
+    fn field(self) -> fn(&mut groups::Screenshots) -> &mut String {
+        match self {
+            Self::Screenshots => |screenshots| &mut screenshots.folder,
+            Self::Recordings => |screenshots| &mut screenshots.recording_folder,
         }
     }
 
@@ -120,11 +130,7 @@ impl Page for Behaviour {
             return;
         };
         match *message {
-            Message::Choose(folder) => {
-                if let Some(behaviour) = self.behaviour.clone() {
-                    choose_folder(behaviour, folder);
-                }
-            }
+            Message::Choose(folder) => choose_folder(folder),
             Message::Supported { cpu, vram } => {
                 self.cpu = cpu;
                 self.vram = vram;
@@ -205,20 +211,16 @@ impl Page for Behaviour {
                 gettext("Screenshots"),
                 "",
                 [
-                    folder_row(
-                        behaviour,
-                        Folder::Screenshots,
-                        &gettext("Save to the Pictures Folder"),
-                    ),
-                    choices(behaviour,
+                    folder_row(Folder::Screenshots, &gettext("Save to the Pictures Folder")),
+                    config::choices::<groups::Screenshots, _>(
+                        |screenshots| &mut screenshots.compression,
                         "screenshot-compression",
                         gettext("Compression"),
                         gettext("Fast saves at once in larger files"),
                         vec![
-                            Choice::new("fast", gettext("Fast")),
-                            Choice::new("small", gettext("Small Files")),
+                            (groups::Compression::Fast, gettext("Fast")),
+                            (groups::Compression::Small, gettext("Small Files")),
                         ],
-                        None,
                     ),
                 ],
             )
@@ -227,20 +229,16 @@ impl Page for Behaviour {
                 gettext("Screen Recordings"),
                 "",
                 [
-                    folder_row(
-                        behaviour,
-                        Folder::Recordings,
-                        &gettext("Save to the Videos Folder"),
-                    ),
-                    choices(behaviour,
+                    folder_row(Folder::Recordings, &gettext("Save to the Videos Folder")),
+                    config::choices::<groups::Screenshots, _>(
+                        |screenshots| &mut screenshots.recording_quality,
                         "recording-quality",
                         gettext("Quality"),
                         gettext("High keeps fine detail in larger files"),
                         vec![
-                            Choice::new("standard", gettext("Standard")),
-                            Choice::new("high", gettext("High")),
+                            (groups::RecordingQuality::Standard, gettext("Standard")),
+                            (groups::RecordingQuality::High, gettext("High")),
                         ],
-                        None,
                     ),
                 ],
             )
@@ -282,13 +280,14 @@ impl Page for Behaviour {
     }
 }
 
-fn folder_row(behaviour: &gio::Settings, folder: Folder, reset: &str) -> View<Shown> {
-    let chosen = behaviour.string(folder.key());
+fn folder_row(folder: Folder, reset: &str) -> View<Shown> {
+    let field = folder.field();
+    let chosen = field(&mut config::get()).clone();
     let reset = (!chosen.is_empty()).then(|| {
         row_button(
             "edit-undo-symbolic",
             reset,
-            Shown::Write(behaviour.clone(), folder.key(), "".to_variant()),
+            config::changing::<groups::Screenshots>(move |screenshots| field(screenshots).clear()),
         )
     });
     list_row(gettext("Save Folder"))
@@ -299,7 +298,7 @@ fn folder_row(behaviour: &gio::Settings, folder: Folder, reset: &str) -> View<Sh
         .into()
 }
 
-fn choose_folder(behaviour: gio::Settings, folder: Folder) {
+fn choose_folder(folder: Folder) {
     glib::spawn_future_local(async move {
         let chosen = files::open(Asked {
             title: &gettext("Choose a Folder"),
@@ -311,11 +310,9 @@ fn choose_folder(behaviour: gio::Settings, folder: Folder) {
         match chosen {
             Ok(chosen) => {
                 if let Some(path) = chosen.first() {
-                    write(
-                        &behaviour,
-                        folder.key(),
-                        &path.to_string_lossy().to_variant(),
-                    );
+                    let path = path.to_string_lossy().into_owned();
+                    let field = folder.field();
+                    config::change::<groups::Screenshots>(|screenshots| *field(screenshots) = path);
                 }
             }
             Err(error) => tracing::warn!("no folder was chosen: {error}"),

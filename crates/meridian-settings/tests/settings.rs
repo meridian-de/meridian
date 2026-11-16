@@ -333,6 +333,14 @@ fn panel(settings: &Settings) -> groups::Panel {
     settings.session.config().get()
 }
 
+fn screenshots(settings: &Settings) -> groups::Screenshots {
+    settings.session.config().get()
+}
+
+fn change_screenshots(settings: &Settings, change: impl FnOnce(&mut groups::Screenshots)) {
+    (settings.session.config().update(change)).expect("the screenshots' settings written");
+}
+
 fn displays(settings: &Settings) -> meridian_config::groups::Displays {
     settings.session.config().get()
 }
@@ -2487,10 +2495,14 @@ mod behaviour {
         const RESET_FOLDER: (i32, i32) = (846, 813);
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
-        settings.set(BEHAVIOUR, "screenshot-folder", "'/tmp/shots'");
+        change_screenshots(&settings, |screenshots| {
+            "/tmp/shots".clone_into(&mut screenshots.folder);
+        });
         settings.session.compositor().settle();
         settings.click(RESET_FOLDER.0, RESET_FOLDER.1);
-        settings.wait_value(BEHAVIOUR, "screenshot-folder", "''");
+        wait_until("the Pictures folder", || {
+            screenshots(&settings).folder.is_empty()
+        });
     }
 
     #[test]
@@ -2499,7 +2511,9 @@ mod behaviour {
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
         settings.pick(COMPRESSION, &["Down", "Down"]);
-        settings.wait_value(BEHAVIOUR, "screenshot-compression", "'small'");
+        wait_until("small files", || {
+            screenshots(&settings).compression == groups::Compression::Small
+        });
     }
 
     fn recordings() -> Settings {
@@ -2512,10 +2526,14 @@ mod behaviour {
     fn recordings_back_in_the_videos() {
         const RESET_FOLDER: (i32, i32) = (846, 986);
         let settings = recordings();
-        settings.set(BEHAVIOUR, "recording-folder", "'/tmp/recordings'");
+        change_screenshots(&settings, |screenshots| {
+            "/tmp/recordings".clone_into(&mut screenshots.recording_folder);
+        });
         settings.session.compositor().settle();
         settings.click(RESET_FOLDER.0, RESET_FOLDER.1);
-        settings.wait_value(BEHAVIOUR, "recording-folder", "''");
+        wait_until("the Videos folder", || {
+            screenshots(&settings).recording_folder.is_empty()
+        });
     }
 
     #[test]
@@ -2523,7 +2541,9 @@ mod behaviour {
         const QUALITY: i32 = 1041;
         let settings = recordings();
         settings.pick(QUALITY, &["Down", "Down"]);
-        settings.wait_value(BEHAVIOUR, "recording-quality", "'high'");
+        wait_until("high quality", || {
+            screenshots(&settings).recording_quality == groups::RecordingQuality::High
+        });
     }
 }
 

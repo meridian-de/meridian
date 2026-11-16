@@ -26,7 +26,9 @@ use std::{
 };
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_toolkit::{App, Output, Pixels, Sender};
+use serde_json::{Value, json};
 
 pub use self::recording::Following;
 use self::{
@@ -34,9 +36,7 @@ use self::{
     tool::{Message, Mode, Shots},
 };
 use crate::{
-    apps,
-    motion::{self, settings_if_installed},
-    session, sounds,
+    apps, config, session, sounds, state,
     wayland::{self, Wayland},
 };
 use meridian_i18n::{gettext, gettext_f};
@@ -50,16 +50,7 @@ const ACTION: &str = "screenshot";
 const SCREEN_ACTION: &str = "screenshot-screen";
 const WINDOW_ACTION: &str = "screenshot-window";
 const RECORD_ACTION: &str = "record-screen";
-const FOLDER: &str = "screenshot-folder";
-const VIDEO: &str = "screenshot-video";
-const SYSTEM_SOUND: &str = "recording-system-sound";
-const MICROPHONE: &str = "recording-microphone";
-const QUALITY: &str = "recording-quality";
-const RECORDING_FOLDER: &str = "recording-folder";
-const POINTER: &str = "screenshot-pointer";
-const COMPRESSION: &str = "screenshot-compression";
-const MODE: &str = "screenshot-mode";
-const SELECTIONS: &str = "screenshot-selections";
+const LAST_LEFT: &str = "screenshot.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Keep {
@@ -83,7 +74,6 @@ type Selections = HashMap<String, (i32, i32, i32, i32)>;
 pub struct Screenshots {
     wayland: Rc<Wayland>,
     application: gio::Application,
-    settings: Option<gio::Settings>,
     shots: RefCell<Option<App<Shots>>>,
     sender: RefCell<Option<Sender<Message>>>,
     told: RefCell<HashMap<u32, PathBuf>>,
@@ -133,8 +123,6 @@ impl Screenshots {
         let screenshots = Rc::new(Self {
             wayland: Rc::clone(wayland),
             application: application.clone(),
-            settings: settings_if_installed("org.meridian.behaviour")
-                .filter(|settings| motion::has_key(settings, FOLDER)),
             shots: RefCell::default(),
             sender: RefCell::default(),
             told: RefCell::default(),
@@ -196,7 +184,7 @@ impl Screenshots {
 
     fn keep_window(self: &Rc<Self>, point: (i32, i32)) {
         sounds::play("screen-capture");
-        let (weak, folder, small) = (Rc::downgrade(self), self.folder(), self.small());
+        let (weak, folder, small) = (Rc::downgrade(self), Self::folder(), Self::small());
         glib::spawn_future_local(async move {
             let written = match picture_window(point, &folder, small).await {
                 Ok((written, _)) => written,
@@ -212,10 +200,9 @@ impl Screenshots {
     }
 
     fn picture_window(
-        &self,
         point: (i32, i32),
     ) -> impl Future<Output = Result<(Written, Pixels, [i32; 4]), ShotError>> + use<> {
-        let (folder, small) = (self.folder(), self.small());
+        let (folder, small) = (Self::folder(), Self::small());
         async move {
             let (written, frame) = picture_window(point, &folder, small).await?;
             let png = written.png.clone();
@@ -233,51 +220,73 @@ impl Screenshots {
         }
     }
 
-    fn setting<T>(&self, key: &str, read: impl FnOnce(&gio::Settings) -> T) -> Option<T> {
-        self.settings
-            .as_ref()
-            .filter(|settings| motion::has_key(settings, key))
-            .map(read)
-    }
-
-    fn keep_setting(&self, key: &str, value: &glib::Variant) {
-        if let Some(Err(error)) = self.setting(key, |settings| settings.set_value(key, value)) {
-            tracing::warn!("{key} was not kept: {error}");
+    fn keep_left(key: &str, value: Value) {
+        let mut left = state::read(LAST_LEFT);
+        if !left.is_object() {
+            left = json!({});
         }
+        left[key] = value;
+        state::write(LAST_LEFT, &left);
     }
 
-    fn video(&self) -> bool {
-        self.setting(VIDEO, |settings| settings.boolean(VIDEO))
-            .unwrap_or(false)
+    fn video() -> bool {
+        state::read(LAST_LEFT)["video"].as_bool().unwrap_or(false)
     }
 
-    fn shows_pointer(&self) -> bool {
-        self.setting(POINTER, |settings| settings.boolean(POINTER))
-            .unwrap_or(false)
+    fn keep_video(video: bool) {
+        Self::keep_left("video", video.into());
     }
 
-    fn show_pointer(&self, shown: bool) {
-        self.keep_setting(POINTER, &shown.to_variant());
+    fn shows_pointer() -> bool {
+        config::get::<groups::Screenshots>().pointer
     }
 
-    fn mode(&self) -> Mode {
-        self.setting(MODE, |settings| Mode::named(&settings.string(MODE)))
-            .unwrap_or(Mode::Selection)
+    fn show_pointer(shown: bool) {
+        config::change::<groups::Screenshots>(|screenshots| screenshots.pointer = shown);
     }
 
-    fn keep_mode(&self, mode: Mode) {
-        self.keep_setting(MODE, &mode.name().to_variant());
+    fn keep_recording_sound(system_sound: bool, microphone: bool) {
+        config::change::<groups::Screenshots>(|screenshots| {
+            screenshots.recording_system_sound = system_sound;
+            screenshots.recording_microphone = microphone;
+        });
     }
 
-    fn selections(&self) -> Selections {
-        self.setting(SELECTIONS, |settings| {
-            settings.get::<Selections>(SELECTIONS)
-        })
-        .unwrap_or_default()
+    fn mode() -> Mode {
+        state::read(LAST_LEFT)["mode"]
+            .as_str()
+            .map_or(Mode::Selection, Mode::named)
     }
 
-    fn keep_selections(&self, selections: &Selections) {
-        self.keep_setting(SELECTIONS, &selections.to_variant());
+    fn keep_mode(mode: Mode) {
+        Self::keep_left("mode", mode.name().into());
+    }
+
+    fn selections() -> Selections {
+        let left = state::read(LAST_LEFT);
+        let Some(kept) = left["selections"].as_object() else {
+            return Selections::new();
+        };
+        kept.iter()
+            .filter_map(|(connector, selection)| {
+                let corners: Vec<i32> = (selection.as_array()?.iter())
+                    .filter_map(|number| i32::try_from(number.as_i64()?).ok())
+                    .collect();
+                let &[x, y, width, height] = corners.as_slice() else {
+                    return None;
+                };
+                Some((connector.clone(), (x, y, width, height)))
+            })
+            .collect()
+    }
+
+    fn keep_selections(selections: &Selections) {
+        let kept: serde_json::Map<String, Value> = (selections.iter())
+            .map(|(connector, &(x, y, width, height))| {
+                (connector.clone(), json!([x, y, width, height]))
+            })
+            .collect();
+        Self::keep_left("selections", kept.into());
     }
 
     /// Opens the tool over every display, its bar on the one with
@@ -286,29 +295,24 @@ impl Screenshots {
         self.tell(Message::Open(connector));
     }
 
-    fn folder(&self) -> PathBuf {
-        self.setting(FOLDER, |settings| settings.string(FOLDER))
-            .filter(|folder| !folder.is_empty())
-            .map_or_else(
-                || {
-                    glib::user_special_dir(glib::UserDirectory::Pictures)
-                        .unwrap_or_else(glib::home_dir)
-                        .join("Screenshots")
-                },
-                |folder| PathBuf::from(folder.as_str()),
-            )
+    fn folder() -> PathBuf {
+        let folder = config::get::<groups::Screenshots>().folder;
+        if folder.is_empty() {
+            glib::user_special_dir(glib::UserDirectory::Pictures)
+                .unwrap_or_else(glib::home_dir)
+                .join("Screenshots")
+        } else {
+            PathBuf::from(folder)
+        }
     }
 
-    fn small(&self) -> bool {
-        self.setting(COMPRESSION, |settings| {
-            settings.string(COMPRESSION) == "small"
-        })
-        .unwrap_or(false)
+    fn small() -> bool {
+        config::get::<groups::Screenshots>().compression == groups::Compression::Small
     }
 
     fn keep(self: &Rc<Self>, shot: Pixels, keep: Keep) {
         sounds::play("screen-capture");
-        let (weak, folder, small) = (Rc::downgrade(self), self.folder(), self.small());
+        let (weak, folder, small) = (Rc::downgrade(self), Self::folder(), Self::small());
         glib::spawn_future_local(async move {
             let png = match encode(shot, small).await {
                 Ok(png) => png,

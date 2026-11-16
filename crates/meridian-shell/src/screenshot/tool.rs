@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use meridian_config::groups;
 use meridian_toolkit::meridian::OutputPictures;
 use meridian_toolkit::{
     Align, Anchor, Component, Context, CopyError, Cursor, Display as Connection, Image, Insets,
@@ -23,6 +24,7 @@ use super::{
     marks::{Beneath, Brush, Mark, Size, placed},
     recording::Source,
 };
+use crate::config;
 
 const DIM: f32 = 0.45;
 const LEAST_DRAG: f64 = 4.0;
@@ -387,7 +389,7 @@ impl Shots {
             screenshots.shoot_window();
             return;
         }
-        let pointer = screenshots.shows_pointer();
+        let pointer = Screenshots::shows_pointer();
         self.picture_pointer_output(pointer, |_| Then::Keep(Keep::Both));
     }
 
@@ -464,8 +466,8 @@ impl Shots {
         let Some(mut tool) = self.tool.take() else {
             return;
         };
-        if let Some(screenshots) = self.screenshots.upgrade() {
-            tool.keep_selection(&screenshots);
+        if self.screenshots.upgrade().is_some() {
+            tool.keep_selection();
         }
         if let Some(alone) = tool.chosen.take().and_then(|chosen| chosen.alone) {
             alone.written.discard();
@@ -703,11 +705,11 @@ impl Tool {
         let mut tool = Self {
             main,
             displays,
-            mode: screenshots.mode(),
-            video: screenshots.video(),
-            pointer: screenshots.shows_pointer(),
-            system_sound: screenshots.records_system_sound(),
-            microphone: screenshots.records_microphone(),
+            mode: Screenshots::mode(),
+            video: Screenshots::video(),
+            pointer: Screenshots::shows_pointer(),
+            system_sound: config::get::<groups::Screenshots>().recording_system_sound,
+            microphone: config::get::<groups::Screenshots>().recording_microphone,
             chosen: None,
             hovered: None,
             cursors,
@@ -726,7 +728,7 @@ impl Tool {
             take_when_pictured: None,
         };
         if tool.mode == Mode::Selection {
-            tool.restore_selection(screenshots, main);
+            tool.restore_selection(main);
         }
         tool
     }
@@ -750,20 +752,20 @@ impl Tool {
             Message::Mode(mode) => self.switch_to(mode, screenshots),
             Message::ShowPointer => {
                 self.pointer = !self.pointer;
-                if let Some(screenshots) = screenshots {
-                    screenshots.show_pointer(self.pointer);
+                if screenshots.is_some() {
+                    Screenshots::show_pointer(self.pointer);
                 }
             }
             Message::SystemSound => {
                 self.system_sound = !self.system_sound;
-                if let Some(screenshots) = screenshots {
-                    screenshots.keep_setting(super::SYSTEM_SOUND, &self.system_sound.into());
+                if screenshots.is_some() {
+                    Screenshots::keep_recording_sound(self.system_sound, self.microphone);
                 }
             }
             Message::Microphone => {
                 self.microphone = !self.microphone;
-                if let Some(screenshots) = screenshots {
-                    screenshots.keep_setting(super::MICROPHONE, &self.microphone.into());
+                if screenshots.is_some() {
+                    Screenshots::keep_recording_sound(self.system_sound, self.microphone);
                 }
             }
             Message::Brush(brush) => self.pick(brush, self.brush != Some(brush)),
@@ -1051,16 +1053,16 @@ impl Tool {
         self.keyboard = index;
         // A recording shows the window as it is, with no picture of it
         // alone to wait for.
-        let Some(screenshots) = screenshots.filter(|_| !self.video) else {
+        if self.video || screenshots.is_none() {
             return;
-        };
+        }
         #[expect(clippy::cast_possible_truncation, reason = "a point on a display")]
         let point = (
             display.output.x + at.0.round() as i32,
             display.output.y + at.1.round() as i32,
         );
         let (asked, sender) = (self.asked, sender.clone());
-        let pictured = screenshots.picture_window(point);
+        let pictured = Screenshots::picture_window(point);
         glib::spawn_future_local(async move {
             let pictured = pictured
                 .await
@@ -1162,9 +1164,9 @@ impl Tool {
         !self.undone.is_empty()
     }
 
-    fn restore_selection(&mut self, screenshots: &Screenshots, index: usize) {
+    fn restore_selection(&mut self, index: usize) {
         let display = &self.displays[index];
-        let kept = screenshots.selections().remove(&display.output.name);
+        let kept = Screenshots::selections().remove(&display.output.name);
         if let Some((x, y, width, height)) = kept {
             let (display_width, display_height) = display.size();
             let area = Area::new(
@@ -1178,7 +1180,7 @@ impl Tool {
         }
     }
 
-    fn keep_selection(&self, screenshots: &Screenshots) {
+    fn keep_selection(&self) {
         let Some(chosen) = self
             .chosen
             .as_ref()
@@ -1187,7 +1189,7 @@ impl Tool {
             return;
         };
         let area = chosen.area;
-        let mut selections = screenshots.selections();
+        let mut selections = Screenshots::selections();
         #[expect(clippy::cast_possible_truncation, reason = "places on a display")]
         selections.insert(
             self.displays[chosen.display].output.name.clone(),
@@ -1198,7 +1200,7 @@ impl Tool {
                 area.height.round() as i32,
             ),
         );
-        screenshots.keep_selections(&selections);
+        Screenshots::keep_selections(&selections);
     }
 
     fn switch_video(&mut self, video: bool, screenshots: Option<&Rc<Screenshots>>) {
@@ -1212,8 +1214,8 @@ impl Tool {
         self.take_when_pictured = None;
         self.clear_marks();
         self.brush = None;
-        if let Some(screenshots) = screenshots {
-            screenshots.keep_setting(super::VIDEO, &video.into());
+        if screenshots.is_some() {
+            Screenshots::keep_video(video);
         }
     }
 
@@ -1231,12 +1233,12 @@ impl Tool {
         self.hovered = None;
         self.take_when_pictured = None;
         self.clear_marks();
-        let Some(screenshots) = screenshots else {
+        if screenshots.is_none() {
             return;
-        };
-        screenshots.keep_mode(mode);
+        }
+        Screenshots::keep_mode(mode);
         if mode == Mode::Selection {
-            self.restore_selection(screenshots, display.unwrap_or(0));
+            self.restore_selection(display.unwrap_or(0));
         }
     }
 

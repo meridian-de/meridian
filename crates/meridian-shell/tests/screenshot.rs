@@ -360,14 +360,11 @@ fn shots_are_smaller_when_asked() {
         size
     };
     let fast = size(&shots);
-    let mut small = shots.session.command("gsettings");
-    small.args([
-        "set",
-        "org.meridian.behaviour",
-        "screenshot-compression",
-        "small",
-    ]);
-    assert!(shots.session.run(small).status.success());
+    (shots.session.config())
+        .update(|screenshots: &mut groups::Screenshots| {
+            screenshots.compression = groups::Compression::Small;
+        })
+        .expect("the screenshots' settings written");
     let small = size(&shots);
     assert!(
         small < fast,
@@ -420,11 +417,7 @@ fn the_pointer_is_in_the_shots_once_asked_for() {
     shots.open();
     shots.choose(3);
     wait_until("the pointer kept shown", || {
-        let mut command = shots.session.command("gsettings");
-        command.args(["get", "org.meridian.behaviour", "screenshot-pointer"]);
-        command
-            .output()
-            .is_ok_and(|output| output.stdout.starts_with(b"true"))
+        shots.session.config().get::<groups::Screenshots>().pointer
     });
     compositor.tap("Escape");
     compositor.move_pointer(x, y);
@@ -864,11 +857,10 @@ impl Shots {
 
 #[test]
 fn control_shift_print_records_the_screen_until_pressed_again() {
-    let shots = Shots::start_with(Session::builder().setting(
-        "org/meridian/behaviour",
-        "recording-microphone",
-        "true",
-    ));
+    let shots = Shots::start_with(
+        Session::builder()
+            .config::<groups::Screenshots>(|screenshots| screenshots.recording_microphone = true),
+    );
     let compositor = shots.session.compositor();
     assert!(shots.pill_columns().is_empty());
     compositor.chord(&["Control_L", "Shift_L", "Print"]);
@@ -986,10 +978,12 @@ fn the_record_applet_opens_the_tool_to_record_and_stops_the_recording() {
         let [red, green, blue] = shots.screenshot().pixel(x, y);
         red < 20 && blue < 20 && (100..200).contains(&green)
     });
-    let mut get = shots.session.command("gsettings");
-    get.args(["get", "org.meridian.behaviour", "screenshot-video"]);
-    let video = get.output().expect("gsettings runs");
-    assert_eq!(String::from_utf8_lossy(&video.stdout).trim(), "true");
+    let left = shots
+        .session
+        .directory()
+        .join("state/meridian/screenshot.json");
+    let left = fs::read_to_string(left).expect("how the tool was left");
+    assert!(left.contains("\"video\":true"), "{left}");
     compositor.tap("Escape");
     compositor.settle();
     compositor.chord(&["Control_L", "Shift_L", "Print"]);
