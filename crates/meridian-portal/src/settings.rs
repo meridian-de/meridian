@@ -66,6 +66,7 @@ const SERVED_FROM: &[&str] = &[
     groups::Fonts::NAME,
     groups::Sound::NAME,
     groups::Themes::NAME,
+    groups::Windows::NAME,
 ];
 const BUTTON_LAYOUT: &str = "button-layout";
 const NO_BUTTONS: &str = ":";
@@ -250,6 +251,11 @@ fn served(store: &Store, dark: bool) -> Vec<Served> {
             sound.event_sounds.to_variant(),
         ),
         (WM_SCHEMA, "audible-bell", sound.audible_bell.to_variant()),
+        (
+            WM_SCHEMA,
+            BUTTON_LAYOUT,
+            store.get::<groups::Windows>().button_layout.to_variant(),
+        ),
     ]
 }
 
@@ -319,7 +325,7 @@ impl Schemas {
                 .iter()
                 .any(|(was_in, name, old)| (*was_in, *name, old) == (namespace, key, &value));
             if !same {
-                emit(connection, namespace, key, value);
+                emit(connection, namespace, key, self.told(namespace, key, value));
             }
         }
     }
@@ -393,7 +399,7 @@ impl Schemas {
         } else if namespace == MERIDIAN_SCHEMA {
             None
         } else if let Some(value) = self.served(namespace, key) {
-            Some(value)
+            Some(self.told(namespace, key, value))
         } else {
             self.key(namespace, key)
                 .map(|settings| self.told(namespace, key, settings.value(key)))
@@ -423,7 +429,7 @@ impl Schemas {
             .unwrap_or_default();
         for (namespace, key, value) in self.served.borrow().iter() {
             if *namespace == name {
-                keys.insert((*key).to_owned(), value.clone());
+                keys.insert((*key).to_owned(), self.told(name, key, value.clone()));
             }
         }
         keys

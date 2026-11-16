@@ -538,11 +538,11 @@ mod appearance {
     const GREY: [u8; 4] = [0x80, 0x80, 0x80, 0xFF];
 
     fn builder() -> SessionBuilder {
-        Session::builder().size(1600, 2200).setting(
-            "org/gnome/desktop/wm/preferences",
-            "button-layout",
-            "'close,minimize,maximize:'",
-        )
+        Session::builder()
+            .size(1600, 2200)
+            .config::<groups::Windows>(|windows| {
+                "close,minimize,maximize:".clone_into(&mut windows.button_layout);
+            })
     }
 
     fn settings() -> Settings {
@@ -1117,44 +1117,12 @@ mod appearance {
     #[test]
     fn a_layout_set_elsewhere_is_kept_until_changed() {
         let settings = settings();
-        assert_eq!(
-            settings.get("org.gnome.desktop.wm.preferences", "button-layout"),
-            "'close,minimize,maximize:'"
-        );
+        assert_eq!(windows(&settings).button_layout, "close,minimize,maximize:");
         // Read as buttons on the left, which a new set of buttons keeps.
         settings.pick(TITLEBAR_BUTTONS, &["Home", "Down"]);
-        settings.wait_value(
-            "org.gnome.desktop.wm.preferences",
-            "button-layout",
-            "'close,minimize:appmenu'",
-        );
-    }
-
-    #[test]
-    fn a_layout_kept_aside_for_a_mobile_display_is_shown_and_changed() {
-        let settings = Settings::start(
-            Session::builder()
-                .size(1600, 2200)
-                .setting("org/gnome/desktop/wm/preferences", "button-layout", "':'")
-                .config::<meridian_config::groups::Mobile>(|mobile| {
-                    mobile.kept_button_layout = "close,minimize,maximize:appmenu".to_owned();
-                }),
-        )
-        .tall(TALL_HEIGHT)
-        .at(Page::Appearance);
-        settings.pick(TITLEBAR_BUTTONS, &["Home", "Down"]);
-        wait_until("the new set kept aside", || {
-            (settings
-                .session
-                .config()
-                .get::<meridian_config::groups::Mobile>())
-            .kept_button_layout
-                == "close,minimize:appmenu"
+        wait_until("the new set", || {
+            windows(&settings).button_layout == "close,minimize:appmenu"
         });
-        assert_eq!(
-            settings.get("org.gnome.desktop.wm.preferences", "button-layout"),
-            "':'"
-        );
     }
 
     const BORDERS: i32 = 1345;
@@ -1231,17 +1199,13 @@ mod appearance {
     fn titlebar_buttons_are_drawn_where_asked() {
         let settings = settings();
         settings.pick(BUTTON_PLACEMENT, &["Home"]);
-        settings.wait_value(
-            "org.gnome.desktop.wm.preferences",
-            "button-layout",
-            "'appmenu:minimize,maximize,close'",
-        );
+        wait_until("the buttons on the right", || {
+            windows(&settings).button_layout == "appmenu:minimize,maximize,close"
+        });
         settings.pick(TITLEBAR_BUTTONS, &["Home", "Down"]);
-        settings.wait_value(
-            "org.gnome.desktop.wm.preferences",
-            "button-layout",
-            "'appmenu:minimize,close'",
-        );
+        wait_until("two buttons", || {
+            windows(&settings).button_layout == "appmenu:minimize,close"
+        });
         // Right to left: close, then minimize.
         let compositor = settings.session.compositor();
         let beside = compositor.window(settings.beside);

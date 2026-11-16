@@ -506,32 +506,7 @@ fn what_systemd_starts_finds_the_accent_icons_first_then_its_own_directories() {
 
 #[test]
 fn the_desktops_own_defaults_are_the_compositors_too() {
-    let desktop = Desktop::start(&[], |root, _| {
-        let schemas = root.join("schemas");
-        fs::create_dir(&schemas).unwrap();
-        // The system's schemas, with Meridian's and its defaults as they
-        // are in the tree.
-        for directory in [
-            Path::new("/usr/share/glib-2.0/schemas"),
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")),
-        ] {
-            for entry in fs::read_dir(directory).unwrap() {
-                let path = entry.unwrap().path();
-                let name = path.file_name().unwrap().to_string_lossy();
-                if [".gschema.xml", ".enums.xml", ".gschema.override"]
-                    .iter()
-                    .any(|kind| name.ends_with(kind))
-                {
-                    fs::copy(&path, schemas.join(&*name)).unwrap();
-                }
-            }
-        }
-        let compiled = Command::new("glib-compile-schemas")
-            .arg(&schemas)
-            .status()
-            .unwrap();
-        assert!(compiled.success(), "glib-compile-schemas: {compiled}");
-    });
+    let desktop = Desktop::start(&[], |_, _| {});
     let style = desktop.ask("style");
     assert_eq!(style["icon"], "Meridian", "{style}");
     assert_eq!(style["sound"], "Meridian", "{style}");

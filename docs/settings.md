@@ -185,7 +185,8 @@ size), `wallpaper` (each style's picture, how it is laid, and the colours around
 it), `window-borders` (whether windows get a border, how wide, and its
 colours), `window-rules` (see [windows](windows.md#window-rules)), `windows`
 (how windows are moved, tiled and opened, the room kept between and around
-them, snap layouts, the hot corner and what the overview hides) and
+them, snap layouts, the hot corner, what the overview hides and the
+titlebar buttons) and
 `workspaces` (dynamic workspaces and their number).
 A key not set follows the kind of device: a phone's Control Center starts
 with fewer tiles than a computer's.

@@ -10,7 +10,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
-use meridian_config::groups::{DeviceSettings, DeviceType, Fonts, Sound, Themes};
+use meridian_config::groups::{DeviceSettings, DeviceType, Fonts, Sound, Themes, Windows};
 use meridian_testing::{PATIENCE, Session, Window, wait_until};
 use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
 
@@ -107,7 +107,9 @@ mod settings {
     fn the_window_buttons_are_read_as_set() {
         let portal = Portal::start();
         let layout = "appmenu:minimize,maximize,close";
-        portal.set("org.gnome.desktop.wm.preferences", "button-layout", layout);
+        (portal.session.config())
+            .update::<Windows>(|windows| layout.clone_into(&mut windows.button_layout))
+            .expect("the buttons written");
         wait_until("the buttons read as set", || {
             portal
                 .read_one("org.gnome.desktop.wm.preferences", "button-layout")
@@ -204,7 +206,9 @@ mod settings {
     fn no_window_buttons_are_read_while_the_only_display_is_laid_out_mobile() {
         let portal = Portal::start();
         let layout = "appmenu:minimize,maximize,close";
-        portal.set("org.gnome.desktop.wm.preferences", "button-layout", layout);
+        (portal.session.config())
+            .update::<Windows>(|windows| layout.clone_into(&mut windows.button_layout))
+            .expect("the buttons written");
         let buttons = || {
             portal
                 .read_one("org.gnome.desktop.wm.preferences", "button-layout")

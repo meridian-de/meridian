@@ -121,7 +121,6 @@ struct Appearance {
     sender: Sender<Shown>,
     interface: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
-    wm: Option<gio::Settings>,
     width: f32,
     listed: Option<Rc<[Wallpaper]>>,
     listing: u64,
@@ -142,7 +141,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         sender: sender.clone(),
         interface: installed_settings(sender, "org.gnome.desktop.interface"),
         appearance: installed_settings(sender, "org.meridian.appearance"),
-        wm: installed_settings(sender, "org.gnome.desktop.wm.preferences"),
         width: CONTENT,
         listed: None,
         listing: 0,
@@ -885,15 +883,11 @@ impl Appearance {
         section(gettext("Shell")).rows(rows).key("shell").into()
     }
 
-    fn kept_aside() -> Option<String> {
-        Some(config::get::<groups::Mobile>().kept_button_layout).filter(|kept| !kept.is_empty())
-    }
-
-    fn windows_group(ui: &Ui, wm: &gio::Settings) -> View<Shown> {
+    fn windows_group(ui: &Ui) -> View<Shown> {
         // The rows offer three sets of buttons on either side. A layout
         // written elsewhere shows as the set it comes closest to, and is
         // only rewritten when one of the rows is changed.
-        let layout = Self::kept_aside().unwrap_or_else(|| wm.string("button-layout").into());
+        let layout = config::get::<groups::Windows>().button_layout;
         let left = match (layout.find("close"), layout.find(':')) {
             (Some(close), Some(colon)) => close < colon,
             (Some(_), None) => true,
@@ -1163,7 +1157,7 @@ impl Page for Appearance {
             },
             Message::CloseColor => self.choosing_color = None,
             &Message::Buttons(set, left) => {
-                let (Some(wm), Some(set), Some(left)) = (&self.wm, set, left) else {
+                let (Some(set), Some(left)) = (set, left) else {
                     return;
                 };
                 let Some(buttons) = RIGHT_BUTTONS.get(set) else {
@@ -1176,11 +1170,7 @@ impl Page for Appearance {
                 } else {
                     format!("appmenu:{buttons}")
                 };
-                if Self::kept_aside().is_some() {
-                    config::change::<groups::Mobile>(|mobile| mobile.kept_button_layout = layout);
-                } else {
-                    write(wm, "button-layout", &layout.to_variant());
-                }
+                config::change::<groups::Windows>(|windows| windows.button_layout = layout);
             }
         }
     }
@@ -1202,9 +1192,7 @@ impl Page for Appearance {
         if let Some(appearance) = &self.appearance {
             parts.push(Self::shell_group(appearance));
         }
-        if let Some(wm) = &self.wm {
-            parts.push(Self::windows_group(ui, wm));
-        }
+        parts.push(Self::windows_group(ui));
         if let Some(interface) = &self.interface {
             parts.push(self.motion_group(interface));
         }

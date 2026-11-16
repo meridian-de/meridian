@@ -30,7 +30,6 @@ use crate::{
     control::{Response, StyleAsk},
 };
 
-const WM: &str = "org.gnome.desktop.wm.preferences";
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const A11Y: &str = "org.gnome.desktop.a11y.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
@@ -171,7 +170,6 @@ struct Store {
         Option<gio::SettingsSchemaSource>,
         Option<gio::SettingsBackend>,
     ),
-    wm: Option<gio::Settings>,
     interface: Option<gio::Settings>,
     a11y: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
@@ -211,7 +209,6 @@ impl Store {
         };
         Self {
             style_keys,
-            wm: open(WM, &["button-layout"]),
             interface: open(INTERFACE, &["color-scheme", "enable-animations"]),
             a11y: open(A11Y, &["reduced-motion"]),
             appearance: open(
@@ -237,7 +234,7 @@ impl Store {
     }
 
     fn connect_changed(&self, changed: impl Fn() + Clone + 'static) -> Option<glib::Source> {
-        for settings in [&self.wm, &self.interface, &self.a11y, &self.appearance]
+        for settings in [&self.interface, &self.a11y, &self.appearance]
             .into_iter()
             .flatten()
         {
@@ -278,11 +275,11 @@ impl Store {
     fn read(&self) -> Desktop {
         let mut desktop = Desktop::default();
         let look = &mut desktop.look;
-        if let Some(wm) = &self.wm {
-            look.buttons = ButtonLayout::parse(&wm.string("button-layout"));
-        }
         if let Some(config) = &self.config {
             read_fonts(look, &config.get());
+            let windows = config.get::<meridian_config::groups::Windows>();
+            let buttons = config.get::<meridian_config::groups::WindowButtons>();
+            look.buttons = ButtonLayout::parse(buttons.layout(&windows.button_layout));
         }
         if let Some(interface) = &self.interface {
             look.dark = interface.string("color-scheme") == "prefer-dark";

@@ -1,5 +1,0 @@
-# Close, maximize and minimize at the window's left, read from its edge as
-# the buttons on the right are; the maximize button is where snap layouts
-# open.
-[org.gnome.desktop.wm.preferences:meridian]
-button-layout='close,maximize,minimize:appmenu'

@@ -132,7 +132,7 @@ install:
     {{release}}/meridian completions bash > {{datadir}}/bash-completion/completions/meridian
     {{release}}/meridian completions zsh > {{datadir}}/zsh/site-functions/_meridian
     {{release}}/meridian completions fish > {{datadir}}/fish/vendor_completions.d/meridian.fish
-    install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml data/90_meridian.gschema.override
+    install -Dm644 -t {{datadir}}/glib-2.0/schemas data/*.gschema.xml
     install -Dm644 data/meridian.portal {{datadir}}/xdg-desktop-portal/portals/meridian.portal
     install -Dm644 data/meridian-portals.conf {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     install -Dm644 -t {{datadir}}/meridian/words data/words/*.tsv
@@ -229,7 +229,7 @@ uninstall:
     for program in {{programs}}; do rm -f {{bindir}}/$program; done
     for program in {{helpers}}; do rm -f {{libexecdir}}/$program; done
     rm -f {{datadir}}/bash-completion/completions/meridian {{datadir}}/zsh/site-functions/_meridian {{datadir}}/fish/vendor_completions.d/meridian.fish
-    rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml {{datadir}}/glib-2.0/schemas/90_meridian.gschema.override
+    rm -f {{datadir}}/glib-2.0/schemas/org.meridian.*.gschema.xml
     rm -f {{datadir}}/xdg-desktop-portal/portals/meridian.portal {{datadir}}/xdg-desktop-portal/meridian-portals.conf
     rm -f {{sysconfdir}}/pam.d/meridian-lock {{sysconfdir}}/pam.d/meridian-stream {{sysconfdir}}/pam.d/meridian-login {{sysconfdir}}/pam.d/meridian-greeter {{sysconfdir}}/pam.d/meridian-pin
     rm -f {{pamdir}}/pam_meridian_keyring.so

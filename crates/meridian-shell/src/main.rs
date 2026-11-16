@@ -132,7 +132,6 @@ struct Started {
     _search: Rc<SearchCard>,
     _dark_style_hours: Option<Rc<Schedule>>,
     _accent: Option<Rc<Accent>>,
-    _window_buttons: Option<Rc<window_buttons::WindowButtons>>,
     _sounds: Rc<sounds::Changes>,
     _low_battery: Rc<low_battery::LowBattery>,
     _pairing: Rc<pairing::Pairing>,
@@ -194,6 +193,7 @@ fn main() -> glib::ExitCode {
             home_cells: Cell::new(None),
             modem: Cell::new(false),
         });
+        window_buttons::follow(&shell);
         started.replace(Some(Started {
             _dock: Dock::install(&shell, application),
             _bar: bar::Bar::install(&shell, application),
@@ -205,7 +205,6 @@ fn main() -> glib::ExitCode {
             _search: SearchCard::install(&shell, application),
             _dark_style_hours: dark_style_hours(),
             _accent: Accent::follow(),
-            _window_buttons: window_buttons::WindowButtons::follow(&shell),
             _sounds: sounds::Changes::follow(),
             _low_battery: low_battery::LowBattery::follow(),
             _pairing: pairing::Pairing::start(&shell),

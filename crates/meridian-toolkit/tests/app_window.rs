@@ -1,9 +1,9 @@
 use meridian_config::groups::DeviceType;
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
-    About, App, AppWindow, AppWindowMessage, Body, Component, Context, Display, MenuItem, Page,
-    PillAction, Placed, Sender, Surface, WidgetInput, WidgetLayout, WidgetLook, WindowOptions,
-    column, empty, overlay,
+    About, App, AppWindow, AppWindowMessage, Body, ButtonLayout, Component, Context, Display,
+    MenuItem, Page, PillAction, Placed, Sender, Surface, WidgetInput, WidgetLayout, WidgetLook,
+    WindowOptions, column, empty, overlay,
 };
 
 const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
@@ -44,8 +44,14 @@ impl Kit {
             version: "1.0".to_owned(),
             ..About::default()
         };
+        let mut window = AppWindow::new(display, about, sender, Told::Window);
+        // The buttons at the right, whatever the settings of the user the
+        // tests run as say.
+        window.update(AppWindowMessage::Layout(ButtonLayout::parse(
+            "appmenu:minimize,maximize,close",
+        )));
         Self {
-            window: AppWindow::new(display, about, sender, Told::Window),
+            window,
             closes: 0,
             typed: String::new(),
             counting: false,

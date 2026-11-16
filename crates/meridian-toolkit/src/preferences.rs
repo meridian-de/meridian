@@ -85,12 +85,14 @@ impl ButtonLayout {
         }
     }
 
-    /// The session's layout, or the usual one where it keeps none.
+    /// The layout the session's settings set, none while windows show no
+    /// buttons.
     #[must_use]
     pub fn of_session() -> Self {
-        crate::style::installed(WM_PREFERENCES)
-            .map(|settings| Self::parse(&settings.string(BUTTON_LAYOUT)))
-            .unwrap_or_default()
+        use meridian_config::groups::{WindowButtons, Windows};
+        let store = meridian_config::Store::desktop();
+        let set = store.get::<Windows>().button_layout;
+        Self::parse(store.get::<WindowButtons>().layout(&set))
     }
 
     /// Tells `told` the layout as the settings portal has it, and again

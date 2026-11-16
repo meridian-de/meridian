@@ -572,6 +572,10 @@ pub struct Windows {
     pub overview_hides_top_bar: bool,
     /// The dock fades out while the overview is open.
     pub overview_hides_dock: bool,
+    /// The titlebar buttons at a window's left and right, by name, either
+    /// side of a colon: "close,maximize,minimize:appmenu". `appmenu` is the
+    /// app's menu, for apps that draw their own titlebar.
+    pub button_layout: String,
 }
 
 impl Windows {
@@ -603,12 +607,37 @@ impl Default for Windows {
             hot_corner: true,
             overview_hides_top_bar: false,
             overview_hides_dock: false,
+            // Read from the window's edge inwards on each side; the
+            // maximize button is where snap layouts open.
+            button_layout: "close,maximize,minimize:appmenu".to_owned(),
         }
     }
 }
 
 impl Group for Windows {
     const NAME: &'static str = "windows";
+}
+
+/// Whether windows show their titlebar buttons, as the shell finds it: not
+/// while a Mobile display has no other display beside it, where windows
+/// close from the app switcher.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct WindowButtons {
+    pub hidden: bool,
+}
+
+impl WindowButtons {
+    /// The layout windows show: `set`, or no buttons while they are
+    /// hidden.
+    pub fn layout<'a>(&self, set: &'a str) -> &'a str {
+        if self.hidden { ":" } else { set }
+    }
+}
+
+impl Group for WindowButtons {
+    const NAME: &'static str = "window-buttons";
+    const STATE: bool = true;
 }
 
 /// The kind of device the desktop runs on, and how it answers the
@@ -1399,13 +1428,6 @@ pub struct Mobile {
     /// The color of a solid dock, as "#rrggbb". The icons' names and
     /// marks are white or black, whichever shows better on it.
     pub dock_solid_color: String,
-    /// The window buttons kept while a Mobile display is alone. Windows
-    /// have no buttons then: the shell sets the window manager's button
-    /// layout to ":" and keeps the one chosen here, putting it back once
-    /// another display is plugged in or the Mobile layout is left. A
-    /// layout set meanwhile is kept here in its place. Empty while nothing
-    /// is kept.
-    pub kept_button_layout: String,
 }
 
 impl Mobile {
@@ -1430,7 +1452,6 @@ impl Default for Mobile {
             dock_apps: None,
             dock_style: DockStyle::Transparent,
             dock_solid_color: "#000000".to_owned(),
-            kept_button_layout: String::new(),
         }
     }
 }

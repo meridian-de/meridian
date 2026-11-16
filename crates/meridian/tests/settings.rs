@@ -208,15 +208,22 @@ fn an_accent_is_picked_by_name_and_listed_in_use() {
 
 #[test]
 fn the_titlebar_buttons_follow_the_setting() {
-    const WM: &str = "org/gnome/desktop/wm/preferences";
-    let keyfile = Keyfile::new(&[(WM, &[("button-layout", "'close,minimize,maximize:'")])]);
+    fn layout(layout: &'static str) -> impl FnOnce(&mut Windows) {
+        move |windows| layout.clone_into(&mut windows.button_layout)
+    }
+    let keyfile = Keyfile::new(&[]);
+    (keyfile.config)
+        .update(layout("close,minimize,maximize:"))
+        .expect("the buttons written");
     let session = keyfile.session();
     let (_client, window) = session.open_window(Solid::new("solid", 0xFF0000).size(300, 200));
     // The second slot from the left: minimize.
     let slot = (window.x + 18 + 7 + 23, window.y + TITLEBAR / 2);
     let before = session.screenshot().pixel(slot.0, slot.1);
 
-    keyfile.write(&[(WM, &[("button-layout", "':close'")])]);
+    (keyfile.config)
+        .update(layout(":close"))
+        .expect("the buttons written");
     wait_until(
         || session.screenshot().pixel(slot.0, slot.1) != before,
         "the titlebar changing",
@@ -226,6 +233,27 @@ fn the_titlebar_buttons_follow_the_setting() {
     assert!(!session.window(window.id).minimized);
     session.click(window.x + window.width - 18 - 7, slot.1);
     wait_until(|| gone(&session, window.id), "the close button closing");
+}
+
+#[test]
+fn hidden_titlebar_buttons_are_not_drawn_or_pressed() {
+    let keyfile = Keyfile::new(&[]);
+    let session = keyfile.session();
+    let (_client, window) = session.open_window(Solid::new("solid", 0xFF0000).size(300, 200));
+    // The first slot from the left: close.
+    let slot = (window.x + 18 + 7, window.y + TITLEBAR / 2);
+    let before = session.screenshot().pixel(slot.0, slot.1);
+
+    (keyfile.config)
+        .update(|buttons: &mut meridian_config::groups::WindowButtons| buttons.hidden = true)
+        .expect("the buttons hidden");
+    wait_until(
+        || session.screenshot().pixel(slot.0, slot.1) != before,
+        "the titlebar changing",
+    );
+    session.click(slot.0, slot.1);
+    session.settle();
+    assert!(!gone(&session, window.id), "closed by a hidden button");
 }
 
 #[test]
