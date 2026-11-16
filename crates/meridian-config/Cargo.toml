@@ -3,10 +3,9 @@ name = "meridian-config"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "MPL-2.0"
 description = "Meridian's settings as TOML files: typed groups, locked writes, watching"
 repository.workspace = true
-publish = false
 
 [dependencies]
 glib = { workspace = true, optional = true }
