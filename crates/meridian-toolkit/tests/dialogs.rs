@@ -1,8 +1,8 @@
 use meridian_testing::{Session, wait_until};
 use meridian_toolkit::{
     About, Anchor, Answer, App, Component, Context, Display, KeyboardInteractivity, Layer,
-    LayerOptions, ShortcutSection, Surface, about_dialog, alert, banner, layer, list_row, section,
-    sections, settings_dialog, shortcuts_dialog,
+    LayerOptions, ShortcutSection, Surface, about_dialog, alert, banner, form_dialog, layer,
+    list_row, section, sections, settings_dialog, shortcuts_dialog,
 };
 
 fn run_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -83,6 +83,13 @@ impl Component for Shown {
                 Told::Show,
                 Told::Close,
             ),
+            "form" => form_dialog(
+                "Rename",
+                400.0,
+                ("Cancel".to_owned(), Told::Close),
+                ("Rename".to_owned(), Some(Told::Retry)),
+                sections([section("Name").content(list_row("Name"))]),
+            ),
             "alert" => alert("Delete the file?")
                 .body("It cannot be brought back.")
                 .answer("Cancel", Answer::Plain, Told::Answer(0))
@@ -95,6 +102,12 @@ impl Component for Shown {
 }
 
 fn pressed(which: &'static str, tabs: usize) -> Vec<Told> {
+    let mut keys = vec!["Tab"; tabs];
+    keys.push("Return");
+    struck(which, None, &keys)
+}
+
+fn struck(which: &'static str, click: Option<(i32, i32)>, keys: &[&str]) -> Vec<Told> {
     let session = Session::start();
     let compositor = session.compositor();
     let context = glib::MainContext::new();
@@ -115,10 +128,12 @@ fn pressed(which: &'static str, tabs: usize) -> Vec<Told> {
                     .iter()
                     .any(|&y| shown.pixel(300, y) != bare.pixel(300, y))
             });
-            for _ in 0..tabs {
-                compositor.tap("Tab");
+            if let Some((x, y)) = click {
+                compositor.click(x, y);
             }
-            compositor.tap("Return");
+            for key in keys {
+                compositor.tap(key);
+            }
             run_until("an answer", || app.with(|shown| !shown.told.is_empty()));
             app.with(|shown| shown.told.clone())
         })
@@ -147,6 +162,17 @@ fn the_shortcuts_dialog_closes() {
 #[test]
 fn a_banner_tells_its_action() {
     assert_eq!(pressed("banner", 1), [Told::Retry]);
+}
+
+#[test]
+fn escape_closes_a_dialog() {
+    assert_eq!(struck("settings", None, &["Escape"]), [Told::Close]);
+    assert_eq!(
+        struck("settings", Some((300, 560)), &["Escape"]),
+        [Told::Close]
+    );
+    assert_eq!(struck("about", None, &["Escape"]), [Told::Close]);
+    assert_eq!(struck("form", None, &["Escape"]), [Told::Close]);
 }
 
 #[test]

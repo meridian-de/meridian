@@ -107,8 +107,8 @@ fn sheet<M>(radius: f32, width: f32, content: View<M>) -> View<M> {
 
 pub(crate) const BANNER_HEIGHT: f32 = 48.0;
 
-/// A dialog titled `title` over `content`, `width` wide, a button closing
-/// it telling `close`.
+/// A dialog titled `title` over `content`, `width` wide, a button and
+/// Escape closing it telling `close`.
 #[track_caller]
 pub fn dialog<M: Clone>(
     title: impl Into<String>,
@@ -118,6 +118,7 @@ pub fn dialog<M: Clone>(
 ) -> View<M> {
     let content = content.into();
     let title: String = title.into();
+    let escaped = close.clone();
     let close =
         crate::overlay![icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)]
             .accessible_name(gettext("Close"))
@@ -155,12 +156,13 @@ pub fn dialog<M: Clone>(
     .role(Role::Dialog)
     .accessible_name(title)
     .modal()
+    .shortcut("Escape", escaped)
 }
 
 /// A dialog titled `title` over `content`, `width` wide, asking for
 /// something to be filled in: `cancel` at the start of its header, telling
-/// its message, and the suggested `confirm` at the end, pressed only while
-/// it has one.
+/// its message as Escape does too, and the suggested `confirm` at the end,
+/// pressed only while it has one.
 #[track_caller]
 pub fn form_dialog<M: Clone>(
     title: impl Into<String>,
@@ -170,6 +172,7 @@ pub fn form_dialog<M: Clone>(
     content: impl IntoView<M>,
 ) -> View<M> {
     let content = content.into();
+    let escaped = cancel.1.clone();
     let cancel = button(cancel.0).on_press(cancel.1).key("cancel");
     let confirm = match confirm.1 {
         Some(pressed) => button(confirm.0).suggested().on_press(pressed),
@@ -208,6 +211,7 @@ pub fn form_dialog<M: Clone>(
     .role(Role::Dialog)
     .accessible_name(title)
     .modal()
+    .shortcut("Escape", escaped)
 }
 
 /// An alert, from [`alert`]: its heading over its body, a view under

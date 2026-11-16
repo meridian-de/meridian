@@ -1077,10 +1077,7 @@ impl AppWindow {
                 }),
                 Shown::Shortcuts => shortcuts_dialog(&self.all_shortcuts(), dismissed.clone()),
             };
-            crate::overlay![
-                scrim(Some(dismissed.clone())),
-                dialog.shortcut("Escape", dismissed),
-            ]
+            crate::overlay![scrim(Some(dismissed)), dialog,]
         })
     }
 
