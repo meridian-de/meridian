@@ -40,11 +40,13 @@ pub fn get<G: Group>() -> G {
     group
 }
 
-/// Changes group `G` as `change` does.
+/// Changes group `G` as `change` does, and tells what follows it at
+/// once, before the file is seen changed.
 pub fn change<G: Group>(change: impl FnOnce(&mut G)) {
     match store().update(change) {
         Ok(group) => {
             KEPT.with_borrow_mut(|kept| kept.insert(G::NAME, Rc::new(group)));
+            call(Some(&[G::NAME.to_owned()]));
         }
         Err(error) => tracing::warn!("{} was not changed: {error}", G::NAME),
     }
@@ -78,6 +80,10 @@ fn tell(changed: Option<&[String]>) {
         Some(changed) => kept.retain(|name, _| !changed.iter().any(|changed| changed == name)),
         None => kept.clear(),
     });
+    call(changed);
+}
+
+fn call(changed: Option<&[String]>) {
     // Taken out first, as a follower may follow more.
     let told: Vec<Rc<dyn Fn()>> = FOLLOWERS.with_borrow(|followers| {
         (followers.iter())
