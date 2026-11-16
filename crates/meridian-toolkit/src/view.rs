@@ -473,6 +473,7 @@ pub(crate) struct Look {
     pub(crate) offset: Point,
     pub(crate) drawn_at: Option<Point>,
     pub(crate) scale: f32,
+    pub(crate) held_scale: Option<f32>,
     pub(crate) spring: Option<Spring>,
     pub(crate) transition: Option<(Spring, Key)>,
     pub(crate) recolor: Option<Spring>,
@@ -522,6 +523,7 @@ impl Default for Look {
             offset: Point::default(),
             drawn_at: None,
             scale: 1.0,
+            held_scale: None,
             spring: None,
             transition: None,
             recolor: None,
@@ -1720,6 +1722,12 @@ impl<M> View<M> {
     #[must_use]
     pub(crate) fn on_secret_input(mut self, edited: impl Fn(Secret) -> M + 'static) -> Self {
         self.handlers.input = Some(Rc::new(move |text: &str| edited(Secret::from(text))));
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn held_scale(mut self, scale: f32) -> Self {
+        self.look.held_scale = Some(scale);
         self
     }
 

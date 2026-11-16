@@ -172,17 +172,10 @@ impl Keyboard {
             expanded,
             Shown::Expand(REPEAT.to_owned(), !expanded),
             [
-                milliseconds(ui, keys, "delay", gettext("Delay"), DELAY, false),
+                milliseconds(keys, "delay", gettext("Delay"), DELAY, false),
                 // The key holds the time between repeats; faster is to the
                 // right.
-                milliseconds(
-                    ui,
-                    keys,
-                    "repeat-interval",
-                    gettext("Speed"),
-                    INTERVAL,
-                    true,
-                ),
+                milliseconds(keys, "repeat-interval", gettext("Speed"), INTERVAL, true),
             ],
         )
         .subtitle(gettext("A held key types again and again"))
@@ -387,7 +380,6 @@ fn own_words(keyboard: &gio::Settings) -> Vec<String> {
 }
 
 fn milliseconds(
-    ui: &Ui,
     settings: &gio::Settings,
     key: &'static str,
     title: String,
@@ -401,7 +393,7 @@ fn milliseconds(
     let written = settings.clone();
     list_row(title)
         .suffix(
-            slider(share, ui.is_held(key), move |share, held| {
+            slider(share, move |share, held| {
                 let share = f64::from(share);
                 let share = if inverted { 1.0 - share } else { share };
                 #[expect(

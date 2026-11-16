@@ -34,7 +34,7 @@ pub fn page(sender: &Sender<Message>) -> Box<dyn Page> {
 
 impl Page for Mouse {
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui) -> View<Message> {
+    fn view(&self, _: &Ui) -> View<Message> {
         let mut groups = Vec::new();
         if let Some(behaviour) = &self.behaviour {
             groups.push(
@@ -81,7 +81,7 @@ impl Page for Mouse {
                             ],
                             None,
                         ),
-                        scale(ui, mouse, "speed", gettext("Pointer Speed"), SPEEDS),
+                        scale(mouse, "speed", gettext("Pointer Speed"), SPEEDS),
                         switch_between(
                             mouse,
                             "accel-profile",
@@ -119,7 +119,7 @@ impl Page for Mouse {
                             gettext("Disable While Typing"),
                             "",
                         ),
-                        scale(ui, touchpad, "speed", gettext("Pointer Speed"), SPEEDS),
+                        scale(touchpad, "speed", gettext("Pointer Speed"), SPEEDS),
                         switch(touchpad, "tap-to-click", gettext("Tap to Click"), ""),
                         switch(
                             touchpad,

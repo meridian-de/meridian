@@ -155,15 +155,10 @@ impl Bars {
         }
     }
 
-    fn slider(&self, slider: Slider, value: f64, top: f64) -> View<Message> {
-        let held = self
-            .center
-            .held
-            .as_ref()
-            .is_some_and(|(held, _)| *held == slider);
+    fn slider(slider: Slider, value: f64, top: f64) -> View<Message> {
         let (slid, turned) = (slider.clone(), slider);
         #[expect(clippy::cast_possible_truncation, reason = "levels are near 0 and 1")]
-        card_slider(value as f32, top as f32, held, move |value, held| {
+        card_slider(value as f32, top as f32, move |value, held| {
             Message::Center(Event::Slide(slid.clone(), f64::from(value), held))
         })
         .expand_width()
@@ -200,12 +195,12 @@ impl Bars {
                     let value = self.slid(&slider, *level);
                     [
                         named(name).into(),
-                        bright(self.slider(slider, value, 1.0)).into(),
+                        bright(Self::slider(slider, value, 1.0)).into(),
                     ]
                 }));
             } else {
                 let value = self.slid(&Slider::Brightness, level);
-                rows.push(bright(self.slider(Slider::Brightness, value, 1.0)).into());
+                rows.push(bright(Self::slider(Slider::Brightness, value, 1.0)).into());
             }
         }
         let peaks = self.peaks();
@@ -221,7 +216,7 @@ impl Bars {
                     icon("display-hdr-symbolic", SLIDER_SYMBOL)
                         .tooltip(title.clone())
                         .into(),
-                    self.slider(slider, value, 1.0).accessible_name(title),
+                    Self::slider(slider, value, 1.0).accessible_name(title),
                 )
                 .into(),
             );
@@ -282,7 +277,7 @@ impl Bars {
                 },
                 Event::Mute,
             ),
-            self.slider(Slider::Volume, shown, top),
+            Self::slider(Slider::Volume, shown, top),
         ]
     }
 
@@ -306,7 +301,7 @@ impl Bars {
                 },
                 Event::InputMute,
             ),
-            self.slider(Slider::Input, shown, 1.0),
+            Self::slider(Slider::Input, shown, 1.0),
         ]
     }
 
@@ -339,7 +334,7 @@ impl Bars {
                             .font(Font::SMALL)
                             .ellipsize()
                             .align(Align::Start, Align::Center),
-                        self.slider(slider, value, top.max(volume)),
+                        Self::slider(slider, value, top.max(volume)),
                     ]
                     .expand_width(),
                 ]

@@ -603,7 +603,7 @@ impl Fingers {
     }
 
     pub(crate) fn mark<M>(&self, root: &mut Node<M>) {
-        mark(root, Frame::SURFACE, self.pointer, &self.presses);
+        mark(root, Frame::SURFACE, self.pointer, &self.presses, false);
     }
 }
 
@@ -1804,6 +1804,7 @@ fn mark<M>(
     parent: Frame,
     pointer: Option<(f32, f32)>,
     presses: &[Press],
+    held: bool,
 ) -> bool {
     let frame = parent.of(node);
     node.touched.hovered = pointer.is_some_and(|at| frame.covers(node, at));
@@ -1820,17 +1821,23 @@ fn mark<M>(
                 && frame.covers(node, press.at)
         })
     });
+    node.touched.held = held
+        || id_of(node).is_some_and(|id| {
+            presses.iter().any(|press| {
+                press.target == id && matches!(press.held, Held::Touch | Held::Gesture { .. })
+            })
+        });
     let reached = pointer.is_some_and(|at| frame.may_hold(node, at))
         || presses.iter().any(|press| frame.may_hold(node, press.at));
     let mut within = false;
-    if reached || node.touched_within {
+    if reached || node.touched_within || (node.touched.held && node.holds.held_scaled) {
         let inner = frame.within(node);
         for child in &mut node.children {
-            within |= mark(child, inner, pointer, presses);
+            within |= mark(child, inner, pointer, presses, node.touched.held);
         }
     }
     node.touched_within = within;
-    node.touched.hovered || node.touched.pressed || within
+    node.touched.hovered || node.touched.pressed || node.touched.held || within
 }
 
 #[cfg(test)]
@@ -1969,6 +1976,39 @@ mod tests {
             x,
             y,
         }
+    }
+
+    fn knobs_held(node: &Node<Told>, held: &mut Vec<bool>) {
+        if node.look.held_scale.is_some() {
+            held.push(node.touched.held);
+        }
+        for child in &node.children {
+            knobs_held(child, held);
+        }
+    }
+
+    #[test]
+    fn a_sliders_knob_is_held_while_a_finger_holds_the_slider_wherever_it_went() {
+        let slider =
+            crate::controls::slider(0.9, |value, _| Told::Turned(value, 0.0)).min_size(300.0, 0.0);
+        let mut surface = Surface::new(crate::row![slider].into());
+        let held = |surface: &Surface| {
+            let mut held = Vec::new();
+            knobs_held(&surface.root, &mut held);
+            held
+        };
+        surface.fingers.mark(&mut surface.root);
+        assert_eq!(held(&surface), [false]);
+        // Far from the knob, which is at the other end.
+        surface.take(&down(20.0, 17.0));
+        surface.fingers.mark(&mut surface.root);
+        assert_eq!(held(&surface), [true]);
+        surface.take(&moved(150.0, 60.0));
+        surface.fingers.mark(&mut surface.root);
+        assert_eq!(held(&surface), [true], "held off the slider too");
+        surface.take(&UP);
+        surface.fingers.mark(&mut surface.root);
+        assert_eq!(held(&surface), [false]);
     }
 
     #[test]

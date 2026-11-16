@@ -298,16 +298,12 @@ const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
 
 /// Where something is set along a slider, `value` from none to all of
 /// it: a faint track filled in the accent up to a knob, which grows while
-/// `held`. A finger or the pointer landing on it sets it where it lands,
+/// it is held. A finger or the pointer landing on it sets it where it lands,
 /// and moving slides it, each time telling `slid` the value it is set to
 /// and whether it is still held.
 #[track_caller]
-pub fn slider<M: 'static>(
-    value: f32,
-    held: bool,
-    slid: impl Fn(f32, bool) -> M + 'static,
-) -> View<M> {
-    track_and_knob(value, Some(1.0), None, None, paint::KNOB, held, slid)
+pub fn slider<M: 'static>(value: f32, slid: impl Fn(f32, bool) -> M + 'static) -> View<M> {
+    track_and_knob(value, Some(1.0), None, None, paint::KNOB, slid)
 }
 
 /// Where something is set between two ends, `value` from one to the
@@ -315,17 +311,13 @@ pub fn slider<M: 'static>(
 /// marked under it, as a balance between left and right is. Slid near its
 /// middle, it rests there.
 #[track_caller]
-pub fn balance_slider<M: 'static>(
-    value: f32,
-    held: bool,
-    slid: impl Fn(f32, bool) -> M + 'static,
-) -> View<M> {
+pub fn balance_slider<M: 'static>(value: f32, slid: impl Fn(f32, bool) -> M + 'static) -> View<M> {
     let middle = empty()
         .min_size(1.0, MARK)
         .background(Paint::Foreground(0.3))
         .align(Align::Center, Align::End);
     crate::overlay![
-        track_and_knob(value, None, None, Some(0.5), paint::KNOB, held, slid),
+        track_and_knob(value, None, None, Some(0.5), paint::KNOB, slid),
         middle,
     ]
 }
@@ -341,7 +333,6 @@ pub fn volume_slider<M: 'static>(
     value: f32,
     top: f32,
     level: f32,
-    held: bool,
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
     let top = top.max(f32::EPSILON);
@@ -351,7 +342,6 @@ pub fn volume_slider<M: 'static>(
         Some(level / top),
         None,
         paint::KNOB,
-        held,
         move |share, held| slid(share * top, held),
     )
 }
@@ -364,7 +354,6 @@ pub fn volume_slider<M: 'static>(
 pub fn card_slider<M: 'static>(
     value: f32,
     top: f32,
-    held: bool,
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
     let top = top.max(f32::EPSILON);
@@ -374,7 +363,6 @@ pub fn card_slider<M: 'static>(
         None,
         None,
         Paint::Color(WHITE),
-        held,
         move |share, held| slid(share * top, held),
     )
 }
@@ -386,7 +374,6 @@ fn track_and_knob<M: 'static>(
     level: Option<f32>,
     parks: Option<f32>,
     knob: Paint,
-    held: bool,
     slid: impl Fn(f32, bool) -> M + 'static,
 ) -> View<M> {
     let value = value.clamp(0.0, 1.0);
@@ -464,8 +451,8 @@ fn track_and_knob<M: 'static>(
             inset: false,
         });
     })
-    .scale(if held { HELD_KNOB } else { 1.0 })
-    .animate(Spring::QUICK);
+    .animate(Spring::QUICK)
+    .held_scale(HELD_KNOB);
     let rail = crate::overlay![
         crate::overlay![knob]
             .min_size(KNOB, KNOB)
@@ -1136,7 +1123,7 @@ mod tests {
         let dark = style(false);
         let rectangles = |value| {
             let edits = drawn_edits(
-                super::card_slider(value, 1.5, false, |_, _| ()).styled_in(&dark),
+                super::card_slider(value, 1.5, |_, _| ()).styled_in(&dark),
                 124.0,
                 34.0,
             );

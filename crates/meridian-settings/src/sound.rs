@@ -377,7 +377,6 @@ impl Sound {
             volume as f32,
             top as f32,
             level as f32,
-            self.held == Some(Slid::Volume(output)),
             move |value, held| {
                 Shown::Sound(Message::Slide(Slid::Volume(output), f64::from(value), held))
             },
@@ -439,17 +438,13 @@ impl Sound {
                     .suffix(
                         row![
                             side(gettext("Left")),
-                            balance_slider(
-                                share,
-                                self.held == Some(Slid::Balance),
-                                |share, held| {
-                                    Shown::Sound(Message::Slide(
-                                        Slid::Balance,
-                                        f64::from(share) * 2.0 - 1.0,
-                                        held,
-                                    ))
-                                }
-                            )
+                            balance_slider(share, |share, held| {
+                                Shown::Sound(Message::Slide(
+                                    Slid::Balance,
+                                    f64::from(share) * 2.0 - 1.0,
+                                    held,
+                                ))
+                            })
                             .min_size(SLIDER_LEAST, 0.0)
                             .max_width(BALANCE)
                             .expand_width(),
@@ -528,13 +523,7 @@ impl Sound {
     fn vibration_group(&self, ui: &Ui) -> Option<View<Shown>> {
         let sound = self.sound.as_ref().filter(|_| ui.motor())?;
         let rows = [
-            scale(
-                ui,
-                sound,
-                "vibration-strength",
-                gettext("Strength"),
-                (0.2, 1.0),
-            ),
+            scale(sound, "vibration-strength", gettext("Strength"), (0.2, 1.0)),
             switch(
                 sound,
                 "vibrate-long-press",
@@ -603,7 +592,7 @@ impl Sound {
             rows.push(dimmed(
                 list_row(gettext("Alert Volume"))
                     .suffix(
-                        slider(volume, self.held == Some(Slid::Alert), |share, held| {
+                        slider(volume, |share, held| {
                             Shown::Sound(Message::AlertVolume(f64::from(share), held))
                         })
                         .min_size(VOLUME, 0.0),
@@ -695,13 +684,9 @@ impl Sound {
                 .on_popover_dismissed(Shown::Dismiss);
         }
         #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
-        let slider = volume_slider(
-            volume as f32,
-            top as f32,
-            0.0,
-            self.held == Some(Slid::App(id)),
-            move |value, held| Shown::Sound(Message::Slide(Slid::App(id), f64::from(value), held)),
-        )
+        let slider = volume_slider(volume as f32, top as f32, 0.0, move |value, held| {
+            Shown::Sound(Message::Slide(Slid::App(id), f64::from(value), held))
+        })
         .min_size(APP_VOLUME, 0.0);
         list_row(name.clone())
             .prefix(gio_icon(app_icon, 32.0))

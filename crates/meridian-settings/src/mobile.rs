@@ -81,7 +81,7 @@ impl Page for Mobile {
         }
     }
 
-    fn view(&self, ui: &Ui) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let Some(mobile) = &self.mobile else {
             return sections(Vec::<View<_>>::new()).into();
         };
@@ -101,9 +101,8 @@ impl Page for Mobile {
                 gettext("Battery Percentage"),
                 "",
             ),
-            scale(ui, mobile, "bar-height", gettext("Height"), HEIGHTS),
+            scale(mobile, "bar-height", gettext("Height"), HEIGHTS),
             scale(
-                ui,
                 mobile,
                 "side-room",
                 gettext("Side Room"),

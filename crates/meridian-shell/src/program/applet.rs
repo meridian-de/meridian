@@ -517,17 +517,17 @@ impl<M: Clone + 'static> Applet<M> {
         let (least, most) = (number(part, "min", 0.0), number(part, "max", 1.0));
         let step = number(part, "step", 0.01).max(0.0);
         let span = most - least;
-        let (value, held) = self.sliding.get(&id).map_or_else(
-            || (number(part, "value", 0.0), false),
-            |slid| (slid.value, slid.held),
-        );
+        let value = self
+            .sliding
+            .get(&id)
+            .map_or_else(|| number(part, "value", 0.0), |slid| slid.value);
         let share = if span > 0.0 {
             (value - least) / span
         } else {
             0.0
         };
         let wrap = Rc::clone(&self.wrap);
-        slider(share as f32, held, move |share, held| {
+        slider(share as f32, move |share, held| {
             let value = least + f64::from(share) * span;
             let value = if step > 0.0 {
                 (least + ((value - least) / step).round() * step).clamp(least, most)

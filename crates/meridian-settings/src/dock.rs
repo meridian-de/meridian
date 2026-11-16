@@ -120,7 +120,6 @@ impl Page for Dock {
             .unwrap_or_default();
         let magnified = dock.boolean("magnification");
         let magnification_size = scale(
-            ui,
             dock,
             "magnification-scale",
             gettext("Magnification Size"),
@@ -177,7 +176,7 @@ impl Page for Dock {
                     .collect(),
                 None,
             ),
-            scale(ui, dock, "icon-size", gettext("Icon Size"), (16.0, 128.0)),
+            scale(dock, "icon-size", gettext("Icon Size"), (16.0, 128.0)),
             switch(
                 dock,
                 "magnification",

@@ -443,6 +443,7 @@ pub(crate) struct Holds {
     pub(crate) seeks: bool,
     pub(crate) breaks: bool,
     pub(crate) focus_shaped: bool,
+    pub(crate) held_scaled: bool,
 }
 
 impl Holds {
@@ -453,6 +454,7 @@ impl Holds {
             seeks: self.seeks || other.seeks,
             breaks: self.breaks || other.breaks,
             focus_shaped: self.focus_shaped || other.focus_shaped,
+            held_scaled: self.held_scaled || other.held_scaled,
         }
     }
 }
@@ -467,6 +469,7 @@ pub(crate) struct Shapes {
 pub(crate) struct Touched {
     pub(crate) hovered: bool,
     pub(crate) pressed: bool,
+    pub(crate) held: bool,
     pub(crate) focused: bool,
     pub(crate) typing: bool,
     pub(crate) holds_focus: bool,
@@ -828,6 +831,7 @@ impl<M> Node<M> {
                     }
                 ),
             focus_shaped: self.shape_when() == Some(When::FocusInParent),
+            held_scaled: self.look.held_scale.is_some(),
         }
     }
 

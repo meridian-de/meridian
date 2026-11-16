@@ -99,10 +99,10 @@ impl Demo {
                 .map(|(at, name)| (label(*name).into(), String::new(), Message::Toggled(at))),
             Some(self.toggled),
         );
-        let (value, held) = self.slider;
+        let value = self.slider;
         let values = column![
             row![
-                slider(value, held, Message::Slid).expand_width(),
+                slider(value, Message::Slid).expand_width(),
                 label(format!("{:.0} %", value * 100.0)).align(Align::End, Align::Center),
             ]
             .spacing(12.0),

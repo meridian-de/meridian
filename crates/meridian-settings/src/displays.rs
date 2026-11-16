@@ -220,7 +220,7 @@ impl Page for Displays {
         }
     }
 
-    fn view(&self, ui: &Ui) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let Some(outputs) = &self.outputs else {
             return sections([section("").description(gettext(
                 "This session does not let applications set up displays.",
@@ -294,7 +294,7 @@ impl Page for Displays {
         }
         if let Some(settings) = &self.settings {
             groups.push(brightness_group(settings));
-            groups.push(night_light_group(ui, settings));
+            groups.push(night_light_group(settings));
         }
         sections(groups).into()
     }
@@ -795,7 +795,7 @@ fn brightness_group(settings: &gio::Settings) -> View<Shown> {
     .key("brightness")
 }
 
-fn night_light_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
+fn night_light_group(settings: &gio::Settings) -> View<Shown> {
     let on = settings.boolean(NIGHT_LIGHT);
     let mut rows = vec![
         switch(
@@ -835,25 +835,21 @@ fn night_light_group(ui: &Ui, settings: &gio::Settings) -> View<Shown> {
     rows.push(
         list_row(gettext("Warmth"))
             .suffix(
-                slider(
-                    share,
-                    ui.is_held(NIGHT_LIGHT_TEMPERATURE),
-                    move |share, held| {
-                        #[expect(
-                            clippy::cast_possible_truncation,
-                            clippy::cast_sign_loss,
-                            reason = "a temperature within the slider's ends"
-                        )]
-                        let temperature =
-                            (COOLEST - f64::from(share) * (COOLEST - WARMEST)).round() as u32;
-                        Shown::Slide(
-                            written.clone(),
-                            NIGHT_LIGHT_TEMPERATURE,
-                            temperature.to_variant(),
-                            held,
-                        )
-                    },
-                )
+                slider(share, move |share, held| {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "a temperature within the slider's ends"
+                    )]
+                    let temperature =
+                        (COOLEST - f64::from(share) * (COOLEST - WARMEST)).round() as u32;
+                    Shown::Slide(
+                        written.clone(),
+                        NIGHT_LIGHT_TEMPERATURE,
+                        temperature.to_variant(),
+                        held,
+                    )
+                })
                 .min_size(WARMTH_WIDTH, 0.0),
             )
             .enabled(on)

@@ -439,10 +439,6 @@ impl Ui {
         self.expanded.contains(id)
     }
 
-    pub fn is_held(&self, key: &str) -> bool {
-        self.held == Some(key)
-    }
-
     /// How tall a dialog's content grows at most, filling the window
     /// but for room around it.
     pub fn dialog_room(&self) -> f32 {

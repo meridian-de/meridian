@@ -765,7 +765,7 @@ mod tests {
     #[test]
     fn a_slider_tells_its_value_and_is_set_and_stepped() {
         let (root, nodes) =
-            described(slider(0.5, false, |value, _| Told::Slid(value)).styled_in(&style()));
+            described(slider(0.5, |value, _| Told::Slid(value)).styled_in(&style()));
         let sliders = with(&nodes, Kind::Slider);
         assert_eq!(sliders.len(), 1);
         assert_eq!(sliders[0].numeric_value(), Some(50.0));

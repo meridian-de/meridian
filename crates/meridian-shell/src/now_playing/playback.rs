@@ -545,11 +545,9 @@ impl<M: Clone + 'static> Playback<M> {
             0.0
         };
         let wrap = self.wrap;
-        let seek = slider(
-            self.seeking.unwrap_or(share),
-            self.seeking.is_some(),
-            move |share, held| wrap(Event::Act(Action::Seek(share, held))),
-        )
+        let seek = slider(self.seeking.unwrap_or(share), move |share, held| {
+            wrap(Event::Act(Action::Seek(share, held)))
+        })
         .enabled(length > 0 && shown.can_seek);
         let remaining = if length > 0 {
             format!("-{}", time(length - now))

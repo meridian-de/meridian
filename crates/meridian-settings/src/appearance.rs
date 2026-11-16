@@ -827,7 +827,7 @@ impl Appearance {
         )
     }
 
-    fn shell_group(ui: &Ui, appearance: &gio::Settings) -> View<Shown> {
+    fn shell_group(appearance: &gio::Settings) -> View<Shown> {
         let glass = appearance.boolean("glass");
         let dimmed = |row: View<Shown>, on: bool| {
             if on {
@@ -847,7 +847,6 @@ impl Appearance {
             ),
             dimmed(
                 share(
-                    ui,
                     appearance,
                     "glass-clarity",
                     gettext("Clarity"),
@@ -869,7 +868,6 @@ impl Appearance {
             ));
             rows.push(dimmed(
                 share(
-                    ui,
                     appearance,
                     "glass-tint-strength",
                     gettext("Tint Strength"),
@@ -991,7 +989,7 @@ impl Appearance {
         )
     }
 
-    fn motion_group(&self, ui: &Ui, interface: &gio::Settings) -> View<Shown> {
+    fn motion_group(&self, interface: &gio::Settings) -> View<Shown> {
         let animated = interface.boolean("enable-animations");
         let mut rows = vec![switch(
             interface,
@@ -1016,7 +1014,7 @@ impl Appearance {
             rows.push(dimmed(
                 list_row(gettext("Animation Speed"))
                     .subtitle(gettext("From half as fast to twice as fast"))
-                    .suffixes([slider(share, ui.is_held(SPEED), move |share, held| {
+                    .suffixes([slider(share, move |share, held| {
                         let speed = 2_f64.powf(f64::from(share) * 2.0 - 1.0);
                         let speed = (speed * 100.0).round() / 100.0;
                         Shown::Slide(written.clone(), SPEED, speed.to_variant(), held)
@@ -1212,13 +1210,13 @@ impl Page for Appearance {
             parts.push(self.background_groups(background));
         }
         if let Some(appearance) = &self.appearance {
-            parts.push(Self::shell_group(ui, appearance));
+            parts.push(Self::shell_group(appearance));
         }
         if let Some(wm) = &self.wm {
             parts.push(self.windows_group(ui, wm));
         }
         if let Some(interface) = &self.interface {
-            parts.push(self.motion_group(ui, interface));
+            parts.push(self.motion_group(interface));
         }
         sections(parts).into()
     }
@@ -1324,7 +1322,6 @@ fn outlined(view: View<Shown>, radius: f32, offset: f32, chosen: bool) -> View<S
 }
 
 fn share(
-    ui: &Ui,
     settings: &gio::Settings,
     key: &'static str,
     title: String,
@@ -1336,7 +1333,7 @@ fn share(
     list_row(title)
         .subtitle(subtitle)
         .suffix(
-            slider(share, ui.is_held(key), move |share, held| {
+            slider(share, move |share, held| {
                 Shown::Slide(written.clone(), key, f64::from(share).to_variant(), held)
             })
             .min_size(SCALE, 0.0),

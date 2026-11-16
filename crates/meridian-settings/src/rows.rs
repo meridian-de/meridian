@@ -133,7 +133,6 @@ const SCALE: f32 = 200.0;
 /// A row with its `title` and a slider over the number `key` holds, from
 /// `lower` to `upper`.
 pub fn scale(
-    ui: &Ui,
     settings: &gio::Settings,
     key: &'static str,
     title: impl Into<String>,
@@ -145,7 +144,7 @@ pub fn scale(
     let share = ((value - lower) / (upper - lower)) as f32;
     let written = settings.clone();
     list_row(title)
-        .suffixes([slider(share, ui.is_held(key), move |share, held| {
+        .suffixes([slider(share, move |share, held| {
             let value = lower + f64::from(share) * (upper - lower);
             Message::Slide(written.clone(), key, number_like(&stored, value), held)
         })

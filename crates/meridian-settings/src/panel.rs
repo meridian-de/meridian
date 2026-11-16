@@ -60,9 +60,9 @@ impl Page for Panel {
         if let Some(panel) = &self.panel {
             let shown = self.style.shown();
             let mut rows = self.style.rows();
-            rows.push(scale(ui, panel, "height", gettext("Height"), (32.0, 64.0)));
+            rows.push(scale(panel, "height", gettext("Height"), (32.0, 64.0)));
             if !["scheme", "solid"].contains(&shown.as_str()) {
-                rows.push(scale(ui, panel, "width", gettext("Width"), (30.0, 100.0)));
+                rows.push(scale(panel, "width", gettext("Width"), (30.0, 100.0)));
             }
             groups.push(group(gettext("Panel"), "", rows).key("bar"));
         }

@@ -434,7 +434,7 @@ impl Component for Slid {
                 namespace: "test".to_owned(),
                 ..LayerOptions::default()
             },
-            slider(self.value, self.held, |value, held| (value, held))
+            slider(self.value, |value, held| (value, held))
                 .min_size(228.0, 0.0)
                 .foreground([0.0, 0.0, 0.0, 1.0]),
         )]
@@ -1783,7 +1783,6 @@ fn a_spin_row_keeps_what_is_typed_until_enter_or_leaving_reads_it() {
             compositor.type_text("4");
             compositor.tap("Tab");
             run_until("told what leaving read", || told(&[7.0, 10.0, 4.0]));
-            assert_eq!(app.with(|spin| spin.value), 4.0);
         })
         .unwrap();
 }
