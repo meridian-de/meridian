@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -13,7 +12,6 @@ use meridian_toolkit::{
 
 use crate::{
     config,
-    rows::{Choice, choices, write},
     window::{Message as Shown, Ui},
 };
 
@@ -35,33 +33,31 @@ pub trait Kept {
     fn set_color(&self, color: &str);
 }
 
-struct Schema(gio::Settings);
+/// The panel's, in its settings.
+pub struct PanelSettings;
 
-impl Kept for Schema {
+impl Kept for PanelSettings {
     fn style_row(&self) -> View<Shown> {
-        choices(
-            &self.0,
+        config::choices::<groups::Panel, _>(
+            |panel| &mut panel.style,
             "style",
             gettext("Style"),
             "",
-            edge_styles(&self.0),
-            None,
+            styles(true),
         )
     }
 
     fn style(&self) -> String {
-        meridian_device::value(&self.0, "style")
-            .str()
-            .map(str::to_owned)
-            .unwrap_or_default()
+        config::get::<groups::Panel>().style.name().to_owned()
     }
 
     fn color(&self) -> String {
-        self.0.string("solid-color").into()
+        config::get::<groups::Panel>().solid_color
     }
 
     fn set_color(&self, color: &str) {
-        write(&self.0, "solid-color", &color.to_variant());
+        let color = color.to_owned();
+        config::change::<groups::Panel>(|panel| panel.solid_color = color);
     }
 }
 
@@ -96,28 +92,14 @@ impl Kept for DockSettings {
 /// The style kept in `kept`, the color typed for it kept in the draft
 /// `draft` and its messages told to its page through `told`.
 pub struct EdgeStyle {
-    kept: Option<Box<dyn Kept>>,
+    kept: Box<dyn Kept>,
     draft: &'static str,
     told: fn(Message) -> Shown,
     choosing_color: bool,
 }
 
 impl EdgeStyle {
-    /// The panel's, in `settings`.
-    pub fn new(
-        settings: Option<gio::Settings>,
-        draft: &'static str,
-        told: fn(Message) -> Shown,
-    ) -> Self {
-        let kept = settings.map(|settings| Box::new(Schema(settings)) as Box<dyn Kept>);
-        Self::kept_in(kept, draft, told)
-    }
-
-    pub fn kept_in(
-        kept: Option<Box<dyn Kept>>,
-        draft: &'static str,
-        told: fn(Message) -> Shown,
-    ) -> Self {
+    pub fn new(kept: Box<dyn Kept>, draft: &'static str, told: fn(Message) -> Shown) -> Self {
         Self {
             kept,
             draft,
@@ -131,9 +113,7 @@ impl EdgeStyle {
             Message::ChooseColor => self.choosing_color = true,
             Message::Color(color) => {
                 self.choosing_color = false;
-                if let Some(kept) = &self.kept {
-                    kept.set_color(&hex(*color));
-                }
+                self.kept.set_color(&hex(*color));
             }
             Message::Close => self.choosing_color = false,
         }
@@ -145,17 +125,12 @@ impl EdgeStyle {
 
     /// The style shown, as it is written: `solid` for a solid one.
     pub fn shown(&self) -> String {
-        self.kept
-            .as_ref()
-            .map(|kept| kept.style())
-            .unwrap_or_default()
+        self.kept.style()
     }
 
     /// The Style row, and the Color row while the style is Solid.
     pub fn rows(&self) -> Vec<View<Shown>> {
-        let Some(kept) = &self.kept else {
-            return Vec::new();
-        };
+        let kept = &self.kept;
         let mut rows = vec![kept.style_row()];
         if kept.style() == "solid" {
             let color = parse_hex(&kept.color());
@@ -181,7 +156,7 @@ impl EdgeStyle {
         if !self.choosing_color {
             return None;
         }
-        let current = parse_hex(&self.kept.as_ref()?.color());
+        let current = parse_hex(&self.kept.color());
         let text = ui
             .draft(self.draft)
             .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);
@@ -215,15 +190,4 @@ fn styles(app_color: bool) -> Vec<(groups::EdgeStyle, String)> {
         offered.push((groups::EdgeStyle::AppColor, gettext("App Color")));
     }
     offered
-}
-
-fn edge_styles(settings: &gio::Settings) -> Vec<Choice> {
-    let takes_app_color = settings
-        .settings_schema()
-        .filter(|schema| schema.has_key("style"))
-        .is_some_and(|schema| schema.key("style").range_check(&"app-color".to_variant()));
-    styles(takes_app_color)
-        .into_iter()
-        .map(|(style, label)| Choice::new(style.name(), label))
-        .collect()
 }

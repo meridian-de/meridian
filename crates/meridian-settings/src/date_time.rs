@@ -4,6 +4,7 @@
 use std::{rc::Rc, time::Duration};
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Axis, Insets, Keysym, Paint, Sender, Steps, Timer, View, Widget, WidgetInput,
@@ -12,13 +13,13 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    rows::{group, installed_settings, row_button, write},
+    config,
+    rows::{group, installed_settings, row_button},
     window::{Message as Shown, Page, Ui},
 };
 
 const TIMEDATED: &str = "org.freedesktop.timedate1";
 const TIMEDATED_PATH: &str = "/org/freedesktop/timedate1";
-const WORLD_CLOCKS: &str = "world-clocks";
 const ZONES_WIDTH: f32 = 420.0;
 const ZONES_HEIGHT: f32 = 400.0;
 const ZONE: f32 = 40.0;
@@ -68,7 +69,6 @@ struct DateTime {
     sender: Sender<Shown>,
     proxy: Option<gio::DBusProxy>,
     interface: Option<gio::Settings>,
-    panel: Option<gio::Settings>,
     zones: Option<Rc<[String]>>,
     open: Option<Open>,
     _clock: Timer,
@@ -99,7 +99,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         sender: sender.clone(),
         proxy: None,
         interface: installed_settings(sender, "org.gnome.desktop.interface"),
-        panel: installed_settings(sender, "org.meridian.panel"),
         zones: None,
         open: None,
         _clock: sender.every(Duration::from_secs(1), Shown::DateTime(Message::Tick)),
@@ -136,17 +135,11 @@ impl DateTime {
                 }
             }
             For::Clock => {
-                if let Some(panel) = &self.panel {
-                    let mut zones: Vec<String> = panel
-                        .strv(WORLD_CLOCKS)
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect();
-                    if !zones.iter().any(|kept| kept == zone) {
-                        zones.push(zone.to_owned());
-                        write(panel, WORLD_CLOCKS, &zones.to_variant());
+                config::change::<groups::Panel>(|panel| {
+                    if !panel.world_clocks.iter().any(|kept| kept == zone) {
+                        panel.world_clocks.push(zone.to_owned());
                     }
-                }
+                });
             }
         }
     }
@@ -287,24 +280,21 @@ impl Page for DateTime {
             );
             groups.push(group("", "", rows).key("time"));
         }
-        if let Some(panel) = &self.panel {
-            let clocks: Vec<View<Shown>> = panel
-                .strv(WORLD_CLOCKS)
-                .iter()
+        {
+            let clocks: Vec<View<Shown>> = config::get::<groups::Panel>()
+                .world_clocks
+                .into_iter()
                 .map(|zone| {
-                    let kept: Vec<String> = panel
-                        .strv(WORLD_CLOCKS)
-                        .iter()
-                        .filter(|kept| kept.as_str() != zone.as_str())
-                        .map(ToString::to_string)
-                        .collect();
-                    list_row(describe_zone(zone))
+                    let removed = zone.clone();
+                    list_row(describe_zone(&zone))
                         .suffix(row_button(
                             "list-remove-symbolic",
                             &gettext("Remove"),
-                            Shown::Write(panel.clone(), WORLD_CLOCKS, kept.to_variant()),
+                            config::changing::<groups::Panel>(move |panel| {
+                                panel.world_clocks.retain(|kept| *kept != removed);
+                            }),
                         ))
-                        .key(zone.to_string())
+                        .key(zone)
                 })
                 .map(Into::into)
                 .collect();

@@ -3,6 +3,7 @@
 //! bar.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write,
     os::unix::fs::PermissionsExt,
@@ -10,6 +11,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+use meridian_config::groups;
 use meridian_testing::{Service, Session};
 
 const MERIDIAN: &str = env!("CARGO_BIN_EXE_meridian");
@@ -135,11 +137,9 @@ fn a_program_run_outside_the_bar_shows_what_it_writes_and_hears_what_is_typed() 
 #[test]
 fn an_instance_placed_is_started_again_through_the_shell() {
     let session = Session::builder()
-        .setting(
-            "org/meridian/panel",
-            "layouts",
-            "{'': [('start', 'someone/x#2'), ('end', 'clock')]}",
-        )
+        .config::<groups::Panel>(|panel| {
+            panel.layouts = groups::Panel::laid_out(&[("start", "someone/x#2"), ("end", "clock")]);
+        })
         .start();
     let shell = Service::builder("org.meridian.Shell")
         .object("/org/meridian/Shell", SHELL_XML, |_| Ok(None))
@@ -182,11 +182,24 @@ fn an_instance_placed_is_started_again_through_the_shell() {
 #[test]
 fn an_instance_s_log_is_what_its_program_wrote_to_the_journal() {
     let session = Session::builder()
-        .setting(
-            "org/meridian/panel",
-            "enabled-applets",
-            "{'someone/shared': ('local', ''), 'someone/alone': ('local', '')}",
-        )
+        .config::<groups::Panel>(|panel| {
+            panel.enabled_applets = BTreeMap::from([
+                (
+                    "someone/shared".to_owned(),
+                    groups::EnabledApplet {
+                        source: "local".to_owned(),
+                        commit: String::new(),
+                    },
+                ),
+                (
+                    "someone/alone".to_owned(),
+                    groups::EnabledApplet {
+                        source: "local".to_owned(),
+                        commit: String::new(),
+                    },
+                ),
+            ]);
+        })
         .start();
     let applets = session.directory().join("data/meridian/applets");
     applet(&applets, "shared", "Instances=shared\n", "");

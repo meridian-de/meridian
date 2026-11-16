@@ -344,3 +344,43 @@ fn display_layouts_are_written_and_read_back() {
     assert_eq!(read.faults, []);
     assert_eq!(read.value.layouts, layouts);
 }
+
+#[test]
+fn panel_layouts_and_applet_settings_are_written_and_read_back() {
+    use crate::groups::{AppletValue, Panel};
+    let (_root, store) = store();
+    let layouts = std::collections::BTreeMap::from([
+        (
+            Panel::EVERY_DISPLAY.to_owned(),
+            vec![("start".to_owned(), "clock".to_owned())],
+        ),
+        (
+            "DP-1".to_owned(),
+            vec![("end".to_owned(), "clock#2".to_owned())],
+        ),
+    ]);
+    let settings = std::collections::BTreeMap::from([(
+        "clock#2".to_owned(),
+        std::collections::BTreeMap::from([
+            ("seconds".to_owned(), AppletValue::Switch(true)),
+            ("size".to_owned(), AppletValue::Number(12)),
+            (
+                "timezone".to_owned(),
+                AppletValue::Text("Asia/Tokyo".to_owned()),
+            ),
+        ]),
+    )]);
+    let (kept_layouts, kept_settings) = (layouts.clone(), settings.clone());
+    store
+        .update::<Panel>(|panel| {
+            panel.layouts = kept_layouts;
+            panel.applet_settings = kept_settings;
+        })
+        .unwrap();
+    let read = store.read::<Panel>();
+    assert!(read.faults.is_empty(), "{:?}", read.faults);
+    assert_eq!(
+        (read.value.layouts, read.value.applet_settings),
+        (layouts, settings)
+    );
+}

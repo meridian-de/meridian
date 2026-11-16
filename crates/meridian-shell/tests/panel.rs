@@ -3,7 +3,7 @@
 //! D-Bus, as the shell exports them.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
@@ -15,7 +15,7 @@ use std::{
 };
 
 use glib::variant::{Handle, ToVariant};
-use meridian_config::groups::Mobile;
+use meridian_config::groups::{self, AppletValue, Mobile};
 use meridian_testing::{
     Client, Fake, Image, Input, KeyAction, Keys, LayerInfo, OutputInfo, Reply, Service, Session,
     SessionBuilder, Song, Switch, TouchAction, Window, WindowId, wait_until,
@@ -68,10 +68,6 @@ const RECORDS_CALENDARS_XML: &str = r#"<node><interface name="org.meridian.Recor
   </method>
   <signal name="Changed"/>
 </interface></node>"#;
-const PANEL: &str = "org/meridian/panel";
-const DOTS_LAYOUT: &str = "{'': [('start', 'search'), ('start', 'workspace-dots'), \
-    ('start', 'window'), ('center', 'clock'), ('center', 'privacy'), ('end', 'tray'), \
-    ('end', 'keyboard-layout'), ('end', 'control-center')]}";
 const CAPSULE_SIDES: i32 = 2;
 const ICON_ROOM: i32 = 20;
 const DOT_ROOM: i32 = 14;
@@ -104,7 +100,9 @@ impl Panel {
     }
 
     fn with_dots() -> Self {
-        Self::start_in(Self::builder().setting(PANEL, "layouts", DOTS_LAYOUT))
+        Self::start_in(
+            Self::builder().config::<groups::Panel>(|panel| panel.layouts = dots_layout()),
+        )
     }
 
     fn start_with(settings: &[(&str, &str, &str)]) -> Self {
@@ -587,12 +585,29 @@ impl Panel {
             > 3 * 150
     }
 
-    fn hidden_tray_items(&self) -> String {
-        let mut command = self.session.command("gsettings");
-        command.args(["get", "org.meridian.panel", "hidden-tray-items"]);
-        let output = command.output().expect("gsettings runs");
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    fn hidden_tray_items(&self) -> Vec<String> {
+        self.session
+            .config()
+            .get::<groups::Panel>()
+            .hidden_tray_items
     }
+
+    fn change_panel(&self, change: impl FnOnce(&mut groups::Panel)) {
+        (self.session.config().update(change)).expect("the panel's settings written");
+    }
+}
+
+fn dots_layout() -> BTreeMap<String, Vec<(String, String)>> {
+    groups::Panel::laid_out(&[
+        ("start", "search"),
+        ("start", "workspace-dots"),
+        ("start", "window"),
+        ("center", "clock"),
+        ("center", "privacy"),
+        ("end", "tray"),
+        ("end", "keyboard-layout"),
+        ("end", "control-center"),
+    ])
 }
 
 fn length((start, end): (i32, i32)) -> i32 {
@@ -612,10 +627,11 @@ fn windows_fill_the_room_below_it() {
 
 #[test]
 fn floating_it_takes_room_down_to_its_islands() {
-    let panel = Panel::start_with(&[
-        ("org/meridian/panel", "style", "'floating'"),
-        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Floating)
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    );
     let top = panel.usable_top();
     let middle = panel.session.compositor().outputs()[0].width / 2;
     let image = panel.screenshot();
@@ -649,11 +665,9 @@ fn quit_closes_every_window_of_the_focused_app() {
 
 #[test]
 fn quit_in_the_window_menu_closes_the_app_it_names() {
-    let panel = Panel::start_with(&[(
-        PANEL,
-        "layouts",
-        "{'': [('start', 'window'), ('end', 'control-center')]}",
-    )]);
+    let panel = Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[("start", "window"), ("end", "control-center")]);
+    }));
     let compositor = panel.session.compositor();
     let (_stray, stray) = panel.open("stray", 1);
     let (_alpha, alpha) = panel.open(ALPHA, 2);
@@ -794,14 +808,22 @@ fn the_magnifier_first_on_the_bar_opens_search_and_closes_it() {
 
 #[test]
 fn a_space_keeps_what_comes_after_it_that_far_in() {
-    let panel = Panel::start_with(&[
-        (
-            PANEL,
-            "layouts",
-            "{'': [('start', 'space'), ('start', 'search'), ('end', 'control-center')]}",
-        ),
-        (PANEL, "applet-settings", "{'space': {'width': <100>}}"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .config::<groups::Panel>(|panel| {
+                panel.layouts = groups::Panel::laid_out(&[
+                    ("start", "space"),
+                    ("start", "search"),
+                    ("end", "control-center"),
+                ]);
+            })
+            .config::<groups::Panel>(|panel| {
+                panel.applet_settings = BTreeMap::from([(
+                    "space".to_owned(),
+                    BTreeMap::from([("width".to_owned(), AppletValue::Number(100))]),
+                )]);
+            }),
+    );
     let compositor = panel.session.compositor();
     let y = panel.usable_top() / 2;
     compositor.click(118, y);
@@ -811,14 +833,19 @@ fn a_space_keeps_what_comes_after_it_that_far_in() {
     compositor.tap("Escape");
     wait_until("Search to close", || !search_shown(&panel));
     let width = compositor.outputs()[0].width;
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "applet-settings",
-        "{'space': {'width': <25>, 'unit': <'percent'>}}",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.applet_settings = BTreeMap::from([(
+                "space".to_owned(),
+                BTreeMap::from([
+                    ("width".to_owned(), AppletValue::Number(25)),
+                    ("unit".to_owned(), AppletValue::Text("percent".to_owned())),
+                ]),
+            )]);
+        })
+        .expect("the panel's settings written");
     compositor.settle();
     compositor.click(width / 4 + 18, y);
     wait_until("Search to open past a quarter of the display", || {
@@ -1000,7 +1027,7 @@ fn the_dots_are_of_the_workspaces_of_the_panel_s_display() {
     let panel = Panel::start_in(
         Panel::builder()
             .outputs(2)
-            .setting(PANEL, "layouts", DOTS_LAYOUT),
+            .config::<groups::Panel>(|panel| panel.layouts = dots_layout()),
     );
     let compositor = panel.session.compositor();
     let [first, second] = <[_; 2]>::try_from(compositor.outputs()).expect("two displays");
@@ -1353,15 +1380,13 @@ fn a_file_held_on_a_workspace_dot_goes_to_that_workspace() {
         .expect("the thread's loop");
 }
 
-fn floating(style: &str) -> (Panel, Image) {
+fn floating(style: groups::EdgeStyle) -> (Panel, Image) {
     let panel = Panel::start_with(&[
         ("org/meridian/behaviour", "edge-tiling", "false"),
         ("org/gnome/desktop/interface", "color-scheme", "'default'"),
     ]);
     let solid = panel.usable_top();
-    let mut command = panel.session.command("gsettings");
-    command.args(["set", "org.meridian.panel", "style", style]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel.change_panel(|panel| panel.style = style);
     wait_until("the bar to float", || panel.usable_top() != solid);
     panel.session.compositor().settle();
     let image = panel.screenshot();
@@ -1374,20 +1399,20 @@ fn on_bar(image: &Image, x: i32, y: i32) -> bool {
 
 #[test]
 fn a_floating_bar_keeps_windows_as_far_below_as_it_floats() {
-    for style in ["floating", "floating-bar"] {
+    for style in [groups::EdgeStyle::Floating, groups::EdgeStyle::FloatingBar] {
         let (panel, image) = floating(style);
         // Across the left end, past its round corner.
         let bar: Vec<i32> = (0..panel.usable_top())
             .filter(|&y| on_bar(&image, 40, y))
             .collect();
         let (top, bottom) = (bar[0], bar[bar.len() - 1]);
-        assert_eq!(panel.usable_top() - bottom - 1, top, "{style}");
+        assert_eq!(panel.usable_top() - bottom - 1, top, "{style:?}");
     }
 }
 
 #[test]
 fn a_floating_bar_runs_whole_between_its_round_ends() {
-    let width = |style: &str| {
+    let width = |style| {
         let (panel, image) = floating(style);
         let (y, output) = (
             panel.usable_top() / 2,
@@ -1398,8 +1423,8 @@ fn a_floating_bar_runs_whole_between_its_round_ends() {
         let across = (0..output).filter(|&x| on_bar(&image, x, y)).count();
         (on_bar(&image, gap, y), across, output)
     };
-    let (islands_at_gap, _, _) = width("floating");
-    let (bar_at_gap, across, output) = width("floating-bar");
+    let (islands_at_gap, _, _) = width(groups::EdgeStyle::Floating);
+    let (bar_at_gap, across, output) = width(groups::EdgeStyle::FloatingBar);
     assert!(!islands_at_gap, "islands leave the wallpaper between them");
     assert!(bar_at_gap, "the bar runs on between its items");
     assert!(
@@ -1410,18 +1435,26 @@ fn a_floating_bar_runs_whole_between_its_round_ends() {
 
 #[test]
 fn a_space_splits_an_island_in_two() {
-    let panel = Panel::start_with(&[
-        ("org/meridian/behaviour", "edge-tiling", "false"),
-        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-        (PANEL, "style", "'floating'"),
-        (
-            PANEL,
-            "layouts",
-            "{'': [('start', 'search'), ('start', 'space'), ('start', 'search#2'), \
-             ('end', 'control-center')]}",
-        ),
-        (PANEL, "applet-settings", "{'space': {'width': <100>}}"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .setting("org/meridian/behaviour", "edge-tiling", "false")
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Floating)
+            .config::<groups::Panel>(|panel| {
+                panel.layouts = groups::Panel::laid_out(&[
+                    ("start", "search"),
+                    ("start", "space"),
+                    ("start", "search#2"),
+                    ("end", "control-center"),
+                ]);
+            })
+            .config::<groups::Panel>(|panel| {
+                panel.applet_settings = BTreeMap::from([(
+                    "space".to_owned(),
+                    BTreeMap::from([("width".to_owned(), AppletValue::Number(100))]),
+                )]);
+            }),
+    );
     panel.session.compositor().settle();
     let image = panel.screenshot();
     // Along the islands' tops, above what is on them.
@@ -1443,7 +1476,9 @@ fn a_space_splits_an_island_in_two() {
 
 #[test]
 fn a_button_lit_at_an_island_s_end_keeps_clear_of_its_edge() {
-    let panel = Panel::start_with(&[("org/meridian/panel", "style", "'floating'")]);
+    let panel = Panel::start_in(
+        Panel::builder().config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Floating),
+    );
     let compositor = panel.session.compositor();
     let y = panel.usable_top() / 2;
     compositor.move_pointer(400, 300);
@@ -1475,19 +1510,15 @@ fn a_button_lit_at_an_island_s_end_keeps_clear_of_its_edge() {
 fn a_bar_floating_no_more_is_as_tall_as_before() {
     let panel = Panel::start();
     let solid = panel.usable_top();
-    let set = |style: &str| {
-        let mut command = panel.session.command("gsettings");
-        command.args(["set", "org.meridian.panel", "style", style]);
-        assert!(command.status().expect("gsettings runs").success());
-    };
-    set("floating");
+    let set = |style| panel.change_panel(|panel| panel.style = style);
+    set(groups::EdgeStyle::Floating);
     wait_until("the bar to float", || panel.usable_top() != solid);
-    for style in ["solid", "scheme"] {
+    for style in [groups::EdgeStyle::Solid, groups::EdgeStyle::Scheme] {
         set(style);
-        wait_until(&format!("the bar {style} as tall as it was"), || {
+        wait_until(&format!("the bar {style:?} as tall as it was"), || {
             panel.usable_top() == solid
         });
-        set("floating");
+        set(groups::EdgeStyle::Floating);
         wait_until("the bar to float", || panel.usable_top() != solid);
     }
 }
@@ -1501,16 +1532,11 @@ fn the_bar_follows_the_style_or_is_the_colour_chosen() {
     );
     let light = panel.screenshot().pixel(x, y);
     assert!(light.iter().all(|&channel| channel > 200), "{light:?}");
-    let set = |key: &str, value: &str| {
-        let mut command = panel.session.command("gsettings");
-        command.args(["set", "org.meridian.panel", key, value]);
-        assert!(command.status().expect("gsettings runs").success());
-    };
-    set("style", "solid");
+    panel.change_panel(|panel| panel.style = groups::EdgeStyle::Solid);
     wait_until("the bar to turn black", || {
         panel.screenshot().pixel(x, y) == [0, 0, 0]
     });
-    set("solid-color", "#f6d32d");
+    panel.change_panel(|panel| panel.solid_color = "#f6d32d".to_owned());
     wait_until("the bar to turn yellow", || {
         panel.screenshot().pixel(x, y) == [0xf6, 0xd3, 0x2d]
     });
@@ -1518,7 +1544,10 @@ fn the_bar_follows_the_style_or_is_the_colour_chosen() {
 
 #[test]
 fn a_transparent_bar_is_drawn_dark_over_light_and_light_over_dark() {
-    let panel = Panel::start_with(&[(PANEL, "style", "'transparent'")]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Transparent),
+    );
     let (width, top) = (
         panel.session.compositor().outputs()[0].width,
         panel.usable_top(),
@@ -1554,7 +1583,9 @@ fn a_transparent_bar_is_drawn_dark_over_light_and_light_over_dark() {
 
 #[test]
 fn an_app_color_bar_runs_on_into_the_window_under_it() {
-    let panel = Panel::start_with(&[(PANEL, "style", "'app-color'")]);
+    let panel = Panel::start_in(
+        Panel::builder().config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::AppColor),
+    );
     let compositor = panel.session.compositor();
     let (width, top) = (compositor.outputs()[0].width, panel.usable_top());
     let wallpaper = panel.screenshot().pixel(width / 3, top + 40);
@@ -1575,11 +1606,12 @@ fn an_app_color_bar_runs_on_into_the_window_under_it() {
 
 #[test]
 fn a_mobile_display_s_bar_has_no_plate_whatever_the_style() {
-    let panel = Panel::start_with(&[
-        ("org/meridian/behaviour", "device-type", "'phone'"),
-        (PANEL, "style", "'solid'"),
-        (PANEL, "solid-color", "'#ff0000'"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Solid)
+            .config::<groups::Panel>(|panel| panel.solid_color = "#ff0000".to_owned()),
+    );
     let compositor = panel.session.compositor();
     let (width, top) = (compositor.outputs()[0].width, panel.usable_top());
     let wallpaper = panel.screenshot().pixel(width / 3, top + 40);
@@ -1595,10 +1627,11 @@ fn a_mobile_display_s_bar_has_no_plate_whatever_the_style() {
 
 #[test]
 fn a_banner_leaves_an_app_color_bar_the_window_s_colour() {
-    let panel = Panel::start_with(&[
-        ("org/meridian/behaviour", "device-type", "'phone'"),
-        (PANEL, "style", "'app-color'"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::AppColor),
+    );
     let compositor = panel.session.compositor();
     let (width, top) = (compositor.outputs()[0].width, panel.usable_top());
     let _window = Window::open(compositor, "under");
@@ -1644,12 +1677,13 @@ fn a_banner_leaves_an_app_color_bar_the_window_s_colour() {
 /// hangs from.
 #[test]
 fn an_attached_bar_hangs_from_the_edge_as_wide_as_set() {
-    let panel = Panel::start_with(&[
-        ("org/meridian/panel", "style", "'attached'"),
-        ("org/meridian/panel", "width", "50"),
-        ("org/meridian/behaviour", "tile-gap-outer", "8"),
-        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Attached)
+            .config::<groups::Panel>(|panel| panel.width = 50)
+            .setting("org/meridian/behaviour", "tile-gap-outer", "8")
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    );
     let width = panel.session.compositor().outputs()[0].width;
     let side = 8 + (width - 16) / 4;
     let (top, image) = (panel.usable_top(), panel.screenshot());
@@ -1672,22 +1706,23 @@ fn an_attached_bar_hangs_from_the_edge_as_wide_as_set() {
 
 #[test]
 fn a_bar_at_full_width_lines_up_with_tiled_windows() {
-    for style in ["floating-bar", "attached"] {
-        let panel = Panel::start_with(&[
-            ("org/meridian/panel", "style", &format!("'{style}'")),
-            ("org/meridian/behaviour", "tile-gap-outer", "20"),
-            ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-        ]);
+    for style in [groups::EdgeStyle::FloatingBar, groups::EdgeStyle::Attached] {
+        let panel = Panel::start_in(
+            Panel::builder()
+                .config::<groups::Panel>(move |panel| panel.style = style)
+                .setting("org/meridian/behaviour", "tile-gap-outer", "20")
+                .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+        );
         let width = panel.session.compositor().outputs()[0].width;
         let (top, image) = (panel.usable_top(), panel.screenshot());
         // Halfway down the bar, which may float clear of the edge.
         let rows: Vec<i32> = (0..top).filter(|&y| on_bar(&image, width / 3, y)).collect();
         let y = i32::midpoint(rows[0], rows[rows.len() - 1]);
         for (outside, inside) in [(17, 23), (width - 18, width - 24)] {
-            assert!(!on_bar(&image, outside, y), "{style} at {outside}");
-            assert!(on_bar(&image, inside, y), "{style} at {inside}");
+            assert!(!on_bar(&image, outside, y), "{style:?} at {outside}");
+            assert!(on_bar(&image, inside, y), "{style:?} at {inside}");
         }
-        if style == "attached" {
+        if style == groups::EdgeStyle::Attached {
             assert!(on_bar(&image, 17, 0), "curving out along the edge");
             assert!(!on_bar(&image, 4, 0), "short of the display's side");
         }
@@ -1696,31 +1731,33 @@ fn a_bar_at_full_width_lines_up_with_tiled_windows() {
 
 #[test]
 fn a_bar_keeps_in_from_the_sides_without_window_gaps() {
-    for style in ["floating-bar", "attached"] {
-        let panel = Panel::start_with(&[
-            ("org/meridian/panel", "style", &format!("'{style}'")),
-            ("org/meridian/behaviour", "window-gaps", "false"),
-            ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-        ]);
+    for style in [groups::EdgeStyle::FloatingBar, groups::EdgeStyle::Attached] {
+        let panel = Panel::start_in(
+            Panel::builder()
+                .config::<groups::Panel>(move |panel| panel.style = style)
+                .setting("org/meridian/behaviour", "window-gaps", "false")
+                .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+        );
         let width = panel.session.compositor().outputs()[0].width;
         let (top, image) = (panel.usable_top(), panel.screenshot());
         let rows: Vec<i32> = (0..top).filter(|&y| on_bar(&image, width / 3, y)).collect();
         let y = i32::midpoint(rows[0], rows[rows.len() - 1]);
         for (outside, inside) in [(2, 6), (width - 3, width - 7)] {
-            assert!(!on_bar(&image, outside, y), "{style} at {outside}");
-            assert!(on_bar(&image, inside, y), "{style} at {inside}");
+            assert!(!on_bar(&image, outside, y), "{style:?} at {outside}");
+            assert!(on_bar(&image, inside, y), "{style:?} at {inside}");
         }
     }
 }
 
 #[test]
 fn an_attached_bar_is_glass_flares_and_all() {
-    let panel = Panel::start_with(&[
-        ("org/meridian/appearance", "glass", "true"),
-        ("org/meridian/panel", "style", "'attached'"),
-        ("org/meridian/behaviour", "edge-tiling", "false"),
-        ("org/meridian/behaviour", "tile-gap-outer", "24"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .setting("org/meridian/appearance", "glass", "true")
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Attached)
+            .setting("org/meridian/behaviour", "edge-tiling", "false")
+            .setting("org/meridian/behaviour", "tile-gap-outer", "24"),
+    );
     let compositor = panel.session.compositor();
     let red_window = Window::open(compositor, "red");
     let red = compositor.wait_window("red");
@@ -1746,13 +1783,16 @@ fn an_attached_bar_is_glass_flares_and_all() {
 #[test]
 fn a_bar_set_narrower_than_its_applets_widens_to_hold_them() {
     const SHADOW: i32 = 12;
-    for style in ["'floating-bar'", "'attached'"] {
-        let panel = Panel::start_with(&[
-            (PANEL, "style", style),
-            (PANEL, "width", "30"),
-            ("org/gnome/desktop/interface", "clock-show-date", "true"),
-            ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-        ]);
+    for style in [groups::EdgeStyle::FloatingBar, groups::EdgeStyle::Attached] {
+        let panel = Panel::start_in(
+            Panel::builder()
+                .config::<groups::Panel>(move |panel| {
+                    panel.style = style;
+                    panel.width = 30;
+                })
+                .setting("org/gnome/desktop/interface", "clock-show-date", "true")
+                .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+        );
         let _window = Window::open(panel.session.compositor(), "a window with a long title");
         let width = panel.session.compositor().outputs()[0].width;
         wait_until("the window's title on the bar", || {
@@ -1778,11 +1818,12 @@ fn a_bar_set_narrower_than_its_applets_widens_to_hold_them() {
 
 #[test]
 fn a_bar_made_narrower_keeps_its_applets_inside_it() {
-    let panel = Panel::start_with(&[
-        (PANEL, "style", "'floating-bar'"),
-        (PANEL, "width", "100"),
-        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::FloatingBar)
+            .config::<groups::Panel>(|panel| panel.width = 100)
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    );
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
     let y = panel.usable_top() / 2;
@@ -1797,9 +1838,7 @@ fn a_bar_made_narrower_keeps_its_applets_inside_it() {
             .collect::<Vec<i32>>()
     };
     for step in (30..100).rev().step_by(5) {
-        let mut command = panel.session.command("gsettings");
-        command.args(["set", "org.meridian.panel", "width", &step.to_string()]);
-        assert!(command.status().expect("gsettings runs").success());
+        panel.change_panel(|panel| panel.width = step);
         let escaped = outside(&panel.screenshot());
         assert!(
             escaped.is_empty(),
@@ -1814,12 +1853,15 @@ fn a_bar_short_of_room_holds_what_leaves_it_on_a_card() {
     let panel = Panel::start_in(
         Panel::builder()
             .size(width, 640)
-            .setting(
-                PANEL,
-                "layouts",
-                "{'': [('start', 'search'), ('start', 'clock'), ('start', 'clock#2'), \
-                 ('start', 'clock#3'), ('end', 'control-center')]}",
-            )
+            .config::<groups::Panel>(|panel| {
+                panel.layouts = groups::Panel::laid_out(&[
+                    ("start", "search"),
+                    ("start", "clock"),
+                    ("start", "clock#2"),
+                    ("start", "clock#3"),
+                    ("end", "control-center"),
+                ]);
+            })
             .setting("org/gnome/desktop/interface", "clock-show-date", "true"),
     );
     let compositor = panel.session.compositor();
@@ -1882,14 +1924,13 @@ fn the_bar_places_the_applets_as_the_layout_has_them() {
     let panel = Panel::start();
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "layouts",
-        "{'': [('start', 'clock'), ('end', 'clock#2')]}",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.layouts = groups::Panel::laid_out(&[("start", "clock"), ("end", "clock#2")]);
+        })
+        .expect("the panel's settings written");
     for x in [40, width - 40] {
         wait_until(&format!("a calendar to open from {x}"), || {
             compositor.click(x, 16);
@@ -1912,18 +1953,23 @@ fn each_display_has_a_bar_of_its_own() {
     wait_until("a bar on the second display", || {
         compositor.output(&second.name).usable.y > second.y
     });
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "layouts",
-        &format!(
-            "{{'': [('start', 'clock'), ('end', 'control-center')], \
-             '{}': [('end', 'clock'), ('end', 'control-center')]}}",
-            second.name
-        ),
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel.change_panel(|panel| {
+        let placed = |lanes: &[(&str, &str)]| {
+            groups::Panel::laid_out(lanes)
+                .remove("")
+                .unwrap_or_default()
+        };
+        panel.layouts = BTreeMap::from([
+            (
+                String::new(),
+                placed(&[("start", "clock"), ("end", "control-center")]),
+            ),
+            (
+                second.name.clone(),
+                placed(&[("end", "clock"), ("end", "control-center")]),
+            ),
+        ]);
+    });
     // Whether a menu hangs from the bar at `x` along `output`.
     let menu = |output: &OutputInfo, x: i32| {
         let image = compositor.screenshot_of(&output.name);
@@ -1948,15 +1994,15 @@ fn each_display_has_a_bar_of_its_own() {
 }
 
 fn clock_beside_the_control_center() -> Panel {
-    Panel::start_with(&[
-        (
-            PANEL,
-            "layouts",
-            "{'': [('end', 'clock'), ('end', 'control-center')]}",
-        ),
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ])
+    Panel::start_in(
+        Panel::builder()
+            .config::<groups::Panel>(|panel| {
+                panel.layouts =
+                    groups::Panel::laid_out(&[("end", "clock"), ("end", "control-center")]);
+            })
+            .setting("org/gnome/desktop/interface", "enable-animations", "true")
+            .setting("org/meridian/appearance", "animation-speed", "0.25"),
+    )
 }
 
 fn widen_clock(panel: &Panel) {
@@ -2172,12 +2218,15 @@ fn a_button_hovered_on_glass_lights_up_as_much_as_without() {
 
 #[test]
 fn the_workspace_dots_hovered_on_glass_light_up_as_much_as_without() {
-    let panel = Panel::start_with(&[
-        ("org/meridian/appearance", "glass", "true"),
-        (PANEL, "style", "'floating'"),
-        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
-        (PANEL, "layouts", DOTS_LAYOUT),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .setting("org/meridian/appearance", "glass", "true")
+            .setting("org/gnome/desktop/interface", "color-scheme", "prefer-dark")
+            .config::<groups::Panel>(|panel| {
+                panel.style = groups::EdgeStyle::Floating;
+                panel.layouts = dots_layout();
+            }),
+    );
     wait_until("workspaces on the bar", || !panel.dots().is_empty());
     let first = panel.dots()[0];
     let lighter = hovered_lighter(&panel, first.0.midpoint(first.1), 20..220);
@@ -2185,11 +2234,12 @@ fn the_workspace_dots_hovered_on_glass_light_up_as_much_as_without() {
 }
 
 fn glass_panel() -> Panel {
-    Panel::start_with(&[
-        ("org/meridian/appearance", "glass", "true"),
-        ("org/meridian/panel", "style", "'floating'"),
-        ("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
-    ])
+    Panel::start_in(
+        Panel::builder()
+            .setting("org/meridian/appearance", "glass", "true")
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Floating)
+            .setting("org/gnome/desktop/interface", "color-scheme", "prefer-dark"),
+    )
 }
 
 fn hovered_lighter(panel: &Panel, x: i32, across: std::ops::Range<i32>) -> f64 {
@@ -2389,7 +2439,8 @@ fn a_tray_icon_s_app_brings_its_window_from_another_workspace() {
 
 #[test]
 fn the_bar_is_as_tall_as_set_and_its_buttons_with_it() {
-    let panel = Panel::start_with(&[("org/meridian/panel", "height", "56")]);
+    let panel =
+        Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| panel.height = 56));
     wait_until("the bar 56 high", || panel.usable_top() == 56);
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
@@ -2408,7 +2459,7 @@ fn a_phone_s_bar_is_as_tall_as_the_mobile_layout_sets() {
         command.args(["set", schema, key, value]);
         assert!(command.status().expect("gsettings runs").success());
     };
-    set("org.meridian.panel", "height", "56");
+    panel.change_panel(|panel| panel.height = 56);
     (panel.session.config())
         .update::<Mobile>(|mobile| mobile.bar_height = 48)
         .unwrap();
@@ -2439,14 +2490,13 @@ fn a_phone_s_bar_keeps_clear_of_its_corners_as_set() {
             .unwrap_or(200)
     };
     let kept = first_drawn();
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "layouts",
-        "{'': [('end', 'control-center')]}",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.layouts = groups::Panel::laid_out(&[("end", "control-center")]);
+        })
+        .expect("the panel's settings written");
     (panel.session.config())
         .update::<Mobile>(|mobile| mobile.side_room = 0)
         .unwrap();
@@ -2560,7 +2610,10 @@ fn a_tray_icon_goes_behind_the_chevron_and_back() {
     });
     // Owned by this test client independently of the icon name.
     let kept = panel.hidden_tray_items();
-    assert!(kept.starts_with("['") && !kept.contains(TRAY_ID), "{kept}");
+    assert!(
+        kept.len() == 1 && !kept.iter().any(|item| item == TRAY_ID),
+        "{kept:?}"
+    );
 
     // The chevron takes about the room the icon had.
     compositor.click(x, y);
@@ -2592,7 +2645,7 @@ fn a_tray_icon_goes_behind_the_chevron_and_back() {
     wait_until("the icon back in the bar", || {
         panel.red_icon(bar.clone()).is_some()
     });
-    assert_eq!(panel.hidden_tray_items(), "@as []");
+    assert!(panel.hidden_tray_items().is_empty());
 }
 
 #[test]
@@ -2647,14 +2700,15 @@ fn layout_name(panel: &Panel) -> Vec<(i32, i32)> {
 }
 
 fn with_two_layouts() -> Panel {
-    let panel = Panel::start_with(&[
-        (
-            "org/gnome/desktop/input-sources",
-            "sources",
-            "[('xkb', 'us'), ('xkb', 'ru')]",
-        ),
-        ("org/meridian/panel", "style", "'solid'"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .setting(
+                "org/gnome/desktop/input-sources",
+                "sources",
+                "[('xkb', 'us'), ('xkb', 'ru')]",
+            )
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Solid),
+    );
     wait_until("the keyboard layout on the bar", || {
         !layout_name(&panel).is_empty()
     });
@@ -2754,7 +2808,7 @@ fn over_a_mobile_display_a_tray_icon_goes_behind_the_chevron_and_back() {
     wait_until("its menu read", || !app.calls_to("GetLayout").is_empty());
     let hide = panel.last_page_line();
     compositor.click(120, hide);
-    wait_until("the icon hidden", || panel.hidden_tray_items() != "@as []");
+    wait_until("the icon hidden", || !panel.hidden_tray_items().is_empty());
     compositor.settle();
     assert!(panel.center_whole(), "the Control Center closed");
     assert!(panel.bottom_icon().is_none(), "the icon still shows");
@@ -2784,7 +2838,7 @@ fn over_a_mobile_display_a_tray_icon_goes_behind_the_chevron_and_back() {
     });
     let show = panel.last_page_line();
     compositor.click(120, show);
-    wait_until("the icon back", || panel.hidden_tray_items() == "@as []");
+    wait_until("the icon back", || panel.hidden_tray_items().is_empty());
     wait_until("the icon at the bottom again", || {
         panel.bottom_icon().is_some()
     });
@@ -2899,14 +2953,13 @@ fn keyboard_toggle(panel: &Panel) -> Option<(i32, i32)> {
 
 #[test]
 fn the_on_screen_keyboard_toggle_shows_while_there_are_keys_and_brings_them_up_and_down() {
-    let panel = Panel::start_with(&[
-        (
-            "org/meridian/panel",
-            "layouts",
-            "{'': [('start', 'on-screen-keyboard')]}",
-        ),
-        ("org/meridian/panel", "style", "'solid'"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .config::<groups::Panel>(|panel| {
+                panel.layouts = groups::Panel::laid_out(&[("start", "on-screen-keyboard")]);
+            })
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Solid),
+    );
     let compositor = panel.session.compositor();
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(keyboard_toggle(&panel), None, "shown with no keys");
@@ -3032,11 +3085,13 @@ fn warned_at(image: &Image, points: impl IntoIterator<Item = (i32, i32)>) -> boo
 
 #[test]
 fn without_privacy_on_the_bar_the_control_center_button_shows_what_apps_do() {
-    let panel = Panel::start_in(Panel::builder().setting(
-        PANEL,
-        "layouts",
-        "{'': [('start', 'search'), ('center', 'clock'), ('end', 'control-center')]}",
-    ));
+    let panel = Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[
+            ("start", "search"),
+            ("center", "clock"),
+            ("end", "control-center"),
+        ]);
+    }));
     let daemon = privacy(&panel);
     std::thread::sleep(Duration::from_millis(500));
     let at_end = || {
@@ -3228,14 +3283,11 @@ fn a_city_kept_has_its_time_under_the_month() {
     panel.click_clock();
     let bare = panel.calendar_bottom();
     panel.click_clock();
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "world-clocks",
-        "['Asia/Tokyo']",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| panel.world_clocks = vec!["Asia/Tokyo".to_owned()])
+        .expect("the panel's settings written");
     panel.click_clock();
     wait_until("Tokyo's time to show", || {
         panel.calendar_bottom() > bare + 30
@@ -3344,19 +3396,21 @@ fn put_applet(session: &Session, name: &str, script: &str) -> PathBuf {
 
 fn with_applet(name: &str, script: &str) -> (Panel, PathBuf) {
     Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                &format!("{{'': [('start', 'someone/{name}')]}}"),
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                &format!("{{'someone/{name}': ('local', '')}}"),
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone(name)),
         |session| put_applet(session, name, script),
     )
+}
+
+fn applet_alone(name: &str) -> impl FnOnce(&mut groups::Panel) + 'static {
+    let instance = format!("someone/{name}");
+    move |panel| {
+        panel.layouts = groups::Panel::laid_out(&[("start", &instance)]);
+        let local = groups::EnabledApplet {
+            source: "local".to_owned(),
+            commit: String::new(),
+        };
+        panel.enabled_applets = BTreeMap::from([(instance, local)]);
+    }
 }
 
 fn read(path: &std::path::Path) -> String {
@@ -3663,17 +3717,7 @@ fn browser(session: &Session) -> PathBuf {
 
 fn with_applet_and_browser(name: &str, script: &str) -> (Panel, PathBuf) {
     Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                &format!("{{'': [('start', 'someone/{name}')]}}"),
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                &format!("{{'someone/{name}': ('local', '')}}"),
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone(name)),
         |session| {
             put_applet(session, name, script);
             browser(session)
@@ -3729,17 +3773,7 @@ fn an_applet_menu_item_opens_its_uri() {
 #[test]
 fn an_applet_card_opens_its_settings() {
     let (panel, opened) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/set')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/set': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("set")),
         |session| {
             put_applet(
                 session,
@@ -3916,21 +3950,13 @@ fn an_applet_is_told_its_secret_setting() {
     let kept = std::sync::Arc::clone(&secret);
     let (panel, (folder, _keyring)) = Panel::start_beside(
         Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/secret')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/secret': ('local', '')}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "applet-settings",
-                "{'someone/secret': {'token': <'kept 1'>}}",
-            ),
+            .config::<groups::Panel>(applet_alone("secret"))
+            .config::<groups::Panel>(|panel| {
+                panel.applet_settings = BTreeMap::from([(
+                    "someone/secret".to_owned(),
+                    BTreeMap::from([("token".to_owned(), AppletValue::Text("kept 1".to_owned()))]),
+                )]);
+            }),
         |session| {
             let keyring = keyring(session, "someone/secret", "token", kept);
             let folder = put_applet(
@@ -3952,14 +3978,16 @@ fn an_applet_is_told_its_secret_setting() {
     assert!(first.contains("\"token\":\"s3cret\""), "first told {first}");
     assert!(!heard.contains("kept 1"));
     "n3w".clone_into(&mut secret.lock().expect("the secret"));
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "applet-settings",
-        "{'someone/secret': {'token': <'kept 2'>}}",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.applet_settings = BTreeMap::from([(
+                "someone/secret".to_owned(),
+                BTreeMap::from([("token".to_owned(), AppletValue::Text("kept 2".to_owned()))]),
+            )]);
+        })
+        .expect("the panel's settings written");
     wait_until("told the secret kept anew", || {
         read(&events).contains("\"token\":\"n3w\"")
     });
@@ -4000,17 +4028,7 @@ const SYSTEMD_XML: &str = r#"<node><interface name="org.freedesktop.systemd1.Man
 #[test]
 fn an_applet_runs_in_a_scope_killed_with_it() {
     let (panel, (folder, systemd)) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/scoped')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/scoped': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("scoped")),
         |session| {
             let starts = session.directory().join("starts");
             let run = session.directory().join("bin/systemd-run");
@@ -4079,35 +4097,30 @@ fn an_applet_runs_in_a_scope_killed_with_it() {
         );
     }
     assert!(!killed(&second));
-    let mut command = panel.session.command("gsettings");
-    command.args(["set", "org.meridian.panel", "layouts", "{'': []}"]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| panel.layouts = groups::Panel::laid_out(&[]))
+        .expect("the panel's settings written");
     wait_until("the second scope killed", || killed(&second));
 }
 
 #[test]
 fn applets_placed_together_start_apart() {
     let names = ["first", "second", "third"];
-    let placed: Vec<String> = names
-        .iter()
-        .map(|name| format!("('start', 'someone/{name}')"))
-        .collect();
-    let enabled: Vec<String> = names
-        .iter()
-        .map(|name| format!("'someone/{name}': ('local', '')"))
-        .collect();
     let (_panel, starts) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                &format!("{{'': [{}]}}", placed.join(", ")),
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                &format!("{{{}}}", enabled.join(", ")),
-            ),
+        Panel::builder().config::<groups::Panel>(move |panel| {
+            for name in names {
+                let instance = format!("someone/{name}");
+                (panel.layouts.entry(String::new()).or_default())
+                    .push(("start".to_owned(), instance.clone()));
+                let local = groups::EnabledApplet {
+                    source: "local".to_owned(),
+                    commit: String::new(),
+                };
+                panel.enabled_applets.insert(instance, local);
+            }
+        }),
         |session| {
             let starts = session.directory().join("starts");
             for name in names {
@@ -4138,16 +4151,21 @@ fn applets_placed_together_start_apart() {
 fn an_applet_shared_by_its_instances_runs_once() {
     let (panel, folder) = Panel::start_beside(
         Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/twin'), ('end', 'someone/twin#2')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/twin': ('local', '')}",
-            ),
+            .config::<groups::Panel>(|panel| {
+                panel.layouts = groups::Panel::laid_out(&[
+                    ("start", "someone/twin"),
+                    ("end", "someone/twin#2"),
+                ]);
+            })
+            .config::<groups::Panel>(|panel| {
+                panel.enabled_applets = BTreeMap::from([(
+                    "someone/twin".to_owned(),
+                    groups::EnabledApplet {
+                        source: "local".to_owned(),
+                        commit: String::new(),
+                    },
+                )]);
+            }),
         |session| {
             let folder = put_applet(
                 session,
@@ -4183,14 +4201,13 @@ fn an_applet_shared_by_its_instances_runs_once() {
         read(&events).contains("{\"button\":3,\"event\":\"click\",\"instance\":\"someone/twin\"}")
     });
     assert!(panel.menu_top(30).is_none());
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "layouts",
-        "{'': [('start', 'someone/twin')]}",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.layouts = groups::Panel::laid_out(&[("start", "someone/twin")]);
+        })
+        .expect("the panel's settings written");
     wait_until("the second taken away", || {
         read(&events).contains("{\"event\":\"removed\",\"instance\":\"someone/twin#2\"}")
     });
@@ -4201,16 +4218,30 @@ fn an_applet_shared_by_its_instances_runs_once() {
 fn an_applet_for_the_second_protocol_is_told_what_the_shell_does() {
     let (_panel, folder) = Panel::start_beside(
         Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/second'), ('start', 'someone/first')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/second': ('local', ''), 'someone/first': ('local', '')}",
-            ),
+            .config::<groups::Panel>(|panel| {
+                panel.layouts = groups::Panel::laid_out(&[
+                    ("start", "someone/second"),
+                    ("start", "someone/first"),
+                ]);
+            })
+            .config::<groups::Panel>(|panel| {
+                panel.enabled_applets = BTreeMap::from([
+                    (
+                        "someone/second".to_owned(),
+                        groups::EnabledApplet {
+                            source: "local".to_owned(),
+                            commit: String::new(),
+                        },
+                    ),
+                    (
+                        "someone/first".to_owned(),
+                        groups::EnabledApplet {
+                            source: "local".to_owned(),
+                            commit: String::new(),
+                        },
+                    ),
+                ]);
+            }),
         |session| {
             let script = "while read -r line; do echo \"$line\" >> events; done\n";
             put_applet(session, "first", script);
@@ -4241,17 +4272,7 @@ fn an_applet_for_the_second_protocol_is_told_what_the_shell_does() {
 #[test]
 fn an_applet_for_the_second_protocol_hears_the_session() {
     let (panel, folder) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/awake')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/awake': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("awake")),
         |session| {
             let folder = put_applet(
                 session,
@@ -4283,17 +4304,7 @@ fn an_applet_for_the_second_protocol_hears_the_session() {
 #[test]
 fn an_applet_for_the_second_protocol_hears_its_panel_covered() {
     let (panel, folder) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/seen')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/seen': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("seen")),
         |session| {
             let folder = put_applet(
                 session,
@@ -4324,17 +4335,7 @@ fn an_applet_for_the_second_protocol_hears_its_panel_covered() {
 #[test]
 fn an_applet_for_the_second_protocol_hears_the_style() {
     let (panel, folder) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/styled')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/styled': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("styled")),
         |session| {
             let folder = put_applet(
                 session,
@@ -4387,17 +4388,7 @@ fn an_applet_that_keeps_ending_is_given_up_on() {
 #[test]
 fn a_broken_applet_comes_back_from_its_menu() {
     let (panel, folder) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/flaky')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/flaky': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("flaky")),
         |session| {
             let folder = put_applet(
                 session,
@@ -4449,17 +4440,7 @@ fn a_broken_applet_comes_back_from_its_menu() {
 #[test]
 fn an_applet_that_is_a_program_hears_its_settings() {
     let (panel, folder) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/units')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/units': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("units")),
         |session| {
             let folder = put_applet(
                 session,
@@ -4477,14 +4458,16 @@ fn an_applet_that_is_a_program_hears_its_settings() {
     wait_until("the default settings", || {
         read(&events).starts_with("{\"event\":\"settings\",\"settings\":{\"units\":\"metric\"}}")
     });
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "applet-settings",
-        "{'someone/units': {'units': <'imperial'>}}",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.applet_settings = BTreeMap::from([(
+                "someone/units".to_owned(),
+                BTreeMap::from([("units".to_owned(), AppletValue::Text("imperial".to_owned()))]),
+            )]);
+        })
+        .expect("the panel's settings written");
     wait_until("the settings as set", || {
         read(&events).contains("{\"event\":\"settings\",\"settings\":{\"units\":\"imperial\"}}")
     });
@@ -4493,17 +4476,7 @@ fn an_applet_that_is_a_program_hears_its_settings() {
 #[test]
 fn an_applet_that_reads_nothing_is_kept_only_so_many_lines() {
     let (panel, folder) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/deaf')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/deaf': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("deaf")),
         |session| {
             let folder = put_applet(session, "deaf", "exec python3 deaf.py\n");
             // Its standard input holds a page, so the shell keeps the rest.
@@ -4529,15 +4502,13 @@ fn an_applet_that_reads_nothing_is_kept_only_so_many_lines() {
         folder.join("ready").exists()
     });
     let note = |count: usize| {
-        let mut command = panel.session.command("gsettings");
         let value = format!("{count:02}").repeat(1000);
-        command.args([
-            "set",
-            "org.meridian.panel",
-            "applet-settings",
-            &format!("{{'someone/deaf': {{'note': <'{value}'>}}}}"),
-        ]);
-        assert!(command.status().expect("gsettings runs").success());
+        panel.change_panel(|panel| {
+            panel.applet_settings = BTreeMap::from([(
+                "someone/deaf".to_owned(),
+                BTreeMap::from([("note".to_owned(), AppletValue::Text(value))]),
+            )]);
+        });
     };
     for count in 1..=10 {
         note(count);
@@ -4583,21 +4554,27 @@ fn an_applet_from_a_repository_runs_at_the_commit_approved() {
     const SECOND: &str = "2222222222222222222222222222222222222222";
     let (panel, checkouts) = Panel::start_beside(
         Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/weather')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "applet-sources",
-                "{'weather': ('git', 'https://example.org/weather.git')}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                &format!("{{'someone/weather': ('weather', '{FIRST}')}}"),
-            ),
+            .config::<groups::Panel>(|panel| {
+                panel.layouts = groups::Panel::laid_out(&[("start", "someone/weather")]);
+            })
+            .config::<groups::Panel>(|panel| {
+                panel.applet_sources = BTreeMap::from([(
+                    "weather".to_owned(),
+                    groups::AppletSource {
+                        kind: groups::AppletSourceKind::Git,
+                        location: "https://example.org/weather.git".to_owned(),
+                    },
+                )]);
+            })
+            .config::<groups::Panel>(|panel| {
+                panel.enabled_applets = BTreeMap::from([(
+                    "someone/weather".to_owned(),
+                    groups::EnabledApplet {
+                        source: "weather".to_owned(),
+                        commit: FIRST.to_owned(),
+                    },
+                )]);
+            }),
         |session| {
             let checkouts = session.directory().join("state/meridian/applets/weather");
             checked_out(&checkouts.join(FIRST));
@@ -4609,14 +4586,19 @@ fn an_applet_from_a_repository_runs_at_the_commit_approved() {
     });
     // As Settings checks the next commit out, then moves the applet there.
     checked_out(&checkouts.join(SECOND));
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "enabled-applets",
-        &format!("{{'someone/weather': ('weather', '{SECOND}')}}"),
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.enabled_applets = BTreeMap::from([(
+                "someone/weather".to_owned(),
+                groups::EnabledApplet {
+                    source: "weather".to_owned(),
+                    commit: SECOND.to_owned(),
+                },
+            )]);
+        })
+        .expect("the panel's settings written");
     wait_until("the second commit run", || {
         checkouts.join(SECOND).join("ran").is_file()
     });
@@ -4641,16 +4623,18 @@ fn git(folder: &std::path::Path, args: &[&str]) -> String {
 fn an_applet_whose_checkout_is_gone_is_checked_out_again() {
     let (_panel, checkout) = Panel::start_beside(
         Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/weather')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "applet-sources",
-                "{'weather': ('git', 'https://example.org/weather.git')}",
-            ),
+            .config::<groups::Panel>(|panel| {
+                panel.layouts = groups::Panel::laid_out(&[("start", "someone/weather")]);
+            })
+            .config::<groups::Panel>(|panel| {
+                panel.applet_sources = BTreeMap::from([(
+                    "weather".to_owned(),
+                    groups::AppletSource {
+                        kind: groups::AppletSourceKind::Git,
+                        location: "https://example.org/weather.git".to_owned(),
+                    },
+                )]);
+            }),
         |session| {
             let origin = session.directory().join("origin");
             fs::create_dir_all(&origin).expect("the repository");
@@ -4681,14 +4665,18 @@ fn an_applet_whose_checkout_is_gone_is_checked_out_again() {
                     clone.to_str().expect("a path"),
                 ],
             );
-            let mut command = session.command("gsettings");
-            command.args([
-                "set",
-                "org.meridian.panel",
-                "enabled-applets",
-                &format!("{{'someone/weather': ('weather', '{commit}')}}"),
-            ]);
-            assert!(command.status().expect("gsettings runs").success());
+            session
+                .config()
+                .update(|panel: &mut groups::Panel| {
+                    panel.enabled_applets = BTreeMap::from([(
+                        "someone/weather".to_owned(),
+                        groups::EnabledApplet {
+                            source: "weather".to_owned(),
+                            commit: commit.clone(),
+                        },
+                    )]);
+                })
+                .expect("the panel's settings written");
             session
                 .directory()
                 .join("state/meridian/applets/weather")
@@ -4749,17 +4737,7 @@ fn an_applet_that_is_a_program_printing_other_lines_floods_no_log() {
 #[test]
 fn an_applet_that_is_a_program_shows_a_picture_as_its_icon() {
     let (panel, _) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/picture')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/picture': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("picture")),
         |session| {
             let picture = session.directory().join("red.png");
             meridian_testing::Image {
@@ -4794,17 +4772,7 @@ fn an_applet_that_is_a_program_shows_a_picture_as_its_icon() {
 #[test]
 fn an_applet_that_is_a_program_with_a_picture_shows_it_asks_for_attention() {
     let (panel, ()) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/urgent')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/urgent': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("urgent")),
         |session| {
             let picture = session.directory().join("red.png");
             meridian_testing::Image {
@@ -4839,17 +4807,7 @@ fn an_applet_that_is_a_program_with_a_picture_shows_it_asks_for_attention() {
 #[test]
 fn an_applet_that_is_a_program_shows_its_manifest_s_icon_until_it_names_one() {
     let (panel, ()) = Panel::start_beside(
-        Panel::builder()
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('start', 'someone/quiet')]}",
-            )
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/quiet': ('local', '')}",
-            ),
+        Panel::builder().config::<groups::Panel>(applet_alone("quiet")),
         |session| {
             let picture = session.directory().join("red.png");
             meridian_testing::Image {
@@ -4922,11 +4880,9 @@ fn an_applet_that_is_a_program_shows_a_gauge_under_its_icon() {
 
 #[test]
 fn a_toggle_on_sits_on_a_pill_in_the_accent() {
-    let panel = Panel::start_with(&[(
-        "org/meridian/panel",
-        "layouts",
-        "{'': [('start', 'keep-awake')]}",
-    )]);
+    let panel = Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[("start", "keep-awake")]);
+    }));
     let compositor = panel.session.compositor();
     let accent = |image: &Image| {
         (0..80)
@@ -5008,11 +4964,9 @@ fn the_clock_moves_aside_for_the_readings_it_would_cover() {
         Panel::builder()
             .size(500, 900)
             .setting("org/gnome/desktop/interface", "clock-show-date", "true")
-            .setting(
-                "org/meridian/panel",
-                "layouts",
-                "{'': [('center', 'clock')]}",
-            ),
+            .config::<groups::Panel>(|panel| {
+                panel.layouts = groups::Panel::laid_out(&[("center", "clock")]);
+            }),
     );
     let leftmost = || {
         let image = panel.screenshot();
@@ -5021,14 +4975,14 @@ fn the_clock_moves_aside_for_the_readings_it_would_cover() {
     };
     wait_until("the clock", || leftmost().is_some());
     let alone = leftmost().expect("the clock");
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "layouts",
-        "{'': [('center', 'clock'), ('end', 'system-monitor')]}",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.layouts =
+                groups::Panel::laid_out(&[("center", "clock"), ("end", "system-monitor")]);
+        })
+        .expect("the panel's settings written");
     wait_until("the clock moved aside", || {
         leftmost().is_some_and(|left| left < alone - 20)
     });
@@ -5036,11 +4990,9 @@ fn the_clock_moves_aside_for_the_readings_it_would_cover() {
 
 #[test]
 fn the_system_monitor_shows_its_readings_and_its_card() {
-    let panel = Panel::start_with(&[(
-        "org/meridian/panel",
-        "layouts",
-        "{'': [('end', 'system-monitor')]}",
-    )]);
+    let panel = Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[("end", "system-monitor")]);
+    }));
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
     let end = || {
@@ -5064,25 +5016,32 @@ fn the_system_monitor_shows_its_readings_and_its_card() {
         (width - 300..width).find(|&x| (0..30).any(|y| Panel::lit(&image, x, y)))
     };
     let labelled = start().expect("the readout");
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "applet-settings",
-        "{'system-monitor': {'labels': <false>}}",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.applet_settings = BTreeMap::from([(
+                "system-monitor".to_owned(),
+                BTreeMap::from([("labels".to_owned(), AppletValue::Switch(false))]),
+            )]);
+        })
+        .expect("the panel's settings written");
     wait_until("the names gone", || {
         start().is_some_and(|start| start > labelled + 40)
     });
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "applet-settings",
-        "{'system-monitor': {'shown-as': <'graphs'>}}",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.applet_settings = BTreeMap::from([(
+                "system-monitor".to_owned(),
+                BTreeMap::from([(
+                    "shown-as".to_owned(),
+                    AppletValue::Text("graphs".to_owned()),
+                )]),
+            )]);
+        })
+        .expect("the panel's settings written");
     wait_until("the graphs", || coloured(&end()));
     let x = (width - 300..width)
         .rev()
@@ -5098,11 +5057,9 @@ fn the_system_monitor_shows_its_readings_and_its_card() {
 
 #[test]
 fn now_playing_shows_what_plays_and_its_card() {
-    let panel = Panel::start_with(&[(
-        "org/meridian/panel",
-        "layouts",
-        "{'': [('end', 'now-playing')]}",
-    )]);
+    let panel = Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[("end", "now-playing")]);
+    }));
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
     let red = || {
@@ -5118,14 +5075,16 @@ fn now_playing_shows_what_plays_and_its_card() {
     };
     compositor.settle();
     assert!(!lit(), "a pill with nothing playing");
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.panel",
-        "applet-settings",
-        "{'now-playing': {'always-shown': <true>}}",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    panel
+        .session
+        .config()
+        .update(|panel: &mut groups::Panel| {
+            panel.applet_settings = BTreeMap::from([(
+                "now-playing".to_owned(),
+                BTreeMap::from([("always-shown".to_owned(), AppletValue::Switch(true))]),
+            )]);
+        })
+        .expect("the panel's settings written");
     wait_until("the pill shown while nothing plays", lit);
     let cover = panel.session.directory().join("cover.png");
     Image {
@@ -5155,11 +5114,9 @@ fn now_playing_shows_what_plays_and_its_card() {
 }
 
 fn now_playing_bar() -> (Panel, impl Fn(&Panel) -> bool) {
-    let panel = Panel::start_with(&[(
-        "org/meridian/panel",
-        "layouts",
-        "{'': [('end', 'now-playing')]}",
-    )]);
+    let panel = Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[("end", "now-playing")]);
+    }));
     let width = panel.session.compositor().outputs()[0].width;
     let lit = move |panel: &Panel| {
         let image = panel.screenshot();
@@ -5215,11 +5172,9 @@ fn now_playing_keeps_a_player_s_last_track_until_another_plays() {
 
 #[test]
 fn now_playing_s_card_keeps_its_size() {
-    let panel = Panel::start_with(&[(
-        "org/meridian/panel",
-        "layouts",
-        "{'': [('end', 'now-playing')]}",
-    )]);
+    let panel = Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[("end", "now-playing")]);
+    }));
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
     let song = Song {
@@ -5271,11 +5226,9 @@ fn now_playing_s_card_keeps_its_size() {
 
 #[test]
 fn do_not_disturb_on_the_bar_mutes_banners_and_shows_so() {
-    let panel = Panel::start_with(&[(
-        "org/meridian/panel",
-        "layouts",
-        "{'': [('end', 'do-not-disturb')]}",
-    )]);
+    let panel = Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[("end", "do-not-disturb")]);
+    }));
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
     let banners = || {
@@ -5315,11 +5268,9 @@ fn do_not_disturb_on_the_bar_mutes_banners_and_shows_so() {
 
 #[test]
 fn clipboard_on_the_bar_opens_the_history() {
-    let panel = Panel::start_with(&[(
-        "org/meridian/panel",
-        "layouts",
-        "{'': [('end', 'clipboard')]}",
-    )]);
+    let panel = Panel::start_in(Panel::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[("end", "clipboard")]);
+    }));
     let compositor = panel.session.compositor();
     let width = compositor.outputs()[0].width;
     let x = (width - 100..width)
@@ -5333,12 +5284,13 @@ fn clipboard_on_the_bar_opens_the_history() {
     wait_until("the history", || panel.card_top(x - 100).is_some());
 }
 
-fn casting(style: &str, glass: &str) -> (Panel, LayerInfo, Image) {
-    let panel = Panel::start_with(&[
-        ("org/meridian/appearance", "glass", glass),
-        ("org/meridian/panel", "style", &format!("'{style}'")),
-        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-    ]);
+fn casting(style: groups::EdgeStyle, glass: &str) -> (Panel, LayerInfo, Image) {
+    let panel = Panel::start_in(
+        Panel::builder()
+            .setting("org/meridian/appearance", "glass", glass)
+            .config::<groups::Panel>(move |panel| panel.style = style)
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    );
     let compositor = panel.session.compositor();
     let layer = || {
         compositor
@@ -5361,7 +5313,7 @@ fn a_bar_s_shadow_fades_out_inside_its_window() {
             .map(|&channel| u32::from(channel))
             .sum()
     };
-    for style in ["floating", "attached"] {
+    for style in [groups::EdgeStyle::Floating, groups::EdgeStyle::Attached] {
         let mut casts = Vec::new();
         for glass in ["true", "false"] {
             let (_panel, layer, image) = casting(style, glass);
@@ -5376,20 +5328,20 @@ fn a_bar_s_shadow_fades_out_inside_its_window() {
             let edge = column[layer.height as usize - 1];
             assert!(
                 edge.abs_diff(background) <= 3,
-                "{style}, glass {glass}: {column:?} down to {background}"
+                "{style:?}, glass {glass}: {column:?} down to {background}"
             );
             casts.push(column.iter().copied().min().unwrap_or(background));
         }
         assert!(
             casts.iter().all(|&darkest| darkest + 20 < 624),
-            "{style} casts {casts:?}"
+            "{style:?} casts {casts:?}"
         );
     }
 }
 
 #[test]
 fn clicks_under_a_bar_s_shadow_reach_the_window_there() {
-    let (panel, layer, _) = casting("floating", "false");
+    let (panel, layer, _) = casting(groups::EdgeStyle::Floating, "false");
     let compositor = panel.session.compositor();
     let window = Window::open(compositor, "under");
     let under = compositor.wait_window("under");

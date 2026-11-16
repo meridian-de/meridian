@@ -7,10 +7,12 @@ use meridian_toolkit::{Widget, WidgetInput};
 use std::collections::HashMap;
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{Sender, View, list_row, radio, section, sections, switch_row};
 
 use crate::{
+    config,
     rows::{Choice, choices, describe_seconds, follow, installed_settings, property_row, switch},
     window::{Message as Shown, Page, Ui},
 };
@@ -87,7 +89,6 @@ struct Power {
     session: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
     interface: Option<gio::Settings>,
-    panel: Option<gio::Settings>,
     profiles: Option<gio::DBusProxy>,
     offered: Vec<String>,
     active: Option<String>,
@@ -105,7 +106,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         session: installed_settings(sender, "org.gnome.desktop.session"),
         behaviour: installed_settings(sender, "org.meridian.behaviour"),
         interface: installed_settings(sender, "org.gnome.desktop.interface"),
-        panel: installed_settings(sender, "org.meridian.panel"),
         profiles: None,
         offered: Vec::new(),
         active: None,
@@ -327,19 +327,22 @@ impl Power {
                 gettext("Show Battery Percentage"),
                 gettext("In the top bar"),
             ));
-            if interface.boolean("show-battery-percentage")
-                && let Some(panel) = &self.panel
-            {
-                rows.push(choices(
-                    panel,
+            if interface.boolean("show-battery-percentage") {
+                rows.push(config::choices::<groups::Panel, _>(
+                    |panel| &mut panel.battery_percentage_place,
                     "battery-percentage-place",
                     gettext("Percentage"),
                     "",
                     vec![
-                        Choice::new("beside", gettext("Beside the Battery")),
-                        Choice::new("inside", gettext("Inside the Battery")),
+                        (
+                            groups::BatteryPercentagePlace::Beside,
+                            gettext("Beside the Battery"),
+                        ),
+                        (
+                            groups::BatteryPercentagePlace::Inside,
+                            gettext("Inside the Battery"),
+                        ),
                     ],
-                    None,
                 ));
             }
         }

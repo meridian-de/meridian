@@ -34,20 +34,15 @@ impl Bars {
             return String::new();
         };
         let format = self.clock_format(dated, self.twelve_hour());
-        let zone = self
-            .settings
-            .as_ref()
-            .and_then(|settings| {
-                meridian_applets::settings::values(
-                    settings,
-                    instance,
-                    &meridian_applets::settings::built_in("clock"),
-                )
-                .into_iter()
-                .next()
-            })
-            .and_then(|(_, zone)| zone.str().map(str::to_owned))
-            .filter(|zone| !zone.is_empty());
+        let zone = meridian_applets::settings::values(
+            &Self::panel(),
+            instance,
+            &meridian_applets::settings::built_in("clock"),
+        )
+        .into_iter()
+        .next()
+        .and_then(|(_, zone)| zone.str().map(str::to_owned))
+        .filter(|zone| !zone.is_empty());
         let here = || now.format(&format).map(String::from).unwrap_or_default();
         let Some(zone) = zone else {
             return here();

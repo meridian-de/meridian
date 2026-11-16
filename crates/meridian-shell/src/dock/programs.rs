@@ -2,12 +2,13 @@
 //! menu and the card the program describes.
 
 use meridian_applets::BuiltIn;
+use meridian_config::groups;
 use meridian_toolkit::View;
 
 use super::{Message, PROGRAM_KEY, Row, items::Item};
 use crate::{
     apps::Face,
-    motion,
+    config,
     program::{self, Applet, Event, Popup, Program},
 };
 
@@ -30,7 +31,7 @@ pub(super) struct Shown {
 impl Row {
     pub(super) fn follow_programs(&mut self, placed: &[String]) {
         let enabled = self.enabled.clone();
-        let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
+        let panel = config::get::<groups::Panel>();
         let mut running = std::mem::take(&mut self.programs);
         for instance in placed {
             let kind = meridian_applets::kind(instance);
@@ -49,16 +50,11 @@ impl Row {
                 self.programs.insert(instance.clone(), applet);
                 continue;
             }
-            let settings = panel.as_ref().map_or_else(
-                || serde_json::json!({}),
-                |panel| {
-                    meridian_applets::settings::json(&meridian_applets::settings::values(
-                        panel,
-                        instance,
-                        &manifest.settings,
-                    ))
-                },
-            );
+            let settings = meridian_applets::settings::json(&meridian_applets::settings::values(
+                &panel,
+                instance,
+                &manifest.settings,
+            ));
             let program = Program::start(manifest, instance, "dock", settings);
             program.set_visible(!self.covered);
             let key = format!("{PROGRAM_KEY}{instance}");
@@ -73,7 +69,7 @@ impl Row {
         self.programs.contains_key(instance)
     }
 
-    pub(super) fn programs_take_settings(&self, panel: &gio::Settings) {
+    pub(super) fn programs_take_settings(&self, panel: &groups::Panel) {
         for applet in self.programs.values() {
             applet.program().take_settings(panel);
         }

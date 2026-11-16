@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     apps::{self, Face},
-    motion,
+    config,
     wayland::Window,
 };
 
@@ -258,9 +258,7 @@ impl Row {
     }
 
     fn space_width(&self, instance: &str) -> f32 {
-        motion::settings_if_installed(meridian_applets::PANEL_SCHEMA).map_or(0.0, |panel| {
-            meridian_applets::settings::SpaceWidth::of(&panel, instance).along(self.length())
-        })
+        meridian_applets::settings::SpaceWidth::of(&config::get(), instance).along(self.length())
     }
 
     pub(super) fn closed(&mut self, key: &str) {

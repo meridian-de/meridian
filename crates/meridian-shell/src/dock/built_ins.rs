@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{View, WidgetLayout, empty, style::Style};
 
@@ -12,7 +13,7 @@ use super::{
     items::{Item, Kind},
 };
 use crate::{
-    motion,
+    config,
     now_playing::{self, Look, Playback, Size},
     program::applet_card,
     system_monitor::{self, Choice},
@@ -40,27 +41,17 @@ fn instance_of(key: &str) -> &str {
 
 impl Row {
     pub(super) fn follow_built_ins(&mut self, placed: &[String]) {
-        let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
+        let panel = config::get::<groups::Panel>();
         let of = |built_in| {
             placed
                 .iter()
                 .filter(move |instance| BuiltIn::of(instance) == Some(built_in))
         };
         self.monitors = of(BuiltIn::Monitor)
-            .map(|instance| {
-                (
-                    instance.clone(),
-                    Choice::for_instance(panel.as_ref(), instance),
-                )
-            })
+            .map(|instance| (instance.clone(), Choice::for_instance(&panel, instance)))
             .collect::<HashMap<_, _>>();
         self.looks = of(BuiltIn::NowPlaying)
-            .map(|instance| {
-                (
-                    instance.clone(),
-                    Look::for_instance(panel.as_ref(), instance),
-                )
-            })
+            .map(|instance| (instance.clone(), Look::for_instance(&panel, instance)))
             .collect();
         if self.monitors.is_empty() {
             self.readings = None;

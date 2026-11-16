@@ -10,6 +10,7 @@ use meridian_applets::{
     program,
     sources::{self, Commit, FileKind, Kind, Source, SourceError, Update},
 };
+use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f, ngettext_f};
 use meridian_toolkit::{
     Answer, Sender, Side, View, Widget, WidgetLayout, card_list, icon, list_row, popover_menu,
@@ -18,6 +19,7 @@ use meridian_toolkit::{
 
 use crate::{
     applets::{self, flat_button},
+    config,
     rows::row_button,
     window::{Asked, Message as Shown, Reply, Ui},
 };
@@ -43,15 +45,13 @@ pub enum Message {
 
 pub struct Sources {
     sender: Sender<Shown>,
-    panel: gio::Settings,
     fetching: Vec<String>,
 }
 
 impl Sources {
-    pub fn new(sender: &Sender<Shown>, panel: &gio::Settings) -> Self {
+    pub fn new(sender: &Sender<Shown>) -> Self {
         Self {
             sender: sender.clone(),
-            panel: panel.clone(),
             fetching: Vec::new(),
         }
     }
@@ -95,27 +95,7 @@ impl Sources {
                 ))));
             }
             Message::Added(url) | Message::AddUnencrypted(url) => self.add_repository(url),
-            Message::AddFolder => {
-                let (sender, panel) = (self.sender.clone(), self.panel.clone());
-                glib::spawn_future_local(async move {
-                    let chosen = files::open(files::Asked {
-                        title: &gettext("Add Folder"),
-                        folder: true,
-                        multiple: false,
-                        filters: &[],
-                    })
-                    .await;
-                    match chosen {
-                        Ok(paths) => {
-                            if let Some(path) = paths.first() {
-                                sources::add(&panel, Kind::Folder, &path.display().to_string());
-                                sender.send(Shown::Refresh);
-                            }
-                        }
-                        Err(error) => tracing::warn!("no folder chosen: {error}"),
-                    }
-                });
-            }
+            Message::AddFolder => self.add_folder(),
             Message::Fetching(name, fetching) => {
                 self.fetching.retain(|kept| kept != name);
                 if *fetching {
@@ -123,7 +103,7 @@ impl Sources {
                 }
             }
             Message::Update(name) => {
-                if let Some(source) = sources::sources(&self.panel)
+                if let Some(source) = sources::sources(&config::get())
                     .into_iter()
                     .find(|source| source.name == *name)
                 {
@@ -148,18 +128,47 @@ impl Sources {
                 ],
             )))),
             Message::RemoveNow(name) => {
-                let (sender, panel, name) = (self.sender.clone(), self.panel.clone(), name.clone());
+                let (sender, name) = (self.sender.clone(), name.clone());
                 glib::spawn_future_local(async move {
-                    sources::remove(&panel, &name).await;
+                    remove_source(&name).await;
                     looked_again(&sender);
                 });
             }
         }
     }
 
+    fn add_folder(&self) {
+        let sender = self.sender.clone();
+        glib::spawn_future_local(async move {
+            let chosen = files::open(files::Asked {
+                title: &gettext("Add Folder"),
+                folder: true,
+                multiple: false,
+                filters: &[],
+            })
+            .await;
+            match chosen {
+                Ok(paths) => {
+                    if let Some(path) = paths.first() {
+                        let location = path.display().to_string();
+                        config::change::<groups::Panel>(|panel| {
+                            sources::add(panel, Kind::Folder, &location);
+                        });
+                        sender.send(Shown::Refresh);
+                    }
+                }
+                Err(error) => tracing::warn!("no folder chosen: {error}"),
+            }
+        });
+    }
+
     fn add_repository(&self, url: &str) {
-        let source = sources::add(&self.panel, Kind::Git, url);
-        let (sender, panel, url) = (self.sender.clone(), self.panel.clone(), url.to_owned());
+        let mut added = None;
+        config::change::<groups::Panel>(|panel| added = Some(sources::add(panel, Kind::Git, url)));
+        let Some(source) = added else {
+            return;
+        };
+        let (sender, url) = (self.sender.clone(), url.to_owned());
         glib::spawn_future_local(async move {
             let folder = sources::clone_folder(&source.name);
             sender.send(Shown::Sources(Message::Fetching(source.name.clone(), true)));
@@ -172,7 +181,7 @@ impl Sources {
             )));
             looked_again(&sender);
             if let Err(error) = cloned {
-                sources::remove(&panel, &source.name).await;
+                remove_source(&source.name).await;
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
                     gettext("Could Not Add the Repository"),
                     error.to_string(),
@@ -182,14 +191,14 @@ impl Sources {
     }
 
     fn update_source(&self, source: Source) {
-        let (sender, panel) = (self.sender.clone(), self.panel.clone());
+        let sender = self.sender.clone();
         glib::spawn_future_local(async move {
             let folder = sources::clone_folder(&source.name);
             sender.send(Shown::Sources(Message::Fetching(source.name.clone(), true)));
             let fetched = if sources::head(&folder).is_some() {
                 match sources::fetch(&folder).await {
                     Ok(update) => match update.commits.first() {
-                        Some(newest) => left_out(&panel, &source.name, &folder, &newest.id)
+                        Some(newest) => left_out(&source.name, &folder, &newest.id)
                             .await
                             .map(|left| (update, left)),
                         None => Ok((update, Vec::new())),
@@ -247,11 +256,11 @@ impl Sources {
     }
 
     fn move_to(&self, name: &str, commit: &str) {
-        let (sender, panel) = (self.sender.clone(), self.panel.clone());
+        let sender = self.sender.clone();
         let (name, commit) = (name.to_owned(), commit.to_owned());
         glib::spawn_future_local(async move {
             let folder = sources::clone_folder(&name);
-            if let Err(error) = move_source(&panel, &name, &folder, &commit).await {
+            if let Err(error) = move_source(&name, &folder, &commit).await {
                 sender.send(Shown::Ask(Rc::new(Asked::failure(
                     gettext_f("Could Not Update “{source}”", &[("source", &name)]),
                     error.to_string(),
@@ -262,7 +271,7 @@ impl Sources {
     }
 
     pub fn group(&self, ui: &Ui) -> View<Shown> {
-        let rows: Vec<View<Shown>> = sources::sources(&self.panel)
+        let rows: Vec<View<Shown>> = sources::sources(&config::get())
             .into_iter()
             .map(|source| {
                 let fetching = self.fetching.contains(&source.name);
@@ -344,28 +353,23 @@ fn looked_again(sender: &Sender<Shown>) {
     }
 }
 
-async fn move_source(
-    panel: &gio::Settings,
-    name: &str,
-    folder: &Path,
-    commit: &str,
-) -> Result<(), SourceError> {
+async fn remove_source(name: &str) {
+    config::change::<groups::Panel>(|panel| sources::take_away(panel, name));
+    sources::delete_fetched(name).await;
+}
+
+async fn move_source(name: &str, folder: &Path, commit: &str) -> Result<(), SourceError> {
     sources::move_to(folder, commit).await?;
-    let enabled = (program::enabled(panel).values()).any(|(source, _)| source == name);
+    let enabled = (program::enabled(&config::get()).values()).any(|(source, _)| source == name);
     if enabled {
         sources::check_out(folder, commit, &sources::checkout_folder(name, commit)).await?;
     }
-    program::move_enabled(panel, name, commit);
+    config::change::<groups::Panel>(|panel| program::move_enabled(panel, name, commit));
     Ok(())
 }
 
-async fn left_out(
-    panel: &gio::Settings,
-    name: &str,
-    folder: &Path,
-    commit: &str,
-) -> Result<Vec<String>, SourceError> {
-    let enabled: Vec<(String, String)> = program::enabled(panel)
+async fn left_out(name: &str, folder: &Path, commit: &str) -> Result<Vec<String>, SourceError> {
+    let enabled: Vec<(String, String)> = program::enabled(&config::get())
         .into_iter()
         .filter(|(_, (source, _))| source == name)
         .map(|(id, (_, at))| (id, at))

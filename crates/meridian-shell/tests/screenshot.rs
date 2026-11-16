@@ -9,6 +9,7 @@ use std::{
 };
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_testing::{
     Client, Image, Service, Session, SessionBuilder, Window, WindowId, wait_until,
 };
@@ -959,11 +960,13 @@ fn a_selection_is_recorded_in_its_pixels_until_stopped_beside_the_clock() {
 
 #[test]
 fn the_record_applet_opens_the_tool_to_record_and_stops_the_recording() {
-    let shots = Shots::start_with(Session::builder().setting(
-        "org/meridian/panel",
-        "layouts",
-        "{'': [('center', 'clock'), ('center', 'privacy'), ('end', 'record')]}",
-    ));
+    let shots = Shots::start_with(Session::builder().config::<groups::Panel>(|panel| {
+        panel.layouts = groups::Panel::laid_out(&[
+            ("center", "clock"),
+            ("center", "privacy"),
+            ("end", "record"),
+        ]);
+    }));
     let compositor = shots.session.compositor();
     let width = compositor.outputs()[0].width;
     let applet = (width - 100..width)
@@ -1014,11 +1017,17 @@ fn the_record_applet_opens_the_tool_to_record_and_stops_the_recording() {
 #[test]
 fn a_recording_shows_on_a_bar_short_of_room() {
     let width = 400;
-    let shots = Shots::start_with(Session::builder().size(width, 640).setting(
-        "org/meridian/panel",
-        "layouts",
-        "{'': [('start', 'search'), ('start', 'clock'), ('start', 'clock#2'), \
-         ('start', 'clock#3'), ('start', 'record'), ('end', 'control-center')]}",
+    let shots = Shots::start_with(Session::builder().size(width, 640).config::<groups::Panel>(
+        |panel| {
+            panel.layouts = groups::Panel::laid_out(&[
+                ("start", "search"),
+                ("start", "clock"),
+                ("start", "clock#2"),
+                ("start", "clock#3"),
+                ("start", "record"),
+                ("end", "control-center"),
+            ]);
+        },
     ));
     let compositor = shots.session.compositor();
     compositor.chord(&["Control_L", "Shift_L", "Print"]);

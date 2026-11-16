@@ -1,5 +1,5 @@
 //! The bar across the top of each display, its applets in three lanes as
-//! the layout in `org.meridian.panel` places them: out of the box Search,
+//! the layout in the panel's settings places them: out of the box Search,
 //! the workspaces and the focused window, whose app's menu it opens, on the
 //! left; the clock in the middle, and beside it what apps listen to or
 //! watch; the tray, the keyboard layout and the Control Center on the
@@ -84,10 +84,10 @@ struct Listeners {
     wayland: ListenerId,
     apps: u64,
     settings: Vec<(gio::Settings, glib::SignalHandlerId)>,
-    _enabled: Option<Rc<Enabled>>,
+    _enabled: Rc<Enabled>,
     meridian: Vec<glib::JoinHandle<()>>,
     _recording: crate::screenshot::Following,
-    _mobile: config::Following,
+    _following: [config::Following; 2],
 }
 
 impl Bar {
@@ -176,8 +176,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
             settings.push((watched, handler));
         }
     };
-    let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
-    watch(panel.clone(), None, Message::Settings);
     watch(
         motion::settings_if_installed("org.gnome.desktop.interface"),
         None,
@@ -208,13 +206,9 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     );
     // Told only of keys read since connecting.
     meridian_device::of(device.as_ref());
-    let enabled = panel.as_ref().map(|panel| {
-        let told = sender.clone();
-        Enabled::new(panel, move || told.send(Message::Settings))
-    });
-    if let Some(enabled) = &enabled {
-        sender.send(Message::Enabled(Rc::clone(enabled)));
-    }
+    let told = sender.clone();
+    let enabled = Enabled::new(move || told.send(Message::Settings));
+    sender.send(Message::Enabled(Rc::clone(&enabled)));
     let told = sender.clone();
     let keyboard = session::follow_meridian(&["--state", "on-screen-keyboard"], move |event| {
         if event["event"] == "on-screen-keyboard" {
@@ -247,6 +241,8 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     privacy::follow(sender);
     let told = sender.clone();
     let mobile = config::follow::<groups::Mobile>(move |_| told.send(Message::Settings));
+    let told = sender.clone();
+    let panel = config::follow::<groups::Panel>(move |_| told.send(Message::Settings));
     Listeners {
         wayland,
         apps,
@@ -254,7 +250,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         _enabled: enabled,
         meridian: vec![keyboard, layouts, follow_home(sender)],
         _recording: recording,
-        _mobile: mobile,
+        _following: [mobile, panel],
     }
 }
 
@@ -335,7 +331,6 @@ struct Bars {
     sender: Sender<Message>,
     shell: Rc<Shell>,
     application: gio::Application,
-    settings: Option<KeptSettings>,
     interface: Option<KeptSettings>,
     notifications: Option<KeptSettings>,
     behaviour: Option<KeptSettings>,
@@ -391,8 +386,6 @@ impl Bars {
             sender,
             shell: Rc::clone(shell),
             application: application.clone(),
-            settings: motion::settings_if_installed(meridian_applets::PANEL_SCHEMA)
-                .map(KeptSettings::new),
             interface: motion::settings_if_installed("org.gnome.desktop.interface")
                 .map(KeptSettings::new),
             notifications: motion::settings_if_installed("org.gnome.desktop.notifications")
@@ -428,21 +421,8 @@ impl Bars {
         }
     }
 
-    fn string(&self, key: &str, fallback: &str) -> String {
-        self.settings
-            .as_ref()
-            .filter(|settings| settings.has_key(key))
-            .map_or_else(
-                || fallback.to_owned(),
-                |settings| settings.string(key).into(),
-            )
-    }
-
-    fn flag(&self, key: &str, fallback: bool) -> bool {
-        self.settings
-            .as_ref()
-            .filter(|settings| settings.has_key(key))
-            .map_or(fallback, |settings| settings.boolean(key))
+    fn panel() -> groups::Panel {
+        config::get()
     }
 
     fn program(&self, kind: &str) -> Option<meridian_applets::program::Manifest> {
@@ -456,10 +436,7 @@ impl Bars {
             let layout = if self.mobile_bar(&output.name) {
                 crate::mobile::bar_layout()
             } else {
-                self.settings.as_ref().map_or_else(
-                    || meridian_applets::default_layout(None),
-                    |settings| meridian_applets::layout(settings, &output.name),
-                )
+                meridian_applets::layout(&Self::panel(), &output.name)
             };
             let mut shown: Vec<Placement> = Vec::new();
             for placement in layout {
@@ -559,12 +536,12 @@ impl Bars {
                 .iter()
                 .filter(move |instance| meridian_applets::kind(instance) == kind)
         };
-        let settings = self.settings.as_deref();
+        let panel = Self::panel();
         self.monitors = of("system-monitor")
             .map(|instance| {
                 (
                     instance.clone(),
-                    system_monitor::Choice::for_instance(settings, instance),
+                    system_monitor::Choice::for_instance(&panel, instance),
                 )
             })
             .collect();
@@ -572,7 +549,7 @@ impl Bars {
             .map(|instance| {
                 (
                     instance.clone(),
-                    now_playing::Look::for_instance(settings, instance),
+                    now_playing::Look::for_instance(&panel, instance),
                 )
             })
             .collect();
@@ -609,16 +586,11 @@ impl Bars {
                 self.programs.insert(instance.clone(), applet);
                 continue;
             }
-            let settings = self.settings.as_ref().map_or_else(
-                || serde_json::json!({}),
-                |panel| {
-                    meridian_applets::settings::json(&meridian_applets::settings::values(
-                        panel,
-                        instance,
-                        &manifest.settings,
-                    ))
-                },
-            );
+            let settings = meridian_applets::settings::json(&meridian_applets::settings::values(
+                &Self::panel(),
+                instance,
+                &manifest.settings,
+            ));
             let program = program::Program::start(manifest, instance, "panel", settings);
             let told = instance.clone();
             let applet =
@@ -871,10 +843,9 @@ impl Component for Bars {
             | Message::Recorded
             | Message::Readings => {}
             Message::Settings => {
-                if let Some(settings) = &self.settings {
-                    for applet in self.programs.values() {
-                        applet.program().take_settings(settings);
-                    }
+                let panel = Self::panel();
+                for applet in self.programs.values() {
+                    applet.program().take_settings(&panel);
                 }
                 self.place();
             }

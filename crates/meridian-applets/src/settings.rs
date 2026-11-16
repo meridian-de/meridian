@@ -4,12 +4,9 @@
 
 use std::collections::HashMap;
 
-use gio::prelude::*;
-use glib::Variant;
+use glib::{Variant, prelude::*};
+use meridian_config::groups::{AppletValue, Panel};
 use meridian_i18n::gettext;
-
-/// The settings of every instance, by instance.
-pub const APPLET_SETTINGS: &str = "applet-settings";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
@@ -289,9 +286,9 @@ pub enum SpaceWidth {
 }
 
 impl SpaceWidth {
-    /// The width of the Space `instance`, as `settings` keep it.
-    pub fn of(settings: &gio::Settings, instance: &str) -> Self {
-        let values = values(settings, instance, &built_in("space"));
+    /// The width of the Space `instance`, as `panel` keeps it.
+    pub fn of(panel: &Panel, instance: &str) -> Self {
+        let values = values(panel, instance, &built_in("space"));
         let value = |key: &str| {
             values
                 .iter()
@@ -334,23 +331,38 @@ fn switch(key: &str, name: String, on: bool) -> Setting {
 }
 
 /// What `instance` keeps, by key.
-pub fn kept(settings: &gio::Settings, instance: &str) -> HashMap<String, Variant> {
-    settings
-        .value(APPLET_SETTINGS)
-        .get::<HashMap<String, HashMap<String, Variant>>>()
+pub fn kept(panel: &Panel, instance: &str) -> HashMap<String, Variant> {
+    panel
+        .applet_settings
+        .get(instance)
+        .map(|kept| {
+            kept.iter()
+                .map(|(key, value)| (key.clone(), variant_of(value)))
+                .collect()
+        })
         .unwrap_or_default()
-        .remove(instance)
-        .unwrap_or_default()
+}
+
+fn variant_of(value: &AppletValue) -> Variant {
+    match value {
+        AppletValue::Switch(on) => on.to_variant(),
+        AppletValue::Number(number) => number.to_variant(),
+        AppletValue::Text(text) => text.to_variant(),
+    }
+}
+
+fn value_of(value: &Variant) -> Option<AppletValue> {
+    value
+        .get::<bool>()
+        .map(AppletValue::Switch)
+        .or_else(|| value.get::<i32>().map(AppletValue::Number))
+        .or_else(|| value.get::<String>().map(AppletValue::Text))
 }
 
 /// The value of each of `specs` for `instance`: what it keeps where that is
 /// one the setting takes, else the default.
-pub fn values(
-    settings: &gio::Settings,
-    instance: &str,
-    specs: &[Setting],
-) -> Vec<(String, Variant)> {
-    let kept = kept(settings, instance);
+pub fn values(panel: &Panel, instance: &str, specs: &[Setting]) -> Vec<(String, Variant)> {
+    let kept = kept(panel, instance);
     specs
         .iter()
         .map(|spec| {
@@ -365,16 +377,9 @@ pub fn values(
 }
 
 /// The value of each setting of the built-in applet `instance` is of, as
-/// `panel` keeps them, or the defaults without it.
-pub fn built_in_values(panel: Option<&gio::Settings>, instance: &str) -> Vec<(String, Variant)> {
-    let specs = built_in(crate::kind(instance));
-    match panel {
-        Some(panel) => values(panel, instance, &specs),
-        None => specs
-            .into_iter()
-            .map(|spec| (spec.key, spec.default))
-            .collect(),
-    }
+/// `panel` keeps them.
+pub fn built_in_values(panel: &Panel, instance: &str) -> Vec<(String, Variant)> {
+    values(panel, instance, &built_in(crate::kind(instance)))
 }
 
 /// `values` as a program is told them, in JSON: strings, booleans and
@@ -402,25 +407,27 @@ pub fn find<'a>(values: &'a [(String, Variant)], key: &str) -> Option<&'a Varian
 }
 
 /// Keeps `value` as the setting `key` of `instance`.
-pub fn set(settings: &gio::Settings, instance: &str, key: &str, value: &Variant) {
-    change(settings, |all| {
-        all.entry(instance.to_owned())
-            .or_default()
-            .insert(key.to_owned(), value.clone());
-    });
+pub fn set(panel: &mut Panel, instance: &str, key: &str, value: &Variant) {
+    let Some(value) = value_of(value) else {
+        tracing::warn!("{instance} cannot keep {key} as {value}");
+        return;
+    };
+    panel
+        .applet_settings
+        .entry(instance.to_owned())
+        .or_default()
+        .insert(key.to_owned(), value);
 }
 
 /// Forgets what `instance` kept, its settings, its secrets and its
 /// folders, once it is no longer placed.
-pub fn forget(settings: &gio::Settings, instance: &str) {
-    let kept_secrets = kept(settings, instance).values().any(|value| {
-        value
-            .str()
-            .is_some_and(|marked| marked.starts_with(SECRET_KEPT))
-    });
-    change(settings, |all| {
-        all.remove(instance);
-    });
+pub fn forget(panel: &mut Panel, instance: &str) {
+    let kept_secrets = panel
+        .applet_settings
+        .remove(instance)
+        .unwrap_or_default()
+        .values()
+        .any(|value| matches!(value, AppletValue::Text(marked) if marked.starts_with(SECRET_KEPT)));
     crate::folders::delete(instance);
     if kept_secrets {
         let instance = instance.to_owned();
@@ -443,20 +450,6 @@ pub fn secret_kept() -> Variant {
     format!("{SECRET_KEPT}{now}").to_variant()
 }
 
-fn change(
-    settings: &gio::Settings,
-    change: impl FnOnce(&mut HashMap<String, HashMap<String, Variant>>),
-) {
-    let mut all = settings
-        .value(APPLET_SETTINGS)
-        .get::<HashMap<String, HashMap<String, Variant>>>()
-        .unwrap_or_default();
-    change(&mut all);
-    if let Err(error) = settings.set_value(APPLET_SETTINGS, &all.to_variant()) {
-        tracing::warn!("keeping the applets' settings: {error}");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,33 +463,14 @@ mod tests {
         Setting::read(&keyfile, &name)
     }
 
-    fn panel(directory: &std::path::Path) -> gio::Settings {
-        let status = std::process::Command::new("glib-compile-schemas")
-            .arg("--targetdir")
-            .arg(directory)
-            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
-            .status()
-            .expect("glib-compile-schemas runs");
-        assert!(status.success());
-        let schema = gio::SettingsSchemaSource::from_directory(directory, None, false)
-            .expect("the schemas compiled")
-            .lookup(crate::PANEL_SCHEMA, false)
-            .expect("the panel's schema");
-        gio::Settings::new_full(&schema, Some(&gio::memory_settings_backend_new()), None)
-    }
-
     #[test]
     fn a_space_is_as_wide_as_set_in_pixels_or_as_a_share_of_the_display() {
-        let directory = tempfile::tempdir().unwrap();
-        let panel = panel(directory.path());
+        let mut panel = Panel::default();
         assert_eq!(SpaceWidth::of(&panel, "space"), SpaceWidth::Pixels(16));
-        let kept = glib::Variant::parse(
-            None,
-            "{'space#2': {'width': <10>, 'unit': <'percent'>}, \
-             'space#3': {'width': <80>, 'unit': <'percent'>}}",
-        )
-        .unwrap();
-        panel.set_value(APPLET_SETTINGS, &kept).unwrap();
+        for (instance, width) in [("space#2", 10), ("space#3", 80)] {
+            set(&mut panel, instance, SPACE_WIDTH, &width.to_variant());
+            set(&mut panel, instance, SPACE_UNIT, &"percent".to_variant());
+        }
         assert_eq!(SpaceWidth::of(&panel, "space#2"), SpaceWidth::Percent(10));
         assert_eq!(SpaceWidth::of(&panel, "space#3"), SpaceWidth::Percent(50));
         assert!((SpaceWidth::Percent(10).along(1200.0) - 120.0).abs() < f32::EPSILON);

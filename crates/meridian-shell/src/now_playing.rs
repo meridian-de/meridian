@@ -40,7 +40,7 @@ impl Look {
     }
 
     /// As set for `instance` in `panel`.
-    pub fn for_instance(panel: Option<&gio::Settings>, instance: &str) -> Self {
+    pub fn for_instance(panel: &meridian_config::groups::Panel, instance: &str) -> Self {
         Self::of(&meridian_applets::settings::built_in_values(
             panel, instance,
         ))

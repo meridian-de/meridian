@@ -17,8 +17,10 @@ use meridian_applets::{
     program::{self, LOCAL_SOURCE, MANIFEST, Manifest},
     sources,
 };
+use meridian_config::groups;
 
 use super::{Enabled, PROCESSES};
+use crate::config;
 
 /// How long an applet's files stay unchanged before it is read again:
 /// saving a file can change it several times.
@@ -49,8 +51,9 @@ impl Edits {
 
 impl Enabled {
     pub(super) fn follow_edits(self: &Rc<Self>) {
-        let enabled = program::enabled(&self.panel);
-        let folder_sources: Vec<String> = sources::sources(&self.panel)
+        let panel = config::get::<groups::Panel>();
+        let enabled = program::enabled(&panel);
+        let folder_sources: Vec<String> = sources::sources(&panel)
             .into_iter()
             .filter(|source| source.kind == sources::Kind::Folder)
             .map(|source| source.name)

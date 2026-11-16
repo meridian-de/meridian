@@ -14,9 +14,10 @@ use std::{
 use clap::{Args, Subcommand, ValueEnum, ValueHint};
 use gio::prelude::*;
 use meridian_applets::{
-    PANEL_SCHEMA, check, folders, instances_anywhere, kind,
+    check, folders, instances_anywhere, kind,
     program::{self, FEATURES, Manifest, PROTOCOL, RESTART_ACTION},
 };
+use meridian_config::{Store, groups};
 use serde_json::{Map, Value, json};
 
 /// The longest line read from a program, as the shell reads them; one
@@ -104,8 +105,6 @@ pub fn run(command: &AppletCommand) -> ExitCode {
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
-    #[error("the panel's settings, {PANEL_SCHEMA}, are not installed")]
-    NoSettings,
     #[error("no applet {0} is placed")]
     NotPlaced(String),
     #[error("{0} comes with the shell and runs in it")]
@@ -140,14 +139,14 @@ fn check_folder(folder: &Path) -> Result<ExitCode, Failure> {
     Ok(ExitCode::FAILURE)
 }
 
-fn settings(schema: &str) -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(schema, true)?;
-    Some(gio::Settings::new(schema))
+fn store() -> Store {
+    Store::desktop().on(meridian_device::current())
 }
 
 fn restart(instance: &str) -> Result<ExitCode, Failure> {
-    let panel = settings(PANEL_SCHEMA).ok_or(Failure::NoSettings)?;
-    if !(instances_anywhere(&panel).iter()).any(|placed| placed == instance) {
+    let store = store();
+    let (panel, dock) = (store.get::<groups::Panel>(), store.get::<groups::Dock>());
+    if !(instances_anywhere(&panel, &dock).iter()).any(|placed| placed == instance) {
         return Err(Failure::NotPlaced(instance.to_owned()));
     }
     if !kind(instance).contains('/') {
@@ -183,12 +182,10 @@ fn restart(instance: &str) -> Result<ExitCode, Failure> {
 }
 
 fn log(instance: &str, journalctl: &[String]) -> Result<ExitCode, Failure> {
-    let shared = settings(PANEL_SCHEMA).is_some_and(|panel| {
-        program::Places::of(&panel)
-            .runnable()
-            .get(kind(instance))
-            .is_some_and(|manifest| manifest.shared)
-    });
+    let shared = program::Places::of(&store().get())
+        .runnable()
+        .get(kind(instance))
+        .is_some_and(|manifest| manifest.shared);
     let identifier = if shared { kind(instance) } else { instance };
     let error = Command::new("journalctl")
         .args(["--user", "--identifier", identifier])

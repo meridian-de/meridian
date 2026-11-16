@@ -14,7 +14,7 @@ use crate::{
     applets::{Applets, Owner},
     config,
     edge_style::{self, DockSettings, EdgeStyle},
-    rows::{button_row, group, installed_settings, row_button},
+    rows::{button_row, group, row_button},
     window::{Message as Shown, Page, Ui},
 };
 use meridian_toolkit::files;
@@ -44,11 +44,10 @@ struct Dock {
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
-    let panel = installed_settings(sender, meridian_applets::PANEL_SCHEMA);
     Box::new(Dock {
         sender: sender.clone(),
-        applets: Applets::new(Owner::Dock, sender, panel),
-        style: EdgeStyle::kept_in(Some(Box::new(DockSettings)), "dock-color", Shown::Dock),
+        applets: Applets::new(Owner::Dock, sender),
+        style: EdgeStyle::new(Box::new(DockSettings), "dock-color", Shown::Dock),
     })
 }
 

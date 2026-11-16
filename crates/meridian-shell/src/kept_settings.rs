@@ -91,10 +91,6 @@ impl KeptSettings {
         self.get(key)
     }
 
-    pub fn int(&self, key: &str) -> i32 {
-        self.get(key)
-    }
-
     pub fn uint(&self, key: &str) -> u32 {
         self.get(key)
     }

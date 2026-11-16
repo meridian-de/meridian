@@ -25,7 +25,7 @@ use meridian_toolkit::{
 use crate::{
     config,
     date_time::{describe_zone, time_zones, zones_dialog},
-    rows::{Choice, choices, row_button, switch, write},
+    rows::row_button,
     window::{Asked, Message as Shown, Reply, Ui},
 };
 use meridian_toolkit::files;
@@ -146,7 +146,6 @@ struct Dragging {
 pub struct Applets {
     owner: Owner,
     sender: Sender<Shown>,
-    panel: Option<gio::Settings>,
     found: Rc<[Found]>,
     unreadable: Rc<[Unreadable]>,
     looks: u64,
@@ -164,11 +163,10 @@ pub struct Applets {
 }
 
 impl Applets {
-    pub fn new(owner: Owner, sender: &Sender<Shown>, panel: Option<gio::Settings>) -> Self {
+    pub fn new(owner: Owner, sender: &Sender<Shown>) -> Self {
         Self {
             owner,
             sender: sender.clone(),
-            panel,
             found: Rc::from([]),
             unreadable: Rc::from([]),
             looks: 0,
@@ -205,9 +203,7 @@ impl Applets {
     }
 
     fn look(&self) {
-        let Some(panel) = self.panel.clone() else {
-            return;
-        };
+        let panel = config::get::<groups::Panel>();
         let (sender, owner, look) = (self.sender.clone(), self.owner, self.looks + 1);
         glib::spawn_future_local(async move {
             let (found, unreadable) = program::found(&panel).await;
@@ -217,12 +213,9 @@ impl Applets {
     }
 
     fn watch(&self) {
-        let Some(panel) = &self.panel else {
-            return;
-        };
         let roots: Vec<PathBuf> = std::iter::once(program::local_folder())
             .chain(
-                sources::sources(panel)
+                sources::sources(&config::get())
                     .into_iter()
                     .filter(|source| source.kind == sources::Kind::Folder)
                     .map(|source| source.folder()),
@@ -283,8 +276,8 @@ impl Applets {
     }
 
     fn offered_as(&self, kind: &str) -> Option<Offered> {
-        let enabled_from = (self.panel.as_ref())
-            .and_then(|panel| program::enabled(panel).remove(kind))
+        let enabled_from = program::enabled(&config::get())
+            .remove(kind)
             .map(|(source, _)| source);
         let offered: Vec<Offered> = [Place::Panel, Place::Dock]
             .into_iter()
@@ -321,11 +314,11 @@ impl Applets {
             .unwrap_or_default()
     }
 
-    fn has_own_layout(panel: &gio::Settings, connector: &str) -> bool {
+    fn has_own_layout(panel: &groups::Panel, connector: &str) -> bool {
         meridian_applets::layouts(panel).contains_key(connector)
     }
 
-    fn layout(panel: &gio::Settings, connector: &str) -> (String, Vec<Placement>) {
+    fn layout(panel: &groups::Panel, connector: &str) -> (String, Vec<Placement>) {
         let kept = if Self::has_own_layout(panel, connector) {
             connector.to_owned()
         } else {
@@ -337,13 +330,11 @@ impl Applets {
 
     fn placed(&self, connector: &str) -> Vec<(usize, String)> {
         match self.owner {
-            Owner::Panel => self.panel.as_ref().map_or_else(Vec::new, |panel| {
-                Self::layout(panel, connector)
-                    .1
-                    .into_iter()
-                    .map(|placement| (placement.lane.index(), placement.instance))
-                    .collect()
-            }),
+            Owner::Panel => Self::layout(&config::get(), connector)
+                .1
+                .into_iter()
+                .map(|placement| (placement.lane.index(), placement.instance))
+                .collect(),
             Owner::Dock => meridian_applets::dock_layout(&config::get())
                 .into_iter()
                 .map(|placement| (placement.lane.index(), placement.instance))
@@ -354,14 +345,14 @@ impl Applets {
     fn keep(&self, connector: &str, placed: Vec<(usize, String)>) {
         match self.owner {
             Owner::Panel => {
-                if let Some(panel) = &self.panel {
+                let placements: Vec<Placement> = placed
+                    .into_iter()
+                    .map(|(group, instance)| Placement::new(Lane::ALL[group], &instance))
+                    .collect();
+                config::change::<groups::Panel>(|panel| {
                     let (kept, _) = Self::layout(panel, connector);
-                    let placements = placed
-                        .into_iter()
-                        .map(|(group, instance)| Placement::new(Lane::ALL[group], &instance))
-                        .collect();
-                    meridian_applets::set_layout(panel, &kept, placements);
-                }
+                    meridian_applets::set_layout(panel, &kept, &placements);
+                });
             }
             Owner::Dock => {
                 let placements: Vec<Placement> = placed
@@ -382,47 +373,43 @@ impl Applets {
     }
 
     fn keep_own_layout(&self, ui: &Ui, own: bool) {
-        let (Some(panel), connector) = (&self.panel, self.connector(ui)) else {
-            return;
-        };
-        if connector.is_empty() || own == Self::has_own_layout(panel, &connector) {
+        let connector = self.connector(ui);
+        if connector.is_empty() || own == Self::has_own_layout(&config::get(), &connector) {
             return;
         }
-        let mut layouts = meridian_applets::layouts(panel);
-        if own {
-            let every = layouts.get(EVERY_DISPLAY).cloned().unwrap_or_default();
-            layouts.insert(connector, every);
-        } else {
-            layouts.remove(&connector);
-        }
-        write(
-            panel,
-            meridian_applets::LAYOUTS,
-            &meridian_applets::layouts_to(&layouts),
-        );
-        self.disable_unplaced();
+        config::change::<groups::Panel>(|panel| {
+            let mut layouts = meridian_applets::layouts(panel);
+            if own {
+                let every = layouts.get(EVERY_DISPLAY).cloned().unwrap_or_default();
+                layouts.insert(connector, every);
+            } else {
+                layouts.remove(&connector);
+            }
+            panel.layouts = meridian_applets::layouts_to(&layouts);
+        });
+        Self::disable_unplaced();
     }
 
     fn reset(&self, ui: &Ui) {
         match self.owner {
             Owner::Panel => {
-                if let Some(panel) = &self.panel {
-                    let (kept, _) = Self::layout(panel, &self.connector(ui));
-                    let others = meridian_applets::layouts(panel)
-                        .keys()
-                        .any(|display| *display != EVERY_DISPLAY);
+                let connector = self.connector(ui);
+                config::change::<groups::Panel>(|panel| {
+                    let (kept, _) = Self::layout(panel, &connector);
+                    let others = panel.layouts.keys().any(|display| display != EVERY_DISPLAY);
                     // With no display laid out on its own, the panel goes
                     // back to following this device's layout.
                     if kept == EVERY_DISPLAY && !others {
-                        panel.reset(meridian_applets::LAYOUTS);
+                        panel.layouts =
+                            groups::Panel::default_on(meridian_device::current()).layouts;
                     } else {
                         meridian_applets::set_layout(
                             panel,
                             &kept,
-                            meridian_applets::default_layout(Some(panel)),
+                            &meridian_applets::default_layout(),
                         );
                     }
-                }
+                });
             }
             Owner::Dock => {
                 let applets = groups::Dock::default_on(meridian_device::current()).applets;
@@ -431,12 +418,13 @@ impl Applets {
         }
     }
 
-    fn forget_unplaced(&self, instance: &str) {
-        if let Some(panel) = &self.panel
-            && !meridian_applets::placed_anywhere(panel, |placed| placed == instance)
-        {
-            applet_settings::forget(panel, instance);
-        }
+    fn forget_unplaced(instance: &str) {
+        let dock = config::get::<groups::Dock>();
+        config::change::<groups::Panel>(|panel| {
+            if !meridian_applets::placed_anywhere(panel, &dock, |placed| placed == instance) {
+                applet_settings::forget(panel, instance);
+            }
+        });
     }
 
     /// Moves `instance` from the panel to the end of the dock, or from
@@ -444,16 +432,13 @@ impl Applets {
     /// its own shows. Placed nowhere else, it goes on as it is; otherwise
     /// it goes over as another instance, its settings and secrets copied.
     fn move_over(&self, ui: &Ui, instance: &str) {
-        let Some(panel) = self.panel.clone() else {
-            return;
-        };
         self.change(ui, |placed| placed.retain(|(_, kept)| kept != instance));
         let kind = meridian_applets::kind(instance);
-        let mut anywhere = meridian_applets::instances_anywhere(&panel);
+        let mut anywhere = meridian_applets::instances_anywhere(&config::get(), &config::get());
         let moved = if anywhere.iter().any(|placed| placed == instance) {
             let named = meridian_applets::new_instance(kind, anywhere.iter().map(String::as_str));
             anywhere.push(named.clone());
-            copy_settings(&panel, instance, &named);
+            copy_settings(instance, &named);
             named
         } else {
             instance.to_owned()
@@ -465,22 +450,21 @@ impl Applets {
                 let applets = meridian_applets::dock_layout_to(&placements);
                 config::change::<groups::Dock>(|dock| dock.applets = applets);
             }
-            Owner::Dock => {
-                let mut placements = meridian_applets::layout(&panel, EVERY_DISPLAY);
+            Owner::Dock => config::change::<groups::Panel>(|panel| {
+                let mut placements = meridian_applets::layout(panel, EVERY_DISPLAY);
                 placements.push(Placement::new(Lane::End, &moved));
-                meridian_applets::set_layout(&panel, EVERY_DISPLAY, placements);
-            }
+                meridian_applets::set_layout(panel, EVERY_DISPLAY, &placements);
+            }),
         }
     }
 
-    fn disable_unplaced(&self) {
-        if let Some(panel) = &self.panel {
-            program::disable_unplaced(panel);
-        }
+    fn disable_unplaced() {
+        let dock = config::get::<groups::Dock>();
+        config::change::<groups::Panel>(|panel| program::disable_unplaced(panel, &dock));
     }
 
     fn found_as_enabled(&self, id: &str) -> Option<Found> {
-        let (source, _) = program::enabled(self.panel.as_ref()?).remove(id)?;
+        let (source, _) = program::enabled(&config::get()).remove(id)?;
         self.found
             .iter()
             .find(|found| found.manifest.id == id && found.source == source)
@@ -513,9 +497,6 @@ impl Applets {
     }
 
     fn keep_secret(&self, instance: &str, key: &str, secret: Option<Secret>) {
-        let Some(panel) = self.panel.clone() else {
-            return;
-        };
         let (sender, instance, key) = (self.sender.clone(), instance.to_owned(), key.to_owned());
         let label = gettext_f(
             "Applet setting “{key}” of {instance}",
@@ -534,7 +515,9 @@ impl Applets {
                 ),
             };
             match kept {
-                Ok(()) => applet_settings::set(&panel, &instance, &key, &mark),
+                Ok(()) => config::change::<groups::Panel>(|panel| {
+                    applet_settings::set(panel, &instance, &key, &mark);
+                }),
                 Err(error) => sender.send(Shown::Ask(Rc::new(Asked::failure(
                     gettext("The Keyring Could Not Keep It"),
                     error.message(),
@@ -545,10 +528,7 @@ impl Applets {
 
     fn place(&self, ui: &Ui, kind: &str) {
         let lane = self.lane.map_or(0, Lane::index);
-        let anywhere = self
-            .panel
-            .as_ref()
-            .map_or_else(Vec::new, meridian_applets::instances_anywhere);
+        let anywhere = meridian_applets::instances_anywhere(&config::get(), &config::get());
         self.change(ui, |placed| {
             // Named as no instance on any display or in the dock is, whose
             // settings it would share.
@@ -740,8 +720,8 @@ impl Applets {
             Message::Place(kind) => self.place(ui, kind),
             Message::Remove(instance) => {
                 self.change(ui, |placed| placed.retain(|(_, kept)| kept != instance));
-                self.forget_unplaced(instance);
-                self.disable_unplaced();
+                Self::forget_unplaced(instance);
+                Self::disable_unplaced();
             }
             Message::Step(instance, up) => {
                 let groups = Lane::ALL.len();
@@ -779,13 +759,15 @@ impl Applets {
                 ))));
             }
             Message::RevokeNow(id) => {
-                if let Some(panel) = &self.panel {
+                meridian_applets::folders::delete(id);
+                let mut dock = config::get::<groups::Dock>();
+                config::change::<groups::Panel>(|panel| {
                     program::set_enabled(panel, id, None);
-                    meridian_applets::folders::delete(id);
-                    for instance in meridian_applets::take_off_everywhere(panel, id) {
+                    for instance in meridian_applets::take_off_everywhere(panel, &mut dock, id) {
                         applet_settings::forget(panel, &instance);
                     }
-                }
+                });
+                config::change::<groups::Dock>(|kept| kept.applets = dock.applets);
             }
             Message::Reset => self.sender.send(Shown::Ask(Rc::new(Asked::new(
                 gettext("Reset the Applets?"),
@@ -801,7 +783,7 @@ impl Applets {
             )))),
             Message::ResetNow => {
                 self.reset(ui);
-                self.disable_unplaced();
+                Self::disable_unplaced();
             }
             Message::Settings(instance) => self.open = Some(Open::Settings(instance.clone())),
             Message::AskSecret(instance, key, name) => self.ask_secret(instance, key, name),
@@ -810,9 +792,9 @@ impl Applets {
             }
             Message::ClearSecret(instance, key) => self.keep_secret(instance, key, None),
             Message::Set(instance, key, value) => {
-                if let Some(panel) = &self.panel {
+                config::change::<groups::Panel>(|panel| {
                     applet_settings::set(panel, instance, key, value);
-                }
+                });
                 if let Some(Open::Color { instance, .. } | Open::Zones { instance, .. }) =
                     &self.open
                 {
@@ -887,24 +869,20 @@ impl Applets {
         else {
             return;
         };
-        let approved =
-            (self.panel.as_ref()).and_then(|panel| program::enabled(panel).remove(&offered.id));
+        let approved = program::enabled(&config::get()).remove(&offered.id);
         let to_enable = offered.program.as_ref().filter(|found| {
-            self.panel.is_some()
-                && approved.as_ref().is_none_or(|approved| {
-                    *approved != (found.source.clone(), found.commit.clone())
-                })
+            approved
+                .as_ref()
+                .is_none_or(|approved| *approved != (found.source.clone(), found.commit.clone()))
         });
         let Some(found) = to_enable else {
             self.place(ui, kind);
             return;
         };
-        let location = self.panel.as_ref().and_then(|panel| {
-            sources::sources(panel)
-                .into_iter()
-                .find(|source| source.name == found.source)
-                .map(|source| source.location)
-        });
+        let location = sources::sources(&config::get())
+            .into_iter()
+            .find(|source| source.name == found.source)
+            .map(|source| source.location);
         let body = match location {
             Some(location) if !found.commit.is_empty() => gettext_f(
                 "It is a program from {repository}, at commit {commit}, and stays at that commit \
@@ -947,13 +925,12 @@ impl Applets {
     }
 
     fn enable(&self, kind: &str, source: &str) {
-        let (Some(panel), Some(found)) = (
-            self.panel.clone(),
-            self.found
-                .iter()
-                .find(|found| found.manifest.id == kind && found.source == source)
-                .cloned(),
-        ) else {
+        let Some(found) = self
+            .found
+            .iter()
+            .find(|found| found.manifest.id == kind && found.source == source)
+            .cloned()
+        else {
             return;
         };
         let (sender, owner, kind) = (self.sender.clone(), self.owner, kind.to_owned());
@@ -972,7 +949,9 @@ impl Applets {
                 ))));
                 return;
             }
-            program::set_enabled(&panel, &kind, Some((&found.source, &found.commit)));
+            config::change::<groups::Panel>(|panel| {
+                program::set_enabled(panel, &kind, Some((&found.source, &found.commit)));
+            });
             sender.send(Shown::Applets(owner, Message::Place(kind)));
         });
     }
@@ -983,10 +962,7 @@ impl Applets {
         let connector = self.connector(ui);
         let editable = self.owner == Owner::Dock
             || connector.is_empty()
-            || self
-                .panel
-                .as_ref()
-                .is_some_and(|panel| Self::has_own_layout(panel, &connector));
+            || Self::has_own_layout(&config::get(), &connector);
         let mut groups: Vec<Vec<View<Shown>>> = (0..Lane::ALL.len()).map(|_| Vec::new()).collect();
         let dragging = self.dragging.as_ref();
         let slot =
@@ -1096,12 +1072,10 @@ impl Applets {
             return false;
         };
         let there = match place {
-            Place::Panel => self.panel.as_ref().is_some_and(|panel| {
-                meridian_applets::layouts(panel)
-                    .values()
-                    .flatten()
-                    .any(|placement| placement.kind() == kind)
-            }),
+            Place::Panel => meridian_applets::layouts(&config::get())
+                .values()
+                .flatten()
+                .any(|placement| placement.kind() == kind),
             Place::Dock => meridian_applets::dock_applets(&config::get())
                 .iter()
                 .any(|placed| meridian_applets::kind(placed) == kind),
@@ -1169,8 +1143,7 @@ impl Applets {
     /// The programs approved to run, each with Revoke; none while there
     /// are none.
     pub fn approved_group(&self) -> Option<View<Shown>> {
-        let panel = self.panel.as_ref()?;
-        let mut approved: Vec<(String, String, String, String)> = program::enabled(panel)
+        let mut approved: Vec<(String, String, String, String)> = program::enabled(&config::get())
             .into_iter()
             .map(|(id, (source, commit))| {
                 let found = (self.found.iter())
@@ -1243,7 +1216,6 @@ impl Applets {
     /// The display row and whether it has applets of its own, while there
     /// is more than one display.
     pub fn display_group(&self, ui: &Ui) -> Option<View<Shown>> {
-        let panel = self.panel.as_ref()?;
         let displays = Self::displays(ui);
         if displays.len() <= 2 {
             return None;
@@ -1261,7 +1233,7 @@ impl Applets {
         )];
         let connector = self.connector(ui);
         if !connector.is_empty() {
-            let own = Self::has_own_layout(panel, &connector);
+            let own = Self::has_own_layout(&config::get(), &connector);
             rows.push(
                 switch_row(
                     gettext("Applets of Its Own"),
@@ -1303,9 +1275,8 @@ impl Applets {
             Open::Picker => Some(self.picker(ui)),
             Open::Settings(instance) => self.settings_dialog(ui, instance),
             Open::Color { instance, key } => {
-                let panel = self.panel.as_ref()?;
-                let current = applet_value(panel, instance, key)
-                    .and_then(|value| value.str().and_then(parse_hex));
+                let current =
+                    applet_value(instance, key).and_then(|value| value.str().and_then(parse_hex));
                 let id = format!("color:{key}");
                 let text = ui
                     .draft(&id)
@@ -1402,23 +1373,26 @@ impl Applets {
     }
 
     fn settings_dialog(&self, ui: &Ui, instance: &str) -> Option<View<Shown>> {
-        let panel = self.panel.as_ref()?;
         let offered = self.offered_as(meridian_applets::kind(instance))?;
         let mut rows = Vec::new();
         match offered.id.as_str() {
             "window" => {
-                rows.push(switch(panel, "window-icon", gettext("Show the Icon"), ""));
-                rows.push(choices(
-                    panel,
+                rows.push(config::switch::<groups::Panel>(
+                    |panel| &mut panel.window_icon,
+                    "window-icon",
+                    gettext("Show the Icon"),
+                    "",
+                ));
+                rows.push(config::choices::<groups::Panel, _>(
+                    |panel| &mut panel.window_label,
                     "window-label",
                     gettext("Name It By"),
                     "",
                     vec![
-                        Choice::new("title", gettext("Its Title")),
-                        Choice::new("app-name", gettext("Its App")),
-                        Choice::new("none", gettext("Nothing")),
+                        (groups::WindowLabel::Title, gettext("Its Title")),
+                        (groups::WindowLabel::AppName, gettext("Its App")),
+                        (groups::WindowLabel::None, gettext("Nothing")),
                     ],
-                    None,
                 ));
             }
             "show-apps" => rows.push(launcher_icon_row()),
@@ -1439,7 +1413,7 @@ impl Applets {
             )),
             _ => {}
         }
-        let values = applet_settings::values(panel, instance, &offered.settings);
+        let values = applet_settings::values(&config::get(), instance, &offered.settings);
         for (setting, (_, value)) in offered.settings.iter().zip(values) {
             rows.push(self.setting_row(ui, instance, setting, &value));
         }
@@ -1661,16 +1635,18 @@ fn step(placed: &mut Vec<(usize, String)>, groups: usize, instance: &str, up: bo
     placed.insert(into, (next, moved));
 }
 
-fn copy_settings(panel: &gio::Settings, from: &str, to: &str) {
-    let kept = applet_settings::kept(panel, from);
+fn copy_settings(from: &str, to: &str) {
+    let kept = applet_settings::kept(&config::get(), from);
     let secrets = kept.values().any(|value| {
         value
             .str()
             .is_some_and(|marked| marked.starts_with(applet_settings::SECRET_KEPT))
     });
-    for (key, value) in &kept {
-        applet_settings::set(panel, to, key, value);
-    }
+    config::change::<groups::Panel>(|panel| {
+        for (key, value) in &kept {
+            applet_settings::set(panel, to, key, value);
+        }
+    });
     if !secrets {
         return;
     }
@@ -1724,8 +1700,8 @@ fn unread_because(error: &ManifestError) -> String {
     }
 }
 
-fn applet_value(panel: &gio::Settings, instance: &str, key: &str) -> Option<Variant> {
-    applet_settings::kept(panel, instance).remove(key)
+fn applet_value(instance: &str, key: &str) -> Option<Variant> {
+    applet_settings::kept(&config::get(), instance).remove(key)
 }
 
 fn with_subfolders(folders: Vec<PathBuf>) -> Vec<PathBuf> {

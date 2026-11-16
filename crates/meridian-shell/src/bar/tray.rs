@@ -15,6 +15,7 @@ use std::{
 };
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, MENU_PADDING, Sender, Side, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, icon,
@@ -28,7 +29,8 @@ use super::{
 };
 use crate::{
     apps::Face,
-    motion::{has_key, settings_if_installed},
+    config,
+    motion::has_key,
     program::{Picked, described_menu},
 };
 
@@ -37,7 +39,6 @@ const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const ITEM: &str = "org.kde.StatusNotifierItem";
 const ITEM_PATH: &str = "/StatusNotifierItem";
 const DBUSMENU: &str = "com.canonical.dbusmenu";
-const HIDDEN: &str = "hidden-tray-items";
 const INTROSPECTION: &str = r#"<node>
   <interface name="org.kde.StatusNotifierWatcher">
     <method name="RegisterStatusNotifierItem">
@@ -143,7 +144,6 @@ struct OpenMenu {
 }
 
 pub(super) struct Tray {
-    settings: Option<gio::Settings>,
     owner: Option<gio::OwnerId>,
     connection: Option<gio::DBusConnection>,
     registration: Rc<RefCell<Option<(gio::DBusConnection, gio::RegistrationId)>>>,
@@ -181,8 +181,6 @@ impl Tray {
             },
         );
         Self {
-            settings: settings_if_installed(meridian_applets::PANEL_SCHEMA)
-                .filter(|settings| has_key(settings, HIDDEN)),
             owner: Some(owner),
             connection: None,
             registration,
@@ -210,7 +208,7 @@ impl Tray {
     pub(super) fn faces(&self, size: f32, behind: bool) -> Vec<(String, View<Message>, String)> {
         self.items
             .iter()
-            .filter(|item| self.behind(item) == behind)
+            .filter(|item| Self::behind(item) == behind)
             .filter_map(|item| {
                 let face = item.face.as_ref()?.view(size);
                 Some((item.key(), face, item.described.tooltip.clone()))
@@ -229,17 +227,15 @@ impl Tray {
         Some((title, &menu.items, &menu.shown))
     }
 
-    fn behind(&self, item: &Item) -> bool {
+    fn behind(item: &Item) -> bool {
         if item.described.passive {
             return true;
         }
         let (app, id) = (item.kept_as(), &item.described.id);
-        self.settings.as_ref().is_some_and(|settings| {
-            settings
-                .strv(HIDDEN)
-                .iter()
-                .any(|kept| kept.as_str() == app || kept.as_str() == id)
-        })
+        config::get::<groups::Panel>()
+            .hidden_tray_items
+            .iter()
+            .any(|kept| kept.as_str() == app || kept == id)
     }
 
     fn emit(&self, signal: &str, key: &str) {
@@ -273,11 +269,11 @@ impl Tray {
         }
     }
 
-    fn chevron_item(&self, item: &Item) -> Option<Value> {
-        if self.settings.is_none() || item.described.passive || item.kept_as().is_empty() {
+    fn chevron_item(item: &Item) -> Option<Value> {
+        if item.described.passive || item.kept_as().is_empty() {
             return None;
         }
-        let label = if self.behind(item) {
+        let label = if Self::behind(item) {
             gettext("Show")
         } else {
             gettext("Hide")
@@ -285,24 +281,16 @@ impl Tray {
         Some(json!({"id": CHEVRON_ITEM, "label": label}))
     }
 
-    fn keep_behind(&self, item: &Item, behind: bool) {
-        let Some(settings) = &self.settings else {
-            return;
-        };
+    fn keep_behind(item: &Item, behind: bool) {
         let (app, id) = (item.kept_as(), item.described.id.clone());
-        let mut kept: Vec<String> = settings
-            .strv(HIDDEN)
-            .iter()
-            .map(ToString::to_string)
-            .filter(|kept| *kept != app && *kept != id)
-            .collect();
-        if behind {
-            kept.push(app);
-        }
-        let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
-        if let Err(error) = settings.set_strv(HIDDEN, kept.as_slice()) {
-            tracing::warn!("cannot keep the tray icon: {error}");
-        }
+        config::change::<groups::Panel>(|panel| {
+            panel
+                .hidden_tray_items
+                .retain(|kept| *kept != app && *kept != id);
+            if behind {
+                panel.hidden_tray_items.push(app);
+            }
+        });
     }
 }
 
@@ -498,7 +486,7 @@ impl Bars {
                 self.menu_closed();
             }
         }
-        if self.tray.behind_shown && !self.tray.items.iter().any(|item| self.tray.behind(item)) {
+        if self.tray.behind_shown && !self.tray.items.iter().any(Tray::behind) {
             if whole {
                 self.tray.behind_shown = false;
             } else {
@@ -583,8 +571,8 @@ impl Bars {
             self.menu_closed();
             return;
         }
-        let behind = self.tray.behind(item);
-        items.extend(self.tray.chevron_item(item));
+        let behind = Tray::behind(item);
+        items.extend(Tray::chevron_item(item));
         if whole {
             self.tray.menu = Some(OpenMenu {
                 key,
@@ -616,7 +604,7 @@ impl Bars {
             return;
         };
         if id == CHEVRON_ITEM {
-            self.tray.keep_behind(item, !self.tray.behind(item));
+            Tray::keep_behind(item, !Tray::behind(item));
             // Over a whole display, back to the card, where it went.
             if self.whole_on().is_some() {
                 self.tray.menu = None;
@@ -656,7 +644,7 @@ impl Bars {
             .items
             .iter()
             .filter(|item| item.face.is_some())
-            .partition(|item| tray.behind(item));
+            .partition(|item| Tray::behind(item));
         if behind.is_empty() && shown.is_empty() {
             return None;
         }

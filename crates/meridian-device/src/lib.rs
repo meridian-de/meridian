@@ -14,24 +14,12 @@ pub const BEHAVIOUR_SCHEMA: &str = "org.meridian.behaviour";
 /// one named.
 pub const DEVICE_TYPE: &str = "device-type";
 
-const PANEL_SCHEMA: &str = "org.meridian.panel";
 const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
 const SCREENSAVER_SCHEMA: &str = "org.gnome.desktop.screensaver";
 const HOSTNAMED_PATIENCE_MS: i32 = 2000;
 
-const PHONE_PANEL: &str = "{'': [('start', 'space'), ('start', 'clock'), \
-     ('end', 'privacy'), ('end', 'control-center'), ('end', 'space#2')]}";
-
 const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
-    (
-        PANEL_SCHEMA,
-        "height",
-        &[Device::Phone, Device::Tablet],
-        "40",
-    ),
-    (PANEL_SCHEMA, "layouts", &[Device::Phone], PHONE_PANEL),
-    (PANEL_SCHEMA, "style", &[Device::Phone], "'app-color'"),
     (SESSION_SCHEMA, "idle-delay", &[Device::Phone], "30"),
     (
         SCREENSAVER_SCHEMA,
@@ -256,19 +244,26 @@ mod tests {
 
     #[test]
     fn a_setting_follows_the_device_until_it_is_set_and_after_it_is_reset() {
+        const KEY: &str = "double-tap-to-wake";
         let directory = tempfile::tempdir().unwrap();
         let source = schemas(directory.path());
-        let panel = settings(&source, PANEL_SCHEMA);
-        let height = |device| value_on(&panel, "height", device).get::<i32>().unwrap();
-        assert_eq!((height(Device::Phone), height(Device::Desktop)), (40, 32));
-        panel.set_int("height", 36).unwrap();
-        assert!(is_set(&panel, "height"));
-        assert_eq!((height(Device::Phone), height(Device::Desktop)), (36, 36));
-        panel.reset("height");
-        assert_eq!((height(Device::Phone), height(Device::Desktop)), (40, 32));
+        let behaviour = settings(&source, BEHAVIOUR_SCHEMA);
+        let wakes = |device| value_on(&behaviour, KEY, device).get::<bool>().unwrap();
+        assert_eq!(
+            (wakes(Device::Phone), wakes(Device::Desktop)),
+            (true, false)
+        );
+        behaviour.set_boolean(KEY, true).unwrap();
+        assert!(is_set(&behaviour, KEY));
+        assert_eq!((wakes(Device::Phone), wakes(Device::Desktop)), (true, true));
+        behaviour.reset(KEY);
+        assert_eq!(
+            (wakes(Device::Phone), wakes(Device::Desktop)),
+            (true, false)
+        );
         // Set to the schema's own default, it stays so on a phone.
-        panel.set_int("height", 32).unwrap();
-        assert_eq!(height(Device::Phone), 32);
+        behaviour.set_boolean(KEY, false).unwrap();
+        assert!(!wakes(Device::Phone));
     }
 
     #[test]

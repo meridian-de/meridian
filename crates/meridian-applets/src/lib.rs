@@ -9,18 +9,19 @@ pub mod secrets;
 pub mod settings;
 pub mod sources;
 
-use std::{collections::HashMap, hash::BuildHasher};
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::BuildHasher,
+};
 
-use gio::prelude::*;
-use glib::Variant;
-use meridian_config::{Store, groups::Dock};
+use meridian_config::{
+    Group,
+    groups::{Dock, Panel},
+};
 use meridian_i18n::gettext;
 
-pub const PANEL_SCHEMA: &str = "org.meridian.panel";
-/// The panel's layouts, by display.
-pub const LAYOUTS: &str = "layouts";
 /// The layout of every display without one of its own.
-pub const EVERY_DISPLAY: &str = "";
+pub const EVERY_DISPLAY: &str = Panel::EVERY_DISPLAY;
 
 /// A third of the panel or the dock: its start, its middle or its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,60 +88,38 @@ pub fn new_instance<'a>(kind: &str, taken: impl IntoIterator<Item = &'a str>) ->
         .unwrap_or_else(|| kind.to_owned())
 }
 
-/// The layouts in `value`, an `a{sa(ss)}`, by display; placements in a lane
-/// that is not one left out.
-pub fn layouts_from(value: &Variant) -> HashMap<String, Vec<Placement>> {
-    value
-        .get::<HashMap<String, Vec<(String, String)>>>()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(display, placements)| {
-            let placements = placements
-                .into_iter()
-                .filter_map(|(lane, instance)| {
-                    Lane::from_name(&lane).map(|lane| Placement { lane, instance })
-                })
-                .collect();
-            (display, placements)
-        })
+/// The layouts of `panel`, by display; placements in a lane that is not
+/// one left out.
+pub fn layouts(panel: &Panel) -> HashMap<String, Vec<Placement>> {
+    panel
+        .layouts
+        .iter()
+        .map(|(display, placements)| (display.clone(), placements_from(placements)))
         .collect()
 }
 
-pub fn layouts_to<S: BuildHasher>(layouts: &HashMap<String, Vec<Placement>, S>) -> Variant {
-    layouts
-        .iter()
-        .map(|(display, placements)| {
-            let placements: Vec<(String, String)> = placements
-                .iter()
-                .map(|placement| (placement.lane.name().to_owned(), placement.instance.clone()))
-                .collect();
-            (display.clone(), placements)
-        })
-        .collect::<HashMap<_, _>>()
-        .to_variant()
-}
-
-/// The panel's layouts, by display, as the user set them or as they are
-/// on this device.
-pub fn layouts(panel: &gio::Settings) -> HashMap<String, Vec<Placement>> {
-    layouts_from(&meridian_device::value(panel, LAYOUTS))
-}
-
-/// The dock's settings, as the user set them or as they are on this
-/// device.
-pub fn dock() -> Dock {
-    Store::desktop().on(meridian_device::current()).get()
-}
-
-/// The applets of `dock`, lane by lane.
-pub fn dock_layout(dock: &Dock) -> Vec<Placement> {
-    let mut placements: Vec<Placement> = dock
-        .applets
+fn placements_from(placed: &[(String, String)]) -> Vec<Placement> {
+    placed
         .iter()
         .filter_map(|(lane, instance)| {
             Lane::from_name(lane).map(|lane| Placement::new(lane, instance))
         })
-        .collect();
+        .collect()
+}
+
+/// `layouts` as the panel's settings keep them.
+pub fn layouts_to<S: BuildHasher>(
+    layouts: &HashMap<String, Vec<Placement>, S>,
+) -> BTreeMap<String, Vec<(String, String)>> {
+    layouts
+        .iter()
+        .map(|(display, placements)| (display.clone(), dock_layout_to(placements)))
+        .collect()
+}
+
+/// The applets of `dock`, lane by lane.
+pub fn dock_layout(dock: &Dock) -> Vec<Placement> {
+    let mut placements = placements_from(&dock.applets);
     placements.sort_by_key(|placement| placement.lane.index());
     placements
 }
@@ -153,7 +132,7 @@ pub fn dock_applets(dock: &Dock) -> Vec<String> {
         .collect()
 }
 
-/// `placements` as the dock's settings keep them.
+/// `placements` as the panel's and the dock's settings keep them.
 pub fn dock_layout_to(placements: &[Placement]) -> Vec<(String, String)> {
     placements
         .iter()
@@ -161,112 +140,64 @@ pub fn dock_layout_to(placements: &[Placement]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Keeps `placements` as the dock's applets.
-pub fn set_dock_layout(placements: &[Placement]) {
-    let applets = dock_layout_to(placements);
-    let store = Store::desktop().on(meridian_device::current());
-    if let Err(error) = store.update::<Dock>(|dock| dock.applets = applets) {
-        tracing::warn!("keeping the dock's applets: {error}");
-    }
-}
-
 /// The layout of the display plugged in at `connector`: its own, or else
 /// that of every display.
-pub fn layout(settings: &gio::Settings, connector: &str) -> Vec<Placement> {
-    let mut layouts = layouts(settings);
+pub fn layout(panel: &Panel, connector: &str) -> Vec<Placement> {
+    let mut layouts = layouts(panel);
     layouts
         .remove(connector)
         .or_else(|| layouts.remove(EVERY_DISPLAY))
         .unwrap_or_default()
 }
 
-/// The layout of every display out of the box on this device, or as the
-/// schema has it where `panel` is not installed.
-pub fn default_layout(panel: Option<&gio::Settings>) -> Vec<Placement> {
-    if let Some(panel) = panel {
-        return layouts_from(&meridian_device::default_on(
-            panel,
-            LAYOUTS,
-            meridian_device::current(),
-        ))
-        .remove(EVERY_DISPLAY)
-        .unwrap_or_default();
-    }
-    [
-        (Lane::Start, "search"),
-        (Lane::Start, "workspaces"),
-        (Lane::Start, "window"),
-        (Lane::Center, "clock"),
-        (Lane::Center, "privacy"),
-        (Lane::End, "tray"),
-        (Lane::End, "keyboard-layout"),
-        (Lane::End, "control-center"),
-    ]
-    .into_iter()
-    .map(|(lane, instance)| Placement::new(lane, instance))
-    .collect()
+/// The layout of every display out of the box on this device.
+pub fn default_layout() -> Vec<Placement> {
+    layout(
+        &Panel::default_on(meridian_device::current()),
+        EVERY_DISPLAY,
+    )
 }
 
 /// Keeps `placements` as the layout of the display at `connector`, or of
 /// every display for [`EVERY_DISPLAY`].
-pub fn set_layout(settings: &gio::Settings, connector: &str, placements: Vec<Placement>) {
-    let mut layouts = layouts(settings);
-    layouts.insert(connector.to_owned(), placements);
-    if let Err(error) = settings.set_value(LAYOUTS, &layouts_to(&layouts)) {
-        tracing::warn!("keeping the panel layout of {connector:?}: {error}");
-    }
+pub fn set_layout(panel: &mut Panel, connector: &str, placements: &[Placement]) {
+    panel
+        .layouts
+        .insert(connector.to_owned(), dock_layout_to(placements));
 }
 
 /// Whether an instance that `picked` says of is placed: on the panel of any
 /// display, or in the dock.
-pub fn placed_anywhere(panel: &gio::Settings, picked: impl Fn(&str) -> bool) -> bool {
-    layouts(panel)
-        .values()
-        .flatten()
-        .any(|placement| picked(&placement.instance))
-        || dock_applets(&dock())
-            .iter()
-            .any(|instance| picked(instance))
+pub fn placed_anywhere(panel: &Panel, dock: &Dock, picked: impl Fn(&str) -> bool) -> bool {
+    instances_anywhere(panel, dock)
+        .iter()
+        .any(|instance| picked(instance))
 }
 
 /// Every instance placed: on the panel of each display, then in the dock.
-pub fn instances_anywhere(panel: &gio::Settings) -> Vec<String> {
+pub fn instances_anywhere(panel: &Panel, dock: &Dock) -> Vec<String> {
     let mut instances: Vec<String> = layouts(panel)
         .into_values()
         .flatten()
         .map(|placement| placement.instance)
         .collect();
-    instances.extend(dock_applets(&dock()));
+    instances.extend(dock_applets(dock));
     instances
 }
 
 /// Takes every instance of `kind` off the panel of each display and out of
 /// the dock, and returns them.
-pub fn take_off_everywhere(panel: &gio::Settings, kind_of: &str) -> Vec<String> {
+pub fn take_off_everywhere(panel: &mut Panel, dock: &mut Dock, kind_of: &str) -> Vec<String> {
     let mut taken = Vec::new();
-    let mut layouts = layouts(panel);
-    for placements in layouts.values_mut() {
-        placements.retain(|placement| {
-            let keep = placement.kind() != kind_of;
+    for placed in panel.layouts.values_mut().chain([&mut dock.applets]) {
+        placed.retain(|(_, instance)| {
+            let keep = kind(instance) != kind_of;
             if !keep {
-                taken.push(placement.instance.clone());
+                taken.push(instance.clone());
             }
             keep
         });
     }
-    // Left as it is, a layout this device gives keeps following it.
-    if !taken.is_empty()
-        && let Err(error) = panel.set_value(LAYOUTS, &layouts_to(&layouts))
-    {
-        tracing::warn!("keeping the panel layouts: {error}");
-    }
-    let (gone, kept): (Vec<Placement>, Vec<Placement>) = dock_layout(&dock())
-        .into_iter()
-        .partition(|placement| placement.kind() == kind_of);
-    if !gone.is_empty() {
-        set_dock_layout(&kept);
-    }
-    taken.extend(gone.into_iter().map(|placement| placement.instance));
     taken.sort();
     taken.dedup();
     taken
@@ -516,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn layouts_go_through_a_variant_and_back() {
+    fn layouts_go_into_the_panel_s_settings_and_back() {
         let layouts = HashMap::from([
             (
                 EVERY_DISPLAY.to_owned(),
@@ -530,22 +461,51 @@ mod tests {
                 vec![Placement::new(Lane::Center, "clock")],
             ),
         ]);
-        assert_eq!(layouts_from(&layouts_to(&layouts)), layouts);
+        let panel = Panel {
+            layouts: layouts_to(&layouts),
+            ..Panel::default()
+        };
+        assert_eq!(super::layouts(&panel), layouts);
     }
 
     #[test]
     fn a_placement_in_no_known_lane_is_left_out() {
-        let value = HashMap::from([(
-            String::new(),
+        let mut panel = Panel::default();
+        panel.layouts.insert(
+            EVERY_DISPLAY.to_owned(),
             vec![
                 ("middle".to_owned(), "clock".to_owned()),
                 ("end".to_owned(), "tray".to_owned()),
             ],
-        )])
-        .to_variant();
+        );
         assert_eq!(
-            layouts_from(&value)[EVERY_DISPLAY],
+            layout(&panel, EVERY_DISPLAY),
             [Placement::new(Lane::End, "tray")]
         );
+    }
+
+    #[test]
+    fn an_applet_taken_off_everywhere_leaves_every_bar_and_the_dock() {
+        let mut panel = Panel::default();
+        panel.layouts.insert(
+            "DP-1".to_owned(),
+            vec![("end".to_owned(), "someone/weather#2".to_owned())],
+        );
+        set_layout(
+            &mut panel,
+            EVERY_DISPLAY,
+            &[Placement::new(Lane::Start, "someone/weather")],
+        );
+        let mut dock = Dock {
+            applets: vec![("center".to_owned(), "someone/weather#3".to_owned())],
+            ..Dock::default()
+        };
+        assert!(placed_anywhere(&panel, &dock, |instance| instance == "someone/weather#3"));
+        let taken = take_off_everywhere(&mut panel, &mut dock, "someone/weather");
+        assert_eq!(
+            taken,
+            ["someone/weather", "someone/weather#2", "someone/weather#3"]
+        );
+        assert!(instances_anywhere(&panel, &dock).is_empty());
     }
 }

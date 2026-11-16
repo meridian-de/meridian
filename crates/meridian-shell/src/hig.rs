@@ -8,7 +8,6 @@
 use std::{fmt::Write as _, fs, path::Path};
 
 const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/hig/src");
-const SCHEMAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
 
 #[derive(Default)]
 struct Cited {
@@ -41,55 +40,30 @@ fn px(value: f32) -> String {
     format!("{value} px")
 }
 
-fn key(schema: &str, name: &str) -> String {
-    let path = Path::new(SCHEMAS).join(format!("org.meridian.{schema}.gschema.xml"));
-    let text = fs::read_to_string(&path).expect("the shell's settings schemas are in data/");
-    let start = text
-        .find(&format!("<key name=\"{name}\""))
-        .unwrap_or_else(|| panic!("{} has no key {name}", path.display()));
-    let rest = &text[start..];
-    rest[..rest.find("</key>").expect("a key is closed")].to_owned()
-}
-
-fn between<'a>(text: &'a str, open: &str) -> &'a str {
-    let start = text.find(open).expect("the key holds what is looked for") + open.len();
-    let rest = &text[start..];
-    &rest[..rest.find(['"', '<']).expect("the value ends")]
-}
-
-fn range_of(schema: &str, name: &str) -> (String, String, String) {
-    let key = key(schema, name);
-    (
-        between(&key, "min=\"").to_owned(),
-        between(&key, "max=\"").to_owned(),
-        between(&key, "<default>").to_owned(),
-    )
+fn ranged(default: u32, range: std::ops::RangeInclusive<u32>, unit: &str) -> String {
+    let (least, most) = range.into_inner();
+    format!("{default}{unit}, from {least}{unit} to {most}{unit}")
 }
 
 fn cited() -> Cited {
     use crate::bar::control_center::{CARD_ACROSS, CARD_RADIUS, controls, editing};
-    use meridian_config::groups::{ControlCenter, Dock, Mobile};
+    use meridian_config::groups::{ControlCenter, Dock, Mobile, Panel};
     let mut cited = Cited::default();
-    let (least, most, default) = range_of("panel", "height");
+    let panel = Panel::default();
     cited.value(
         "panel-height",
         "How tall the panel is, and how tall it can be set",
-        format!("{default} px, from {least} px to {most} px"),
+        ranged(panel.height, Panel::HEIGHTS, " px"),
     );
-    let (least, most, default) = range_of("panel", "width");
     cited.value(
         "panel-width",
         "How wide a floating or attached panel is, of the display's width",
-        format!("{default}%, from {least}% to {most}%"),
+        ranged(panel.width, Panel::WIDTHS, "%"),
     );
-    let (least, most) = Dock::ICON_SIZES.into_inner();
     cited.value(
         "dock-icons",
         "How large the dock's icons are, and how large they can be set",
-        format!(
-            "{} px, from {least} px to {most} px",
-            Dock::default().icon_size
-        ),
+        ranged(Dock::default().icon_size, Dock::ICON_SIZES, " px"),
     );
     cited.value(
         "dock-radius",

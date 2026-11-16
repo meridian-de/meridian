@@ -2,6 +2,7 @@
 //! meridian-shell reads.
 
 use meridian_applets::Lane;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{Sender, View, card_list, section, sections};
@@ -9,27 +10,25 @@ use meridian_toolkit::{Sender, View, card_list, section, sections};
 use crate::{
     applet_sources::Sources,
     applets::{Applets, Owner},
-    edge_style::EdgeStyle,
-    rows::{Choice, choices, group, installed_settings, scale, switch},
+    config,
+    edge_style::{EdgeStyle, PanelSettings},
+    rows::{Choice, choices, group, installed_settings, switch},
     window::{Message as Shown, Page, Ui},
 };
 
 struct Panel {
-    panel: Option<gio::Settings>,
     interface: Option<gio::Settings>,
     calendar: Option<gio::Settings>,
     applets: Applets,
-    sources: Option<Sources>,
+    sources: Sources,
     style: EdgeStyle,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
-    let panel = installed_settings(sender, meridian_applets::PANEL_SCHEMA);
     Box::new(Panel {
-        sources: panel.as_ref().map(|panel| Sources::new(sender, panel)),
-        applets: Applets::new(Owner::Panel, sender, panel.clone()),
-        style: EdgeStyle::new(panel.clone(), "panel-color", Shown::Panel),
-        panel,
+        sources: Sources::new(sender),
+        applets: Applets::new(Owner::Panel, sender),
+        style: EdgeStyle::new(Box::new(PanelSettings), "panel-color", Shown::Panel),
         interface: installed_settings(sender, "org.gnome.desktop.interface"),
         calendar: installed_settings(sender, "org.gnome.desktop.calendar"),
     })
@@ -42,9 +41,7 @@ impl Page for Panel {
 
     fn update(&mut self, ui: &Ui, message: &Shown) {
         self.applets.update(ui, message);
-        if let Some(sources) = &mut self.sources {
-            sources.update(ui, message);
-        }
+        self.sources.update(ui, message);
         match message {
             Shown::Panel(message) => self.style.update(message),
             Shown::Escape if self.style.choosing_color() => {
@@ -56,15 +53,26 @@ impl Page for Panel {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
-        if let Some(panel) = &self.panel {
-            let shown = self.style.shown();
-            let mut rows = self.style.rows();
-            rows.push(scale(panel, "height", gettext("Height"), (32.0, 64.0)));
-            if !["scheme", "solid"].contains(&shown.as_str()) {
-                rows.push(scale(panel, "width", gettext("Width"), (30.0, 100.0)));
-            }
-            groups.push(group(gettext("Panel"), "", rows).key("bar"));
+        let (heights, widths) = (groups::Panel::HEIGHTS, groups::Panel::WIDTHS);
+        let shown = self.style.shown();
+        let mut rows = self.style.rows();
+        rows.push(config::scale::<groups::Panel, _>(
+            ui,
+            |panel| &mut panel.height,
+            "height",
+            gettext("Height"),
+            (f64::from(*heights.start()), f64::from(*heights.end())),
+        ));
+        if !["scheme", "solid"].contains(&shown.as_str()) {
+            rows.push(config::scale::<groups::Panel, _>(
+                ui,
+                |panel| &mut panel.width,
+                "width",
+                gettext("Width"),
+                (f64::from(*widths.start()), f64::from(*widths.end())),
+            ));
         }
+        groups.push(group(gettext("Panel"), "", rows).key("bar"));
         if let Some(interface) = &self.interface {
             let mut rows = vec![
                 choices(
@@ -97,7 +105,7 @@ impl Page for Panel {
             }
             groups.push(group(gettext("Clock"), "", rows).key("clock"));
         }
-        if self.panel.is_some() {
+        {
             groups.push(
                 section(gettext("Applets"))
                     .description(gettext(
@@ -127,9 +135,7 @@ impl Page for Panel {
             }
             groups.push(self.applets.area(lanes));
         }
-        if let Some(sources) = &self.sources {
-            groups.push(sources.group(ui));
-        }
+        groups.push(self.sources.group(ui));
         groups.extend(self.applets.approved_group());
         sections(groups).into()
     }

@@ -1,6 +1,8 @@
 //! The desktop's groups of settings, read by its parts and written by
 //! Settings and `meridian settings`.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Device, Group};
@@ -237,6 +239,173 @@ impl EdgeStyle {
             Self::AppColor => "app-color",
         }
     }
+}
+
+/// The top bar: how it looks, the applets on it and what each is set to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Panel {
+    /// The panel alone takes [`EdgeStyle::AppColor`]: the color along the
+    /// top of the window right under it, as transparent where none is.
+    pub style: EdgeStyle,
+    /// The color of a solid bar, as "#rrggbb". Its text is white or
+    /// black, whichever reads better on it.
+    pub solid_color: String,
+    /// How wide a floating or attached bar is, in percent of the display,
+    /// from 30 to 100, centered. At 100 its sides line up with tiled
+    /// windows. The other styles always span the display.
+    pub width: u32,
+    /// In pixels, from 32 to 64; a floating bar's islands as tall. Its
+    /// icons and text stay their size, and its buttons grow with it.
+    pub height: u32,
+    /// By the connector a display is plugged in at, such as "DP-1", and ""
+    /// for every display without a layout of its own: each applet placed,
+    /// in order, with its lane ("start", "center" or "end"). An applet
+    /// placed more than once is named "kind#2", "kind#3" and on.
+    pub layouts: BTreeMap<String, Vec<(String, String)>>,
+    /// The applets enabled to run, by id, "author/name". An applet runs
+    /// only from where it was enabled, and from a repository only at the
+    /// commit approved.
+    pub enabled_applets: BTreeMap<String, EnabledApplet>,
+    /// Where else applets are found, by name. Applets in the user's data
+    /// folder are always found. Nothing is fetched from a repository but
+    /// when a source is added or updated.
+    pub applet_sources: BTreeMap<String, AppletSource>,
+    /// What each applet placed is set to, by instance as the layouts name
+    /// them: each setting its kind has, such as a clock's "timezone", or
+    /// those an applet's manifest lists.
+    pub applet_settings: BTreeMap<String, BTreeMap<String, AppletValue>>,
+    /// The focused window's icon is shown.
+    pub window_icon: bool,
+    /// What names the focused window; clicking it opens the app's menu.
+    pub window_label: WindowLabel,
+    /// Where the battery's percentage is written, where the interface's
+    /// show-battery-percentage shows it.
+    pub battery_percentage_place: BatteryPercentagePlace,
+    /// Tray icons kept behind the chevron, by the ids their apps give
+    /// them. Icons an app says are passive go there too.
+    pub hidden_tray_items: Vec<String>,
+    /// Cities whose time the calendar shows, by time zone names such as
+    /// "Asia/Tokyo", each a row under the month.
+    pub world_clocks: Vec<String>,
+}
+
+impl Panel {
+    pub const WIDTHS: std::ops::RangeInclusive<u32> = 30..=100;
+    pub const HEIGHTS: std::ops::RangeInclusive<u32> = 32..=64;
+    /// The layout of every display without one of its own.
+    pub const EVERY_DISPLAY: &'static str = "";
+
+    /// Every display laid out alike, with `placed`'s lanes and applets.
+    pub fn laid_out(placed: &[(&str, &str)]) -> BTreeMap<String, Vec<(String, String)>> {
+        let placed = (placed.iter())
+            .map(|&(lane, applet)| (lane.to_owned(), applet.to_owned()))
+            .collect();
+        BTreeMap::from([(Self::EVERY_DISPLAY.to_owned(), placed)])
+    }
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            style: EdgeStyle::Scheme,
+            solid_color: "#000000".to_owned(),
+            width: 100,
+            height: 32,
+            layouts: Self::laid_out(&[
+                ("start", "search"),
+                ("start", "workspaces"),
+                ("start", "window"),
+                ("center", "clock"),
+                ("center", "privacy"),
+                ("end", "tray"),
+                ("end", "keyboard-layout"),
+                ("end", "control-center"),
+            ]),
+            enabled_applets: BTreeMap::new(),
+            applet_sources: BTreeMap::new(),
+            applet_settings: BTreeMap::new(),
+            window_icon: true,
+            window_label: WindowLabel::Title,
+            battery_percentage_place: BatteryPercentagePlace::Beside,
+            hidden_tray_items: Vec::new(),
+            world_clocks: Vec::new(),
+        }
+    }
+}
+
+impl Group for Panel {
+    const NAME: &'static str = "panel";
+
+    fn default_on(device: Device) -> Self {
+        let mut panel = Self::default();
+        if matches!(device, Device::Phone | Device::Tablet) {
+            panel.height = 40;
+        }
+        if device == Device::Phone {
+            panel.style = EdgeStyle::AppColor;
+            panel.layouts = Self::laid_out(&[
+                ("start", "space"),
+                ("start", "clock"),
+                ("end", "privacy"),
+                ("end", "control-center"),
+                ("end", "space#2"),
+            ]);
+        }
+        panel
+    }
+}
+
+/// Where an applet enabled to run was enabled from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct EnabledApplet {
+    /// The source's name, "local" for the user's data folder.
+    pub source: String,
+    /// The commit approved; empty for a folder.
+    pub commit: String,
+}
+
+/// Where else applets are found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct AppletSource {
+    pub kind: AppletSourceKind,
+    /// A repository's address, or a folder's path.
+    pub location: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppletSourceKind {
+    Git,
+    Folder,
+}
+
+/// What an applet's setting is set to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AppletValue {
+    Switch(bool),
+    Number(i32),
+    Text(String),
+}
+
+/// What names the focused window on the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowLabel {
+    Title,
+    AppName,
+    None,
+}
+
+/// Where the battery's percentage is written on the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BatteryPercentagePlace {
+    Beside,
+    Inside,
 }
 
 /// What Search finds besides the apps.

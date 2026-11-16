@@ -1,9 +1,10 @@
-//! How a bar looks in the style `org.meridian.panel` sets: across its
+//! How a bar looks in the style the panel's settings set: across its
 //! display in the session's colors, or one chosen, as islands floating
 //! clear of the edge, as a bar floating whole, or hung from the edge with
 //! its ends flaring into it; and the room it keeps from windows.
 
 use meridian_applets::{Lane, Placement};
+use meridian_config::groups;
 use meridian_toolkit::meridian::LayerTold;
 use meridian_toolkit::{
     Align, Anchor, Insets, KeyboardInteractivity, Layer, LayerOptions, Output, Spring, Surface,
@@ -14,13 +15,9 @@ use meridian_toolkit::{
 use super::{Bars, Message};
 use crate::{
     edge::{self, ATTACHED_RADIUS, Edge, Look},
-    kept_settings::KeptSettings,
     room,
 };
 
-/// How tall a bar is, or a floating one's islands, at least and at most,
-/// as `height` in `org.meridian.panel` sets it.
-const HEIGHTS: (i32, i32) = (32, 64);
 const FLOATING_PADDING: f32 = 4.0;
 const SHADOW_ROOM: f32 = 10.0;
 const SCHEME_SIDES: f32 = 4.0;
@@ -38,18 +35,16 @@ pub(super) fn thickness(look: Look, height: f32) -> f32 {
 }
 
 impl Bars {
-    pub(super) fn look(&self) -> Look {
-        Look::named(
-            &self.string("style", "scheme"),
-            &self.string("solid-color", "#000000"),
-        )
+    pub(super) fn look() -> Look {
+        let panel = Self::panel();
+        Look::named(panel.style.name(), &panel.solid_color)
     }
 
     pub(super) fn look_on(&self, output: &str) -> Look {
         if self.mobile_bar(output) {
             MOBILE
         } else {
-            self.look()
+            Self::look()
         }
     }
 
@@ -57,19 +52,19 @@ impl Bars {
         if self.mobile_bar(output) {
             crate::mobile::bar_height()
         } else {
-            height_set(self.settings.as_ref(), "height")
+            let heights = groups::Panel::HEIGHTS;
+            #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
+            let height = Self::panel().height.clamp(*heights.start(), *heights.end()) as f32;
+            height
         }
     }
 
-    fn side(&self, look: Look, output: &Output) -> f32 {
+    fn side(look: Look, output: &Output) -> f32 {
         if !matches!(look, Look::Floating | Look::FloatingBar | Look::Attached) {
             return 0.0;
         }
-        let percent = self
-            .settings
-            .as_ref()
-            .filter(|settings| settings.has_key("width"))
-            .map_or(100, |settings| settings.int("width").clamp(30, 100));
+        let widths = groups::Panel::WIDTHS;
+        let percent = Self::panel().width.clamp(*widths.start(), *widths.end());
         let gap = room::beside(FLOATING_PADDING);
         #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
         let (width, percent) = (output.width as f32, percent as f32);
@@ -191,7 +186,7 @@ impl Bars {
                 ),
             ]
         };
-        let side = self.side(look, output);
+        let side = Self::side(look, output);
         // Wider than set where its applets need it, up to as far in as
         // tiled windows, about its middle.
         #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
@@ -282,18 +277,6 @@ fn zone(look: Look, height: f32) -> i32 {
     #[expect(clippy::cast_possible_truncation, reason = "the height of a bar")]
     let height = thickness(look, height) as i32;
     height - clear
-}
-
-fn height_set(settings: Option<&KeptSettings>, key: &str) -> f32 {
-    let height = settings
-        .filter(|settings| settings.has_key(key))
-        .map_or(HEIGHTS.0, |settings| {
-            settings.int(key).clamp(HEIGHTS.0, HEIGHTS.1)
-        });
-    #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
-    {
-        height as f32
-    }
 }
 
 fn sides(across: f32) -> Insets {

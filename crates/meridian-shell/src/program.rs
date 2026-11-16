@@ -19,10 +19,13 @@ use meridian_applets::{
     program::{Manifest, RESTART_ACTION},
     settings::Kind as SettingKind,
 };
+use meridian_config::groups;
 use meridian_i18n::gettext_f;
 use meridian_toolkit::{Paint, paint};
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
+
+use crate::config;
 
 mod applet;
 mod edited;
@@ -67,37 +70,35 @@ const MOST_CHARS: usize = 4096;
 /// and again whenever which are enabled, or where from, changes, or the
 /// files of one enabled from a folder are edited.
 pub struct Enabled {
-    panel: gio::Settings,
     found: RefCell<HashMap<String, Manifest>>,
     looks: Cell<u64>,
-    handler: RefCell<Option<glib::SignalHandlerId>>,
+    following: RefCell<Option<config::Following>>,
     changed: Box<dyn Fn()>,
     edits: edited::Edits,
 }
 
 impl Enabled {
-    pub fn new(panel: &gio::Settings, changed: impl Fn() + 'static) -> Rc<Self> {
+    pub fn new(changed: impl Fn() + 'static) -> Rc<Self> {
         let enabled = Rc::new(Self {
-            panel: panel.clone(),
             found: RefCell::default(),
             looks: Cell::new(0),
-            handler: RefCell::default(),
+            following: RefCell::default(),
             changed: Box::new(changed),
             edits: edited::Edits::default(),
         });
         let weak = Rc::downgrade(&enabled);
-        let handler = panel.connect_changed(None, move |_, key| {
-            if let Some(enabled) = weak.upgrade()
-                && [
-                    meridian_applets::program::ENABLED,
-                    meridian_applets::sources::SOURCES,
-                ]
-                .contains(&key)
+        let was = config::get::<groups::Panel>();
+        let kept = RefCell::new((was.enabled_applets, was.applet_sources));
+        let following = config::follow::<groups::Panel>(move |panel| {
+            let now = (panel.enabled_applets, panel.applet_sources);
+            if *kept.borrow() != now
+                && let Some(enabled) = weak.upgrade()
             {
+                kept.replace(now);
                 enabled.look();
             }
         });
-        enabled.handler.replace(Some(handler));
+        enabled.following.replace(Some(following));
         enabled.look();
         enabled
     }
@@ -109,7 +110,8 @@ impl Enabled {
     fn look(self: &Rc<Self>) {
         let look = self.looks.get() + 1;
         self.looks.set(look);
-        let (weak, panel) = (Rc::downgrade(self), self.panel.clone());
+        let weak = Rc::downgrade(self);
+        let panel = config::get::<groups::Panel>();
         glib::spawn_future_local(async move {
             let found = meridian_applets::program::runnable(&panel).await;
             if let Some(enabled) = weak.upgrade()
@@ -120,7 +122,7 @@ impl Enabled {
                 enabled.follow_edits();
                 (enabled.changed)();
             }
-            remove_unused_checkouts(&panel).await;
+            remove_unused_checkouts(panel).await;
         });
     }
 }
@@ -190,7 +192,7 @@ fn start_next() {
     });
 }
 
-async fn remove_unused_checkouts(panel: &gio::Settings) {
+async fn remove_unused_checkouts(panel: groups::Panel) {
     let in_use = |checkout: &Path| {
         RUNNING_FROM
             .with_borrow(|running| running.keys().any(|folder| folder.starts_with(checkout)))
@@ -200,9 +202,6 @@ async fn remove_unused_checkouts(panel: &gio::Settings) {
 
 impl Drop for Enabled {
     fn drop(&mut self) {
-        if let Some(handler) = self.handler.take() {
-            self.panel.disconnect(handler);
-        }
         self.edits.stop();
     }
 }
@@ -535,7 +534,7 @@ impl Program {
 
     /// Tells it what its settings are now, as `panel` keeps them, unless
     /// it was told so already.
-    pub fn take_settings(self: &Rc<Self>, panel: &gio::Settings) {
+    pub fn take_settings(self: &Rc<Self>, panel: &groups::Panel) {
         let settings = meridian_applets::settings::json(&meridian_applets::settings::values(
             panel,
             &self.instance,
@@ -1088,11 +1087,9 @@ impl Drop for Program {
             count == Some(0)
         });
         // What an update moved it from may be left unused.
-        if last
-            && let Some(panel) =
-                crate::motion::settings_if_installed(meridian_applets::PANEL_SCHEMA)
-        {
-            glib::spawn_future_local(async move { remove_unused_checkouts(&panel).await });
+        if last {
+            let panel = config::get::<groups::Panel>();
+            glib::spawn_future_local(remove_unused_checkouts(panel));
         }
     }
 }

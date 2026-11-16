@@ -4,7 +4,7 @@
 //! are the test's.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
@@ -14,7 +14,7 @@ use std::{
 };
 
 use glib::prelude::*;
-use meridian_config::groups::{self, Mobile};
+use meridian_config::groups::{self, AppletValue, Mobile};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Keys, OutputInfo, Rect, Service, Session, SessionBuilder, Song,
     TouchAction, Window, WindowId, WindowInfo, wait_until,
@@ -1157,11 +1157,12 @@ fn a_space_widens_the_plate_by_its_width() {
     let dock = Dock::start_with(
         Dock::builder()
             .config::<groups::Dock>(|dock| dock.applets = applets(&["space"]))
-            .setting(
-                "org/meridian/panel",
-                "applet-settings",
-                "{'space': {'width': <0>}}",
-            ),
+            .config::<groups::Panel>(|panel| {
+                panel.applet_settings = BTreeMap::from([(
+                    "space".to_owned(),
+                    BTreeMap::from([("width".to_owned(), AppletValue::Number(0))]),
+                )]);
+            }),
     );
     let (left, right) = dock.plate_ends();
     let before = right - left;
@@ -1170,17 +1171,22 @@ fn a_space_widens_the_plate_by_its_width() {
         let (left, right) = dock.plate_ends();
         (right - left - before - by).abs() <= 1
     };
-    dock.gsettings(
-        "org.meridian.panel",
-        "applet-settings",
-        "{'space': {'width': <100>}}",
-    );
+    let space = |settings: &[(&str, AppletValue)]| {
+        let settings = (settings.iter())
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect();
+        (dock.session.config())
+            .update(|panel: &mut groups::Panel| {
+                panel.applet_settings = BTreeMap::from([("space".to_owned(), settings)]);
+            })
+            .expect("the panel's settings written");
+    };
+    space(&[("width", AppletValue::Number(100))]);
     wait_until("the plate 100 pixels wider", || widened(100));
-    dock.gsettings(
-        "org.meridian.panel",
-        "applet-settings",
-        "{'space': {'width': <10>, 'unit': <'percent'>}}",
-    );
+    space(&[
+        ("width", AppletValue::Number(10)),
+        ("unit", AppletValue::Text("percent".to_owned())),
+    ]);
     wait_until("the plate a tenth of the display wider", || {
         widened(dock.width / 10)
     });
@@ -5549,11 +5555,15 @@ fn program_in_dock(shown: &str) -> (Dock, PathBuf) {
             .config::<groups::Dock>(|dock| {
                 dock.applets = list(&["apps", "separator", "someone/knock"]);
             })
-            .setting(
-                "org/meridian/panel",
-                "enabled-applets",
-                "{'someone/knock': ('local', '')}",
-            ),
+            .config::<groups::Panel>(|panel| {
+                panel.enabled_applets = BTreeMap::from([(
+                    "someone/knock".to_owned(),
+                    groups::EnabledApplet {
+                        source: "local".to_owned(),
+                        commit: String::new(),
+                    },
+                )]);
+            }),
         |session| {
             folder = session.directory().join("data/meridian/applets/knock");
             fs::create_dir_all(&folder).expect("the applet's folder");

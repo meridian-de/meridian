@@ -7,6 +7,9 @@
     reason = "helpers fail the test by panicking, as the tests do"
 )]
 
+use std::collections::BTreeMap;
+
+use meridian_config::groups::{self, AppletValue};
 use meridian_testing::{
     Client, Fake, Paster, Service, ServiceBuilder, Session, SessionBuilder, Tailscaled, Window,
     WindowId, wait_until,
@@ -324,6 +327,10 @@ fn dock_applets(settings: &Settings) -> Vec<(String, String)> {
         .config()
         .get::<meridian_config::groups::Dock>()
         .applets
+}
+
+fn panel(settings: &Settings) -> groups::Panel {
+    settings.session.config().get()
 }
 
 fn displays(settings: &Settings) -> meridian_config::groups::Displays {
@@ -1991,10 +1998,7 @@ mod dock {
         wait_until("the dock's colour chosen", || {
             dock(&settings).solid_color != "#000000"
         });
-        assert_eq!(
-            settings.get("org.meridian.panel", "solid-color"),
-            "'#000000'"
-        );
+        assert_eq!(panel(&settings).solid_color, "#000000");
     }
 
     #[test]
@@ -3127,9 +3131,13 @@ fn the_panel_style() {
     let settings = Settings::standard();
     settings.open(Page::Panel);
     settings.pick(PANEL_STYLE, &["End"]);
-    settings.wait_value("org.meridian.panel", "style", "'app-color'");
+    wait_until("App Color", || {
+        panel(&settings).style == groups::EdgeStyle::AppColor
+    });
     settings.pick(PANEL_STYLE, &["Home"]);
-    settings.wait_value("org.meridian.panel", "style", "'scheme'");
+    wait_until("Default", || {
+        panel(&settings).style == groups::EdgeStyle::Scheme
+    });
 }
 
 #[test]
@@ -3137,27 +3145,25 @@ fn the_panel_height() {
     const HEIGHT_END: (i32, i32) = (850, 192);
     let settings = Settings::standard().at(Page::Panel);
     settings.click(HEIGHT_END.0, HEIGHT_END.1);
-    settings.wait_value("org.meridian.panel", "height", "64");
+    wait_until("the tallest bar", || panel(&settings).height == 64);
 }
 
 #[test]
 fn the_panel_width() {
     const WIDTH_START: (i32, i32) = (677, 246);
-    let settings = Settings::start(Session::builder().size(1600, 900).setting(
-        "org/meridian/panel",
-        "style",
-        "'floating-bar'",
-    ))
+    let settings = Settings::start(
+        Session::builder()
+            .size(1600, 900)
+            .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::FloatingBar),
+    )
     .at(Page::Panel);
     settings.click(WIDTH_START.0, WIDTH_START.1);
-    settings.wait_value("org.meridian.panel", "width", "30");
+    wait_until("the narrowest bar", || panel(&settings).width == 30);
 }
 
 mod panel_applets {
     use super::*;
 
-    const PANEL: &str = "org.meridian.panel";
-    const PANEL_PATH: &str = "org/meridian/panel";
     // In a window 1500 high.
     const REMOVE_SEARCH: (i32, i32) = (845, 714);
     const SEARCH_HANDLE: (i32, i32) = (346, 714);
@@ -3174,16 +3180,69 @@ mod panel_applets {
             .at(Page::Panel)
     }
 
-    fn layout(settings: &Settings) -> String {
-        settings.get(PANEL, "layouts")
+    fn layout(settings: &Settings) -> Vec<(String, String)> {
+        let mut layouts = panel(settings).layouts;
+        layouts.remove("").unwrap_or_default()
+    }
+
+    fn placed(lane: &str, instance: &str) -> (String, String) {
+        (lane.to_owned(), instance.to_owned())
+    }
+
+    fn holds(layout: &[(String, String)], instance: &str) -> bool {
+        layout.iter().any(|(_, placed)| placed == instance)
+    }
+
+    fn in_a_row(layout: &[(String, String)], run: &[(&str, &str)]) -> bool {
+        let run: Vec<(String, String)> = (run.iter())
+            .map(|&(lane, instance)| placed(lane, instance))
+            .collect();
+        layout.windows(run.len()).any(|window| window == run)
+    }
+
+    fn alone(instance: &'static str) -> impl FnOnce(&mut groups::Panel) {
+        move |panel| {
+            panel.layouts = groups::Panel::laid_out(&[("start", instance)]);
+            panel.enabled_applets = enabled_from(instance, "local", "");
+        }
+    }
+
+    fn settings_of(
+        instance: &str,
+        values: &[(&str, AppletValue)],
+    ) -> BTreeMap<String, BTreeMap<String, AppletValue>> {
+        let values = (values.iter())
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect();
+        BTreeMap::from([(instance.to_owned(), values)])
+    }
+
+    fn lviv() -> AppletValue {
+        AppletValue::Text("Lviv".to_owned())
+    }
+
+    fn enabled(settings: &Settings) -> BTreeMap<String, groups::EnabledApplet> {
+        panel(settings).enabled_applets
+    }
+
+    fn enabled_from(
+        id: &str,
+        source: &str,
+        commit: &str,
+    ) -> BTreeMap<String, groups::EnabledApplet> {
+        let from = groups::EnabledApplet {
+            source: source.to_owned(),
+            commit: commit.to_owned(),
+        };
+        BTreeMap::from([(id.to_owned(), from)])
     }
 
     #[test]
     fn removing_one() {
         let settings = settings();
-        assert!(layout(&settings).contains("('start', 'search')"));
+        assert!(layout(&settings).contains(&placed("start", "search")));
         settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
-        wait_until("Search to go", || !layout(&settings).contains("'search'"));
+        wait_until("Search to go", || !holds(&layout(&settings), "search"));
     }
 
     #[test]
@@ -3196,7 +3255,8 @@ mod panel_applets {
         settings.click(MOVE_TO_END.0, MOVE_TO_END.1);
         wait_until("Search at the end", || {
             let layout = layout(&settings);
-            layout.contains("('end', 'search')") && !layout.contains("('start', 'search')")
+            layout.contains(&placed("end", "search"))
+                && !layout.contains(&placed("start", "search"))
         });
     }
 
@@ -3206,11 +3266,11 @@ mod panel_applets {
         const RESET: (i32, i32) = (563, 800);
         let settings = settings();
         settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
-        wait_until("Search to go", || !layout(&settings).contains("'search'"));
+        wait_until("Search to go", || !holds(&layout(&settings), "search"));
         settings.click_to_open(RESET_APPLETS.0, RESET_APPLETS.1);
         settings.click(RESET.0, RESET.1);
         wait_until("Search back first", || {
-            layout(&settings).contains("'': [('start', 'search')")
+            layout(&settings).first() == Some(&placed("start", "search"))
         });
     }
 
@@ -3220,7 +3280,10 @@ mod panel_applets {
         settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
         settings.click(PICK_CLOCK.0, PICK_CLOCK.1);
         wait_until("a second clock", || {
-            layout(&settings).contains("('center', 'privacy'), ('center', 'clock#2')")
+            in_a_row(
+                &layout(&settings),
+                &[("center", "privacy"), ("center", "clock#2")],
+            )
         });
     }
 
@@ -3280,14 +3343,19 @@ mod panel_applets {
             .at(Page::Panel);
         settings.pick(DISPLAY, &["End"]);
         settings.click(SWITCH_X, OWN_LAYOUT);
+        let first_on = |connector: &str| {
+            let layouts = panel(&settings).layouts;
+            layouts
+                .get(connector)
+                .and_then(|layout| layout.first().cloned())
+        };
         wait_until("the second display's own layout", || {
-            layout(&settings).contains("'HEADLESS-2': [('start', 'search')")
+            first_on("HEADLESS-2") == Some(placed("start", "search"))
         });
         settings.click(REMOVE_SEARCH.0, REMOVE_SEARCH.1);
         wait_until("Search to go from the second display only", || {
-            let layout = layout(&settings);
-            layout.contains("'HEADLESS-2': [('start', 'workspaces')")
-                && layout.contains("'': [('start', 'search')")
+            first_on("HEADLESS-2") == Some(placed("start", "workspaces"))
+                && first_on("") == Some(placed("start", "search"))
         });
     }
 
@@ -3310,48 +3378,37 @@ mod panel_applets {
                 )
                 .expect("the manifest");
             }
-            let mut command = session.command("gsettings");
-            command.args([
-                "set",
-                PANEL,
-                "applet-sources",
-                &format!(
-                    "{{'fork': ('folder', '{}')}}",
-                    directory.join("fork").display()
-                ),
-            ]);
-            assert!(command.status().expect("gsettings runs").success());
+            let fork = groups::AppletSource {
+                kind: groups::AppletSourceKind::Folder,
+                location: directory.join("fork").display().to_string(),
+            };
+            (session.config())
+                .update(|panel: &mut groups::Panel| {
+                    panel.applet_sources = BTreeMap::from([("fork".to_owned(), fork)]);
+                })
+                .expect("the panel's settings written");
         })
         .tall(1500)
         .at(Page::Panel);
         settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
         settings.click_to_open(PICK_FORK.0, PICK_FORK.1);
         settings.click(ENABLE.0, ENABLE.1);
-        settings.wait_value(
-            PANEL,
-            "enabled-applets",
-            "{'someone/weather': ('fork', '')}",
-        );
+        wait_until("the weather enabled from the fork", || {
+            enabled(&settings) == enabled_from("someone/weather", "fork", "")
+        });
     }
 
     fn weather_placed(instances: &[&str]) -> Settings {
-        let placed: Vec<String> = instances
-            .iter()
-            .map(|instance| format!("('center', '{instance}')"))
+        let placed: Vec<(String, String)> = (instances.iter())
+            .map(|instance| placed("center", instance))
             .collect();
         Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    &format!("{{'': [{}]}}", placed.join(", ")),
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                ),
+                .config::<groups::Panel>(move |panel| {
+                    panel.layouts = BTreeMap::from([(String::new(), placed)]);
+                    panel.enabled_applets = enabled_from("someone/weather", "local", "");
+                }),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/weather");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -3371,7 +3428,9 @@ mod panel_applets {
         const REMOVE_WEATHER: (i32, i32) = (845, 778);
         let settings = weather_placed(&["someone/weather"]);
         settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
-        settings.wait_value(PANEL, "enabled-applets", "@a{s(ss)} {}");
+        wait_until("the weather no longer approved", || {
+            enabled(&settings).is_empty()
+        });
     }
 
     #[test]
@@ -3379,10 +3438,12 @@ mod panel_applets {
         const REMOVE_FIRST: (i32, i32) = (845, 778);
         let settings = weather_placed(&["someone/weather", "someone/weather#2"]);
         settings.click(REMOVE_FIRST.0, REMOVE_FIRST.1);
-        settings.wait_value(PANEL, "layouts", "{'': [('center', 'someone/weather#2')]}");
+        wait_until("the second weather alone", || {
+            layout(&settings) == [placed("center", "someone/weather#2")]
+        });
         assert_eq!(
-            settings.get(PANEL, "enabled-applets"),
-            "{'someone/weather': ('local', '')}"
+            enabled(&settings),
+            enabled_from("someone/weather", "local", "")
         );
     }
 
@@ -3394,8 +3455,8 @@ mod panel_applets {
         let settings = weather_placed(&["someone/weather"]);
         settings.click_to_open(REVOKE.0, REVOKE.1);
         settings.click(REVOKE_NOW.0, REVOKE_NOW.1);
-        settings.wait_value(PANEL, "enabled-applets", "@a{s(ss)} {}");
-        assert_eq!(settings.get(PANEL, "layouts"), "{'': @a(ss) []}");
+        wait_until("the weather revoked", || enabled(&settings).is_empty());
+        assert!(layout(&settings).is_empty());
     }
 
     #[test]
@@ -3421,16 +3482,16 @@ mod panel_applets {
         settings.click_to_open(PICK_WEATHER.0, PICK_WEATHER.1);
         settings.click(CANCEL.0, CANCEL.1);
         settings.session.compositor().settle();
-        assert!(!layout(&settings).contains("weather"));
+        assert!(!holds(&layout(&settings), "someone/weather"));
         settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
         settings.click_to_open(PICK_WEATHER.0, PICK_WEATHER.1);
         settings.click(ENABLE.0, ENABLE.1);
         wait_until("the weather placed", || {
-            layout(&settings).contains("('center', 'someone/weather')")
+            layout(&settings).contains(&placed("center", "someone/weather"))
         });
         assert_eq!(
-            settings.get(PANEL, "enabled-applets"),
-            "{'someone/weather': ('local', '')}"
+            enabled(&settings),
+            enabled_from("someone/weather", "local", "")
         );
     }
 
@@ -3476,11 +3537,16 @@ mod panel_applets {
         commit
     }
 
-    fn sources_of(session: &Session) -> String {
-        format!(
-            "{{'weather': ('git', '{}')}}",
-            session.directory().join("origin").display()
-        )
+    fn add_source(session: &Session) {
+        let weather = groups::AppletSource {
+            kind: groups::AppletSourceKind::Git,
+            location: session.directory().join("origin").display().to_string(),
+        };
+        (session.config())
+            .update(|panel: &mut groups::Panel| {
+                panel.applet_sources = BTreeMap::from([("weather".to_owned(), weather)]);
+            })
+            .expect("the panel's settings written");
     }
 
     #[test]
@@ -3490,20 +3556,16 @@ mod panel_applets {
         let mut commit = String::new();
         let settings = Settings::prepared(Session::builder().size(1600, 1500), |session| {
             commit = with_repository(session);
-            let mut command = session.command("gsettings");
-            command.args(["set", PANEL, "applet-sources", &sources_of(session)]);
-            assert!(command.status().expect("gsettings runs").success());
+            add_source(session);
         })
         .tall(1500)
         .at(Page::Panel);
         settings.click_to_open(ADD_TO_CENTER.0, ADD_TO_CENTER.1);
         settings.click_to_open(PICK_WEATHER.0, PICK_WEATHER.1);
         settings.click(ENABLE.0, ENABLE.1);
-        settings.wait_value(
-            PANEL,
-            "enabled-applets",
-            &format!("{{'someone/weather': ('weather', '{commit}')}}"),
-        );
+        wait_until("the weather enabled at commit", || {
+            enabled(&settings) == enabled_from("someone/weather", "weather", &commit)
+        });
         assert!(
             settings
                 .session
@@ -3517,17 +3579,12 @@ mod panel_applets {
 
     fn enabled_from_repository(session: &Session) {
         let commit = with_repository(session);
-        let mut command = session.command("gsettings");
-        command.args(["set", PANEL, "applet-sources", &sources_of(session)]);
-        assert!(command.status().expect("gsettings runs").success());
-        let mut command = session.command("gsettings");
-        command.args([
-            "set",
-            PANEL,
-            "enabled-applets",
-            &format!("{{'someone/weather': ('weather', '{commit}')}}"),
-        ]);
-        assert!(command.status().expect("gsettings runs").success());
+        add_source(session);
+        (session.config())
+            .update(|panel: &mut groups::Panel| {
+                panel.enabled_applets = enabled_from("someone/weather", "weather", &commit);
+            })
+            .expect("the panel's settings written");
     }
 
     const UPDATE_SOURCE: (i32, i32) = (803, 1373);
@@ -3543,11 +3600,9 @@ mod panel_applets {
         let newer = commit_weather(&settings.session.directory().join("origin"), "Weather 2");
         settings.click_to_open(UPDATE_SOURCE.0, UPDATE_SOURCE.1);
         settings.click(APPROVE_UPDATE.0, APPROVE_UPDATE.1);
-        settings.wait_value(
-            PANEL,
-            "enabled-applets",
-            &format!("{{'someone/weather': ('weather', '{newer}')}}"),
-        );
+        wait_until("the weather enabled at newer", || {
+            enabled(&settings) == enabled_from("someone/weather", "weather", &newer)
+        });
         let checkouts = settings
             .session
             .directory()
@@ -3573,11 +3628,9 @@ mod panel_applets {
         let newer = git(&origin, &["rev-parse", "HEAD"]).trim().to_owned();
         settings.click_to_open(UPDATE_SOURCE.0, UPDATE_SOURCE.1);
         settings.click(APPROVE.0, APPROVE.1);
-        settings.wait_value(
-            PANEL,
-            "enabled-applets",
-            &format!("{{'someone/weather': ('weather', '{newer}')}}"),
-        );
+        wait_until("the weather enabled at newer", || {
+            enabled(&settings) == enabled_from("someone/weather", "weather", &newer)
+        });
     }
 
     #[test]
@@ -3625,11 +3678,9 @@ mod panel_applets {
             std::fs::read_to_string(&shown).is_ok_and(|shown| shown.contains("+Name=Weather 2"))
         });
         settings.click(APPROVE_UPDATE.0, APPROVE_UPDATE.1);
-        settings.wait_value(
-            PANEL,
-            "enabled-applets",
-            &format!("{{'someone/weather': ('weather', '{newer}')}}"),
-        );
+        wait_until("the weather enabled at newer", || {
+            enabled(&settings) == enabled_from("someone/weather", "weather", &newer)
+        });
     }
 
     #[test]
@@ -3652,11 +3703,14 @@ mod panel_applets {
             .compositor()
             .type_text(origin.to_str().expect("a path"));
         settings.keys(&["Return"]);
-        settings.wait_value(
-            PANEL,
-            "applet-sources",
-            &format!("{{'origin': ('git', '{}')}}", origin.display()),
-        );
+        wait_until("the repository added", || {
+            let sources = panel(&settings).applet_sources;
+            sources.len() == 1
+                && sources.get("origin").is_some_and(|source| {
+                    source.kind == groups::AppletSourceKind::Git
+                        && source.location == origin.display().to_string()
+                })
+        });
         let clone = settings
             .session
             .directory()
@@ -3696,13 +3750,15 @@ mod panel_applets {
         settings.session.compositor().type_text(ADDRESS);
         settings.keys(&["Return"]);
         settings.wait_still();
-        assert_eq!(settings.get(PANEL, "applet-sources"), "@a{s(ss)} {}");
+        assert!(panel(&settings).applet_sources.is_empty());
         settings.click(ADD_ANYWAY.0, ADD_ANYWAY.1);
-        settings.wait_value(
-            PANEL,
-            "applet-sources",
-            &format!("{{'weather': ('git', '{ADDRESS}')}}"),
-        );
+        wait_until("the repository added", || {
+            let sources = panel(&settings).applet_sources;
+            sources.len() == 1
+                && sources
+                    .get("weather")
+                    .is_some_and(|source| source.location == ADDRESS)
+        });
         let clone = settings
             .session
             .directory()
@@ -3720,7 +3776,7 @@ mod panel_applets {
         let settings = settings();
         settings.open_applet_settings(WINDOW_MENU.0, WINDOW_MENU.1);
         settings.click(SHOW_ICON.0, SHOW_ICON.1);
-        settings.wait_value(PANEL, "window-icon", "false");
+        wait_until("the icon hidden", || !panel(&settings).window_icon);
     }
 
     #[test]
@@ -3731,16 +3787,7 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                ),
+                .config::<groups::Panel>(alone("someone/weather")),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/weather");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -3758,11 +3805,10 @@ mod panel_applets {
         .at(Page::Panel);
         settings.open_applet_settings(WEATHER_MENU.0, WEATHER_MENU.1);
         settings.click(ALERTS.0, ALERTS.1);
-        settings.wait_value(
-            PANEL,
-            "applet-settings",
-            "{'someone/weather': {'alerts': <false>}}",
-        );
+        wait_until("alerts kept", || {
+            panel(&settings).applet_settings
+                == settings_of("someone/weather", &[("alerts", AppletValue::Switch(false))])
+        });
     }
 
     #[test]
@@ -3771,16 +3817,21 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather'), ('start', 'someone/weather#2')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                ),
+                .config::<groups::Panel>(|panel| {
+                    panel.layouts = groups::Panel::laid_out(&[
+                        ("start", "someone/weather"),
+                        ("start", "someone/weather#2"),
+                    ]);
+                })
+                .config::<groups::Panel>(|panel| {
+                    panel.enabled_applets = BTreeMap::from([(
+                        "someone/weather".to_owned(),
+                        groups::EnabledApplet {
+                            source: "local".to_owned(),
+                            commit: String::new(),
+                        },
+                    )]);
+                }),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/weather");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -3848,16 +3899,7 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                ),
+                .config::<groups::Panel>(alone("someone/weather")),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/weather");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -3909,12 +3951,16 @@ mod panel_applets {
         assert_eq!(attributes["xdg:schema"], "org.meridian.Applet");
         let secret = created.child_value(1).child_value(2);
         assert_eq!(secret.fixed_array::<u8>().expect("bytes"), b"s3cret");
-        wait_until("a mark of it kept", || {
-            settings
-                .get(PANEL, "applet-settings")
-                .contains("'token': <'kept ")
-        });
-        assert!(!settings.get(PANEL, "applet-settings").contains("s3cret"));
+        let token = || {
+            let mut kept = panel(&settings).applet_settings;
+            kept.remove("someone/weather")
+                .and_then(|mut kept| kept.remove("token"))
+        };
+        wait_until(
+            "a mark of it kept",
+            || matches!(token(), Some(AppletValue::Text(mark)) if mark.starts_with("kept ")),
+        );
+        assert!(!format!("{:?}", panel(&settings).applet_settings).contains("s3cret"));
     }
 
     #[test]
@@ -3948,21 +3994,16 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "applet-settings",
-                    "{'someone/weather': {'token': <'kept 1'>}}",
-                ),
+                .config::<groups::Panel>(alone("someone/weather"))
+                .config::<groups::Panel>(|panel| {
+                    panel.applet_settings = BTreeMap::from([(
+                        "someone/weather".to_owned(),
+                        BTreeMap::from([(
+                            "token".to_owned(),
+                            AppletValue::Text("kept 1".to_owned()),
+                        )]),
+                    )]);
+                }),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/weather");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -4014,21 +4055,13 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "applet-settings",
-                    "{'someone/weather': {'city': <'Lviv'>}}",
-                ),
+                .config::<groups::Panel>(alone("someone/weather"))
+                .config::<groups::Panel>(|panel| {
+                    panel.applet_settings = BTreeMap::from([(
+                        "someone/weather".to_owned(),
+                        BTreeMap::from([("city".to_owned(), AppletValue::Text("Lviv".to_owned()))]),
+                    )]);
+                }),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/weather");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -4049,10 +4082,10 @@ mod panel_applets {
                 .iter()
                 .any(|(_, applet)| applet == "someone/weather")
         });
-        assert!(!layout(&settings).contains("someone/weather"));
+        assert!(!holds(&layout(&settings), "someone/weather"));
         assert_eq!(
-            settings.get(PANEL, "applet-settings"),
-            "{'someone/weather': {'city': <'Lviv'>}}"
+            panel(&settings).applet_settings,
+            settings_of("someone/weather", &[("city", lviv())])
         );
     }
 
@@ -4063,21 +4096,37 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather')], 'OTHER-1': [('end', 'someone/weather')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "applet-settings",
-                    "{'someone/weather': {'city': <'Lviv'>}}",
-                ),
+                .config::<groups::Panel>(|panel| {
+                    panel.layouts = BTreeMap::from([
+                        (
+                            String::new(),
+                            groups::Panel::laid_out(&[("start", "someone/weather")])
+                                .remove("")
+                                .unwrap_or_default(),
+                        ),
+                        (
+                            "OTHER-1".to_owned(),
+                            groups::Panel::laid_out(&[("end", "someone/weather")])
+                                .remove("")
+                                .unwrap_or_default(),
+                        ),
+                    ]);
+                })
+                .config::<groups::Panel>(|panel| {
+                    panel.enabled_applets = BTreeMap::from([(
+                        "someone/weather".to_owned(),
+                        groups::EnabledApplet {
+                            source: "local".to_owned(),
+                            commit: String::new(),
+                        },
+                    )]);
+                })
+                .config::<groups::Panel>(|panel| {
+                    panel.applet_settings = BTreeMap::from([(
+                        "someone/weather".to_owned(),
+                        BTreeMap::from([("city".to_owned(), AppletValue::Text("Lviv".to_owned()))]),
+                    )]);
+                }),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/weather");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -4098,15 +4147,9 @@ mod panel_applets {
                 .iter()
                 .any(|(_, applet)| applet == "someone/weather#2")
         });
-        let kept = settings.get(PANEL, "applet-settings");
-        assert!(
-            kept.contains("'someone/weather': {'city': <'Lviv'>}"),
-            "{kept}"
-        );
-        assert!(
-            kept.contains("'someone/weather#2': {'city': <'Lviv'>}"),
-            "{kept}"
-        );
+        let mut kept = settings_of("someone/weather", &[("city", lviv())]);
+        kept.extend(settings_of("someone/weather#2", &[("city", lviv())]));
+        assert_eq!(panel(&settings).applet_settings, kept);
     }
 
     #[test]
@@ -4115,21 +4158,37 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather')], 'OTHER-1': [('end', 'someone/weather')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "applet-settings",
-                    "{'someone/weather': {'city': <'Lviv'>}}",
-                ),
+                .config::<groups::Panel>(|panel| {
+                    panel.layouts = BTreeMap::from([
+                        (
+                            String::new(),
+                            groups::Panel::laid_out(&[("start", "someone/weather")])
+                                .remove("")
+                                .unwrap_or_default(),
+                        ),
+                        (
+                            "OTHER-1".to_owned(),
+                            groups::Panel::laid_out(&[("end", "someone/weather")])
+                                .remove("")
+                                .unwrap_or_default(),
+                        ),
+                    ]);
+                })
+                .config::<groups::Panel>(|panel| {
+                    panel.enabled_applets = BTreeMap::from([(
+                        "someone/weather".to_owned(),
+                        groups::EnabledApplet {
+                            source: "local".to_owned(),
+                            commit: String::new(),
+                        },
+                    )]);
+                })
+                .config::<groups::Panel>(|panel| {
+                    panel.applet_settings = BTreeMap::from([(
+                        "someone/weather".to_owned(),
+                        BTreeMap::from([("city".to_owned(), AppletValue::Text("Lviv".to_owned()))]),
+                    )]);
+                }),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/weather");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -4145,12 +4204,12 @@ mod panel_applets {
         .at(Page::Panel);
         settings.click(REMOVE_WEATHER.0, REMOVE_WEATHER.1);
         wait_until("the weather gone from every display's layout", || {
-            !layout(&settings).contains("'': [('start'")
+            !holds(&layout(&settings), "someone/weather")
         });
         settings.wait_still();
         assert_eq!(
-            settings.get(PANEL, "applet-settings"),
-            "{'someone/weather': {'city': <'Lviv'>}}"
+            panel(&settings).applet_settings,
+            settings_of("someone/weather", &[("city", lviv())])
         );
     }
 
@@ -4161,16 +4220,7 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                ),
+                .config::<groups::Panel>(alone("someone/weather")),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/weather");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -4208,16 +4258,7 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                ),
+                .config::<groups::Panel>(alone("someone/weather")),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/weather");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -4237,11 +4278,10 @@ mod panel_applets {
         assert!(again.status().expect("meridian-settings runs").success());
         settings.session.compositor().settle();
         settings.click(ALERTS.0, ALERTS.1);
-        settings.wait_value(
-            PANEL,
-            "applet-settings",
-            "{'someone/weather': {'alerts': <false>}}",
-        );
+        wait_until("alerts kept", || {
+            panel(&settings).applet_settings
+                == settings_of("someone/weather", &[("alerts", AppletValue::Switch(false))])
+        });
     }
 
     fn band(image: &meridian_testing::Image, top: i32, height: i32) -> Vec<[u8; 3]> {
@@ -4256,16 +4296,7 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                ),
+                .config::<groups::Panel>(alone("someone/weather")),
             |session| {
                 std::fs::create_dir_all(session.directory().join("data/meridian/applets"))
                     .expect("the applets folder");
@@ -4300,21 +4331,16 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/picture')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/picture': ('local', '')}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "applet-settings",
-                    "{'someone/picture': {'picture': <'/a/picture.png'>}}",
-                ),
+                .config::<groups::Panel>(alone("someone/picture"))
+                .config::<groups::Panel>(|panel| {
+                    panel.applet_settings = BTreeMap::from([(
+                        "someone/picture".to_owned(),
+                        BTreeMap::from([(
+                            "picture".to_owned(),
+                            AppletValue::Text("/a/picture.png".to_owned()),
+                        )]),
+                    )]);
+                }),
             |session| {
                 let folder = session.directory().join("data/meridian/applets/picture");
                 std::fs::create_dir_all(&folder).expect("the applet's folder");
@@ -4330,11 +4356,13 @@ mod panel_applets {
         .at(Page::Panel);
         settings.open_applet_settings(PICTURE_MENU.0, PICTURE_MENU.1);
         settings.click(CLEAR.0, CLEAR.1);
-        settings.wait_value(
-            PANEL,
-            "applet-settings",
-            "{'someone/picture': {'picture': <''>}}",
-        );
+        wait_until("picture kept", || {
+            panel(&settings).applet_settings
+                == settings_of(
+                    "someone/picture",
+                    &[("picture", AppletValue::Text(String::new()))],
+                )
+        });
     }
 
     #[test]
@@ -4342,16 +4370,7 @@ mod panel_applets {
         let settings = Settings::prepared(
             Session::builder()
                 .size(1600, 1500)
-                .setting(
-                    PANEL_PATH,
-                    "layouts",
-                    "{'': [('start', 'someone/weather')]}",
-                )
-                .setting(
-                    PANEL_PATH,
-                    "enabled-applets",
-                    "{'someone/weather': ('local', '')}",
-                ),
+                .config::<groups::Panel>(alone("someone/weather")),
             |session| {
                 std::fs::create_dir_all(session.directory().join("data/meridian/applets"))
                     .expect("the applets folder");
@@ -4424,7 +4443,10 @@ mod panel_applets {
             (ABOVE_TRAY.0, ABOVE_TRAY.1 - up),
         );
         wait_until("Search to go before the tray", || {
-            layout(&settings).contains("('center', 'privacy'), ('end', 'search'), ('end', 'tray')")
+            in_a_row(
+                &layout(&settings),
+                &[("center", "privacy"), ("end", "search"), ("end", "tray")],
+            )
         });
     }
 
@@ -4457,7 +4479,10 @@ mod panel_applets {
             .compositor()
             .drag(SEARCH_HANDLE, ABOVE_TRAY);
         wait_until("Search to go before the tray", || {
-            layout(&settings).contains("('center', 'privacy'), ('end', 'search'), ('end', 'tray')")
+            in_a_row(
+                &layout(&settings),
+                &[("center", "privacy"), ("end", "search"), ("end", "tray")],
+            )
         });
     }
 }
@@ -4703,7 +4728,9 @@ mod power {
             "true",
         );
         settings.pick(PERCENTAGE_PLACE, &["End"]);
-        settings.wait_value("org.meridian.panel", "battery-percentage-place", "'inside'");
+        wait_until("the percentage inside", || {
+            panel(&settings).battery_percentage_place == groups::BatteryPercentagePlace::Inside
+        });
     }
 
     #[test]
@@ -5252,7 +5279,7 @@ mod date_time {
         settings.session.compositor().settle();
         settings.keys(&["Return"]);
         wait_until("Kyiv kept", || {
-            settings.get("org.meridian.panel", "world-clocks") == "['Europe/Kyiv']"
+            panel(&settings).world_clocks == ["Europe/Kyiv"]
         });
     }
 
@@ -7420,8 +7447,8 @@ mod mobile {
             (44..=52).contains(&mobile(&settings).bar_height)
         });
         assert_eq!(
-            settings.get("org.meridian.panel", "height"),
-            "32",
+            panel(&settings).height,
+            groups::Panel::default().height,
             "the panel's height"
         );
     }

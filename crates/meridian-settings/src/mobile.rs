@@ -29,7 +29,7 @@ struct Mobile {
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Mobile {
-        dock_style: EdgeStyle::kept_in(Some(Box::new(Dock)), "mobile-dock-color", |message| {
+        dock_style: EdgeStyle::new(Box::new(Dock), "mobile-dock-color", |message| {
             Shown::Mobile(Message::DockStyle(message))
         }),
         interface: installed_settings(sender, "org.gnome.desktop.interface"),

@@ -141,12 +141,15 @@ other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 
 The groups in files so far are `control-center` (the tiles and their
 sizes, rows a page, tiles of one's own), `displays` (the setup kept for
-each set of displays, VRR, HDR peaks, night light and brightness),
-`keyboard` (the on-screen keyboard: how it is set out in landscape and
+each set of displays, VRR, HDR peaks, night light and brightness), `dock`
+(the pinned apps, how it hides and looks, its applets, the app grid's order
+and folders), `keyboard` (the on-screen keyboard: how it is set out in landscape and
 portrait, gliding, suggestions, autocorrect and the words added), `mobile`
 (the bar, home and the dock on a display in the Mobile layout),
 `mobile-network` (access points added by hand), `notifications` (the Do
-Not Disturb schedule, dots and vibration by app), `records` (how many days
+Not Disturb schedule, dots and vibration by app), `panel` (the bar's style
+and size, the applets on it and where they come from, what each is set to,
+tray icons kept behind the chevron, world clocks), `records` (how many days
 of mail are kept whole), `search` (sums, open windows and Settings pages
 found besides the apps), `sound` (the volume keys' step and slider, louder
 than 100%, how loud the desktop's sounds are, vibration), `stream` (asking
@@ -160,7 +163,6 @@ with fewer tiles than a computer's. The rest are still GSettings schemas:
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
 | `org.meridian.behaviour` | Windows, tiling, the overview, screenshots, recording, idle suspend, window rules and the rotation lock |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
-| `org.meridian.panel` | The panel's style, width and layouts, applets enabled and their settings |
 
 Next to them, the session reads and writes the desktop's shared schemas
 (`org.gnome.desktop.interface`, `org.gnome.desktop.wm.keybindings`,
@@ -173,7 +175,7 @@ Any key can be read or set from a terminal, and the session follows at once:
 
     gsettings list-recursively org.meridian.behaviour
     gsettings set org.meridian.behaviour tile-gap-inner 12
-    gsettings reset org.meridian.panel style
+    gsettings reset org.meridian.keybindings terminal
 
 `gsettings describe SCHEMA KEY` explains a key. Keys are never renamed once
 they exist, so what you set survives updates.

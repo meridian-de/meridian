@@ -510,7 +510,7 @@ fn percent(level: f64) -> String {
     format!("{}%", level.round())
 }
 
-const PERCENTAGE_PLACE: &str = "battery-percentage-place";
+/// Where the bar writes the battery's percentage: beside it or inside it.
 /// `UPower`'s states of a battery: charging, running the computer, full,
 /// kept from charging while plugged in, as by a limit to its charge, and
 /// about to run the computer.
@@ -830,9 +830,7 @@ impl Bars {
         };
         let inside = written
             && !mobile
-            && self.settings.as_ref().is_some_and(|panel| {
-                panel.has_key(PERCENTAGE_PLACE) && panel.string(PERCENTAGE_PLACE) == "inside"
-            });
+            && Self::panel().battery_percentage_place == groups::BatteryPercentagePlace::Inside;
         if let Some((level, charge)) = self.charge(inside) {
             let mut shown = vec![battery(&charge, ICON).align(Align::Center, Align::Center)];
             if written && !inside {

@@ -86,8 +86,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gio::prelude::*;
-use glib::Variant;
+use meridian_config::groups::{Dock, EnabledApplet, Panel};
 
 use crate::{
     Place,
@@ -95,9 +94,6 @@ use crate::{
     sources::{self, Kind},
 };
 
-/// The applets enabled, by id, with the source each was enabled from and
-/// the commit approved, empty for a folder.
-pub const ENABLED: &str = "enabled-applets";
 /// The source every user has: applets put in their data folder.
 pub const LOCAL_SOURCE: &str = "local";
 pub const MANIFEST: &str = "applet.ini";
@@ -356,11 +352,11 @@ pub struct Places {
 }
 
 impl Places {
-    pub fn of(settings: &gio::Settings) -> Self {
+    pub fn of(panel: &Panel) -> Self {
         Self {
             local: local_folder(),
-            sources: sources::sources(settings),
-            enabled: enabled(settings),
+            sources: sources::sources(panel),
+            enabled: enabled(panel),
         }
     }
 
@@ -450,8 +446,8 @@ impl Places {
 }
 
 /// [`Places::found`], read on a thread.
-pub async fn found(settings: &gio::Settings) -> (Vec<Found>, Vec<Unreadable>) {
-    let places = Places::of(settings);
+pub async fn found(panel: &Panel) -> (Vec<Found>, Vec<Unreadable>) {
+    let places = Places::of(panel);
     gio::spawn_blocking(move || places.found())
         .await
         .inspect_err(|_| tracing::warn!("looking for applets failed; none are offered"))
@@ -460,8 +456,8 @@ pub async fn found(settings: &gio::Settings) -> (Vec<Found>, Vec<Unreadable>) {
 
 /// [`Places::runnable`], read on a thread once what is approved from a
 /// repository and not checked out is checked out again.
-pub async fn runnable(settings: &gio::Settings) -> HashMap<String, Manifest> {
-    let places = Places::of(settings);
+pub async fn runnable(panel: &Panel) -> HashMap<String, Manifest> {
+    let places = Places::of(panel);
     places.check_out_missing().await;
     gio::spawn_blocking(move || places.runnable())
         .await
@@ -470,65 +466,54 @@ pub async fn runnable(settings: &gio::Settings) -> HashMap<String, Manifest> {
 }
 
 /// The applets enabled, by id: the source and the commit approved.
-pub fn enabled(settings: &gio::Settings) -> HashMap<String, (String, String)> {
-    settings
-        .value(ENABLED)
-        .get::<HashMap<String, (String, String)>>()
-        .unwrap_or_default()
+pub fn enabled(panel: &Panel) -> HashMap<String, (String, String)> {
+    panel
+        .enabled_applets
+        .iter()
+        .map(|(id, enabled)| (id.clone(), (enabled.source.clone(), enabled.commit.clone())))
+        .collect()
 }
 
 /// Moves every applet enabled from the source `source` to `commit`, at
 /// once, for none to run from one commit while others run from the next.
-pub fn move_enabled(settings: &gio::Settings, source: &str, commit: &str) {
-    let mut enabled = enabled(settings);
-    for (from, at) in enabled.values_mut() {
-        if from == source {
-            commit.clone_into(at);
+pub fn move_enabled(panel: &mut Panel, source: &str, commit: &str) {
+    for enabled in panel.enabled_applets.values_mut() {
+        if enabled.source == source {
+            commit.clone_into(&mut enabled.commit);
         }
-    }
-    let value: Variant = enabled.to_variant();
-    if let Err(error) = settings.set_value(ENABLED, &value) {
-        tracing::warn!("keeping the applets enabled: {error}");
     }
 }
 
 /// Disables the applets enabled that are placed nowhere, on no display's
-/// panel and not in the dock, for placing one again to ask again.
-pub fn disable_unplaced(panel: &gio::Settings) {
-    let mut enabled = enabled(panel);
-    let before = enabled.len();
-    enabled.retain(|id, _| {
-        let placed = crate::placed_anywhere(panel, |instance| crate::kind(instance) == id);
+/// panel and not in `dock`, for placing one again to ask again.
+pub fn disable_unplaced(panel: &mut Panel, dock: &Dock) {
+    let placed = crate::instances_anywhere(panel, dock);
+    panel.enabled_applets.retain(|id, _| {
+        let kept = placed.iter().any(|instance| crate::kind(instance) == id);
         // The folders a program shared by its instances had.
-        if !placed {
+        if !kept {
             crate::folders::delete(id);
         }
-        placed
+        kept
     });
-    if enabled.len() == before {
-        return;
-    }
-    let value: Variant = enabled.to_variant();
-    if let Err(error) = panel.set_value(ENABLED, &value) {
-        tracing::warn!("keeping the applets enabled: {error}");
-    }
 }
 
 /// Enables the applet `id` as approved: from a source, at a commit; with
 /// none, disables it.
-pub fn set_enabled(settings: &gio::Settings, id: &str, approved: Option<(&str, &str)>) {
-    let mut enabled = enabled(settings);
+pub fn set_enabled(panel: &mut Panel, id: &str, approved: Option<(&str, &str)>) {
     match approved {
         Some((source, commit)) => {
-            enabled.insert(id.to_owned(), (source.to_owned(), commit.to_owned()));
+            panel.enabled_applets.insert(
+                id.to_owned(),
+                EnabledApplet {
+                    source: source.to_owned(),
+                    commit: commit.to_owned(),
+                },
+            );
         }
         None => {
-            enabled.remove(id);
+            panel.enabled_applets.remove(id);
         }
-    }
-    let value: Variant = enabled.to_variant();
-    if let Err(error) = settings.set_value(ENABLED, &value) {
-        tracing::warn!("keeping the applets enabled: {error}");
     }
 }
 

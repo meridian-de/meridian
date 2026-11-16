@@ -15,15 +15,9 @@ use std::{
 
 use futures_channel::oneshot;
 
-use gio::prelude::*;
-use glib::Variant;
+use meridian_config::groups::{AppletSource, AppletSourceKind, Panel};
 
 use crate::program;
-
-/// The sources added, by name: the kind and where it is.
-pub const SOURCES: &str = "applet-sources";
-const GIT: &str = "git";
-const FOLDER: &str = "folder";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -51,57 +45,30 @@ impl Source {
 }
 
 /// The sources added, by name.
-pub fn sources(settings: &gio::Settings) -> Vec<Source> {
-    let mut sources: Vec<Source> = settings
-        .value(SOURCES)
-        .get::<HashMap<String, (String, String)>>()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(name, (kind, location))| {
-            if !is_name(&name) {
+pub fn sources(panel: &Panel) -> Vec<Source> {
+    panel
+        .applet_sources
+        .iter()
+        .filter_map(|(name, source)| {
+            if !is_name(name) {
                 tracing::warn!("passing over the applet source named {name:?}");
                 return None;
             }
-            let kind = match kind.as_str() {
-                GIT => Kind::Git,
-                FOLDER => Kind::Folder,
-                _ => return None,
-            };
             Some(Source {
-                name,
-                kind,
-                location,
+                name: name.clone(),
+                kind: match source.kind {
+                    AppletSourceKind::Git => Kind::Git,
+                    AppletSourceKind::Folder => Kind::Folder,
+                },
+                location: source.location.clone(),
             })
         })
-        .collect();
-    sources.sort_by(|a, b| a.name.cmp(&b.name));
-    sources
-}
-
-fn keep(settings: &gio::Settings, sources: &[Source]) {
-    let value: Variant = sources
-        .iter()
-        .map(|source| {
-            let kind = match source.kind {
-                Kind::Git => GIT,
-                Kind::Folder => FOLDER,
-            };
-            (
-                source.name.clone(),
-                (kind.to_owned(), source.location.clone()),
-            )
-        })
-        .collect::<HashMap<_, _>>()
-        .to_variant();
-    if let Err(error) = settings.set_value(SOURCES, &value) {
-        tracing::warn!("keeping the applet sources: {error}");
-    }
+        .collect()
 }
 
 /// Adds the source at `location`, named after its last part, and returns
 /// it.
-pub fn add(settings: &gio::Settings, kind: Kind, location: &str) -> Source {
-    let mut kept = sources(settings);
+pub fn add(panel: &mut Panel, kind: Kind, location: &str) -> Source {
     let last = location
         .trim_end_matches('/')
         .rsplit(['/', ':'])
@@ -118,7 +85,7 @@ pub fn add(settings: &gio::Settings, kind: Kind, location: &str) -> Source {
         base
     };
     let taken =
-        |name: &str| name == program::LOCAL_SOURCE || kept.iter().any(|source| source.name == name);
+        |name: &str| name == program::LOCAL_SOURCE || panel.applet_sources.contains_key(name);
     let mut name = base.clone();
     let mut number = 1;
     while taken(&name) {
@@ -130,24 +97,32 @@ pub fn add(settings: &gio::Settings, kind: Kind, location: &str) -> Source {
         kind,
         location: location.to_owned(),
     };
-    kept.push(source.clone());
-    keep(settings, &kept);
+    panel.applet_sources.insert(
+        source.name.clone(),
+        AppletSource {
+            kind: match kind {
+                Kind::Git => AppletSourceKind::Git,
+                Kind::Folder => AppletSourceKind::Folder,
+            },
+            location: source.location.clone(),
+        },
+    );
     source
 }
 
-/// Takes the source `name` away, with its applets, then deletes what was
-/// fetched for it.
-pub async fn remove(settings: &gio::Settings, name: &str) {
+/// Takes the source `name` away, with its applets; [`delete_fetched`]
+/// then deletes what was fetched for it.
+pub fn take_away(panel: &mut Panel, name: &str) {
+    panel.applet_sources.remove(name);
+    panel
+        .enabled_applets
+        .retain(|_, enabled| enabled.source != name);
+}
+
+/// Deletes what was fetched for the source `name`, once taken away.
+pub async fn delete_fetched(name: &str) {
     if !is_name(name) {
         return;
-    }
-    let mut kept = sources(settings);
-    kept.retain(|source| source.name != name);
-    keep(settings, &kept);
-    for (id, (source, _)) in program::enabled(settings) {
-        if source == name {
-            program::set_enabled(settings, &id, None);
-        }
     }
     delete(clone_folder(name)).await;
     delete(checkouts_folder(name)).await;
@@ -220,9 +195,9 @@ pub fn checkout_folder(name: &str, commit: &str) -> PathBuf {
 /// Deletes the checkouts no applet is enabled at and nothing runs from,
 /// as `in_use` tells of each: those an update left behind, or one made to
 /// look at an update not taken.
-pub async fn remove_unused_checkouts(settings: &gio::Settings, in_use: impl Fn(&Path) -> bool) {
-    let enabled = program::enabled(settings);
-    for source in sources(settings) {
+pub async fn remove_unused_checkouts(panel: Panel, in_use: impl Fn(&Path) -> bool) {
+    let enabled = program::enabled(&panel);
+    for source in sources(&panel) {
         if source.kind != Kind::Git {
             continue;
         }

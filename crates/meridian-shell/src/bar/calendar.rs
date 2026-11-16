@@ -21,7 +21,6 @@ use crate::motion::{has_key, settings_if_installed};
 /// Rows of days, as many as any month takes.
 const WEEKS: i32 = 6;
 pub(super) const WEEK_NUMBERS: &str = "show-weekdate";
-const WORLD_CLOCKS: &str = "world-clocks";
 /// Around what the card holds, beyond a menu's own padding.
 const CARD_PADDING: Insets = Insets {
     top: 4.0,
@@ -425,11 +424,7 @@ impl Bars {
     }
 
     fn cities(&self, now: &glib::DateTime) -> Option<View<Message>> {
-        let zones = self
-            .settings
-            .as_ref()
-            .filter(|settings| has_key(settings, WORLD_CLOCKS))?
-            .strv(WORLD_CLOCKS);
+        let zones = Self::panel().world_clocks;
         let format = if self.twelve_hour() {
             "%-l:%M %p"
         } else {

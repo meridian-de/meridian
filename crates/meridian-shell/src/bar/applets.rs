@@ -6,6 +6,7 @@
 
 use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
+use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Anchor, Font, Insets, KeyboardInteractivity, Layer, LayerOptions, MENU_PADDING,
@@ -152,7 +153,7 @@ impl Bars {
         let mut gives_way = false;
         for (at, placement) in in_lane.iter().enumerate() {
             if placement.kind() == "space" {
-                pieces.push(Piece::Space(self.space_width(output, &placement.instance)));
+                pieces.push(Piece::Space(Self::space_width(output, &placement.instance)));
                 continue;
             }
             let spot = Spot {
@@ -269,12 +270,10 @@ impl Bars {
         row(shown).align(Align::Start, Align::Center).into()
     }
 
-    fn space_width(&self, output: &Output, instance: &str) -> f32 {
+    fn space_width(output: &Output, instance: &str) -> f32 {
         #[expect(clippy::cast_precision_loss, reason = "widths on a display")]
-        self.settings.as_ref().map_or(0.0, |settings| {
-            meridian_applets::settings::SpaceWidth::of(settings, instance)
-                .along(output.width as f32)
-        })
+        meridian_applets::settings::SpaceWidth::of(&Self::panel(), instance)
+            .along(output.width as f32)
     }
 
     /// Whether the applet of `kind` stays on a bar short of room: the
@@ -517,21 +516,21 @@ impl Bars {
     fn window_view(&self, on_glass: bool, spot: &Spot) -> Option<View<Message>> {
         let window = self.focused()?;
         let (app, name) = self.app_of(&window);
-        let shown_as = self.string("window-label", "title");
+        let panel = Self::panel();
         let mut content = Vec::new();
-        if self.flag("window-icon", true) {
+        if panel.window_icon {
             content.push(
                 apps::face_of(app.as_ref(), std::slice::from_ref(&window))
                     .view(ICON)
                     .align(Align::Start, Align::Center),
             );
         }
-        if shown_as != "none" {
-            let text = if shown_as == "title" {
-                window.title.clone()
-            } else {
-                name.clone()
-            };
+        let shown_as = match panel.window_label {
+            groups::WindowLabel::Title => Some(window.title.clone()),
+            groups::WindowLabel::AppName => Some(name.clone()),
+            groups::WindowLabel::None => None,
+        };
+        if let Some(text) = shown_as {
             content.push(
                 label(text)
                     .font(FONT)

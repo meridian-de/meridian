@@ -17,7 +17,7 @@ mod stack;
 mod trash;
 pub(crate) mod view;
 
-use std::{collections::HashMap, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
@@ -74,9 +74,8 @@ struct Listeners {
     wayland: ListenerId,
     apps: u64,
     behaviour: Option<(gio::Settings, glib::SignalHandlerId)>,
-    _following: [config::Following; 2],
-    panel: Option<(gio::Settings, glib::SignalHandlerId)>,
-    _enabled: Option<Rc<Enabled>>,
+    _following: [config::Following; 3],
+    _enabled: Rc<Enabled>,
     devices: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
     _trash: trash::Watch,
 }
@@ -114,10 +113,7 @@ impl Drop for Dock {
         let listeners = &mut self.listeners;
         self.shell.wayland.disconnect(listeners.wayland);
         self.shell.apps.disconnect(listeners.apps);
-        for (settings, handler) in [listeners.behaviour.take(), listeners.panel.take()]
-            .into_iter()
-            .flatten()
-        {
+        if let Some((settings, handler)) = listeners.behaviour.take() {
             settings.disconnect(handler);
         }
         let (monitor, handlers) = &mut listeners.devices;
@@ -202,22 +198,17 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     let mobile = config::follow::<groups::Mobile>(move |_| told.send(Message::Settings));
     let told = sender.clone();
     let dock = config::follow::<groups::Dock>(move |_| told.send(Message::Settings));
-    let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
-    let enabled = panel.as_ref().map(|panel| {
-        let told = sender.clone();
-        Enabled::new(panel, move || told.send(Message::Refresh))
+    let told = sender.clone();
+    let enabled = Enabled::new(move || told.send(Message::Refresh));
+    sender.send(Message::Enabled(Rc::clone(&enabled)));
+    let told = sender.clone();
+    let kept = RefCell::new(config::get::<groups::Panel>().applet_settings);
+    let panel = config::follow::<groups::Panel>(move |panel| {
+        if *kept.borrow() != panel.applet_settings {
+            kept.replace(panel.applet_settings);
+            told.send(Message::AppletSettings);
+        }
     });
-    let panel = panel.map(|panel| {
-        let told = sender.clone();
-        let handler = panel.connect_changed(
-            Some(meridian_applets::settings::APPLET_SETTINGS),
-            move |_, _| told.send(Message::AppletSettings),
-        );
-        (panel, handler)
-    });
-    if let Some(enabled) = &enabled {
-        sender.send(Message::Enabled(Rc::clone(enabled)));
-    }
     let told = sender.clone();
     shell
         .open_card
@@ -230,8 +221,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         wayland,
         apps,
         behaviour,
-        _following: [mobile, dock],
-        panel,
+        _following: [mobile, dock, panel],
         _enabled: enabled,
         devices: devices::watch(sender),
         _trash: trash::watch(sender),
@@ -961,9 +951,7 @@ impl Row {
     }
 
     fn applet_settings_changed(&mut self) {
-        if let Some(panel) = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA) {
-            self.programs_take_settings(&panel);
-        }
+        self.programs_take_settings(&config::get());
         self.follow_built_ins(&self.applets());
         self.readings_came();
         self.refresh();
