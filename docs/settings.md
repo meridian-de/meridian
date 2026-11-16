@@ -140,7 +140,8 @@ other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
 The groups in files so far are `control-center` (the tiles and their sizes,
-rows a page, tiles of one's own), `mobile-network` (access points added by
+rows a page, tiles of one's own), `mobile` (the bar, home and the dock on a
+display in the Mobile layout), `mobile-network` (access points added by
 hand), `notifications` (the Do Not Disturb schedule, dots and vibration by
 app), `records` (how many days of mail are kept whole), `sound` (the volume
 keys' step and slider, louder than 100%, how loud the desktop's sounds are,

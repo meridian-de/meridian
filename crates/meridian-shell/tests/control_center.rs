@@ -2895,6 +2895,10 @@ const DARK_STYLE_BADGE: (i32, i32) = (773, 169);
 const ADD_CONTROLS: (i32, i32) = (720, 358);
 const RESET: (i32, i32) = (819, 358);
 
+fn change_mobile(session: &Session, change: impl FnOnce(&mut meridian_config::groups::Mobile)) {
+    (session.config().update(change)).expect("the mobile settings written");
+}
+
 fn panel(center: &Center) -> groups::ControlCenter {
     center.session.config().get()
 }
@@ -5758,9 +5762,7 @@ fn on_a_mobile_display_the_bar_becomes_the_header_of_the_control_center() {
         )),
         "the bar's status shows over the Control Center"
     );
-    let mut command = center.session.command("gsettings");
-    command.args(["set", "org.meridian.mobile", "side-room", "60"]);
-    assert!(command.status().expect("gsettings runs").success());
+    change_mobile(&center.session, |mobile| mobile.side_room = 60);
     wait_until("the header further in", || {
         compositor.settle();
         first_drawn().is_some_and(|x| (60..70).contains(&x))
@@ -5801,9 +5803,9 @@ fn a_mobile_display_s_clock_follows_the_system_until_set() {
     ]);
     let_services_be_read();
     let twelve_hours = drawn_on_mobile_bar(&center, false);
-    let mut command = center.session.command("gsettings");
-    command.args(["set", "org.meridian.mobile", "clock-format", "24h"]);
-    assert!(command.status().expect("gsettings runs").success());
+    change_mobile(&center.session, |mobile| {
+        mobile.clock_format = groups::ClockFormat::TwentyFourHour;
+    });
     wait_until("the time without AM or PM", || {
         drawn_on_mobile_bar(&center, false) + 40 < twelve_hours
     });
@@ -5821,9 +5823,7 @@ fn a_mobile_display_s_bar_writes_the_battery_s_percentage_as_set() {
     ]);
     let_services_be_read();
     let without = drawn_on_mobile_bar(&center, true);
-    let mut command = center.session.command("gsettings");
-    command.args(["set", "org.meridian.mobile", "battery-percentage", "true"]);
-    assert!(command.status().expect("gsettings runs").success());
+    change_mobile(&center.session, |mobile| mobile.battery_percentage = true);
     wait_until("the percentage written", || {
         drawn_on_mobile_bar(&center, true) > without + 40
     });

@@ -276,7 +276,7 @@ impl Grid {
 
     pub(super) fn pages_top(&self) -> f32 {
         if self.home.is_some() {
-            self.bar_height()
+            crate::mobile::bar_height()
         } else {
             PAGES_TOP
         }

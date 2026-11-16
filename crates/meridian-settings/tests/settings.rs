@@ -1080,20 +1080,21 @@ mod appearance {
             Session::builder()
                 .size(1600, 2200)
                 .setting("org/gnome/desktop/wm/preferences", "button-layout", "':'")
-                .setting(
-                    "org/meridian/mobile",
-                    "kept-button-layout",
-                    "'close,minimize,maximize:appmenu'",
-                ),
+                .config::<meridian_config::groups::Mobile>(|mobile| {
+                    mobile.kept_button_layout = "close,minimize,maximize:appmenu".to_owned();
+                }),
         )
         .tall(TALL_HEIGHT)
         .at(Page::Appearance);
         settings.pick(TITLEBAR_BUTTONS, &["Home", "Down"]);
-        settings.wait_value(
-            "org.meridian.mobile",
-            "kept-button-layout",
-            "'close,minimize:appmenu'",
-        );
+        wait_until("the new set kept aside", || {
+            (settings
+                .session
+                .config()
+                .get::<meridian_config::groups::Mobile>())
+            .kept_button_layout
+                == "close,minimize:appmenu"
+        });
         assert_eq!(
             settings.get("org.gnome.desktop.wm.preferences", "button-layout"),
             "':'"
@@ -7203,9 +7204,10 @@ mod passwords {
 }
 
 mod mobile {
+    use meridian_config::groups::{self, Mobile};
+
     use super::*;
 
-    const SCHEMA: &str = "org.meridian.mobile";
     const UNDER_DOCK: (i32, i32) = (140, 891);
     const SWITCH_X: i32 = 1190;
     const CLOCK: i32 = 198;
@@ -7216,6 +7218,10 @@ mod mobile {
     const HOME_GRID: (i32, i32) = (1150, 535);
     const ICON_SIZE: (i32, i32) = (1150, 590);
     const DOCK_STYLE: (i32, i32) = (1150, 708);
+
+    fn mobile(settings: &Settings) -> Mobile {
+        settings.session.config().get()
+    }
 
     fn on_a_phone() -> Settings {
         on_a_phone_this_tall(900)
@@ -7234,7 +7240,9 @@ mod mobile {
         let settings = on_a_phone_this_tall(1000).at(Page::Dock);
         settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
         settings.click(SWITCH_X, BATTERY);
-        settings.wait_value(SCHEMA, "battery-percentage", "true");
+        wait_until("the percentage written", || {
+            mobile(&settings).battery_percentage
+        });
     }
 
     #[test]
@@ -7248,16 +7256,20 @@ mod mobile {
         settings.click(UNDER_DOCK.0, UNDER_DOCK.1);
         settings.click(DO_NOT_DISTURB.0, DO_NOT_DISTURB.1);
         settings.wait_value("org.gnome.desktop.notifications", "show-banners", "false");
-        assert_eq!(settings.get(SCHEMA, "battery-percentage"), "false");
+        assert!(!mobile(&settings).battery_percentage);
     }
 
     #[test]
     fn the_clock_leaves_the_system_s_format_for_its_own() {
         let settings = on_a_phone().at(Page::Mobile);
         settings.click(SWITCH_X, CLOCK);
-        settings.wait_value(SCHEMA, "clock-format", "'12h'");
+        wait_until("12 hours", || {
+            mobile(&settings).clock_format == groups::ClockFormat::TwelveHour
+        });
         settings.click(SWITCH_X, CLOCK);
-        settings.wait_value(SCHEMA, "clock-format", "'24h'");
+        wait_until("24 hours", || {
+            mobile(&settings).clock_format == groups::ClockFormat::TwentyFourHour
+        });
     }
 
     #[test]
@@ -7265,10 +7277,7 @@ mod mobile {
         let settings = on_a_phone().at(Page::Mobile);
         settings.click(SIDE_ROOM.0, SIDE_ROOM.1);
         wait_until("side room about half its most", || {
-            settings
-                .get(SCHEMA, "side-room")
-                .parse::<i32>()
-                .is_ok_and(|room| (40..=56).contains(&room))
+            (40..=56).contains(&mobile(&settings).side_room)
         });
     }
 
@@ -7277,10 +7286,7 @@ mod mobile {
         let settings = on_a_phone().at(Page::Mobile);
         settings.click(HEIGHT.0, HEIGHT.1);
         wait_until("the height about halfway", || {
-            settings
-                .get(SCHEMA, "bar-height")
-                .parse::<i32>()
-                .is_ok_and(|height| (44..=52).contains(&height))
+            (44..=52).contains(&mobile(&settings).bar_height)
         });
         assert_eq!(
             settings.get("org.meridian.panel", "height"),
@@ -7293,7 +7299,7 @@ mod mobile {
     fn home_s_search_field_is_switched_off() {
         let settings = on_a_phone().at(Page::Mobile);
         settings.click(SWITCH_X, SEARCH_FIELD);
-        settings.wait_value(SCHEMA, "home-search", "false");
+        wait_until("no search field", || !mobile(&settings).home_search);
     }
 
     #[test]
@@ -7301,7 +7307,7 @@ mod mobile {
         let settings = on_a_phone().at(Page::Mobile);
         settings.click_to_open(HOME_GRID.0, HOME_GRID.1);
         settings.keys(&["End", "Return"]);
-        settings.wait_value(SCHEMA, "home-grid", "'6x6'");
+        wait_until("6x6", || mobile(&settings).home_grid == "6x6");
     }
 
     #[test]
@@ -7309,7 +7315,9 @@ mod mobile {
         let settings = on_a_phone().at(Page::Mobile);
         settings.click_to_open(ICON_SIZE.0, ICON_SIZE.1);
         settings.keys(&["End", "Return"]);
-        settings.wait_value(SCHEMA, "home-icon-size", "'large'");
+        wait_until("large icons", || {
+            mobile(&settings).home_icon_size == groups::IconSize::Large
+        });
     }
 
     #[test]
@@ -7317,7 +7325,9 @@ mod mobile {
         let settings = on_a_phone().at(Page::Mobile);
         settings.click_to_open(DOCK_STYLE.0, DOCK_STYLE.1);
         settings.keys(&["End", "Return"]);
-        settings.wait_value(SCHEMA, "dock-style", "'solid'");
+        wait_until("a solid dock", || {
+            mobile(&settings).dock_style == groups::DockStyle::Solid
+        });
     }
 }
 

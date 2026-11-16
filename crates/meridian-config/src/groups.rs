@@ -320,3 +320,122 @@ pub enum Side {
     Left,
     Right,
 }
+
+/// The bar, home and the dock on a display in the Mobile layout, which
+/// follow neither the panel's nor the dock's settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Mobile {
+    /// How the bar writes the time.
+    pub clock_format: ClockFormat,
+    /// How tall the bar is, in pixels, from 32 to 64. Its time and icons
+    /// stay their size.
+    pub bar_height: u32,
+    /// How far the bar keeps from each side, in pixels, up to 96: room for
+    /// a display's rounded corners, which the time and the icons on the
+    /// bar would otherwise run into. The Control Center's header there
+    /// keeps the same room.
+    pub side_room: u32,
+    /// The battery's percentage is written on the bar.
+    pub battery_percentage: bool,
+    /// The cells of each page of home, columns by rows held upright, one
+    /// of [`Mobile::HOME_GRIDS`]. Icons are as large as the cells let them
+    /// be.
+    pub home_grid: String,
+    /// How large home's icons are within their cells, each a fifth smaller
+    /// or larger than medium, and never so large that a name no longer
+    /// fits under its icon. The dock's icons keep their own size.
+    pub home_icon_size: IconSize,
+    /// A search field under the dock, at the foot of the display; tapped,
+    /// it brings Search in over home.
+    pub home_search: bool,
+    /// Where home's icons are. Until any are set, the icons fill the cells
+    /// in the app grid's order; an icon not listed goes to the first free
+    /// cell of the last page.
+    pub home_places: Vec<HomePlace>,
+    /// The apps in the dock, by desktop file id, in order, at most
+    /// [`Mobile::MOST_DOCK_APPS`]. Until set, the dock holds the first of
+    /// the apps pinned to the dock elsewhere.
+    pub dock_apps: Option<Vec<String>>,
+    pub dock_style: DockStyle,
+    /// The color of a solid dock, as "#rrggbb". The icons' names and
+    /// marks are white or black, whichever shows better on it.
+    pub dock_solid_color: String,
+    /// The window buttons kept while a Mobile display is alone. Windows
+    /// have no buttons then: the shell sets the window manager's button
+    /// layout to ":" and keeps the one chosen here, putting it back once
+    /// another display is plugged in or the Mobile layout is left. A
+    /// layout set meanwhile is kept here in its place. Empty while nothing
+    /// is kept.
+    pub kept_button_layout: String,
+}
+
+impl Mobile {
+    pub const BAR_HEIGHTS: std::ops::RangeInclusive<u32> = 32..=64;
+    pub const MOST_SIDE_ROOM: u32 = 96;
+    pub const HOME_GRIDS: [&'static str; 8] =
+        ["3x4", "4x3", "4x6", "5x4", "5x5", "5x6", "6x5", "6x6"];
+    pub const MOST_DOCK_APPS: usize = 5;
+}
+
+impl Default for Mobile {
+    fn default() -> Self {
+        Self {
+            clock_format: ClockFormat::System,
+            bar_height: 40,
+            side_room: 16,
+            battery_percentage: false,
+            home_grid: "4x6".to_owned(),
+            home_icon_size: IconSize::Medium,
+            home_search: true,
+            home_places: Vec::new(),
+            dock_apps: None,
+            dock_style: DockStyle::Transparent,
+            dock_solid_color: "#000000".to_owned(),
+            kept_button_layout: String::new(),
+        }
+    }
+}
+
+impl Group for Mobile {
+    const NAME: &'static str = "mobile";
+}
+
+/// How a clock writes the time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClockFormat {
+    /// As the session's clock format says.
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "24h")]
+    TwentyFourHour,
+    #[serde(rename = "12h")]
+    TwelveHour,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IconSize {
+    Small,
+    Medium,
+    Large,
+}
+
+/// A dock with no plate, its icons alone, or a bar along the whole edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockStyle {
+    Transparent,
+    Solid,
+}
+
+/// Where an icon of home is, counted from 0.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct HomePlace {
+    /// An app's desktop file id, or "folder:" and a folder's id.
+    pub key: String,
+    pub page: u32,
+    pub column: u32,
+    pub row: u32,
+}

@@ -171,7 +171,7 @@ impl Bars {
         if icons.is_empty() {
             return None;
         }
-        let corner = self.header_sides();
+        let corner = Self::header_sides();
         Some(
             scroll(Axis::Across, row(icons).spacing(TOP_SPACING))
                 .key("tray")
@@ -210,7 +210,7 @@ impl Bars {
         // Under the bar, which the sheet is the backdrop of; each page keeps
         // clear of its header.
         #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
-        let bar = self.mobile_zone() as f32;
+        let bar = Self::mobile_zone() as f32;
         let mut content = self
             .pages_view(style)
             .margin(Insets {

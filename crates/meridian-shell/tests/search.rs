@@ -4,6 +4,7 @@
 
 use std::{fs, path::PathBuf, time::Duration};
 
+use meridian_config::groups::Mobile;
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Rect, Session, SessionBuilder, TouchAction, Window, WindowId,
     wait_until,
@@ -420,14 +421,9 @@ fn an_app_pinned_from_search_on_a_mobile_display_goes_into_its_dock() {
     compositor.settle();
     // With no room under the row, the menu opens over it, Pin to Dock last.
     compositor.click(x + 60, y - 27);
-    let mobile_dock = || {
-        let mut command = searching.session.command("gsettings");
-        command.args(["get", "org.meridian.mobile", "dock-apps"]);
-        let output = command.output().expect("gsettings runs");
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
-    };
     wait_until("Beta in the Mobile dock", || {
-        mobile_dock().contains(&format!("'{BETA}.desktop'"))
+        (searching.session.config().get::<Mobile>().dock_apps)
+            .is_some_and(|apps| apps.contains(&format!("{BETA}.desktop")))
     });
     assert!(
         !searching
@@ -954,14 +950,14 @@ fn a_tap_on_home_s_search_field_brings_search() {
         field = home_field(&searching);
         field.is_some()
     });
-    let set = |on: &str| {
-        let mut command = searching.session.command("gsettings");
-        command.args(["set", "org.meridian.mobile", "home-search", on]);
-        assert!(command.status().expect("gsettings runs").success());
+    let set = |on: bool| {
+        (searching.session.config())
+            .update::<Mobile>(|mobile| mobile.home_search = on)
+            .unwrap();
     };
-    set("false");
+    set(false);
     wait_until("the field gone", || home_field(&searching).is_none());
-    set("true");
+    set(true);
     wait_until("the field back", || home_field(&searching).is_some());
     compositor.settle();
     let (x, y) = home_field(&searching).expect("the field on home");

@@ -4,6 +4,7 @@
 //! alone at the header's top left and the date comes in under it; they go
 //! back as it goes, all drawn by Meridian with the sheet's own motion.
 
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Font, Insets, Output, Paint, Placed, Pose, View, Widget, WidgetInput, WidgetLayout,
@@ -14,6 +15,7 @@ use meridian_toolkit::{
 };
 
 use super::{Bars, Message};
+use crate::config;
 
 const ROOM: f32 = 64.0;
 const GROWN: f32 = 2.0;
@@ -38,16 +40,9 @@ const FADED: Pose = Pose {
     ..SHOWN
 };
 
-const SIDE_ROOM: i32 = 16;
-
 impl Bars {
-    pub(super) fn header_sides(&self) -> f32 {
-        const KEY: &str = "side-room";
-        let sides = self
-            .mobile
-            .as_ref()
-            .filter(|settings| settings.has_key(KEY))
-            .map_or(SIDE_ROOM, |settings| settings.int(KEY).max(0));
+    pub(super) fn header_sides() -> f32 {
+        let sides = (config::get::<groups::Mobile>().side_room).min(groups::Mobile::MOST_SIDE_ROOM);
         #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
         {
             sides as f32
@@ -59,7 +54,7 @@ impl Bars {
     }
 
     pub(super) fn passed(&self, output: &str, header: bool) -> f32 {
-        let depth = self.bar_bottom() + if header { ROOM } else { 0.0 };
+        let depth = Self::bar_bottom() + if header { ROOM } else { 0.0 };
         #[expect(clippy::cast_precision_loss, reason = "the height of a display")]
         self.outputs
             .iter()
@@ -76,7 +71,7 @@ impl Bars {
         let time = time.on_placed(move |placed| Message::ClockPlaced(name.clone(), placed));
         match self.clocks.get(output) {
             Some(&placed) => overlay![self.fading(output, time)]
-                .driven(Driver::ControlCenter, self.grown(placed)),
+                .driven(Driver::ControlCenter, Self::grown(placed)),
             None => time,
         }
     }
@@ -95,7 +90,7 @@ impl Bars {
             .driven_until(Driver::ControlCenter, self.passed(output, false), SHOWN)
             .align(Align::Start, Align::Start);
         let time = overlay![time]
-            .driven(Driver::ControlCenter, self.grown(placed))
+            .driven(Driver::ControlCenter, Self::grown(placed))
             .align(Align::Start, Align::Start)
             .margin(Insets {
                 top: placed.y,
@@ -106,29 +101,29 @@ impl Bars {
         Some(time)
     }
 
-    fn grown(&self, placed: Placed) -> Pose {
+    fn grown(placed: Placed) -> Pose {
         let off = |from: f32, length: f32, to: f32| to - from + (GROWN - 1.0) * length / 2.0;
         Pose {
             offset: Point {
-                x: off(placed.x, placed.width, self.header_sides()),
-                y: off(placed.y, placed.height, self.bar_bottom() + GAP),
+                x: off(placed.x, placed.width, Self::header_sides()),
+                y: off(placed.y, placed.height, Self::bar_bottom() + GAP),
             },
             scale: GROWN,
             opacity: 1.0,
         }
     }
 
-    fn bar_bottom(&self) -> f32 {
+    fn bar_bottom() -> f32 {
         #[expect(clippy::cast_precision_loss, reason = "the height of a bar")]
         {
-            self.mobile_zone() as f32
+            Self::mobile_zone() as f32
         }
     }
 
     pub(super) fn with_header(&self, output: &Output, bar: View<Message>) -> View<Message> {
         let placed = self.clocks.get(&output.name).copied();
         let below =
-            self.bar_bottom() + GAP + placed.map_or(0.0, |placed| placed.height * GROWN) + GAP;
+            Self::bar_bottom() + GAP + placed.map_or(0.0, |placed| placed.height * GROWN) + GAP;
         let date = self.now.as_ref().map_or_else(String::new, |now| {
             now.format(&gettext("%A, %B %-d"))
                 .map(String::from)
@@ -146,7 +141,7 @@ impl Bars {
             .align(Align::Start, Align::Start)
             .margin(Insets {
                 top: below,
-                left: self.header_sides(),
+                left: Self::header_sides(),
                 ..Insets::default()
             })
             .key("date");
@@ -157,6 +152,6 @@ impl Bars {
             bar.inert().align(Align::Fill, Align::Start).key("bar"),
             header.key("header"),
         ];
-        overlay(layers).min_size(0.0, self.bar_bottom() + ROOM)
+        overlay(layers).min_size(0.0, Self::bar_bottom() + ROOM)
     }
 }

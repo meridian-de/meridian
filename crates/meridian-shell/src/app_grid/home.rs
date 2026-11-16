@@ -8,7 +8,7 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use gio::prelude::*;
+use meridian_config::groups;
 use meridian_toolkit::meridian::Pulls;
 use meridian_toolkit::{
     Anchor, App, KeyboardInteractivity, Layer, LayerOptions, Pulled, Surface, Swipe, layer,
@@ -24,7 +24,7 @@ use super::{
     float, folders, follow, follow_keyboard,
 };
 use crate::{
-    Shell,
+    Shell, config,
     edge::Edge,
     wayland::{Change, ListenerId, Rect},
 };
@@ -57,9 +57,7 @@ impl HomeCells {
     }
 }
 
-const GRID: &str = "home-grid";
 const DEFAULT_GRID: (usize, usize) = (4, 6);
-const ICONS: &str = "home-icon-size";
 const SMALL_ICONS: f32 = 0.8;
 const LARGE_ICONS: f32 = 1.2;
 
@@ -67,7 +65,6 @@ const LARGE_ICONS: f32 = 1.2;
 type LaidOut = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
 pub(super) struct Kept {
-    pub(super) mobile: Option<gio::Settings>,
     pub(super) laid_out: LaidOut,
     surface: Option<WlSurface>,
     sent: HashMap<u32, Rect>,
@@ -79,6 +76,7 @@ pub struct Home {
     shell: Rc<Shell>,
     windows: ListenerId,
     laid_out: LaidOut,
+    _following: config::Following,
 }
 
 impl Drop for Home {
@@ -93,12 +91,10 @@ impl Home {
     /// the apps started last are kept, as for Show Apps.
     pub fn new(shell: &Rc<Shell>, settings: Option<&gio::Settings>) -> Rc<Self> {
         let folders = folders::settings();
-        let mobile = crate::mobile::settings();
         let laid_out = LaidOut::default();
         let app = App::new(&shell.display, |sender| {
             let mut grid = Grid::new(sender, shell, settings, folders.as_ref(), Rc::default());
             grid.home = Some(Kept {
-                mobile: mobile.clone(),
                 laid_out: Rc::clone(&laid_out),
                 surface: None,
                 sent: HashMap::new(),
@@ -109,16 +105,19 @@ impl Home {
         });
         let keyboard = follow_keyboard(app.sender());
         follow(&app.sender(), shell, settings, folders.as_ref());
-        if let Some(mobile) = &mobile {
-            let told = app.sender();
-            mobile.connect_changed(None, move |_, key| match key {
-                "dock-apps" | cells::KEY => told.send(Message::Pinned),
-                GRID | ICONS | crate::mobile::BAR_HEIGHT => {
-                    told.send(Message::HomeSettings);
-                }
-                _ => {}
-            });
-        }
+        let told = app.sender();
+        let was = RefCell::new(config::get::<groups::Mobile>());
+        let following = config::follow::<groups::Mobile>(move |now| {
+            let was = was.replace(now.clone());
+            if (was.dock_apps, was.home_places) != (now.dock_apps, now.home_places) {
+                told.send(Message::Pinned);
+            }
+            if (was.home_grid, was.home_icon_size, was.bar_height)
+                != (now.home_grid, now.home_icon_size, now.bar_height)
+            {
+                told.send(Message::HomeSettings);
+            }
+        });
         let told = app.sender();
         let windows = shell.wayland.connect_changed(move |change| {
             if change == Change::Windows {
@@ -131,6 +130,7 @@ impl Home {
             shell: Rc::clone(shell),
             windows,
             laid_out,
+            _following: following,
         })
     }
 
@@ -158,35 +158,23 @@ impl Grid {
 
     pub(super) fn home_fitting(&self) -> ((usize, usize), Tiles) {
         let (width, height) = self.display_size();
-        let (columns, rows) = self.home_grid();
+        let (columns, rows) = Self::home_grid();
         home_fitting(
             width,
             height,
-            self.bar_height(),
+            crate::mobile::bar_height(),
             Room::of(self.dock),
             (columns, rows),
-            self.icon_scale(),
+            Self::icon_scale(),
         )
     }
 
-    fn icon_scale(&self) -> f32 {
-        let size = self
-            .mobile()
-            .filter(|mobile| crate::motion::has_key(mobile, ICONS))
-            .map(|mobile| mobile.string(ICONS));
-        match size.as_deref() {
-            Some("small") => SMALL_ICONS,
-            Some("large") => LARGE_ICONS,
-            _ => 1.0,
+    fn icon_scale() -> f32 {
+        match config::get::<groups::Mobile>().home_icon_size {
+            groups::IconSize::Small => SMALL_ICONS,
+            groups::IconSize::Medium => 1.0,
+            groups::IconSize::Large => LARGE_ICONS,
         }
-    }
-
-    pub(super) fn mobile(&self) -> Option<&gio::Settings> {
-        self.home.as_ref()?.mobile.as_ref()
-    }
-
-    pub(super) fn kept_cells(&self) -> HashMap<String, Cell> {
-        cells::kept(self.mobile())
     }
 
     pub(super) fn keep_cells(&self, placed: &HashMap<String, (usize, usize)>) {
@@ -202,7 +190,7 @@ impl Grid {
                 (key.clone(), cell)
             })
             .collect();
-        cells::keep(self.mobile(), &kept);
+        cells::keep(&kept);
     }
 
     pub(super) fn spread(&self) -> HashMap<String, (usize, usize)> {
@@ -219,15 +207,12 @@ impl Grid {
             .collect()
     }
 
-    fn home_grid(&self) -> (usize, usize) {
-        self.mobile()
-            .filter(|mobile| crate::motion::has_key(mobile, GRID))
-            .and_then(|mobile| parse_grid(&mobile.string(GRID)))
+    fn home_grid() -> (usize, usize) {
+        let grid = config::get::<groups::Mobile>().home_grid;
+        Some(grid.as_str())
+            .filter(|grid| groups::Mobile::HOME_GRIDS.contains(grid))
+            .and_then(parse_grid)
             .unwrap_or(DEFAULT_GRID)
-    }
-
-    pub(super) fn bar_height(&self) -> f32 {
-        crate::mobile::bar_height(self.mobile())
     }
 
     pub(super) fn home_made(&mut self, surface: WlSurface) {

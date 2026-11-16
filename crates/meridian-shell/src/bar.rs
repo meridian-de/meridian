@@ -24,6 +24,7 @@ use std::{
 
 use gio::prelude::*;
 use meridian_applets::{BuiltIn, Lane, Placement};
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     App, Component, Context, Output, Placed, Sender, Surface, Timer, canvas::Color, style::Choices,
@@ -40,7 +41,7 @@ use self::{
 use crate::{
     Shell,
     app_grid::Pull,
-    apps,
+    apps, config,
     kept_settings::KeptSettings,
     monitor, motion, now_playing,
     program::{self, Enabled},
@@ -86,6 +87,7 @@ struct Listeners {
     _enabled: Option<Rc<Enabled>>,
     meridian: Vec<glib::JoinHandle<()>>,
     _recording: crate::screenshot::Following,
+    _mobile: config::Following,
 }
 
 impl Bar {
@@ -176,7 +178,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     };
     let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
     watch(panel.clone(), None, Message::Settings);
-    watch(crate::mobile::settings(), None, Message::Settings);
     watch(
         motion::settings_if_installed("org.gnome.desktop.interface"),
         None,
@@ -244,6 +245,8 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         .screenshots
         .follow_recording(move |recording| told.send(Message::Recording(recording)));
     privacy::follow(sender);
+    let told = sender.clone();
+    let mobile = config::follow::<groups::Mobile>(move |_| told.send(Message::Settings));
     Listeners {
         wayland,
         apps,
@@ -251,6 +254,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         _enabled: enabled,
         meridian: vec![keyboard, layouts, follow_home(sender)],
         _recording: recording,
+        _mobile: mobile,
     }
 }
 
@@ -335,7 +339,6 @@ struct Bars {
     interface: Option<KeptSettings>,
     notifications: Option<KeptSettings>,
     behaviour: Option<KeptSettings>,
-    mobile: Option<KeptSettings>,
     enabled: Option<Rc<Enabled>>,
     outputs: Vec<Output>,
     placed: HashMap<String, Vec<Placement>>,
@@ -395,7 +398,6 @@ impl Bars {
             notifications: motion::settings_if_installed("org.gnome.desktop.notifications")
                 .map(KeptSettings::new),
             behaviour: room::behaviour().map(KeptSettings::new),
-            mobile: crate::mobile::settings().map(KeptSettings::new),
             enabled: None,
             outputs: shell.display.outputs(),
             placed: HashMap::new(),

@@ -166,7 +166,6 @@ impl SearchCard {
                 shell: Rc::clone(shell),
                 application: application.clone(),
                 settings: motion::settings_if_installed("org.meridian.dock"),
-                mobile: crate::mobile::settings(),
                 apps: Vec::new(),
                 stale: true,
                 outputs,
@@ -279,7 +278,6 @@ struct Card {
     shell: Rc<Shell>,
     application: gio::Application,
     settings: Option<gio::Settings>,
-    mobile: Option<gio::Settings>,
     apps: Vec<(String, gio_unix::DesktopAppInfo, Searchable)>,
     stale: bool,
     outputs: Vec<Output>,
@@ -375,7 +373,7 @@ impl Card {
     }
 
     fn start(&self, app: &gio_unix::DesktopAppInfo) {
-        if self.display().is_some_and(|display| display.mobile) {
+        if self.on_mobile() {
             apps::bring_up(&self.shell, app);
         } else {
             apps::launch(app, false);
@@ -610,8 +608,7 @@ impl Card {
         let started = match choice {
             AppChoice::Pin(pinned) => {
                 if let Some(id) = gio::prelude::AppInfoExt::id(&app) {
-                    let mobile = self.mobile_settings();
-                    crate::mobile::dock_app(self.settings.as_ref(), mobile.as_ref(), &id, *pinned);
+                    crate::mobile::dock_app(self.settings.as_ref(), self.on_mobile(), &id, *pinned);
                 }
                 false
             }
@@ -643,10 +640,8 @@ impl Card {
         }
     }
 
-    fn mobile_settings(&self) -> Option<gio::Settings> {
-        self.display()
-            .filter(|display| display.mobile)
-            .and_then(|_| crate::mobile::settings())
+    fn on_mobile(&self) -> bool {
+        self.display().is_some_and(|display| display.mobile)
     }
 
     fn lists(&self, page: &Page) -> bool {
@@ -786,12 +781,11 @@ impl Card {
     fn menu(&self) -> Option<View<Message>> {
         let (at, x, y) = self.menu?;
         let app = self.hits.get(at).and_then(Hit::app)?;
-        let mobile = self.mobile_settings();
+        let mobile = self.on_mobile();
         let pinned = gio::prelude::AppInfoExt::id(app)
-            .filter(|_| self.settings.is_some() || mobile.is_some())
+            .filter(|_| self.settings.is_some() || mobile)
             .map(|id| {
-                crate::mobile::docked(self.settings.as_ref(), mobile.as_ref())
-                    .contains(&id.to_string())
+                crate::mobile::docked(self.settings.as_ref(), mobile).contains(&id.to_string())
             });
         let sections = apps::app_menu_items(
             app,

@@ -19,8 +19,7 @@ use crate::{
 };
 
 /// How tall a bar is, or a floating one's islands, at least and at most,
-/// as `height` in `org.meridian.panel` sets it, and `bar-height` in
-/// `org.meridian.mobile` a Mobile display's.
+/// as `height` in `org.meridian.panel` sets it.
 const HEIGHTS: (i32, i32) = (32, 64);
 const FLOATING_PADDING: f32 = 4.0;
 const SHADOW_ROOM: f32 = 10.0;
@@ -56,14 +55,10 @@ impl Bars {
 
     pub(super) fn height(&self, output: &str) -> f32 {
         if self.mobile_bar(output) {
-            self.mobile_height()
+            crate::mobile::bar_height()
         } else {
             height_set(self.settings.as_ref(), "height")
         }
-    }
-
-    fn mobile_height(&self) -> f32 {
-        height_set(self.mobile.as_ref(), "bar-height")
     }
 
     fn side(&self, look: Look, output: &Output) -> f32 {
@@ -88,8 +83,8 @@ impl Bars {
         edge::plain_or_glass(style, island)
     }
 
-    pub(super) fn mobile_zone(&self) -> i32 {
-        zone(MOBILE, self.mobile_height())
+    pub(super) fn mobile_zone() -> i32 {
+        zone(MOBILE, crate::mobile::bar_height())
     }
 
     pub(super) fn strip(&self, style: &Style, output: &Output) -> Surface<Message> {
@@ -215,7 +210,7 @@ impl Bars {
                 // A Mobile display's bar keeps the header's room from the
                 // sides, clear of the screen's rounded corners.
                 let ends = if self.mobile_bar(&output.name) {
-                    self.header_sides()
+                    Self::header_sides()
                 } else {
                     SCHEME_SIDES
                 };

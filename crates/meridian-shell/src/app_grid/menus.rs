@@ -155,14 +155,10 @@ impl Grid {
 
     /// The apps pinned to the dock: home's the Mobile display's own few.
     pub(super) fn pinned(&self) -> Vec<String> {
-        crate::mobile::docked(self.settings.as_ref(), self.home_mobile())
+        crate::mobile::docked(self.settings.as_ref(), self.home.is_some())
     }
 
     fn pin(&self, key: &str, pinned: bool) {
-        crate::mobile::dock_app(self.settings.as_ref(), self.home_mobile(), key, pinned);
-    }
-
-    fn home_mobile(&self) -> Option<&gio::Settings> {
-        self.home.as_ref().and_then(|home| home.mobile.as_ref())
+        crate::mobile::dock_app(self.settings.as_ref(), self.home.is_some(), key, pinned);
     }
 }

@@ -519,7 +519,7 @@ impl Sound {
             return None;
         }
         let rows = [
-            config::scale::<groups::Sound>(
+            config::scale::<groups::Sound, _>(
                 ui,
                 |sound| &mut sound.vibration_strength,
                 "vibration-strength",

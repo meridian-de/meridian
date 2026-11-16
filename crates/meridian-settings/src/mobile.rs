@@ -2,21 +2,20 @@
 //! there in place of the panel's and the dock's own settings.
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
 use meridian_toolkit::{Sender, View, sections, switch_row};
 
 use crate::{
-    edge_style::{self, EdgeStyle, Keys},
-    rows::{Choice, choices, group, installed_settings, scale, switch},
+    config,
+    edge_style::{self, EdgeStyle, Kept},
+    rows::{group, installed_settings},
     window::{Message as Shown, Page, Ui},
 };
 
 pub const NAME: &str = "mobile";
-const SCHEMA: &str = "org.meridian.mobile";
 const CLOCK_FORMAT: &str = "clock-format";
-const MOST_SIDE_ROOM: f64 = 96.0;
-const HEIGHTS: (f64, f64) = (32.0, 64.0);
 
 #[derive(Clone)]
 pub enum Message {
@@ -24,45 +23,59 @@ pub enum Message {
 }
 
 struct Mobile {
-    mobile: Option<gio::Settings>,
     interface: Option<gio::Settings>,
     dock_style: EdgeStyle,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
-    let mobile = installed_settings(sender, SCHEMA);
-    let keys = Keys {
-        style: "dock-style",
-        color: "dock-solid-color",
-    };
     Box::new(Mobile {
-        dock_style: EdgeStyle::with_keys(
-            mobile.clone(),
-            keys,
-            dock_styles,
-            "mobile-dock-color",
-            |message| Shown::Mobile(Message::DockStyle(message)),
-        ),
+        dock_style: EdgeStyle::kept_in(Some(Box::new(Dock)), "mobile-dock-color", |message| {
+            Shown::Mobile(Message::DockStyle(message))
+        }),
         interface: installed_settings(sender, "org.gnome.desktop.interface"),
-        mobile,
     })
 }
 
-const HOME_GRIDS: [&str; 8] = ["3x4", "4x3", "4x6", "5x4", "5x5", "5x6", "6x5", "6x6"];
+struct Dock;
 
-fn dock_styles(_: &gio::Settings) -> Vec<Choice> {
-    vec![
-        Choice::new("transparent", gettext("Transparent")),
-        Choice::new("solid", gettext("Solid")),
-    ]
+impl Kept for Dock {
+    fn style_row(&self) -> View<Shown> {
+        config::choices::<groups::Mobile, _>(
+            |mobile| &mut mobile.dock_style,
+            "dock-style",
+            gettext("Style"),
+            "",
+            vec![
+                (groups::DockStyle::Transparent, gettext("Transparent")),
+                (groups::DockStyle::Solid, gettext("Solid")),
+            ],
+        )
+    }
+
+    fn style(&self) -> String {
+        match config::get::<groups::Mobile>().dock_style {
+            groups::DockStyle::Transparent => "transparent",
+            groups::DockStyle::Solid => "solid",
+        }
+        .to_owned()
+    }
+
+    fn color(&self) -> String {
+        config::get::<groups::Mobile>().dock_solid_color
+    }
+
+    fn set_color(&self, color: &str) {
+        let color = color.to_owned();
+        config::change::<groups::Mobile>(|mobile| mobile.dock_solid_color = color);
+    }
 }
 
 impl Mobile {
-    fn twenty_four_hours(&self, mobile: &gio::Settings) -> bool {
-        match mobile.string(CLOCK_FORMAT).as_str() {
-            "24h" => true,
-            "12h" => false,
-            _ => self
+    fn twenty_four_hours(&self, format: groups::ClockFormat) -> bool {
+        match format {
+            groups::ClockFormat::TwentyFourHour => true,
+            groups::ClockFormat::TwelveHour => false,
+            groups::ClockFormat::System => self
                 .interface
                 .as_ref()
                 .is_none_or(|interface| interface.string("clock-format") != "12h"),
@@ -81,56 +94,63 @@ impl Page for Mobile {
         }
     }
 
-    fn view(&self, _: &Ui) -> View<Shown> {
-        let Some(mobile) = &self.mobile else {
-            return sections(Vec::<View<_>>::new()).into();
+    fn view(&self, ui: &Ui) -> View<Shown> {
+        let mobile = config::get::<groups::Mobile>();
+        let twenty_four = self.twenty_four_hours(mobile.clock_format);
+        let written = if twenty_four {
+            groups::ClockFormat::TwelveHour
+        } else {
+            groups::ClockFormat::TwentyFourHour
         };
-        let twenty_four = self.twenty_four_hours(mobile);
-        let written = if twenty_four { "12h" } else { "24h" };
+        let heights = groups::Mobile::BAR_HEIGHTS;
         let bar = [
             switch_row(
                 gettext("24-Hour Clock"),
                 twenty_four,
-                Shown::Write(mobile.clone(), CLOCK_FORMAT, written.to_variant()),
+                config::changing::<groups::Mobile>(move |mobile| mobile.clock_format = written),
             )
             .key(CLOCK_FORMAT)
             .into(),
-            switch(
-                mobile,
+            config::switch::<groups::Mobile>(
+                |mobile| &mut mobile.battery_percentage,
                 "battery-percentage",
                 gettext("Battery Percentage"),
                 "",
             ),
-            scale(mobile, "bar-height", gettext("Height"), HEIGHTS),
-            scale(
-                mobile,
+            config::scale::<groups::Mobile, _>(
+                ui,
+                |mobile| &mut mobile.bar_height,
+                "bar-height",
+                gettext("Height"),
+                (f64::from(*heights.start()), f64::from(*heights.end())),
+            ),
+            config::scale::<groups::Mobile, _>(
+                ui,
+                |mobile| &mut mobile.side_room,
                 "side-room",
                 gettext("Side Room"),
-                (0.0, MOST_SIDE_ROOM),
+                (0.0, f64::from(groups::Mobile::MOST_SIDE_ROOM)),
             ),
         ];
-        let home = choices(
-            mobile,
+        let home = config::choices::<groups::Mobile, _>(
+            |mobile| &mut mobile.home_grid,
             "home-grid",
             gettext("Home Grid"),
             gettext("Columns by rows, upright"),
-            HOME_GRIDS
-                .into_iter()
-                .map(|grid| Choice::new(grid, grid.replace('x', "\u{d7}")))
+            (groups::Mobile::HOME_GRIDS.into_iter())
+                .map(|grid| (grid.to_owned(), grid.replace('x', "\u{d7}")))
                 .collect(),
-            None,
         );
-        let icon_size = choices(
-            mobile,
+        let icon_size = config::choices::<groups::Mobile, _>(
+            |mobile| &mut mobile.home_icon_size,
             "home-icon-size",
             gettext("Icon Size"),
             gettext("On home's pages; the dock keeps its own"),
             vec![
-                Choice::new("small", gettext("Small")),
-                Choice::new("medium", gettext("Medium")),
-                Choice::new("large", gettext("Large")),
+                (groups::IconSize::Small, gettext("Small")),
+                (groups::IconSize::Medium, gettext("Medium")),
+                (groups::IconSize::Large, gettext("Large")),
             ],
-            None,
         );
         let dock = self.dock_style.rows();
         sections([
@@ -147,7 +167,12 @@ impl Page for Mobile {
                 gettext("Home"),
                 "",
                 [
-                    switch(mobile, "home-search", gettext("Search Field"), ""),
+                    config::switch::<groups::Mobile>(
+                        |mobile| &mut mobile.home_search,
+                        "home-search",
+                        gettext("Search Field"),
+                        "",
+                    ),
                     home,
                     icon_size,
                 ],

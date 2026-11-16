@@ -57,12 +57,6 @@ fn between<'a>(text: &'a str, open: &str) -> &'a str {
     &rest[..rest.find(['"', '<']).expect("the value ends")]
 }
 
-fn default_of(schema: &str, name: &str) -> String {
-    between(&key(schema, name), "<default>")
-        .trim_matches('\'')
-        .to_owned()
-}
-
 fn range_of(schema: &str, name: &str) -> (String, String, String) {
     let key = key(schema, name);
     (
@@ -74,7 +68,7 @@ fn range_of(schema: &str, name: &str) -> (String, String, String) {
 
 fn cited() -> Cited {
     use crate::bar::control_center::{CARD_ACROSS, CARD_RADIUS, controls, editing};
-    use meridian_config::groups::ControlCenter;
+    use meridian_config::groups::{ControlCenter, Mobile};
     let mut cited = Cited::default();
     let (least, most, default) = range_of("panel", "height");
     cited.value(
@@ -157,7 +151,7 @@ fn cited() -> Cited {
     cited.value(
         "home-grid",
         "How many columns and rows home's pages have on a phone, held upright",
-        default_of("mobile", "home-grid").replace('x', " × "),
+        Mobile::default().home_grid.replace('x', " × "),
     );
     cited.value(
         "home-dock",

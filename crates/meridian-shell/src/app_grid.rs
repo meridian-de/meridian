@@ -641,7 +641,7 @@ impl Grid {
         if self.home.is_some() {
             let placed = cells::placed(
                 self.paged_tiles(columns * rows).concat(),
-                &self.kept_cells(),
+                &cells::kept(),
                 Tile::key,
                 self.size,
             );

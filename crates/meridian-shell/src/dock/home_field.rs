@@ -23,7 +23,7 @@ const BESIDE: f32 = 24.0;
 
 impl Row {
     pub(super) fn home_field_room(&self) -> f32 {
-        if self.on_mobile() && crate::mobile::home_search(self.mobile.as_ref()) {
+        if self.on_mobile() && crate::mobile::home_search() {
             ABOVE + FIELD + BELOW
         } else {
             0.0

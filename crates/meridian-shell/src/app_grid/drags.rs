@@ -20,7 +20,9 @@ use super::{
     folders::Folder,
     order::{self, Aim},
 };
-use crate::motion;
+use meridian_config::groups;
+
+use crate::{config, motion};
 
 /// How near a side of the display a tile held there turns the page at
 /// least, all the room beside the tiles doing so; and how long it is held
@@ -733,12 +735,7 @@ impl Grid {
     pub(super) fn sort_by_name(&mut self) {
         self.menu = None;
         if self.home.is_some() {
-            if let Some(mobile) = self
-                .mobile()
-                .filter(|mobile| motion::has_key(mobile, cells::KEY))
-            {
-                mobile.reset(cells::KEY);
-            }
+            config::change::<groups::Mobile>(|mobile| mobile.home_places = Vec::new());
         } else if let Some(settings) = self.orders() {
             settings.reset(order::KEY);
         }

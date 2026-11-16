@@ -14,6 +14,7 @@ use std::{
 };
 
 use glib::prelude::*;
+use meridian_config::groups::{self, Mobile};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Keys, OutputInfo, Rect, Service, Session, SessionBuilder, Song,
     TouchAction, Window, WindowId, WindowInfo, wait_until,
@@ -204,18 +205,21 @@ impl Dock {
     }
 
     fn home_cell(&self, app: &str) -> Option<(u32, u32, u32)> {
-        let kept = self.setting("org.meridian.mobile", "home-places");
-        let after = kept.split_once(&format!("'{app}.desktop', "))?.1;
-        let numbers: Vec<u32> = after
-            .split(')')
-            .next()?
-            .split(',')
-            .map(|number| number.trim().trim_start_matches("uint32 ").parse().ok())
-            .collect::<Option<_>>()?;
-        match numbers[..] {
-            [page, column, row] => Some((page, column, row)),
-            _ => None,
-        }
+        let key = format!("{app}.desktop");
+        (self.mobile().home_places.into_iter())
+            .find(|place| place.key == key)
+            .map(|place| (place.page, place.column, place.row))
+    }
+
+    fn mobile(&self) -> Mobile {
+        self.session.config().get()
+    }
+
+    fn change_mobile(&self, change: impl FnOnce(&mut Mobile)) {
+        self.session
+            .config()
+            .update(change)
+            .expect("the mobile settings written");
     }
 
     fn middle_of_dock(&self) -> Option<(i32, i32)> {
@@ -938,7 +942,7 @@ fn home_s_icons_grow_with_fewer_columns() {
     });
     dock.settle();
     let (x, y) = dock.first_home_icon().expect("an icon on home");
-    dock.gsettings("org.meridian.mobile", "home-grid", "3x4");
+    dock.change_mobile(|mobile| mobile.home_grid = "3x4".to_owned());
     wait_until("the icon larger, further down and right", || {
         dock.first_home_icon()
             .is_some_and(|(across, down)| across > x && down > y)
@@ -952,11 +956,7 @@ fn a_mobile_display_s_dock_holds_its_own_apps() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/mobile",
-                "dock-apps",
-                &format!("['{BETA}.desktop']"),
-            ),
+            .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec![format!("{BETA}.desktop")])),
     );
     let (_alpha, alpha) = dock.open(ALPHA);
     let (_beta, beta) = dock.open(BETA);
@@ -969,11 +969,7 @@ fn a_mobile_display_s_dock_stays_on_home_under_the_apps() {
     let dock = Dock::start_mobile(
         Dock::builder()
             .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/mobile",
-                "dock-apps",
-                &format!("['{BETA}.desktop']"),
-            ),
+            .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec![format!("{BETA}.desktop")])),
     );
     let (_beta, beta) = dock.open(BETA);
     let (_alpha, _) = dock.open(ALPHA);
@@ -1023,11 +1019,7 @@ fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
         Dock::builder()
             .size(400, 869)
             .setting("org/meridian/behaviour", "device-type", "'phone'")
-            .setting(
-                "org/meridian/mobile",
-                "dock-apps",
-                &format!("['{ALPHA}.desktop']"),
-            )
+            .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec![format!("{ALPHA}.desktop")]))
             .setting(
                 "org/meridian/dock",
                 "app-grid-order",
@@ -1047,7 +1039,7 @@ fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
     dock.settle();
     compositor.release();
     wait_until("Alpha out of the dock", || {
-        dock.setting("org.meridian.mobile", "dock-apps") == "@as []"
+        dock.mobile().dock_apps == Some(Vec::new())
     });
     dock.settle();
     let (x, y) = dock.first_home_icon().expect("an icon on home");
@@ -1056,7 +1048,7 @@ fn icons_are_dragged_between_home_and_a_mobile_display_s_dock() {
     dock.settle();
     compositor.release();
     wait_until("an app in the dock", || {
-        dock.setting("org.meridian.mobile", "dock-apps") != "@as []"
+        dock.mobile().dock_apps.is_some_and(|apps| !apps.is_empty())
     });
 }
 
@@ -1064,7 +1056,7 @@ fn home_of_two() -> Dock {
     let builder = Dock::builder()
         .size(400, 869)
         .setting("org/meridian/behaviour", "device-type", "'phone'")
-        .setting("org/meridian/mobile", "dock-apps", "['none.desktop']")
+        .config::<Mobile>(|mobile| mobile.dock_apps = Some(vec!["none.desktop".to_owned()]))
         .setting(
             "org/meridian/dock",
             "app-grid-order",
@@ -1088,11 +1080,11 @@ fn home_of_two() -> Dock {
 fn home_s_icons_take_the_size_set_for_them() {
     let dock = home_of_two();
     let (_, medium) = dock.first_home_icon().expect("Alpha on home");
-    dock.gsettings("org.meridian.mobile", "home-icon-size", "large");
+    dock.change_mobile(|mobile| mobile.home_icon_size = groups::IconSize::Large);
     wait_until("Alpha larger", || {
         dock.first_home_icon().is_some_and(|(_, top)| top < medium)
     });
-    dock.gsettings("org.meridian.mobile", "home-icon-size", "small");
+    dock.change_mobile(|mobile| mobile.home_icon_size = groups::IconSize::Small);
     wait_until("Alpha smaller", || {
         dock.first_home_icon().is_some_and(|(_, top)| top > medium)
     });
@@ -1233,15 +1225,17 @@ fn a_mobile_display_s_dock_is_in_its_own_style() {
             .setting("org/meridian/behaviour", "device-type", "'phone'")
             .setting("org/meridian/dock", "style", "'scheme'"),
     );
-    dock.gsettings("org.meridian.mobile", "dock-solid-color", "#c01c28");
-    dock.gsettings("org.meridian.mobile", "dock-style", "solid");
+    dock.change_mobile(|mobile| {
+        mobile.dock_solid_color = "#c01c28".to_owned();
+        mobile.dock_style = groups::DockStyle::Solid;
+    });
     wait_until("a red bar from end to end", || {
         let image = dock.screenshot();
         [2, dock.width / 4, dock.width - 3]
             .iter()
             .all(|&x| close_to(image.pixel(x, dock.height - 1), RED, 4))
     });
-    dock.gsettings("org.meridian.mobile", "dock-style", "transparent");
+    dock.change_mobile(|mobile| mobile.dock_style = groups::DockStyle::Transparent);
     wait_until("no bar at the edge", || {
         let image = dock.screenshot();
         [2, dock.width - 3]

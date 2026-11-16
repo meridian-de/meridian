@@ -96,17 +96,48 @@ pub fn spin<G: Group>(
 
 const SCALE: f32 = 200.0;
 
+/// A number a slider sets.
+pub trait Number: Copy + 'static {
+    fn to_f64(self) -> f64;
+    fn from_f64(value: f64) -> Self;
+}
+
+impl Number for f64 {
+    fn to_f64(self) -> f64 {
+        self
+    }
+
+    fn from_f64(value: f64) -> Self {
+        value
+    }
+}
+
+impl Number for u32 {
+    fn to_f64(self) -> f64 {
+        f64::from(self)
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a whole number within a slider's ends"
+    )]
+    fn from_f64(value: f64) -> Self {
+        value.round().max(0.0) as u32
+    }
+}
+
 /// A row with its `title` and a slider over the number `field` of group
 /// `G`, from `lower` to `upper`. It is written as the slider is let go:
 /// each write of a file is kept as the version before the next.
-pub fn scale<G: Group>(
+pub fn scale<G: Group, T: Number>(
     ui: &Ui,
-    field: fn(&mut G) -> &mut f64,
+    field: fn(&mut G) -> &mut T,
     key: &'static str,
     title: impl Into<String>,
     (lower, upper): (f64, f64),
 ) -> View<Message> {
-    let value = (ui.sliding(key)).unwrap_or_else(|| *field(&mut get::<G>()));
+    let value = (ui.sliding(key)).unwrap_or_else(|| field(&mut get::<G>()).to_f64());
     #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
     let share = ((value - lower) / (upper - lower)) as f32;
     list_row(title)
@@ -117,7 +148,7 @@ pub fn scale<G: Group>(
             } else {
                 Message::Both(Rc::from([
                     Message::Sliding(key, None),
-                    changing::<G>(move |group| *field(group) = value),
+                    changing::<G>(move |group| *field(group) = T::from_f64(value)),
                 ]))
             }
         })

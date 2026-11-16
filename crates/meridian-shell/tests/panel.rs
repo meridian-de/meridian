@@ -15,6 +15,7 @@ use std::{
 };
 
 use glib::variant::{Handle, ToVariant};
+use meridian_config::groups::Mobile;
 use meridian_testing::{
     Client, Fake, Image, Input, KeyAction, Keys, LayerInfo, OutputInfo, Reply, Service, Session,
     SessionBuilder, Song, Switch, TouchAction, Window, WindowId, wait_until,
@@ -2408,7 +2409,9 @@ fn a_phone_s_bar_is_as_tall_as_the_mobile_layout_sets() {
         assert!(command.status().expect("gsettings runs").success());
     };
     set("org.meridian.panel", "height", "56");
-    set("org.meridian.mobile", "bar-height", "48");
+    (panel.session.config())
+        .update::<Mobile>(|mobile| mobile.bar_height = 48)
+        .unwrap();
     wait_until("the bar 48 high", || panel.usable_top() == 48);
     set("org.meridian.behaviour", "device-type", "desktop");
     wait_until("the desktop's bar 56 high", || panel.usable_top() == 56);
@@ -2444,9 +2447,9 @@ fn a_phone_s_bar_keeps_clear_of_its_corners_as_set() {
         "{'': [('end', 'control-center')]}",
     ]);
     assert!(command.status().expect("gsettings runs").success());
-    let mut command = panel.session.command("gsettings");
-    command.args(["set", "org.meridian.mobile", "side-room", "0"]);
-    assert!(command.status().expect("gsettings runs").success());
+    (panel.session.config())
+        .update::<Mobile>(|mobile| mobile.side_room = 0)
+        .unwrap();
     wait_until("the time nearer the end", || first_drawn() + 10 < kept);
 }
 
@@ -2723,10 +2726,11 @@ fn over_a_mobile_display_the_tray_is_at_the_bottom_of_the_control_center() {
 
 #[test]
 fn the_control_center_s_tray_keeps_the_side_room_from_the_corners() {
-    let panel = Panel::start_with(&[
-        ("org/meridian/behaviour", "device-type", "'phone'"),
-        ("org/meridian/mobile", "side-room", "60"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .setting("org/meridian/behaviour", "device-type", "'phone'")
+            .config::<Mobile>(|mobile| mobile.side_room = 60),
+    );
     let _app = tray_app(&panel, &["Open"]);
     panel.activate("control-center");
     wait_until("the Control Center", || panel.center_whole());

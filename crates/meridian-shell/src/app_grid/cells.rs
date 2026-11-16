@@ -1,6 +1,6 @@
 //! Where home's tiles are: each in a cell of its own on its page, with
 //! empty cells between them as they were left, kept by page, column and
-//! row in `org.meridian.mobile`. Until one is moved they fill the cells in
+//! row in the mobile settings. Until one is moved they fill the cells in
 //! the app grid's order. A tile kept past the grid, as it is made smaller,
 //! goes to the first free cell after where it was; one not kept at all, as
 //! an app just installed, to the first free cell of the last page, or a new
@@ -8,10 +8,9 @@
 
 use std::collections::HashMap;
 
-use gio::prelude::*;
+use meridian_config::groups;
 
-/// Where `org.meridian.mobile` keeps the cells.
-pub const KEY: &str = "home-places";
+use crate::config;
 
 /// A cell of home: its page, and its column and row on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,51 +131,34 @@ pub fn nearest_free(
         })
 }
 
-/// The cells `settings` keeps, by key; none in a schema without them.
-pub fn kept(settings: Option<&gio::Settings>) -> HashMap<String, Cell> {
-    let Some(settings) = settings.filter(|settings| crate::motion::has_key(settings, KEY)) else {
-        return HashMap::new();
-    };
-    settings
-        .value(KEY)
-        .get::<Vec<(String, u32, u32, u32)>>()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(key, page, column, row)| {
-            let index = |value: u32| usize::try_from(value).unwrap_or(usize::MAX);
-            (
-                key,
-                Cell {
-                    page: index(page),
-                    column: index(column),
-                    row: index(row),
-                },
-            )
+/// The cells kept, by key.
+pub fn kept() -> HashMap<String, Cell> {
+    let index = |value: u32| usize::try_from(value).unwrap_or(usize::MAX);
+    (config::get::<groups::Mobile>().home_places.into_iter())
+        .map(|place| {
+            let cell = Cell {
+                page: index(place.page),
+                column: index(place.column),
+                row: index(place.row),
+            };
+            (place.key, cell)
         })
         .collect()
 }
 
-/// Keeps `cells` in `settings`, page by page, row by row.
-pub fn keep(settings: Option<&gio::Settings>, cells: &HashMap<String, Cell>) {
-    let Some(settings) = settings.filter(|settings| crate::motion::has_key(settings, KEY)) else {
-        return;
-    };
+/// Keeps `cells`, page by page, row by row.
+pub fn keep(cells: &HashMap<String, Cell>) {
     let number = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
-    let mut listed: Vec<(String, u32, u32, u32)> = cells
-        .iter()
-        .map(|(key, cell)| {
-            (
-                key.clone(),
-                number(cell.page),
-                number(cell.column),
-                number(cell.row),
-            )
+    let mut listed: Vec<groups::HomePlace> = (cells.iter())
+        .map(|(key, cell)| groups::HomePlace {
+            key: key.clone(),
+            page: number(cell.page),
+            column: number(cell.column),
+            row: number(cell.row),
         })
         .collect();
-    listed.sort_by_key(|a| (a.1, a.3, a.2));
-    if let Err(error) = settings.set_value(KEY, &listed.to_variant()) {
-        tracing::warn!("cannot keep home's cells: {error}");
-    }
+    listed.sort_by_key(|place| (place.page, place.row, place.column));
+    config::change::<groups::Mobile>(|mobile| mobile.home_places = listed);
 }
 
 #[cfg(test)]

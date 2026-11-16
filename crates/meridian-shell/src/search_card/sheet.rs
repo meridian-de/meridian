@@ -113,7 +113,7 @@ impl Card {
     }
 
     pub(super) fn sheet(&self) -> View<Message> {
-        let bar = crate::mobile::bar_height(self.mobile.as_ref());
+        let bar = crate::mobile::bar_height();
         let mut parts = Vec::new();
         if self.finding() {
             parts.push(self.found());

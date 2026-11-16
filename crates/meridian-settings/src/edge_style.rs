@@ -22,49 +22,74 @@ pub enum Message {
     Close,
 }
 
-/// The style of what `settings` sets, the color typed for it kept in the
-/// draft `draft` and its messages told to its page through `told`.
+/// Where an edge's style and the color of a solid one are kept.
+pub trait Kept {
+    /// The Style row.
+    fn style_row(&self) -> View<Shown>;
+    /// The style set, as it is written: `solid` for a solid one.
+    fn style(&self) -> String;
+    /// The color of a solid one, as `#rrggbb`.
+    fn color(&self) -> String;
+    fn set_color(&self, color: &str);
+}
+
+struct Schema(gio::Settings);
+
+impl Kept for Schema {
+    fn style_row(&self) -> View<Shown> {
+        choices(
+            &self.0,
+            "style",
+            gettext("Style"),
+            "",
+            edge_styles(&self.0),
+            None,
+        )
+    }
+
+    fn style(&self) -> String {
+        meridian_device::value(&self.0, "style")
+            .str()
+            .map(str::to_owned)
+            .unwrap_or_default()
+    }
+
+    fn color(&self) -> String {
+        self.0.string("solid-color").into()
+    }
+
+    fn set_color(&self, color: &str) {
+        write(&self.0, "solid-color", &color.to_variant());
+    }
+}
+
+/// The style kept in `kept`, the color typed for it kept in the draft
+/// `draft` and its messages told to its page through `told`.
 pub struct EdgeStyle {
-    settings: Option<gio::Settings>,
-    keys: Keys,
-    offered: fn(&gio::Settings) -> Vec<Choice>,
+    kept: Option<Box<dyn Kept>>,
     draft: &'static str,
     told: fn(Message) -> Shown,
     choosing_color: bool,
 }
 
-/// The keys holding the style and the color of a solid one.
-pub struct Keys {
-    pub style: &'static str,
-    pub color: &'static str,
-}
-
 impl EdgeStyle {
-    /// The panel's or the dock's, in their `style` and `solid-color`.
+    /// The panel's or the dock's, in `settings`.
     pub fn new(
         settings: Option<gio::Settings>,
         draft: &'static str,
         told: fn(Message) -> Shown,
     ) -> Self {
-        let keys = Keys {
-            style: "style",
-            color: "solid-color",
-        };
-        Self::with_keys(settings, keys, edge_styles, draft, told)
+        let kept = settings.map(|settings| Box::new(Schema(settings)) as Box<dyn Kept>);
+        Self::kept_in(kept, draft, told)
     }
 
-    /// One in `keys` of `settings`, `offered` the styles it can have.
-    pub fn with_keys(
-        settings: Option<gio::Settings>,
-        keys: Keys,
-        offered: fn(&gio::Settings) -> Vec<Choice>,
+    pub fn kept_in(
+        kept: Option<Box<dyn Kept>>,
         draft: &'static str,
         told: fn(Message) -> Shown,
     ) -> Self {
         Self {
-            settings,
-            keys,
-            offered,
+            kept,
             draft,
             told,
             choosing_color: false,
@@ -76,8 +101,8 @@ impl EdgeStyle {
             Message::ChooseColor => self.choosing_color = true,
             Message::Color(color) => {
                 self.choosing_color = false;
-                if let Some(settings) = &self.settings {
-                    write(settings, self.keys.color, &hex(*color).to_variant());
+                if let Some(kept) = &self.kept {
+                    kept.set_color(&hex(*color));
                 }
             }
             Message::Close => self.choosing_color = false,
@@ -90,31 +115,20 @@ impl EdgeStyle {
 
     /// The style shown, as it is written: `solid` for a solid one.
     pub fn shown(&self) -> String {
-        self.settings
+        self.kept
             .as_ref()
-            .and_then(|settings| {
-                meridian_device::value(settings, self.keys.style)
-                    .str()
-                    .map(str::to_owned)
-            })
+            .map(|kept| kept.style())
             .unwrap_or_default()
     }
 
     /// The Style row, and the Color row while the style is Solid.
     pub fn rows(&self) -> Vec<View<Shown>> {
-        let Some(settings) = &self.settings else {
+        let Some(kept) = &self.kept else {
             return Vec::new();
         };
-        let mut rows = vec![choices(
-            settings,
-            self.keys.style,
-            gettext("Style"),
-            "",
-            (self.offered)(settings),
-            None,
-        )];
-        if self.shown() == "solid" {
-            let color = parse_hex(&settings.string(self.keys.color));
+        let mut rows = vec![kept.style_row()];
+        if kept.style() == "solid" {
+            let color = parse_hex(&kept.color());
             let swatch = empty()
                 .min_size(24.0, 24.0)
                 .radius(6.0)
@@ -125,7 +139,7 @@ impl EdgeStyle {
                 list_row(gettext("Color"))
                     .suffix(swatch)
                     .on_press((self.told)(Message::ChooseColor))
-                    .key(self.keys.color)
+                    .key("solid-color")
                     .into(),
             );
         }
@@ -137,8 +151,7 @@ impl EdgeStyle {
         if !self.choosing_color {
             return None;
         }
-        let settings = self.settings.as_ref()?;
-        let current = parse_hex(&settings.string(self.keys.color));
+        let current = parse_hex(&self.kept.as_ref()?.color());
         let text = ui
             .draft(self.draft)
             .map_or_else(|| current.map(hex).unwrap_or_default(), str::to_owned);

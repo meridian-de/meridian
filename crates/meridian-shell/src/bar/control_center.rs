@@ -25,12 +25,11 @@ mod stream;
 mod torch;
 mod whole;
 
-use crate::config;
-use meridian_config::groups;
 use std::{collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
 
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Charge, Drag, Font, Insets, Keysym, Placed, Sender, Side, Spring, Timer, Tint, View,
@@ -54,7 +53,7 @@ use super::{
     privacy::is_streamed,
 };
 use crate::{
-    apps,
+    apps, config,
     control_center::{bus, layout::Size, osd::Osd},
     kept_settings::KeptSettings,
     motion,
@@ -825,9 +824,7 @@ impl Bars {
         // A Mobile display's bar has its own word on the percentage, which
         // goes beside the battery there.
         let written = if mobile {
-            self.mobile.as_ref().is_some_and(|settings| {
-                settings.has_key("battery-percentage") && settings.boolean("battery-percentage")
-            })
+            config::get::<groups::Mobile>().battery_percentage
         } else {
             self.clock_flag("show-battery-percentage", false)
         };

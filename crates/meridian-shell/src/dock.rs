@@ -21,6 +21,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gio::prelude::*;
 use meridian_applets::{Lane, Placement};
+use meridian_config::groups;
 use meridian_toolkit::{App, Component, Context, Output, Sender, Surface, Timer, style::Choices};
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -37,6 +38,7 @@ use crate::{
     app_grid::{AppGrid, Home, Pull},
     apps,
     bar::dots,
+    config,
     edge::{Edge, Look},
     monitor, motion, now_playing,
     program::{self, Enabled},
@@ -73,7 +75,7 @@ struct Listeners {
     apps: u64,
     settings: Option<(gio::Settings, glib::SignalHandlerId)>,
     behaviour: Option<(gio::Settings, glib::SignalHandlerId)>,
-    mobile: Option<(gio::Settings, glib::SignalHandlerId)>,
+    _mobile: config::Following,
     panel: Option<(gio::Settings, glib::SignalHandlerId)>,
     _enabled: Option<Rc<Enabled>>,
     devices: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
@@ -126,7 +128,6 @@ impl Drop for Dock {
         for (settings, handler) in [
             listeners.settings.take(),
             listeners.behaviour.take(),
-            listeners.mobile.take(),
             listeners.panel.take(),
         ]
         .into_iter()
@@ -221,11 +222,8 @@ fn follow(
         meridian_device::of(Some(&behaviour));
         (behaviour, handler)
     });
-    let mobile = crate::mobile::settings().map(|mobile| {
-        let told = sender.clone();
-        let handler = mobile.connect_changed(None, move |_, _| told.send(Message::Settings));
-        (mobile, handler)
-    });
+    let told = sender.clone();
+    let mobile = config::follow::<groups::Mobile>(move |_| told.send(Message::Settings));
     let panel = motion::settings_if_installed(meridian_applets::PANEL_SCHEMA);
     let enabled = panel.as_ref().map(|panel| {
         let told = sender.clone();
@@ -255,7 +253,7 @@ fn follow(
         apps,
         settings,
         behaviour,
-        mobile,
+        _mobile: mobile,
         panel,
         _enabled: enabled,
         devices: devices::watch(sender),
@@ -326,7 +324,6 @@ struct Row {
     sender: Sender<Message>,
     shell: Rc<Shell>,
     settings: Option<gio::Settings>,
-    mobile: Option<gio::Settings>,
     app_grid: Rc<AppGrid>,
     home: Rc<Home>,
     enabled: Option<Rc<Enabled>>,
@@ -395,7 +392,6 @@ impl Row {
             sender,
             shell: Rc::clone(shell),
             settings,
-            mobile: crate::mobile::settings(),
             app_grid,
             home,
             enabled: None,
@@ -489,15 +485,16 @@ impl Row {
     /// The apps pinned to it: on a Mobile display its own few.
     fn pinned(&self) -> Vec<String> {
         let pinned = || self.settings.as_ref().map_or_else(Vec::new, apps::pinned);
-        match self.mobile_settings() {
-            Some(mobile) => crate::mobile::dock_apps(mobile, pinned),
-            None => pinned(),
+        if self.on_mobile() {
+            crate::mobile::dock_apps(pinned)
+        } else {
+            pinned()
         }
     }
 
     fn set_pinned(&self, ids: &[String]) {
-        if let Some(mobile) = self.mobile_settings() {
-            crate::mobile::set_dock_apps(mobile, ids);
+        if self.on_mobile() {
+            crate::mobile::set_dock_apps(ids);
         } else if let Some(settings) = &self.settings {
             apps::set_pinned(settings, ids);
         }
@@ -593,10 +590,6 @@ impl Row {
         self.display().is_some_and(|display| {
             crate::mobile::display(&self.outputs).is_some_and(|mobile| mobile.name == display.name)
         })
-    }
-
-    fn mobile_settings(&self) -> Option<&gio::Settings> {
-        self.mobile.as_ref().filter(|_| self.on_mobile())
     }
 
     fn display(&self) -> Option<&Output> {
@@ -713,12 +706,13 @@ impl Row {
     }
 
     fn look(&self) -> Look {
-        if let Some(mobile) = self.mobile_settings() {
-            let style = match mobile.string("dock-style").as_str() {
-                "solid" => "solid",
-                _ => "transparent",
+        if self.on_mobile() {
+            let mobile = config::get::<groups::Mobile>();
+            let style = match mobile.dock_style {
+                groups::DockStyle::Solid => "solid",
+                groups::DockStyle::Transparent => "transparent",
             };
-            return Look::named(style, &mobile.string("dock-solid-color"));
+            return Look::named(style, &mobile.dock_solid_color);
         }
         let string = |key: &str, fallback: &str| {
             self.settings

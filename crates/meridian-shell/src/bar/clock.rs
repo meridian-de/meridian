@@ -1,7 +1,10 @@
 //! The time, as the session's clock settings have it, in a city of its own
 //! where a clock is set to one.
 
+use meridian_config::groups;
+
 use super::Bars;
+use crate::config;
 
 impl Bars {
     fn clock_format(&self, dated: bool, twelve_hour: bool) -> String {
@@ -60,15 +63,10 @@ impl Bars {
         let Some(now) = &self.now else {
             return String::new();
         };
-        let set = self
-            .mobile
-            .as_ref()
-            .filter(|mobile| mobile.has_key("clock-format"))
-            .map(|mobile| mobile.string("clock-format"));
-        let twelve_hour = match set.as_deref() {
-            Some("12h") => true,
-            Some("24h") => false,
-            _ => self.twelve_hour(),
+        let twelve_hour = match config::get::<groups::Mobile>().clock_format {
+            groups::ClockFormat::TwelveHour => true,
+            groups::ClockFormat::TwentyFourHour => false,
+            groups::ClockFormat::System => self.twelve_hour(),
         };
         now.format(&self.clock_format(false, twelve_hour))
             .map(String::from)

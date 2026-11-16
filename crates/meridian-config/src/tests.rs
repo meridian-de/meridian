@@ -281,3 +281,24 @@ fn a_key_not_set_follows_the_devices_default() {
         ""
     );
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct Chosen {
+    apps: Option<Vec<String>>,
+}
+
+impl Group for Chosen {
+    const NAME: &'static str = "chosen";
+}
+
+#[test]
+fn a_list_set_empty_stays_apart_from_one_never_set() {
+    let (_root, store) = store();
+    assert_eq!(store.get::<Chosen>().apps, None);
+    store.update::<Chosen>(|chosen| chosen.apps = Some(Vec::new())).unwrap();
+    assert_eq!(store.get::<Chosen>().apps, Some(Vec::new()));
+    store.update::<Chosen>(|chosen| chosen.apps = None).unwrap();
+    assert_eq!(store.get::<Chosen>().apps, None);
+    assert!(!fs::read_to_string(store.file("chosen")).unwrap().contains("apps"));
+}
