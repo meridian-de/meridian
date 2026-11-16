@@ -2,7 +2,7 @@
 //! specification names them: found in the sound theme
 //! org.gnome.desktop.sound picks, the themes it inherits and the
 //! freedesktop one last, decoded once and played on PipeWire streams of
-//! their own, in the notification role, as loud as org.meridian.sound's
+//! their own, in the notification role, as loud as the sound settings'
 //! alert volume says. Event sounds turned off silence them all but the
 //! ring of a call.
 
@@ -31,7 +31,6 @@ use pipewire::{
 };
 
 const SETTINGS: &str = "org.gnome.desktop.sound";
-const MERIDIAN_SETTINGS: &str = "org.meridian.sound";
 const FALLBACK_THEME: &str = "freedesktop";
 const INDEX: &str = "index.theme";
 const EXTENSIONS: [&str; 3] = ["oga", "ogg", "wav"];
@@ -120,7 +119,6 @@ struct Place {
 
 pub struct Sounds {
     settings: Option<gio::Settings>,
-    meridian_settings: Option<gio::Settings>,
     decoded: RefCell<HashMap<PathBuf, Decoded>>,
     playing: Rc<RefCell<Vec<Playing>>>,
     next_id: Cell<u64>,
@@ -131,7 +129,6 @@ impl Sounds {
     pub fn new() -> Self {
         Self {
             settings: crate::settings_if_installed(SETTINGS),
-            meridian_settings: crate::settings_if_installed(MERIDIAN_SETTINGS),
             decoded: RefCell::default(),
             playing: Rc::default(),
             next_id: Cell::new(0),
@@ -214,7 +211,7 @@ impl Sounds {
             samples,
         };
         self.ring.set(Some(self.next_id.get()));
-        self.start_looped(core, name, Rc::new(paused), self.gain(), None, true);
+        self.start_looped(core, name, Rc::new(paused), Self::gain(), None, true);
     }
 
     /// Has the ring playing fade away.
@@ -271,21 +268,15 @@ impl Sounds {
             .is_none_or(|settings| settings.boolean("event-sounds"))
     }
 
-    fn gain(&self) -> f32 {
-        let level = self
-            .meridian_settings
-            .as_ref()
-            .filter(|settings| {
-                settings
-                    .settings_schema()
-                    .is_some_and(|schema| schema.has_key("alert-volume"))
-            })
-            .map_or(1.0, |settings| settings.double("alert-volume"));
+    fn gain() -> f32 {
+        let level = meridian_config::Store::desktop()
+            .get::<meridian_config::groups::Sound>()
+            .alert_volume;
         level.clamp(0.0, 1.0).powi(3) as f32
     }
 
     fn start(&self, core: &CoreRc, name: &str, clip: Rc<Clip>) {
-        self.start_with(core, name, clip, self.gain(), None);
+        self.start_with(core, name, clip, Self::gain(), None);
     }
 
     fn start_with(

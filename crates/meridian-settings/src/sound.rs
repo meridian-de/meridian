@@ -13,6 +13,7 @@ use std::{
 };
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::{gettext, ngettext_f};
 use meridian_themes::{Theme, folders, sound_themes};
 use meridian_toolkit::{
@@ -24,9 +25,9 @@ use meridian_toolkit::{
 };
 
 use crate::{
+    config,
     rows::{
-        Choice, Pill, SUFFIX_SPACING, choices, follow, group, installed_settings, pill, scale,
-        spin, switch, write,
+        Choice, Pill, SUFFIX_SPACING, choices, follow, group, installed_settings, pill, switch,
     },
     window::{Message as Shown, Page, Ui},
 };
@@ -43,6 +44,7 @@ const HELD: Duration = Duration::from_millis(500);
 /// play it as changed.
 const PREVIEW_AFTER: Duration = Duration::from_millis(300);
 const PREVIEW_SOUND: &str = "message-new-instant";
+const ALERT_VOLUME: &str = "alert-volume";
 /// How wide the sliders are at most: a device's, the balance's, an app's;
 /// and the button an app's device is picked with. A narrow window narrows
 /// a device's slider and the balance's down to the least.
@@ -149,7 +151,6 @@ pub enum Slid {
     Volume(bool),
     Balance,
     App(u32),
-    Alert,
 }
 
 #[derive(Clone)]
@@ -165,7 +166,8 @@ pub enum Message {
     Testing(bool),
     TestChannel(&'static str),
     Apps(bool),
-    AlertVolume(f64, bool),
+    /// The alert volume let go at.
+    AlertVolume(f64),
     Preview,
 }
 
@@ -173,7 +175,6 @@ struct Sound {
     sender: Sender<Shown>,
     proxy: Option<gio::DBusProxy>,
     owner: Option<String>,
-    sound: Option<gio::Settings>,
     alerts: Option<gio::Settings>,
     bell: Option<gio::Settings>,
     themes: Vec<Theme>,
@@ -198,7 +199,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         sender: sender.clone(),
         proxy: None,
         owner: None,
-        sound: installed_settings(sender, "org.meridian.sound"),
         bell: installed_settings(sender, "org.gnome.desktop.wm.preferences"),
         themes: if alerts.is_some() {
             sound_themes(&folders("sounds"))
@@ -283,12 +283,8 @@ impl Sound {
         }
     }
 
-    fn top(&self) -> f64 {
-        if self
-            .sound
-            .as_ref()
-            .is_some_and(|sound| sound.boolean("louder"))
-        {
+    fn top() -> f64 {
+        if config::get::<groups::Sound>().louder {
             LOUDER
         } else {
             1.0
@@ -356,7 +352,7 @@ impl Sound {
                 .into(),
             );
         }
-        let top = if output { self.top() } else { 1.0 };
+        let top = if output { Self::top() } else { 1.0 };
         let volume = self.slid(
             Slid::Volume(output),
             self.cached(kind.volume).unwrap_or(0.0),
@@ -402,14 +398,12 @@ impl Sound {
         );
         if output {
             rows.extend(self.balance_and_test());
-            if let Some(sound) = &self.sound {
-                rows.push(switch(
-                    sound,
-                    "louder",
-                    gettext("Louder Than 100%"),
-                    gettext("The volume goes up to 150%, which can distort the sound"),
-                ));
-            }
+            rows.push(config::switch::<groups::Sound>(
+                |sound| &mut sound.louder,
+                "louder",
+                gettext("Louder Than 100%"),
+                gettext("The volume goes up to 150%, which can distort the sound"),
+            ));
         }
         Some(
             section(gettext(kind.title))
@@ -520,30 +514,38 @@ impl Sound {
         )
     }
 
-    fn vibration_group(&self, ui: &Ui) -> Option<View<Shown>> {
-        let sound = self.sound.as_ref().filter(|_| ui.motor())?;
+    fn vibration_group(ui: &Ui) -> Option<View<Shown>> {
+        if !ui.motor() {
+            return None;
+        }
         let rows = [
-            scale(sound, "vibration-strength", gettext("Strength"), (0.2, 1.0)),
-            switch(
-                sound,
+            config::scale::<groups::Sound>(
+                ui,
+                |sound| &mut sound.vibration_strength,
+                "vibration-strength",
+                gettext("Strength"),
+                (groups::Sound::LEAST_VIBRATION, 1.0),
+            ),
+            config::switch::<groups::Sound>(
+                |sound| &mut sound.vibrate_long_press,
                 "vibrate-long-press",
                 gettext("Long Press"),
                 gettext("A tick as a held icon, tile or banner opens its menu"),
             ),
-            switch(
-                sound,
+            config::switch::<groups::Sound>(
+                |sound| &mut sound.vibrate_edges,
                 "vibrate-edges",
                 gettext("Gestures"),
                 gettext("A tick as a swipe from an edge passes where it acts"),
             ),
-            switch(
-                sound,
+            config::switch::<groups::Sound>(
+                |sound| &mut sound.vibrate_keys,
                 "vibrate-keys",
                 gettext("Keyboard"),
                 gettext("A short tick for every on-screen key"),
             ),
-            switch(
-                sound,
+            config::switch::<groups::Sound>(
+                |sound| &mut sound.vibrate_controls,
                 "vibrate-controls",
                 gettext("Switches and Sliders"),
                 gettext("A tick as a switch or tile turns, and as a slider reaches its end"),
@@ -552,7 +554,7 @@ impl Sound {
         Some(group(gettext("Vibration"), "", rows).key("vibration"))
     }
 
-    fn alerts_group(&self) -> Option<View<Shown>> {
+    fn alerts_group(&self, ui: &Ui) -> Option<View<Shown>> {
         let mut rows = Vec::new();
         let on = self
             .alerts
@@ -586,21 +588,28 @@ impl Sound {
                 None,
             )));
         }
-        if let Some(sound) = &self.sound {
-            #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
-            let volume = sound.double("alert-volume") as f32;
-            rows.push(dimmed(
-                list_row(gettext("Alert Volume"))
-                    .suffix(
-                        slider(volume, |share, held| {
-                            Shown::Sound(Message::AlertVolume(f64::from(share), held))
-                        })
-                        .min_size(VOLUME, 0.0),
-                    )
-                    .key("alert-volume")
-                    .into(),
-            ));
-        }
+        let volume = (ui.sliding(ALERT_VOLUME))
+            .unwrap_or_else(|| config::get::<groups::Sound>().alert_volume);
+        #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
+        rows.push(dimmed(
+            list_row(gettext("Alert Volume"))
+                .suffix(
+                    slider(volume as f32, |share, held| {
+                        let volume = f64::from(share);
+                        if held {
+                            Shown::Sliding(ALERT_VOLUME, Some(volume))
+                        } else {
+                            Shown::Both(Rc::from([
+                                Shown::Sliding(ALERT_VOLUME, None),
+                                Shown::Sound(Message::AlertVolume(volume)),
+                            ]))
+                        }
+                    })
+                    .min_size(VOLUME, 0.0),
+                )
+                .key(ALERT_VOLUME)
+                .into(),
+        ));
         if let Some(bell) = &self.bell {
             rows.push(switch(
                 bell,
@@ -630,7 +639,7 @@ impl Sound {
     ) -> View<Shown> {
         let (id, name, _, _, volume, muted, target) = playing;
         let id = *id;
-        let top = if kind.output { self.top() } else { 1.0 };
+        let top = if kind.output { Self::top() } else { 1.0 };
         let volume = self.slid(Slid::App(id), *volume);
         let menu_id = format!("app-target:{id}");
         let device = devices.iter().find(|(name, _)| name == target).map_or_else(
@@ -868,7 +877,6 @@ impl Page for Sound {
                     }
                     Slid::Balance => self.call("SetBalance", (value,).to_variant()),
                     Slid::App(id) => self.call("SetStreamVolume", (id, value).to_variant()),
-                    Slid::Alert => {}
                 }
             }
             &Message::Mute(output, muted) => {
@@ -882,11 +890,8 @@ impl Page for Sound {
             &Message::Testing(testing) => self.testing = testing,
             Message::TestChannel(speaker) => self.call("TestChannel", (*speaker,).to_variant()),
             &Message::Apps(apps) => self.apps = apps,
-            &Message::AlertVolume(volume, held) => {
-                self.held = held.then_some(Slid::Alert);
-                if let Some(sound) = &self.sound {
-                    write(sound, "alert-volume", &volume.to_variant());
-                }
+            &Message::AlertVolume(volume) => {
+                config::change::<groups::Sound>(|sound| sound.alert_volume = volume);
                 self.preview();
             }
             Message::Preview => {
@@ -902,32 +907,30 @@ impl Page for Sound {
             .filter_map(|kind| self.endpoint(kind))
             .collect();
         groups.extend(self.apps_group());
-        groups.extend(self.alerts_group());
-        groups.extend(self.vibration_group(ui));
-        if let Some(sound) = &self.sound {
-            let mut rows = vec![spin(
-                sound,
-                "volume-step",
-                gettext("Volume Step"),
-                gettext("Percent for each press of a volume key"),
-                Steps::new(1.0, 25.0, 1.0),
-            )];
-            // Only a phone shows the keys' slider at an edge.
-            if ui.outputs().iter().any(|output| output.mobile) {
-                rows.push(choices(
-                    sound,
-                    "volume-slider-side",
-                    gettext("Volume Slider"),
-                    gettext("The edge of the screen the volume keys show it at"),
-                    vec![
-                        Choice::new("right", gettext("Right Edge")),
-                        Choice::new("left", gettext("Left Edge")),
-                    ],
-                    None,
-                ));
-            }
-            groups.push(group(gettext("Volume Keys"), "", rows).key("keys"));
+        groups.extend(self.alerts_group(ui));
+        groups.extend(Self::vibration_group(ui));
+        let steps = groups::Sound::VOLUME_STEPS;
+        let mut rows = vec![config::spin::<groups::Sound>(
+            |sound| &mut sound.volume_step,
+            "volume-step",
+            gettext("Volume Step"),
+            gettext("Percent for each press of a volume key"),
+            Steps::new(f64::from(*steps.start()), f64::from(*steps.end()), 1.0),
+        )];
+        // Only a phone shows the keys' slider at an edge.
+        if ui.outputs().iter().any(|output| output.mobile) {
+            rows.push(config::choices::<groups::Sound, _>(
+                |sound| &mut sound.volume_slider_side,
+                "volume-slider-side",
+                gettext("Volume Slider"),
+                gettext("The edge of the screen the volume keys show it at"),
+                vec![
+                    (groups::Side::Right, gettext("Right Edge")),
+                    (groups::Side::Left, gettext("Left Edge")),
+                ],
+            ));
         }
+        groups.push(group(gettext("Volume Keys"), "", rows).key("keys"));
         sections(groups).into()
     }
 

@@ -7,6 +7,7 @@
 use std::rc::Rc;
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Font, Insets, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook,
@@ -21,6 +22,7 @@ use super::{
 };
 use crate::{
     bar::{Bars, Message},
+    config,
     control_center::bus,
 };
 
@@ -134,14 +136,8 @@ impl Bars {
             })
     }
 
-    pub(super) fn top_volume(&self) -> f64 {
-        if self
-            .center
-            .settings
-            .sound
-            .as_ref()
-            .is_some_and(|settings| settings.boolean("louder"))
-        {
+    pub(super) fn top_volume() -> f64 {
+        if config::get::<groups::Sound>().louder {
             LOUDER
         } else {
             1.0
@@ -265,7 +261,7 @@ impl Bars {
     }
 
     pub(super) fn output_controls(&self, volume: f64, silent: bool) -> Vec<View<Message>> {
-        let top = self.top_volume().max(volume);
+        let top = Self::top_volume().max(volume);
         let shown = self.slid(&Slider::Volume, if silent { 0.0 } else { volume });
         vec![
             slider_button(
@@ -314,7 +310,7 @@ impl Bars {
         if playing.is_empty() {
             return Vec::new();
         }
-        let top = self.top_volume();
+        let top = Self::top_volume();
         let rows = playing
             .into_iter()
             .map(|(id, name, icon_name, app_id, volume, ..)| {
@@ -417,13 +413,13 @@ impl Bars {
             }
             Slider::Volume => (
                 bus::level(services.audio.as_ref(), "Volume"),
-                self.top_volume(),
+                Self::top_volume(),
             ),
             Slider::Input => (bus::level(services.audio.as_ref(), "InputVolume"), 1.0),
             Slider::App(id) => {
                 let playing = self.playing();
                 let found = playing.iter().find(|playing| playing.0 == *id);
-                (found.map_or(0.0, |playing| playing.4), self.top_volume())
+                (found.map_or(0.0, |playing| playing.4), Self::top_volume())
             }
             Slider::Peak(name) => {
                 let peaks = self.peaks();
@@ -519,8 +515,8 @@ impl Bars {
 
     pub(in crate::bar) fn run_key(&mut self, action: &str) {
         match action {
-            "volume-up" => self.step_volume(self.key_volume_step()),
-            "volume-down" => self.step_volume(-self.key_volume_step()),
+            "volume-up" => self.step_volume(Self::key_volume_step()),
+            "volume-down" => self.step_volume(-Self::key_volume_step()),
             "volume-mute" => self.key_mute(),
             "mic-mute" => self.key_input_mute(),
             "brightness-up" => self.step_brightness(STEP),
@@ -532,14 +528,12 @@ impl Bars {
         }
     }
 
-    fn key_volume_step(&self) -> f64 {
-        self.center
-            .settings
-            .sound
-            .as_ref()
-            .map_or(STEP, |settings| {
-                f64::from(settings.int("volume-step")) / 100.0
-            })
+    fn key_volume_step() -> f64 {
+        let step = config::get::<groups::Sound>().volume_step;
+        f64::from(step.clamp(
+            *groups::Sound::VOLUME_STEPS.start(),
+            *groups::Sound::VOLUME_STEPS.end(),
+        )) / 100.0
     }
 
     fn key_mute(&mut self) {
@@ -558,7 +552,7 @@ impl Bars {
         self.show_volume(
             if muted { 0.0 } else { level },
             muted || level <= 0.0,
-            self.top_volume().max(level),
+            Self::top_volume().max(level),
         );
     }
 
@@ -585,7 +579,7 @@ impl Bars {
     }
 
     fn step_volume(&mut self, step: f64) {
-        let top = self.top_volume();
+        let top = Self::top_volume();
         let center = &mut self.center;
         let Some(audio) = center
             .services

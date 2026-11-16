@@ -2529,8 +2529,13 @@ mod window_rules {
 
 mod sound {
     use glib::{Variant, prelude::*};
+    use meridian_config::groups;
 
     use super::*;
+
+    fn sound(settings: &Settings) -> groups::Sound {
+        settings.session.config().get()
+    }
 
     const DAEMON: &str = "org.meridian.Daemon";
     const AUDIO_PATH: &str = "/org/meridian/Audio";
@@ -2701,14 +2706,30 @@ Directories=stereo
     fn on_a_device_with_a_motor_what_vibrates_and_how_strongly_is_set() {
         let (settings, _daemon) = opened(true);
         settings.click(VIBRATE_KEYS.0, VIBRATE_KEYS.1);
-        settings.wait_value("org.meridian.sound", "vibrate-keys", "false");
+        wait_until("keys not vibrating", || !sound(&settings).vibrate_keys);
         settings.click(STRENGTH.0, STRENGTH.1);
-        wait_until("weaker", || {
-            settings
-                .get("org.meridian.sound", "vibration-strength")
-                .parse::<f64>()
-                .is_ok_and(|strength| strength < 0.4)
-        });
+        wait_until("weaker", || sound(&settings).vibration_strength < 0.4);
+    }
+
+    #[test]
+    fn the_strength_is_written_once_let_go() {
+        let (settings, _daemon) = opened(true);
+        let config = settings.session.config();
+        config
+            .update::<groups::Sound>(|sound| sound.louder = true)
+            .unwrap();
+        let compositor = settings.session.compositor();
+        compositor.hold_dragged((840, STRENGTH.1), STRENGTH);
+        compositor.settle();
+        assert!(
+            sound(&settings).vibration_strength > 0.99,
+            "written while held"
+        );
+        compositor.release();
+        wait_until("weaker", || sound(&settings).vibration_strength < 0.4);
+        config.restore("sound").unwrap();
+        assert!(sound(&settings).vibration_strength > 0.99);
+        assert!(sound(&settings).louder);
     }
 
     #[test]
@@ -2729,14 +2750,16 @@ Directories=stereo
         settings.session.compositor().settle();
         settings.click_to_open(VOLUME_SLIDER.0, VOLUME_SLIDER.1);
         settings.keys(&["End", "Return"]);
-        settings.wait_value("org.meridian.sound", "volume-slider-side", "'left'");
+        wait_until("the slider at the left edge", || {
+            sound(&settings).volume_slider_side == groups::Side::Left
+        });
     }
 
     #[test]
     fn without_a_motor_there_is_nothing_of_vibration() {
         let (settings, _daemon) = opened(false);
         settings.click(VOLUME_STEP_UP.0, VOLUME_STEP_UP.1);
-        settings.wait_value("org.meridian.sound", "volume-step", "6");
+        wait_until("a step of 6", || sound(&settings).volume_step == 6);
     }
 
     #[test]
@@ -2758,10 +2781,7 @@ Directories=stereo
             called(&daemon, "Play"),
             ("message-new-instant",).to_variant()
         );
-        let volume: f64 = settings
-            .get("org.meridian.sound", "alert-volume")
-            .parse()
-            .unwrap();
+        let volume = sound(&settings).alert_volume;
         assert!(volume < 0.2, "turned to {volume}");
     }
 
@@ -2786,7 +2806,7 @@ Directories=stereo
     fn louder_than_full() {
         let (settings, _daemon) = open();
         settings.click(LOUDER.0, LOUDER.1);
-        settings.wait_value("org.meridian.sound", "louder", "true");
+        wait_until("louder", || sound(&settings).louder);
     }
 
     fn along(level: f64) -> i32 {
@@ -2796,7 +2816,9 @@ Directories=stereo
     #[test]
     fn what_is_louder_than_full_shows_red() {
         let (settings, daemon) = open();
-        settings.set("org.meridian.sound", "louder", "true");
+        (settings.session.config())
+            .update::<groups::Sound>(|sound| sound.louder = true)
+            .unwrap();
         daemon
             .properties(AUDIO_PATH)
             .set("Volume", 1.4.to_variant());
@@ -2960,7 +2982,12 @@ fn the_volume_step() {
     let settings = Settings::standard();
     settings.open(Page::Sound);
     settings.click(MORE_VOLUME_STEP.0, MORE_VOLUME_STEP.1);
-    settings.wait_value("org.meridian.sound", "volume-step", "6");
+    wait_until("a step of 6", || {
+        (settings.session.config())
+            .get::<meridian_config::groups::Sound>()
+            .volume_step
+            == 6
+    });
 }
 
 #[test]

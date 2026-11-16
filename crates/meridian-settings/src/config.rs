@@ -6,9 +6,11 @@ use std::{
 };
 
 use meridian_config::{Group, Store};
-use meridian_toolkit::Sender;
+use meridian_toolkit::{
+    Sender, Steps, View, Widget, WidgetLayout, combo_row, list_row, slider, spin_row, switch_row,
+};
 
-use crate::window::Message;
+use crate::window::{Message, Ui};
 
 /// Has the window shown again as any settings file changes, by Settings
 /// or anything else.
@@ -52,4 +54,99 @@ pub fn change<G: Group>(change: impl FnOnce(&mut G)) {
 /// A message changing group `G` as `change` does, as a row tells it.
 pub fn changing<G: Group>(change: impl Fn(&mut G) + 'static) -> Message {
     Message::Choose(Rc::new(move || self::change::<G>(&change)))
+}
+
+/// A switch row over the flag `field` of group `G`, flipping it as it is
+/// pressed; `key` names the row on its page.
+pub fn switch<G: Group>(
+    field: fn(&mut G) -> &mut bool,
+    key: &'static str,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+) -> View<Message> {
+    let on = *field(&mut get::<G>());
+    switch_row(title, on, changing::<G>(move |group| *field(group) = !on))
+        .subtitle(subtitle)
+        .key(key)
+        .into()
+}
+
+/// A spin row over the number `field` of group `G`, kept within `steps`.
+pub fn spin<G: Group>(
+    field: fn(&mut G) -> &mut u32,
+    key: &'static str,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    steps: Steps,
+) -> View<Message> {
+    let value = f64::from(*field(&mut get::<G>()));
+    spin_row(title, value, steps, move |value| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "whole numbers within a spin row's steps"
+        )]
+        let value = value.round().max(0.0) as u32;
+        changing::<G>(move |group| *field(group) = value)
+    })
+    .subtitle(subtitle)
+    .key(key)
+    .into()
+}
+
+const SCALE: f32 = 200.0;
+
+/// A row with its `title` and a slider over the number `field` of group
+/// `G`, from `lower` to `upper`. It is written as the slider is let go:
+/// each write of a file is kept as the version before the next.
+pub fn scale<G: Group>(
+    ui: &Ui,
+    field: fn(&mut G) -> &mut f64,
+    key: &'static str,
+    title: impl Into<String>,
+    (lower, upper): (f64, f64),
+) -> View<Message> {
+    let value = (ui.sliding(key)).unwrap_or_else(|| *field(&mut get::<G>()));
+    #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
+    let share = ((value - lower) / (upper - lower)) as f32;
+    list_row(title)
+        .suffixes([slider(share, move |share, held| {
+            let value = lower + f64::from(share) * (upper - lower);
+            if held {
+                Message::Sliding(key, Some(value))
+            } else {
+                Message::Both(Rc::from([
+                    Message::Sliding(key, None),
+                    changing::<G>(move |group| *field(group) = value),
+                ]))
+            }
+        })
+        .min_size(SCALE, 0.0)])
+        .key(key)
+        .into()
+}
+
+/// A combo row over `field` of group `G`, which takes one of `choices`,
+/// each with its label.
+pub fn choices<G: Group, T: PartialEq + Clone + 'static>(
+    field: fn(&mut G) -> &mut T,
+    key: &'static str,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    choices: Vec<(T, String)>,
+) -> View<Message> {
+    let chosen = field(&mut get::<G>()).clone();
+    let (values, labels): (Vec<T>, Vec<String>) = choices.into_iter().unzip();
+    let at = values
+        .iter()
+        .position(|value| *value == chosen)
+        .unwrap_or_default();
+    let values = Rc::new(values);
+    combo_row(title, &labels, at, move |at| {
+        let value = values[at].clone();
+        changing::<G>(move |group| *field(group) = value.clone())
+    })
+    .subtitle(subtitle)
+    .key(key)
+    .into()
 }

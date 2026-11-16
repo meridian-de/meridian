@@ -170,7 +170,6 @@ pub(super) enum Event {
 }
 
 struct Settings {
-    sound: Option<KeptSettings>,
     displays: Option<KeptSettings>,
     behaviour: Option<KeptSettings>,
     appearance: Option<KeptSettings>,
@@ -213,7 +212,7 @@ pub(super) struct Center {
     connecting: Vec<glib::JoinHandle<()>>,
     settings: Settings,
     followed: Vec<(gio::Settings, glib::SignalHandlerId)>,
-    _following: config::Following,
+    _following: [config::Following; 2],
     held: Option<(Slider, f64)>,
     asking_for_light: bool,
     key_volume: KeyStep,
@@ -238,14 +237,12 @@ impl Center {
     pub(super) fn new(sender: &Sender<Message>, display: &meridian_toolkit::Display) -> Self {
         let connecting = connect(sender);
         let settings = Settings {
-            sound: motion::settings_if_installed("org.meridian.sound").map(KeptSettings::new),
             displays: motion::settings_if_installed("org.meridian.displays").map(KeptSettings::new),
             behaviour: motion::settings_if_installed("org.meridian.behaviour")
                 .map(KeptSettings::new),
             appearance: motion::appearance().map(KeptSettings::new),
         };
         let followed = [
-            &settings.sound,
             &settings.displays,
             &settings.behaviour,
             &settings.appearance,
@@ -261,9 +258,17 @@ impl Center {
         })
         .collect();
         let changed = sender.clone();
-        let following = config::follow::<groups::ControlCenter>(move |_| {
-            changed.send(Message::Center(Event::Changed));
-        });
+        let following = [
+            config::follow::<groups::ControlCenter>(move |_| {
+                changed.send(Message::Center(Event::Changed));
+            }),
+            {
+                let changed = sender.clone();
+                config::follow::<groups::Sound>(move |_| {
+                    changed.send(Message::Center(Event::Changed));
+                })
+            },
+        ];
         let changed = sender.clone();
         display.on_touchscreen(move |_| changed.send(Message::Center(Event::Changed)));
         let airplane = (settings.behaviour.as_ref()).is_some_and(|behaviour| {

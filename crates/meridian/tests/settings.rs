@@ -18,11 +18,12 @@ use meridian::{
         TouchAction,
     },
 };
-use meridian_config::groups::Workspaces;
+use meridian_config::groups::{Sound, Workspaces};
 use tempfile::TempDir;
 
 use support::{
     Heard, Session, Solid, compiled_schemas,
+    haptics::{Feel, Haptics},
     toplevels::{Dock, Iconic, Told},
     wait_until,
 };
@@ -415,6 +416,35 @@ fn fixed_workspaces_are_as_many_as_set() {
         .update::<Workspaces>(|workspaces| workspaces.count = 2)
         .unwrap();
     wait_until(|| count() == 2, "the count following the setting");
+}
+
+#[test]
+fn a_kind_of_tick_switched_off_in_the_sound_settings_is_not_felt() {
+    let keyfile = Keyfile::new(&[]);
+    keyfile
+        .config
+        .update::<Sound>(|sound| sound.vibrate_keys = false)
+        .unwrap();
+    let session = keyfile.session();
+    session.request(Request::Fake(Fake::Motor(true)));
+    let mut haptics = Haptics::connect(session.connect());
+    let felt = |haptics: &mut Haptics, feel: Feel| {
+        haptics.feel(feel);
+        match session.request(Request::Felt) {
+            Response::Felt(felt) => felt,
+            other => panic!("felt: {other:?}"),
+        }
+    };
+    assert_eq!(felt(&mut haptics, Feel::Key), Vec::<String>::new());
+    assert_eq!(felt(&mut haptics, Feel::Control), ["control"]);
+    keyfile
+        .config
+        .update::<Sound>(|sound| sound.vibrate_keys = true)
+        .unwrap();
+    wait_until(
+        || felt(&mut haptics, Feel::Key) == ["key"],
+        "keys felt once switched on",
+    );
 }
 
 #[test]

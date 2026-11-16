@@ -978,6 +978,15 @@ impl Center {
         })
     }
 
+    fn start_sound(
+        settings: &[(&str, &str, &str)],
+        change: impl FnOnce(&mut groups::Sound) + 'static,
+    ) -> Self {
+        Self::started(settings, &[], false, None, SIZE, |builder| {
+            builder.config(change)
+        })
+    }
+
     fn start_configured(configure: impl FnOnce(SessionBuilder) -> SessionBuilder) -> Self {
         Self::started(&[], &[], false, None, SIZE, configure)
     }
@@ -1219,7 +1228,7 @@ fn the_slider_sets_the_volume() {
 
 #[test]
 fn the_slider_shows_red_what_is_louder_than_normal() {
-    let center = Center::start_with(&[("org/meridian/sound", "louder", "true")]);
+    let center = Center::start_sound(&[], |sound| sound.louder = true);
     center
         .daemon
         .properties(AUDIO_PATH)
@@ -3445,7 +3454,7 @@ fn the_volume_keys_step_the_volume() {
 
 #[test]
 fn the_volume_keys_go_by_the_step_set() {
-    let center = Center::start_with(&[("org/meridian/sound", "volume-step", "10")]);
+    let center = Center::start_sound(&[], |sound| sound.volume_step = 10);
     center.key("XF86AudioRaiseVolume");
     center.wait_volume(0.6);
 }
@@ -3476,7 +3485,7 @@ fn a_held_volume_key_goes_on_turning_it_up() {
 
 #[test]
 fn the_volume_keys_go_louder_than_normal_once_allowed() {
-    let center = Center::start_with(&[("org/meridian/sound", "louder", "true")]);
+    let center = Center::start_sound(&[], |sound| sound.louder = true);
     center
         .daemon
         .properties(AUDIO_PATH)
@@ -3528,7 +3537,7 @@ fn red(pixel: [u8; 3]) -> bool {
 
 #[test]
 fn the_level_shows_red_what_is_louder_than_normal() {
-    let center = Center::start_with(&[("org/meridian/sound", "louder", "true")]);
+    let center = Center::start_sound(&[], |sound| sound.louder = true);
     center
         .daemon
         .properties(AUDIO_PATH)
@@ -3553,11 +3562,13 @@ fn level_end(center: &Center) -> Option<i32> {
 
 #[test]
 fn the_level_glides_to_what_a_key_sets_while_it_shows() {
-    let center = Center::start_with(&[
-        ("org/meridian/sound", "volume-step", "10"),
-        ("org/gnome/desktop/interface", "enable-animations", "true"),
-        ("org/meridian/appearance", "animation-speed", "0.25"),
-    ]);
+    let center = Center::start_sound(
+        &[
+            ("org/gnome/desktop/interface", "enable-animations", "true"),
+            ("org/meridian/appearance", "animation-speed", "0.25"),
+        ],
+        |sound| sound.volume_step = 10,
+    );
     center.key("XF86AudioRaiseVolume");
     center.wait_volume(0.6);
     center.session.compositor().settle();
@@ -5546,10 +5557,10 @@ fn on_a_phone_a_volume_key_shows_a_slider_at_the_edge() {
 
 #[test]
 fn the_edge_slider_opens_the_sound_card_and_goes_to_the_left_edge() {
-    let center = Center::start_with(&[
-        ("org/meridian/behaviour", "device-type", "'phone'"),
-        ("org/meridian/sound", "volume-slider-side", "'left'"),
-    ]);
+    let center = Center::start_sound(
+        &[("org/meridian/behaviour", "device-type", "'phone'")],
+        |sound| sound.volume_slider_side = groups::Side::Left,
+    );
     let compositor = center.session.compositor();
     let card = || {
         compositor

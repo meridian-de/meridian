@@ -2784,6 +2784,7 @@ dependencies = [
  "glib-unix",
  "hound",
  "lewton",
+ "meridian-config",
  "meridian-displays",
  "meridian-malloc",
  "meridian-modem",

@@ -253,3 +253,70 @@ impl Default for Records {
 impl Group for Records {
     const NAME: &'static str = "records";
 }
+
+/// Volume keys, the desktop's sounds and vibration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Sound {
+    /// In percent, for each press of a volume key and again for each
+    /// repeat while it is held, from 1 to 25.
+    pub volume_step: u32,
+    /// The edge of a phone's screen the volume keys' upright slider is at,
+    /// with a mute button and a button opening the Control Center's Sound
+    /// page under it.
+    pub volume_slider_side: Side,
+    /// The volume goes up to 150%, which can distort the sound.
+    pub louder: bool,
+    /// How loud alerts, notifications, the bell and the volume keys' sound
+    /// are, from 0 to 1, under the output's own volume and on the same
+    /// scale as its slider.
+    pub alert_volume: f64,
+    /// On a device with a vibration motor: a tick as a finger held on an
+    /// icon, a tile or a banner opens its menu or lifts it.
+    pub vibrate_long_press: bool,
+    /// A tick as a finger up from the bottom edge rests to open the app
+    /// switcher, and as a pull of the Control Center or Search passes the
+    /// point where letting go opens it.
+    pub vibrate_edges: bool,
+    /// A very short tick for every on-screen key pressed.
+    pub vibrate_keys: bool,
+    /// A tick as a tile or a switch turns on or off, and as a slider
+    /// reaches its end.
+    pub vibrate_controls: bool,
+    /// How strong the ticks and buzzes are, of the most the motor does,
+    /// from 0.2 to 1.
+    pub vibration_strength: f64,
+}
+
+impl Sound {
+    pub const VOLUME_STEPS: std::ops::RangeInclusive<u32> = 1..=25;
+    pub const LEAST_VIBRATION: f64 = 0.2;
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        Self {
+            volume_step: 5,
+            volume_slider_side: Side::Right,
+            louder: false,
+            alert_volume: 1.0,
+            vibrate_long_press: true,
+            vibrate_edges: true,
+            vibrate_keys: true,
+            vibrate_controls: true,
+            vibration_strength: 1.0,
+        }
+    }
+}
+
+impl Group for Sound {
+    const NAME: &'static str = "sound";
+}
+
+/// A side of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Side {
+    Left,
+    Right,
+}

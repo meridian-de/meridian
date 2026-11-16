@@ -142,11 +142,12 @@ other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 The groups in files so far are `control-center` (the tiles and their sizes,
 rows a page, tiles of one's own), `mobile-network` (access points added by
 hand), `notifications` (the Do Not Disturb schedule, dots and vibration by
-app), `records` (how many days of mail are kept whole), `stream` (asking
-before each stream, live previews, the PC streamed from last) and
-`workspaces` (dynamic workspaces and their number). A key not set follows
-the kind of device: a phone's Control Center starts with fewer tiles than a
-computer's. The rest are still GSettings schemas:
+app), `records` (how many days of mail are kept whole), `sound` (the volume
+keys' step and slider, louder than 100%, how loud the desktop's sounds are,
+vibration), `stream` (asking before each stream, live previews, the PC
+streamed from last) and `workspaces` (dynamic workspaces and their number).
+A key not set follows the kind of device: a phone's Control Center starts
+with fewer tiles than a computer's. The rest are still GSettings schemas:
 
 | Schema | What it holds |
 | --- | --- |
@@ -156,7 +157,6 @@ computer's. The rest are still GSettings schemas:
 | `org.meridian.dock` | Pinned apps, visibility, the dock's applets, the app grid's order, Search |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 | `org.meridian.panel` | The panel's style, width and layouts, applets enabled and their settings |
-| `org.meridian.sound` | Volume step, louder than 100%, the desktop's sounds' volume |
 
 Next to them, the session reads and writes the desktop's shared schemas
 (`org.gnome.desktop.interface`, `org.gnome.desktop.wm.keybindings`,

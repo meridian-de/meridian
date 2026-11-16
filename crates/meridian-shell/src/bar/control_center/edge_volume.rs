@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
     Align, Anchor, Haptic, Insets, KeyboardInteractivity, Layer, LayerOptions, Paint, Phase,
@@ -16,6 +17,7 @@ use meridian_toolkit::{
 use super::{Event, Slider, sound::volume_icon};
 use crate::{
     bar::{Bars, Message},
+    config,
     control_center::bus,
     motion,
 };
@@ -100,13 +102,11 @@ impl Bars {
 
     fn edge_top(&self) -> f64 {
         let volume = self.center.volume().map_or(0.0, |(volume, _)| volume);
-        self.top_volume().max(volume)
+        Self::top_volume().max(volume)
     }
 
-    fn edge_on_left(&self) -> bool {
-        self.center.settings.sound.as_ref().is_some_and(|sound| {
-            sound.has_key("volume-slider-side") && sound.string("volume-slider-side") == "left"
-        })
+    fn edge_on_left() -> bool {
+        config::get::<groups::Sound>().volume_slider_side == groups::Side::Left
     }
 
     pub(in crate::bar) fn edge_volume(&self) -> Option<Surface<Message>> {
@@ -145,7 +145,7 @@ impl Bars {
         .radius(ACROSS / 2.0 + PADDING)
         .part(Tier::Bar)
         .margin(Insets::all(MARGIN));
-        let side = if self.edge_on_left() {
+        let side = if Self::edge_on_left() {
             Anchor::Left
         } else {
             Anchor::Right

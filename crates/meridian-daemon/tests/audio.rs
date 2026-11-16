@@ -960,32 +960,11 @@ fn a_quiet_sound_does_not_wait_for_a_filter() {
 fn a_sound_is_heard_as_loud_as_the_alert_volume_says() {
     let mut session = Session::start();
     session.start_sound();
-    // The schemas as they are here, the alert volume among them, at half.
     let root = session.directory.path().to_owned();
-    let schemas = root.join("schemas");
-    fs::create_dir_all(&schemas).unwrap();
-    for entry in fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.to_string_lossy().ends_with(".gschema.xml") {
-            fs::copy(&path, schemas.join(path.file_name().unwrap())).unwrap();
-        }
-    }
-    let compiled = Command::new("glib-compile-schemas")
-        .arg(&schemas)
-        .status()
+    meridian_config::Store::desktop_in(&root.join("config"), &root.join("state"))
+        .update::<meridian_config::groups::Sound>(|sound| sound.alert_volume = 0.5)
         .unwrap();
-    assert!(compiled.success());
-    let keyfile = root.join("config/glib-2.0/settings");
-    fs::create_dir_all(&keyfile).unwrap();
-    fs::write(
-        keyfile.join("keyfile"),
-        "[org/meridian/sound]\nalert-volume=0.5\n",
-    )
-    .unwrap();
-    session.start_daemon_with(&[
-        ("GSETTINGS_BACKEND", "keyfile".as_ref()),
-        ("GSETTINGS_SCHEMA_DIR", schemas.as_os_str()),
-    ]);
+    session.start_daemon();
     wait_until("an output", || {
         session.get("Available") == true.to_variant()
     });

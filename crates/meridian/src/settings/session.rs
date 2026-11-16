@@ -46,14 +46,6 @@ const DISPLAYS: &str = "org.meridian.displays";
 const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
 const DOCK: &str = "org.meridian.dock";
 const BEHAVIOUR: &str = "org.meridian.behaviour";
-const SOUND: &str = "org.meridian.sound";
-const VIBRATION_KEYS: [&str; 5] = [
-    "vibrate-long-press",
-    "vibrate-edges",
-    "vibrate-keys",
-    "vibrate-controls",
-    "vibration-strength",
-];
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
 thread_local! {
@@ -205,7 +197,6 @@ struct Store {
     config: Option<meridian_config::Store>,
     dock: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
-    sound: Option<gio::Settings>,
 }
 
 const BEHAVIOUR_KEYS: [&str; 24] = [
@@ -362,7 +353,6 @@ impl Store {
             },
             dock: open(DOCK, &["live-previews"]),
             behaviour: open(BEHAVIOUR, &BEHAVIOUR_KEYS),
-            sound: open(SOUND, &VIBRATION_KEYS),
         }
     }
 
@@ -387,7 +377,6 @@ impl Store {
             &self.displays,
             &self.dock,
             &self.behaviour,
-            &self.sound,
         ]
         .into_iter()
         .flatten()
@@ -538,15 +527,6 @@ impl Store {
             .dock
             .as_ref()
             .is_some_and(|dock| dock.boolean("live-previews"));
-        if let Some(sound) = &self.sound {
-            desktop.vibration = super::Vibration {
-                long_press: sound.boolean("vibrate-long-press"),
-                edges: sound.boolean("vibrate-edges"),
-                keys: sound.boolean("vibrate-keys"),
-                controls: sound.boolean("vibrate-controls"),
-                strength: sound.double("vibration-strength"),
-            };
-        }
         if let Some(behaviour) = &self.behaviour {
             desktop.behaviour.resize_with_right_button =
                 behaviour.boolean("resize-with-right-button");
@@ -601,6 +581,16 @@ impl Store {
                 desktop.workspaces =
                     WorkspaceCount::Fixed(usize::try_from(workspaces.count.max(1)).unwrap_or(1));
             }
+            let sound = config.get::<meridian_config::groups::Sound>();
+            desktop.vibration = super::Vibration {
+                long_press: sound.vibrate_long_press,
+                edges: sound.vibrate_edges,
+                keys: sound.vibrate_keys,
+                controls: sound.vibrate_controls,
+                strength: sound
+                    .vibration_strength
+                    .clamp(meridian_config::groups::Sound::LEAST_VIBRATION, 1.0),
+            };
         }
         desktop
     }

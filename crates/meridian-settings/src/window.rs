@@ -422,6 +422,7 @@ pub struct Ui {
     drafts: HashMap<String, String>,
     editing: Option<String>,
     held: Option<&'static str>,
+    sliding: Option<(&'static str, f64)>,
     expanded: HashSet<String>,
     outputs: Rc<[Output]>,
     modems: Rc<[Modem]>,
@@ -469,6 +470,11 @@ impl Ui {
     pub fn draft(&self, id: &str) -> Option<&str> {
         self.drafts.get(id).map(String::as_str)
     }
+
+    /// Where the slider over the number `key` is held, while it is.
+    pub fn sliding(&self, key: &str) -> Option<f64> {
+        (self.sliding).and_then(|(held, value)| (held == key).then_some(value))
+    }
 }
 
 /// Something done, told for a moment along the bottom of the window.
@@ -499,6 +505,8 @@ pub enum Message {
     Writes(Vec<(gio::Settings, &'static str, Variant)>),
     /// A slider moved, still held or let go.
     Slide(gio::Settings, &'static str, Variant, bool),
+    /// A slider over a settings file's number held at a value, or let go.
+    Sliding(&'static str, Option<f64>),
     Open(String),
     Dismiss,
     Draft(String, String),
@@ -938,6 +946,9 @@ impl Component for Settings {
             Message::Slide(settings, key, value, held) => {
                 self.ui.held = held.then_some(key);
                 write(&settings, key, &value);
+            }
+            Message::Sliding(key, value) => {
+                self.ui.sliding = value.map(|value| (key, value));
             }
             Message::Expand(id, open) => {
                 if open {

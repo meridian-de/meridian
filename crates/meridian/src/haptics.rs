@@ -1,6 +1,6 @@
 //! meridian-haptics-v1 and the vibration motor: felt for what the
 //! session's own clients tell of, and for Meridian's own gestures, each
-//! kind only while org.meridian.sound has it on. The motor is the
+//! kind only while the sound settings have it on. The motor is the
 //! backend's; a test's fake one keeps what it was made to feel.
 
 use std::time::Duration;
