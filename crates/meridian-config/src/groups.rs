@@ -571,6 +571,68 @@ impl Group for Windows {
     const NAME: &'static str = "windows";
 }
 
+/// Rules for windows as they open; where two rules matching a window both
+/// say, the later one wins.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct WindowRules {
+    pub rules: Vec<WindowRule>,
+}
+
+impl Group for WindowRules {
+    const NAME: &'static str = "window-rules";
+}
+
+/// Which windows a rule is for and what it does to them; a rule's file
+/// holds only what it sets, and what it leaves out stays as it would be.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct WindowRule {
+    /// Matched whole, whatever the case; empty for every app.
+    #[serde(skip_serializing_if = "unset")]
+    pub app_id: String,
+    /// Found anywhere in the title; empty for every title.
+    #[serde(skip_serializing_if = "unset")]
+    pub title: String,
+    /// Matched whole: the tag the app gives the window, which stays as its
+    /// title changes; empty for every window.
+    #[serde(skip_serializing_if = "unset")]
+    pub tag: String,
+    /// Counted from one.
+    pub workspace: Option<u32>,
+    /// The size of what the app draws, the titlebar aside; taken only with
+    /// both.
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    /// From the top left corner of what the display leaves windows; taken
+    /// only with both.
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    #[serde(skip_serializing_if = "unset")]
+    pub maximized: bool,
+    /// Kept above other windows.
+    #[serde(skip_serializing_if = "unset")]
+    pub above: bool,
+    /// On every workspace.
+    #[serde(skip_serializing_if = "unset")]
+    pub sticky: bool,
+    /// Below one; at least 0.1, so a window is never lost.
+    pub opacity: Option<f64>,
+    /// The desktop's titlebar on the window, or none, whatever the app
+    /// asks for.
+    pub titlebar: Option<bool>,
+    /// The desktop's shadow and corners on the window, or none, whatever
+    /// it looks like.
+    pub shadow: Option<bool>,
+    /// Black in screenshots, recordings and screen sharing.
+    #[serde(skip_serializing_if = "unset")]
+    pub hidden_from_captures: bool,
+}
+
+fn unset<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 /// Where screenshots and recordings go, and how they are made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

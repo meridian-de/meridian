@@ -1,7 +1,7 @@
 //! Rules for windows as they open, by app, title and tag: which workspace
 //! they go to, how large and where, and how they are kept.
 
-use glib::{Variant, VariantDict};
+use meridian_config::groups;
 
 /// What a rule does to the windows it matches; what it leaves out stays as
 /// it would be.
@@ -45,59 +45,35 @@ impl WindowRule {
             && (self.tag.is_empty() || self.tag == tag)
     }
 
-    fn from_dict(dict: &VariantDict) -> Self {
-        let int = |key: &str| dict.lookup::<i32>(key).ok().flatten();
-        let flag = |key: &str| dict.lookup::<bool>(key).ok().flatten().unwrap_or(false);
-        let pair = |first: &str, second: &str| Some((int(first)?, int(second)?));
+    fn from_kept(kept: &groups::WindowRule) -> Self {
+        let pair = |first: Option<i32>, second: Option<i32>| Some((first?, second?));
         Self {
-            app_id: dict
-                .lookup::<String>("app-id")
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-            title: dict
-                .lookup::<String>("title")
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-            tag: dict
-                .lookup::<String>("tag")
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-            workspace: dict
-                .lookup::<u32>("workspace")
-                .ok()
-                .flatten()
+            app_id: kept.app_id.clone(),
+            title: kept.title.clone(),
+            tag: kept.tag.clone(),
+            workspace: kept
+                .workspace
                 .filter(|&number| number > 0)
                 .and_then(|number| usize::try_from(number).ok()),
-            size: pair("width", "height").filter(|&(width, height)| width > 0 && height > 0),
-            position: pair("x", "y"),
-            maximized: flag("maximized"),
-            above: flag("above"),
-            sticky: flag("sticky"),
-            opacity: dict
-                .lookup::<f64>("opacity")
-                .ok()
-                .flatten()
+            size: pair(kept.width, kept.height).filter(|&(width, height)| width > 0 && height > 0),
+            position: pair(kept.x, kept.y),
+            maximized: kept.maximized,
+            above: kept.above,
+            sticky: kept.sticky,
+            opacity: kept
+                .opacity
                 .filter(|&opacity| opacity < 1.0)
                 .map(|opacity| opacity.max(LEAST_OPACITY)),
-            titlebar: dict.lookup::<bool>("titlebar").ok().flatten(),
-            shadow: dict.lookup::<bool>("shadow").ok().flatten(),
-            hidden_from_captures: flag("hidden-from-captures"),
+            titlebar: kept.titlebar,
+            shadow: kept.shadow,
+            hidden_from_captures: kept.hidden_from_captures,
         }
     }
 }
 
-/// The rules `window-rules` holds, an array of dictionaries.
-pub fn read_window_rules(value: &Variant) -> Vec<WindowRule> {
-    if !value.is_type(glib::VariantTy::new("aa{sv}").expect("a variant type")) {
-        return Vec::new();
-    }
-    value
-        .iter()
-        .map(|rule| WindowRule::from_dict(&VariantDict::new(Some(&rule))))
-        .collect()
+/// The rules of the window rules' file.
+pub fn read_window_rules(kept: &groups::WindowRules) -> Vec<WindowRule> {
+    kept.rules.iter().map(WindowRule::from_kept).collect()
 }
 
 /// Every rule matching a window, taken together: later rules over earlier
@@ -130,35 +106,33 @@ pub fn window_rule(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glib::prelude::*;
-
-    fn rule(entries: &[(&str, Variant)]) -> Variant {
-        let dict = VariantDict::new(None);
-        for (key, value) in entries {
-            dict.insert_value(key, value);
-        }
-        dict.end()
-    }
 
     #[test]
-    fn what_a_rule_leaves_out_it_leaves_alone() {
-        let rules = Variant::array_from_iter_with_type(
-            glib::VariantTy::VARDICT,
-            [
-                rule(&[
-                    ("app-id", "org.example.Chat".to_variant()),
-                    ("workspace", 3u32.to_variant()),
-                    ("width", 800i32.to_variant()),
-                    ("above", true.to_variant()),
-                    ("opacity", 0.05f64.to_variant()),
-                ]),
-                rule(&[
-                    ("title", "Picture".to_variant()),
-                    ("titlebar", false.to_variant()),
-                ]),
+    fn a_rule_is_kept_within_what_a_rule_can_do() {
+        let kept = groups::WindowRules {
+            rules: vec![
+                groups::WindowRule {
+                    app_id: "org.example.Chat".to_owned(),
+                    workspace: Some(3),
+                    width: Some(800),
+                    above: true,
+                    opacity: Some(0.05),
+                    ..groups::WindowRule::default()
+                },
+                groups::WindowRule {
+                    title: "Picture".to_owned(),
+                    workspace: Some(0),
+                    width: Some(0),
+                    height: Some(300),
+                    x: Some(-20),
+                    y: Some(40),
+                    opacity: Some(1.0),
+                    titlebar: Some(false),
+                    ..groups::WindowRule::default()
+                },
             ],
-        );
-        let read = read_window_rules(&rules);
+        };
+        let read = read_window_rules(&kept);
         assert_eq!(
             read[0],
             WindowRule {
@@ -169,9 +143,15 @@ mod tests {
                 ..WindowRule::default()
             }
         );
-        assert_eq!(read[1].title, "Picture");
-        assert_eq!(read[1].titlebar, Some(false));
-        assert!(read_window_rules(&"rules".to_variant()).is_empty());
+        assert_eq!(
+            read[1],
+            WindowRule {
+                title: "Picture".to_owned(),
+                position: Some((-20, 40)),
+                titlebar: Some(false),
+                ..WindowRule::default()
+            }
+        );
     }
 
     #[test]

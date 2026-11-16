@@ -4,8 +4,7 @@
 
 use std::rc::Rc;
 
-use gio::prelude::*;
-use glib::{Variant, VariantDict};
+use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Align, Insets, Sender, Side, Steps, View, Widget, WidgetInput, WidgetLayout, WidgetLook,
@@ -16,11 +15,11 @@ use serde::Deserialize;
 
 use crate::{
     applets::flat_button,
-    rows::{installed_settings, row_button, write},
+    config,
+    rows::row_button,
     window::{Message as Shown, Page, Ui},
 };
 
-const RULES: &str = "window-rules";
 const DIALOG_WIDTH: f32 = 460.0;
 /// How wide the list of windows to pick from is, and how tall at most.
 const PICKS_WIDTH: f32 = 320.0;
@@ -65,78 +64,51 @@ impl Default for Rule {
 }
 
 impl Rule {
-    fn from_variant(rule: &Variant) -> Self {
-        let dict = VariantDict::new(Some(rule));
-        let text = |key: &str| {
-            dict.lookup::<String>(key)
-                .ok()
-                .flatten()
-                .unwrap_or_default()
-        };
-        let int = |key: &str| dict.lookup::<i32>(key).ok().flatten();
-        let flag = |key: &str| dict.lookup::<bool>(key).ok().flatten().unwrap_or(false);
-        let pair = |first: &str, second: &str| Some((int(first)?, int(second)?));
-        let opacity = dict.lookup::<f64>("opacity").ok().flatten().unwrap_or(1.0);
+    fn from_kept(kept: &groups::WindowRule) -> Self {
+        let pair = |first: Option<i32>, second: Option<i32>| Some((first?, second?));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a percentage within 0 and 100"
+        )]
+        let opacity = (kept.opacity.unwrap_or(1.0) * 100.0)
+            .round()
+            .clamp(0.0, 100.0) as u32;
         Self {
-            app_id: text("app-id"),
-            title: text("title"),
-            tag: text("tag"),
-            workspace: dict.lookup::<u32>("workspace").ok().flatten().unwrap_or(0),
-            size: pair("width", "height"),
-            position: pair("x", "y"),
-            maximized: flag("maximized"),
-            above: flag("above"),
-            sticky: flag("sticky"),
-            opacity: (opacity * 100.0).round().clamp(0.0, 100.0) as u32,
-            titlebar: dict.lookup::<bool>("titlebar").ok().flatten(),
-            shadow: dict.lookup::<bool>("shadow").ok().flatten(),
-            hidden_from_captures: flag("hidden-from-captures"),
+            app_id: kept.app_id.clone(),
+            title: kept.title.clone(),
+            tag: kept.tag.clone(),
+            workspace: kept.workspace.unwrap_or(0),
+            size: pair(kept.width, kept.height),
+            position: pair(kept.x, kept.y),
+            maximized: kept.maximized,
+            above: kept.above,
+            sticky: kept.sticky,
+            opacity,
+            titlebar: kept.titlebar,
+            shadow: kept.shadow,
+            hidden_from_captures: kept.hidden_from_captures,
         }
     }
 
-    fn to_variant(&self) -> Variant {
-        let dict = VariantDict::new(None);
-        for (key, text) in [
-            ("app-id", &self.app_id),
-            ("title", &self.title),
-            ("tag", &self.tag),
-        ] {
-            if !text.is_empty() {
-                dict.insert(key, text.as_str());
-            }
+    fn to_kept(&self) -> groups::WindowRule {
+        groups::WindowRule {
+            app_id: self.app_id.clone(),
+            title: self.title.clone(),
+            tag: self.tag.clone(),
+            workspace: (self.workspace > 0).then_some(self.workspace),
+            width: self.size.map(|(width, _)| width),
+            height: self.size.map(|(_, height)| height),
+            x: self.position.map(|(x, _)| x),
+            y: self.position.map(|(_, y)| y),
+            maximized: self.maximized,
+            above: self.above,
+            sticky: self.sticky,
+            opacity: (self.opacity < 100).then(|| f64::from(self.opacity) / 100.0),
+            titlebar: self.titlebar,
+            shadow: self.shadow,
+            hidden_from_captures: self.hidden_from_captures,
         }
-        if self.workspace > 0 {
-            dict.insert("workspace", self.workspace);
-        }
-        for (keys, pair) in [
-            (("width", "height"), self.size),
-            (("x", "y"), self.position),
-        ] {
-            if let Some((first, second)) = pair {
-                dict.insert(keys.0, first);
-                dict.insert(keys.1, second);
-            }
-        }
-        for (key, on) in [
-            ("maximized", self.maximized),
-            ("above", self.above),
-            ("sticky", self.sticky),
-            ("hidden-from-captures", self.hidden_from_captures),
-        ] {
-            if on {
-                dict.insert(key, true);
-            }
-        }
-        if self.opacity < 100 {
-            dict.insert("opacity", f64::from(self.opacity) / 100.0);
-        }
-        if let Some(titlebar) = self.titlebar {
-            dict.insert("titlebar", titlebar);
-        }
-        if let Some(shadow) = self.shadow {
-            dict.insert("shadow", shadow);
-        }
-        dict.end()
     }
 
     fn title(&self) -> String {
@@ -258,32 +230,27 @@ struct Form {
 
 struct Rules {
     sender: Sender<Shown>,
-    settings: Option<gio::Settings>,
     form: Option<Form>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Rules {
         sender: sender.clone(),
-        settings: installed_settings(sender, "org.meridian.behaviour"),
         form: None,
     })
 }
 
-fn rules(settings: &gio::Settings) -> Vec<Rule> {
-    settings
-        .value(RULES)
+fn rules() -> Vec<Rule> {
+    (config::get::<groups::WindowRules>().rules)
         .iter()
-        .map(|rule| Rule::from_variant(&rule))
+        .map(Rule::from_kept)
         .collect()
 }
 
-fn set_rules(settings: &gio::Settings, rules: &[Rule]) {
-    let rules = Variant::array_from_iter_with_type(
-        glib::VariantTy::VARDICT,
-        rules.iter().map(Rule::to_variant),
-    );
-    write(settings, RULES, &rules);
+fn set_rules(rules: &[Rule]) {
+    config::change(|kept: &mut groups::WindowRules| {
+        kept.rules = rules.iter().map(Rule::to_kept).collect();
+    });
 }
 
 fn can_save(rule: &Rule) -> bool {
@@ -300,11 +267,8 @@ impl Page for Rules {
             Shown::Escape if self.form.is_some() => &Message::Cancel,
             _ => return,
         };
-        let Some(settings) = &self.settings else {
-            return;
-        };
         if let Message::Edit(index) = message {
-            let all = rules(settings);
+            let all = rules();
             let editing = index.filter(|&index| index < all.len());
             let rule = editing
                 .and_then(|index| all.get(index).cloned())
@@ -319,10 +283,10 @@ impl Page for Rules {
             return;
         }
         if let Message::Remove(index) = message {
-            let mut kept = rules(settings);
+            let mut kept = rules();
             if *index < kept.len() {
                 kept.remove(*index);
-                set_rules(settings, &kept);
+                set_rules(&kept);
             }
             return;
         }
@@ -399,12 +363,12 @@ impl Page for Rules {
                     for text in [&mut rule.app_id, &mut rule.title, &mut rule.tag] {
                         *text = text.trim().to_owned();
                     }
-                    let mut all = rules(settings);
+                    let mut all = rules();
                     match form.editing.and_then(|index| all.get_mut(index)) {
                         Some(kept) => *kept = rule,
                         None => all.push(rule),
                     }
-                    set_rules(settings, &all);
+                    set_rules(&all);
                 }
             }
             Message::Cancel => self.form = None,
@@ -412,10 +376,7 @@ impl Page for Rules {
     }
 
     fn view(&self, _: &Ui) -> View<Shown> {
-        let Some(settings) = &self.settings else {
-            return sections(Vec::<View<_>>::new()).into();
-        };
-        let rows: Vec<View<Shown>> = rules(settings)
+        let rows: Vec<View<Shown>> = rules()
             .into_iter()
             .enumerate()
             .map(|(index, rule)| {
@@ -770,7 +731,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_rule_keeps_only_what_it_sets() {
+    fn a_rule_is_kept_as_it_is_written() {
         let rule = Rule {
             app_id: "org.example.Chat".to_owned(),
             workspace: 2,
@@ -780,20 +741,7 @@ mod tests {
             titlebar: Some(false),
             ..Rule::default()
         };
-        let stored = rule.to_variant();
-        let dict = VariantDict::new(Some(&stored));
-        for key in [
-            "title",
-            "tag",
-            "x",
-            "y",
-            "maximized",
-            "sticky",
-            "hidden-from-captures",
-        ] {
-            assert!(!dict.contains(key), "{key} kept");
-        }
-        assert_eq!(Rule::from_variant(&stored), rule);
+        assert_eq!(Rule::from_kept(&rule.to_kept()), rule);
         assert_eq!(
             rule.describe(),
             "Workspace 2 · 800×600 · Always on Top · 80% Opaque · Without a Titlebar"

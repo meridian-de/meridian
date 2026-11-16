@@ -26,11 +26,6 @@
       <summary>Turn Num Lock on as the session starts</summary>
       <description>The keypad types numbers from the start, rather than moving the cursor.</description>
     </key>
-    <key name="window-rules" type="aa{sv}">
-      <default>[]</default>
-      <summary>Rules for windows as they open</summary>
-      <description>Each rule matches windows by app-id (s, whole, any case), title (s, anywhere in it) and tag (s, whole, what the app calls the window), empty for any, and sets what it has of: workspace (u, from one), width and height (i, both), x and y (i, both, from the top left of the display's free area), maximized, above and sticky (b), hidden-from-captures (b, black in screenshots, recordings and screen sharing), titlebar and shadow (b, Meridian's titlebar, or its shadow and corners, on the window or not, whatever the app asks for or the window looks like), and opacity (d, below one). Later rules win over earlier ones.</description>
-    </key>
     <key name="rotation-locked" type="b">
       <default>false</default>
       <summary>Hold the screen's orientation</summary>

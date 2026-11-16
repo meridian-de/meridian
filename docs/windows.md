@@ -136,6 +136,29 @@ each left empty to match anything, and does whatever it has of:
 The rule form can pick an open window to fill in its app, title and tag.
 `meridian rule` lists the rules and which windows each matches.
 
+The rules are kept in `~/.config/meridian/window-rules.toml`, in the order
+they apply, a later rule winning where two matching a window both say:
+
+```toml
+[[rules]]
+app-id = "org.example.Chat"
+workspace = 2
+width = 800
+height = 600
+above = true
+
+[[rules]]
+title = "Picture-in-Picture"
+sticky = true
+opacity = 0.9
+titlebar = false
+```
+
+A rule takes `app-id`, `title` and `tag` to match by, and `workspace` (from
+one), `width` and `height`, `x` and `y` (from the top left of what the
+display leaves windows), `maximized`, `above`, `sticky`, `opacity` (below
+one), `titlebar`, `shadow` and `hidden-from-captures` for what it does.
+
 ## X11 apps
 
 X11 apps run in Xwayland, which Meridian starts and manages itself, so games

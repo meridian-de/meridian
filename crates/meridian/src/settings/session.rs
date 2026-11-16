@@ -196,12 +196,11 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 13] = [
+const BEHAVIOUR_KEYS: [&str; 12] = [
     "screen-time",
     "performance-overlay",
     "cpu-for-focused-app",
     "vram-for-focused-app",
-    "window-rules",
     "num-lock-at-start",
     "rotation-locked",
     "on-screen-keyboard-opens",
@@ -498,11 +497,10 @@ impl Store {
             let still = behaviour.uint("pointer-hides-when-still");
             desktop.behaviour.pointer_hides_when_still =
                 (still > 0).then(|| Duration::from_secs(still.into()));
-            desktop.window_rules =
-                super::rules::read_window_rules(&behaviour.value("window-rules"));
         }
         if let Some(config) = &self.config {
             read_windows(&mut desktop.behaviour, &config.get());
+            desktop.window_rules = super::rules::read_window_rules(&config.get());
             desktop.behaviour.power_button =
                 config.get::<meridian_config::groups::Power>().power_button;
             let workspaces = config.get::<meridian_config::groups::Workspaces>();
@@ -841,12 +839,21 @@ mod tests {
 
     #[test]
     fn window_rules_follow_the_session() {
-        let desktop = read(
-            "[org/meridian/behaviour]
-             window-rules=[{'app-id': <'org.example.Chat'>, 'workspace': <uint32 2>, \
-             'width': <800>, 'height': <600>, 'above': <true>}]
-",
-        );
+        use meridian_config::groups::{self, WindowRules};
+
+        let desktop = read_configured("", |config| {
+            (config.update(|kept: &mut WindowRules| {
+                kept.rules = vec![groups::WindowRule {
+                    app_id: "org.example.Chat".to_owned(),
+                    workspace: Some(2),
+                    width: Some(800),
+                    height: Some(600),
+                    above: true,
+                    ..groups::WindowRule::default()
+                }];
+            }))
+            .expect("the window rules written");
+        });
         assert_eq!(
             desktop.window_rules,
             [crate::settings::WindowRule {

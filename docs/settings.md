@@ -159,7 +159,8 @@ look, and whether they take in the pointer, the computer's sound and the
 microphone), `search` (sums, open windows and Settings pages
 found besides the apps), `sound` (the volume keys' step and slider, louder
 than 100%, how loud the desktop's sounds are, vibration), `stream` (asking
-before each stream, live previews, the PC streamed from last), `windows`
+before each stream, live previews, the PC streamed from last),
+`window-rules` (see [windows](windows.md#window-rules)), `windows`
 (how windows are moved, tiled and opened, the room kept between and around
 them, snap layouts, the hot corner and what the overview hides) and
 `workspaces` (dynamic workspaces and their number).
@@ -169,7 +170,7 @@ with fewer tiles than a computer's. The rest are still GSettings schemas:
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.behaviour` | Window rules, the kind of device, the rotation lock and the on-screen keyboard |
+| `org.meridian.behaviour` | The kind of device, the rotation lock and the on-screen keyboard |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 
 Next to them, the session reads and writes the desktop's shared schemas

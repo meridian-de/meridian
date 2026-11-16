@@ -15,6 +15,7 @@ use std::{
     },
 };
 
+use meridian_config::groups;
 use meridian_testing::{Copier, Session, Window, wait_until};
 use support::{
     clipboard::{Controller, Held},
@@ -580,11 +581,13 @@ fn a_frameless_x11_window_without_clear_pixels_keeps_its_shadow() {
 fn a_rule_leaves_a_launcher_with_clear_edges_bare() {
     let session = Session::builder()
         .x11()
-        .setting(
-            "org/meridian/behaviour",
-            "window-rules",
-            "[{'title': <'launcher'>, 'shadow': <false>}]",
-        )
+        .config::<groups::WindowRules>(|kept| {
+            kept.rules = vec![groups::WindowRule {
+                title: "launcher".to_owned(),
+                shadow: Some(false),
+                ..groups::WindowRule::default()
+            }];
+        })
         .start();
     let compositor = session.compositor();
     X11Window {

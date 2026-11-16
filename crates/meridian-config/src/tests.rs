@@ -384,3 +384,27 @@ fn panel_layouts_and_applet_settings_are_written_and_read_back() {
         (layouts, settings)
     );
 }
+
+#[test]
+fn a_window_rule_is_written_with_only_what_it_sets() {
+    use crate::groups::{WindowRule, WindowRules};
+    let (_root, store) = store();
+    let rule = WindowRule {
+        app_id: "org.example.Chat".to_owned(),
+        workspace: Some(2),
+        above: true,
+        opacity: Some(0.8),
+        titlebar: Some(false),
+        ..WindowRule::default()
+    };
+    let kept = rule.clone();
+    store
+        .update::<WindowRules>(|rules| rules.rules = vec![kept])
+        .expect("written");
+    assert_eq!(
+        fs::read_to_string(store.file("window-rules")).expect("the file"),
+        "rules = [{ app-id = \"org.example.Chat\", workspace = 2, above = true, \
+         opacity = 0.8, titlebar = false }]\n"
+    );
+    assert_eq!(store.read::<WindowRules>().value.rules, [rule]);
+}
