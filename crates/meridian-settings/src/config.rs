@@ -1,9 +1,6 @@
 //! Meridian's settings files, as the pages show and change them.
 
-use std::{
-    os::fd::{AsFd, AsRawFd},
-    rc::Rc,
-};
+use std::rc::Rc;
 
 use meridian_config::{Group, Store, groups::DeviceSettings};
 use meridian_toolkit::{
@@ -15,28 +12,13 @@ use crate::window::{Message, Ui};
 /// Has the window shown again as any settings file changes, by Settings
 /// or anything else.
 pub fn follow(sender: &Sender<Message>) {
-    let mut watcher = match Store::desktop().watch() {
-        Ok(watcher) => watcher,
-        Err(error) => {
-            tracing::warn!("the settings files are not followed: {error}");
-            return;
-        }
-    };
     let sender = sender.clone();
-    glib_unix::unix_fd_add_local(
-        watcher.as_fd().as_raw_fd(),
-        glib::IOCondition::IN,
-        move |_, _| {
-            let changed = watcher.changed();
-            if changed.iter().any(|name| name == DeviceSettings::NAME) {
-                meridian_device::forget();
-            }
-            if !changed.is_empty() {
-                sender.send(Message::Refresh);
-            }
-            glib::ControlFlow::Continue
-        },
-    );
+    Store::desktop().follow_every(move |changed| {
+        if changed.iter().any(|name| name == DeviceSettings::NAME) {
+            meridian_device::forget();
+        }
+        sender.send(Message::Refresh);
+    });
 }
 
 fn store() -> Store {

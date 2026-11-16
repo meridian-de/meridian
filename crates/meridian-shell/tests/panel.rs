@@ -2476,9 +2476,10 @@ fn a_device_type_changed_while_running_gives_the_shell_its_defaults() {
         panel.usable_top() == 40 && dock_room() > 0
     });
     set(DeviceType::Phone);
-    wait_until("the phone's bar 40 high and the dock's room given back", || {
-        panel.usable_top() == 40 && dock_room() == 0
-    });
+    wait_until(
+        "the phone's bar 40 high and the dock's room given back",
+        || panel.usable_top() == 40 && dock_room() == 0,
+    );
     panel.activate("control-center");
     wait_until("the Control Center over the whole display", || {
         panel.center_whole()

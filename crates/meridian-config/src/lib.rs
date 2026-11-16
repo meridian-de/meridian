@@ -15,6 +15,8 @@
 mod device;
 pub mod groups;
 mod kind;
+#[cfg(feature = "glib")]
+mod main_loop;
 mod watch;
 
 use std::{

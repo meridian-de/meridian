@@ -13,7 +13,6 @@
 
 use std::{
     cell::{Cell, RefCell},
-    os::fd::{AsFd, AsRawFd},
     rc::{Rc, Weak},
 };
 
@@ -204,28 +203,15 @@ impl Locker {
     }
 
     fn follow_files(self: &Rc<Self>) {
-        let mut watcher = match Store::desktop().watch() {
-            Ok(watcher) => watcher,
-            Err(error) => {
-                tracing::warn!("the power settings are not followed: {error}");
-                return;
-            }
-        };
         let weak = Rc::downgrade(self);
-        glib_unix::unix_fd_add_local(
-            watcher.as_fd().as_raw_fd(),
-            glib::IOCondition::IN,
-            move |_, _| {
-                let changed = watcher.changed();
-                if changed.iter().any(|name| name == Power::NAME) {
-                    with(&weak, Self::reread_power);
-                }
-                if changed.iter().any(|name| name == DeviceSettings::NAME) {
-                    with(&weak, Self::reread_device);
-                }
-                glib::ControlFlow::Continue
-            },
-        );
+        Store::desktop().follow(&[Power::NAME, DeviceSettings::NAME], move |changed| {
+            if changed.iter().any(|name| name == Power::NAME) {
+                with(&weak, Self::reread_power);
+            }
+            if changed.iter().any(|name| name == DeviceSettings::NAME) {
+                with(&weak, Self::reread_device);
+            }
+        });
     }
 
     fn reread_power(&self) {

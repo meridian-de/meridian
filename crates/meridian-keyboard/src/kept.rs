@@ -4,11 +4,7 @@
 //! rows it adds; the room windows keep from the display's sides, which the
 //! keys along the bottom keep too, and whether the keys are pinned up.
 
-use std::{
-    cell::RefCell,
-    os::fd::{AsFd, AsRawFd},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 use gio::prelude::*;
 use meridian_config::{
@@ -326,33 +322,29 @@ impl Kept {
     pub fn connect_changed(&self, changed: impl Fn() + 'static) {
         let changed: Rc<dyn Fn()> = Rc::new(changed);
         self.changed.replace(Some(Rc::clone(&changed)));
-        match Store::desktop().watch() {
-            Ok(mut watcher) => {
-                let (keyboard, windows) = (Rc::clone(&self.keyboard), Rc::clone(&self.windows));
-                let changed = Rc::clone(&changed);
-                glib_unix::unix_fd_add_local(
-                    watcher.as_fd().as_raw_fd(),
-                    glib::IOCondition::IN,
-                    move |_, _| {
-                        let written = watcher.changed();
-                        let any = |group: &str| written.iter().any(|name| name == group);
-                        if any(groups::DeviceSettings::NAME) {
-                            meridian_device::forget();
-                        }
-                        // The device type gives the keyboard another device's defaults.
-                        if any(groups::Keyboard::NAME) || any(groups::DeviceSettings::NAME) {
-                            keyboard.take();
-                            changed();
-                        } else if any(groups::Windows::NAME) {
-                            windows.take();
-                            changed();
-                        }
-                        glib::ControlFlow::Continue
-                    },
-                );
-            }
-            Err(error) => tracing::warn!("the keyboard's settings are not followed: {error}"),
-        }
+        let (keyboard, windows) = (Rc::clone(&self.keyboard), Rc::clone(&self.windows));
+        let followed = Rc::clone(&changed);
+        Store::desktop().follow(
+            &[
+                groups::DeviceSettings::NAME,
+                groups::Keyboard::NAME,
+                groups::Windows::NAME,
+            ],
+            move |written| {
+                let any = |group: &str| written.iter().any(|name| name == group);
+                if any(groups::DeviceSettings::NAME) {
+                    meridian_device::forget();
+                }
+                // The device type gives the keyboard another device's defaults.
+                if any(groups::Keyboard::NAME) || any(groups::DeviceSettings::NAME) {
+                    keyboard.take();
+                    followed();
+                } else if any(groups::Windows::NAME) {
+                    windows.take();
+                    followed();
+                }
+            },
+        );
         if let Some(behaviour) = &self.behaviour {
             behaviour.connect_changed(Some("on-screen-keyboard-pinned"), move |_, _| changed());
         }

@@ -20,7 +20,7 @@ use std::{
     env,
     fs::{self, File},
     io::{self, Read, Seek},
-    os::fd::{AsFd, AsRawFd},
+    os::fd::AsRawFd,
     path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
@@ -746,25 +746,13 @@ impl Shared {
     }
 
     fn follow_settings(self: &Rc<Self>) {
-        match Store::desktop().watch() {
-            Ok(mut watcher) => {
-                let shared = Rc::downgrade(self);
-                self.following.set(Some(glib_unix::unix_fd_add_local(
-                    watcher.as_fd().as_raw_fd(),
-                    IOCondition::IN,
-                    move |_, _| {
-                        let written = watcher.changed();
-                        if let Some(shared) = shared.upgrade()
-                            && written.iter().any(|name| name == Displays::NAME)
-                        {
-                            shared.reread();
-                        }
-                        ControlFlow::Continue
-                    },
-                )));
-            }
-            Err(error) => tracing::warn!("the display settings are not followed: {error}"),
-        }
+        let shared = Rc::downgrade(self);
+        self.following
+            .set(Store::desktop().follow(&[Displays::NAME], move |_| {
+                if let Some(shared) = shared.upgrade() {
+                    shared.reread();
+                }
+            }));
         self.start_scanning();
     }
 

@@ -20,7 +20,7 @@ libc.workspace = true
 meridian-accent = { workspace = true, features = ["gio"] }
 meridian-applets.workspace = true
 meridian-apps.workspace = true
-meridian-config.workspace = true
+meridian-config = { workspace = true, features = ["glib"] }
 meridian-device.workspace = true
 meridian-displays.workspace = true
 meridian-emoji.workspace = true

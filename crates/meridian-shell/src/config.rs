@@ -7,7 +7,6 @@ use std::{
     any::Any,
     cell::{Cell, RefCell},
     collections::HashMap,
-    os::fd::{AsFd, AsRawFd},
     rc::Rc,
 };
 
@@ -121,22 +120,5 @@ fn watch() {
     if WATCHING.replace(true) {
         return;
     }
-    let mut watcher = match Store::desktop().watch() {
-        Ok(watcher) => watcher,
-        Err(error) => {
-            tracing::warn!("the settings files are not followed: {error}");
-            return;
-        }
-    };
-    glib_unix::unix_fd_add_local(
-        watcher.as_fd().as_raw_fd(),
-        glib::IOCondition::IN,
-        move |_, _| {
-            let changed = watcher.changed();
-            if !changed.is_empty() {
-                tell(&changed);
-            }
-            glib::ControlFlow::Continue
-        },
-    );
+    Store::desktop().follow_every(tell);
 }

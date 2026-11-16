@@ -18,7 +18,7 @@ glycin.workspace = true
 meridian-accent.workspace = true
 meridian-applets.workspace = true
 meridian-apps.workspace = true
-meridian-config.workspace = true
+meridian-config = { workspace = true, features = ["glib"] }
 meridian-device.workspace = true
 meridian-modem.workspace = true
 meridian-displays.workspace = true

@@ -12,7 +12,7 @@ publish = false
 gio.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
-meridian-config.workspace = true
+meridian-config = { workspace = true, features = ["glib"] }
 meridian-control.workspace = true
 meridian-device.workspace = true
 meridian-emoji.workspace = true

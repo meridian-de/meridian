@@ -439,7 +439,10 @@ fn a_list_of_tables_is_written_a_table_each_beside_other_keys() {
         .expect("written");
     let text = fs::read_to_string(store.file("control-center")).expect("the file");
     assert_eq!(text.matches("[[custom-tiles]]\n").count(), 1, "{text}");
-    assert_eq!(store.read::<ControlCenter>().value.custom_tiles, [tile("c")]);
+    assert_eq!(
+        store.read::<ControlCenter>().value.custom_tiles,
+        [tile("c")]
+    );
 }
 
 /// The lock is held per open file, so stores of their own on two threads
@@ -469,6 +472,9 @@ fn two_writers_at_once_keep_each_other_s_changes() {
     assert!(read.faults.is_empty(), "{:?}", read.faults);
     assert_eq!(
         (read.value.night_light_from, read.value.night_light_to),
-        (start.night_light_from + WRITES, start.night_light_to + WRITES)
+        (
+            start.night_light_from + WRITES,
+            start.night_light_to + WRITES
+        )
     );
 }

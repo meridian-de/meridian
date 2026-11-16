@@ -9,12 +9,18 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+glib = { workspace = true, optional = true }
+glib-unix = { workspace = true, optional = true }
 rustix = { workspace = true, features = ["fs"] }
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 toml_edit = { workspace = true, features = ["serde"] }
 tracing.workspace = true
+
+[features]
+# Following the files on a GLib main loop.
+glib = ["dep:glib", "dep:glib-unix"]
 
 [dev-dependencies]
 tempfile.workspace = true

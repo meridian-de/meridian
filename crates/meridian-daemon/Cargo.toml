@@ -15,7 +15,7 @@ glib.workspace = true
 glib-unix.workspace = true
 hound.workspace = true
 lewton.workspace = true
-meridian-config.workspace = true
+meridian-config = { workspace = true, features = ["glib"] }
 meridian-displays.workspace = true
 meridian-malloc.workspace = true
 meridian-modem.workspace = true
