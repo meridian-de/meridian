@@ -224,6 +224,7 @@ fn handlers<M: 'static, N: 'static>(handlers: Handlers<M>, told: &Told<M, N>) ->
         inert: handlers.inert,
         tooltip: handlers.tooltip,
         opens_menu: handlers.opens_menu,
+        opens_popover: handlers.opens_popover,
         cursor: handlers.cursor,
         moves_window: handlers.moves_window,
         backdrop: handlers.backdrop,
@@ -269,5 +270,6 @@ fn popover_options<M: 'static, N: 'static>(
         passive: options.passive,
         placed: options.placed.map(|placed| owned(placed, told)),
         dismissed: options.dismissed.map(|dismissed| told(dismissed)),
+        owned: options.owned,
     }
 }

@@ -74,7 +74,6 @@ pub struct Authentication {
 #[derive(Default)]
 struct Form {
     chosen: usize,
-    choosing: bool,
     prompt: Option<String>,
     password: Secret,
     status: Option<(String, bool)>,
@@ -245,7 +244,6 @@ impl Authentication {
     fn choose(self: &Rc<Self>, chosen: usize) {
         {
             let mut form = self.form.borrow_mut();
-            form.choosing = false;
             if form.chosen == chosen || chosen >= self.users.len() {
                 return;
             }
@@ -283,15 +281,12 @@ impl Card for Authentication {
             rows.push(
                 combo_row(
                     gettext("Authenticate As"),
-                    "",
                     &self.names,
                     form.chosen,
-                    form.choosing,
-                    to.said(overlay::Said::Opened),
                     move |chosen| to.said(overlay::Said::Picked(chosen)),
-                    to.said(overlay::Said::Dismissed),
                 )
-                .key("users"),
+                .key("users")
+                .into(),
             );
         }
         rows.push(password_row(
@@ -356,9 +351,7 @@ impl Card for Authentication {
                 let mut form = self.form.borrow_mut();
                 form.revealed = !form.revealed;
             }
-            overlay::Said::Opened => self.form.borrow_mut().choosing = true,
             overlay::Said::Picked(chosen) => self.choose(chosen),
-            overlay::Said::Dismissed => self.form.borrow_mut().choosing = false,
             overlay::Said::Pressed(Button::Cancel | Button::Other) | overlay::Said::Escape => {
                 self.finish(Err(&Refusal::DISMISSED));
             }

@@ -29,8 +29,6 @@ use crate::{
 /// The page's name, as other programs open it.
 pub const NAME: &str = "mobile-network";
 const DIALOG_WIDTH: f32 = 420.0;
-const MODES_ROW: &str = "mobile:modes";
-const SIM_ROW: &str = "mobile:sim";
 
 #[derive(Clone)]
 pub enum Message {
@@ -504,7 +502,7 @@ impl MobileNetwork {
         )
     }
 
-    fn network_group(ui: &Ui, modem: &Modem, gsm: Option<&Gsm>) -> View<Shown> {
+    fn network_group(modem: &Modem, gsm: Option<&Gsm>) -> View<Shown> {
         let mut rows = Vec::new();
         if modem.modes.len() > 1 {
             let names: Vec<String> = (modem.modes.iter())
@@ -515,17 +513,12 @@ impl MobileNetwork {
                 .position(|modes| modes.newest() == newest)
                 .unwrap_or(0);
             rows.push(
-                combo_row(
-                    gettext("Network Type"),
-                    gettext("The newest kind of network the modem uses"),
-                    &names,
-                    chosen,
-                    ui.is_open(MODES_ROW),
-                    Shown::Open(MODES_ROW.to_owned()),
-                    |at| Shown::Both(Rc::from([Shown::Dismiss, told(Message::Modes(at))])),
-                    Shown::Dismiss,
-                )
-                .key("modes"),
+                combo_row(gettext("Network Type"), &names, chosen, |at| {
+                    told(Message::Modes(at))
+                })
+                .subtitle(gettext("The newest kind of network the modem uses"))
+                .key("modes")
+                .into(),
             );
         }
         let kept_to = gsm.and_then(Gsm::network);
@@ -555,7 +548,7 @@ impl MobileNetwork {
         rows::group(gettext("Network"), "", rows)
     }
 
-    fn sim_group(ui: &Ui, modem: &Modem) -> Option<View<Shown>> {
+    fn sim_group(modem: &Modem) -> Option<View<Shown>> {
         let mut rows = Vec::new();
         if modem.slots.len() > 1 {
             let held: Vec<(usize, String)> = (modem.slots.iter().enumerate())
@@ -575,19 +568,12 @@ impl MobileNetwork {
                 .unwrap_or(0);
             if !held.is_empty() {
                 rows.push(
-                    combo_row(
-                        gettext("SIM"),
-                        gettext("The modem starts again to change"),
-                        &names,
-                        chosen,
-                        ui.is_open(SIM_ROW),
-                        Shown::Open(SIM_ROW.to_owned()),
-                        move |at| {
-                            Shown::Both(Rc::from([Shown::Dismiss, told(Message::Slot(held[at].0))]))
-                        },
-                        Shown::Dismiss,
-                    )
-                    .key("slot"),
+                    combo_row(gettext("SIM"), &names, chosen, move |at| {
+                        told(Message::Slot(held[at].0))
+                    })
+                    .subtitle(gettext("The modem starts again to change"))
+                    .key("slot")
+                    .into(),
                 );
             }
         }
@@ -723,8 +709,8 @@ impl Page for MobileNetwork {
         let mut groups = Vec::new();
         groups.extend(pin::locked_group(modem).map(|group| group.key("locked")));
         groups.push(Self::data_group(modem, gsm.as_ref()).key("data"));
-        groups.push(Self::network_group(ui, modem, gsm.as_ref()).key("network"));
-        groups.extend(Self::sim_group(ui, modem).map(|group| group.key("sim")));
+        groups.push(Self::network_group(modem, gsm.as_ref()).key("network"));
+        groups.extend(Self::sim_group(modem).map(|group| group.key("sim")));
         groups.extend(Self::details_group(modem).map(|group| group.key("details")));
         sections(groups).into()
     }

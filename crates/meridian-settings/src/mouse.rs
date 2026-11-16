@@ -49,7 +49,6 @@ impl Page for Mouse {
                             gettext("It shows again as the mouse, the touchpad or a pen moves it"),
                         ),
                         choices(
-                            ui,
                             behaviour,
                             "pointer-hides-when-still",
                             gettext("Hide When Still"),
@@ -72,7 +71,6 @@ impl Page for Mouse {
                     "",
                     [
                         choices(
-                            ui,
                             mouse,
                             "left-handed",
                             gettext("Primary Button"),
@@ -129,9 +127,8 @@ impl Page for Mouse {
                             gettext("Natural Scrolling"),
                             gettext("The content moves the way the fingers do"),
                         ),
-                        scrolling(ui, touchpad),
+                        scrolling(touchpad),
                         choices(
-                            ui,
                             touchpad,
                             "click-method",
                             gettext("Secondary Click"),
@@ -169,7 +166,7 @@ fn still_for(seconds: u32) -> String {
     )
 }
 
-fn scrolling(ui: &Ui, touchpad: &gio::Settings) -> View<Message> {
+fn scrolling(touchpad: &gio::Settings) -> View<Message> {
     const KEY: &str = "scrolling";
     let chosen = if touchpad.boolean("two-finger-scrolling-enabled") {
         0
@@ -184,28 +181,20 @@ fn scrolling(ui: &Ui, touchpad: &gio::Settings) -> View<Message> {
         gettext("Off"),
     ];
     let touchpad = Rc::new(touchpad.clone());
-    combo_row(
-        gettext("Scrolling"),
-        "",
-        &labels,
-        chosen,
-        ui.is_open(KEY),
-        Message::Open(KEY.to_owned()),
-        move |at| {
-            Message::Writes(vec![
-                (
-                    (*touchpad).clone(),
-                    "two-finger-scrolling-enabled",
-                    (at == 0).to_variant(),
-                ),
-                (
-                    (*touchpad).clone(),
-                    "edge-scrolling-enabled",
-                    (at == 1).to_variant(),
-                ),
-            ])
-        },
-        Message::Dismiss,
-    )
+    combo_row(gettext("Scrolling"), &labels, chosen, move |at| {
+        Message::Writes(vec![
+            (
+                (*touchpad).clone(),
+                "two-finger-scrolling-enabled",
+                (at == 0).to_variant(),
+            ),
+            (
+                (*touchpad).clone(),
+                "edge-scrolling-enabled",
+                (at == 1).to_variant(),
+            ),
+        ])
+    })
     .key(KEY)
+    .into()
 }

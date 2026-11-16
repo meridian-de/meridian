@@ -244,7 +244,7 @@ impl Page for Privacy {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         let mut lock = Vec::new();
         if let Some(screensaver) = &self.screensaver {
@@ -262,7 +262,6 @@ impl Page for Privacy {
             };
             lock.push(
                 choices(
-                    ui,
                     screensaver,
                     "lock-delay",
                     gettext("Lock Delay"),

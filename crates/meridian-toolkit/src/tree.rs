@@ -540,6 +540,7 @@ pub(crate) struct Node<M> {
     pub(crate) leaving: Option<u32>,
     pub(crate) departing: Vec<Departing<M>>,
     pub(crate) popover: Option<Box<Popover<M>>>,
+    pub(crate) closed_popover: Option<Box<Popover<M>>>,
     pub(crate) tooltip: Option<Box<Popover<M>>>,
     pub(crate) rest: Option<Rest>,
     pub(crate) window: Option<(Axis, f32, f32)>,
@@ -670,7 +671,7 @@ impl<M> Node<M> {
     pub(crate) fn focusable(&self) -> bool {
         self.handlers
             .focusable
-            .unwrap_or(self.handlers.press.is_some() || matches!(self.shown, Shown::Entry(_)))
+            .unwrap_or(self.handlers.pressable() || matches!(self.shown, Shown::Entry(_)))
     }
 
     pub(crate) fn tell_laid_out(&mut self, told: &mut Vec<M>) {
@@ -779,9 +780,8 @@ impl<M> Node<M> {
             sent: Sent::default(),
             leaving: None,
             departing: Vec::new(),
-            popover: view
-                .popover
-                .map(|popover| Popover::new(popover, view.popover_options)),
+            popover: None,
+            closed_popover: None,
             tooltip: None,
             rest: None,
             window: None,
@@ -805,6 +805,7 @@ impl<M> Node<M> {
         if let Some((key, _)) = node.handlers.reveals {
             node.reveal_keyed(key);
         }
+        node.repopover(view.popover, view.popover_options);
         node.sum();
         node
     }
@@ -897,9 +898,85 @@ impl<M> Node<M> {
         for child in &mut self.children {
             child.retypeset();
         }
-        for popover in [&mut self.popover, &mut self.tooltip].into_iter().flatten() {
+        for popover in [
+            &mut self.popover,
+            &mut self.closed_popover,
+            &mut self.tooltip,
+        ]
+        .into_iter()
+        .flatten()
+        {
             popover.root.retypeset();
         }
+    }
+
+    /// Takes on `popover`, open or closed as it is now when the toolkit
+    /// opens and closes it, open otherwise.
+    fn repopover(&mut self, popover: Option<crate::view::Popover<M>>, options: PopoverOptions<M>) {
+        let Some(new) = popover else {
+            self.popover = None;
+            self.closed_popover = None;
+            return;
+        };
+        if !options.owned {
+            self.closed_popover = None;
+        } else if self
+            .popover
+            .as_ref()
+            .is_some_and(|open| !open.options.owned)
+        {
+            self.popover = None;
+        }
+        let slot = if self.popover.is_some() || !options.owned {
+            &mut self.popover
+        } else {
+            &mut self.closed_popover
+        };
+        match slot {
+            Some(popover) => {
+                popover.side = new.side;
+                popover.options = options;
+                popover.root.update(*new.root, &mut popover.gone);
+            }
+            None => *slot = Some(Popover::new(new, options)),
+        }
+    }
+
+    pub(crate) fn open_popover(&mut self, id: NodeId, within: bool) -> bool {
+        let within = within || crate::input::id_of(self) == Some(id);
+        if within && let Some(mut popover) = self.closed_popover.take() {
+            popover.root.arrived();
+            self.popover = Some(popover);
+            self.sum();
+            return true;
+        }
+        let opened = self
+            .children
+            .iter_mut()
+            .any(|child| child.open_popover(id, within));
+        if opened {
+            self.sum();
+        }
+        opened
+    }
+
+    pub(crate) fn close_popover(&mut self, told: &mut Vec<M>) -> bool
+    where
+        M: Clone,
+    {
+        let Some(popover) = self.popover.take_if(|popover| popover.options.owned) else {
+            return false;
+        };
+        told.extend(popover.options.dismissed.clone());
+        self.closed_popover = Some(popover);
+        true
+    }
+
+    pub(crate) fn popover_open_within(&self) -> bool {
+        self.popover
+            .as_ref()
+            .is_some_and(|popover| popover.options.owned)
+            || self.children.iter().any(Self::popover_open_within)
     }
 
     fn arrived(&mut self) {
@@ -960,16 +1037,7 @@ impl<M> Node<M> {
             .filter(|now| self.handlers.reveals != Some(*now))
             .map(|(key, _)| key);
         self.handlers = view.handlers;
-        match (&mut self.popover, view.popover) {
-            (Some(popover), Some(new)) => {
-                popover.side = new.side;
-                popover.options = view.popover_options;
-                popover.root.update(*new.root, &mut popover.gone);
-            }
-            (popover, new) => {
-                *popover = new.map(|new| Popover::new(new, view.popover_options));
-            }
-        }
+        self.repopover(view.popover, view.popover_options);
         match (&mut self.shown, shown) {
             (Shown::Label(text), Shown::Label(new)) => {
                 let reset = text.label.text != new.label.text

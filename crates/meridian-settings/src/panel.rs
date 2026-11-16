@@ -59,7 +59,7 @@ impl Page for Panel {
         let mut groups = Vec::new();
         if let Some(panel) = &self.panel {
             let shown = self.style.shown();
-            let mut rows = self.style.rows(ui);
+            let mut rows = self.style.rows();
             rows.push(scale(ui, panel, "height", gettext("Height"), (32.0, 64.0)));
             if !["scheme", "solid"].contains(&shown.as_str()) {
                 rows.push(scale(ui, panel, "width", gettext("Width"), (30.0, 100.0)));
@@ -69,7 +69,6 @@ impl Page for Panel {
         if let Some(interface) = &self.interface {
             let mut rows = vec![
                 choices(
-                    ui,
                     interface,
                     "clock-format",
                     gettext("Time Format"),

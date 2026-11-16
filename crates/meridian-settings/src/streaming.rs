@@ -6,7 +6,7 @@
 //! one more by its code, what each is shown at, and connecting to one,
 //! which the shell does.
 
-use std::{collections::HashMap, ffi::OsStr, net::Ipv4Addr, rc::Rc};
+use std::{collections::HashMap, ffi::OsStr, net::Ipv4Addr};
 
 use gio::prelude::*;
 use meridian_displays::client::Outputs;
@@ -715,7 +715,7 @@ impl Streaming {
         )
     }
 
-    fn options(&self, ui: &Ui, pc: &Machine) -> [View<Shown>; 3] {
+    fn options(&self, pc: &Machine) -> [View<Shown>; 3] {
         let key = pc.key().to_owned();
         let panel = self.panel.as_ref();
         let menu = |id: &str,
@@ -724,22 +724,11 @@ impl Streaming {
                     chosen: usize,
                     picked: fn(String, usize) -> Message| {
             let key = key.clone();
-            combo_row(
-                title,
-                "",
-                names,
-                chosen,
-                ui.is_open(id),
-                Shown::Open(id.to_owned()),
-                move |at| {
-                    Shown::Both(Rc::from([
-                        Shown::Dismiss,
-                        Shown::Streaming(picked(key.clone(), at)),
-                    ]))
-                },
-                Shown::Dismiss,
-            )
+            combo_row(title, names, chosen, move |at| {
+                Shown::Streaming(picked(key.clone(), at))
+            })
             .key(id.to_owned())
+            .into()
         };
         let sizes: Vec<String> = Size::ALL
             .iter()
@@ -790,7 +779,7 @@ impl Streaming {
             View::from(
                 section("")
                     .description(pc.address.clone())
-                    .rows(self.options(ui, pc))
+                    .rows(self.options(pc))
                     .key("shown-at"),
             ),
             column![

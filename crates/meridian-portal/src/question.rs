@@ -169,7 +169,6 @@ impl Question {
             parent: parent_window.strip_prefix("wayland:").map(str::to_owned),
             choices,
             values,
-            open: None,
             extra,
             picked,
             remembered: false,
@@ -219,7 +218,6 @@ struct Card {
     parent: Option<String>,
     choices: Vec<Choice>,
     values: Vec<usize>,
-    open: Option<usize>,
     extra: Extra,
     picked: Vec<bool>,
     remembered: bool,
@@ -270,9 +268,7 @@ enum Message {
     Withdraw(u64),
     Answer(u64, bool),
     Flip(u64, usize),
-    Open(u64, usize),
     Choose(u64, usize, usize),
-    Dismiss(u64),
     Pick(u64, usize),
     Remember(u64),
 }
@@ -300,22 +296,11 @@ impl Component for Asking {
                     *value = 1 - *value;
                 }
             }
-            Message::Open(id, at) => {
-                if let Some(card) = card(&mut self.cards, id) {
-                    card.open = Some(at);
-                }
-            }
             Message::Choose(id, at, option) => {
-                if let Some(card) = card(&mut self.cards, id) {
-                    card.open = None;
-                    if let Some(value) = card.values.get_mut(at) {
-                        *value = option;
-                    }
-                }
-            }
-            Message::Dismiss(id) => {
-                if let Some(card) = card(&mut self.cards, id) {
-                    card.open = None;
+                if let Some(value) =
+                    card(&mut self.cards, id).and_then(|card| card.values.get_mut(at))
+                {
+                    *value = option;
                 }
             }
             Message::Pick(id, at) => {
@@ -452,23 +437,21 @@ impl Card {
             .enumerate()
             .map(|(at, (choice, &value))| {
                 if choice.options.is_empty() {
-                    switch_row(choice.label.clone(), value == 1, Message::Flip(id, at)).into()
+                    View::from(switch_row(
+                        choice.label.clone(),
+                        value == 1,
+                        Message::Flip(id, at),
+                    ))
                 } else {
                     let labels: Vec<String> = choice
                         .options
                         .iter()
                         .map(|(_, label)| label.clone())
                         .collect();
-                    combo_row(
-                        choice.label.clone(),
-                        "",
-                        &labels,
-                        value,
-                        self.open == Some(at),
-                        Message::Open(id, at),
-                        move |option| Message::Choose(id, at, option),
-                        Message::Dismiss(id),
-                    )
+                    combo_row(choice.label.clone(), &labels, value, move |option| {
+                        Message::Choose(id, at, option)
+                    })
+                    .into()
                 }
                 .key(("choice", at))
             })

@@ -16,7 +16,7 @@ use meridian_toolkit::{
     WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WidgetMotion, WindowControl,
     WindowOptions, WindowState,
     canvas::Point,
-    carousel, column, copy, empty, entry, grid, icon, image, image_part, label, layer,
+    carousel, column, combo_row, copy, empty, entry, grid, icon, image, image_part, label, layer,
     layer as layer_of, lazy_grid, lock_surface, overlay, paint, password_entry, picture, row,
     scroll, slider, spinner, stack,
     style::{self, Scheme, Style},
@@ -1524,6 +1524,103 @@ fn a_menu_opened_from_the_keyboard_holds_it_and_escape_dismisses_it() {
                 app.with(|menus| menus.0.told == [Menu::Open, Menu::Dismissed])
             });
             run_until("the menu gone", || !shows(50, 55, [0, 0xFF, 0]));
+        })
+        .unwrap();
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Chose {
+    Picked(usize),
+    Closed,
+}
+
+#[derive(Default)]
+struct Combo {
+    chosen: usize,
+    told: Vec<Chose>,
+}
+
+impl Component for Combo {
+    type Message = Chose;
+
+    fn update(&mut self, told: Chose) {
+        if let Chose::Picked(at) = told {
+            self.chosen = at;
+        }
+        self.told.push(told);
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Chose>> {
+        let choices = ["Left".to_owned(), "Right".to_owned()];
+        vec![layer(
+            "combo",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            combo_row("Hand", &choices, self.chosen, Chose::Picked)
+                .on_close(Chose::Closed)
+                .autofocus()
+                .min_size(300.0, 0.0)
+                .background(WHITE),
+        )]
+    }
+}
+
+#[test]
+fn a_combo_row_opens_its_menu_and_closes_it_as_a_choice_is_picked() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Combo::default());
+            run_until("the row", || {
+                compositor.screenshot().pixel(10, 10) == [0xFF, 0xFF, 0xFF]
+            });
+            let closed = compositor.screenshot();
+            let open = || compositor.screenshot().pixel(237, 97) != closed.pixel(237, 97);
+            let told = |count| app.with(|combo| combo.told.len() == count);
+            compositor.click(250, 25);
+            run_until("the menu", open);
+            compositor.click(237, 97);
+            run_until("told the choice pressed", || told(2));
+            run_until("the menu gone", || !open());
+            assert_eq!(app.with(|combo| combo.chosen), 1);
+
+            compositor.click(250, 25);
+            run_until("the menu again", open);
+            compositor.click(400, 300);
+            run_until("told it closed", || told(3));
+            run_until("the menu gone again", || !open());
+
+            compositor.tap("space");
+            run_until("the menu by the keyboard", open);
+            compositor.tap("Up");
+            compositor.tap("Return");
+            run_until("told the choice taken", || told(5));
+            run_until("the menu gone once more", || !open());
+
+            compositor.tap("space");
+            run_until("the menu once more", open);
+            compositor.tap("Escape");
+            run_until("told it closed by Escape", || told(6));
+            run_until("the menu gone at last", || !open());
+            assert_eq!(
+                app.with(|combo| combo.told.clone()),
+                [
+                    Chose::Picked(1),
+                    Chose::Closed,
+                    Chose::Closed,
+                    Chose::Picked(0),
+                    Chose::Closed,
+                    Chose::Closed,
+                ]
+            );
         })
         .unwrap();
 }

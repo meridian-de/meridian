@@ -192,7 +192,7 @@ fn role_of<M>(node: &Node<M>) -> Option<accesskit::Role> {
     }
     // Pressed around others, as a card closing when pressed beside what is
     // on it, expose it as a container instead of a button.
-    if node.handlers.press.is_some() {
+    if node.handlers.pressable() {
         return Some(if node.children.iter().any(pressable_in) {
             accesskit::Role::Group
         } else {
@@ -209,7 +209,7 @@ fn role_of<M>(node: &Node<M>) -> Option<accesskit::Role> {
 }
 
 fn pressable_in<M>(node: &Node<M>) -> bool {
-    node.handlers.press.is_some()
+    node.handlers.pressable()
         || matches!(node.shown, Shown::Entry(_))
         || node.children.iter().any(pressable_in)
 }
@@ -383,7 +383,7 @@ fn walk<M>(
         .access
         .as_ref()
         .is_some_and(|access| access.role.is_some());
-    let flipped = inner_toggle.filter(|_| node.handlers.press.is_some() && !said);
+    let flipped = inner_toggle.filter(|_| node.handlers.pressable() && !said);
     let role = flipped
         .map(|toggle| toggle.role.kind())
         .or_else(|| role_of(node));
@@ -479,10 +479,15 @@ fn describe<M>(node: &Node<M>, described: &mut Described, insensitive: bool) {
         described.set_disabled();
         return;
     }
-    if node.handlers.press.is_some() {
+    if node.handlers.pressable() {
         described.add_action(Action::Click);
     }
-    if let Some(expanded) = access.and_then(|access| access.expanded) {
+    let expanded = if node.handlers.opens_popover {
+        Some(node.popover_open_within())
+    } else {
+        access.and_then(|access| access.expanded)
+    };
+    if let Some(expanded) = expanded {
         described.set_expanded(expanded);
         described.add_action(if expanded {
             Action::Collapse
@@ -524,10 +529,12 @@ fn text_in<M>(node: &Node<M>, words: &mut String) {
 pub(crate) enum Asked<M> {
     Told(M),
     Focus(NodeId),
+    Open(NodeId, Option<M>),
+    Picked(M, NodeId),
 }
 
 pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<Asked<M>> {
-    let (node, space) = find(root, 0, request.target_node)?;
+    let (node, space, anchor) = find(root, 0, request.target_node, None)?;
     if node.handlers.insensitive {
         return None;
     }
@@ -538,7 +545,12 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
         .and_then(|access| access.value.as_ref());
     match (request.action, &request.data) {
         (Action::Click | Action::Expand | Action::Collapse, _) => {
-            node.handlers.press.clone().map(Asked::Told)
+            let pressed = node.handlers.press.clone();
+            match (node.handlers.opens_popover, pressed, anchor) {
+                (true, pressed, _) => id_of(node).map(|id| Asked::Open(id, pressed)),
+                (false, Some(pressed), Some(anchor)) => Some(Asked::Picked(pressed, anchor)),
+                (false, pressed, _) => pressed.map(Asked::Told),
+            }
         }
         // The focus on a popup is its own.
         (Action::Focus, _) => id_of(node).filter(|_| space == 0).map(Asked::Focus),
@@ -556,17 +568,23 @@ pub(crate) fn act<M: Clone>(root: &Node<M>, request: &ActionRequest) -> Option<A
     }
 }
 
-fn find<M>(node: &Node<M>, space: u32, id: AccessId) -> Option<(&Node<M>, u32)> {
+fn find<M>(
+    node: &Node<M>,
+    space: u32,
+    id: AccessId,
+    anchor: Option<NodeId>,
+) -> Option<(&Node<M>, u32, Option<NodeId>)> {
     if access_id(node, space) == Some(id) {
-        return Some((node, space));
+        return Some((node, space, anchor));
     }
     node.children
         .iter()
         .filter(|child| node.shown.shows(child))
-        .find_map(|child| find(child, space, id))
+        .find_map(|child| find(child, space, id, anchor))
         .or_else(|| {
             let popover = node.popover.as_ref()?;
-            find(&popover.root, popup_space(space, id_of(node)), id)
+            let at = id_of(node);
+            find(&popover.root, popup_space(space, at), id, at.or(anchor))
         })
 }
 
@@ -693,7 +711,8 @@ mod tests {
             data,
         };
         match act(root, &request)? {
-            Asked::Told(told) => Some(told),
+            Asked::Told(told) | Asked::Picked(told, _) => Some(told),
+            Asked::Open(_, told) => told,
             Asked::Focus(_) => None,
         }
     }
@@ -779,30 +798,43 @@ mod tests {
     }
 
     #[test]
-    fn an_open_combo_row_is_expanded_and_tells_its_choice() {
+    fn a_combo_row_is_collapsed_and_expanding_it_opens_its_menu() {
         let choices = ["Left".to_owned(), "Right".to_owned()];
-        let row = combo_row(
-            "Hand",
-            "",
-            &choices,
-            1,
-            true,
-            Told::Opened,
-            Told::Picked,
-            Told::Closed,
-        )
-        .styled_in(&style());
-        let (root, nodes) = described(row);
+        let row = View::from(combo_row("Hand", &choices, 1, Told::Picked).on_open(Told::Opened))
+            .styled_in(&style());
+        let (mut root, nodes) = described(row);
         let combos = with(&nodes, Kind::ComboBox);
         assert_eq!(combos.len(), 1);
         assert_eq!(combos[0].label(), Some("Hand"));
         assert_eq!(combos[0].value(), Some("Right"));
-        assert_eq!(combos[0].is_expanded(), Some(true));
-        assert!(combos[0].supports_action(Action::Collapse));
-        assert_eq!(
-            asked(&root, Kind::ComboBox, Action::Collapse, None),
-            Some(Told::Opened)
-        );
+        assert_eq!(combos[0].is_expanded(), Some(false));
+        assert!(combos[0].supports_action(Action::Expand));
+        assert!(with(&nodes, Kind::Menu).is_empty(), "the menu is closed");
+        let update = tree(&root, (Role::Window, ""), None, &[]);
+        let (target, _) = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Kind::ComboBox)
+            .expect("the combo row");
+        let request = ActionRequest {
+            action: Action::Expand,
+            target_tree: TreeId::ROOT,
+            target_node: *target,
+            data: None,
+        };
+        let Some(Asked::Open(row, told)) = act(&root, &request) else {
+            panic!("expanding it opens its menu");
+        };
+        assert_eq!(told, Some(Told::Opened));
+        assert!(root.open_popover(row, false));
+        assert!(root.popover_open_within());
+        let update = tree(&root, (Role::Window, ""), None, &[]);
+        let expanded = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Kind::ComboBox)
+            .and_then(|(_, node)| node.is_expanded());
+        assert_eq!(expanded, Some(true));
     }
 
     #[test]

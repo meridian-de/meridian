@@ -159,21 +159,11 @@ impl Page for DefaultApps {
                     title,
                     &choices,
                     apps.chosen,
-                    ui.is_open(&id),
                     ui.draft(&search_id).unwrap_or_default(),
-                    Shown::Both(Rc::from([
-                        Shown::Undraft(search_id.clone()),
-                        Shown::Open(id.clone()),
-                    ])),
                     move |text| Shown::Draft(searched.clone(), text),
-                    move |at| {
-                        Shown::Both(Rc::from([
-                            Shown::Dismiss,
-                            Shown::DefaultApps(Message::Chosen(list, listed[at].clone())),
-                        ]))
-                    },
-                    Shown::Dismiss,
+                    move |at| Shown::DefaultApps(Message::Chosen(list, listed[at].clone())),
                 )
+                .on_open(Shown::Undraft(search_id.clone()))
                 .key(id),
             );
         };

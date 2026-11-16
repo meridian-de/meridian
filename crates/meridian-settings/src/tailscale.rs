@@ -11,12 +11,7 @@ use meridian_toolkit::{
     label, list_row, section, style::DIM, switch,
 };
 
-use crate::{
-    network::Message as Network,
-    window::{Message as Shown, Ui},
-};
-
-const EXIT_NODE: &str = "tailscale:exit-node";
+use crate::{network::Message as Network, window::Message as Shown};
 
 #[derive(Clone)]
 pub enum Message {
@@ -82,7 +77,7 @@ impl Tailscale {
         }
     }
 
-    pub fn group(&self, ui: &Ui) -> Option<View<Shown>> {
+    pub fn group(&self) -> Option<View<Shown>> {
         let tailnet = self.tailnet.as_ref()?;
         let running = tailnet.running();
         let header = switch(running)
@@ -143,21 +138,14 @@ impl Tailscale {
                 rows.push(
                     combo_row(
                         gettext("Exit Node"),
-                        gettext("Sends all traffic through another device"),
                         &names,
                         in_use.map_or(0, |at| at + 1),
-                        ui.is_open(EXIT_NODE),
-                        Shown::Open(EXIT_NODE.to_owned()),
-                        |at| {
-                            Shown::Both(Rc::from([
-                                Shown::Dismiss,
-                                told(Message::ExitNode(at.checked_sub(1))),
-                            ]))
-                        },
-                        Shown::Dismiss,
+                        |at| told(Message::ExitNode(at.checked_sub(1))),
                     )
+                    .subtitle(gettext("Sends all traffic through another device"))
                     .enabled(tailnet.operator)
-                    .key("exit-node"),
+                    .key("exit-node")
+                    .into(),
                 );
             }
             rows.push(

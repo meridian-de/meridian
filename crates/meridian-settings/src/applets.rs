@@ -1271,24 +1271,15 @@ impl Applets {
         }
         let labels: Vec<String> = displays.iter().map(|(_, label)| label.clone()).collect();
         let owner = self.owner;
-        let mut rows = vec![
+        let mut rows = vec![View::from(
             combo_row(
                 gettext("Display"),
-                "",
                 &labels,
                 self.display.min(labels.len() - 1),
-                ui.is_open("applets-display"),
-                Shown::Open("applets-display".to_owned()),
-                move |at| {
-                    Shown::Both(Rc::from([
-                        Shown::Dismiss,
-                        Shown::Applets(owner, Message::Display(at)),
-                    ]))
-                },
-                Shown::Dismiss,
+                move |at| Shown::Applets(owner, Message::Display(at)),
             )
             .key("display"),
-        ];
+        )];
         let connector = self.connector(ui);
         if !connector.is_empty() {
             let own = Self::has_own_layout(panel, &connector);
@@ -1439,7 +1430,6 @@ impl Applets {
             "window" => {
                 rows.push(switch(panel, "window-icon", gettext("Show the Icon"), ""));
                 rows.push(choices(
-                    ui,
                     panel,
                     "window-label",
                     gettext("Name It By"),
@@ -1568,16 +1558,10 @@ impl Applets {
                     .unwrap_or(0);
                 let values: Vec<String> =
                     choices.iter().map(|(choice, _)| choice.clone()).collect();
-                combo_row(
-                    setting.name.clone(),
-                    "",
-                    &names,
-                    chosen,
-                    ui.is_open(&id),
-                    Shown::Open(id.clone()),
-                    move |at| Shown::Both(Rc::from([Shown::Dismiss, set(values[at].to_variant())])),
-                    Shown::Dismiss,
-                )
+                combo_row(setting.name.clone(), &names, chosen, move |at| {
+                    set(values[at].to_variant())
+                })
+                .into()
             }
             SettingKind::Color => {
                 let color = parse_hex(&text);

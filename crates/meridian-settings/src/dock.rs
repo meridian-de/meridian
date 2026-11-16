@@ -140,7 +140,6 @@ impl Page for Dock {
         };
         let mut rows = vec![
             choices(
-                ui,
                 dock,
                 "edge-landscape",
                 gettext("Position in Landscape"),
@@ -149,7 +148,6 @@ impl Page for Dock {
                 None,
             ),
             choices(
-                ui,
                 dock,
                 "edge-portrait",
                 gettext("Position in Portrait"),
@@ -158,7 +156,7 @@ impl Page for Dock {
                 None,
             ),
         ];
-        rows.extend(self.style.rows(ui));
+        rows.extend(self.style.rows());
         if !["scheme", "solid"].contains(&self.style.shown().as_str()) {
             rows.push(switch(
                 dock,
@@ -169,7 +167,6 @@ impl Page for Dock {
         }
         rows.extend([
             choices(
-                ui,
                 dock,
                 "visibility",
                 gettext("Auto-Hide"),

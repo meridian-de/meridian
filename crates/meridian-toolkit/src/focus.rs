@@ -7,7 +7,7 @@ use meridian_text::Typesetter;
 
 use crate::{
     entry::{Composed, Field, Secret, Struck},
-    input::{Frame, deepest, find, id_of},
+    input::{Frame, Pressed, deepest, find, id_of},
     tree::{Node, Place, Shown},
     view::{Handlers, Keystroke, Keysym, When},
 };
@@ -29,6 +29,7 @@ pub(crate) struct Focus {
     revealing: bool,
     in_modal: bool,
     outside: Option<NodeId>,
+    pub(crate) pressed: Pressed,
 }
 
 impl Focus {
@@ -170,13 +171,11 @@ impl Focus {
             told.push(message);
             return None;
         }
-        let pressing = node.and_then(|node| {
-            if matches!(node.shown, Shown::Entry(_)) {
-                node.handlers.submit.clone()
-            } else {
-                node.handlers.press.clone()
-            }
+        let pressing = node.and_then(|node| match node.shown {
+            Shown::Entry(_) => node.handlers.submit.clone(),
+            _ => node.handlers.press.clone(),
         });
+        let opens = node.is_some_and(|node| node.handlers.opens_popover);
         let keysym = keystroke.keysym;
         let held = keystroke.modifiers;
         match (keysym, keystroke.pressed) {
@@ -197,10 +196,13 @@ impl Focus {
                 self.select_taken(root, before);
             }
             (Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter, true) if !keystroke.repeat => {
-                told.extend(pressing.or_else(|| self.shortcut(root, keystroke)));
+                match (pressing, opens) {
+                    (None, false) => told.extend(self.shortcut(root, keystroke)),
+                    (pressing, opens) => self.press(pressing, opens, told),
+                }
             }
             (Keysym::space | Keysym::KP_Space, true) if !keystroke.repeat => {
-                self.spaced = self.node.filter(|_| pressing.is_some());
+                self.spaced = self.node.filter(|_| pressing.is_some() || opens);
             }
             (Keysym::space | Keysym::KP_Space, false)
                 if self
@@ -208,11 +210,17 @@ impl Focus {
                     .take()
                     .is_some_and(|spaced| Some(spaced) == self.node) =>
             {
-                told.extend(pressing);
+                self.press(pressing, opens, told);
             }
             _ => told.extend(self.shortcut(root, keystroke)),
         }
         None
+    }
+
+    fn press<M>(&mut self, pressing: Option<M>, opens: bool, told: &mut Vec<M>) {
+        self.pressed.opened.extend(self.node.filter(|_| opens));
+        self.pressed.picked |= pressing.is_some();
+        told.extend(pressing);
     }
 
     fn shortcut<M: Clone>(&self, root: &Node<M>, keystroke: &Keystroke) -> Option<M> {

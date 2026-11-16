@@ -146,16 +146,7 @@ impl Demo {
             switch_row("A Switch", self.row_switched, Message::RowSwitched)
                 .subtitle("Turned on and off from anywhere on the row")
                 .into(),
-            combo_row(
-                "Colour",
-                "",
-                &colours,
-                self.combo.0,
-                self.combo.1,
-                Message::ComboOpen(true),
-                Message::Picked,
-                Message::ComboOpen(false),
-            ),
+            combo_row("Colour", &colours, self.combo, Message::Picked).into(),
             spin_row(
                 "Copies",
                 "",

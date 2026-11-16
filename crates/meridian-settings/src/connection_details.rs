@@ -427,25 +427,17 @@ impl Details {
                 .iter()
                 .position(|choice| Some(*choice) == address.as_deref())
                 .unwrap_or(0);
-            let open_id = format!("private-address:{path}");
             let picked_path = path.clone();
             rows.push(
                 combo_row(
                     gettext("Private Address"),
-                    gettext("What this computer is known as on the network"),
                     &[gettext("Off"), gettext("Fixed"), gettext("Rotating")],
                     chosen,
-                    ui.is_open(&open_id),
-                    Shown::Open(open_id),
-                    move |at| {
-                        Shown::Both(Rc::from([
-                            Shown::Dismiss,
-                            Shown::Details(Message::PrivateAddress(picked_path.clone(), at)),
-                        ]))
-                    },
-                    Shown::Dismiss,
+                    move |at| Shown::Details(Message::PrivateAddress(picked_path.clone(), at)),
                 )
-                .key("private-address"),
+                .subtitle(gettext("What this computer is known as on the network"))
+                .key("private-address")
+                .into(),
             );
         }
         groups.push(section("").rows(rows).key("joining").into());

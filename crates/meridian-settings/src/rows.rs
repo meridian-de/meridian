@@ -189,7 +189,6 @@ impl Choice {
 /// elsewhere that is not among them shows as `describe` labels it, or as
 /// it is written for none, since the row always shows one.
 pub fn choices(
-    ui: &Ui,
     settings: &gio::Settings,
     key: &'static str,
     title: impl Into<String>,
@@ -210,17 +209,12 @@ pub fn choices(
         });
     let values = Rc::new(values);
     let written = settings.clone();
-    combo_row(
-        title,
-        subtitle,
-        &labels,
-        chosen,
-        ui.is_open(key),
-        Message::Open(key.into()),
-        move |at| Message::Write(written.clone(), key, values[at].clone()),
-        Message::Dismiss,
-    )
+    combo_row(title, &labels, chosen, move |at| {
+        Message::Write(written.clone(), key, values[at].clone())
+    })
+    .subtitle(subtitle)
     .key(key)
+    .into()
 }
 
 const BUTTON_ROW: f32 = 50.0;

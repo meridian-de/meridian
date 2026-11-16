@@ -1033,6 +1033,7 @@ pub(crate) struct PopoverOptions<M> {
     pub(crate) passive: bool,
     pub(crate) placed: Option<Rc<dyn Fn(Placed) -> M>>,
     pub(crate) dismissed: Option<M>,
+    pub(crate) owned: bool,
 }
 
 impl<M> Default for PopoverOptions<M> {
@@ -1044,6 +1045,7 @@ impl<M> Default for PopoverOptions<M> {
             passive: false,
             placed: None,
             dismissed: None,
+            owned: false,
         }
     }
 }
@@ -1110,6 +1112,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) inert: bool,
     pub(crate) tooltip: Option<String>,
     pub(crate) opens_menu: bool,
+    pub(crate) opens_popover: bool,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) moves_window: bool,
     pub(crate) backdrop: bool,
@@ -1171,6 +1174,7 @@ impl<M> Default for Handlers<M> {
             inert: false,
             tooltip: None,
             opens_menu: false,
+            opens_popover: false,
             cursor: None,
             moves_window: false,
             backdrop: false,
@@ -1184,8 +1188,12 @@ impl<M> Default for Handlers<M> {
 }
 
 impl<M> Handlers<M> {
+    pub(crate) fn pressable(&self) -> bool {
+        self.press.is_some() || self.opens_popover
+    }
+
     pub(crate) fn gestures(&self) -> bool {
-        self.press.is_some()
+        self.pressable()
             || self.tap.is_some()
             || self.double_tap.is_some()
             || self.holds_presses

@@ -621,7 +621,7 @@ impl Appearance {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn background_groups(&self, ui: &Ui, background: &gio::Settings) -> View<Shown> {
+    fn background_groups(&self, background: &gio::Settings) -> View<Shown> {
         let (light, dark) = self.set();
         let differ = self.differ();
         let editing_dark = self.dark.editing_dark(differ);
@@ -733,7 +733,6 @@ impl Appearance {
             .on_placed(|placed| Shown::Appearance(Message::BackgroundPlaced(placed)))
             .key("background");
         let position = choices(
-            ui,
             background,
             "picture-options",
             gettext("Picture Position"),
@@ -915,40 +914,24 @@ impl Appearance {
         let mut rows = vec![
             combo_row(
                 gettext("Titlebar Buttons"),
-                "",
                 &[
                     gettext("Close Only"),
                     gettext("Minimize and Close"),
                     gettext("Minimize, Maximize and Close"),
                 ],
                 buttons,
-                ui.is_open("button-set"),
-                Shown::Open("button-set".to_owned()),
-                move |at| {
-                    Shown::Both(Rc::from([
-                        Shown::Dismiss,
-                        Shown::Appearance(Message::Buttons(Some(at), Some(left))),
-                    ]))
-                },
-                Shown::Dismiss,
+                move |at| Shown::Appearance(Message::Buttons(Some(at), Some(left))),
             )
-            .key("button-set"),
+            .key("button-set")
+            .into(),
             combo_row(
                 gettext("Button Placement"),
-                "",
                 &[gettext("Right"), gettext("Left")],
                 usize::from(left),
-                ui.is_open("button-side"),
-                Shown::Open("button-side".to_owned()),
-                move |at| {
-                    Shown::Both(Rc::from([
-                        Shown::Dismiss,
-                        Shown::Appearance(Message::Buttons(Some(buttons), Some(at == 1))),
-                    ]))
-                },
-                Shown::Dismiss,
+                move |at| Shown::Appearance(Message::Buttons(Some(buttons), Some(at == 1))),
             )
-            .key("button-side"),
+            .key("button-side")
+            .into(),
         ];
         rows.extend(self.borders_row(ui));
         section(gettext("Windows")).rows(rows).key("windows").into()
@@ -1044,7 +1027,6 @@ impl Appearance {
                     .into(),
             ));
             rows.push(dimmed(choices(
-                ui,
                 appearance,
                 "minimize-effect",
                 gettext("Minimize Effect"),
@@ -1228,7 +1210,7 @@ impl Page for Appearance {
             );
         }
         if let Some(background) = &self.background {
-            parts.push(self.background_groups(ui, background));
+            parts.push(self.background_groups(background));
         }
         if let Some(appearance) = &self.appearance {
             parts.push(Self::shell_group(ui, appearance));

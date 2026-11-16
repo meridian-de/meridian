@@ -184,7 +184,7 @@ impl Page for Themes {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let Some(interface) = &self.interface else {
             return sections(Vec::<View<_>>::new()).into();
         };
@@ -198,7 +198,7 @@ impl Page for Themes {
         let found = self.found.as_deref();
         let row_of =
             |key: &'static str, title: String, subtitle: String, themes: Option<&Vec<Theme>>| {
-                let row = choices(ui, interface, key, title, subtitle, listed(themes), None);
+                let row = choices(interface, key, title, subtitle, listed(themes), None);
                 if found.is_some() {
                     row
                 } else {
@@ -287,7 +287,6 @@ impl Page for Themes {
             );
         }
         size_rows.push(choices(
-            ui,
             interface,
             "cursor-size",
             gettext("Cursor Size"),

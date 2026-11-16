@@ -634,7 +634,6 @@ impl Page for Rules {
                         Steps::new(10.0, 100.0, 5.0),
                     ),
                     either(
-                        ui,
                         "rule:titlebar",
                         gettext("Titlebar"),
                         gettext("Always or never, the desktop draws the window's frame"),
@@ -643,7 +642,6 @@ impl Page for Rules {
                         Message::Titlebar,
                     ),
                     either(
-                        ui,
                         "rule:shadow",
                         gettext("Shadow and Corners"),
                         gettext("Always or never, the desktop rounds and shades it"),
@@ -683,7 +681,6 @@ impl Page for Rules {
 }
 
 fn either(
-    ui: &Ui,
     id: &str,
     title: String,
     subtitle: String,
@@ -695,20 +692,13 @@ fn either(
     let at = values.iter().position(|kept| *kept == value).unwrap_or(0);
     combo_row(
         title,
-        subtitle,
         &[left, gettext("Always"), gettext("Never")],
         at,
-        ui.is_open(id),
-        Shown::Open(id.to_owned()),
-        move |at| {
-            Shown::Both(Rc::from([
-                Shown::Dismiss,
-                Shown::WindowRules(chosen(values[at])),
-            ]))
-        },
-        Shown::Dismiss,
+        move |at| Shown::WindowRules(chosen(values[at])),
     )
+    .subtitle(subtitle)
     .key(id.to_owned())
+    .into()
 }
 
 fn picks(windows: Option<&[OpenWindow]>) -> View<Shown> {

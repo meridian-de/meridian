@@ -67,7 +67,7 @@ fn fill_line<M>(mut line: View<M>, content: View<M>) -> View<M> {
         bottom: ROW_ENDS,
         left: ROW_SIDES,
     })]);
-    if line.handlers.press.is_none() {
+    if !line.handlers.pressable() {
         return line;
     }
     line.hover_background(paint::LIST_ROW_HOVER)
@@ -417,77 +417,143 @@ impl<M> Widget for SwitchRow<M> {
     }
 }
 
-/// A row with its `title`, its `subtitle` unless empty, and which of
-/// `choices` is `chosen`; pressed, it tells `opened`, and while `open` the
-/// choices show in a menu beside it, opening on the one chosen, Up and
-/// Down moving on from there and Home and End to the ends, telling
-/// `picked` with the one pressed, or `dismissed` once pressed outside.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "what the row shows and what it tells"
-)]
+/// A row choosing one of its choices, from [`combo_row`]: its title, a
+/// subtitle under it, and the choice made at its end. Pressed, it opens a
+/// menu of the choices beside it, on the one chosen, Up and Down moving on
+/// from there and Home and End to the ends; the menu closes as a choice in
+/// it is pressed, by Escape, or pressed outside.
+#[must_use]
+pub struct ComboRow<M> {
+    line: View<M>,
+    title: String,
+    subtitle: String,
+    shown: String,
+    menu: View<M>,
+    closed: Option<M>,
+}
+
+/// A row titled `title` showing which of `choices` is `chosen`, telling
+/// `picked` with the one pressed in its menu.
 #[track_caller]
-pub fn combo_row<M: Clone + 'static>(
+pub fn combo_row<M: 'static>(
     title: impl Into<String>,
-    subtitle: impl Into<String>,
     choices: &[String],
     chosen: usize,
-    open: bool,
-    opened: M,
     picked: impl Fn(usize) -> M,
-    dismissed: M,
-) -> View<M> {
-    let shown = choices.get(chosen).cloned().unwrap_or_default();
-    let mut value = crate::row![
-        label(shown.clone())
-            .ellipsize()
-            .align(Align::End, Align::Center),
-        icon("pan-down-symbolic", 16.0).align(Align::Center, Align::Center),
-    ]
-    .spacing(6.0)
-    .align(Align::End, Align::Center);
-    if open {
-        let menu = column(choices.iter().enumerate().map(|(at, choice)| {
-            let item = crate::overlay![
-                crate::row![
-                    label(choice.clone()).align(Align::Start, Align::Center),
-                    icon("object-select-symbolic", 16.0)
-                        .align(Align::Center, Align::Center)
-                        .opacity(if at == chosen { 1.0 } else { 0.0 }),
-                ]
-                .spacing(6.0)
-                .align(Align::Start, Align::Center)
-                .margin(Insets {
-                    top: 0.0,
-                    right: MENU_ROW_SIDES,
-                    bottom: 0.0,
-                    left: MENU_ROW_SIDES,
-                })
+) -> ComboRow<M> {
+    let menu = column(choices.iter().enumerate().map(|(at, choice)| {
+        let item = crate::overlay![
+            crate::row![
+                label(choice.clone()).align(Align::Start, Align::Center),
+                icon("object-select-symbolic", 16.0)
+                    .align(Align::Center, Align::Center)
+                    .opacity(if at == chosen { 1.0 } else { 0.0 }),
             ]
-            .min_size(0.0, MENU_ROW)
-            .radius(MENU_ROW_RADIUS)
-            .hover_background(paint::ROW_HOVER)
-            .pressed_background(paint::LIST_ROW_PRESSED)
-            .on_press(picked(at))
-            .role(Role::MenuItemRadio)
-            .toggled(at == chosen);
-            // The keys go on from the one chosen, as the menu opens.
-            if at == chosen { item.autofocus() } else { item }
-        }))
-        .arrow_navigation()
-        .role(Role::Menu);
-        value = value
-            .popover(Side::Bottom, popover_card(menu))
-            .on_popover_dismissed(dismissed);
+            .spacing(6.0)
+            .align(Align::Start, Align::Center)
+            .margin(Insets {
+                top: 0.0,
+                right: MENU_ROW_SIDES,
+                bottom: 0.0,
+                left: MENU_ROW_SIDES,
+            })
+        ]
+        .min_size(0.0, MENU_ROW)
+        .radius(MENU_ROW_RADIUS)
+        .hover_background(paint::ROW_HOVER)
+        .pressed_background(paint::LIST_ROW_PRESSED)
+        .on_press(picked(at))
+        .role(Role::MenuItemRadio)
+        .toggled(at == chosen);
+        // The keys go on from the one chosen, as the menu opens.
+        if at == chosen { item.autofocus() } else { item }
+    }))
+    .arrow_navigation()
+    .role(Role::Menu);
+    ComboRow {
+        line: opening_line(),
+        title: title.into(),
+        subtitle: String::new(),
+        shown: choices.get(chosen).cloned().unwrap_or_default(),
+        menu: popover_card(menu),
+        closed: None,
     }
-    let (title, subtitle) = (title.into(), subtitle.into());
-    let content = crate::row![titles(title.clone(), subtitle.clone()), value].spacing(ROW_SPACING);
-    line(content.into(), Some(opened))
-        .role(Role::ComboBox)
-        .accessible_name(title)
-        .accessible_description(subtitle)
-        .accessible_value(shown)
-        .expanded(open)
+}
+
+#[track_caller]
+fn opening_line<M>() -> View<M> {
+    let mut line = crate::overlay(Vec::<View<M>>::new());
+    line.handlers.opens_popover = true;
+    line
+}
+
+fn with_menu<M>(value: View<M>, menu: View<M>, closed: Option<M>) -> View<M> {
+    let mut value = value.popover(Side::Bottom, menu);
+    value.popover_options.owned = true;
+    value.popover_options.dismissed = closed;
+    value
+}
+
+impl<M> ComboRow<M> {
+    /// Its subtitle, under its title; none while empty.
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = subtitle.into();
+        self
+    }
+
+    /// Tells `opened` as its menu opens.
+    pub fn on_open(mut self, opened: M) -> Self {
+        self.line.handlers.press = Some(opened);
+        self
+    }
+
+    /// Tells `closed` as its menu closes, whatever closed it.
+    pub fn on_close(mut self, closed: M) -> Self {
+        self.closed = Some(closed);
+        self
+    }
+}
+
+impl<M: 'static> From<ComboRow<M>> for View<M> {
+    fn from(combo_row: ComboRow<M>) -> Self {
+        let ComboRow {
+            mut line,
+            title,
+            subtitle,
+            shown,
+            menu,
+            closed,
+        } = combo_row;
+        let value = crate::row![
+            label(shown.clone())
+                .ellipsize()
+                .align(Align::End, Align::Center),
+            icon("pan-down-symbolic", 16.0).align(Align::Center, Align::Center),
+        ]
+        .spacing(6.0)
+        .align(Align::End, Align::Center);
+        let value = with_menu(value.into(), menu, closed);
+        let access = line.handlers.access.get_or_insert_with(Box::default);
+        access.role.get_or_insert(Role::ComboBox);
+        access.name.get_or_insert(title.clone());
+        access.description.get_or_insert(subtitle.clone());
+        access.shows.get_or_insert(shown);
+        let content = crate::row![titles(title, subtitle), value].spacing(ROW_SPACING);
+        fill_line(line, content.into())
+    }
+}
+
+impl<M: 'static> IntoView<M> for ComboRow<M> {}
+
+impl<M: 'static> Widget for ComboRow<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            line: change(self.line),
+            ..self
+        }
+    }
 }
 
 /// `list` on the card of a menu popped over what opened it.
@@ -539,35 +605,40 @@ pub struct Choice {
 
 pub(crate) const CHOICE_ICON: f32 = 24.0;
 
-/// A combo row as [`combo_row`] is, each choice with an icon, and a field
-/// over the menu's list that keeps only those named with `search` in it,
-/// typing in it telling `searched`. With one choice or none, it shows that
-/// one and opens nothing.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "what the row shows and what it tells"
-)]
+/// A combo row as [`combo_row`] is, from [`search_combo_row`], each choice
+/// with an icon, and a field over the menu's list that keeps only those
+/// named with its search in it. With one choice or none, it shows that one
+/// and opens nothing.
+#[must_use]
+pub struct SearchComboRow<M> {
+    line: View<M>,
+    title: String,
+    shown: String,
+    value: Vec<View<M>>,
+    menu: Option<View<M>>,
+    closed: Option<M>,
+}
+
+/// A row titled `title` showing which of `choices` is `chosen`, telling
+/// `picked` with the one pressed in its menu, and `searched` with what is
+/// typed in its field, which shows `search`.
 #[track_caller]
-pub fn search_combo_row<M: Clone + 'static>(
+pub fn search_combo_row<M: 'static>(
     title: impl Into<String>,
     choices: &[Choice],
     chosen: Option<usize>,
-    open: bool,
     search: &str,
-    opened: M,
     searched: impl Fn(String) -> M + 'static,
     picked: impl Fn(usize) -> M,
-    dismissed: M,
-) -> View<M> {
+) -> SearchComboRow<M> {
     let several = choices.len() > 1;
     let shown = chosen.and_then(|at| choices.get(at));
-    let mut parts: Vec<View<M>> = Vec::new();
+    let mut value: Vec<View<M>> = Vec::new();
     if let Some(shown) = shown {
-        parts.extend(shown.icon.as_ref().map(|icon| gio_icon(icon, CHOICE_ICON)));
-        parts.push(label(shown.name.clone()).ellipsize().into());
+        value.extend(shown.icon.as_ref().map(|icon| gio_icon(icon, CHOICE_ICON)));
+        value.push(label(shown.name.clone()).ellipsize().into());
     }
-    let mut arrow = icon("pan-down-symbolic", 16.0);
-    if open && several {
+    let menu = several.then(|| {
         let wanted = search.trim().to_lowercase();
         let items = choices.iter().enumerate().filter_map(|(at, choice)| {
             if !wanted.is_empty() && !choice.name.to_lowercase().contains(&wanted) {
@@ -618,31 +689,85 @@ pub fn search_combo_row<M: Clone + 'static>(
         ]
         .spacing(MENU_PADDING)
         .margin(Insets::all(MENU_PADDING));
-        let card = crate::overlay![menu]
+        crate::overlay![menu]
             .min_size(SEARCHED_MENU_WIDTH, 0.0)
             .radius(MENU_RADIUS)
-            .part(Tier::Menu);
-        arrow = arrow
-            .popover(Side::Bottom, card)
-            .on_popover_dismissed(dismissed);
+            .part(Tier::Menu)
+    });
+    SearchComboRow {
+        line: if several {
+            opening_line()
+        } else {
+            crate::overlay(Vec::<View<M>>::new())
+        },
+        title: title.into(),
+        shown: shown.map(|shown| shown.name.clone()).unwrap_or_default(),
+        value,
+        menu,
+        closed: None,
     }
-    if several {
-        parts.push(arrow.into());
+}
+
+impl<M> SearchComboRow<M> {
+    /// Tells `opened` as its menu opens.
+    pub fn on_open(mut self, opened: M) -> Self {
+        if self.menu.is_some() {
+            self.line.handlers.press = Some(opened);
+        }
+        self
     }
-    let value = row(parts
-        .into_iter()
-        .map(|part| part.align(Align::Center, Align::Center)))
-    .spacing(8.0)
-    .align(Align::End, Align::Center);
-    let title: String = title.into();
-    let content = crate::row![titles(title.clone(), String::new()), value].spacing(ROW_SPACING);
-    let line = line(content.into(), several.then_some(opened))
-        .accessible_name(title)
-        .accessible_value(shown.map(|shown| shown.name.clone()).unwrap_or_default());
-    if several {
-        line.role(Role::ComboBox).expanded(open)
-    } else {
-        line.role(Role::Group)
+
+    /// Tells `closed` as its menu closes, whatever closed it.
+    pub fn on_close(mut self, closed: M) -> Self {
+        self.closed = Some(closed);
+        self
+    }
+}
+
+impl<M: 'static> From<SearchComboRow<M>> for View<M> {
+    fn from(search_combo_row: SearchComboRow<M>) -> Self {
+        let SearchComboRow {
+            mut line,
+            title,
+            shown,
+            mut value,
+            menu,
+            closed,
+        } = search_combo_row;
+        let several = menu.is_some();
+        if let Some(menu) = menu {
+            value.push(with_menu(
+                icon("pan-down-symbolic", 16.0).into(),
+                menu,
+                closed,
+            ));
+        }
+        let value = row(value
+            .into_iter()
+            .map(|part| part.align(Align::Center, Align::Center)))
+        .spacing(8.0)
+        .align(Align::End, Align::Center);
+        let access = line.handlers.access.get_or_insert_with(Box::default);
+        access
+            .role
+            .get_or_insert(if several { Role::ComboBox } else { Role::Group });
+        access.name.get_or_insert(title.clone());
+        access.shows.get_or_insert(shown);
+        let content = crate::row![titles(title, String::new()), value].spacing(ROW_SPACING);
+        fill_line(line, content.into())
+    }
+}
+
+impl<M: 'static> IntoView<M> for SearchComboRow<M> {}
+
+impl<M: 'static> Widget for SearchComboRow<M> {
+    type Message = M;
+
+    fn with_view(self, change: impl FnOnce(View<M>) -> View<M>) -> Self {
+        Self {
+            line: change(self.line),
+            ..self
+        }
     }
 }
 

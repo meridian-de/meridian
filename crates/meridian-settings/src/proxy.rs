@@ -69,7 +69,6 @@ impl Proxy {
     pub fn group(&self, ui: &Ui) -> View<Shown> {
         let told = |message: Message| Shown::Network(Network::Proxy(message));
         let mut rows = vec![choices(
-            ui,
             &self.settings,
             "mode",
             gettext("Mode"),

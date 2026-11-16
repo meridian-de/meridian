@@ -185,7 +185,6 @@ impl Page for Fonts {
                     "",
                     [
                         choices(
-                            ui,
                             interface,
                             "font-hinting",
                             gettext("Hinting"),
@@ -199,7 +198,6 @@ impl Page for Fonts {
                             None,
                         ),
                         choices(
-                            ui,
                             interface,
                             "font-antialiasing",
                             gettext("Antialiasing"),

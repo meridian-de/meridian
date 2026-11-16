@@ -336,7 +336,7 @@ impl Page for Network {
                 .into(),
             );
         }
-        groups.extend(self.tailscale.group(ui));
+        groups.extend(self.tailscale.group());
         groups.extend(self.proxy.as_ref().map(|proxy| proxy.group(ui)));
         groups.extend(self.virtual_networks.group(ui));
         sections(groups).into()

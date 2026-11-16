@@ -273,26 +273,17 @@ impl Page for Displays {
                     },
                     "",
                     [
-                        switch_row(gettext("Mirror"), same, told(Message::Mirror(!same)))
-                            .subtitle(gettext("Every display shows the same"))
-                            .key("mirror")
-                            .into(),
-                        combo_row(
-                            gettext("Primary Display"),
-                            gettext("Where panels and notifications open"),
-                            &labels,
-                            chosen,
-                            ui.is_open("displays:primary"),
-                            Shown::Open("displays:primary".to_owned()),
-                            move |at| {
-                                Shown::Both(Rc::from([
-                                    Shown::Dismiss,
-                                    told(Message::Primary(choices[at].clone())),
-                                ]))
-                            },
-                            Shown::Dismiss,
-                        )
-                        .key("primary"),
+                        View::from(
+                            switch_row(gettext("Mirror"), same, told(Message::Mirror(!same)))
+                                .subtitle(gettext("Every display shows the same"))
+                                .key("mirror"),
+                        ),
+                        combo_row(gettext("Primary Display"), &labels, chosen, move |at| {
+                            told(Message::Primary(choices[at].clone()))
+                        })
+                        .subtitle(gettext("Where panels and notifications open"))
+                        .key("primary")
+                        .into(),
                     ],
                 )
                 .key("layout"),
@@ -394,17 +385,11 @@ impl Displays {
                      chosen: Option<usize>,
                      picked: Rc<dyn Fn(usize) -> Shown>| {
             let id = format!("display:{name}:{id}");
-            combo_row(
-                title,
-                "",
-                labels,
-                chosen.unwrap_or(usize::MAX),
-                ui.is_open(&id),
-                Shown::Open(id.clone()),
-                move |at| Shown::Both(Rc::from([Shown::Dismiss, picked(at)])),
-                Shown::Dismiss,
-            )
+            combo_row(title, labels, chosen.unwrap_or(usize::MAX), move |at| {
+                picked(at)
+            })
             .key(id)
+            .into()
         };
         let current = head.current.filter(|_| head.enabled);
         if let Some(current) = current {
@@ -472,7 +457,6 @@ impl Displays {
             && head.variable_refresh_rate
         {
             rows.push(choices(
-                ui,
                 settings,
                 VARIABLE_REFRESH_RATE,
                 gettext("Variable Refresh Rate For"),

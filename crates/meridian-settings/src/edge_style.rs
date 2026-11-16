@@ -101,12 +101,11 @@ impl EdgeStyle {
     }
 
     /// The Style row, and the Color row while the style is Solid.
-    pub fn rows(&self, ui: &Ui) -> Vec<View<Shown>> {
+    pub fn rows(&self) -> Vec<View<Shown>> {
         let Some(settings) = &self.settings else {
             return Vec::new();
         };
         let mut rows = vec![choices(
-            ui,
             settings,
             self.keys.style,
             gettext("Style"),

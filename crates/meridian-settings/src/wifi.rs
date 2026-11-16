@@ -21,7 +21,6 @@ use crate::{
 };
 
 const DIALOG_WIDTH: f32 = 420.0;
-const SECURITY: &str = "wifi:security";
 const KEY_MANAGEMENT: [Option<&str>; 3] = [None, Some("wpa-psk"), Some("sae")];
 
 #[derive(Clone)]
@@ -259,24 +258,16 @@ impl Wifi {
             View::from(entry_row(gettext("Network Name"), ssid).key("ssid")),
             combo_row(
                 gettext("Security"),
-                "",
                 &[
                     gettext("None"),
                     gettext("WPA/WPA2 Personal"),
                     gettext("WPA3 Personal"),
                 ],
                 hidden.security,
-                ui.is_open(SECURITY),
-                Shown::Open(SECURITY.to_owned()),
-                |at| {
-                    Shown::Both(Rc::from([
-                        Shown::Dismiss,
-                        told(Message::HiddenSecurity(at)),
-                    ]))
-                },
-                Shown::Dismiss,
+                |at| told(Message::HiddenSecurity(at)),
             )
-            .key("security"),
+            .key("security")
+            .into(),
         ];
         if hidden.security != 0 {
             let password = password_entry(&hidden.password)

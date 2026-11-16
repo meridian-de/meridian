@@ -315,8 +315,7 @@ impl Sound {
         self.cached(kind.list).unwrap_or_default()
     }
 
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn endpoint(&self, ui: &Ui, kind: &'static Kind) -> Option<View<Shown>> {
+    fn endpoint(&self, kind: &'static Kind) -> Option<View<Shown>> {
         if !self.there() || !self.cached::<bool>(kind.there).unwrap_or(false) {
             return None;
         }
@@ -331,20 +330,12 @@ impl Sound {
         let mut rows = vec![
             combo_row(
                 gettext(kind.device),
-                "",
                 &labels,
                 chosen.unwrap_or(labels.len()),
-                ui.is_open(kind.list),
-                Shown::Open(kind.list.to_owned()),
-                move |at| {
-                    Shown::Both(Rc::from([
-                        Shown::Dismiss,
-                        Shown::Sound(Message::Device(output, at)),
-                    ]))
-                },
-                Shown::Dismiss,
+                move |at| Shown::Sound(Message::Device(output, at)),
             )
-            .key(kind.list),
+            .key(kind.list)
+            .into(),
         ];
         let profiles: Vec<(i32, String)> = self.cached(kind.profiles).unwrap_or_default();
         if profiles.len() > 1 {
@@ -357,20 +348,12 @@ impl Sound {
             rows.push(
                 combo_row(
                     gettext("Profile"),
-                    "",
                     &labels,
                     chosen.unwrap_or(labels.len()),
-                    ui.is_open(kind.profiles),
-                    Shown::Open(kind.profiles.to_owned()),
-                    move |at| {
-                        Shown::Both(Rc::from([
-                            Shown::Dismiss,
-                            Shown::Sound(Message::Profile(output, at)),
-                        ]))
-                    },
-                    Shown::Dismiss,
+                    move |at| Shown::Sound(Message::Profile(output, at)),
                 )
-                .key(kind.profiles),
+                .key(kind.profiles)
+                .into(),
             );
         }
         let top = if output { self.top() } else { 1.0 };
@@ -580,7 +563,7 @@ impl Sound {
         Some(group(gettext("Vibration"), "", rows).key("vibration"))
     }
 
-    fn alerts_group(&self, ui: &Ui) -> Option<View<Shown>> {
+    fn alerts_group(&self) -> Option<View<Shown>> {
         let mut rows = Vec::new();
         let on = self
             .alerts
@@ -606,7 +589,6 @@ impl Sound {
                 .map(|Theme { id, name, .. }| Choice::new(id.as_str(), name.clone()))
                 .collect();
             rows.push(dimmed(choices(
-                ui,
                 alerts,
                 "theme-name",
                 gettext("Sound Theme"),
@@ -932,10 +914,10 @@ impl Page for Sound {
     fn view(&self, ui: &Ui) -> View<Shown> {
         let mut groups: Vec<View<Shown>> = [&OUTPUT, &INPUT]
             .into_iter()
-            .filter_map(|kind| self.endpoint(ui, kind))
+            .filter_map(|kind| self.endpoint(kind))
             .collect();
         groups.extend(self.apps_group());
-        groups.extend(self.alerts_group(ui));
+        groups.extend(self.alerts_group());
         groups.extend(self.vibration_group(ui));
         if let Some(sound) = &self.sound {
             let mut rows = vec![spin(
@@ -949,7 +931,6 @@ impl Page for Sound {
             // Only a phone shows the keys' slider at an edge.
             if ui.outputs().iter().any(|output| output.mobile) {
                 rows.push(choices(
-                    ui,
                     sound,
                     "volume-slider-side",
                     gettext("Volume Slider"),

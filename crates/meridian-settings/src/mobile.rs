@@ -111,7 +111,6 @@ impl Page for Mobile {
             ),
         ];
         let home = choices(
-            ui,
             mobile,
             "home-grid",
             gettext("Home Grid"),
@@ -123,7 +122,6 @@ impl Page for Mobile {
             None,
         );
         let icon_size = choices(
-            ui,
             mobile,
             "home-icon-size",
             gettext("Icon Size"),
@@ -135,7 +133,7 @@ impl Page for Mobile {
             ],
             None,
         );
-        let dock = self.dock_style.rows(ui);
+        let dock = self.dock_style.rows();
         sections([
             group(
                 gettext("Bar"),

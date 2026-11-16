@@ -356,7 +356,7 @@ impl Card for Dialog {
             Said::Pressed(Button::Cancel) => self.answer(Answer::No),
             Said::Pressed(Button::Other) => self.answer(Answer::Other),
             Said::Escape => self.dismiss(),
-            Said::Opened | Said::Picked(_) | Said::Dismissed => {}
+            Said::Picked(_) => {}
         }
         self.asking.changed();
     }

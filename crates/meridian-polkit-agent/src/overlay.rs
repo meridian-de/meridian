@@ -54,11 +54,8 @@ pub enum Said {
     Revealed(Field),
     /// The choice under the fields switched.
     Flipped,
-    /// The menu of who to authenticate as opened, a choice in it, or a
-    /// press outside it.
-    Opened,
+    /// Who to authenticate as, picked in the menu of them.
     Picked(usize),
-    Dismissed,
     Pressed(Button),
     Escape,
 }

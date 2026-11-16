@@ -905,6 +905,8 @@ struct Drawn {
     sent: bool,
     style: Option<Style>,
     keys: KeysHeld,
+    picked: bool,
+    escaped: bool,
 }
 
 /// Keys put back for a view the focus may go to that came since the
@@ -1265,6 +1267,15 @@ impl<C: Component + 'static> Running<C> {
             match access::act(&shown.root, &request) {
                 Some(Asked::Told(message)) => self.inbox.borrow_mut().push(message),
                 Some(Asked::Focus(id)) => shown.drawn.focus.focus_on(id),
+                Some(Asked::Open(id, told)) => {
+                    self.inbox.borrow_mut().extend(told);
+                    shown.root.open_popover(id, false);
+                }
+                Some(Asked::Picked(message, anchor)) => {
+                    let inbox = &mut *self.inbox.borrow_mut();
+                    inbox.push(message);
+                    shown.drawn.close(&mut shown.root, anchor, inbox);
+                }
                 None => return,
             }
         }
@@ -2012,16 +2023,43 @@ struct On<'a> {
 impl Drawn {
     fn dismiss<M: Clone>(&mut self, root: &mut Node<M>, told: &mut Vec<M>) -> Vec<NodeId> {
         let mut anchors = Vec::new();
+        let mut owned = Vec::new();
         for popup in self.popups.iter_mut().filter(|popup| !popup.dismissed) {
-            if let Some(dismissed) =
-                popover(root, popup.anchor).and_then(|popover| popover.options.dismissed.clone())
-            {
+            let Some(popover) = popover(root, popup.anchor) else {
+                continue;
+            };
+            if popover.options.owned {
+                owned.push(popup.anchor);
+            } else if let Some(dismissed) = popover.options.dismissed.clone() {
                 popup.dismissed = true;
                 told.push(dismissed);
                 anchors.push(popup.anchor);
             }
         }
+        for anchor in owned {
+            if self.close(root, anchor, told) {
+                anchors.push(anchor);
+            }
+        }
         anchors
+    }
+
+    fn close<M: Clone>(&mut self, root: &mut Node<M>, anchor: NodeId, told: &mut Vec<M>) -> bool {
+        if !anchor_of(root, anchor).is_some_and(|node| node.close_popover(told)) {
+            return false;
+        }
+        self.popups.retain(|popup| popup.anchor != anchor);
+        true
+    }
+
+    fn open_pressed<M>(&mut self, root: &mut Node<M>) -> bool {
+        let mut opened = std::mem::take(&mut self.fingers.pressed.opened);
+        opened.append(&mut self.focus.pressed.opened);
+        let mut any = false;
+        for id in opened {
+            any |= root.open_popover(id, false);
+        }
+        any
     }
 
     fn route<M: Clone>(&mut self, input: &Input, root: &mut Node<M>, heard: &mut Heard<'_, M>) {
@@ -2176,14 +2214,22 @@ impl Drawn {
         for &cookie in &settled {
             root.settle(cookie, gone);
         }
+        self.picked = false;
+        self.escaped = false;
         // Told before the input that follows, which may open another.
+        let mut owned = Vec::new();
         for popup in &mut self.popups {
             if popup.surface.closed() && !popup.dismissed {
                 popup.dismissed = true;
-                if let Some(popover) = popover(root, popup.anchor) {
-                    heard.told.extend(popover.options.dismissed.clone());
+                match popover(root, popup.anchor) {
+                    Some(popover) if popover.options.owned => owned.push(popup.anchor),
+                    Some(popover) => heard.told.extend(popover.options.dismissed.clone()),
+                    None => {}
                 }
             }
+        }
+        for anchor in owned {
+            self.close(root, anchor, heard.told);
         }
         let mut inputs = self.keys_to_menu(surface.take_input()).into_iter();
         let drawn_for_keys = std::mem::take(&mut self.keys) == KeysHeld::Drawn;
@@ -2208,12 +2254,13 @@ impl Drawn {
                     input::pressed_within(root, input::Frame::SURFACE, (x, y), heard.told);
                 }
                 self.route(&input, root, heard);
-                if let (Input::Key(keystroke), Some(escaped)) = (&input, escaped)
+                if let Input::Key(keystroke) = &input
                     && keystroke.pressed
                     && keystroke.keysym == Keysym::Escape
                     && heard.told.len() == telling
                 {
-                    heard.told.push(escaped.clone());
+                    self.escaped = true;
+                    heard.told.extend(escaped.cloned());
                 }
                 let mut lifts = Vec::new();
                 if let Some(long) = self
@@ -2226,6 +2273,8 @@ impl Drawn {
                 heard
                     .lifts
                     .extend(lifts.into_iter().map(|lift| (lift, origin.clone())));
+                self.picked |= std::mem::take(&mut self.fingers.pressed.picked)
+                    | std::mem::take(&mut self.focus.pressed.picked);
             } else {
                 self.closed_by_press = true;
                 heard
@@ -2246,10 +2295,11 @@ impl Drawn {
                     );
                 }
             }
-            // What comes after input the component is told of goes to its
-            // views as they are once it has changed them, as a key typed
-            // after Enter moved the focus.
-            if heard.told.len() > telling && inputs.len() > 0 {
+            // What comes after input the component is told of, or that
+            // opened a popover, goes to its views as they are once it has
+            // changed them, as a key typed after Enter moved the focus.
+            let opened = self.open_pressed(root);
+            if (heard.told.len() > telling || opened) && inputs.len() > 0 {
                 surface.put_back(inputs.collect());
                 *heard.more = true;
                 break;
@@ -2263,16 +2313,21 @@ impl Drawn {
     }
 
     fn take_popups<M: Clone>(&mut self, root: &mut Node<M>, heard: &mut Heard<'_, M>) {
+        let mut closing = Vec::new();
         for popup in &mut self.popups {
             if let Some(popover) = popover(root, popup.anchor) {
                 // Escape closes a menu, as a press beside it does.
-                let escaped = popover.options.dismissed.clone();
+                let owned = popover.options.owned;
+                let escaped = popover.options.dismissed.clone().filter(|_| !owned);
                 popup.drawn.take(
                     &popup.surface,
                     (&mut popover.root, &mut popover.gone),
                     escaped.as_ref(),
                     heard,
                 );
+                if owned && (popup.drawn.picked || popup.drawn.escaped) {
+                    closing.push(popup.anchor);
+                }
                 let placed = popup.surface.placed();
                 if placed.is_some() && placed != popup.told {
                     popup.told = placed;
@@ -2289,6 +2344,9 @@ impl Drawn {
                     }
                 }
             }
+        }
+        for anchor in closing {
+            self.close(root, anchor, heard.told);
         }
     }
 
@@ -2451,11 +2509,9 @@ impl Drawn {
                 popover.gone.clear();
                 // A menu opened from the keyboard holds it as one clicked
                 // open does.
-                let grabbing = popover
-                    .options
-                    .dismissed
-                    .as_ref()
-                    .and_then(|_| display.last_input());
+                let grabbing = (popover.options.dismissed.is_some() || popover.options.owned)
+                    .then(|| display.last_input())
+                    .flatten();
                 let grabs = grabbing.is_some();
                 let surface = PopupSurface::new(display, parent, placement, grabbing);
                 self.popups.push(Popup {
@@ -2548,17 +2604,22 @@ fn shadow_room<M>(node: &Node<M>) -> Room {
 }
 
 fn popover<M>(node: &mut Node<M>, anchor: NodeId) -> Option<&mut Popover<M>> {
+    let node = anchor_of(node, anchor)?;
+    node.popover.as_deref_mut().or(node.tooltip.as_deref_mut())
+}
+
+fn anchor_of<M>(node: &mut Node<M>, anchor: NodeId) -> Option<&mut Node<M>> {
     if node
         .sent
         .group
         .as_ref()
         .is_some_and(|(id, _)| *id == anchor)
     {
-        return node.popover.as_deref_mut().or(node.tooltip.as_deref_mut());
+        return Some(node);
     }
     node.children
         .iter_mut()
-        .find_map(|child| popover(child, anchor))
+        .find_map(|child| anchor_of(child, anchor))
 }
 
 fn tooltips<M: 'static>(node: &mut Node<M>, style: &Style) {

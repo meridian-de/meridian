@@ -118,6 +118,20 @@ pub(crate) struct Fingers {
     tapped: Option<(NodeId, Instant, (f32, f32))>,
     pub(crate) asks: Vec<WindowAsk>,
     pub(crate) felt: Vec<Haptic>,
+    pub(crate) pressed: Pressed,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Pressed {
+    pub(crate) opened: Vec<NodeId>,
+    pub(crate) picked: bool,
+}
+
+impl Pressed {
+    pub(crate) fn add(&mut self, other: Self) {
+        self.opened.extend(other.opened);
+        self.picked |= other.picked;
+    }
 }
 
 pub(crate) struct Lift<M> {
@@ -333,7 +347,8 @@ impl Fingers {
         }
         self.ask_of_window(root, &press, now);
         self.double_tap(root, &press, at, told);
-        ended(root, &press, false, at, now, told, &mut self.felt);
+        let pressed = ended(root, &press, false, at, now, told, &mut self.felt);
+        self.pressed.add(pressed);
     }
 
     fn ask_of_window<M>(&mut self, root: &Node<M>, press: &Press, now: Instant) {
@@ -356,7 +371,7 @@ impl Fingers {
         }
         if let Some(control) = node.handlers.window {
             self.asks.push(WindowAsk::Control(control));
-        } else if node.handlers.moves_window && node.handlers.press.is_none() {
+        } else if node.handlers.moves_window && !node.handlers.pressable() {
             let again = self.clicked.take().is_some_and(|(when, (x, y))| {
                 now.saturating_duration_since(when) <= DOUBLE_CLICK
                     && f32::hypot(press.at.0 - x, press.at.1 - y) <= NEAR
@@ -1565,13 +1580,14 @@ fn ended<M: Clone>(
     now: Instant,
     told: &mut Vec<M>,
     felt: &mut Vec<Haptic>,
-) {
+) -> Pressed {
+    let mut pressed = Pressed::default();
     if let Held::Thumb { scroll, .. } = press.held {
         if let Some(scrolled) = scrolled(root, scroll) {
             scrolled.bar.held = false;
             scrolled.bar.until = Some(now + BAR_REST);
         }
-        return;
+        return pressed;
     }
     if let Held::Scroll { scroll, recent, .. } = &press.held {
         let speed = if cancelled { 0.0 } else { speed(recent, at) };
@@ -1580,10 +1596,10 @@ fn ended<M: Clone>(
         } else if speed != 0.0 {
             fling(root, *scroll, speed, now);
         }
-        return;
+        return pressed;
     }
     let Some((node, frame)) = find(root, press.target, Frame::SURFACE) else {
-        return;
+        return pressed;
     };
     match press.held {
         Held::Touch => {
@@ -1616,13 +1632,18 @@ fn ended<M: Clone>(
                     None => told.extend(by_finger.or(node.handlers.press.as_ref()).cloned()),
                 },
             }
+            if node.handlers.opens_popover {
+                pressed.opened.push(press.target);
+            }
             if told.len() > telling {
                 felt.extend(node.handlers.feel);
+                pressed.picked = true;
                 picked_within(root, press.target, told);
             }
         }
         Held::Gesture { .. } | Held::Lifted(_) | Held::Scroll { .. } | Held::Thumb { .. } => {}
     }
+    pressed
 }
 
 fn picked_within<M: Clone>(node: &Node<M>, target: NodeId, told: &mut Vec<M>) -> bool {

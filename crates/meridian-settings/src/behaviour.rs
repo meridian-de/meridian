@@ -210,9 +210,7 @@ impl Page for Behaviour {
                         Folder::Screenshots,
                         &gettext("Save to the Pictures Folder"),
                     ),
-                    choices(
-                        ui,
-                        behaviour,
+                    choices(behaviour,
                         "screenshot-compression",
                         gettext("Compression"),
                         gettext("Fast saves at once in larger files"),
@@ -234,9 +232,7 @@ impl Page for Behaviour {
                         Folder::Recordings,
                         &gettext("Save to the Videos Folder"),
                     ),
-                    choices(
-                        ui,
-                        behaviour,
+                    choices(behaviour,
                         "recording-quality",
                         gettext("Quality"),
                         gettext("High keeps fine detail in larger files"),

@@ -149,7 +149,7 @@ impl Page for Power {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn view(&self, ui: &Ui) -> View<Shown> {
+    fn view(&self, _: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         if !self.offered.is_empty() {
             let rows = MODES
@@ -167,7 +167,7 @@ impl Page for Power {
         if let Some(charge) = &self.battery {
             groups.push(
                 section(gettext("Battery"))
-                    .rows(self.battery_rows(ui, charge))
+                    .rows(self.battery_rows(charge))
                     .key("battery"),
             );
             if let Some(behaviour) = &self.behaviour {
@@ -176,7 +176,6 @@ impl Page for Power {
                         .description(gettext("While the computer runs on its battery"))
                         .rows([
                             choices(
-                                ui,
                                 behaviour,
                                 "low-battery-level",
                                 gettext("Low At"),
@@ -191,7 +190,6 @@ impl Page for Power {
                                 gettext("Until the computer is plugged in"),
                             ),
                             choices(
-                                ui,
                                 behaviour,
                                 "critical-battery-level",
                                 gettext("Critical At"),
@@ -213,7 +211,6 @@ impl Page for Power {
             groups.push(
                 section(gettext("Screen"))
                     .rows([choices(
-                        ui,
                         session,
                         "idle-delay",
                         gettext("Blank Screen Delay"),
@@ -229,7 +226,6 @@ impl Page for Power {
             let mut rows = Vec::new();
             if self.battery.is_some() {
                 rows.push(choices(
-                    ui,
                     behaviour,
                     "idle-suspend-on-battery",
                     gettext("On Battery"),
@@ -239,7 +235,6 @@ impl Page for Power {
                 ));
             }
             rows.push(choices(
-                ui,
                 behaviour,
                 "idle-suspend-plugged-in",
                 gettext("Plugged In"),
@@ -271,7 +266,6 @@ impl Page for Power {
                 groups.push(
                     section("")
                         .rows([choices(
-                            ui,
                             behaviour,
                             "power-button",
                             gettext("Power Button"),
@@ -291,7 +285,7 @@ impl Page for Power {
 }
 
 impl Power {
-    fn battery_rows(&self, ui: &Ui, charge: &Charge) -> Vec<View<Shown>> {
+    fn battery_rows(&self, charge: &Charge) -> Vec<View<Shown>> {
         let mut rows = vec![
             property_row(gettext("Charge"), describe_charge(charge, self.on_battery)).key("charge"),
         ];
@@ -337,7 +331,6 @@ impl Power {
                 && let Some(panel) = &self.panel
             {
                 rows.push(choices(
-                    ui,
                     panel,
                     "battery-percentage-place",
                     gettext("Percentage"),
