@@ -1298,6 +1298,14 @@ pub struct Sound {
     /// are, from 0 to 1, under the output's own volume and on the same
     /// scale as its slider.
     pub alert_volume: f64,
+    /// The sound theme the desktop's sounds and apps' are found in, by the
+    /// name of its folder.
+    pub theme: String,
+    /// Alerts, notifications and the volume keys make a sound; a call
+    /// rings whatever this says.
+    pub event_sounds: bool,
+    /// Plays the theme's bell sound when an app rings the system bell.
+    pub audible_bell: bool,
     /// On a device with a vibration motor: a tick as a finger held on an
     /// icon, a tile or a banner opens its menu or lifts it.
     pub vibrate_long_press: bool,
@@ -1327,6 +1335,9 @@ impl Default for Sound {
             volume_slider_side: Side::Right,
             louder: false,
             alert_volume: 1.0,
+            theme: "Meridian".to_owned(),
+            event_sounds: true,
+            audible_bell: true,
             vibrate_long_press: true,
             vibrate_edges: true,
             vibrate_keys: true,

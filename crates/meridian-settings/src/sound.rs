@@ -26,9 +26,7 @@ use meridian_toolkit::{
 
 use crate::{
     config,
-    rows::{
-        Choice, Pill, SUFFIX_SPACING, choices, follow, group, installed_settings, pill, switch,
-    },
+    rows::{Pill, SUFFIX_SPACING, follow, group, pill},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -175,8 +173,6 @@ struct Sound {
     sender: Sender<Shown>,
     proxy: Option<gio::DBusProxy>,
     owner: Option<String>,
-    alerts: Option<gio::Settings>,
-    bell: Option<gio::Settings>,
     themes: Vec<Theme>,
     theme: String,
     shown: bool,
@@ -190,23 +186,12 @@ struct Sound {
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
-    let alerts = installed_settings(sender, "org.gnome.desktop.sound");
-    let theme = alerts
-        .as_ref()
-        .map(|alerts| alerts.string("theme-name").to_string())
-        .unwrap_or_default();
     let page = Sound {
         sender: sender.clone(),
         proxy: None,
         owner: None,
-        bell: installed_settings(sender, "org.gnome.desktop.wm.preferences"),
-        themes: if alerts.is_some() {
-            sound_themes(&folders("sounds"))
-        } else {
-            Vec::new()
-        },
-        alerts,
-        theme,
+        themes: sound_themes(&folders("sounds")),
+        theme: config::get::<groups::Sound>().theme,
         shown: false,
         levels: (0.0, 0.0),
         moved: HashMap::new(),
@@ -554,12 +539,10 @@ impl Sound {
         Some(group(gettext("Vibration"), "", rows).key("vibration"))
     }
 
-    fn alerts_group(&self, ui: &Ui) -> Option<View<Shown>> {
+    fn alerts_group(&self, ui: &Ui) -> View<Shown> {
         let mut rows = Vec::new();
-        let on = self
-            .alerts
-            .as_ref()
-            .is_none_or(|alerts| alerts.boolean("event-sounds"));
+        let sound = config::get::<groups::Sound>();
+        let on = sound.event_sounds;
         let dimmed = |row: View<Shown>| {
             if on {
                 row
@@ -567,27 +550,26 @@ impl Sound {
                 row.enabled(false).opacity(DISABLED)
             }
         };
-        if let Some(alerts) = &self.alerts {
-            rows.push(switch(
-                alerts,
-                "event-sounds",
-                gettext("Alert Sounds"),
-                gettext("For events such as a screenshot taken or a notification"),
-            ));
-            let choices_of = self
-                .themes
-                .iter()
-                .map(|Theme { id, name, .. }| Choice::new(id.as_str(), name.clone()))
-                .collect();
-            rows.push(dimmed(choices(
-                alerts,
-                "theme-name",
-                gettext("Sound Theme"),
-                "",
-                choices_of,
-                None,
-            )));
+        rows.push(config::switch::<groups::Sound>(
+            |sound| &mut sound.event_sounds,
+            "event-sounds",
+            gettext("Alert Sounds"),
+            gettext("For events such as a screenshot taken or a notification"),
+        ));
+        let mut themes: Vec<(String, String)> = (self.themes.iter())
+            .map(|Theme { id, name, .. }| (id.clone(), name.clone()))
+            .collect();
+        // A theme set elsewhere and not found shows as it is named.
+        if !themes.iter().any(|(id, _)| *id == sound.theme) {
+            themes.push((sound.theme.clone(), sound.theme.clone()));
         }
+        rows.push(dimmed(config::choices::<groups::Sound, _>(
+            |sound| &mut sound.theme,
+            "theme-name",
+            gettext("Sound Theme"),
+            "",
+            themes,
+        )));
         let volume = (ui.sliding(ALERT_VOLUME))
             .unwrap_or_else(|| config::get::<groups::Sound>().alert_volume);
         #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
@@ -610,15 +592,13 @@ impl Sound {
                 .key(ALERT_VOLUME)
                 .into(),
         ));
-        if let Some(bell) = &self.bell {
-            rows.push(switch(
-                bell,
-                "audible-bell",
-                gettext("App Bells"),
-                gettext("Heard when an app rings, a terminal for one"),
-            ));
-        }
-        (!rows.is_empty()).then(|| section(gettext("Alerts")).rows(rows).key("alerts").into())
+        rows.push(config::switch::<groups::Sound>(
+            |sound| &mut sound.audible_bell,
+            "audible-bell",
+            gettext("App Bells"),
+            gettext("Heard when an app rings, a terminal for one"),
+        ));
+        section(gettext("Alerts")).rows(rows).key("alerts").into()
     }
 
     fn app_icon(&self, icon: &str, app_id: &str, name: &str) -> gio::Icon {
@@ -828,12 +808,10 @@ impl Page for Sound {
                         self.watch_levels(true);
                     }
                 }
-                if let Some(alerts) = &self.alerts {
-                    let theme = alerts.string("theme-name").to_string();
-                    if theme != self.theme {
-                        self.theme = theme;
-                        self.preview();
-                    }
+                let theme = config::get::<groups::Sound>().theme;
+                if theme != self.theme {
+                    self.theme = theme;
+                    self.preview();
                 }
                 return;
             }
@@ -907,7 +885,7 @@ impl Page for Sound {
             .filter_map(|kind| self.endpoint(kind))
             .collect();
         groups.extend(self.apps_group());
-        groups.extend(self.alerts_group(ui));
+        groups.push(self.alerts_group(ui));
         groups.extend(Self::vibration_group(ui));
         let steps = groups::Sound::VOLUME_STEPS;
         let mut rows = vec![config::spin::<groups::Sound>(

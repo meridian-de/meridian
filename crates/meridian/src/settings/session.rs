@@ -257,7 +257,7 @@ impl Store {
 
     fn style_keys(&self) -> style::Keys {
         let (schemas, backend) = self.style_keys.clone();
-        style::Keys::new(schemas, backend)
+        style::Keys::new(schemas, backend, self.config.clone())
     }
 
     fn connect_changed(&self, changed: impl Fn() + Clone + 'static) -> Option<glib::Source> {

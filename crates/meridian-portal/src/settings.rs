@@ -3,14 +3,22 @@
 //! read from `GSettings` because the schemas live outside the sandbox.
 //! Toolkits read them here outside a sandbox too where they can.
 //!
+//! The keys Meridian holds a setting for are told from its settings files,
+//! under the names toolkits ask for them by.
+//!
 //! While a display in the Mobile layout is the only one, apps are told of
 //! no window buttons: their windows are held filling it, and close from
 //! the overview.
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use gio::{DBusConnection, prelude::*};
 use glib::Variant;
+use meridian_config::{Group, Store, groups};
 
 use crate::{
     portal::{self, OBJECT_PATH, Registration},
@@ -53,6 +61,8 @@ const SCHEMAS: [&str; 7] = [
 const APPEARANCE_KEYS: [&str; 4] = ["color-scheme", "accent-color", "contrast", "reduced-motion"];
 const MERIDIAN_SCHEMA: &str = "org.meridian.appearance";
 const WM_SCHEMA: &str = "org.gnome.desktop.wm.preferences";
+const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
+const SERVED_FROM: &[&str] = &[groups::Sound::NAME];
 const BUTTON_LAYOUT: &str = "button-layout";
 const NO_BUTTONS: &str = ":";
 
@@ -61,8 +71,12 @@ pub struct Settings {
     _schemas: Rc<Schemas>,
 }
 
+type Served = (&'static str, &'static str, Variant);
+
 struct Schemas {
     listed: Vec<(&'static str, gio::Settings)>,
+    store: Store,
+    served: RefCell<Vec<Served>>,
     wayland: Option<Rc<Wayland>>,
     no_buttons: Cell<bool>,
 }
@@ -101,6 +115,8 @@ impl Settings {
                 .chain([MERIDIAN_SCHEMA])
                 .filter_map(|name| installed(name).map(|settings| (name, settings)))
                 .collect(),
+            served: RefCell::new(served(&Store::desktop())),
+            store: Store::desktop(),
             wayland: wayland.cloned(),
             no_buttons: Cell::new(false),
         });
@@ -113,6 +129,12 @@ impl Settings {
                 }
             });
         }
+        let (followed, weak) = (connection.clone(), Rc::downgrade(&schemas));
+        schemas.store.follow(SERVED_FROM, move |_| {
+            if let Some(schemas) = weak.upgrade() {
+                schemas.follow_served(&followed);
+            }
+        });
         for &(name, ref settings) in &schemas.listed {
             let (connection, weak) = (connection.clone(), Rc::downgrade(&schemas));
             settings.connect_changed(None, move |settings, key| {
@@ -160,6 +182,19 @@ fn has_key(settings: &gio::Settings, key: &str) -> bool {
         .is_some_and(|schema| schema.has_key(key))
 }
 
+fn served(store: &Store) -> Vec<Served> {
+    let sound = store.get::<groups::Sound>();
+    vec![
+        (SOUND_SCHEMA, "theme-name", sound.theme.to_variant()),
+        (
+            SOUND_SCHEMA,
+            "event-sounds",
+            sound.event_sounds.to_variant(),
+        ),
+        (WM_SCHEMA, "audible-bell", sound.audible_bell.to_variant()),
+    ]
+}
+
 fn matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => name.starts_with(prefix),
@@ -195,6 +230,27 @@ impl Schemas {
         }
         if let Some(value) = self.value(WM_SCHEMA, BUTTON_LAYOUT) {
             emit(connection, WM_SCHEMA, BUTTON_LAYOUT, value);
+        }
+    }
+
+    fn served(&self, namespace: &str, key: &str) -> Option<Variant> {
+        self.served
+            .borrow()
+            .iter()
+            .find(|(served_in, name, _)| *served_in == namespace && *name == key)
+            .map(|(_, _, value)| value.clone())
+    }
+
+    fn follow_served(&self, connection: &DBusConnection) {
+        let now = served(&self.store);
+        let was = self.served.replace(now.clone());
+        for (namespace, key, value) in now {
+            let same = was
+                .iter()
+                .any(|(was_in, name, old)| (*was_in, *name, old) == (namespace, key, &value));
+            if !same {
+                emit(connection, namespace, key, value);
+            }
         }
     }
 
@@ -266,6 +322,8 @@ impl Schemas {
             self.appearance(key)
         } else if namespace == MERIDIAN_SCHEMA {
             None
+        } else if let Some(value) = self.served(namespace, key) {
+            Some(value)
         } else {
             self.key(namespace, key)
                 .map(|settings| self.told(namespace, key, settings.value(key)))
@@ -279,27 +337,41 @@ impl Schemas {
                 .filter_map(|key| Some(((*key).to_owned(), self.appearance(key)?)))
                 .collect();
         }
-        let Some(settings) = self.named(name) else {
-            return HashMap::new();
-        };
-        settings
-            .settings_schema()
-            .map(|schema| schema.list_keys())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|key| {
-                let value = self.told(name, &key, settings.value(&key));
-                (key.to_string(), value)
+        let mut keys: HashMap<String, Variant> = self
+            .named(name)
+            .map(|settings| {
+                let keys = (settings.settings_schema())
+                    .map(|schema| schema.list_keys())
+                    .unwrap_or_default();
+                keys.into_iter()
+                    .map(|key| {
+                        let value = self.told(name, &key, settings.value(&key));
+                        (key.to_string(), value)
+                    })
+                    .collect()
             })
-            .collect()
+            .unwrap_or_default();
+        for (namespace, key, value) in self.served.borrow().iter() {
+            if *namespace == name {
+                keys.insert((*key).to_owned(), value.clone());
+            }
+        }
+        keys
     }
 
     fn read_all(&self, patterns: &[String]) -> HashMap<String, HashMap<String, Variant>> {
         let wanted = |name: &str| {
             patterns.is_empty() || patterns.iter().any(|pattern| matches(pattern, name))
         };
+        let served: Vec<&str> = self
+            .served
+            .borrow()
+            .iter()
+            .map(|(name, ..)| *name)
+            .collect();
         std::iter::once(APPEARANCE)
             .chain(self.listed.iter().map(|(name, _)| *name))
+            .chain(served)
             .filter(|name| *name != MERIDIAN_SCHEMA)
             .filter(|name| wanted(name))
             .map(|name| (name.to_owned(), self.namespace(name)))
@@ -307,7 +379,7 @@ impl Schemas {
     }
 
     fn changed(&self, connection: &DBusConnection, schema: &str, key: &str, value: &Variant) {
-        if schema != MERIDIAN_SCHEMA {
+        if schema != MERIDIAN_SCHEMA && self.served(schema, key).is_none() {
             emit(
                 connection,
                 schema,

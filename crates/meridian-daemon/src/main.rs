@@ -54,11 +54,6 @@ fn main() -> glib::ExitCode {
     glib::ExitCode::SUCCESS
 }
 
-fn settings_if_installed(id: &str) -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?.lookup(id, true)?;
-    Some(gio::Settings::new(id))
-}
-
 fn log() {
     tracing_subscriber::fmt()
         .with_env_filter(

@@ -1,7 +1,3 @@
-# In a Meridian session, the Meridian sound theme unless the user picks another.
-[org.gnome.desktop.sound:meridian]
-theme-name='Meridian'
-
 # Close, maximize and minimize at the window's left, read from its edge as
 # the buttons on the right are; the maximize button is where snap layouts
 # open.

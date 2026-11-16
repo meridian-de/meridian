@@ -1,7 +1,6 @@
 //! The desktop's sounds, named as the freedesktop sound naming
-//! specification names them: found in the sound theme
-//! org.gnome.desktop.sound picks, the themes it inherits and the
-//! freedesktop one last, decoded once and played on PipeWire streams of
+//! specification names them: found in the sound theme the sound settings
+//! pick, the themes it inherits and the freedesktop one last, decoded once and played on PipeWire streams of
 //! their own, in the notification role, as loud as the sound settings'
 //! alert volume says. Event sounds turned off silence them all but the
 //! ring of a call.
@@ -16,7 +15,7 @@ use std::{
     time::SystemTime,
 };
 
-use gio::prelude::*;
+use meridian_config::{Store, groups};
 use pipewire::{
     core::CoreRc,
     keys,
@@ -30,7 +29,6 @@ use pipewire::{
     stream::{StreamFlags, StreamListener, StreamRc, StreamState},
 };
 
-const SETTINGS: &str = "org.gnome.desktop.sound";
 const FALLBACK_THEME: &str = "freedesktop";
 const INDEX: &str = "index.theme";
 const EXTENSIONS: [&str; 3] = ["oga", "ogg", "wav"];
@@ -118,7 +116,6 @@ struct Place {
 }
 
 pub struct Sounds {
-    settings: Option<gio::Settings>,
     decoded: RefCell<HashMap<PathBuf, Decoded>>,
     playing: Rc<RefCell<Vec<Playing>>>,
     next_id: Cell<u64>,
@@ -128,7 +125,6 @@ pub struct Sounds {
 impl Sounds {
     pub fn new() -> Self {
         Self {
-            settings: crate::settings_if_installed(SETTINGS),
             decoded: RefCell::default(),
             playing: Rc::default(),
             next_id: Cell::new(0),
@@ -157,10 +153,10 @@ impl Sounds {
 
     /// Plays the theme's sound named `name`, if it has one.
     pub fn play(&self, core: &CoreRc, name: &str) {
-        if !self.enabled() {
+        if !Self::enabled() {
             return;
         }
-        let theme = self.theme();
+        let theme = Self::theme();
         let Some(file) = find(&bases(), &theme, name) else {
             tracing::debug!("no sound {name} in the theme {theme}");
             return;
@@ -177,7 +173,7 @@ impl Sounds {
         let Some(&(_, names)) = CHANNEL_SOUNDS.iter().find(|(known, _)| *known == position) else {
             return;
         };
-        let theme = self.theme();
+        let theme = Self::theme();
         let Some(file) = names.iter().find_map(|name| find(&bases(), &theme, name)) else {
             tracing::debug!("no sound for channel {position} in the theme {theme}");
             return;
@@ -193,7 +189,7 @@ impl Sounds {
     /// sound.
     pub fn ring(&self, core: &CoreRc, name: &str) {
         self.stop_ringing();
-        let theme = self.theme();
+        let theme = Self::theme();
         let Some(file) = find(&bases(), &theme, name) else {
             tracing::warn!("no sound {name} in the theme {theme} to ring with");
             return;
@@ -226,11 +222,12 @@ impl Sounds {
         }
     }
 
-    fn theme(&self) -> String {
-        self.settings
-            .as_ref()
-            .map(|settings| settings.string("theme-name").to_string())
-            .unwrap_or_default()
+    fn theme() -> String {
+        Self::settings().theme
+    }
+
+    fn settings() -> groups::Sound {
+        Store::desktop().get()
     }
 
     fn decoded(&self, file: PathBuf) -> Option<Rc<Clip>> {
@@ -255,23 +252,19 @@ impl Sounds {
 
     /// Plays `clip`, decoded from `file`, as a notification may ask.
     pub fn play_file(&self, core: &CoreRc, file: &Path, clip: Clip) {
-        if !self.enabled() {
+        if !Self::enabled() {
             return;
         }
         let name = file.file_stem().unwrap_or_default().to_string_lossy();
         self.start(core, &name, Rc::new(clip));
     }
 
-    pub fn enabled(&self) -> bool {
-        self.settings
-            .as_ref()
-            .is_none_or(|settings| settings.boolean("event-sounds"))
+    pub fn enabled() -> bool {
+        Self::settings().event_sounds
     }
 
     fn gain() -> f32 {
-        let level = meridian_config::Store::desktop()
-            .get::<meridian_config::groups::Sound>()
-            .alert_volume;
+        let level = Self::settings().alert_volume;
         level.clamp(0.0, 1.0).powi(3) as f32
     }
 

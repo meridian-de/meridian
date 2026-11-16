@@ -176,7 +176,8 @@ microphone), `search` (sums, open windows and Settings pages
 found besides the apps), `shortcuts` (each action's shortcuts where they
 differ from those in [shortcuts](shortcuts.md), commands of one's own on
 shortcuts, and the shortcuts apps were allowed), `sound` (the volume keys' step and slider, louder
-than 100%, how loud the desktop's sounds are, vibration), `stream` (asking
+than 100%, the sound theme, whether alerts and apps' bells are heard, how
+loud the desktop's sounds are, vibration), `stream` (asking
 before each stream, live previews, the PC streamed from last),
 `window-rules` (see [windows](windows.md#window-rules)), `windows`
 (how windows are moved, tiled and opened, the room kept between and around
@@ -199,10 +200,12 @@ The rest are still GSettings schemas:
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
 
 Next to them, the session reads and writes the desktop's shared schemas
-(`org.gnome.desktop.interface`, `org.gnome.desktop.sound` and others) that apps already follow, so the colour
+(`org.gnome.desktop.interface` and others) that apps already follow, so the colour
 scheme, fonts, cursor and the like reach every app. A Meridian session changes
-a few of their defaults: Meridian's icons, cursors and sounds, and titlebars
-with minimize, maximize and close.
+a few of their defaults: Meridian's icons and cursors, and titlebars with
+minimize, maximize and close. Apps are told the sound theme, and whether
+alerts and bells are heard, from the sound settings through the Settings
+portal.
 
 Any key can be read or set from a terminal, and the session follows at once:
 

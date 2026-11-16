@@ -328,7 +328,7 @@ fn follow_calls(shared: &Rc<Shared>) {
 
 impl Shared {
     fn play_file(self: &Rc<Self>, file: PathBuf) {
-        if !self.sounds.enabled() {
+        if !Sounds::enabled() {
             return;
         }
         let shared = Rc::downgrade(self);

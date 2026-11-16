@@ -15,7 +15,6 @@ use crate::control::{
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
 const BACKGROUND: &str = "org.gnome.desktop.background";
-const SOUND: &str = "org.gnome.desktop.sound";
 
 const COLOR_SCHEME: &str = "color-scheme";
 const ACCENT_FROM_WALLPAPER: &str = "accent-from-wallpaper";
@@ -29,14 +28,30 @@ const DARK: &str = "dark";
 pub(super) struct Keys {
     schemas: Option<gio::SettingsSchemaSource>,
     backend: Option<gio::SettingsBackend>,
+    config: Option<meridian_config::Store>,
 }
 
 impl Keys {
     pub(super) fn new(
         schemas: Option<gio::SettingsSchemaSource>,
         backend: Option<gio::SettingsBackend>,
+        config: Option<meridian_config::Store>,
     ) -> Self {
-        Self { schemas, backend }
+        Self {
+            schemas,
+            backend,
+            config,
+        }
+    }
+
+    fn config(&self) -> Result<&meridian_config::Store, String> {
+        self.config
+            .as_ref()
+            .ok_or_else(|| "no settings files here".to_owned())
+    }
+
+    fn sound_theme(&self) -> Result<String, String> {
+        Ok(self.config()?.get::<meridian_config::groups::Sound>().theme)
     }
 
     pub(super) fn answer(&self, ask: StyleAsk) -> Result<Response, String> {
@@ -136,10 +151,7 @@ impl Keys {
                 light: picture_light,
                 dark: picture_dark,
             },
-            sound: self
-                .settings(SOUND, &["theme-name"])?
-                .string("theme-name")
-                .into(),
+            sound: self.sound_theme()?,
         })
     }
 
@@ -153,10 +165,7 @@ impl Keys {
                 icon_themes(&folders("icons")),
                 &self.interface("icon-theme")?.string("icon-theme"),
             ),
-            StyleKind::Sound => one_in_use(
-                sound_themes(&folders("sounds")),
-                &self.settings(SOUND, &["theme-name"])?.string("theme-name"),
-            ),
+            StyleKind::Sound => one_in_use(sound_themes(&folders("sounds")), &self.sound_theme()?),
             StyleKind::Accent => {
                 let in_use = self.accent()?;
                 NAMED
@@ -197,7 +206,12 @@ impl Keys {
             }
             StyleKind::Sound => {
                 listed(kind, &sound_themes(&folders("sounds")), name)?;
-                set(&self.settings(SOUND, &["theme-name"])?, "theme-name", name)
+                self.config()?
+                    .update::<meridian_config::groups::Sound>(|sound| {
+                        name.clone_into(&mut sound.theme);
+                    })
+                    .map(drop)
+                    .map_err(|error| format!("cannot set the sound theme to {name}: {error}"))
             }
             StyleKind::Accent => self.pick_accent(name),
             StyleKind::Cursor => self.cursor(Some(name), None, None),

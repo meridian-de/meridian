@@ -5,11 +5,10 @@
 use std::path::PathBuf;
 
 use gio::prelude::*;
-use meridian_config::groups::{Notifications, NotifyingApp, NotifyingApps};
+use meridian_config::groups::{Notifications, NotifyingApp, NotifyingApps, Sound};
 
 use crate::{config, sounds};
 
-const WINDOWS: &str = "org.gnome.desktop.wm.preferences";
 const BELL_SOUND: &str = "bell-window-system";
 const MESSAGE_SOUND: &str = "message-new-instant";
 
@@ -143,9 +142,7 @@ pub fn play(hints: &glib::VariantDict) -> bool {
 
 /// Plays the bell an app rang, unless the bell is off.
 pub fn ring_bell() {
-    if crate::motion::settings_if_installed(WINDOWS)
-        .is_none_or(|settings| settings.boolean("audible-bell"))
-    {
+    if config::get::<Sound>().audible_bell {
         sounds::play(BELL_SOUND);
     }
 }

@@ -3049,8 +3049,10 @@ Directories=stereo
     #[test]
     fn a_sound_theme_picked_is_heard() {
         let (settings, daemon) = open();
-        settings.pick(SOUND_THEME, &["End"]);
-        settings.wait_value("org.gnome.desktop.sound", "theme-name", "'zz-sounds'");
+        // The last found; the default, Meridian's own, is not installed
+        // here and is listed after them.
+        settings.pick(SOUND_THEME, &["End", "Up"]);
+        wait_until("the theme picked", || sound(&settings).theme == "zz-sounds");
         assert_eq!(
             called(&daemon, "Play"),
             ("message-new-instant",).to_variant()

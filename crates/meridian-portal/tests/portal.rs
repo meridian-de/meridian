@@ -10,7 +10,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
-use meridian_config::groups::{DeviceSettings, DeviceType};
+use meridian_config::groups::{DeviceSettings, DeviceType, Sound};
 use meridian_testing::{PATIENCE, Session, Window, wait_until};
 use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
 
@@ -113,6 +113,29 @@ mod settings {
                 .read_one("org.gnome.desktop.wm.preferences", "button-layout")
                 .is_ok_and(|value| value.str() == Some(layout))
         });
+    }
+
+    #[test]
+    fn the_sound_theme_is_told_from_the_sound_settings() {
+        let portal = Portal::start();
+        let theme = || {
+            portal
+                .read_one("org.gnome.desktop.sound", "theme-name")
+                .ok()
+                .and_then(|value| value.str().map(str::to_owned))
+        };
+        assert_eq!(theme().as_deref(), Some("Meridian"));
+        (portal.session.config())
+            .update::<Sound>(|sound| {
+                sound.theme = "zz-sounds".to_owned();
+                sound.event_sounds = false;
+            })
+            .expect("the sound settings written");
+        wait_until("the theme told as set", || {
+            theme().as_deref() == Some("zz-sounds")
+        });
+        let sound = &portal.read_all(&["org.gnome.desktop.sound"])["org.gnome.desktop.sound"];
+        assert_eq!(sound["event-sounds"].get::<bool>(), Some(false));
     }
 
     fn set_device(session: &Session, device_type: DeviceType) {
