@@ -1,0 +1,436 @@
+//! Meridian's settings, each group of them a TOML file a person can read
+//! and edit: `~/.config/meridian/dock.toml` holds only what differs from
+//! the dock's defaults, which are in code. An administrator can give
+//! other defaults in `/etc/meridian/dock.toml` and force values in
+//! `/etc/meridian/locked/dock.toml`.
+//!
+//! A write takes a lock, changes only the keys that changed (comments,
+//! order and keys this version does not know stay), and replaces the file
+//! in one step, keeping the version before it in
+//! `~/.local/state/meridian/settings`. A file that does not parse leaves
+//! its group on the defaults and is never written over: the next write
+//! moves it aside as `dock.toml.damaged`. A value that does not fit its
+//! key leaves only that key on its default.
+
+pub mod groups;
+mod kind;
+mod watch;
+
+use std::{
+    collections::BTreeSet,
+    fmt, fs,
+    io::{self, Write as _},
+    path::{Path, PathBuf},
+};
+
+use serde::{Serialize, de::DeserializeOwned};
+use toml::{Table, Value};
+
+pub use kind::{GROUPS, Kind, group};
+pub use watch::Watcher;
+
+/// A group of settings: one file, its keys the struct's fields in kebab
+/// case, their defaults its `Default`.
+pub trait Group: Serialize + DeserializeOwned + Default + Clone + PartialEq {
+    /// Its file's name, without `.toml`.
+    const NAME: &'static str;
+}
+
+/// Where a set of settings files are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Store {
+    config: PathBuf,
+    state: PathBuf,
+    system: PathBuf,
+}
+
+/// A group as read, and what in its files could not be.
+#[derive(Debug)]
+pub struct Read<G> {
+    pub value: G,
+    pub faults: Vec<Fault>,
+}
+
+/// Something in a settings file that was left out as it was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fault {
+    pub path: PathBuf,
+    pub line: Option<usize>,
+    /// The key left on its default, or none when the whole file was.
+    pub key: Option<String>,
+    pub message: String,
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.path.display())?;
+        if let Some(line) = self.line {
+            write!(f, ":{line}")?;
+        }
+        match &self.key {
+            Some(key) => write!(f, ": {key} left on its default: {}", self.message),
+            None => write!(f, ": every key left on its default: {}", self.message),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
+    #[error("{key} in {group} is locked by the administrator")]
+    Locked { group: String, key: String },
+    #[error("{group} could not be written: {message}")]
+    Encode { group: String, message: String },
+    #[error("{group} has no earlier version to restore")]
+    NoEarlier { group: String },
+    #[error("{group} has no key {key}")]
+    UnknownKey { group: String, key: String },
+    #[error("{key} in {group} cannot be {value}: {message}")]
+    Value {
+        group: String,
+        key: String,
+        value: String,
+        message: String,
+    },
+}
+
+fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
+    move |source| Error::Io {
+        path: path.to_owned(),
+        source,
+    }
+}
+
+impl Store {
+    /// The desktop's own settings: in `$XDG_CONFIG_HOME/meridian`, the
+    /// earlier versions in `$XDG_STATE_HOME/meridian/settings`, the
+    /// administrator's in `/etc/meridian`.
+    pub fn desktop() -> Self {
+        let home = || {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default()
+        };
+        let base = |variable: &str, under_home: &str| {
+            std::env::var_os(variable)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .unwrap_or_else(|| home().join(under_home))
+        };
+        Self::desktop_in(
+            &base("XDG_CONFIG_HOME", ".config"),
+            &base("XDG_STATE_HOME", ".local/state"),
+        )
+    }
+
+    /// The desktop's settings for a home whose configuration and state
+    /// are in `config_home` and `state_home`, as a session's started for
+    /// a test is.
+    pub fn desktop_in(config_home: &Path, state_home: &Path) -> Self {
+        Self {
+            config: config_home.join("meridian"),
+            state: state_home.join("meridian/settings"),
+            system: PathBuf::from("/etc/meridian"),
+        }
+    }
+
+    /// Settings kept under `root`: a person's in `config`, earlier
+    /// versions in `state`, the administrator's in `system`.
+    pub fn at(root: &Path) -> Self {
+        Self {
+            config: root.join("config"),
+            state: root.join("state"),
+            system: root.join("system"),
+        }
+    }
+
+    /// The file a person's settings of group `name` are kept in.
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.config.join(format!("{name}.toml"))
+    }
+
+    fn system_file(&self, name: &str) -> PathBuf {
+        self.system.join(format!("{name}.toml"))
+    }
+
+    fn locked_file(&self, name: &str) -> PathBuf {
+        self.system.join("locked").join(format!("{name}.toml"))
+    }
+
+    fn earlier_file(&self, name: &str) -> PathBuf {
+        self.state.join(format!("{name}.toml"))
+    }
+
+    /// Group `G` as its files have it, saying in the log what in them was
+    /// left out.
+    pub fn get<G: Group>(&self) -> G {
+        let read = self.read::<G>();
+        for fault in &read.faults {
+            tracing::warn!("{fault}");
+        }
+        read.value
+    }
+
+    /// Group `G` as its files have it: the code's defaults, then the
+    /// administrator's, then a person's, then the values locked.
+    pub fn read<G: Group>(&self) -> Read<G> {
+        let mut faults = Vec::new();
+        let mut value = table_of(&G::default());
+        for path in [
+            self.system_file(G::NAME),
+            self.file(G::NAME),
+            self.locked_file(G::NAME),
+        ] {
+            if let Some(layer) = layer(&path, &mut faults) {
+                merge::<G>(&mut value, &layer, &mut faults);
+            }
+        }
+        let value = Value::Table(value)
+            .try_into()
+            .unwrap_or_else(|_| G::default());
+        Read { value, faults }
+    }
+
+    /// Changes group `G` as `change` does, writing only the keys whose
+    /// values differ, and taking out of the file those back at their
+    /// defaults. Gives the group as written.
+    ///
+    /// # Errors
+    ///
+    /// A key `change` changed is locked, or the file cannot be written.
+    pub fn update<G: Group>(&self, change: impl FnOnce(&mut G)) -> Result<G, Error> {
+        let _lock = self.lock(G::NAME)?;
+        let was = self.read::<G>().value;
+        let mut now = was.clone();
+        change(&mut now);
+        if now == was {
+            return Ok(now);
+        }
+        let (was_table, now_table) = (table_of(&was), table_of(&now));
+        let defaults = self.defaults::<G>();
+        let locked = layer(&self.locked_file(G::NAME), &mut Vec::new())
+            .map(|layer| layer.table)
+            .unwrap_or_default();
+        let encoded = toml_edit::ser::to_document(&now).map_err(|error| Error::Encode {
+            group: G::NAME.to_owned(),
+            message: error.to_string(),
+        })?;
+        let path = self.file(G::NAME);
+        let mut document = self.document(G::NAME)?;
+        let keys: BTreeSet<&String> = was_table.keys().chain(now_table.keys()).collect();
+        let changed = keys
+            .into_iter()
+            .filter(|key| was_table.get(*key) != now_table.get(*key));
+        for key in changed {
+            if locked.contains_key(key) {
+                return Err(Error::Locked {
+                    group: G::NAME.to_owned(),
+                    key: key.clone(),
+                });
+            }
+            match now_table.get(key) {
+                Some(value) if defaults.get(key) != Some(value) => {
+                    if let Some(item) = encoded.get(key) {
+                        document.insert(key, item.clone());
+                    }
+                }
+                _ => {
+                    document.remove(key);
+                }
+            }
+        }
+        self.replace(G::NAME, &path, &document.to_string())?;
+        Ok(now)
+    }
+
+    /// Puts back group `name` as it was before its last write.
+    ///
+    /// # Errors
+    ///
+    /// There is no earlier version, or the file cannot be written.
+    pub fn restore(&self, name: &str) -> Result<(), Error> {
+        let _lock = self.lock(name)?;
+        let earlier = self.earlier_file(name);
+        let text = match fs::read_to_string(&earlier) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(Error::NoEarlier {
+                    group: name.to_owned(),
+                });
+            }
+            Err(error) => return Err(io_error(&earlier)(error)),
+        };
+        self.replace(name, &self.file(name), &text)
+    }
+
+    /// Puts group `name` back on its defaults, keeping what it was as the
+    /// earlier version.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be moved.
+    pub fn reset(&self, name: &str) -> Result<(), Error> {
+        let _lock = self.lock(name)?;
+        let path = self.file(name);
+        if !path.exists() {
+            return Ok(());
+        }
+        self.keep_earlier(name, &path)?;
+        fs::remove_file(&path).map_err(io_error(&path))
+    }
+
+    pub(crate) fn defaults<G: Group>(&self) -> Table {
+        let mut defaults = table_of(&G::default());
+        if let Some(layer) = layer(&self.system_file(G::NAME), &mut Vec::new()) {
+            merge::<G>(&mut defaults, &layer, &mut Vec::new());
+        }
+        defaults
+    }
+
+    fn document(&self, name: &str) -> Result<toml_edit::DocumentMut, Error> {
+        let path = self.file(name);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(io_error(&path)(error)),
+        };
+        if let Ok(document) = text.parse() {
+            return Ok(document);
+        }
+        let damaged = self.config.join(format!("{name}.toml.damaged"));
+        fs::rename(&path, &damaged).map_err(io_error(&path))?;
+        tracing::warn!(
+            "{} did not parse; moved to {}",
+            path.display(),
+            damaged.display()
+        );
+        Ok(toml_edit::DocumentMut::new())
+    }
+
+    fn lock(&self, name: &str) -> Result<fs::File, Error> {
+        fs::create_dir_all(&self.config).map_err(io_error(&self.config))?;
+        let path = self.config.join(format!(".{name}.lock"));
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(io_error(&path))?;
+        file.lock().map_err(io_error(&path))?;
+        Ok(file)
+    }
+
+    fn replace(&self, name: &str, path: &Path, text: &str) -> Result<(), Error> {
+        if path.exists() {
+            self.keep_earlier(name, path)?;
+        }
+        let new = self.config.join(format!(".{name}.toml.new"));
+        let mut file = fs::File::create(&new).map_err(io_error(&new))?;
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(io_error(&new))?;
+        fs::rename(&new, path).map_err(io_error(path))
+    }
+
+    fn keep_earlier(&self, name: &str, path: &Path) -> Result<(), Error> {
+        let parses = fs::read_to_string(path)
+            .ok()
+            .is_some_and(|text| text.parse::<Table>().is_ok());
+        if !parses {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.state).map_err(io_error(&self.state))?;
+        let earlier = self.earlier_file(name);
+        fs::copy(path, &earlier).map_err(io_error(&earlier))?;
+        Ok(())
+    }
+
+    /// Watches every group's files for changes.
+    ///
+    /// # Errors
+    ///
+    /// The settings folder cannot be made, or inotify refuses.
+    pub fn watch(&self) -> Result<Watcher, Error> {
+        fs::create_dir_all(&self.config).map_err(io_error(&self.config))?;
+        Watcher::new(&self.config, &self.system).map_err(io_error(&self.config))
+    }
+}
+
+fn table_of<G: Serialize>(value: &G) -> Table {
+    match Value::try_from(value) {
+        Ok(Value::Table(table)) => table,
+        _ => Table::new(),
+    }
+}
+
+struct Layer {
+    path: PathBuf,
+    text: String,
+    table: Table,
+}
+
+impl Layer {
+    fn line_of(&self, key: &str) -> Option<usize> {
+        let document = toml_edit::Document::parse(self.text.as_str()).ok()?;
+        let (key, _) = document.as_table().get_key_value(key)?;
+        key.span().map(|span| line_at(&self.text, span.start))
+    }
+}
+
+fn layer(path: &Path, faults: &mut Vec<Fault>) -> Option<Layer> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            faults.push(Fault {
+                path: path.to_owned(),
+                line: None,
+                key: None,
+                message: error.to_string(),
+            });
+            return None;
+        }
+    };
+    match text.parse::<Table>() {
+        Ok(table) => Some(Layer {
+            path: path.to_owned(),
+            text,
+            table,
+        }),
+        Err(error) => {
+            faults.push(Fault {
+                path: path.to_owned(),
+                line: error.span().map(|span| line_at(&text, span.start)),
+                key: None,
+                message: error.message().to_owned(),
+            });
+            None
+        }
+    }
+}
+
+fn merge<G: Group>(value: &mut Table, layer: &Layer, faults: &mut Vec<Fault>) {
+    for (key, new) in &layer.table {
+        let was = value.insert(key.clone(), new.clone());
+        if let Err(error) = Value::Table(value.clone()).try_into::<G>() {
+            match was {
+                Some(was) => value.insert(key.clone(), was),
+                None => value.remove(key),
+            };
+            faults.push(Fault {
+                path: layer.path.clone(),
+                line: layer.line_of(key),
+                key: Some(key.clone()),
+                message: error.message().to_owned(),
+            });
+        }
+    }
+}
+
+fn line_at(text: &str, offset: usize) -> usize {
+    text[..offset.min(text.len())].matches('\n').count() + 1
+}
+
+#[cfg(test)]
+mod tests;

@@ -339,7 +339,7 @@ pub const PAGES: &[Page] = &[
         keywords: "workspaces switcher alt tab",
         rows: &[
             row(gettext_noop("Dynamic Workspaces"), "dynamic"),
-            row(gettext_noop("Number of Workspaces"), "num-workspaces"),
+            row(gettext_noop("Number of Workspaces"), "count"),
         ],
     },
     Page {

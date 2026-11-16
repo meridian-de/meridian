@@ -42,6 +42,7 @@ meridian-applets = { path = "crates/meridian-applets" }
 meridian-apps = { path = "crates/meridian-apps" }
 meridian-records = { path = "crates/meridian-records" }
 meridian-canvas = { path = "crates/meridian-canvas", version = "0.1.0" }
+meridian-config = { path = "crates/meridian-config" }
 meridian-control = { path = "crates/meridian-control" }
 meridian-device = { path = "crates/meridian-device" }
 meridian-displays = { path = "crates/meridian-displays" }
@@ -91,6 +92,7 @@ tempfile = "3.27"
 thiserror = "2.0"
 tiny-skia-path = "0.12"
 toml = "1.1"
+toml_edit = "0.25"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1.26"

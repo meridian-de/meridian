@@ -536,6 +536,7 @@ pub enum Message {
     Panel(edge_style::Message),
     Dock(edge_style::Message),
     ControlCenter(control_center::Message),
+    Multitasking(crate::multitasking::Message),
     WindowRules(window_rules::Message),
     Themes(themes::Message),
     Appearance(appearance::Message),
@@ -628,6 +629,7 @@ impl Settings {
         };
         settings.show(0);
         follow_modems(&settings.sender);
+        crate::config::follow(&settings.sender);
         settings
     }
 

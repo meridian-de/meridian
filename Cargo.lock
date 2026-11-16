@@ -2656,6 +2656,7 @@ dependencies = [
  "meridian-accent",
  "meridian-applets",
  "meridian-canvas",
+ "meridian-config",
  "meridian-device",
  "meridian-displays",
  "meridian-dmem",
@@ -2684,6 +2685,7 @@ dependencies = [
  "skrifa",
  "tempfile",
  "thiserror",
+ "toml",
  "tracing",
  "tracing-subscriber",
  "udev",
@@ -2737,6 +2739,19 @@ dependencies = [
  "foldhash 0.2.0",
  "meridian-motion",
  "thiserror",
+]
+
+[[package]]
+name = "meridian-config"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.5",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "toml_edit",
+ "tracing",
 ]
 
 [[package]]
@@ -3257,6 +3272,7 @@ dependencies = [
  "meridian-accent",
  "meridian-applets",
  "meridian-apps",
+ "meridian-config",
  "meridian-device",
  "meridian-displays",
  "meridian-dm",
@@ -3411,6 +3427,7 @@ dependencies = [
  "gio",
  "glib",
  "meridian",
+ "meridian-config",
  "meridian-dmem",
  "meridian-text",
  "rustix 1.1.5",
@@ -4962,8 +4979,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1340ea94a5856333492c9064b02c778b191dd2c853778d9609debdcdfea3a614"
 dependencies = [
  "indexmap",
+ "serde_core",
+ "serde_spanned",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

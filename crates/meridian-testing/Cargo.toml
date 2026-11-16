@@ -12,6 +12,7 @@ publish = false
 gio.workspace = true
 glib.workspace = true
 meridian = { path = "../meridian" }
+meridian-config.workspace = true
 meridian-dmem.workspace = true
 meridian-text.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }

@@ -1,10 +1,12 @@
-//! The session's settings, read from `GSettings` on a thread of their own:
-//! `GSettings` only tells of changes through a `GLib` main loop. Every change
-//! reads them all again and hands them to the compositor.
+//! The session's settings, read from `GSettings` and Meridian's settings
+//! files on a thread of their own: `GSettings` only tells of changes
+//! through a `GLib` main loop. Every change reads them all again and hands
+//! them to the compositor.
 
 use std::{
     cell::RefCell,
     io,
+    os::fd::{AsFd, AsRawFd},
     path::Path,
     rc::Rc,
     sync::mpsc,
@@ -42,7 +44,6 @@ const A11Y: &str = "org.gnome.desktop.a11y.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
 const DISPLAYS: &str = "org.meridian.displays";
 const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
-const WORKSPACES: &str = "org.meridian.workspaces";
 const DOCK: &str = "org.meridian.dock";
 const BEHAVIOUR: &str = "org.meridian.behaviour";
 const SOUND: &str = "org.meridian.sound";
@@ -97,7 +98,7 @@ impl Watcher {
                     STYLE_KEYS.set(Some(store.style_keys()));
                     let read = store.read();
                     let watched = Rc::downgrade(&store);
-                    store.connect_changed(move || {
+                    let files = store.connect_changed(move || {
                         if let Some(store) = watched.upgrade() {
                             let read = Box::new(store.read());
                             let _ = changed.send(SettingsTold::Desktop(read));
@@ -113,6 +114,11 @@ impl Watcher {
                     })
                     .attach(Some(&context));
                     main_loop.run();
+                    // Its closure is this thread's alone, so it goes here,
+                    // not with the last of the context wherever that is.
+                    if let Some(files) = files {
+                        files.destroy();
+                    }
                 });
                 if pushed.is_err() {
                     warn!("the settings thread could not take its main context");
@@ -196,8 +202,7 @@ struct Store {
     appearance: Option<gio::Settings>,
     meridian_keybindings: Option<gio::Settings>,
     displays: Option<gio::Settings>,
-    workspaces: Option<gio::Settings>,
-    workspace_count: Option<gio::Settings>,
+    config: Option<meridian_config::Store>,
     dock: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
     sound: Option<gio::Settings>,
@@ -237,7 +242,7 @@ impl Store {
     )]
     fn open(source: &SettingsSource) -> Self {
         let (schemas, backend) = match source {
-            SettingsSource::Keyfile { file, schemas } => (
+            SettingsSource::Keyfile { file, schemas, .. } => (
                 gio::SettingsSchemaSource::from_directory(
                     schemas,
                     gio::SettingsSchemaSource::default().as_ref(),
@@ -350,8 +355,11 @@ impl Store {
                     "lowest-brightness",
                 ],
             ),
-            workspaces: open(WORKSPACES, &["dynamic"]),
-            workspace_count: open(WM, &["num-workspaces"]),
+            config: match source {
+                SettingsSource::Keyfile { config, .. } => Some(config.clone()),
+                SettingsSource::Session => Some(meridian_config::Store::desktop()),
+                SettingsSource::Fixed => None,
+            },
             dock: open(DOCK, &["live-previews"]),
             behaviour: open(BEHAVIOUR, &BEHAVIOUR_KEYS),
             sound: open(SOUND, &VIBRATION_KEYS),
@@ -363,7 +371,7 @@ impl Store {
         style::Keys::new(schemas, backend)
     }
 
-    fn connect_changed(&self, changed: impl Fn() + Clone + 'static) {
+    fn connect_changed(&self, changed: impl Fn() + Clone + 'static) -> Option<glib::Source> {
         for settings in [
             &self.wm,
             &self.interface,
@@ -377,8 +385,6 @@ impl Store {
             &self.appearance,
             &self.meridian_keybindings,
             &self.displays,
-            &self.workspaces,
-            &self.workspace_count,
             &self.dock,
             &self.behaviour,
             &self.sound,
@@ -388,6 +394,35 @@ impl Store {
         {
             let changed = changed.clone();
             settings.connect_changed(None, move |_, _| changed());
+        }
+        let watcher = self.config.as_ref().map(meridian_config::Store::watch);
+        match watcher {
+            Some(Ok(watcher)) => {
+                let fd = watcher.as_fd().as_raw_fd();
+                // Called on this thread only, by the context it is attached
+                // to, which the settings were made in.
+                let mut followed = glib::thread_guard::ThreadGuard::new((watcher, changed));
+                let source = glib_unix::fd_source_new(
+                    fd,
+                    glib::IOCondition::IN,
+                    Some("settings files"),
+                    glib::Priority::DEFAULT,
+                    move |_, _| {
+                        let (watcher, changed) = followed.get_mut();
+                        if !watcher.changed().is_empty() {
+                            changed();
+                        }
+                        glib::ControlFlow::Continue
+                    },
+                );
+                source.attach(Some(&glib::MainContext::ref_thread_default()));
+                Some(source)
+            }
+            Some(Err(error)) => {
+                warn!("the settings files are not followed: {error}");
+                None
+            }
+            None => None,
         }
     }
 
@@ -560,14 +595,12 @@ impl Store {
             desktop.window_rules =
                 super::rules::read_window_rules(&behaviour.value("window-rules"));
         }
-        if let Some(workspaces) = &self.workspaces
-            && !workspaces.boolean("dynamic")
-        {
-            let count = self
-                .workspace_count
-                .as_ref()
-                .map_or(4, |wm| wm.int("num-workspaces"));
-            desktop.workspaces = WorkspaceCount::Fixed(usize::try_from(count.max(1)).unwrap_or(1));
+        if let Some(config) = &self.config {
+            let workspaces = config.get::<meridian_config::groups::Workspaces>();
+            if !workspaces.dynamic {
+                desktop.workspaces =
+                    WorkspaceCount::Fixed(usize::try_from(workspaces.count.max(1)).unwrap_or(1));
+            }
         }
         desktop
     }
@@ -726,7 +759,13 @@ mod tests {
         assert!(status.success());
         let file = directory.path().join("keyfile");
         std::fs::write(&file, keyfile).unwrap();
-        Store::open(&SettingsSource::Keyfile { file, schemas }).read()
+        let config = meridian_config::Store::at(directory.path());
+        Store::open(&SettingsSource::Keyfile {
+            file,
+            schemas,
+            config,
+        })
+        .read()
     }
 
     #[test]

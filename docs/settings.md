@@ -114,10 +114,33 @@ device-type phone` (or `tablet`, `laptop`, `desktop`) names it.
   remote control apps may start again without asking, each to be forgotten,
   the keyrings, saved passwords and ssh keys. See [keyring](keyring.md).
 
-## Underneath: GSettings
+## Underneath: settings files and GSettings
 
-Settings writes everything to GSettings; Meridian has no configuration file.
-Its own schemas are:
+Meridian's settings are moving from GSettings to files of its own, a group
+of settings to each, in `~/.config/meridian`. A file holds only what differs
+from the defaults, so a missing one means every key is at its default:
+
+    # ~/.config/meridian/workspaces.toml
+    dynamic = false
+    count = 6
+
+The files can be edited by hand, and the session follows at once. The
+`meridian settings` command reads and writes them as Settings does:
+
+    meridian settings list workspaces
+    meridian settings set workspaces count 6
+    meridian settings reset workspaces count
+
+`meridian settings check` tells what in a file was not understood and left at
+its default. Before each change, the file as it was is kept in
+`~/.local/state/meridian/settings`, and `meridian settings restore GROUP` puts
+it back. A file that does not parse at all is never written over: the next
+change moves it aside as `GROUP.toml.damaged`. An administrator can give
+other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
+`/etc/meridian/locked/GROUP.toml`.
+
+The groups in files so far are `workspaces` (dynamic workspaces and their
+number). The rest are still GSettings schemas:
 
 | Schema | What it holds |
 | --- | --- |
@@ -130,7 +153,6 @@ Its own schemas are:
 | `org.meridian.notifications` | The Do Not Disturb schedule |
 | `org.meridian.panel` | The panel's style, width and layouts, applets enabled and their settings |
 | `org.meridian.sound` | Volume step, louder than 100%, the desktop's sounds' volume |
-| `org.meridian.workspaces` | Dynamic workspaces |
 
 Next to them, the session reads and writes the desktop's shared schemas
 (`org.gnome.desktop.interface`, `org.gnome.desktop.wm.keybindings`,

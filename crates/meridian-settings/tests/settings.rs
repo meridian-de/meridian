@@ -2157,9 +2157,15 @@ fn a_fixed_number_of_workspaces() {
     let settings = Settings::standard();
     settings.open(Page::Multitasking);
     settings.click(DYNAMIC_SWITCH.0, DYNAMIC_SWITCH.1);
-    settings.wait_value("org.meridian.workspaces", "dynamic", "false");
+    let workspaces = || {
+        settings
+            .session
+            .config()
+            .get::<meridian_config::groups::Workspaces>()
+    };
+    wait_until("workspaces not to be dynamic", || !workspaces().dynamic);
     settings.click(MORE_WORKSPACES.0, MORE_WORKSPACES.1);
-    settings.wait_value("org.gnome.desktop.wm.preferences", "num-workspaces", "5");
+    wait_until("five workspaces to be set", || workspaces().count == 5);
     wait_until("meridian to have five workspaces", || {
         settings.session.compositor().workspaces() == 5
     });

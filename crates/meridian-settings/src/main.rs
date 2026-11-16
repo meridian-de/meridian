@@ -10,6 +10,7 @@ mod autostart;
 mod behaviour;
 mod bluetooth;
 mod bus;
+mod config;
 mod connection_details;
 mod control_center;
 mod cursors;

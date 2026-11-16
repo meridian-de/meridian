@@ -1,0 +1,237 @@
+use std::fs;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Error, Group, Kind, Store};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct Dock {
+    icon_size: u32,
+    autohide: bool,
+    pinned: Vec<String>,
+    position: Position,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Position {
+    Bottom,
+    Left,
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Self {
+            icon_size: 48,
+            autohide: false,
+            pinned: vec!["files".to_owned()],
+            position: Position::Bottom,
+        }
+    }
+}
+
+impl Group for Dock {
+    const NAME: &'static str = "dock";
+}
+
+fn store() -> (tempfile::TempDir, Store) {
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let store = Store::at(root.path());
+    (root, store)
+}
+
+fn write(path: &std::path::Path, text: &str) {
+    fs::create_dir_all(path.parent().expect("a folder")).expect("the folder made");
+    fs::write(path, text).expect("the file written");
+}
+
+#[test]
+fn a_group_without_a_file_is_its_defaults() {
+    let (_root, store) = store();
+    let read = store.read::<Dock>();
+    assert_eq!(read.value, Dock::default());
+    assert!(read.faults.is_empty());
+}
+
+#[test]
+fn only_what_differs_from_the_defaults_is_written() {
+    let (_root, store) = store();
+    store
+        .update::<Dock>(|dock| dock.icon_size = 64)
+        .expect("written");
+    assert_eq!(
+        fs::read_to_string(store.file("dock")).expect("the file"),
+        "icon-size = 64\n"
+    );
+    store
+        .update::<Dock>(|dock| dock.icon_size = 48)
+        .expect("written");
+    assert_eq!(
+        fs::read_to_string(store.file("dock")).expect("the file"),
+        ""
+    );
+}
+
+#[test]
+fn a_write_keeps_comments_order_and_keys_it_does_not_know() {
+    let (_root, store) = store();
+    write(
+        &store.file("dock"),
+        "# Big icons\nicon-size = 64\nfrom-a-later-version = true\n",
+    );
+    store
+        .update::<Dock>(|dock| dock.position = Position::Left)
+        .expect("written");
+    assert_eq!(
+        fs::read_to_string(store.file("dock")).expect("the file"),
+        "# Big icons\nicon-size = 64\nfrom-a-later-version = true\nposition = \"left\"\n"
+    );
+}
+
+#[test]
+fn a_value_that_does_not_fit_leaves_only_its_key_on_the_default() {
+    let (_root, store) = store();
+    write(
+        &store.file("dock"),
+        "icon-size = 64\nautohide = \"sometimes\"\n",
+    );
+    let read = store.read::<Dock>();
+    assert_eq!(read.value.icon_size, 64);
+    assert!(!read.value.autohide);
+    let [fault] = read.faults.as_slice() else {
+        panic!("one fault, not {:?}", read.faults);
+    };
+    assert_eq!(fault.key.as_deref(), Some("autohide"));
+    assert_eq!(fault.line, Some(2));
+    assert_eq!(fault.path, store.file("dock"));
+}
+
+#[test]
+fn a_file_that_does_not_parse_is_never_written_over() {
+    let (root, store) = store();
+    write(&store.file("dock"), "icon-size = 64\nautohide = \n");
+    let read = store.read::<Dock>();
+    assert_eq!(read.value, Dock::default());
+    assert_eq!(read.faults[0].line, Some(2));
+    assert_eq!(read.faults[0].key, None);
+
+    store
+        .update::<Dock>(|dock| dock.autohide = true)
+        .expect("written");
+    assert_eq!(
+        fs::read_to_string(root.path().join("config/dock.toml.damaged")).expect("moved aside"),
+        "icon-size = 64\nautohide = \n"
+    );
+    assert_eq!(
+        fs::read_to_string(store.file("dock")).expect("the file"),
+        "autohide = true\n"
+    );
+}
+
+#[test]
+fn the_version_before_a_write_can_be_restored() {
+    let (_root, store) = store();
+    store
+        .update::<Dock>(|dock| dock.icon_size = 64)
+        .expect("written");
+    store
+        .update::<Dock>(|dock| dock.icon_size = 32)
+        .expect("written");
+    store.restore("dock").expect("restored");
+    assert_eq!(store.read::<Dock>().value.icon_size, 64);
+
+    store.reset("dock").expect("reset");
+    assert_eq!(store.read::<Dock>().value, Dock::default());
+    store.restore("dock").expect("restored");
+    assert_eq!(store.read::<Dock>().value.icon_size, 64);
+}
+
+#[test]
+fn nothing_to_restore_says_so() {
+    let (_root, store) = store();
+    assert!(matches!(
+        store.restore("dock"),
+        Err(Error::NoEarlier { .. })
+    ));
+}
+
+#[test]
+fn the_administrators_defaults_and_locks_apply() {
+    let (root, store) = store();
+    write(&root.path().join("system/dock.toml"), "icon-size = 32\n");
+    write(
+        &root.path().join("system/locked/dock.toml"),
+        "position = \"left\"\n",
+    );
+    write(&store.file("dock"), "position = \"bottom\"\n");
+    let dock = store.read::<Dock>().value;
+    assert_eq!(dock.icon_size, 32);
+    assert_eq!(dock.position, Position::Left);
+
+    store
+        .update::<Dock>(|dock| dock.icon_size = 48)
+        .expect("written");
+    assert!(
+        fs::read_to_string(store.file("dock"))
+            .expect("the file")
+            .contains("icon-size = 48"),
+        "48 differs from the administrator's default"
+    );
+    assert!(matches!(
+        store.update::<Dock>(|dock| dock.position = Position::Bottom),
+        Err(Error::Locked { .. })
+    ));
+}
+
+#[test]
+fn a_list_is_written_as_toml_and_read_back() {
+    let (_root, store) = store();
+    store
+        .update::<Dock>(|dock| dock.pinned = vec!["files".to_owned(), "terminal".to_owned()])
+        .expect("written");
+    assert_eq!(
+        store.read::<Dock>().value.pinned,
+        ["files".to_owned(), "terminal".to_owned()]
+    );
+}
+
+#[test]
+fn the_watcher_tells_the_groups_written() {
+    let (_root, store) = store();
+    let mut watcher = store.watch().expect("watching");
+    assert!(watcher.changed().is_empty());
+    store
+        .update::<Dock>(|dock| dock.autohide = true)
+        .expect("written");
+    assert_eq!(watcher.changed(), ["dock"]);
+    write(&store.file("panel"), "height = 40\n");
+    assert_eq!(watcher.changed(), ["panel"]);
+    assert!(watcher.changed().is_empty());
+}
+
+#[test]
+fn a_key_set_by_name_is_checked_against_its_group() {
+    let (_root, store) = store();
+    let dock = Kind::of::<Dock>();
+    dock.set(&store, "icon-size", toml::Value::Integer(64))
+        .expect("set");
+    assert_eq!(store.read::<Dock>().value.icon_size, 64);
+    assert!(matches!(
+        dock.set(&store, "icon-size", toml::Value::String("big".to_owned())),
+        Err(Error::Value { .. })
+    ));
+    assert!(matches!(
+        dock.set(&store, "colour", toml::Value::Boolean(true)),
+        Err(Error::UnknownKey { .. })
+    ));
+    dock.unset(&store, "icon-size").expect("unset");
+    assert_eq!(store.read::<Dock>().value, Dock::default());
+    assert!(matches!(
+        dock.unset(&store, "colour"),
+        Err(Error::UnknownKey { .. })
+    ));
+    let (table, faults) = dock.read(&store);
+    assert_eq!(table.get("icon-size"), Some(&toml::Value::Integer(48)));
+    assert!(faults.is_empty());
+}

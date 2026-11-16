@@ -18,6 +18,7 @@ use meridian::{
         TouchAction,
     },
 };
+use meridian_config::groups::Workspaces;
 use tempfile::TempDir;
 
 use support::{
@@ -32,15 +33,18 @@ const KEY_Y: u32 = 21;
 struct Keyfile {
     _directory: TempDir,
     path: PathBuf,
+    config: meridian_config::Store,
 }
 
 impl Keyfile {
     fn new(groups: &[(&str, &[(&str, &str)])]) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("keyfile");
+        let config = meridian_config::Store::at(directory.path());
         let keyfile = Self {
             _directory: directory,
             path,
+            config,
         };
         keyfile.write(groups);
         keyfile
@@ -71,10 +75,12 @@ impl Keyfile {
 
     fn session(&self) -> Session {
         let file = self.path.clone();
+        let store = self.config.clone();
         Session::configured(|config| {
             config.settings = SettingsSource::Keyfile {
                 file,
                 schemas: compiled_schemas(),
+                config: store,
             };
         })
     }
@@ -390,26 +396,24 @@ fn displays_are_set_up_as_the_session_kept_them() {
 
 #[test]
 fn fixed_workspaces_are_as_many_as_set() {
-    let keyfile = Keyfile::new(&[
-        ("org/meridian/workspaces", &[("dynamic", "false")]),
-        (
-            "org/gnome/desktop/wm/preferences",
-            &[("num-workspaces", "3")],
-        ),
-    ]);
+    let keyfile = Keyfile::new(&[]);
+    keyfile
+        .config
+        .update::<Workspaces>(|workspaces| {
+            workspaces.dynamic = false;
+            workspaces.count = 3;
+        })
+        .unwrap();
     let session = keyfile.session();
     let count = || match session.request(meridian::control::Request::Workspaces(None)) {
         meridian::control::Response::Workspaces { count, .. } => count,
         other => panic!("workspaces: {other:?}"),
     };
     wait_until(|| count() == 3, "three workspaces");
-    keyfile.write(&[
-        ("org/meridian/workspaces", &[("dynamic", "false")]),
-        (
-            "org/gnome/desktop/wm/preferences",
-            &[("num-workspaces", "2")],
-        ),
-    ]);
+    keyfile
+        .config
+        .update::<Workspaces>(|workspaces| workspaces.count = 2)
+        .unwrap();
     wait_until(|| count() == 2, "the count following the setting");
 }
 

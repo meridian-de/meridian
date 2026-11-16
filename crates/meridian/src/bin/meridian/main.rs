@@ -7,6 +7,7 @@ mod brightness;
 mod completions;
 mod msg;
 mod output;
+mod settings;
 mod text;
 
 use std::{
@@ -162,6 +163,9 @@ enum Command {
     Applet(applet::AppletCommand),
     /// Completes the command in a shell.
     Completions(completions::CompletionsCommand),
+    /// The desktop's settings: listed, read, set, reset, restored or
+    /// checked.
+    Settings(settings::SettingsCommand),
     /// Waiting, and displays plugged in and out, for tests.
     #[command(hide = true)]
     Test(TestCommand),
@@ -626,6 +630,7 @@ fn main() -> ExitCode {
     match command {
         Command::Output(command) => output::run(&command),
         Command::Completions(command) => completions::run(&command),
+        Command::Settings(command) => settings::run(&command),
         Command::Applet(command) => applet::run(&command),
         Command::Msg(command) => {
             msg::raw(&command.client, command.batch.as_deref(), &command.words)
@@ -795,7 +800,11 @@ fn compositor(cli: Compositor) -> ExitCode {
                 );
                 return ExitCode::FAILURE;
             }
-            SettingsSource::Keyfile { file, schemas }
+            SettingsSource::Keyfile {
+                file,
+                schemas,
+                config: meridian_config::Store::desktop(),
+            }
         }
         _ => SettingsSource::Session,
     };

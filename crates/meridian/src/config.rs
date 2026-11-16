@@ -132,6 +132,11 @@ pub enum SettingsSource {
     /// The session's `GSettings`, followed as they change.
     Session,
     /// A keyfile, followed as it changes, with the schemas compiled in a
-    /// directory of their own ahead of the system's.
-    Keyfile { file: PathBuf, schemas: PathBuf },
+    /// directory of their own ahead of the system's, and settings files
+    /// of a home of their own.
+    Keyfile {
+        file: PathBuf,
+        schemas: PathBuf,
+        config: meridian_config::Store,
+    },
 }

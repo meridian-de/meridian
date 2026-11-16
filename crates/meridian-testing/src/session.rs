@@ -166,6 +166,10 @@ impl SessionBuilder {
             settings: SettingsSource::Keyfile {
                 file: root.join("config/glib-2.0/settings/keyfile"),
                 schemas: root.join("schemas"),
+                config: meridian_config::Store::desktop_in(
+                    &root.join("config"),
+                    &root.join("state"),
+                ),
             },
             control_socket: Some(root.join("runtime").join(CONTROL_SOCKET)),
             environment,
@@ -210,6 +214,12 @@ impl Session {
 
     pub fn compositor(&self) -> &Compositor {
         &self.compositor
+    }
+
+    /// Meridian's settings files in the session's home.
+    pub fn config(&self) -> meridian_config::Store {
+        let root = self.directory.path();
+        meridian_config::Store::desktop_in(&root.join("config"), &root.join("state"))
     }
 
     pub fn session_bus(&self) -> &Bus {
