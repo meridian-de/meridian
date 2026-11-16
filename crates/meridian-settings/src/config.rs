@@ -23,7 +23,8 @@ pub fn follow(sender: &Sender<Message>) {
     });
 }
 
-fn store() -> Store {
+/// The settings files, with the defaults of the device the session is on.
+pub fn store() -> Store {
     Store::desktop().on(meridian_device::current())
 }
 

@@ -561,6 +561,9 @@ fn started(directory: &Path, arguments: &[&str]) -> (Running, std::path::PathBuf
             .arg(&control)
             .args(arguments)
             .env("XDG_RUNTIME_DIR", directory)
+            // Settings files of the test's own, none of the real ones.
+            .env("XDG_CONFIG_HOME", directory.join("config"))
+            .env("XDG_STATE_HOME", directory.join("state"))
             .env_remove("WAYLAND_DISPLAY")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -595,10 +598,14 @@ fn settings_come_from_the_keyfile_and_schemas_asked_for() {
     let keyfile = directory.path().join("keyfile");
     std::fs::write(
         &keyfile,
-        "[org/gnome/desktop/background]\n\
-         picture-options='none'\npicture-uri=''\npicture-uri-dark=''\n\
-         primary-color='#ff0000'\n\
-         [org/gnome/desktop/interface]\nenable-animations=false\n",
+        "[org/gnome/desktop/interface]\nenable-animations=false\n",
+    )
+    .unwrap();
+    let config = directory.path().join("config/meridian");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("wallpaper.toml"),
+        "placement = \"none\"\ncolor = \"#ff0000\"\n",
     )
     .unwrap();
     let (_meridian, control) = started(

@@ -7,6 +7,7 @@
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use gio::prelude::*;
+use meridian_config::{Group, Store, groups};
 use meridian_dm::pin;
 use meridian_face::{Face, Line, Parts, Power, Said};
 use meridian_i18n::{gettext, ngettext_f};
@@ -96,7 +97,6 @@ pub struct Screen {
     sender: Sender<Message>,
     handlers: Handlers,
     interface: Option<gio::Settings>,
-    background: Option<gio::Settings>,
     user: String,
     name: String,
     outputs: Vec<Output>,
@@ -123,7 +123,6 @@ impl Screen {
         display: &Display,
         sender: Sender<Message>,
         interface: Option<gio::Settings>,
-        background: Option<gio::Settings>,
         handlers: Handlers,
     ) -> Self {
         let user = glib::user_name().to_string_lossy().into_owned();
@@ -143,7 +142,6 @@ impl Screen {
             sender,
             handlers,
             interface,
-            background,
             user,
             name,
             active: false,
@@ -168,24 +166,16 @@ impl Screen {
     }
 
     fn follow_wallpaper_settings(&self) {
-        let watched = [
-            (&self.interface, &["color-scheme"][..]),
-            (
-                &self.background,
-                &["picture-uri", "picture-uri-dark", "picture-options"][..],
-            ),
-        ];
-        for (settings, keys) in watched {
-            let Some(settings) = settings else {
-                continue;
-            };
-            for key in keys {
-                let sender = self.sender.clone();
-                settings.connect_changed(Some(key), move |_, _| {
-                    sender.send(Message::WallpaperChanged);
-                });
-            }
+        if let Some(interface) = &self.interface {
+            let sender = self.sender.clone();
+            interface.connect_changed(Some("color-scheme"), move |_, _| {
+                sender.send(Message::WallpaperChanged);
+            });
         }
+        let sender = self.sender.clone();
+        Store::desktop().follow(&[groups::Wallpaper::NAME], move |_| {
+            sender.send(Message::WallpaperChanged);
+        });
     }
 
     fn lock(&mut self) {
@@ -280,21 +270,20 @@ impl Screen {
     }
 
     fn wallpaper_uri(&self) -> Option<String> {
-        let background = self.background.as_ref()?;
-        if background.string("picture-options") == "none" {
+        let wallpaper = Store::desktop().get::<groups::Wallpaper>();
+        if wallpaper.placement == groups::Placement::None {
             return None;
         }
         let dark = self
             .interface
             .as_ref()
             .is_some_and(|interface| interface.string("color-scheme") == "prefer-dark");
-        let dark_picture = background.string("picture-uri-dark");
-        let uri = if dark && !dark_picture.is_empty() {
-            dark_picture
+        let uri = if dark && !wallpaper.dark_picture.is_empty() {
+            wallpaper.dark_picture
         } else {
-            background.string("picture-uri")
+            wallpaper.picture
         };
-        (!uri.is_empty()).then(|| uri.into())
+        (!uri.is_empty()).then_some(uri)
     }
 
     fn read(&mut self, path: &PathBuf, done: bool) {

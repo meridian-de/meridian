@@ -1,11 +1,15 @@
 //! The accent taken from the wallpaper while it follows the wallpaper, and
 //! `accent-color` kept at the nearest named accent meanwhile.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gio::prelude::*;
+use meridian_config::groups::Wallpaper;
 
-use crate::motion;
+use crate::{config, motion};
 
 /// What a picture is shrunk to before its colors are counted.
 const SAMPLE: usize = 64;
@@ -13,7 +17,8 @@ const SAMPLE: usize = 64;
 pub struct Accent {
     appearance: gio::Settings,
     interface: gio::Settings,
-    background: Option<gio::Settings>,
+    pictures: RefCell<(String, String)>,
+    following: RefCell<Option<config::Following>>,
     /// Counts the pictures asked for, so that an answer about older ones is
     /// dropped.
     asked: Cell<u64>,
@@ -27,7 +32,8 @@ impl Accent {
         let accent = Rc::new(Self {
             appearance,
             interface,
-            background: motion::settings_if_installed("org.gnome.desktop.background"),
+            pictures: RefCell::new(pictures(&config::get())),
+            following: RefCell::default(),
             asked: Cell::new(0),
         });
         for settings in [&accent.interface, &accent.appearance] {
@@ -47,16 +53,18 @@ impl Accent {
                 }
             });
         }
-        if let Some(background) = &accent.background {
-            let weak = Rc::downgrade(&accent);
-            background.connect_changed(None, move |_, key| {
-                if matches!(key, "picture-uri" | "picture-uri-dark")
-                    && let Some(accent) = weak.upgrade()
-                {
-                    accent.take_from_wallpaper();
-                }
-            });
-        }
+        let weak = Rc::downgrade(&accent);
+        let following = config::follow(move |wallpaper: Wallpaper| {
+            let Some(accent) = weak.upgrade() else {
+                return;
+            };
+            let shown = pictures(&wallpaper);
+            if *accent.pictures.borrow() != shown {
+                accent.pictures.replace(shown);
+                accent.take_from_wallpaper();
+            }
+        });
+        accent.following.replace(Some(following));
         accent.take_from_wallpaper();
         accent.changed();
         Some(accent)
@@ -80,13 +88,7 @@ impl Accent {
         if !self.appearance.boolean("accent-from-wallpaper") {
             return;
         }
-        let Some(background) = &self.background else {
-            return;
-        };
-        let light = background.string("picture-uri").to_string();
-        let dark = Some(background.string("picture-uri-dark").to_string())
-            .filter(|dark| !dark.is_empty())
-            .unwrap_or_else(|| light.clone());
+        let (light, dark) = self.pictures.borrow().clone();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let light_frame = frame_of(&light).await;
@@ -124,6 +126,14 @@ impl Accent {
             }
         });
     }
+}
+
+fn pictures(wallpaper: &Wallpaper) -> (String, String) {
+    let light = wallpaper.picture.clone();
+    let dark = Some(wallpaper.dark_picture.clone())
+        .filter(|dark| !dark.is_empty())
+        .unwrap_or_else(|| light.clone());
+    (light, dark)
 }
 
 fn accent_of(picture: Option<&(Vec<[u8; 3]>, usize)>, dark: bool) -> String {

@@ -14,25 +14,6 @@ use gio::prelude::*;
 const THUMBNAIL: u32 = 512;
 const CACHE: &str = "thumbnails/x-large";
 
-/// Sets the pictures through a settings object of its own, as holding its
-/// changes back would hold back whatever else `settings` is used for.
-pub fn set(settings: &gio::Settings, light: &str, dark: &str) {
-    if let Some(schema) = settings.schema_id() {
-        meridian_themes::set(&gio::Settings::new(&schema), light, dark);
-    }
-}
-
-/// Sets the pictures back to those the system sets, as one change.
-pub fn reset(settings: &gio::Settings) {
-    if let Some(schema) = settings.schema_id() {
-        let change = gio::Settings::new(&schema);
-        change.delay();
-        change.reset("picture-uri");
-        change.reset("picture-uri-dark");
-        change.apply();
-    }
-}
-
 /// Why a picture was not made smaller and kept.
 #[derive(Debug, thiserror::Error)]
 pub enum PictureError {

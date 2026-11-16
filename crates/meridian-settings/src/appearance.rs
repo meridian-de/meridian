@@ -117,7 +117,6 @@ struct Appearance {
     sender: Sender<Shown>,
     interface: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
-    background: Option<gio::Settings>,
     wm: Option<gio::Settings>,
     width: f32,
     listed: Option<Rc<[Wallpaper]>>,
@@ -139,7 +138,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         sender: sender.clone(),
         interface: installed_settings(sender, "org.gnome.desktop.interface"),
         appearance: installed_settings(sender, "org.meridian.appearance"),
-        background: installed_settings(sender, "org.gnome.desktop.background"),
         wm: installed_settings(sender, "org.gnome.desktop.wm.preferences"),
         width: CONTENT,
         listed: None,
@@ -182,18 +180,18 @@ impl Appearance {
         });
     }
 
-    fn set(&self) -> (String, String) {
-        let Some(background) = &self.background else {
-            return (String::new(), String::new());
-        };
-        let light = background.string("picture-uri").to_string();
-        let dark = background.string("picture-uri-dark").to_string();
+    fn set() -> (String, String) {
+        let groups::Wallpaper {
+            picture: light,
+            dark_picture: dark,
+            ..
+        } = config::get();
         let dark = if dark.is_empty() { light.clone() } else { dark };
         (light, dark)
     }
 
-    fn covered_by(&self, wallpapers: &[Wallpaper]) -> bool {
-        let (light, dark) = self.set();
+    fn covered_by(wallpapers: &[Wallpaper]) -> bool {
+        let (light, dark) = Self::set();
         wallpapers
             .iter()
             .any(|wallpaper| wallpaper.light == light && wallpaper.dark == dark)
@@ -210,8 +208,8 @@ impl Appearance {
             .filter(|wallpaper| Some(wallpaper.light.as_str()) != removed)
             .cloned()
             .collect();
-        let (light, dark) = self.set();
-        if !light.is_empty() && !self.covered_by(&shown) {
+        let (light, dark) = Self::set();
+        if !light.is_empty() && !Self::covered_by(&shown) {
             shown.insert(
                 0,
                 Wallpaper {
@@ -224,7 +222,7 @@ impl Appearance {
     }
 
     fn differ(&self) -> bool {
-        let (light, dark) = self.set();
+        let (light, dark) = Self::set();
         let Some(listed) = &self.listed else {
             return false;
         };
@@ -234,14 +232,12 @@ impl Appearance {
                 .any(|wallpaper| wallpaper.light == light && wallpaper.dark == dark)
     }
 
-    fn set_picture(&self, light: &str, dark: &str) {
-        if let Some(background) = &self.background {
-            wallpapers::set(background, light, dark);
-        }
+    fn set_picture(light: &str, dark: &str) {
+        config::change::<groups::Wallpaper>(|wallpaper| wallpaper.show(light, dark));
     }
 
     fn merge(&self, dark_in_use: bool) {
-        let (light, dark) = self.set();
+        let (light, dark) = Self::set();
         let kept = if dark_in_use { dark } else { light };
         let wallpaper = self
             .listed
@@ -256,13 +252,13 @@ impl Appearance {
                 *half == kept
             });
         match wallpaper {
-            Some(wallpaper) => self.set_picture(&wallpaper.light, &wallpaper.dark),
-            None => self.set_picture(&kept, &kept),
+            Some(wallpaper) => Self::set_picture(&wallpaper.light, &wallpaper.dark),
+            None => Self::set_picture(&kept, &kept),
         }
     }
 
     fn want_thumbnails(&mut self) {
-        let (light, dark) = self.set();
+        let (light, dark) = Self::set();
         let mut wanted: Vec<String> = vec![light, dark];
         for wallpaper in self.shown() {
             wanted.extend([wallpaper.light, wallpaper.dark]);
@@ -311,7 +307,7 @@ impl Appearance {
     }
 
     fn add(&self, paths: Vec<PathBuf>) {
-        let (sender, background) = (self.sender.clone(), self.background.clone());
+        let sender = self.sender.clone();
         glib::spawn_future_local(async move {
             let copied = gio::spawn_blocking(move || {
                 paths
@@ -332,8 +328,8 @@ impl Appearance {
                     Err(error) => tracing::warn!("cannot add a picture: {error}"),
                 }
             }
-            if let (Some(first), Some(background)) = (first, background) {
-                wallpapers::set(&background, &first, &first);
+            if let Some(first) = first {
+                Self::set_picture(&first, &first);
             }
             sender.send(Shown::Appearance(Message::Added(Rc::from([]))));
         });
@@ -341,18 +337,19 @@ impl Appearance {
 
     fn remove(&mut self, uri: &str) {
         self.forget();
-        let Some(background) = &self.background else {
-            return;
-        };
-        let set = (
-            background.string("picture-uri").to_string(),
-            background.string("picture-uri-dark").to_string(),
-        );
-        let (light, dark) = self.set();
+        let wallpaper = config::get::<groups::Wallpaper>();
+        let set = (wallpaper.picture, wallpaper.dark_picture);
+        let (light, dark) = Self::set();
         match (light == uri, dark == uri) {
-            (true, true) => wallpapers::reset(background),
-            (true, false) => self.set_picture(&dark, &dark),
-            (false, true) => self.set_picture(&light, &light),
+            (true, true) => {
+                let system = config::store().defaulted::<groups::Wallpaper>();
+                config::change::<groups::Wallpaper>(|wallpaper| {
+                    wallpaper.picture = system.picture;
+                    wallpaper.dark_picture = system.dark_picture;
+                });
+            }
+            (true, false) => Self::set_picture(&dark, &dark),
+            (false, true) => Self::set_picture(&light, &light),
             (false, false) => {}
         }
         self.removed = Some(Removed {
@@ -385,7 +382,7 @@ impl Appearance {
             set: (light, dark), ..
         }) = self.removed.take()
         {
-            self.set_picture(&light, &dark);
+            Self::set_picture(&light, &dark);
         }
     }
 
@@ -425,12 +422,8 @@ impl Appearance {
 
     fn style_group(&self, interface: &gio::Settings) -> View<Shown> {
         let dark_in_use = interface.string("color-scheme") == "prefer-dark";
-        let (light, dark) = self.set();
-        let fill = self
-            .background
-            .as_ref()
-            .and_then(|background| parse_hex(&background.string("primary-color")))
-            .map(color_of);
+        let (light, dark) = Self::set();
+        let fill = parse_hex(&config::get::<groups::Wallpaper>().color).map(color_of);
         let card_height = ((self.width - CARD_SPACING) / 2.0 * 10.0 / 16.0).floor();
         let card = |is_dark: bool, uri: &str, title: String| {
             let (header, body) = if is_dark {
@@ -620,8 +613,8 @@ impl Appearance {
     }
 
     #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
-    fn background_groups(&self, background: &gio::Settings) -> View<Shown> {
-        let (light, dark) = self.set();
+    fn background_groups(&self) -> View<Shown> {
+        let (light, dark) = Self::set();
         let differ = self.differ();
         let editing_dark = self.dark.editing_dark(differ);
         let (columns, height) = self.tiles();
@@ -731,28 +724,32 @@ impl Appearance {
             .contents(std::iter::once(tiles.into()).chain(all))
             .on_placed(|placed| Shown::Appearance(Message::BackgroundPlaced(placed)))
             .key("background");
-        let position = choices(
-            background,
+        let wallpaper = config::get::<groups::Wallpaper>();
+        let mut placements = vec![
+            (groups::Placement::Zoomed, gettext("Zoom")),
+            (groups::Placement::Centered, gettext("Centered")),
+            (groups::Placement::Scaled, gettext("Scaled")),
+            (groups::Placement::Stretched, gettext("Stretched")),
+            (groups::Placement::Tiled, gettext("Tiled")),
+            (groups::Placement::Spanned, gettext("Spanned")),
+        ];
+        // Hiding the picture is not offered, but shows while it is set.
+        if wallpaper.placement == groups::Placement::None {
+            placements.push((groups::Placement::None, gettext("None")));
+        }
+        let position = config::choices::<groups::Wallpaper, _>(
+            |wallpaper| &mut wallpaper.placement,
             "picture-options",
             gettext("Picture Position"),
             "",
-            vec![
-                Choice::new("zoom", gettext("Zoom")),
-                Choice::new("centered", gettext("Centered")),
-                Choice::new("scaled", gettext("Scaled")),
-                Choice::new("stretched", gettext("Stretched")),
-                Choice::new("wallpaper", gettext("Tiled")),
-                Choice::new("spanned", gettext("Spanned")),
-            ],
-            // The one value left out, which hides the picture.
-            Some(|_| gettext("None")),
+            placements,
         );
         let position = if light.is_empty() {
             position.enabled(false).opacity(DISABLED)
         } else {
             position
         };
-        let color = parse_hex(&background.string("primary-color"));
+        let color = parse_hex(&wallpaper.color);
         let swatch = empty()
             .min_size(24.0, 24.0)
             .radius(6.0)
@@ -1093,11 +1090,11 @@ impl Page for Appearance {
                 self.thumbnails.insert(uri.clone(), path.clone());
             }
             Message::Wallpaper(wallpaper) => {
-                let (light, dark) = self.set();
+                let (light, dark) = Self::set();
                 match self.dark.editing_dark(self.differ()) {
-                    Some(false) => self.set_picture(&wallpaper.light, &dark),
-                    Some(true) => self.set_picture(&light, &wallpaper.dark),
-                    None => self.set_picture(&wallpaper.light, &wallpaper.dark),
+                    Some(false) => Self::set_picture(&wallpaper.light, &dark),
+                    Some(true) => Self::set_picture(&light, &wallpaper.dark),
+                    None => Self::set_picture(&wallpaper.light, &wallpaper.dark),
                 }
             }
             Message::Add => {
@@ -1151,9 +1148,8 @@ impl Page for Appearance {
             &Message::Color(color) => match self.choosing_color.take() {
                 // The compositor reads the color as #rrggbb and nothing else.
                 Some(Chosen::Background) => {
-                    if let Some(background) = &self.background {
-                        write(background, "primary-color", &hex(color).to_variant());
-                    }
+                    let color = hex(color);
+                    config::change::<groups::Wallpaper>(|wallpaper| wallpaper.color = color);
                 }
                 Some(Chosen::Border { key, end }) => {
                     if let Some(appearance) = &self.appearance {
@@ -1201,9 +1197,7 @@ impl Page for Appearance {
                 .into(),
             );
         }
-        if let Some(background) = &self.background {
-            parts.push(self.background_groups(background));
-        }
+        parts.push(self.background_groups());
         if let Some(appearance) = &self.appearance {
             parts.push(Self::shell_group(appearance));
         }
@@ -1232,10 +1226,7 @@ impl Page for Appearance {
 
     fn dialog(&self, ui: &Ui) -> Option<View<Shown>> {
         let current = match self.choosing_color? {
-            Chosen::Background => self
-                .background
-                .as_ref()
-                .and_then(|background| parse_hex(&background.string("primary-color"))),
+            Chosen::Background => parse_hex(&config::get::<groups::Wallpaper>().color),
             Chosen::Border { key, end } => self.appearance.as_ref().and_then(|appearance| {
                 let (start, finish, _) = gradient(appearance, key);
                 parse_hex(if end { &finish } else { &start })

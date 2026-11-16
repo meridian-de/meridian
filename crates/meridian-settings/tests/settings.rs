@@ -470,7 +470,6 @@ mod appearance {
     // After the nine named accents.
     const WALLPAPER_ACCENT: i32 = ACCENT_X + 9 * ACCENT_STEP;
     const INTERFACE: &str = "org.gnome.desktop.interface";
-    const BACKGROUND: &str = "org.gnome.desktop.background";
     const APPEARANCE: &str = "org.meridian.appearance";
     // The first line of tiles, three across, Add Picture first, and in the
     // first wallpaper's tile its upper left and lower right, and the button
@@ -586,8 +585,22 @@ mod appearance {
             .all(|(&have, want)| have.abs_diff(want) <= 12)
     }
 
-    fn quoted(uri: &str) -> String {
-        format!("'{uri}'")
+    fn pictures(session: &Session) -> (String, String) {
+        let wallpaper = session.config().get::<groups::Wallpaper>();
+        (wallpaper.picture, wallpaper.dark_picture)
+    }
+
+    fn wait_pictures(settings: &Settings, what: &str, set: impl Fn((String, String)) -> bool) {
+        wait_until(what, || set(pictures(&settings.session)));
+    }
+
+    fn set_pictures(session: &Session, light: &str, dark: &str) {
+        (session.config())
+            .update::<groups::Wallpaper>(|wallpaper| {
+                light.clone_into(&mut wallpaper.picture);
+                dark.clone_into(&mut wallpaper.dark_picture);
+            })
+            .expect("the wallpaper written");
     }
 
     #[test]
@@ -670,8 +683,9 @@ mod appearance {
                 && close_to(settings.pixel(LOWER_RIGHT.0, LOWER_RIGHT.1), BLUE)
         });
         settings.click(TILE_X[1], TILES_Y);
-        settings.wait_value(BACKGROUND, "picture-uri", &quoted(day));
-        assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), quoted(night));
+        wait_pictures(&settings, "the pair set", |(light, dark)| {
+            light == *day && dark == *night
+        });
     }
 
     #[test]
@@ -687,15 +701,16 @@ mod appearance {
             close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
         });
         settings.click(TILE_X[1], TILES_Y);
-        settings.wait_value(BACKGROUND, "picture-uri", &quoted(day));
+        wait_pictures(&settings, "the pair set", |(light, _)| light == *day);
         settings.click(PICTURE_DIFFERS.0, PICTURE_DIFFERS.1);
         settings.click(DARK_PICTURE.0, DARK_PICTURE.1);
         settings.click(TILE_X[2], TILES_Y);
-        settings.wait_value(BACKGROUND, "picture-uri-dark", &quoted(plain));
-        assert_eq!(settings.get(BACKGROUND, "picture-uri"), quoted(day));
+        wait_pictures(&settings, "a dark picture of its own", |(light, dark)| {
+            light == *day && dark == *plain
+        });
         // The light style is in use, and its picture is half of the pair.
         settings.click(PICTURE_DIFFERS.0, PICTURE_DIFFERS.1);
-        settings.wait_value(BACKGROUND, "picture-uri-dark", &quoted(night));
+        wait_pictures(&settings, "the pair's night", |(_, dark)| dark == *night);
     }
 
     #[test]
@@ -708,12 +723,12 @@ mod appearance {
         .at(Page::Appearance);
         let (_, _, plain) = wallpapers.get().unwrap();
         let other = picture(&settings.session.directory().join("other.png"), YELLOW);
-        settings.set(BACKGROUND, "picture-uri", &other);
+        set_pictures(&settings.session, &other, "");
         wait_until("a tile of its own", || {
             close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
         });
         settings.click(TILE_X[0], SECOND_TILES_Y);
-        settings.wait_value(BACKGROUND, "picture-uri", &quoted(plain));
+        wait_pictures(&settings, "the plain picture", |(light, _)| light == *plain);
         wait_until("its tile to go", || {
             close_to(settings.pixel(UPPER_LEFT.0, UPPER_LEFT.1), RED)
         });
@@ -821,11 +836,8 @@ mod appearance {
             .session
             .directory()
             .join("data/backgrounds/holiday.png");
-        settings.wait_value(
-            BACKGROUND,
-            "picture-uri",
-            &format!("'file://{}'", copy.display()),
-        );
+        let copied = format!("file://{}", copy.display());
+        wait_pictures(&settings, "the copy set", |(light, _)| light == copied);
         assert!(copy.exists());
         wait_until("its tile", || {
             close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
@@ -842,11 +854,8 @@ mod appearance {
         settings.click(TILE_X[0], TILES_Y);
         choose(&portal, &[&first, &second]);
         let added = settings.session.directory().join("data/backgrounds");
-        settings.wait_value(
-            BACKGROUND,
-            "picture-uri",
-            &format!("'file://{}'", added.join("first.png").display()),
-        );
+        let first = format!("file://{}", added.join("first.png").display());
+        wait_pictures(&settings, "the first set", |(light, _)| light == first);
         assert!(added.join("second.png").exists());
         // The latest first.
         wait_until("their tiles", || {
@@ -864,15 +873,16 @@ mod appearance {
         command.args(["--set-wallpaper", &chosen.display().to_string()]);
         assert!(command.status().unwrap().success());
         let copy = format!(
-            "'file://{}'",
+            "file://{}",
             settings
                 .session
                 .directory()
                 .join("data/backgrounds/holiday.png")
                 .display()
         );
-        settings.wait_value(BACKGROUND, "picture-uri", &copy);
-        assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), copy);
+        wait_pictures(&settings, "the copy set", |(light, dark)| {
+            light == copy && dark == copy
+        });
         wait_until("its tile", || {
             close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW)
         });
@@ -887,13 +897,10 @@ mod appearance {
         command.env("XDG_DATA_DIRS", system_data(&session));
         command.args(["--set-wallpaper", &chosen.display().to_string()]);
         assert!(command.status().unwrap().success());
-        let mut get = session.command("gsettings");
-        get.args(["get", BACKGROUND, "picture-uri"]);
-        let set = String::from_utf8(get.output().unwrap().stdout).unwrap();
         assert_eq!(
-            set.trim(),
+            pictures(&session).0,
             format!(
-                "'file://{}'",
+                "file://{}",
                 session
                     .directory()
                     .join("data/backgrounds/holiday.png")
@@ -912,29 +919,26 @@ mod appearance {
         let settings = Settings::prepared(builder(), |session| {
             let path = session.directory().join("data/backgrounds/mine.png");
             let uri = picture(&path, YELLOW);
-            for key in ["picture-uri", "picture-uri-dark"] {
-                let mut command = session.command("gsettings");
-                command.args(["set", BACKGROUND, key, &uri]);
-                assert!(command.status().unwrap().success());
-            }
+            set_pictures(session, &uri, &uri);
             let _ = added.set(path);
         })
         .tall(TALL_HEIGHT)
         .at(Page::Appearance);
         let path = added.get().unwrap();
-        let mine = quoted(&format!("file://{}", path.display()));
+        let mine = format!("file://{}", path.display());
         let tile = || close_to(settings.pixel(TILE_X[1], TILES_Y), YELLOW);
         wait_until("its tile", tile);
         settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
         // The pictures the system sets take its place.
         wait_until("another picture set", || {
-            settings.get(BACKGROUND, "picture-uri") != mine
+            pictures(&settings.session).0 != mine
         });
         wait_until("its tile to go", || !tile());
         assert!(path.exists(), "deleted while it can be brought back");
         settings.click(UNDO.0, UNDO.1);
-        settings.wait_value(BACKGROUND, "picture-uri", &mine);
-        assert_eq!(settings.get(BACKGROUND, "picture-uri-dark"), mine);
+        wait_pictures(&settings, "it set again", |(light, dark)| {
+            light == mine && dark == mine
+        });
         wait_until("its tile back", tile);
         settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
         wait_until("its tile to go again", || !tile());
@@ -974,8 +978,7 @@ mod appearance {
                 && close_to(settings.pixel(TILE_X[1], TILES_Y), GREY)
         });
         // Set, the one left out takes the last place shown.
-        settings.set(BACKGROUND, "picture-uri", plain);
-        settings.set(BACKGROUND, "picture-uri-dark", plain);
+        set_pictures(&settings.session, plain, plain);
         wait_until("the picture set in sight", || {
             close_to(settings.pixel(TILE_X[2], SECOND_TILES_Y), GREEN)
         });
@@ -1005,11 +1008,7 @@ mod appearance {
             let elsewhere = session.directory().join("elsewhere");
             let day = picture(&elsewhere.join("day.png"), YELLOW);
             let night = picture(&elsewhere.join("night.png"), GREEN);
-            for (key, uri) in [("picture-uri", &day), ("picture-uri-dark", &night)] {
-                let mut command = session.command("gsettings");
-                command.args(["set", BACKGROUND, key, uri]);
-                assert!(command.status().unwrap().success());
-            }
+            set_pictures(session, &day, &night);
             let _ = set.set(day);
         })
         .at(Page::Appearance);
@@ -1025,11 +1024,10 @@ mod appearance {
         scroll(3.0);
         settings.click(PINNED_DARK.0, PINNED_DARK.1);
         settings.click(SCROLLED_PAIR.0, SCROLLED_PAIR.1);
-        settings.wait_value(BACKGROUND, "picture-uri-dark", &quoted(night));
-        assert_eq!(
-            settings.get(BACKGROUND, "picture-uri"),
-            quoted(set.get().unwrap())
-        );
+        let day = set.get().unwrap();
+        wait_pictures(&settings, "the pair's night", |(light, dark)| {
+            light == *day && dark == *night
+        });
     }
 
     #[test]
@@ -1039,11 +1037,7 @@ mod appearance {
             let folder = session.directory().join("data/backgrounds");
             let day = picture(&folder.join("day.png"), YELLOW);
             let night = picture(&folder.join("night.png"), GREEN);
-            for (key, uri) in [("picture-uri", &day), ("picture-uri-dark", &night)] {
-                let mut command = session.command("gsettings");
-                command.args(["set", BACKGROUND, key, uri]);
-                assert!(command.status().unwrap().success());
-            }
+            set_pictures(session, &day, &night);
             let _ = pictures.set(day);
         })
         .tall(TALL_HEIGHT)
@@ -1056,9 +1050,10 @@ mod appearance {
         let [red, _, blue] = settings.pixel(PICTURE_DIFFERS.0 - 12, PICTURE_DIFFERS.1);
         assert!(blue > 180 && red < 120, "the switch is off");
         settings.click(REMOVE_PICTURE.0, REMOVE_PICTURE.1);
-        let day = quoted(pictures.get().unwrap());
-        settings.wait_value(BACKGROUND, "picture-uri-dark", &day);
-        assert_eq!(settings.get(BACKGROUND, "picture-uri"), day);
+        let day = pictures.get().unwrap();
+        wait_pictures(&settings, "the day's for both", |(light, dark)| {
+            light == *day && dark == *day
+        });
     }
 
     #[test]
@@ -1067,11 +1062,7 @@ mod appearance {
             let folder = session.directory().join("elsewhere");
             let day = picture(&folder.join("day.png"), YELLOW);
             let night = picture(&folder.join("night.png"), GREEN);
-            for (key, uri) in [("picture-uri", &day), ("picture-uri-dark", &night)] {
-                let mut command = session.command("gsettings");
-                command.args(["set", BACKGROUND, key, uri]);
-                assert!(command.status().unwrap().success());
-            }
+            set_pictures(session, &day, &night);
         })
         .tall(TALL_HEIGHT)
         .at(Page::Appearance);

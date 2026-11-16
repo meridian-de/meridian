@@ -1927,3 +1927,83 @@ pub struct AppShortcut {
     pub description: String,
     pub accelerator: String,
 }
+
+/// The desktop's wallpaper: a picture for each style, over colors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Wallpaper {
+    /// The picture shown, by its URI; empty for none, the colors alone.
+    pub picture: String,
+    /// The picture shown with the dark style, by its URI; empty for the
+    /// same as the light style's.
+    pub dark_picture: String,
+    /// How a picture is laid on a display.
+    pub placement: Placement,
+    /// What shows around a picture that does not cover a display, or in
+    /// place of one, as "#rrggbb".
+    pub color: String,
+    /// Where the colors are shaded, the color this one meets.
+    pub second_color: String,
+    pub shading: Shading,
+}
+
+impl Wallpaper {
+    /// Shows `light` with the light style and `dark` with the dark one; a
+    /// picture shown where none was laid is laid zoomed.
+    pub fn show(&mut self, light: &str, dark: &str) {
+        light.clone_into(&mut self.picture);
+        dark.clone_into(&mut self.dark_picture);
+        if !light.is_empty() && self.placement == Placement::None {
+            self.placement = Placement::Zoomed;
+        }
+    }
+}
+
+impl Default for Wallpaper {
+    fn default() -> Self {
+        Self {
+            picture: String::new(),
+            dark_picture: String::new(),
+            placement: Placement::Zoomed,
+            color: "#023c88".to_owned(),
+            second_color: "#5789ca".to_owned(),
+            shading: Shading::Solid,
+        }
+    }
+}
+
+impl Group for Wallpaper {
+    const NAME: &'static str = "wallpaper";
+}
+
+/// How a wallpaper's picture is laid on a display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Placement {
+    /// Not shown.
+    None,
+    /// Repeated from the top left.
+    Tiled,
+    /// At its own size, in the middle.
+    Centered,
+    /// As large as fits whole.
+    Scaled,
+    /// Filling the display, out of proportion.
+    Stretched,
+    /// Filling the display, cropped.
+    Zoomed,
+    /// Filling the whole layout, cropped, each display showing its part.
+    Spanned,
+}
+
+/// How a wallpaper's colors meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Shading {
+    /// The first color alone.
+    Solid,
+    /// From the first color on the left to the second on the right.
+    Horizontal,
+    /// From the first color at the top to the second at the bottom.
+    Vertical,
+}

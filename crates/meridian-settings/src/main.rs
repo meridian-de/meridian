@@ -108,14 +108,6 @@ fn shown(arguments: &[String]) -> Vec<Message> {
 }
 
 fn set_wallpaper(picture: &gio::File) -> glib::ExitCode {
-    const BACKGROUND: &str = "org.gnome.desktop.background";
-    if gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup(BACKGROUND, true))
-        .is_none()
-    {
-        eprintln!("no background settings are installed");
-        return glib::ExitCode::FAILURE;
-    }
     let kept = picture
         .path()
         .ok_or_else(|| std::io::Error::other("not a local file"))
@@ -123,9 +115,16 @@ fn set_wallpaper(picture: &gio::File) -> glib::ExitCode {
     match kept {
         Ok(copy) => {
             let uri = gio::File::for_path(copy).uri();
-            wallpapers::set(&gio::Settings::new(BACKGROUND), &uri, &uri);
-            gio::Settings::sync();
-            glib::ExitCode::SUCCESS
+            let shown = config::store().update::<meridian_config::groups::Wallpaper>(|wallpaper| {
+                wallpaper.show(&uri, &uri);
+            });
+            match shown {
+                Ok(_) => glib::ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("cannot set {} as the wallpaper: {error}", picture.uri());
+                    glib::ExitCode::FAILURE
+                }
+            }
         }
         Err(error) => {
             eprintln!("cannot set {} as the wallpaper: {error}", picture.uri());

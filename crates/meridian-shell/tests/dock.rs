@@ -5602,7 +5602,9 @@ fn a_transparent_dock_s_line_is_dark_over_light_and_light_over_dark() {
             .iter()
             .any(|pixel| pixel.iter().all(|&channel| channel < 0xD0 - 20))
     });
-    dock.gsettings("org.gnome.desktop.background", "primary-color", "#000000");
+    (dock.session.config())
+        .update::<groups::Wallpaper>(|wallpaper| "#000000".clone_into(&mut wallpaper.color))
+        .expect("the wallpaper written");
     wait_until("a light line on the black wallpaper", || {
         line()
             .iter()

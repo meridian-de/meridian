@@ -60,14 +60,15 @@ fn the_accent_is_taken_from_the_wallpaper() {
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(&rgb.repeat(96 * 32)).unwrap();
         writer.finish().unwrap();
-        format!("'{}'", gio::File::for_path(&path).uri())
+        gio::File::for_path(&path).uri().to_string()
     };
     let (green, red) = (
         picture("green.png", [40, 160, 50]),
         picture("red.png", [200, 40, 40]),
     );
-    shell.set("org.gnome.desktop.background", "picture-uri-dark", &red);
-    shell.set("org.gnome.desktop.background", "picture-uri", &green);
+    (shell.session.config())
+        .update::<meridian_config::groups::Wallpaper>(|wallpaper| wallpaper.show(&green, &red))
+        .expect("the wallpaper written");
     let named = |hex: &str| {
         let color = meridian_accent::parse(hex).unwrap();
         meridian_accent::NAMED[meridian_accent::nearest_named(color)].name

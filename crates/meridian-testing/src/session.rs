@@ -27,10 +27,6 @@ const WORDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/words");
 /// Settings a session starts with unless a test says otherwise: the look as
 /// it is drawn, still, nothing blinking, and a flat backdrop.
 const SETTINGS: &[(&str, &str, &str)] = &[
-    ("org/gnome/desktop/background", "picture-options", "'none'"),
-    ("org/gnome/desktop/background", "picture-uri", "''"),
-    ("org/gnome/desktop/background", "picture-uri-dark", "''"),
-    ("org/gnome/desktop/background", "primary-color", "'#d0d0d0'"),
     ("org/gnome/desktop/interface", "enable-animations", "false"),
     ("org/gnome/desktop/interface", "color-scheme", "'default'"),
     ("org/gnome/desktop/interface", "cursor-blink", "false"),
@@ -182,6 +178,13 @@ impl SessionBuilder {
                 config = config.on(device);
             }
         }
+        // A flat backdrop.
+        config
+            .update(|wallpaper: &mut meridian_config::groups::Wallpaper| {
+                wallpaper.placement = meridian_config::groups::Placement::None;
+                "#d0d0d0".clone_into(&mut wallpaper.color);
+            })
+            .expect("the wallpaper written");
         for configure in self.configs {
             configure(&config);
         }

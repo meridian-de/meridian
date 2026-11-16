@@ -1572,14 +1572,9 @@ fn a_transparent_bar_is_drawn_dark_over_light_and_light_over_dark() {
         let (low, high) = extremes();
         low < 60 && high < 230
     });
-    let mut command = panel.session.command("gsettings");
-    command.args([
-        "set",
-        "org.gnome.desktop.background",
-        "primary-color",
-        "#000000",
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    (panel.session.config())
+        .update::<groups::Wallpaper>(|wallpaper| "#000000".clone_into(&mut wallpaper.color))
+        .expect("the wallpaper written");
     wait_until("white text on the black wallpaper", || {
         let (low, high) = extremes();
         low < 20 && high > 235

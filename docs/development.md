@@ -81,15 +81,10 @@ backdrop, and nothing moving or blinking, so pictures come out the same.
     cargo build -p meridian
     export PATH=$PWD/target/debug:$PATH
     dir=$(mktemp -d /tmp/mh-XXX)
-    mkdir -p "$dir"/config/glib-2.0/settings "$dir"/cache "$dir"/state "$dir"/data "$dir"/schemas
+    mkdir -p "$dir"/config/glib-2.0/settings "$dir"/config/meridian "$dir"/cache "$dir"/state "$dir"/data "$dir"/schemas
     glib-compile-schemas --targetdir "$dir/schemas" data
+    printf 'placement = "none"\ncolor = "#d0d0d0"\n' > "$dir/config/meridian/wallpaper.toml"
     cat > "$dir/config/glib-2.0/settings/keyfile" <<EOF
-    [org/gnome/desktop/background]
-    picture-options='none'
-    picture-uri=''
-    picture-uri-dark=''
-    primary-color='#d0d0d0'
-
     [org/gnome/desktop/interface]
     enable-animations=false
     color-scheme='default'

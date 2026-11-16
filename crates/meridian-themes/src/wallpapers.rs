@@ -159,25 +159,6 @@ pub fn add(path: &Path) -> std::io::Result<PathBuf> {
     std::fs::copy(path, &copy).map(|_| copy)
 }
 
-/// Sets the light and the dark picture on `change` as one change, so that
-/// no one sees the light picture paired with the dark one before; a picture
-/// is shown zoomed when none was. `change` is left holding changes back.
-pub fn set(change: &gio::Settings, light: &str, dark: &str) {
-    change.delay();
-    keep(change, "picture-uri", light);
-    keep(change, "picture-uri-dark", dark);
-    if !light.is_empty() && change.string("picture-options") == "none" {
-        keep(change, "picture-options", "zoom");
-    }
-    change.apply();
-}
-
-fn keep(change: &gio::Settings, key: &str, value: &str) {
-    if let Err(error) = change.set_string(key, value) {
-        tracing::warn!("cannot set the wallpaper's {key} to {value}: {error}");
-    }
-}
-
 /// A name in the added folder for a copy of `path`, which is its own name
 /// unless a picture has it already.
 pub fn copy_name(path: &Path) -> PathBuf {

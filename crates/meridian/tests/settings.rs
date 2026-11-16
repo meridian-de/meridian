@@ -44,6 +44,13 @@ impl Keyfile {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("keyfile");
         let config = meridian_config::Store::at(directory.path());
+        // No picture over the color, whatever the system's default is.
+        config
+            .update::<meridian_config::groups::Wallpaper>(|wallpaper| {
+                wallpaper.placement = meridian_config::groups::Placement::None;
+                "#d0d0d0".clone_into(&mut wallpaper.color);
+            })
+            .unwrap();
         let keyfile = Self {
             _directory: directory,
             path,
@@ -54,18 +61,8 @@ impl Keyfile {
     }
 
     fn write(&self, groups: &[(&str, &[(&str, &str)])]) {
-        const BACKGROUND: &str = "org/gnome/desktop/background";
-        // No picture over the color, whatever the system's default is.
-        let background: (&str, &[(&str, &str)]) = (
-            BACKGROUND,
-            &[
-                ("primary-color", "'#d0d0d0'"),
-                ("picture-options", "'none'"),
-            ],
-        );
-        let named = groups.iter().any(|(group, _)| *group == BACKGROUND);
         let mut text = String::new();
-        for (group, keys) in groups.iter().chain((!named).then_some(&background)) {
+        for (group, keys) in groups {
             writeln!(text, "[{group}]").unwrap();
             for (key, value) in *keys {
                 writeln!(text, "{key}={value}").unwrap();
@@ -95,13 +92,12 @@ fn gone(session: &Session, id: meridian::WindowId) -> bool {
 
 #[test]
 fn the_background_is_the_session_s_colour() {
-    let keyfile = Keyfile::new(&[(
-        "org/gnome/desktop/background",
-        &[
-            ("primary-color", "'#305070'"),
-            ("picture-options", "'none'"),
-        ],
-    )]);
+    let keyfile = Keyfile::new(&[]);
+    (keyfile.config)
+        .update::<meridian_config::groups::Wallpaper>(|wallpaper| {
+            "#305070".clone_into(&mut wallpaper.color);
+        })
+        .unwrap();
     let session = keyfile.session();
     wait_until(
         || session.screenshot().pixel(10, 10) == [0x30, 0x50, 0x70],
@@ -372,15 +368,14 @@ fn the_wallpaper_is_the_session_s() {
     let directory = tempfile::tempdir().unwrap();
     let picture = directory.path().join("red.png");
     support::write_png(&picture, 20, 10, |_, _| [0xFF, 0x00, 0x00, 0xFF]);
-    let uri = format!("'file://{}'", picture.display());
-    let keyfile = Keyfile::new(&[(
-        "org/gnome/desktop/background",
-        &[
-            ("primary-color", "'#102030'"),
-            ("picture-uri", &uri),
-            ("picture-options", "'centered'"),
-        ],
-    )]);
+    let keyfile = Keyfile::new(&[]);
+    (keyfile.config)
+        .update::<meridian_config::groups::Wallpaper>(|wallpaper| {
+            "#102030".clone_into(&mut wallpaper.color);
+            wallpaper.picture = format!("file://{}", picture.display());
+            wallpaper.placement = meridian_config::groups::Placement::Centered;
+        })
+        .unwrap();
     let session = keyfile.session();
     let (width, height) = session.size;
     wait_until(

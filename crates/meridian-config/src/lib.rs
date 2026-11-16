@@ -348,6 +348,14 @@ impl Store {
         fs::remove_file(&path).map_err(io_error(&path))
     }
 
+    /// Group `G` as it is without a person's settings: the code's
+    /// defaults with the administrator's over them.
+    pub fn defaulted<G: Group>(&self) -> G {
+        Value::Table(self.defaults::<G>())
+            .try_into()
+            .unwrap_or_else(|_| G::default_on(self.device))
+    }
+
     pub(crate) fn defaults<G: Group>(&self) -> Table {
         let mut defaults = table_of(&G::default_on(self.device));
         if let Some(layer) =

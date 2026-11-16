@@ -24,7 +24,7 @@ use std::{
 };
 
 use glib::{prelude::*, variant::Handle};
-use meridian_config::groups::{DeviceType, Power, Privacy};
+use meridian_config::groups::{self, DeviceType, Power, Privacy};
 use meridian_dm::pin::{self, Pins};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Locker, Locking, PATIENCE, Reply, Request, Service, Session,
@@ -1420,11 +1420,9 @@ fn the_lock_shows_the_wallpaper_frosted() {
     }
     .write_png(&path)
     .unwrap();
-    let uri = format!("'file://{}'", path.display());
+    let uri = format!("file://{}", path.display());
     let Some(locking) = Setup::start(
-        Session::builder()
-            .setting("org/gnome/desktop/background", "picture-uri", &uri)
-            .setting("org/gnome/desktop/background", "picture-options", "'zoom'"),
+        Session::builder().config::<groups::Wallpaper>(move |wallpaper| wallpaper.show(&uri, "")),
     ) else {
         return;
     };
@@ -1464,15 +1462,13 @@ fn the_wallpaper_follows_the_style_as_it_changes() {
         }
         .write_png(&path)
         .unwrap();
-        format!("'file://{}'", path.display())
+        format!("file://{}", path.display())
     };
     let light = solid("lock-light.png", [40, 200, 60, 255]);
     let dark = solid("lock-dark.png", [200, 40, 60, 255]);
     let Some(locking) = Setup::start(
         Session::builder()
-            .setting("org/gnome/desktop/background", "picture-uri", &light)
-            .setting("org/gnome/desktop/background", "picture-uri-dark", &dark)
-            .setting("org/gnome/desktop/background", "picture-options", "'zoom'"),
+            .config::<groups::Wallpaper>(move |wallpaper| wallpaper.show(&light, &dark)),
     ) else {
         return;
     };

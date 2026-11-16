@@ -21,7 +21,7 @@ use tracing::warn;
 
 use super::{
     BorderGradient, ButtonLayout, Desktop, Hinting, Input, KeyRepeat, KeyboardLayout,
-    MinimizeEffect, Placement, Shading, WindowBorder, WorkspaceCount, parse_color,
+    MinimizeEffect, WindowBorder, WorkspaceCount, parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
     style,
 };
@@ -32,7 +32,6 @@ use crate::{
 
 const WM: &str = "org.gnome.desktop.wm.preferences";
 const INTERFACE: &str = "org.gnome.desktop.interface";
-const BACKGROUND: &str = "org.gnome.desktop.background";
 const A11Y: &str = "org.gnome.desktop.a11y.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
 
@@ -175,7 +174,6 @@ struct Store {
     wm: Option<gio::Settings>,
     interface: Option<gio::Settings>,
     a11y: Option<gio::Settings>,
-    background: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
     config: Option<meridian_config::Store>,
 }
@@ -227,17 +225,6 @@ impl Store {
                 ],
             ),
             a11y: open(A11Y, &["reduced-motion"]),
-            background: open(
-                BACKGROUND,
-                &[
-                    "primary-color",
-                    "secondary-color",
-                    "color-shading-type",
-                    "picture-uri",
-                    "picture-uri-dark",
-                    "picture-options",
-                ],
-            ),
             appearance: open(
                 APPEARANCE,
                 &[
@@ -261,15 +248,9 @@ impl Store {
     }
 
     fn connect_changed(&self, changed: impl Fn() + Clone + 'static) -> Option<glib::Source> {
-        for settings in [
-            &self.wm,
-            &self.interface,
-            &self.a11y,
-            &self.background,
-            &self.appearance,
-        ]
-        .into_iter()
-        .flatten()
+        for settings in [&self.wm, &self.interface, &self.a11y, &self.appearance]
+            .into_iter()
+            .flatten()
         {
             let changed = changed.clone();
             settings.connect_changed(None, move |_, _| changed());
@@ -342,15 +323,8 @@ impl Store {
         if let Some(a11y) = &self.a11y {
             desktop.animations.reduced = reduces_motion(&a11y.value("reduced-motion"));
         }
-        if let Some(background) = &self.background {
-            let wallpaper = &mut look.wallpaper;
-            let color = |key: &str| parse_color(&background.string(key));
-            wallpaper.primary = color("primary-color").unwrap_or(wallpaper.primary);
-            wallpaper.secondary = color("secondary-color").unwrap_or(wallpaper.secondary);
-            wallpaper.shading = Shading::parse(&background.string("color-shading-type"));
-            wallpaper.picture = background.string("picture-uri").into();
-            wallpaper.dark_picture = background.string("picture-uri-dark").into();
-            wallpaper.placement = Placement::parse(&background.string("picture-options"));
+        if let Some(config) = &self.config {
+            read_wallpaper(&mut look.wallpaper, config.get());
         }
         if let Some(appearance) = &self.appearance {
             desktop.animations.speed = appearance.double("animation-speed");
@@ -453,6 +427,15 @@ impl Store {
                 .map(|custom| (custom.command, custom.accelerator)),
         ));
     }
+}
+
+fn read_wallpaper(wallpaper: &mut super::Wallpaper, set: meridian_config::groups::Wallpaper) {
+    wallpaper.primary = parse_color(&set.color).unwrap_or(wallpaper.primary);
+    wallpaper.secondary = parse_color(&set.second_color).unwrap_or(wallpaper.secondary);
+    wallpaper.shading = set.shading;
+    wallpaper.picture = set.picture;
+    wallpaper.dark_picture = set.dark_picture;
+    wallpaper.placement = set.placement;
 }
 
 fn read_windows(behaviour: &mut super::Behaviour, windows: &meridian_config::groups::Windows) {

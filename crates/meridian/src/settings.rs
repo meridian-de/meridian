@@ -21,6 +21,7 @@ use std::time::Duration;
 
 pub use crate::render::text::Hinting;
 use meridian_config::groups::PowerButton;
+pub use meridian_config::groups::{Placement, Shading};
 use meridian_text::Font;
 
 use crate::{animation::Spring, render::canvas::model::Pace};
@@ -370,61 +371,6 @@ impl Wallpaper {
             && self.secondary == other.secondary
             && self.shading == other.shading
             && self.placement == other.placement
-    }
-}
-
-/// How the colors of a wallpaper meet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shading {
-    Solid,
-    /// From the primary color on the left to the secondary on the right.
-    Horizontal,
-    /// From the primary color at the top to the secondary at the bottom.
-    Vertical,
-}
-
-impl Shading {
-    /// From the session's `color-shading-type`.
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "horizontal" => Self::Horizontal,
-            "vertical" => Self::Vertical,
-            _ => Self::Solid,
-        }
-    }
-}
-
-/// How a wallpaper's picture is laid on an output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Placement {
-    /// Not shown.
-    None,
-    /// Repeated from the top left.
-    Tiled,
-    /// At its own size, in the middle.
-    Centered,
-    /// As large as fits whole.
-    Scaled,
-    /// Filling the output, out of proportion.
-    Stretched,
-    /// Filling the output, cropped.
-    Zoomed,
-    /// Filling the whole layout, cropped, each output showing its part.
-    Spanned,
-}
-
-impl Placement {
-    /// From the session's `picture-options`.
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "none" => Self::None,
-            "wallpaper" => Self::Tiled,
-            "centered" => Self::Centered,
-            "scaled" => Self::Scaled,
-            "stretched" => Self::Stretched,
-            "spanned" => Self::Spanned,
-            _ => Self::Zoomed,
-        }
     }
 }
 

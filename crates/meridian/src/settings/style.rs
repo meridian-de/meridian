@@ -14,7 +14,6 @@ use crate::control::{
 
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
-const BACKGROUND: &str = "org.gnome.desktop.background";
 
 const COLOR_SCHEME: &str = "color-scheme";
 const ACCENT_FROM_WALLPAPER: &str = "accent-from-wallpaper";
@@ -127,11 +126,8 @@ impl Keys {
     }
 
     fn pictures(&self) -> Result<(String, String), String> {
-        let background = self.settings(BACKGROUND, &["picture-uri", "picture-uri-dark"])?;
-        Ok((
-            background.string("picture-uri").into(),
-            background.string("picture-uri-dark").into(),
-        ))
+        let wallpaper = self.config()?.get::<meridian_config::groups::Wallpaper>();
+        Ok((wallpaper.picture, wallpaper.dark_picture))
     }
 
     fn in_use(&self) -> Result<StyleInUse, String> {
@@ -287,9 +283,12 @@ impl Keys {
             Some(StyleSide::Light) => (light, kept_dark),
             Some(StyleSide::Dark) => (kept_light, dark),
         })?;
-        let change = self.settings(BACKGROUND, &["picture-uri", "picture-uri-dark"])?;
-        meridian_themes::set(&change, &light, &dark);
-        Ok(())
+        self.config()?
+            .update::<meridian_config::groups::Wallpaper>(|wallpaper| {
+                wallpaper.show(&light, &dark);
+            })
+            .map(drop)
+            .map_err(|error| format!("cannot set the wallpaper: {error}"))
     }
 }
 

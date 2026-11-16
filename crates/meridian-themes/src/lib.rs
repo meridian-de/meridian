@@ -5,4 +5,4 @@ mod themes;
 mod wallpapers;
 
 pub use themes::{Theme, cursor_themes, folders, gtk_themes, icon_themes, sound_themes};
-pub use wallpapers::{Wallpaper, add, added, added_folder, copy_name, installed, set};
+pub use wallpapers::{Wallpaper, add, added, added_folder, copy_name, installed};

@@ -179,7 +179,8 @@ shortcuts, and the shortcuts apps were allowed), `sound` (the volume keys' step 
 than 100%, the sound theme, whether alerts and apps' bells are heard, how
 loud the desktop's sounds are, vibration), `stream` (asking
 before each stream, live previews, the PC streamed from last),
-`window-rules` (see [windows](windows.md#window-rules)), `windows`
+`wallpaper` (each style's picture, how it is laid, and the colours around
+it), `window-rules` (see [windows](windows.md#window-rules)), `windows`
 (how windows are moved, tiled and opened, the room kept between and around
 them, snap layouts, the hot corner and what the overview hides) and
 `workspaces` (dynamic workspaces and their number).

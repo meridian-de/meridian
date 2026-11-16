@@ -89,7 +89,6 @@ impl Locker {
                 display,
                 sender,
                 settings_if_installed("org.gnome.desktop.interface"),
-                settings_if_installed("org.gnome.desktop.background"),
                 handlers,
             )
         });
