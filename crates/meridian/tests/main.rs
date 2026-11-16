@@ -53,6 +53,7 @@ mod scratchpad;
 mod screen_time;
 mod session;
 mod settings;
+mod settings_command;
 mod show_desktop;
 mod spawner;
 mod stream_session;

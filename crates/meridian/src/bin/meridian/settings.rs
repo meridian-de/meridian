@@ -58,7 +58,7 @@ fn groups() -> Vec<CompletionCandidate> {
 }
 
 pub fn run(command: &SettingsCommand) -> ExitCode {
-    let store = Store::desktop();
+    let store = Store::desktop().on(meridian_device::current());
     match run_on(&store, &command.verb) {
         Ok(printed) => {
             print!("{printed}");
