@@ -680,3 +680,21 @@ fn the_watcher_tells_state_written() {
         .expect("written");
     assert_eq!(watcher.changed(), [Toggles::NAME]);
 }
+
+#[test]
+fn a_phone_blanks_sooner_and_a_handheld_locks_later() {
+    use crate::groups::{Power, Privacy};
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::at(folder.path());
+    let on = |device| store.clone().on(device);
+    assert_eq!(
+        on(super::Device::Phone).get::<Power>().blank_screen_delay,
+        30
+    );
+    assert_eq!(
+        on(super::Device::Tablet).get::<Power>().blank_screen_delay,
+        300
+    );
+    assert_eq!(on(super::Device::Tablet).get::<Privacy>().lock_delay, 5);
+    assert_eq!(on(super::Device::Laptop).get::<Privacy>().lock_delay, 0);
+}

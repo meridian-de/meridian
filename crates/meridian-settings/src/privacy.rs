@@ -17,10 +17,7 @@ use meridian_toolkit::{
 use crate::{
     config,
     passwords::{self, Passwords, Read},
-    rows::{
-        Choice, app_name_and_icon, choices, describe_seconds, group, installed_settings,
-        row_button, switch,
-    },
+    rows::{app_name_and_icon, describe_seconds, group, row_button},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -109,7 +106,6 @@ enum Asking {
 }
 
 struct Privacy {
-    screensaver: Option<gio::Settings>,
     store: Option<Rc<Store>>,
     remembered: Rc<[Granted]>,
     passwords: Option<Rc<Passwords>>,
@@ -153,7 +149,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         told.send(Shown::Privacy(Message::Store(store)));
     });
     Box::new(Privacy {
-        screensaver: installed_settings(sender, "org.gnome.desktop.screensaver"),
         store: None,
         remembered: Rc::from([]),
         passwords: None,
@@ -246,42 +241,30 @@ impl Page for Privacy {
     fn view(&self, _: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         let mut lock = Vec::new();
-        if let Some(screensaver) = &self.screensaver {
-            let enabled = screensaver.boolean("lock-enabled");
-            lock.push(switch(
-                screensaver,
-                "lock-enabled",
-                gettext("Automatic Screen Lock"),
-                gettext("Lock after the screen turns off, and before the computer sleeps"),
-            ));
-            let delays: &[u32] = if meridian_device::current().handheld() {
-                &[0, 5, 15, 30, 60, 120, 300, 1800]
-            } else {
-                &[0, 30, 60, 120, 180, 300, 1800, 3600]
-            };
-            lock.push(
-                choices(
-                    screensaver,
-                    "lock-delay",
-                    gettext("Lock Delay"),
-                    gettext("How long after the screen turns off it locks"),
-                    delays
-                        .iter()
-                        .map(|&delay| {
-                            let label = if delay == 0 {
-                                gettext("Screen Turns Off")
-                            } else {
-                                describe_seconds(&delay.to_variant())
-                            };
-                            Choice::new(delay, label)
-                        })
-                        .collect(),
-                    Some(describe_seconds),
-                )
-                .enabled(enabled)
-                .opacity(if enabled { 1.0 } else { DISABLED }),
-            );
-        }
+        lock.push(config::switch::<Kept>(
+            |kept| &mut kept.automatic_screen_lock,
+            "lock-enabled",
+            gettext("Automatic Screen Lock"),
+            gettext("Lock after the screen turns off, and before the computer sleeps"),
+        ));
+        let delays: &[u32] = if meridian_device::current().handheld() {
+            &[0, 5, 15, 30, 60, 120, 300, 1800]
+        } else {
+            &[0, 30, 60, 120, 180, 300, 1800, 3600]
+        };
+        let delay = config::number_choices::<Kept>(
+            |kept| &mut kept.lock_delay,
+            "lock-delay",
+            gettext("Lock Delay"),
+            gettext("How long after the screen turns off it locks"),
+            delays,
+            lock_delay,
+        );
+        lock.push(if config::get::<Kept>().automatic_screen_lock {
+            delay
+        } else {
+            delay.enabled(false).opacity(DISABLED)
+        });
         lock.push(config::switch::<Kept>(
             |kept| &mut kept.lock_on_switch_away,
             "lock-on-switch-away",
@@ -512,5 +495,13 @@ impl Store {
             .await
             .ok()?
             .get()
+    }
+}
+
+fn lock_delay(seconds: u32) -> String {
+    if seconds == 0 {
+        gettext("Screen Turns Off")
+    } else {
+        describe_seconds(&seconds.to_variant())
     }
 }

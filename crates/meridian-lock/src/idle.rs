@@ -54,7 +54,7 @@ pub struct Idle {
     handle: QueueHandle<Heard>,
     notifier: Option<(ExtIdleNotifierV1, WlSeat)>,
     power: Option<ZwlrOutputPowerManagerV1>,
-    notifications: RefCell<Vec<(Watch, ExtIdleNotificationV1)>>,
+    notifications: RefCell<Vec<(Watch, u32, ExtIdleNotificationV1)>>,
     off: RefCell<Vec<ZwlrOutputPowerV1>>,
     source: RefCell<Option<glib::SourceId>>,
 }
@@ -182,10 +182,16 @@ impl Idle {
     }
 
     /// Tells [`Notice::Idle`] once the session has been idle for
-    /// `milliseconds`; zero stops watching.
+    /// `milliseconds`; zero stops watching. Watched for as long already,
+    /// the count goes on.
     pub fn watch(&self, watch: Watch, milliseconds: u32) {
         let mut notifications = self.notifications.borrow_mut();
-        notifications.retain(|(watched, notification)| {
+        let watched_already =
+            |&(watched, after, _): &(Watch, u32, _)| watched == watch && after == milliseconds;
+        if notifications.iter().any(watched_already) {
+            return;
+        }
+        notifications.retain(|(watched, _, notification)| {
             let kept = *watched != watch;
             if !kept {
                 notification.destroy();
@@ -197,7 +203,7 @@ impl Idle {
         {
             let notification =
                 notifier.get_idle_notification(milliseconds, seat, &self.handle, watch);
-            notifications.push((watch, notification));
+            notifications.push((watch, milliseconds, notification));
         }
         self.flush();
     }
@@ -232,7 +238,7 @@ impl Idle {
 impl Drop for Idle {
     fn drop(&mut self) {
         self.turn_on();
-        for (_, notification) in self.notifications.take() {
+        for (_, _, notification) in self.notifications.take() {
             notification.destroy();
         }
         if let Some(source) = self.source.take() {

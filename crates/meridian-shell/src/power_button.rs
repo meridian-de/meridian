@@ -13,28 +13,21 @@ use meridian_i18n::gettext;
 
 use meridian_config::groups;
 
-use crate::{config, motion, session};
+use crate::{config, session};
 
 const ACTION: &str = "power-button";
 
 pub struct PowerButton {
-    screensaver: Option<gio::Settings>,
     held: RefCell<Option<OwnedFd>>,
 }
 
 impl PowerButton {
     pub fn start(application: &gio::Application) -> Rc<Self> {
         let button = Rc::new(Self {
-            screensaver: motion::settings_if_installed("org.gnome.desktop.screensaver"),
             held: RefCell::default(),
         });
         let action = gio::SimpleAction::new(ACTION, None);
-        let weak = Rc::downgrade(&button);
-        action.connect_activate(move |_, _| {
-            if let Some(button) = weak.upgrade() {
-                button.pressed();
-            }
-        });
+        action.connect_activate(|_, _| Self::pressed());
         application.add_action(&action);
         let weak = Rc::downgrade(&button);
         glib::spawn_future_local(async move {
@@ -56,12 +49,9 @@ impl PowerButton {
         button
     }
 
-    fn pressed(&self) {
+    fn pressed() {
         // As the lock does before the machine sleeps.
-        let lock = self
-            .screensaver
-            .as_ref()
-            .is_none_or(|screensaver| screensaver.boolean("lock-enabled"));
+        let lock = config::get::<groups::Privacy>().automatic_screen_lock;
         if meridian_device::current().handheld() {
             if lock {
                 session::lock();

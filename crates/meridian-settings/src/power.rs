@@ -13,7 +13,7 @@ use meridian_toolkit::{Sender, View, list_row, radio, section, sections, switch_
 
 use crate::{
     config,
-    rows::{Choice, choices, describe_seconds, follow, installed_settings, property_row, switch},
+    rows::{describe_seconds, follow, installed_settings, property_row, switch},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -86,7 +86,6 @@ pub enum Message {
 }
 
 struct Power {
-    session: Option<gio::Settings>,
     interface: Option<gio::Settings>,
     profiles: Option<gio::DBusProxy>,
     offered: Vec<String>,
@@ -102,7 +101,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     follow_on_battery(sender);
     follow_device(sender);
     Box::new(Power {
-        session: installed_settings(sender, "org.gnome.desktop.session"),
         interface: installed_settings(sender, "org.gnome.desktop.interface"),
         profiles: None,
         offered: Vec::new(),
@@ -198,25 +196,23 @@ impl Page for Power {
                     .key("low"),
             );
         }
-        if let Some(session) = &self.session {
-            let delays: &[u32] = if meridian_device::current().handheld() {
-                &[15, 30, 60, 120, 300, 600, 1800, 0]
-            } else {
-                &[60, 120, 180, 240, 300, 480, 600, 720, 900, 0]
-            };
-            groups.push(
-                section(gettext("Screen"))
-                    .rows([choices(
-                        session,
-                        "idle-delay",
-                        gettext("Blank Screen Delay"),
-                        gettext("How long without input before the screen turns off"),
-                        seconds(delays),
-                        Some(describe_seconds),
-                    )])
-                    .key("blank"),
-            );
-        }
+        let blank_delays: &[u32] = if meridian_device::current().handheld() {
+            &[15, 30, 60, 120, 300, 600, 1800, 0]
+        } else {
+            &[60, 120, 180, 240, 300, 480, 600, 720, 900, 0]
+        };
+        groups.push(
+            section(gettext("Screen"))
+                .rows([config::number_choices::<groups::Power>(
+                    |power| &mut power.blank_screen_delay,
+                    "idle-delay",
+                    gettext("Blank Screen Delay"),
+                    gettext("How long without input before the screen turns off"),
+                    blank_delays,
+                    delay,
+                )])
+                .key("blank"),
+        );
         let delays = [300u32, 600, 900, 1200, 1800, 2700, 3600, 0];
         let mut rows = Vec::new();
         if self.battery.is_some() {
@@ -389,20 +385,6 @@ fn delay(seconds: u32) -> String {
     } else {
         describe_seconds(&seconds.to_variant())
     }
-}
-
-fn seconds(delays: &[u32]) -> Vec<Choice> {
-    delays
-        .iter()
-        .map(|&delay| {
-            let label = if delay == 0 {
-                gettext("Never")
-            } else {
-                describe_seconds(&delay.to_variant())
-            };
-            Choice::new(delay, label)
-        })
-        .collect()
 }
 
 fn follow_power_mode(sender: &Sender<Shown>) {

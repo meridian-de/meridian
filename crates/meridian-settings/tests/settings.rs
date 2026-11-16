@@ -4625,11 +4625,11 @@ mod power {
     const SUSPEND_PLUGGED_IN: i32 = 270;
 
     fn settings() -> Settings {
-        let settings = Settings::start(Session::builder().size(1600, 900).setting(
-            "org/gnome/desktop/session",
-            "idle-delay",
-            "uint32 420",
-        ))
+        let settings = Settings::start(
+            Session::builder()
+                .size(1600, 900)
+                .config::<groups::Power>(|power| power.blank_screen_delay = 420),
+        )
         .tall(900);
         settings.open(Page::Power);
         settings
@@ -4638,13 +4638,12 @@ mod power {
     #[test]
     fn a_delay_not_offered_is_kept_and_listed() {
         let settings = settings();
-        assert_eq!(
-            settings.get("org.gnome.desktop.session", "idle-delay"),
-            "uint32 420"
-        );
+        assert_eq!(power(&settings).blank_screen_delay, 420);
         // Seven minutes is an item of its own after Never.
         settings.pick(BLANK_DELAY, &["End", "Up"]);
-        settings.wait_value("org.gnome.desktop.session", "idle-delay", "uint32 0");
+        wait_until("the screen never blanked", || {
+            power(&settings).blank_screen_delay == 0
+        });
     }
 
     #[test]
@@ -7078,7 +7077,9 @@ mod privacy {
     fn automatic_lock() {
         let settings = settings();
         settings.click(ROW_X, AUTOMATIC_LOCK);
-        settings.wait_value("org.gnome.desktop.screensaver", "lock-enabled", "false");
+        wait_until("the automatic lock off", || {
+            !privacy(&settings).automatic_screen_lock
+        });
     }
 
     #[test]

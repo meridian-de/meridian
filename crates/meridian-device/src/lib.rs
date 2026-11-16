@@ -11,25 +11,14 @@ pub use meridian_config::Device;
 use meridian_config::{Store, groups::DeviceSettings};
 
 const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
-const SESSION_SCHEMA: &str = "org.gnome.desktop.session";
-const SCREENSAVER_SCHEMA: &str = "org.gnome.desktop.screensaver";
 const HOSTNAMED_PATIENCE_MS: i32 = 2000;
 
-const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[
-    (SESSION_SCHEMA, "idle-delay", &[Device::Phone], "30"),
-    (
-        SCREENSAVER_SCHEMA,
-        "lock-delay",
-        &[Device::Phone, Device::Tablet],
-        "5",
-    ),
-    (
-        INTERFACE_SCHEMA,
-        "clock-show-date",
-        &[Device::Phone],
-        "false",
-    ),
-];
+const DEFAULTS: &[(&str, &str, &[Device], &str)] = &[(
+    INTERFACE_SCHEMA,
+    "clock-show-date",
+    &[Device::Phone],
+    "false",
+)];
 
 /// The device `settings` name, else what this machine's chassis is.
 pub fn of(settings: &DeviceSettings) -> Device {

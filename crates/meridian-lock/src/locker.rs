@@ -48,8 +48,6 @@ pub struct Locker {
 
 struct Daemon {
     _hold: ApplicationHoldGuard,
-    screensaver: Option<gio::Settings>,
-    session: Option<gio::Settings>,
     power: RefCell<Power>,
     device: Cell<Device>,
     upower: Option<gio::DBusProxy>,
@@ -132,12 +130,6 @@ impl Locker {
     }
 
     fn start_daemon(self: &Rc<Self>) {
-        let screensaver = settings_if_installed("org.gnome.desktop.screensaver");
-        let session = settings_if_installed("org.gnome.desktop.session");
-        for settings in [&screensaver, &session].into_iter().flatten() {
-            let weak = Rc::downgrade(self);
-            settings.connect_changed(None, move |_, _| with(&weak, Self::update_idle_timeout));
-        }
         self.follow_files();
         let upower = gio::DBusProxy::for_bus_sync(
             gio::BusType::System,
@@ -180,8 +172,6 @@ impl Locker {
         });
         self.daemon.replace(Some(Daemon {
             _hold: self.application.hold(),
-            screensaver,
-            session,
             power: RefCell::new(Store::desktop().get()),
             device: Cell::new(meridian_device::current()),
             upower,
@@ -200,10 +190,14 @@ impl Locker {
     }
 
     fn follow_files(self: &Rc<Self>) {
+        const FOLLOWED: [&str; 3] = [Power::NAME, Privacy::NAME, DeviceSettings::NAME];
         let weak = Rc::downgrade(self);
-        Store::desktop().follow(&[Power::NAME, DeviceSettings::NAME], move |changed| {
+        Store::desktop().follow(&FOLLOWED, move |changed| {
             if changed.iter().any(|name| name == Power::NAME) {
                 with(&weak, Self::reread_power);
+            }
+            if changed.iter().any(|name| name == Privacy::NAME) {
+                with(&weak, Self::update_idle_timeout);
             }
             if changed.iter().any(|name| name == DeviceSettings::NAME) {
                 with(&weak, Self::reread_device);
@@ -225,6 +219,7 @@ impl Locker {
         if changed {
             self.update_suspend_timeout();
         }
+        self.update_idle_timeout();
     }
 
     fn reread_device(&self) {
@@ -426,12 +421,14 @@ impl Locker {
         }
     }
 
+    fn privacy(&self) -> Privacy {
+        let device = (self.daemon.borrow().as_ref())
+            .map_or_else(meridian_device::current, |daemon| daemon.device.get());
+        Store::desktop().on(device).get()
+    }
+
     fn lock_enabled(&self) -> bool {
-        self.daemon
-            .borrow()
-            .as_ref()
-            .and_then(|daemon| daemon.screensaver.as_ref())
-            .is_none_or(|screensaver| screensaver.boolean("lock-enabled"))
+        self.privacy().automatic_screen_lock
     }
 
     fn logind(&self) -> Option<Rc<Logind>> {
@@ -442,18 +439,15 @@ impl Locker {
     }
 
     fn update_idle_timeout(&self) {
-        let lock_enabled = self.lock_enabled();
+        let privacy = self.privacy();
         let daemon = self.daemon.borrow();
         let Some(daemon) = daemon.as_ref() else {
             return;
         };
-        let delay = |settings: Option<&gio::Settings>, key: &str, otherwise: u32| {
-            settings
-                .and_then(|settings| meridian_device::value(settings, key).get::<u32>())
-                .unwrap_or(otherwise)
-        };
-        let idle_delay = delay(daemon.session.as_ref(), "idle-delay", 300);
-        let lock_delay = delay(daemon.screensaver.as_ref(), "lock-delay", 0);
+        let idle_delay = (Store::desktop().on(daemon.device.get()))
+            .get::<Power>()
+            .blank_screen_delay;
+        let (lock_enabled, lock_delay) = (privacy.automatic_screen_lock, privacy.lock_delay);
         if let Some(idle) = &daemon.idle {
             let sleeps = meridian_device::current().handheld();
             #[expect(clippy::cast_possible_truncation, reason = "a few seconds")]

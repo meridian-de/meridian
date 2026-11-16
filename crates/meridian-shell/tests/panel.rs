@@ -766,7 +766,9 @@ fn a_suspend_refused_leaves_the_displays_dark_and_locked() {
 
 #[test]
 fn a_suspend_refused_without_the_automatic_lock_only_darkens() {
-    let panel = Panel::start_with(&[("org/gnome/desktop/screensaver", "lock-enabled", "false")]);
+    let panel = Panel::start_in(Panel::builder().config::<groups::Privacy>(|privacy| {
+        privacy.automatic_screen_lock = false;
+    }));
     panel.refusing.store(true, Ordering::Relaxed);
     power_button_pressed(&panel);
     wait_until("the displays dark", || {

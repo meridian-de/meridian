@@ -83,7 +83,8 @@ below, as in `meridian-settings window-rules`. Search finds the pages too.
 
 The kind of machine, told by the system, sets the defaults that differ
 between a phone, a tablet, a laptop and a desktop: the panel's and the
-dock's, the bottom edge's gestures and the power button. A setting changed
+dock's, the bottom edge's gestures, the power button, how soon the screen
+blanks and how soon it locks after. A setting changed
 by hand keeps its value whatever the kind. A phone's own screen is laid out
 as a phone's (the Mobile layout), every other screen as a desktop. Where the
 system tells the kind wrong, `meridian settings set device device-type
@@ -158,10 +159,11 @@ Not Disturb schedule, dots and vibration by app), `panel` (the bar's style
 and size, the applets on it and where they come from, what each is set to,
 tray icons kept behind the chevron, world clocks), `performance` (the
 frame rate overlay, and the CPU and VRAM kept for the app in use), `power`
-(how long without input before suspending, on battery and plugged in, the low and
-critical battery levels, Power Saver on a low battery, what the power
-button does), `privacy` (screen time, the clipboard history and locking
-when switching away), `records` (how many days
+(how long without input before the screen blanks, and before suspending
+on battery and plugged in, the low and critical battery levels, Power Saver
+on a low battery, what the power button does), `privacy` (the automatic
+screen lock and its delay, locking when switching away, screen time and the
+clipboard history), `records` (how many days
 of mail are kept whole), `screenshots` (where screenshots and
 recordings are saved, how they are compressed and how good recordings
 look, and whether they take in the pointer, the computer's sound and the

@@ -439,6 +439,9 @@ impl Group for Search {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Power {
+    /// Seconds without input before the screen blanks, dimming for the
+    /// last sixth of them; 0 never.
+    pub blank_screen_delay: u32,
     /// Seconds without input before suspending while on battery; 0 never.
     /// Windows that keep the session awake, and anything playing, hold it
     /// off.
@@ -470,6 +473,7 @@ impl Power {
 impl Default for Power {
     fn default() -> Self {
         Self {
+            blank_screen_delay: 300,
             idle_suspend_on_battery: 900,
             idle_suspend_plugged_in: 0,
             low_battery_level: 20,
@@ -482,6 +486,14 @@ impl Default for Power {
 
 impl Group for Power {
     const NAME: &'static str = "power";
+
+    fn default_on(device: Device) -> Self {
+        let mut power = Self::default();
+        if device == Device::Phone {
+            power.blank_screen_delay = 30;
+        }
+        power
+    }
 }
 
 /// What the power button does.
@@ -793,6 +805,11 @@ pub enum TouchpadHand {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Privacy {
+    /// The session locks as the screen blanks, after `lock_delay`, and
+    /// before the computer sleeps.
+    pub automatic_screen_lock: bool,
+    /// Seconds after the screen blanks that it locks.
+    pub lock_delay: u32,
     /// The time the screen is in use and each app in front is counted,
     /// day by day; turned off, all of it is forgotten.
     pub screen_time: bool,
@@ -805,6 +822,8 @@ pub struct Privacy {
 impl Default for Privacy {
     fn default() -> Self {
         Self {
+            automatic_screen_lock: true,
+            lock_delay: 0,
             screen_time: false,
             clipboard_history: true,
             lock_on_switch_away: true,
@@ -814,6 +833,14 @@ impl Default for Privacy {
 
 impl Group for Privacy {
     const NAME: &'static str = "privacy";
+
+    fn default_on(device: Device) -> Self {
+        let mut privacy = Self::default();
+        if device.handheld() {
+            privacy.lock_delay = 5;
+        }
+        privacy
+    }
 }
 
 /// Switches flipped often that hold no preference, kept as state.

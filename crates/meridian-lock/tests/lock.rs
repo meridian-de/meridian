@@ -565,16 +565,8 @@ impl Daemon {
     ) -> Option<Self> {
         let builder = builder
             .system_bus()
-            .setting(
-                "org/gnome/desktop/session",
-                "idle-delay",
-                &format!("uint32 {idle_delay}"),
-            )
-            .setting(
-                "org/gnome/desktop/screensaver",
-                "lock-delay",
-                &format!("uint32 {lock_delay}"),
-            );
+            .config::<Power>(move |power| power.blank_screen_delay = idle_delay)
+            .config::<Privacy>(move |privacy| privacy.lock_delay = lock_delay);
         let locking = Setup::start(builder)?;
         let inhibitors = Arc::new(Mutex::new(Vec::new()));
         let handed = Arc::clone(&inhibitors);
@@ -905,18 +897,9 @@ fn with_locking_off_neither_idle_nor_sleep_locks() {
     let Some(daemon) = Daemon::start(1, 0) else {
         return;
     };
-    let status = daemon
-        .session
-        .command("gsettings")
-        .args([
-            "set",
-            "org.gnome.desktop.screensaver",
-            "lock-enabled",
-            "false",
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    (daemon.session.config())
+        .update(|privacy: &mut Privacy| privacy.automatic_screen_lock = false)
+        .expect("the privacy settings written");
     daemon.session.compositor().move_pointer(200, 200);
     thread::sleep(Duration::from_millis(2500));
     daemon.awake_screen(Screen::Desktop);
