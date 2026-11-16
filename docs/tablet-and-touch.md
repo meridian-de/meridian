@@ -407,8 +407,8 @@ With **Open Automatically** turned off, under On-Screen Keyboard on the
 Keyboard page of Settings, a text field touched leaves the keyboard down, and
 it comes up only when asked for: from a script, or from the On-Screen Keyboard
 applet, which can be added to the bar. The applet shows while the keyboard is
-running, and is lit while the keys are up. The setting is
-`on-screen-keyboard-opens` in `org.meridian.behaviour`.
+running, and is lit while the keys are up. The setting is `opens` in the
+`keyboard` group (`meridian settings set keyboard opens false`).
 
 ## Turning the screen
 

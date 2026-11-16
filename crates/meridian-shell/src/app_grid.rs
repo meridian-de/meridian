@@ -349,7 +349,6 @@ struct Grid {
     renaming: Option<String>,
     renamed_by_finger: bool,
     keyboard: (bool, bool),
-    behaviour: Option<gio::Settings>,
     home: Option<home::Kept>,
 }
 
@@ -398,7 +397,6 @@ impl Grid {
             renaming: None,
             renamed_by_finger: false,
             keyboard: (false, false),
-            behaviour: crate::room::behaviour(),
             home: None,
         }
     }

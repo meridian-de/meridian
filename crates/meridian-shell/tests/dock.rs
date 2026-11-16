@@ -4650,11 +4650,9 @@ const KEYS_BUTTON: (i32, i32) = (892, 514);
 
 #[test]
 fn a_folder_renamed_by_a_finger_brings_up_the_keys_from_beside_its_name() {
-    let dock = Dock::start_with(in_a_folder(tall()).setting(
-        "org/meridian/behaviour",
-        "on-screen-keyboard-opens",
-        "false",
-    ));
+    let dock = Dock::start_with(
+        in_a_folder(tall()).config(|keyboard: &mut groups::Keyboard| keyboard.opens = false),
+    );
     let compositor = dock.session.compositor();
     compositor.fake(Fake::Touchscreen(true));
     let _keys = Keys::open(compositor, 200, 0x30_A040);

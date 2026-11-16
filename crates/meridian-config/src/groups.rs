@@ -1224,6 +1224,9 @@ pub struct HomePlace {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Keyboard {
+    /// The keys come up as a text field is touched; otherwise only when
+    /// asked for, from the bar or with `meridian on-screen-keyboard on`.
+    pub opens: bool,
     pub mode_landscape: KeysMode,
     pub mode_portrait: KeysMode,
     /// How tall the keys along the bottom are, docked, centered, split or
@@ -1268,6 +1271,7 @@ impl Keyboard {
 impl Default for Keyboard {
     fn default() -> Self {
         Self {
+            opens: true,
             mode_landscape: KeysMode::Docked,
             mode_portrait: KeysMode::Docked,
             height_landscape: 1.0,

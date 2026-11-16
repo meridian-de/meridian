@@ -196,9 +196,8 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 4] = [
+const BEHAVIOUR_KEYS: [&str; 3] = [
     "screen-time",
-    "on-screen-keyboard-opens",
     "pointer-hides-while-typing",
     "pointer-hides-when-still",
 ];
@@ -465,8 +464,6 @@ impl Store {
         }
         if let Some(behaviour) = &self.behaviour {
             desktop.behaviour.screen_time = behaviour.boolean("screen-time");
-            desktop.behaviour.on_screen_keyboard_opens =
-                behaviour.boolean("on-screen-keyboard-opens");
             desktop.behaviour.pointer_hides_while_typing =
                 behaviour.boolean("pointer-hides-while-typing");
             let still = behaviour.uint("pointer-hides-when-still");
@@ -479,6 +476,8 @@ impl Store {
             desktop.behaviour.performance_overlay = performance.overlay;
             desktop.behaviour.cpu_for_focused_app = performance.cpu_for_focused_app;
             desktop.behaviour.vram_for_focused_app = performance.vram_for_focused_app;
+            desktop.behaviour.on_screen_keyboard_opens =
+                config.get::<meridian_config::groups::Keyboard>().opens;
             let toggles = config.get::<meridian_config::groups::Toggles>();
             desktop.behaviour.rotation_locked = toggles.rotation_locked;
             desktop.behaviour.on_screen_keyboard_pinned = toggles.on_screen_keyboard_pinned;
@@ -840,6 +839,17 @@ mod tests {
         assert!(set.behaviour.performance_overlay);
         assert!(!set.behaviour.cpu_for_focused_app);
         assert!(set.behaviour.vram_for_focused_app);
+    }
+
+    #[test]
+    fn the_keys_opening_by_themselves_follows_the_keyboard_s_file() {
+        use meridian_config::groups::Keyboard;
+        assert!(read("").behaviour.on_screen_keyboard_opens);
+        let set = read_configured("", |config| {
+            (config.update(|keyboard: &mut Keyboard| keyboard.opens = false))
+                .expect("the keyboard's settings written");
+        });
+        assert!(!set.behaviour.on_screen_keyboard_opens);
     }
 
     #[test]

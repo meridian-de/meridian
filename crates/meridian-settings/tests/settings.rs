@@ -1657,11 +1657,9 @@ mod keyboard {
     fn the_on_screen_keyboard_opening_by_itself() {
         let settings = settings();
         settings.click(OPENS_SWITCH.0, OPENS_SWITCH.1);
-        settings.wait_value(
-            "org.meridian.behaviour",
-            "on-screen-keyboard-opens",
-            "false",
-        );
+        wait_until("the keys opening only when asked", || {
+            !on_screen(&settings).opens
+        });
     }
 }
 

@@ -183,7 +183,7 @@ The rest are still GSettings schemas:
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.behaviour` | The on-screen keyboard, pointer hiding, screen time and the clipboard |
+| `org.meridian.behaviour` | Pointer hiding, screen time and the clipboard |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 
 Next to them, the session reads and writes the desktop's shared schemas

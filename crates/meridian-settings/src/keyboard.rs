@@ -20,7 +20,7 @@ use serde::Deserialize;
 
 use crate::{
     config,
-    rows::{button_row, group, installed_settings, row_button, switch, write},
+    rows::{button_row, group, installed_settings, row_button, write},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -52,7 +52,6 @@ pub enum Message {
 struct Keyboard {
     sources: Option<gio::Settings>,
     keys: Option<gio::Settings>,
-    behaviour: Option<gio::Settings>,
     layouts: HashMap<String, String>,
     adding: Option<String>,
 }
@@ -61,7 +60,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Keyboard {
         sources: installed_settings(sender, "org.gnome.desktop.input-sources"),
         keys: installed_settings(sender, "org.gnome.desktop.peripherals.keyboard"),
-        behaviour: installed_settings(sender, "org.meridian.behaviour"),
         layouts: known_layouts(),
         adding: None,
     })
@@ -234,16 +232,13 @@ impl Page for Keyboard {
         if let Some(keys) = &self.keys {
             groups.push(Self::typing_group(ui, keys));
         }
-        let mut on_screen = Vec::new();
-        if let Some(behaviour) = &self.behaviour {
-            on_screen.push(switch(
-                behaviour,
+        let on_screen = [
+            config::switch::<groups::Keyboard>(
+                |keyboard| &mut keyboard.opens,
                 "on-screen-keyboard-opens",
                 gettext("Open Automatically"),
                 gettext("Comes up when a text field is touched"),
-            ));
-        }
-        on_screen.extend([
+            ),
             config::switch::<groups::Keyboard>(
                 |keyboard| &mut keyboard.number_row,
                 "number-row",
@@ -277,7 +272,7 @@ impl Page for Keyboard {
                 gettext("Autocorrect"),
                 gettext("Space corrects a mistyped word, Backspace puts it back"),
             ),
-        ]);
+        ];
         groups.push(group(gettext("On-Screen Keyboard"), "", on_screen).key("on-screen"));
         groups.extend(own_words_group());
         sections(groups).into()

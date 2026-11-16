@@ -250,10 +250,7 @@ impl Grid {
     }
 
     fn offers_keys(&self) -> bool {
-        let opens_by_itself = self.behaviour.as_ref().is_none_or(|behaviour| {
-            !crate::motion::has_key(behaviour, "on-screen-keyboard-opens")
-                || behaviour.boolean("on-screen-keyboard-opens")
-        });
+        let opens_by_itself = crate::config::get::<meridian_config::groups::Keyboard>().opens;
         self.renamed_by_finger && self.keyboard.0 && !opens_by_itself
     }
 

@@ -6,11 +6,6 @@
       <summary>Keep screen time</summary>
       <description>How long the screen is on and unlocked each day, and each app in front, is kept on this computer for four weeks. Turned off, what was kept is forgotten.</description>
     </key>
-    <key name="on-screen-keyboard-opens" type="b">
-      <default>true</default>
-      <summary>Open the on-screen keyboard for a text field touched</summary>
-      <description>Off, the on-screen keyboard comes up only when asked for, from its applet on the bar or with "meridian on-screen-keyboard on".</description>
-    </key>
     <key name="pointer-hides-while-typing" type="b">
       <default>false</default>
       <summary>Hide the pointer while typing</summary>
