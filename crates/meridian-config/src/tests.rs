@@ -441,3 +441,34 @@ fn a_list_of_tables_is_written_a_table_each_beside_other_keys() {
     assert_eq!(text.matches("[[custom-tiles]]\n").count(), 1, "{text}");
     assert_eq!(store.read::<ControlCenter>().value.custom_tiles, [tile("c")]);
 }
+
+/// The lock is held per open file, so stores of their own on two threads
+/// keep out of each other's way as two processes' do.
+#[test]
+fn two_writers_at_once_keep_each_other_s_changes() {
+    use crate::groups::Displays;
+    const WRITES: u32 = 60;
+    let (root, _store) = store();
+    let start = Displays::default();
+    let writers = [
+        |displays: &mut Displays| displays.night_light_from += 1,
+        |displays: &mut Displays| displays.night_light_to += 1,
+    ]
+    .map(|count| {
+        let store = Store::at(root.path());
+        std::thread::spawn(move || {
+            for _ in 0..WRITES {
+                store.update::<Displays>(count).expect("written");
+            }
+        })
+    });
+    for writer in writers {
+        writer.join().expect("the writer ran");
+    }
+    let read = Store::at(root.path()).read::<Displays>();
+    assert!(read.faults.is_empty(), "{:?}", read.faults);
+    assert_eq!(
+        (read.value.night_light_from, read.value.night_light_to),
+        (start.night_light_from + WRITES, start.night_light_to + WRITES)
+    );
+}
