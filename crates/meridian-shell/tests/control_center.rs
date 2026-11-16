@@ -16,10 +16,11 @@ use glib::{
     Variant,
     variant::{ObjectPath, ToVariant},
 };
+use meridian_config::groups;
 use meridian_testing::{
     Call, Client, Compositor, Fake, ICCID, Image, KeyAction, MODEM_PATH, ModemManager, PIN,
-    PLAYER_PATH, PUK, Properties, Request, Service, ServiceBuilder, Session, Song, Tailscaled,
-    Window, wait_until,
+    PLAYER_PATH, PUK, Properties, Request, Service, ServiceBuilder, Session, SessionBuilder, Song,
+    Tailscaled, Window, wait_until,
 };
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -929,23 +930,29 @@ impl Center {
     }
 
     fn start_with(settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false, None, SIZE)
+        Self::started(settings, &[], false, None, SIZE, |builder| builder)
     }
 
     fn start_sized(width: i32, height: i32, settings: &[(&str, &str, &str)]) -> Self {
-        Self::started(settings, &[], false, None, (width, height))
+        Self::started(settings, &[], false, None, (width, height), |builder| {
+            builder
+        })
     }
 
     fn start_without(missing: &[&str]) -> Self {
-        Self::started(&[], missing, false, None, SIZE)
+        Self::started(&[], missing, false, None, SIZE, |builder| builder)
     }
 
     fn start_with_vpn() -> Self {
-        Self::started(&[], &[], true, None, SIZE)
+        Self::started(&[], &[], true, None, SIZE, |builder| builder)
+    }
+
+    fn start_configured(configure: impl FnOnce(SessionBuilder) -> SessionBuilder) -> Self {
+        Self::started(&[], &[], false, None, SIZE, configure)
     }
 
     fn start_with_icons(icons: &[(&str, &str)]) -> Self {
-        Self::started(&[], &[], false, Some(icons), SIZE)
+        Self::started(&[], &[], false, Some(icons), SIZE, |builder| builder)
     }
 
     fn started(
@@ -954,11 +961,11 @@ impl Center {
         vpn: bool,
         icons: Option<&[(&str, &str)]>,
         (width, height): (i32, i32),
+        configure: impl FnOnce(SessionBuilder) -> SessionBuilder,
     ) -> Self {
         let wanted = |name: &str| !missing.contains(&name);
-        let session = settings
-            .iter()
-            .fold(
+        let session = configure(
+            settings.iter().fold(
                 Session::builder()
                     .system_bus()
                     .size(width, height)
@@ -968,8 +975,9 @@ impl Center {
                     .setting("org/meridian/control-center", "layout", LAID_OUT)
                     .dark(),
                 |builder, &(path, key, value)| builder.setting(path, key, value),
-            )
-            .start();
+            ),
+        )
+        .start();
         fs::write(
             session.directory().join("config/user-dirs.dirs"),
             format!(
@@ -4006,11 +4014,11 @@ fn a_notification_that_sounds_buzzes_and_a_critical_one_urgently() {
 
 #[test]
 fn an_app_s_notifications_buzz_unless_set_not_to() {
-    let center = Center::start_with(&[(
-        "org/meridian/notifications",
-        "apps-without-vibration",
-        "['tester']",
-    )]);
+    let center = Center::start_configured(|builder| {
+        builder.config::<groups::Notifications>(|notifications| {
+            notifications.apps_without_vibration = vec!["tester".to_owned()];
+        })
+    });
     center.session.compositor().fake(Fake::Motor(true));
     let mut felt = Vec::new();
     let _quiet = Notifier::send(&center.session, false);
@@ -4844,27 +4852,21 @@ fn an_app_s_notifications_go_together_until_all_are_asked_for() {
 fn do_not_disturb_comes_on_for_the_quiet_hours_and_goes_as_they_end() {
     let now = glib::DateTime::now_local().expect("the time");
     let minute = u32::try_from(now.hour() * 60 + now.minute()).expect("a minute");
-    let (from, until) = (
-        format!("uint32 {}", (minute + 1439) % 1440),
-        format!("uint32 {}", (minute + 2) % 1440),
-    );
-    let schedule = "org/meridian/notifications";
-    let center = Center::start_with(&[
-        (schedule, "do-not-disturb-scheduled", "true"),
-        (schedule, "do-not-disturb-from", &from),
-        (schedule, "do-not-disturb-until", &until),
-    ]);
+    let center = Center::start_configured(|builder| {
+        builder.config::<groups::Notifications>(move |notifications| {
+            notifications.do_not_disturb_scheduled = true;
+            notifications.do_not_disturb_from = (minute + 1439) % 1440;
+            notifications.do_not_disturb_until = (minute + 2) % 1440;
+        })
+    });
     let banners = || center.setting("org.gnome.desktop.notifications", "show-banners");
     wait_until("Do Not Disturb on", || banners() == "false");
     // The quiet hours end as they start: they are no more.
-    let mut command = center.session.command("gsettings");
-    command.args([
-        "set",
-        "org.meridian.notifications",
-        "do-not-disturb-until",
-        &((minute + 1439) % 1440).to_string(),
-    ]);
-    assert!(command.status().expect("gsettings runs").success());
+    (center.session.config())
+        .update::<groups::Notifications>(|notifications| {
+            notifications.do_not_disturb_until = (minute + 1439) % 1440;
+        })
+        .expect("the hours changed");
     wait_until("Do Not Disturb off", || banners() == "true");
 }
 

@@ -76,6 +76,47 @@ pub struct AccessPoint {
     pub password: String,
 }
 
+/// Notifications.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Notifications {
+    /// Do Not Disturb turns on at `do_not_disturb_from` each day and off
+    /// at `do_not_disturb_until`, both minutes after midnight; the hours
+    /// may run past midnight.
+    pub do_not_disturb_scheduled: bool,
+    pub do_not_disturb_from: u32,
+    pub do_not_disturb_until: u32,
+    /// An app with a notification listed has a dot on its icon, but for
+    /// the apps in `apps_without_dots`, by the name their notification
+    /// settings go by.
+    pub dots: bool,
+    pub apps_without_dots: Vec<String>,
+    /// The apps whose notifications do not vibrate.
+    pub apps_without_vibration: Vec<String>,
+}
+
+impl Notifications {
+    /// The last minute of a day, for the hours of Do Not Disturb.
+    pub const LAST_MINUTE: u32 = 24 * 60 - 1;
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            do_not_disturb_scheduled: false,
+            do_not_disturb_from: 22 * 60,
+            do_not_disturb_until: 7 * 60,
+            dots: true,
+            apps_without_dots: Vec::new(),
+            apps_without_vibration: Vec::new(),
+        }
+    }
+}
+
+impl Group for Notifications {
+    const NAME: &'static str = "notifications";
+}
+
 /// What the records service keeps on this device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

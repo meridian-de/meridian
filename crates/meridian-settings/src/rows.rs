@@ -337,13 +337,21 @@ pub fn row_button(icon: &str, tooltip: &str, pressed: Message) -> View<Message> 
         .into()
 }
 
-/// Minutes after midnight that `key` holds, as an hour and a minute each
-/// in a spin button going round, shown as a clock shows them: 07:05.
+/// Minutes after midnight that `key` holds, as a [`clock`].
 pub fn time(settings: &gio::Settings, key: &'static str) -> View<Message> {
-    let minutes = settings.uint(key);
+    let written = settings.clone();
+    clock(settings.uint(key), move |minutes| {
+        Message::Write(written.clone(), key, minutes.to_variant())
+    })
+}
+
+/// `minutes` after midnight as an hour and a minute each in a spin button
+/// going round, shown as a clock shows them: 07:05; telling what `set`
+/// makes of the minutes they are changed to.
+pub fn clock(minutes: u32, set: impl Fn(u32) -> Message + Clone + 'static) -> View<Message> {
     let (hour, minute) = (minutes / 60, minutes % 60);
-    let part = |part: &'static str, value: u32, steps: Steps, minutes: fn(u32, u32) -> u32| {
-        let written = settings.clone();
+    let part = |part: &'static str, value: u32, steps: Steps, changed: fn(u32, u32) -> u32| {
+        let set = set.clone();
         spin_button(f64::from(value), steps, move |value| {
             #[expect(
                 clippy::cast_possible_truncation,
@@ -351,11 +359,7 @@ pub fn time(settings: &gio::Settings, key: &'static str) -> View<Message> {
                 reason = "an hour or a minute within its steps"
             )]
             let value = value.round() as u32;
-            Message::Write(
-                written.clone(),
-                key,
-                minutes(value, written.uint(key)).to_variant(),
-            )
+            set(changed(value, minutes))
         })
         .shown_as(format!("{value:02}"))
         .key(part)

@@ -67,7 +67,10 @@ pub struct SessionBuilder {
     x11: bool,
     cgroups: bool,
     settings: Vec<(String, String, String)>,
+    configs: Vec<Configure>,
 }
+
+type Configure = Box<dyn FnOnce(&meridian_config::Store)>;
 
 impl SessionBuilder {
     #[must_use]
@@ -130,6 +133,19 @@ impl SessionBuilder {
         self
     }
 
+    /// Group `G` of Meridian's settings to start with, as `change` makes
+    /// it.
+    #[must_use]
+    pub fn config<G: meridian_config::Group + 'static>(
+        mut self,
+        change: impl FnOnce(&mut G) + 'static,
+    ) -> Self {
+        self.configs.push(Box::new(move |store| {
+            store.update(change).expect("the settings written");
+        }));
+        self
+    }
+
     pub fn start(self) -> Session {
         let directory = tempfile::Builder::new()
             .prefix("meridian-test-")
@@ -144,6 +160,10 @@ impl SessionBuilder {
         rustix::fs::chmod(root.join("runtime"), rustix::fs::Mode::from_raw_mode(0o700))
             .expect("the runtime directory private");
         write_settings(root, &self.settings);
+        let config = meridian_config::Store::desktop_in(&root.join("config"), &root.join("state"));
+        for configure in self.configs {
+            configure(&config);
+        }
         register_font();
         write_font_config(&root.join("config"));
         compile_schemas(&root.join("schemas"));
@@ -166,10 +186,7 @@ impl SessionBuilder {
             settings: SettingsSource::Keyfile {
                 file: root.join("config/glib-2.0/settings/keyfile"),
                 schemas: root.join("schemas"),
-                config: meridian_config::Store::desktop_in(
-                    &root.join("config"),
-                    &root.join("state"),
-                ),
+                config,
             },
             control_socket: Some(root.join("runtime").join(CONTROL_SOCKET)),
             environment,
@@ -205,6 +222,7 @@ impl Session {
             x11: false,
             cgroups: false,
             settings: Vec::new(),
+            configs: Vec::new(),
         }
     }
 

@@ -4,44 +4,32 @@
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use gio::prelude::*;
-
 /// How often the time is looked at: well within a minute.
 const EVERY: Duration = Duration::from_secs(20);
 
-/// The keys of a schedule: whether it is on, and its hours, each in
-/// minutes after midnight.
-pub struct Keys {
-    pub scheduled: &'static str,
-    pub from: &'static str,
-    pub until: &'static str,
-}
+/// A schedule's hours, each in minutes after midnight, as its settings
+/// say; none while it is not on.
+pub type Hours = Box<dyn Fn() -> Option<(u32, u32)>>;
 
 pub struct Schedule {
-    settings: gio::Settings,
-    keys: Keys,
+    hours: Hours,
     turn: Box<dyn Fn(bool)>,
     inside: Cell<Option<bool>>,
     timer: Cell<Option<glib::SourceId>>,
 }
 
 impl Schedule {
-    /// Calls `turn` as the hours `keys` in `settings` start and end.
-    pub fn watch(settings: gio::Settings, keys: Keys, turn: impl Fn(bool) + 'static) -> Rc<Self> {
+    /// Calls `turn` as the `hours` start and end. They are read as the
+    /// time is looked at, and when [`Schedule::look`] is called as they
+    /// change.
+    pub fn watch(hours: Hours, turn: impl Fn(bool) + 'static) -> Rc<Self> {
         let schedule = Rc::new(Self {
-            settings,
-            keys,
+            hours,
             turn: Box::new(turn),
             inside: Cell::new(None),
             timer: Cell::new(None),
         });
         schedule.look();
-        let weak = Rc::downgrade(&schedule);
-        schedule.settings.connect_changed(None, move |_, _| {
-            if let Some(schedule) = weak.upgrade() {
-                schedule.look();
-            }
-        });
         let weak = Rc::downgrade(&schedule);
         schedule
             .timer
@@ -57,17 +45,15 @@ impl Schedule {
         schedule
     }
 
-    fn look(&self) {
+    /// Turns it on or off as the hours start or end, and on at once when
+    /// they are on already; outside them to start with, it is left as it
+    /// was.
+    pub fn look(&self) {
         let Ok(now) = glib::DateTime::now_local() else {
             return;
         };
         let minute = u32::try_from(now.hour() * 60 + now.minute()).unwrap_or_default();
-        let inside = self.settings.boolean(self.keys.scheduled)
-            && within(
-                minute,
-                self.settings.uint(self.keys.from),
-                self.settings.uint(self.keys.until),
-            );
+        let inside = (self.hours)().is_some_and(|(from, until)| within(minute, from, until));
         let was = self.inside.replace(Some(inside));
         if was == Some(inside) || (was.is_none() && !inside) {
             return;

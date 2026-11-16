@@ -140,7 +140,8 @@ other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
 The groups in files so far are `mobile-network` (access points added by
-hand), `records` (how many days of mail are kept
+hand), `notifications` (the Do Not Disturb schedule, dots and vibration
+by app), `records` (how many days of mail are kept
 whole), `stream` (asking before each stream, live previews, the PC streamed
 from last) and `workspaces` (dynamic workspaces and their number). The rest are still GSettings schemas:
 
@@ -152,7 +153,6 @@ from last) and `workspaces` (dynamic workspaces and their number). The rest are 
 | `org.meridian.displays` | Kept display setups, VRR, night light, brightness |
 | `org.meridian.dock` | Pinned apps, visibility, the dock's applets, the app grid's order, Search |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
-| `org.meridian.notifications` | The Do Not Disturb schedule |
 | `org.meridian.panel` | The panel's style, width and layouts, applets enabled and their settings |
 | `org.meridian.sound` | Volume step, louder than 100%, the desktop's sounds' volume |
 

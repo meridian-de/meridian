@@ -1,20 +1,22 @@
 //! Notifications: dots on the icons of apps with notifications, Do Not
 //! Disturb, by hand and on a schedule, whether they show on the lock
 //! screen, and what each app that sent one may do, in its own
-//! org.gnome.desktop.notifications.application settings and, for its dot,
-//! in org.meridian.notifications.
+//! org.gnome.desktop.notifications.application settings and, for its dot
+//! and vibration, in Meridian's notification settings.
 
 use meridian_toolkit::Widget;
 use std::rc::Rc;
 
 use gio::prelude::*;
+use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_noop};
 use meridian_toolkit::{
     Sender, View, expander_row, gio_icon, list_row, section, sections, switch_row,
 };
 
 use crate::{
-    rows::{app_name_and_icon, group, installed_settings, switch, time},
+    config,
+    rows::{app_name_and_icon, clock, group, installed_settings, switch},
     window::{Message, Page, Ui},
 };
 
@@ -22,9 +24,6 @@ const APP_SCHEMA: &str = "org.gnome.desktop.notifications.application";
 const APP_PATH: &str = "/org/gnome/desktop/notifications/application";
 const CHILDREN: &str = "application-children";
 const SCHEDULE: &str = "schedule";
-const DOTS: &str = "dots";
-const NO_DOTS: &str = "apps-without-dots";
-const NO_VIBRATION: &str = "apps-without-vibration";
 const APP_SWITCHES: [(&str, &str); 4] = [
     ("enable", gettext_noop("Notifications")),
     ("show-banners", gettext_noop("Banners")),
@@ -42,7 +41,6 @@ struct App {
 struct Notifications {
     sender: Sender<Message>,
     notifications: Option<gio::Settings>,
-    own: Option<gio::Settings>,
     children: Vec<String>,
     apps: Vec<App>,
 }
@@ -51,7 +49,6 @@ pub fn page(sender: &Sender<Message>) -> Box<dyn Page> {
     let mut page = Notifications {
         sender: sender.clone(),
         notifications: installed_settings(sender, "org.gnome.desktop.notifications"),
-        own: installed_settings(sender, "org.meridian.notifications"),
         children: Vec::new(),
         apps: Vec::new(),
     };
@@ -112,18 +109,18 @@ impl Page for Notifications {
             return sections(Vec::<View<_>>::new()).into();
         };
         let quiet = notifications.boolean("show-banners");
-        let mut rows: Vec<View<Message>> = self
-            .own
-            .iter()
-            .map(|own| {
-                switch(
-                    own,
-                    DOTS,
-                    gettext("Notification Dots"),
-                    gettext("A dot on the icon of an app with notifications"),
-                )
-            })
-            .collect();
+        let own = config::get::<groups::Notifications>();
+        let dots = own.dots;
+        let mut rows: Vec<View<Message>> = vec![
+            switch_row(
+                gettext("Notification Dots"),
+                dots,
+                config::changing::<groups::Notifications>(move |own| own.dots = !dots),
+            )
+            .subtitle(gettext("A dot on the icon of an app with notifications"))
+            .key("dots")
+            .into(),
+        ];
         rows.push(
             switch_row(
                 gettext("Do Not Disturb"),
@@ -136,40 +133,43 @@ impl Page for Notifications {
             .key("do-not-disturb")
             .into(),
         );
-        if let Some(schedule) = &self.own {
-            let scheduled = schedule.boolean("do-not-disturb-scheduled");
-            let enable = if scheduled {
-                Message::Write(
-                    schedule.clone(),
-                    "do-not-disturb-scheduled",
-                    false.to_variant(),
-                )
-            } else {
-                Message::Both(Rc::from([
-                    Message::Write(
-                        schedule.clone(),
-                        "do-not-disturb-scheduled",
-                        true.to_variant(),
-                    ),
-                    Message::Expand(SCHEDULE.to_owned(), true),
-                ]))
-            };
-            let expanded = ui.is_expanded(SCHEDULE);
-            rows.push(
-                expander_row(
-                    gettext("Do Not Disturb on a Schedule"),
-                    expanded,
-                    Message::Expand(SCHEDULE.to_owned(), !expanded),
-                    [
-                        list_row(gettext("From")).suffix(time(schedule, "do-not-disturb-from")),
-                        list_row(gettext("Until")).suffix(time(schedule, "do-not-disturb-until")),
-                    ],
-                )
-                .enable_switch(scheduled, enable)
-                .key(SCHEDULE)
-                .into(),
-            );
-        }
+        let scheduled = own.do_not_disturb_scheduled;
+        let schedule = config::changing::<groups::Notifications>(move |own| {
+            own.do_not_disturb_scheduled = !scheduled;
+        });
+        let enable = if scheduled {
+            schedule
+        } else {
+            Message::Both(Rc::from([
+                schedule,
+                Message::Expand(SCHEDULE.to_owned(), true),
+            ]))
+        };
+        let expanded = ui.is_expanded(SCHEDULE);
+        let from = clock(own.do_not_disturb_from, |minutes| {
+            config::changing::<groups::Notifications>(move |own| {
+                own.do_not_disturb_from = minutes.min(groups::Notifications::LAST_MINUTE);
+            })
+        });
+        let until = clock(own.do_not_disturb_until, |minutes| {
+            config::changing::<groups::Notifications>(move |own| {
+                own.do_not_disturb_until = minutes.min(groups::Notifications::LAST_MINUTE);
+            })
+        });
+        rows.push(
+            expander_row(
+                gettext("Do Not Disturb on a Schedule"),
+                expanded,
+                Message::Expand(SCHEDULE.to_owned(), !expanded),
+                [
+                    list_row(gettext("From")).suffix(from.key("do-not-disturb-from")),
+                    list_row(gettext("Until")).suffix(until.key("do-not-disturb-until")),
+                ],
+            )
+            .enable_switch(scheduled, enable)
+            .key(SCHEDULE)
+            .into(),
+        );
         rows.push(switch(
             notifications,
             "show-in-lock-screen",
@@ -178,8 +178,7 @@ impl Page for Notifications {
         ));
         let mut groups = vec![group("", "", rows).key("general")];
         if !self.apps.is_empty() {
-            let own = self.own.as_ref();
-            let apps = self.apps.iter().map(|app| app_row(ui, app, own));
+            let apps = self.apps.iter().map(|app| app_row(ui, app, &own));
             groups.push(
                 section(gettext("Apps"))
                     .description(gettext("Each app that has sent a notification"))
@@ -192,7 +191,7 @@ impl Page for Notifications {
     }
 }
 
-fn app_row(ui: &Ui, app: &App, own: Option<&gio::Settings>) -> View<Message> {
+fn app_row(ui: &Ui, app: &App, own: &groups::Notifications) -> View<Message> {
     let id = format!("app:{}", app.child);
     let expanded = ui.is_expanded(&id);
     let icon = app.icon.as_ref().map_or_else(
@@ -208,13 +207,24 @@ fn app_row(ui: &Ui, app: &App, own: Option<&gio::Settings>) -> View<Message> {
         .iter()
         .map(|&(key, title)| switch(&app.settings, key, gettext(title), ""))
         .collect();
-    if let Some(own) = own.filter(|_| ui.motor()) {
-        let vibrate = unlisted_switch(own, NO_VIBRATION, gettext("Vibrate"), &app.child);
+    if ui.motor() {
+        let vibrate = unlisted_switch(
+            &own.apps_without_vibration,
+            |own| &mut own.apps_without_vibration,
+            gettext("Vibrate"),
+            &app.child,
+        );
         // Beside Sound, which it goes with.
-        switches.insert(3, vibrate);
+        switches.insert(3, vibrate.key("apps-without-vibration"));
     }
-    switches.extend(
-        own.map(|own| unlisted_switch(own, NO_DOTS, gettext("Notification Dot"), &app.child)),
+    switches.push(
+        unlisted_switch(
+            &own.apps_without_dots,
+            |own| &mut own.apps_without_dots,
+            gettext("Notification Dot"),
+            &app.child,
+        )
+        .key("apps-without-dots"),
     );
     expander_row(
         app.name.clone(),
@@ -229,24 +239,24 @@ fn app_row(ui: &Ui, app: &App, own: Option<&gio::Settings>) -> View<Message> {
 }
 
 fn unlisted_switch(
-    own: &gio::Settings,
-    key: &'static str,
+    without: &[String],
+    list: fn(&mut groups::Notifications) -> &mut Vec<String>,
     title: String,
     child: &str,
 ) -> View<Message> {
-    let mut without: Vec<String> = own.strv(key).iter().map(ToString::to_string).collect();
     let on = !without.iter().any(|app| app == child);
-    if on {
-        without.push(child.to_owned());
-    } else {
-        without.retain(|app| app != child);
-    }
+    let child = child.to_owned();
     switch_row(
         title,
         on,
-        Message::Write(own.clone(), key, without.to_variant()),
+        config::changing::<groups::Notifications>(move |own| {
+            let without = list(own);
+            without.retain(|app| *app != child);
+            if on {
+                without.push(child.clone());
+            }
+        }),
     )
-    .key(key)
     .into()
 }
 

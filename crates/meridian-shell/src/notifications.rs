@@ -9,7 +9,7 @@
 //! quiet. The lock screen is told how many wait from each app, of those it
 //! may show, over org.meridian.Notifications. An app with notifications
 //! listed has a dot on its icon, unless they are all of low urgency or
-//! org.meridian.notifications turns its dots off.
+//! the notification settings turn its dots off.
 
 use std::{
     cell::{Cell, RefCell, RefMut},
@@ -25,16 +25,15 @@ use gio::prelude::*;
 
 use crate::control_center::alerts;
 use crate::{
+    config,
     motion::settings_if_installed,
-    schedule::{Keys, Schedule},
+    schedule::{Hours, Schedule},
 };
+use meridian_config::groups;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::Haptic;
 
 const PATH: &str = "/org/freedesktop/Notifications";
-const DOTS: &str = "dots";
-const NO_DOTS: &str = "apps-without-dots";
-const NO_VIBRATION: &str = "apps-without-vibration";
 const INTERFACE: &str = "org.freedesktop.Notifications";
 const LOCK_SCREEN: &str = "org.meridian.Notifications";
 const INTROSPECTION: &str = r#"<node>
@@ -262,7 +261,6 @@ type BannerFollowers = RefCell<Vec<Box<dyn Fn(Banner)>>>;
 
 pub struct Notifications {
     settings: Option<gio::Settings>,
-    dot_settings: Option<gio::Settings>,
     display: meridian_toolkit::Display,
     urgent: Cell<Option<u32>>,
     _quiet_hours: Option<Rc<Schedule>>,
@@ -285,7 +283,6 @@ impl Notifications {
         let notifications = Rc::new(Self {
             _quiet_hours: quiet_hours(settings.as_ref()),
             settings,
-            dot_settings: settings_if_installed("org.meridian.notifications"),
             display: display.clone(),
             urgent: Cell::new(None),
             connection: RefCell::default(),
@@ -308,17 +305,13 @@ impl Notifications {
                 }
             });
         }
-        if let Some(dot_settings) = &notifications.dot_settings {
-            let weak = Rc::downgrade(&notifications);
-            dot_settings.connect_changed(None, move |_, key| {
-                if let Some(notifications) = weak.upgrade()
-                    && [DOTS, NO_DOTS].contains(&key)
-                {
-                    notifications.dotted.take();
-                    notifications.changed();
-                }
-            });
-        }
+        let weak = Rc::downgrade(&notifications);
+        config::follow::<groups::Notifications>(move |_| {
+            if let Some(notifications) = weak.upgrade() {
+                notifications.dotted.take();
+                notifications.changed();
+            }
+        });
         notifications.restore();
         notifications.serve();
         notifications
@@ -469,15 +462,12 @@ impl Notifications {
     pub fn has_dot(&self, entry: &str) -> bool {
         let mut cached = self.dotted.borrow_mut();
         let apps = cached.get_or_insert_with(|| {
-            let (on, off) = self
-                .dot_settings
-                .as_ref()
-                .map_or((true, Vec::new()), |settings| {
-                    let off = settings.strv(NO_DOTS);
-                    let off: Vec<String> = off.iter().map(ToString::to_string).collect();
-                    (settings.boolean(DOTS), off)
-                });
-            dotted(&self.notifications.borrow(), on, &off)
+            let settings = config::get::<groups::Notifications>();
+            dotted(
+                &self.notifications.borrow(),
+                settings.dots,
+                &settings.apps_without_dots,
+            )
         });
         apps.contains(&alerts::settings_name(entry, ""))
     }
@@ -671,12 +661,9 @@ impl Notifications {
     }
 
     fn buzz(self: &Rc<Self>, notification: &Notification, rings: bool) {
-        let off = self.dot_settings.as_ref().is_some_and(|settings| {
-            settings
-                .strv(NO_VIBRATION)
-                .iter()
-                .any(|app| app.as_str() == notification.settings)
-        });
+        let off = config::get::<groups::Notifications>()
+            .apps_without_vibration
+            .contains(&notification.settings);
         if off {
             return;
         }
@@ -937,18 +924,22 @@ impl Notifications {
 
 fn quiet_hours(notifications: Option<&gio::Settings>) -> Option<Rc<Schedule>> {
     let notifications = notifications?.clone();
-    let keys = Keys {
-        scheduled: "do-not-disturb-scheduled",
-        from: "do-not-disturb-from",
-        until: "do-not-disturb-until",
-    };
-    Some(Schedule::watch(
-        settings_if_installed("org.meridian.notifications")?,
-        keys,
-        move |quiet| {
-            let _ = notifications.set_boolean("show-banners", !quiet);
-        },
-    ))
+    let hours: Hours = Box::new(|| {
+        let settings = config::get::<groups::Notifications>();
+        settings
+            .do_not_disturb_scheduled
+            .then_some((settings.do_not_disturb_from, settings.do_not_disturb_until))
+    });
+    let schedule = Schedule::watch(hours, move |quiet| {
+        let _ = notifications.set_boolean("show-banners", !quiet);
+    });
+    let weak = Rc::downgrade(&schedule);
+    config::follow::<groups::Notifications>(move |_| {
+        if let Some(schedule) = weak.upgrade() {
+            schedule.look();
+        }
+    });
+    Some(schedule)
 }
 
 fn dotted(notifications: &[Notification], on: bool, off: &[String]) -> HashSet<String> {

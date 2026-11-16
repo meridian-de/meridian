@@ -4604,7 +4604,9 @@ mod power {
 mod notifications {
     use super::*;
 
-    const SCHEDULE: &str = "org.meridian.notifications";
+    fn own(settings: &Settings) -> meridian_config::groups::Notifications {
+        settings.session.config().get()
+    }
 
     fn with_an_app() -> Settings {
         with_an_app_and(false)
@@ -4639,7 +4641,7 @@ mod notifications {
         const DOTS: (i32, i32) = (840, 97);
         let settings = with_an_app();
         settings.click(DOTS.0, DOTS.1);
-        settings.wait_value(SCHEDULE, "dots", "false");
+        wait_until("dots to be off", || !own(&settings).dots);
     }
 
     #[test]
@@ -4657,9 +4659,13 @@ mod notifications {
         const LATER_FROM: (i32, i32) = (728, 262);
         let settings = with_an_app();
         settings.click(SCHEDULED.0, SCHEDULED.1);
-        settings.wait_value(SCHEDULE, "do-not-disturb-scheduled", "true");
+        wait_until("the schedule to be on", || {
+            own(&settings).do_not_disturb_scheduled
+        });
         settings.click(LATER_FROM.0, LATER_FROM.1);
-        settings.wait_value(SCHEDULE, "do-not-disturb-from", "uint32 1380");
+        wait_until("it to start at eleven", || {
+            own(&settings).do_not_disturb_from == 23 * 60
+        });
     }
 
     const TESTER: (i32, i32) = (600, 396);
@@ -4685,7 +4691,9 @@ mod notifications {
         let settings = with_an_app();
         settings.click(TESTER.0, TESTER.1);
         settings.click(DOT.0, DOT.1);
-        settings.wait_value(SCHEDULE, "apps-without-dots", "['tester']");
+        wait_until("the app without its dot", || {
+            own(&settings).apps_without_dots == ["tester"]
+        });
     }
 
     #[test]
@@ -4695,7 +4703,9 @@ mod notifications {
         let settings = with_an_app_and(true);
         settings.click(TESTER.0, TESTER.1);
         settings.click(VIBRATE.0, VIBRATE.1);
-        settings.wait_value(SCHEDULE, "apps-without-vibration", "['tester']");
+        wait_until("the app without vibration", || {
+            own(&settings).apps_without_vibration == ["tester"]
+        });
     }
 }
 

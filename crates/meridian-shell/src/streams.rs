@@ -18,7 +18,10 @@ use meridian_i18n::{gettext, gettext_f};
 use meridian_paired::{List, Machine};
 use zeroize::Zeroizing;
 
-use crate::question::{Answer, Asked, Question, Questions, Typed};
+use crate::{
+    config,
+    question::{Answer, Asked, Question, Questions, Typed},
+};
 
 const ACTION: &str = "stream-connect";
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
@@ -128,9 +131,7 @@ impl Streams {
 
     /// The key of the PC streamed from last, while it is still paired.
     pub fn last(&self) -> Option<String> {
-        let last = meridian_config::Store::desktop()
-            .get::<groups::Stream>()
-            .last_pc;
+        let last = config::get::<groups::Stream>().last_pc;
         self.pcs
             .borrow()
             .iter()
@@ -242,11 +243,8 @@ impl Streams {
             "lost" => State::Lost,
             _ => return,
         };
-        if state == State::Playing
-            && let Err(error) = meridian_config::Store::desktop()
-                .update::<groups::Stream>(|stream| key.clone_into(&mut stream.last_pc))
-        {
-            tracing::warn!("the PC streamed from last is not kept: {error}");
+        if state == State::Playing {
+            config::change::<groups::Stream>(|stream| key.clone_into(&mut stream.last_pc));
         }
         if let Some(stream) = self.running.borrow_mut().get_mut(key) {
             stream.state = state;

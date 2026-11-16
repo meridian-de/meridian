@@ -9,6 +9,7 @@ mod calculator;
 mod clipboard_history;
 mod color;
 mod color_picker;
+mod config;
 mod control_center;
 mod cover;
 mod cursor;
@@ -63,7 +64,7 @@ use crate::{
     emoji_picker::EmojiPicker,
     overlays::Overlays,
     question::Questions,
-    schedule::{Keys, Schedule},
+    schedule::{Hours, Schedule},
     screenshot::Screenshots,
     search_card::SearchCard,
     wayland::Wayland,
@@ -102,16 +103,23 @@ pub struct Shell {
 
 fn dark_style_hours() -> Option<Rc<Schedule>> {
     let interface = motion::settings_if_installed("org.gnome.desktop.interface")?;
-    let keys = Keys {
-        scheduled: "dark-style-scheduled",
-        from: "dark-style-from",
-        until: "dark-style-until",
-    };
-    let appearance =
-        motion::appearance().filter(|appearance| motion::has_key(appearance, keys.scheduled))?;
-    Some(Schedule::watch(appearance, keys, move |dark| {
+    let appearance = motion::appearance()
+        .filter(|appearance| motion::has_key(appearance, "dark-style-scheduled"))?;
+    let read = appearance.clone();
+    let hours: Hours = Box::new(move || {
+        read.boolean("dark-style-scheduled")
+            .then(|| (read.uint("dark-style-from"), read.uint("dark-style-until")))
+    });
+    let schedule = Schedule::watch(hours, move |dark| {
         let _ = interface.set_string("color-scheme", if dark { "prefer-dark" } else { "default" });
-    }))
+    });
+    let weak = Rc::downgrade(&schedule);
+    appearance.connect_changed(None, move |_, _| {
+        if let Some(schedule) = weak.upgrade() {
+            schedule.look();
+        }
+    });
+    Some(schedule)
 }
 
 struct Started {

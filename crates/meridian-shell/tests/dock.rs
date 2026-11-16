@@ -626,17 +626,20 @@ fn dots_are_left_off_for_all_apps_or_one_as_set() {
         dock.settle();
         accented(dock.screenshot().pixel(x, y))
     };
-    dock.gsettings("org.meridian.notifications", "dots", "false");
+    let notifications = |change: fn(&mut meridian_config::groups::Notifications)| {
+        (dock.session.config())
+            .update(change)
+            .expect("the notification settings written");
+    };
+    notifications(|notifications| notifications.dots = false);
     dock.notify(ALPHA, 1);
     pause(300);
     assert!(!lit(), "a dot with dots off");
-    dock.gsettings("org.meridian.notifications", "dots", "true");
+    notifications(|notifications| notifications.dots = true);
     wait_until("the dot", lit);
-    dock.gsettings(
-        "org.meridian.notifications",
-        "apps-without-dots",
-        "['org-example-alpha']",
-    );
+    notifications(|notifications| {
+        notifications.apps_without_dots = vec!["org-example-alpha".to_owned()];
+    });
     wait_until("the dot gone for the app", || !lit());
 }
 
