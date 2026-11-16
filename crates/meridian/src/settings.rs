@@ -20,6 +20,7 @@ pub use meridian_displays::{eight_bit, hdr_peak};
 use std::time::Duration;
 
 pub use crate::render::text::Hinting;
+use meridian_config::groups::PowerButton;
 use meridian_text::Font;
 
 use crate::{animation::Spring, render::canvas::model::Pace};
@@ -218,22 +219,6 @@ impl Default for Behaviour {
             pointer_hides_while_typing: false,
             pointer_hides_when_still: None,
             power_button: PowerButton::Suspend,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PowerButton {
-    Suspend,
-    PowerOff,
-}
-
-impl PowerButton {
-    fn parse(value: &str) -> Self {
-        if value == "power-off" {
-            Self::PowerOff
-        } else {
-            Self::Suspend
         }
     }
 }

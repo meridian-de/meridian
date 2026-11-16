@@ -24,6 +24,7 @@ use std::{
 };
 
 use glib::{prelude::*, variant::Handle};
+use meridian_config::groups::Power;
 use meridian_dm::pin::{self, Pins};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Locker, Locking, PATIENCE, Reply, Request, Service, Session,
@@ -994,18 +995,9 @@ fn the_battery_s_delay_takes_over_once_unplugged() {
     }) else {
         return;
     };
-    let status = daemon
-        .session
-        .command("gsettings")
-        .args([
-            "set",
-            "org.meridian.behaviour",
-            "idle-suspend-on-battery",
-            "1",
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    (daemon.session.config())
+        .update(|power: &mut Power| power.idle_suspend_on_battery = 1)
+        .expect("the power settings written");
     let suspends = || daemon.logind.calls_to("Suspend").len();
     daemon.session.compositor().move_pointer(200, 200);
     thread::sleep(Duration::from_secs(2));
@@ -1023,18 +1015,9 @@ fn what_plays_holds_suspending_off_until_it_stops() {
     };
     let player = player(&daemon);
     thread::sleep(Duration::from_millis(500));
-    let status = daemon
-        .session
-        .command("gsettings")
-        .args([
-            "set",
-            "org.meridian.behaviour",
-            "idle-suspend-plugged-in",
-            "1",
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    (daemon.session.config())
+        .update(|power: &mut Power| power.idle_suspend_plugged_in = 1)
+        .expect("the power settings written");
     let suspends = || daemon.logind.calls_to("Suspend").len();
     daemon.session.compositor().move_pointer(200, 200);
     thread::sleep(Duration::from_millis(2500));
@@ -1054,18 +1037,9 @@ fn idling_suspends_once_asked_to() {
     daemon.session.compositor().move_pointer(200, 200);
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(suspends(), 0, "plugged in, it never suspends by default");
-    let status = daemon
-        .session
-        .command("gsettings")
-        .args([
-            "set",
-            "org.meridian.behaviour",
-            "idle-suspend-plugged-in",
-            "1",
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    (daemon.session.config())
+        .update(|power: &mut Power| power.idle_suspend_plugged_in = 1)
+        .expect("the power settings written");
     daemon.keep_busy(Duration::from_millis(1500));
     assert_eq!(suspends(), 0, "input keeps it awake");
     wait_until("the machine suspended", || suspends() == 1);
@@ -1132,18 +1106,9 @@ fn idling_in_the_background_never_suspends() {
     let Some(daemon) = Daemon::start(60, 0) else {
         return;
     };
-    let status = daemon
-        .session
-        .command("gsettings")
-        .args([
-            "set",
-            "org.meridian.behaviour",
-            "idle-suspend-plugged-in",
-            "1",
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    (daemon.session.config())
+        .update(|power: &mut Power| power.idle_suspend_plugged_in = 1)
+        .expect("the power settings written");
     daemon
         .logind
         .properties(SESSION_PATH)

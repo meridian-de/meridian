@@ -157,6 +157,29 @@ pub fn scale<G: Group, T: Number>(
         .into()
 }
 
+/// A combo row over the number `field` of group `G`, offering each of
+/// `offered` as `label` writes it. A value set elsewhere that is not among
+/// them is offered too, since the row always shows what is set.
+pub fn number_choices<G: Group>(
+    field: fn(&mut G) -> &mut u32,
+    key: &'static str,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    offered: &[u32],
+    label: fn(u32) -> String,
+) -> View<Message> {
+    let set = *field(&mut get::<G>());
+    let mut values = offered.to_vec();
+    if !values.contains(&set) {
+        values.push(set);
+    }
+    let labelled = values
+        .into_iter()
+        .map(|value| (value, label(value)))
+        .collect();
+    choices(field, key, title, subtitle, labelled)
+}
+
 /// A combo row over `field` of group `G`, which takes one of `choices`,
 /// each with its label.
 pub fn choices<G: Group, T: PartialEq + Clone + 'static>(

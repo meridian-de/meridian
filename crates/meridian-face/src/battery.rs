@@ -6,9 +6,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gio::prelude::*;
+use meridian_config::{Store, groups::Power};
 use meridian_toolkit::{Charge, Tint};
-
-use crate::settings_if_installed;
 
 /// `UPower`'s states of a battery: charging, then full, and kept from
 /// charging while plugged in, as by a limit to its charge.
@@ -61,11 +60,10 @@ impl Battery {
             let Some(proxies) = found.upgrade() else {
                 return;
             };
-            let behaviour = settings_if_installed("org.meridian.behaviour");
             let changed = Rc::new(changed);
             let tell = {
                 let (device, profiles) = (device.clone(), profiles.clone());
-                move || changed(level(&device, profiles.as_ref(), behaviour.as_ref()))
+                move || changed(level(&device, profiles.as_ref()))
             };
             tell();
             for followed in std::iter::once(&device).chain(profiles.as_ref()) {
@@ -88,11 +86,7 @@ impl Drop for Battery {
     }
 }
 
-fn level(
-    device: &gio::DBusProxy,
-    profiles: Option<&gio::DBusProxy>,
-    behaviour: Option<&gio::Settings>,
-) -> Option<Level> {
+fn level(device: &gio::DBusProxy, profiles: Option<&gio::DBusProxy>) -> Option<Level> {
     let cached = |name| device.cached_property(name);
     if !cached("IsPresent")?.get::<bool>()? {
         return None;
@@ -105,15 +99,7 @@ fn level(
         .and_then(|profiles| profiles.cached_property("ActiveProfile"))
         .and_then(|active| active.get::<String>())
         .is_some_and(|active| active == "power-saver");
-    let at = |key: &str, fallback: u32| {
-        behaviour
-            .filter(|behaviour| {
-                behaviour
-                    .settings_schema()
-                    .is_some_and(|schema| schema.has_key(key))
-            })
-            .map_or(fallback, |behaviour| behaviour.uint(key))
-    };
+    let power = Store::desktop().get::<Power>();
     Some(Level {
         percentage,
         charge: Charge {
@@ -123,8 +109,8 @@ fn level(
                 percentage,
                 matches!(state, CHARGING | FULLY_CHARGED | PENDING_CHARGE),
                 saving,
-                f64::from(at("low-battery-level", 20)),
-                f64::from(at("critical-battery-level", 5)),
+                f64::from(power.low_battery_level),
+                f64::from(power.critical_battery_level),
             ),
             written: false,
         },

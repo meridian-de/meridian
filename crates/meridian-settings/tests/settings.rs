@@ -333,6 +333,10 @@ fn panel(settings: &Settings) -> groups::Panel {
     settings.session.config().get()
 }
 
+fn power(settings: &Settings) -> groups::Power {
+    settings.session.config().get()
+}
+
 fn screenshots(settings: &Settings) -> groups::Screenshots {
     settings.session.config().get()
 }
@@ -4551,7 +4555,6 @@ mod power {
 
     const BLANK_DELAY: i32 = 137;
     const SUSPEND_PLUGGED_IN: i32 = 270;
-    const BEHAVIOUR: &str = "org.meridian.behaviour";
 
     fn settings() -> Settings {
         let settings = Settings::start(Session::builder().size(1600, 900).setting(
@@ -4579,12 +4582,11 @@ mod power {
     #[test]
     fn suspending_while_plugged_in() {
         let settings = settings();
-        assert_eq!(
-            settings.get(BEHAVIOUR, "idle-suspend-plugged-in"),
-            "uint32 0"
-        );
+        assert_eq!(power(&settings).idle_suspend_plugged_in, 0);
         settings.pick(SUSPEND_PLUGGED_IN, &["Home", "Down"]);
-        settings.wait_value(BEHAVIOUR, "idle-suspend-plugged-in", "uint32 600");
+        wait_until("ten minutes", || {
+            power(&settings).idle_suspend_plugged_in == 600
+        });
     }
 
     const PROFILES: &str = "org.freedesktop.UPower.PowerProfiles";
@@ -4774,25 +4776,28 @@ mod power {
     fn the_battery_s_low_and_critical_levels() {
         let mut services = Vec::new();
         let settings = with_services(&mut services);
-        assert_eq!(settings.get(BEHAVIOUR, "low-battery-level"), "uint32 20");
+        assert_eq!(power(&settings).low_battery_level, 20);
         settings.pick(LOW_AT, &["Home"]);
-        settings.wait_value(BEHAVIOUR, "low-battery-level", "uint32 10");
+        wait_until("low at 10%", || power(&settings).low_battery_level == 10);
         settings.click(SWITCH_X, POWER_SAVER_WHEN_LOW);
-        settings.wait_value(BEHAVIOUR, "low-battery-power-saver", "false");
+        wait_until("no Power Saver", || {
+            !power(&settings).low_battery_power_saver
+        });
         settings.pick(CRITICAL_AT, &["End"]);
-        settings.wait_value(BEHAVIOUR, "critical-battery-level", "uint32 10");
+        wait_until("critical at 10%", || {
+            power(&settings).critical_battery_level == 10
+        });
     }
 
     #[test]
     fn suspending_on_battery() {
         let mut services = Vec::new();
         let settings = with_services(&mut services);
-        assert_eq!(
-            settings.get(BEHAVIOUR, "idle-suspend-on-battery"),
-            "uint32 900"
-        );
+        assert_eq!(power(&settings).idle_suspend_on_battery, 900);
         settings.pick(SUSPEND_ON_BATTERY, &["Home"]);
-        settings.wait_value(BEHAVIOUR, "idle-suspend-on-battery", "uint32 300");
+        wait_until("five minutes", || {
+            power(&settings).idle_suspend_on_battery == 300
+        });
     }
 
     const POWER_BUTTON: i32 = 348;
@@ -4800,9 +4805,11 @@ mod power {
     #[test]
     fn the_power_button_suspends_or_powers_off() {
         let settings = settings();
-        assert_eq!(settings.get(BEHAVIOUR, "power-button"), "'suspend'");
+        assert_eq!(power(&settings).power_button, groups::PowerButton::Suspend);
         settings.pick(POWER_BUTTON, &["Home"]);
-        settings.wait_value(BEHAVIOUR, "power-button", "'power-off'");
+        wait_until("Power Off", || {
+            power(&settings).power_button == groups::PowerButton::PowerOff
+        });
     }
 }
 

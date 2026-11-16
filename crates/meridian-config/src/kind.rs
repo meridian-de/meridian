@@ -12,6 +12,7 @@ pub const GROUPS: &[Kind] = &[
     Kind::of::<groups::MobileNetwork>(),
     Kind::of::<groups::Notifications>(),
     Kind::of::<groups::Panel>(),
+    Kind::of::<groups::Power>(),
     Kind::of::<groups::Records>(),
     Kind::of::<groups::Screenshots>(),
     Kind::of::<groups::Search>(),

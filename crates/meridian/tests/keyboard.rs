@@ -5,10 +5,9 @@ use gio::prelude::*;
 use glib::variant::Handle;
 use meridian::{
     control::{Event, KeyAction, LayoutSwitch, Request, Response, WindowInfo},
-    settings::{
-        Action, KeyRepeat, KeyboardLayout, PowerButton, Shortcut, TileGaps, parse_accelerator,
-    },
+    settings::{Action, KeyRepeat, KeyboardLayout, Shortcut, TileGaps, parse_accelerator},
 };
+use meridian_config::groups::PowerButton;
 use meridian_testing::{Reply, Service};
 
 use support::{Heard, Session, Solid, bus::Bus, solid::Running, wait_until};

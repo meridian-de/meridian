@@ -87,7 +87,7 @@ struct Listeners {
     _enabled: Rc<Enabled>,
     meridian: Vec<glib::JoinHandle<()>>,
     _recording: crate::screenshot::Following,
-    _following: [config::Following; 2],
+    _following: [config::Following; 3],
 }
 
 impl Bar {
@@ -191,11 +191,8 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         Some(calendar::WEEK_NUMBERS),
         Message::Weeks,
     );
-    // Only the room kept around tiles, and the battery's levels.
+    // Only the room kept around tiles.
     for key in room::KEYS {
-        watch(room::behaviour(), Some(key), Message::Room);
-    }
-    for key in ["low-battery-level", "critical-battery-level"] {
         watch(room::behaviour(), Some(key), Message::Room);
     }
     let device = meridian_device::behaviour_settings();
@@ -243,6 +240,9 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     let mobile = config::follow::<groups::Mobile>(move |_| told.send(Message::Settings));
     let told = sender.clone();
     let panel = config::follow::<groups::Panel>(move |_| told.send(Message::Settings));
+    let told = sender.clone();
+    // For the battery's levels.
+    let power = config::follow::<groups::Power>(move |_| told.send(Message::Room));
     Listeners {
         wayland,
         apps,
@@ -250,7 +250,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         _enabled: enabled,
         meridian: vec![keyboard, layouts, follow_home(sender)],
         _recording: recording,
-        _following: [mobile, panel],
+        _following: [mobile, panel, power],
     }
 }
 
@@ -333,7 +333,6 @@ struct Bars {
     application: gio::Application,
     interface: Option<KeptSettings>,
     notifications: Option<KeptSettings>,
-    behaviour: Option<KeptSettings>,
     enabled: Option<Rc<Enabled>>,
     outputs: Vec<Output>,
     placed: HashMap<String, Vec<Placement>>,
@@ -390,7 +389,6 @@ impl Bars {
                 .map(KeptSettings::new),
             notifications: motion::settings_if_installed("org.gnome.desktop.notifications")
                 .map(KeptSettings::new),
-            behaviour: room::behaviour().map(KeptSettings::new),
             enabled: None,
             outputs: shell.display.outputs(),
             placed: HashMap::new(),

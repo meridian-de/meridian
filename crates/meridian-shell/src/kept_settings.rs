@@ -91,10 +91,6 @@ impl KeptSettings {
         self.get(key)
     }
 
-    pub fn uint(&self, key: &str) -> u32 {
-        self.get(key)
-    }
-
     pub fn string(&self, key: &str) -> glib::GString {
         self.value(key).str().unwrap_or_default().into()
     }

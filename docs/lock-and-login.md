@@ -29,9 +29,9 @@ backdrop for everyone, at any hour. Nothing of any user's look, settings or
 files is copied out for it.
 
 Its compositor runs no shortcuts; only switching virtual terminals works there.
-The power button suspends the computer, or powers it off where the system's
-defaults set `power-button` in `org.meridian.behaviour` to `power-off`. When
-the system refuses, the displays only go dark.
+The power button suspends the computer, or powers it off where
+`/etc/meridian/power.toml` sets `power-button = "power-off"`. When the
+system refuses, the displays only go dark.
 
 ## Locking
 

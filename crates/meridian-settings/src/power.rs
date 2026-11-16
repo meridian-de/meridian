@@ -170,37 +170,35 @@ impl Page for Power {
                     .rows(self.battery_rows(charge))
                     .key("battery"),
             );
-            if let Some(behaviour) = &self.behaviour {
-                groups.push(
-                    section(gettext("Low Battery"))
-                        .description(gettext("While the computer runs on its battery"))
-                        .rows([
-                            choices(
-                                behaviour,
-                                "low-battery-level",
-                                gettext("Low At"),
-                                gettext("A notification warns of it"),
-                                percentages(&LOW_LEVELS),
-                                Some(describe_percentage),
-                            ),
-                            switch(
-                                behaviour,
-                                "low-battery-power-saver",
-                                gettext("Power Saver When Low"),
-                                gettext("Until the computer is plugged in"),
-                            ),
-                            choices(
-                                behaviour,
-                                "critical-battery-level",
-                                gettext("Critical At"),
-                                gettext("A notification warns again"),
-                                percentages(&CRITICAL_LEVELS),
-                                Some(describe_percentage),
-                            ),
-                        ])
-                        .key("low"),
-                );
-            }
+            groups.push(
+                section(gettext("Low Battery"))
+                    .description(gettext("While the computer runs on its battery"))
+                    .rows([
+                        config::number_choices::<groups::Power>(
+                            |power| &mut power.low_battery_level,
+                            "low-battery-level",
+                            gettext("Low At"),
+                            gettext("A notification warns of it"),
+                            &LOW_LEVELS,
+                            percentage,
+                        ),
+                        config::switch::<groups::Power>(
+                            |power| &mut power.low_battery_power_saver,
+                            "low-battery-power-saver",
+                            gettext("Power Saver When Low"),
+                            gettext("Until the computer is plugged in"),
+                        ),
+                        config::number_choices::<groups::Power>(
+                            |power| &mut power.critical_battery_level,
+                            "critical-battery-level",
+                            gettext("Critical At"),
+                            gettext("A notification warns again"),
+                            &CRITICAL_LEVELS,
+                            percentage,
+                        ),
+                    ])
+                    .key("low"),
+            );
         }
         if let Some(session) = &self.session {
             let delays: &[u32] = if meridian_device::current().handheld() {
@@ -221,37 +219,37 @@ impl Page for Power {
                     .key("blank"),
             );
         }
-        if let Some(behaviour) = &self.behaviour {
-            let delays = [300u32, 600, 900, 1200, 1800, 2700, 3600, 0];
-            let mut rows = Vec::new();
-            if self.battery.is_some() {
-                rows.push(choices(
-                    behaviour,
-                    "idle-suspend-on-battery",
-                    gettext("On Battery"),
-                    "",
-                    seconds(&delays),
-                    Some(describe_seconds),
-                ));
-            }
-            rows.push(choices(
-                behaviour,
-                "idle-suspend-plugged-in",
-                gettext("Plugged In"),
+        let delays = [300u32, 600, 900, 1200, 1800, 2700, 3600, 0];
+        let mut rows = Vec::new();
+        if self.battery.is_some() {
+            rows.push(config::number_choices::<groups::Power>(
+                |power| &mut power.idle_suspend_on_battery,
+                "idle-suspend-on-battery",
+                gettext("On Battery"),
                 "",
-                seconds(&delays),
-                Some(describe_seconds),
+                &delays,
+                delay,
             ));
-            groups.push(
-                section(gettext("Automatic Suspend"))
-                    .description(gettext(
-                        "How long without input before the computer suspends",
-                    ))
-                    .rows(rows)
-                    .key("suspend"),
-            );
-            // A phone's or a tablet's button turns the screen off and on.
-            if meridian_device::current().handheld() {
+        }
+        rows.push(config::number_choices::<groups::Power>(
+            |power| &mut power.idle_suspend_plugged_in,
+            "idle-suspend-plugged-in",
+            gettext("Plugged In"),
+            "",
+            &delays,
+            delay,
+        ));
+        groups.push(
+            section(gettext("Automatic Suspend"))
+                .description(gettext(
+                    "How long without input before the computer suspends",
+                ))
+                .rows(rows)
+                .key("suspend"),
+        );
+        // A phone's or a tablet's button turns the screen off and on.
+        if meridian_device::current().handheld() {
+            if let Some(behaviour) = &self.behaviour {
                 groups.push(
                     section("")
                         .rows([switch(
@@ -262,23 +260,22 @@ impl Page for Power {
                         )])
                         .key("wake"),
                 );
-            } else {
-                groups.push(
-                    section("")
-                        .rows([choices(
-                            behaviour,
-                            "power-button",
-                            gettext("Power Button"),
-                            gettext("What pressing it does"),
-                            vec![
-                                Choice::new("power-off", gettext("Power Off")),
-                                Choice::new("suspend", gettext("Suspend")),
-                            ],
-                            None,
-                        )])
-                        .key("button"),
-                );
             }
+        } else {
+            groups.push(
+                section("")
+                    .rows([config::choices::<groups::Power, _>(
+                        |power| &mut power.power_button,
+                        "power-button",
+                        gettext("Power Button"),
+                        gettext("What pressing it does"),
+                        vec![
+                            (groups::PowerButton::PowerOff, gettext("Power Off")),
+                            (groups::PowerButton::Suspend, gettext("Suspend")),
+                        ],
+                    )])
+                    .key("button"),
+            );
         }
         sections(groups).into()
     }
@@ -386,15 +383,16 @@ fn describe_time(seconds: i64) -> String {
     }
 }
 
-fn percentages(levels: &[u32]) -> Vec<Choice> {
-    levels
-        .iter()
-        .map(|&level| Choice::new(level, format!("{level} %")))
-        .collect()
+fn percentage(level: u32) -> String {
+    format!("{level} %")
 }
 
-fn describe_percentage(level: &glib::Variant) -> String {
-    format!("{} %", level.get::<u32>().unwrap_or_default())
+fn delay(seconds: u32) -> String {
+    if seconds == 0 {
+        gettext("Never")
+    } else {
+        describe_seconds(&seconds.to_variant())
+    }
 }
 
 fn seconds(delays: &[u32]) -> Vec<Choice> {

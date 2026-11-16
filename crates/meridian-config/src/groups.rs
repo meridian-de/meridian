@@ -434,6 +434,64 @@ impl Group for Search {
     const NAME: &'static str = "search";
 }
 
+/// When the computer suspends by itself, how low its battery may run, and
+/// what the power button does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Power {
+    /// Seconds without input before suspending while on battery; 0 never.
+    /// Windows that keep the session awake, and anything playing, hold it
+    /// off.
+    pub idle_suspend_on_battery: u32,
+    /// The same while plugged in, or with no battery.
+    pub idle_suspend_plugged_in: u32,
+    /// The percentage at or below which, on battery, a notification warns
+    /// of it, and Power Saver turns on where `low-battery-power-saver`
+    /// says. From 5 to 50.
+    pub low_battery_level: u32,
+    /// The percentage at or below which, on battery, a notification warns
+    /// again that the computer is about to run out. From 1 to 20.
+    pub critical_battery_level: u32,
+    /// Power Saver turns on as the battery gets to the low level, and the
+    /// power mode before it comes back once the computer is plugged in,
+    /// unless another was picked meanwhile.
+    pub low_battery_power_saver: bool,
+    /// The shell takes the button over from logind while it runs, and the
+    /// compositor does on the login screen; logind's own setting applies
+    /// otherwise. Should logind refuse, the displays go dark instead.
+    pub power_button: PowerButton,
+}
+
+impl Power {
+    pub const LOW_LEVELS: std::ops::RangeInclusive<u32> = 5..=50;
+    pub const CRITICAL_LEVELS: std::ops::RangeInclusive<u32> = 1..=20;
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self {
+            idle_suspend_on_battery: 900,
+            idle_suspend_plugged_in: 0,
+            low_battery_level: 20,
+            critical_battery_level: 5,
+            low_battery_power_saver: true,
+            power_button: PowerButton::Suspend,
+        }
+    }
+}
+
+impl Group for Power {
+    const NAME: &'static str = "power";
+}
+
+/// What the power button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PowerButton {
+    Suspend,
+    PowerOff,
+}
+
 /// Where screenshots and recordings go, and how they are made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

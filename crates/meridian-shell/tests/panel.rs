@@ -782,7 +782,9 @@ fn a_suspend_refused_without_the_automatic_lock_only_darkens() {
 
 #[test]
 fn the_power_button_powers_off_when_set_to() {
-    let panel = Panel::start_with(&[("org/meridian/behaviour", "power-button", "'power-off'")]);
+    let panel = Panel::start_in(Panel::builder().config::<groups::Power>(|power| {
+        power.power_button = groups::PowerButton::PowerOff;
+    }));
     power_button_pressed(&panel);
     panel.wait_called("PowerOff");
     assert!(panel.logind.calls_to("Suspend").is_empty());

@@ -1,5 +1,5 @@
 //! The battery running low while it runs the computer: a notification,
-//! with its sound, at the low level `org.meridian.behaviour` sets and again
+//! with its sound, at the low level the power settings set and again
 //! at the critical one; and Power Saver from the low level on, the mode
 //! before it given back once the battery charges, unless another was
 //! picked meanwhile.
@@ -13,7 +13,9 @@ use std::{
 use gio::prelude::*;
 use meridian_i18n::{gettext, gettext_f};
 
-use crate::{control_center::bus, motion, room};
+use meridian_config::groups;
+
+use crate::{config, control_center::bus};
 
 const UPOWER: &str = "org.freedesktop.UPower";
 const BATTERY_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
@@ -48,7 +50,6 @@ fn stage(percentage: f64, discharging: bool, low: u32, critical: u32) -> Stage {
 pub struct LowBattery {
     battery: RefCell<Option<gio::DBusProxy>>,
     profiles: RefCell<Option<gio::DBusProxy>>,
-    behaviour: Option<gio::Settings>,
     stage: Cell<Stage>,
     shown: Rc<Cell<u32>>,
     before: RefCell<Option<String>>,
@@ -60,7 +61,6 @@ impl LowBattery {
         let low = Rc::new(Self {
             battery: RefCell::default(),
             profiles: RefCell::default(),
-            behaviour: room::behaviour(),
             stage: Cell::new(Stage::Fine),
             shown: Rc::default(),
             before: RefCell::default(),
@@ -97,13 +97,6 @@ impl LowBattery {
         low
     }
 
-    fn level(&self, key: &str, fallback: u32) -> u32 {
-        self.behaviour
-            .as_ref()
-            .filter(|behaviour| motion::has_key(behaviour, key))
-            .map_or(fallback, |behaviour| behaviour.uint(key))
-    }
-
     fn heard(&self) {
         let battery = self.battery.borrow().clone();
         let battery = battery.as_ref();
@@ -113,11 +106,12 @@ impl LowBattery {
         let percentage = bus::level(battery, "Percentage");
         let discharging =
             DISCHARGING.contains(&bus::cached::<u32>(battery, "State").unwrap_or_default());
+        let power = config::get::<groups::Power>();
         let now = stage(
             percentage,
             discharging,
-            self.level("low-battery-level", 20),
-            self.level("critical-battery-level", 5),
+            power.low_battery_level,
+            power.critical_battery_level,
         );
         let before = self.stage.replace(now);
         if now > before {
@@ -137,10 +131,7 @@ impl LowBattery {
         let Some(profiles) = self.profiles.borrow().clone() else {
             return;
         };
-        let wanted = self.behaviour.as_ref().is_none_or(|behaviour| {
-            !motion::has_key(behaviour, "low-battery-power-saver")
-                || behaviour.boolean("low-battery-power-saver")
-        });
+        let wanted = config::get::<groups::Power>().low_battery_power_saver;
         let active: Option<String> = bus::cached(Some(&profiles), "ActiveProfile");
         if !wanted || !bus::owned(Some(&profiles)) || active.as_deref() == Some(SAVER) {
             return;

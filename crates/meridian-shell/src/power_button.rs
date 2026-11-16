@@ -1,6 +1,6 @@
 //! The power button, which meridian tells the shell of. While the shell
 //! runs, logind leaves the button alone and the shell does what
-//! `org.meridian.behaviour` asks. Should logind refuse, the displays go
+//! the power settings ask. Should logind refuse, the displays go
 //! dark, locked as sleep would have left them. On a phone or a tablet the
 //! button locks and turns the screen off; the device then sleeps on its
 //! own, and meridian lights the screen for a press on a dark one without
@@ -11,13 +11,13 @@ use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc};
 use gio::prelude::*;
 use meridian_i18n::gettext;
 
-use crate::{motion, session};
+use meridian_config::groups;
+
+use crate::{config, motion, session};
 
 const ACTION: &str = "power-button";
-const KEY: &str = "power-button";
 
 pub struct PowerButton {
-    behaviour: Option<gio::Settings>,
     screensaver: Option<gio::Settings>,
     held: RefCell<Option<OwnedFd>>,
 }
@@ -25,8 +25,6 @@ pub struct PowerButton {
 impl PowerButton {
     pub fn start(application: &gio::Application) -> Rc<Self> {
         let button = Rc::new(Self {
-            behaviour: motion::settings_if_installed("org.meridian.behaviour")
-                .filter(|behaviour| motion::has_key(behaviour, KEY)),
             screensaver: motion::settings_if_installed("org.gnome.desktop.screensaver"),
             held: RefCell::default(),
         });
@@ -71,13 +69,9 @@ impl PowerButton {
             session::tell_meridian("output power off");
             return;
         }
-        let chosen = self
-            .behaviour
-            .as_ref()
-            .map(|behaviour| behaviour.string(KEY));
-        let method = match chosen.as_deref() {
-            Some("power-off") => "PowerOff",
-            _ => "Suspend",
+        let method = match config::get::<groups::Power>().power_button {
+            groups::PowerButton::PowerOff => "PowerOff",
+            groups::PowerButton::Suspend => "Suspend",
         };
         glib::spawn_future_local(async move {
             if let Err(error) = session::logind(method).await {

@@ -569,18 +569,13 @@ impl Bars {
 
     fn charge(&self, written: bool) -> Option<(f64, Charge)> {
         let (percentage, state) = self.center.battery()?;
-        let level = |key: &str, fallback: u32| {
-            self.behaviour
-                .as_ref()
-                .filter(|behaviour| behaviour.has_key(key))
-                .map_or(fallback, |behaviour| behaviour.uint(key))
-        };
+        let power = config::get::<groups::Power>();
         let tint = Tint::of(
             percentage,
             matches!(state, CHARGING | FULLY_CHARGED | PENDING_CHARGE),
             self.center.saving(),
-            f64::from(level("low-battery-level", 20)),
-            f64::from(level("critical-battery-level", 5)),
+            f64::from(power.low_battery_level),
+            f64::from(power.critical_battery_level),
         );
         let charge = Charge {
             level: (percentage / 100.0) as f32,

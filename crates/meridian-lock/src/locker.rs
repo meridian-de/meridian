@@ -3,7 +3,7 @@
 //! session has been idle for as long as the session settings say, and locks
 //! a while after that, before the machine sleeps, as another terminal is
 //! switched to, and when logind asks. It suspends the machine once the
-//! session has been idle as long as Meridian's behavior settings say for
+//! session has been idle as long as Meridian's power settings say for
 //! the battery or the plug it runs on, and nothing plays. A phone or a
 //! tablet sleeps soon after its screen goes dark, as long as nothing plays
 //! and no window keeps the session awake, and again after a wake that
@@ -13,10 +13,12 @@
 
 use std::{
     cell::{Cell, RefCell},
+    os::fd::{AsFd, AsRawFd},
     rc::{Rc, Weak},
 };
 
 use gio::{ApplicationCommandLine, ApplicationHoldGuard, prelude::*};
+use meridian_config::{Group, Store, groups::Power};
 use meridian_face::settings_if_installed;
 use meridian_media::Players;
 use meridian_toolkit::{App, Display};
@@ -28,8 +30,6 @@ use crate::{
 };
 
 const REFUSED: &str = "the compositor refused to lock the session";
-const SUSPEND_ON_BATTERY: &str = "idle-suspend-on-battery";
-const SUSPEND_PLUGGED_IN: &str = "idle-suspend-plugged-in";
 /// How long a phone's or a tablet's screen is dark, and the session
 /// unused, before it sleeps: long enough to light it again at once.
 const SLEEP_AFTER_DARK: std::time::Duration = std::time::Duration::from_secs(5);
@@ -49,6 +49,7 @@ struct Daemon {
     screensaver: Option<gio::Settings>,
     session: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
+    power: RefCell<Power>,
     upower: Option<gio::DBusProxy>,
     idle: Option<Rc<Idle>>,
     suspend_due: Cell<bool>,
@@ -135,14 +136,9 @@ impl Locker {
             let weak = Rc::downgrade(self);
             settings.connect_changed(None, move |_, _| with(&weak, Self::update_idle_timeout));
         }
+        self.follow_power();
         let behaviour = settings_if_installed("org.meridian.behaviour");
         if let Some(behaviour) = &behaviour {
-            for key in [SUSPEND_ON_BATTERY, SUSPEND_PLUGGED_IN] {
-                let weak = Rc::downgrade(self);
-                behaviour.connect_changed(Some(key), move |_, _| {
-                    with(&weak, Self::update_suspend_timeout);
-                });
-            }
             let weak = Rc::downgrade(self);
             behaviour.connect_changed(Some(meridian_device::DEVICE_TYPE), move |_, _| {
                 with(&weak, Self::update_idle_timeout);
@@ -192,6 +188,7 @@ impl Locker {
             screensaver,
             session,
             behaviour,
+            power: RefCell::new(Store::desktop().get()),
             upower,
             idle,
             suspend_due: Cell::new(false),
@@ -205,6 +202,43 @@ impl Locker {
         self.take_up_logind();
         self.update_idle_timeout();
         self.update_suspend_timeout();
+    }
+
+    fn follow_power(self: &Rc<Self>) {
+        let mut watcher = match Store::desktop().watch() {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                tracing::warn!("the power settings are not followed: {error}");
+                return;
+            }
+        };
+        let weak = Rc::downgrade(self);
+        glib_unix::unix_fd_add_local(
+            watcher.as_fd().as_raw_fd(),
+            glib::IOCondition::IN,
+            move |_, _| {
+                if watcher.changed().iter().any(|name| name == Power::NAME) {
+                    with(&weak, Self::reread_power);
+                }
+                glib::ControlFlow::Continue
+            },
+        );
+    }
+
+    fn reread_power(&self) {
+        let power = Store::desktop().get::<Power>();
+        let changed = {
+            let daemon = self.daemon.borrow();
+            let Some(daemon) = daemon.as_ref() else {
+                return;
+            };
+            let old = daemon.power.replace(power.clone());
+            (old.idle_suspend_on_battery, old.idle_suspend_plugged_in)
+                != (power.idle_suspend_on_battery, power.idle_suspend_plugged_in)
+        };
+        if changed {
+            self.update_suspend_timeout();
+        }
     }
 
     fn take_up_logind(self: &Rc<Self>) {
@@ -385,13 +419,12 @@ impl Locker {
             .as_ref()
             .and_then(|upower| upower.cached_property("OnBattery")?.get::<bool>())
             .unwrap_or(false);
-        let delay = daemon.behaviour.as_ref().map_or(0, |behaviour| {
-            behaviour.uint(if on_battery {
-                SUSPEND_ON_BATTERY
-            } else {
-                SUSPEND_PLUGGED_IN
-            })
-        });
+        let power = daemon.power.borrow();
+        let delay = if on_battery {
+            power.idle_suspend_on_battery
+        } else {
+            power.idle_suspend_plugged_in
+        };
         if let Some(idle) = &daemon.idle {
             idle.watch(Watch::Suspend, delay.saturating_mul(1000));
         }

@@ -15,6 +15,7 @@ glib-unix.workspace = true
 libc.workspace = true
 libpam-sys.workspace = true
 meridian-records.workspace = true
+meridian-config.workspace = true
 meridian-control.workspace = true
 meridian-device.workspace = true
 meridian-dm = { path = "../meridian-dm" }

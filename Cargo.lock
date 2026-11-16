@@ -2870,6 +2870,7 @@ version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
+ "meridian-config",
  "meridian-control",
  "meridian-i18n",
  "meridian-toolkit",
@@ -3013,6 +3014,7 @@ dependencies = [
  "glib-unix",
  "libc",
  "libpam-sys",
+ "meridian-config",
  "meridian-control",
  "meridian-device",
  "meridian-dm",

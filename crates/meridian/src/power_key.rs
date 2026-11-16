@@ -6,19 +6,14 @@
 
 use std::{os::fd::OwnedFd, sync::mpsc, time::Duration};
 
+use crate::{seat::keyboard::Keycode, session, settings::ShellAction, state::State};
 use calloop::{
     LoopHandle, RegistrationToken, channel,
     timer::{TimeoutAction, Timer},
 };
 use gio::prelude::*;
 use glib::variant::Handle;
-
-use crate::{
-    seat::keyboard::Keycode,
-    session,
-    settings::{PowerButton, ShellAction},
-    state::State,
-};
+use meridian_config::groups::PowerButton;
 
 const HELD_FOR_MENU: Duration = Duration::from_secs(1);
 

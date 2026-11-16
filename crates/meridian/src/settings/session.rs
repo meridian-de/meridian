@@ -526,12 +526,12 @@ impl Store {
             let still = behaviour.uint("pointer-hides-when-still");
             desktop.behaviour.pointer_hides_when_still =
                 (still > 0).then(|| Duration::from_secs(still.into()));
-            desktop.behaviour.power_button =
-                super::PowerButton::parse(&behaviour.string("power-button"));
             desktop.window_rules =
                 super::rules::read_window_rules(&behaviour.value("window-rules"));
         }
         if let Some(config) = &self.config {
+            desktop.behaviour.power_button =
+                config.get::<meridian_config::groups::Power>().power_button;
             let workspaces = config.get::<meridian_config::groups::Workspaces>();
             if !workspaces.dynamic {
                 desktop.workspaces =
@@ -703,6 +703,10 @@ mod tests {
     use crate::settings::{Mouse, Touchpad};
 
     fn read(keyfile: &str) -> Desktop {
+        read_configured(keyfile, |_| {})
+    }
+
+    fn read_configured(keyfile: &str, configure: impl FnOnce(&meridian_config::Store)) -> Desktop {
         let directory = tempfile::tempdir().unwrap();
         let schemas = directory.path().join("schemas");
         std::fs::create_dir(&schemas).unwrap();
@@ -716,6 +720,7 @@ mod tests {
         let file = directory.path().join("keyfile");
         std::fs::write(&file, keyfile).unwrap();
         let config = meridian_config::Store::at(directory.path());
+        configure(&config);
         Store::open(&SettingsSource::Keyfile {
             file,
             schemas,
@@ -836,12 +841,13 @@ mod tests {
 
     #[test]
     fn the_power_button_suspends_unless_set_to_power_off() {
-        let button = |keyfile: &str| read(keyfile).behaviour.power_button;
-        assert_eq!(button(""), crate::settings::PowerButton::Suspend);
-        assert_eq!(
-            button("[org/meridian/behaviour]\npower-button='power-off'\n"),
-            crate::settings::PowerButton::PowerOff
-        );
+        use meridian_config::groups::{Power, PowerButton};
+        assert_eq!(read("").behaviour.power_button, PowerButton::Suspend);
+        let set = read_configured("", |config| {
+            (config.update(|power: &mut Power| power.power_button = PowerButton::PowerOff))
+                .expect("the power settings written");
+        });
+        assert_eq!(set.behaviour.power_button, PowerButton::PowerOff);
     }
 
     #[test]
