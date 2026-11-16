@@ -2,6 +2,7 @@
 //! back on the clipboard.
 
 use glib::variant::ToVariant;
+use meridian_config::groups::Privacy;
 use meridian_testing::{Client, Copier, KeyAction, Locker, Locking, Session, wait_until};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_meridian-shell");
@@ -75,14 +76,9 @@ impl History {
     }
 
     fn set_history(&self, on: bool) {
-        let mut command = self.session.command("gsettings");
-        command.args([
-            "set",
-            "org.meridian.behaviour",
-            "clipboard-history",
-            if on { "true" } else { "false" },
-        ]);
-        assert!(command.status().expect("gsettings runs").success());
+        (self.session.config())
+            .update(|privacy: &mut Privacy| privacy.clipboard_history = on)
+            .expect("the privacy settings written");
     }
 
     #[track_caller]

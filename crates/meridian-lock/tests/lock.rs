@@ -24,7 +24,7 @@ use std::{
 };
 
 use glib::{prelude::*, variant::Handle};
-use meridian_config::groups::{DeviceType, Power};
+use meridian_config::groups::{DeviceType, Power, Privacy};
 use meridian_dm::pin::{self, Pins};
 use meridian_testing::{
     Client, Fake, Image, KeyAction, Locker, Locking, PATIENCE, Reply, Request, Service, Session,
@@ -801,18 +801,9 @@ fn switching_away_can_be_left_unlocked() {
     let Some(daemon) = Daemon::start(60, 0) else {
         return;
     };
-    let status = daemon
-        .session
-        .command("gsettings")
-        .args([
-            "set",
-            "org.meridian.behaviour",
-            "lock-on-switch-away",
-            "false",
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    (daemon.session.config())
+        .update(|privacy: &mut Privacy| privacy.lock_on_switch_away = false)
+        .expect("the privacy settings written");
     daemon.keep_busy(Duration::from_millis(300));
     daemon.switch_away();
     thread::sleep(Duration::from_secs(1));

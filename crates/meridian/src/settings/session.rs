@@ -196,11 +196,7 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 3] = [
-    "screen-time",
-    "pointer-hides-while-typing",
-    "pointer-hides-when-still",
-];
+const BEHAVIOUR_KEYS: [&str; 2] = ["pointer-hides-while-typing", "pointer-hides-when-still"];
 
 impl Store {
     #[expect(
@@ -463,7 +459,6 @@ impl Store {
             desktop.live_previews = config.get::<meridian_config::groups::Dock>().live_previews;
         }
         if let Some(behaviour) = &self.behaviour {
-            desktop.behaviour.screen_time = behaviour.boolean("screen-time");
             desktop.behaviour.pointer_hides_while_typing =
                 behaviour.boolean("pointer-hides-while-typing");
             let still = behaviour.uint("pointer-hides-when-still");
@@ -478,6 +473,8 @@ impl Store {
             desktop.behaviour.vram_for_focused_app = performance.vram_for_focused_app;
             desktop.behaviour.on_screen_keyboard_opens =
                 config.get::<meridian_config::groups::Keyboard>().opens;
+            desktop.behaviour.screen_time =
+                config.get::<meridian_config::groups::Privacy>().screen_time;
             let toggles = config.get::<meridian_config::groups::Toggles>();
             desktop.behaviour.rotation_locked = toggles.rotation_locked;
             desktop.behaviour.on_screen_keyboard_pinned = toggles.on_screen_keyboard_pinned;
@@ -850,6 +847,17 @@ mod tests {
                 .expect("the keyboard's settings written");
         });
         assert!(!set.behaviour.on_screen_keyboard_opens);
+    }
+
+    #[test]
+    fn screen_time_follows_the_privacy_file() {
+        use meridian_config::groups::Privacy;
+        assert!(!read("").behaviour.screen_time);
+        let set = read_configured("", |config| {
+            (config.update(|privacy: &mut Privacy| privacy.screen_time = true))
+                .expect("the privacy settings written");
+        });
+        assert!(set.behaviour.screen_time);
     }
 
     #[test]

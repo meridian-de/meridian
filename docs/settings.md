@@ -158,7 +158,8 @@ tray icons kept behind the chevron, world clocks), `performance` (the
 frame rate overlay, and the CPU and VRAM kept for the app in use), `power`
 (how long without input before suspending, on battery and plugged in, the low and
 critical battery levels, Power Saver on a low battery, what the power
-button does), `records` (how many days
+button does), `privacy` (screen time, the clipboard history and locking
+when switching away), `records` (how many days
 of mail are kept whole), `screenshots` (where screenshots and
 recordings are saved, how they are compressed and how good recordings
 look, and whether they take in the pointer, the computer's sound and the
@@ -183,7 +184,7 @@ The rest are still GSettings schemas:
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.behaviour` | Pointer hiding, screen time and the clipboard |
+| `org.meridian.behaviour` | Pointer hiding, the emoji picked last |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 
 Next to them, the session reads and writes the desktop's shared schemas
@@ -196,7 +197,7 @@ with minimize, maximize and close.
 Any key can be read or set from a terminal, and the session follows at once:
 
     gsettings list-recursively org.meridian.behaviour
-    gsettings set org.meridian.behaviour on-screen-keyboard-opens false
+    gsettings set org.meridian.behaviour pointer-hides-while-typing true
     gsettings reset org.meridian.keybindings terminal
 
 `gsettings describe SCHEMA KEY` explains a key. Keys are never renamed once

@@ -8,6 +8,7 @@ use std::{
 };
 
 use gio::prelude::*;
+use meridian_config::groups::Privacy;
 use meridian_i18n::{gettext, gettext_f};
 use meridian_toolkit::{
     Align, Answer, Insets, Paint, Sender, View, Widget, WidgetAccess, WidgetInput, WidgetLayout,
@@ -16,7 +17,8 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    rows::{app_name_and_icon, installed_settings},
+    config,
+    rows::app_name_and_icon,
     window::{Message as Shown, Page, Ui},
 };
 
@@ -43,7 +45,6 @@ pub enum Message {
 }
 
 struct ScreenTime {
-    behaviour: Option<gio::Settings>,
     file: PathBuf,
     days: BTreeMap<String, Day>,
     chosen: String,
@@ -69,7 +70,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         }
     };
     Box::new(ScreenTime {
-        behaviour: installed_settings(sender, "org.meridian.behaviour"),
         days: read(&file),
         file,
         chosen: day_name(&today(), 0),
@@ -86,18 +86,12 @@ impl Page for ScreenTime {
             _ => return,
         };
         match message {
-            Message::Keep(true) => {
-                if let Some(behaviour) = &self.behaviour {
-                    crate::rows::write(behaviour, "screen-time", &true.to_variant());
-                }
-            }
+            Message::Keep(true) => config::change::<Privacy>(|privacy| privacy.screen_time = true),
             // Turned off, what was kept is forgotten, so that is asked first.
             Message::Keep(false) => self.asking = true,
             Message::Forget => {
                 self.asking = false;
-                if let Some(behaviour) = &self.behaviour {
-                    crate::rows::write(behaviour, "screen-time", &false.to_variant());
-                }
+                config::change::<Privacy>(|privacy| privacy.screen_time = false);
             }
             Message::Cancel => self.asking = false,
             Message::Choose(day) => self.chosen.clone_from(day),
@@ -106,14 +100,12 @@ impl Page for ScreenTime {
     }
 
     fn view(&self, _: &Ui) -> View<Shown> {
-        let Some(behaviour) = &self.behaviour else {
-            return sections(Vec::<View<_>>::new()).into();
-        };
-        let kept = behaviour.boolean("screen-time");
+        let kept = config::get::<Privacy>().screen_time;
+        let locked = config::locked::<Privacy>(|privacy| privacy.screen_time = !kept);
         let mut groups: Vec<View<_>> = vec![
-            section("").rows([switch_row(gettext("Keep Screen Time"), kept, Shown::ScreenTime(Message::Keep(!kept))).subtitle(gettext(
+            section("").rows([switch_row(gettext("Keep Screen Time"), kept, Shown::ScreenTime(Message::Keep(!kept))).subtitle(config::subtitle_of(locked, gettext(
                             "How long the screen is on each day and each app is in front, kept on this computer for four weeks, and forgotten when turned off",
-                        ))])
+                        ))).enabled(!locked)])
             .key("keep").into(),
         ];
         if kept {

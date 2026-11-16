@@ -19,7 +19,7 @@ use std::{
 use gio::{ApplicationCommandLine, ApplicationHoldGuard, prelude::*};
 use meridian_config::{
     Device, Group, Store,
-    groups::{DeviceSettings, Power},
+    groups::{DeviceSettings, Power, Privacy},
 };
 use meridian_face::settings_if_installed;
 use meridian_media::Players;
@@ -50,7 +50,6 @@ struct Daemon {
     _hold: ApplicationHoldGuard,
     screensaver: Option<gio::Settings>,
     session: Option<gio::Settings>,
-    behaviour: Option<gio::Settings>,
     power: RefCell<Power>,
     device: Cell<Device>,
     upower: Option<gio::DBusProxy>,
@@ -140,7 +139,6 @@ impl Locker {
             settings.connect_changed(None, move |_, _| with(&weak, Self::update_idle_timeout));
         }
         self.follow_files();
-        let behaviour = settings_if_installed("org.meridian.behaviour");
         let upower = gio::DBusProxy::for_bus_sync(
             gio::BusType::System,
             gio::DBusProxyFlags::NONE,
@@ -184,7 +182,6 @@ impl Locker {
             _hold: self.application.hold(),
             screensaver,
             session,
-            behaviour,
             power: RefCell::new(Store::desktop().get()),
             device: Cell::new(meridian_device::current()),
             upower,
@@ -482,13 +479,7 @@ impl Locker {
     }
 
     fn on_left(&self) {
-        let wanted = self
-            .daemon
-            .borrow()
-            .as_ref()
-            .and_then(|daemon| daemon.behaviour.as_ref())
-            .is_none_or(|behaviour| behaviour.boolean("lock-on-switch-away"));
-        if wanted {
+        if Store::desktop().get::<Privacy>().lock_on_switch_away {
             self.lock();
         }
     }

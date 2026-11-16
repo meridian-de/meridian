@@ -678,6 +678,33 @@ impl Group for Performance {
     const NAME: &'static str = "performance";
 }
 
+/// What the desktop keeps of what was done, and when it locks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Privacy {
+    /// The time the screen is in use and each app in front is counted,
+    /// day by day; turned off, all of it is forgotten.
+    pub screen_time: bool,
+    /// The text copied since login is kept, in memory only.
+    pub clipboard_history: bool,
+    /// Switching to the login screen or another terminal locks the session.
+    pub lock_on_switch_away: bool,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        Self {
+            screen_time: false,
+            clipboard_history: true,
+            lock_on_switch_away: true,
+        }
+    }
+}
+
+impl Group for Privacy {
+    const NAME: &'static str = "privacy";
+}
+
 /// Switches flipped often that hold no preference, kept as state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

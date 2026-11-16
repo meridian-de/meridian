@@ -7,6 +7,7 @@
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
+use meridian_config::groups::Privacy as Kept;
 use meridian_i18n::{gettext, gettext_f, gettext_noop};
 use meridian_toolkit::{
     Answer, Sender, View, Widget, WidgetInput, WidgetLook, alert, card_list, gio_icon, icon,
@@ -14,6 +15,7 @@ use meridian_toolkit::{
 };
 
 use crate::{
+    config,
     passwords::{self, Passwords, Read},
     rows::{
         Choice, app_name_and_icon, choices, describe_seconds, group, installed_settings,
@@ -108,7 +110,6 @@ enum Asking {
 
 struct Privacy {
     screensaver: Option<gio::Settings>,
-    behaviour: Option<gio::Settings>,
     store: Option<Rc<Store>>,
     remembered: Rc<[Granted]>,
     passwords: Option<Rc<Passwords>>,
@@ -153,7 +154,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     });
     Box::new(Privacy {
         screensaver: installed_settings(sender, "org.gnome.desktop.screensaver"),
-        behaviour: installed_settings(sender, "org.meridian.behaviour"),
         store: None,
         remembered: Rc::from([]),
         passwords: None,
@@ -243,7 +243,6 @@ impl Page for Privacy {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "a row for each setting it shows")]
     fn view(&self, _: &Ui) -> View<Shown> {
         let mut groups = Vec::new();
         let mut lock = Vec::new();
@@ -283,32 +282,26 @@ impl Page for Privacy {
                 .opacity(if enabled { 1.0 } else { DISABLED }),
             );
         }
-        if let Some(behaviour) = &self.behaviour {
-            lock.push(switch(
-                behaviour,
-                "lock-on-switch-away",
-                gettext("Lock When Switching Away"),
-                gettext("Lock as the login screen or another terminal is switched to"),
-            ));
-        }
-        if self.screensaver.is_some() {
-            groups.push(group(gettext("Screen Lock"), "", lock).key("lock"));
-        }
-        if let Some(behaviour) = &self.behaviour {
-            groups.push(
-                group(
-                    gettext("Clipboard"),
-                    "",
-                    [switch(
-                        behaviour,
-                        "clipboard-history",
-                        gettext("Clipboard History"),
-                        gettext("Keep the text copied since login, in memory only"),
-                    )],
-                )
-                .key("clipboard"),
-            );
-        }
+        lock.push(config::switch::<Kept>(
+            |kept| &mut kept.lock_on_switch_away,
+            "lock-on-switch-away",
+            gettext("Lock When Switching Away"),
+            gettext("Lock as the login screen or another terminal is switched to"),
+        ));
+        groups.push(group(gettext("Screen Lock"), "", lock).key("lock"));
+        groups.push(
+            group(
+                gettext("Clipboard"),
+                "",
+                [config::switch::<Kept>(
+                    |kept| &mut kept.clipboard_history,
+                    "clipboard-history",
+                    gettext("Clipboard History"),
+                    gettext("Keep the text copied since login, in memory only"),
+                )],
+            )
+            .key("clipboard"),
+        );
         let remembered: Vec<View<Shown>> = self
             .remembered
             .iter()

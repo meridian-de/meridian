@@ -46,11 +46,12 @@ pub fn changing<G: Group>(change: impl Fn(&mut G) + 'static) -> Message {
 
 /// Whether the administrator locked what `change` changes in group `G`, so
 /// that a row over it cannot change it.
-fn locked<G: Group>(change: impl FnOnce(&mut G)) -> bool {
+pub fn locked<G: Group>(change: impl FnOnce(&mut G)) -> bool {
     store().is_locked(change)
 }
 
-fn subtitle_of(locked: bool, subtitle: impl Into<String>) -> String {
+/// A row's `subtitle`, or, while it is `locked`, why it cannot be changed.
+pub fn subtitle_of(locked: bool, subtitle: impl Into<String>) -> String {
     if locked {
         gettext("Set by the administrator")
     } else {

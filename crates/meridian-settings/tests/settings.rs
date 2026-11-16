@@ -345,6 +345,10 @@ fn performance(settings: &Settings) -> groups::Performance {
     settings.session.config().get()
 }
 
+fn privacy(settings: &Settings) -> groups::Privacy {
+    settings.session.config().get()
+}
+
 fn power(settings: &Settings) -> groups::Power {
     settings.session.config().get()
 }
@@ -4966,29 +4970,29 @@ mod notifications {
 mod screen_time {
     use super::*;
 
+    fn keep_screen_time(session: &Session) {
+        (session.config())
+            .update(|privacy: &mut groups::Privacy| privacy.screen_time = true)
+            .expect("the privacy settings written");
+    }
+
     fn kept(days: &[&[(&str, u64)]]) -> Settings {
-        let settings = Settings::prepared(
-            Session::builder().size(1600, 900).setting(
-                "org/meridian/behaviour",
-                "screen-time",
-                "true",
-            ),
-            |session| {
-                let keyfile = glib::KeyFile::new();
-                let today = glib::DateTime::now_local().unwrap();
-                for (back, apps) in (0..).zip(days) {
-                    let day = today.add_days(-back).unwrap().format("%F").unwrap();
-                    let total: u64 = apps.iter().map(|(_, seconds)| seconds).sum();
-                    keyfile.set_uint64(&day, "total", total);
-                    for (app, seconds) in *apps {
-                        keyfile.set_uint64(&day, app, *seconds);
-                    }
+        let settings = Settings::prepared(Session::builder().size(1600, 900), |session| {
+            keep_screen_time(session);
+            let keyfile = glib::KeyFile::new();
+            let today = glib::DateTime::now_local().unwrap();
+            for (back, apps) in (0..).zip(days) {
+                let day = today.add_days(-back).unwrap().format("%F").unwrap();
+                let total: u64 = apps.iter().map(|(_, seconds)| seconds).sum();
+                keyfile.set_uint64(&day, "total", total);
+                for (app, seconds) in *apps {
+                    keyfile.set_uint64(&day, app, *seconds);
                 }
-                let folder = session.directory().join("state/meridian");
-                std::fs::create_dir_all(&folder).unwrap();
-                keyfile.save_to_file(folder.join("screen-time")).unwrap();
-            },
-        )
+            }
+            let folder = session.directory().join("state/meridian");
+            std::fs::create_dir_all(&folder).unwrap();
+            keyfile.save_to_file(folder.join("screen-time")).unwrap();
+        })
         .tall(900);
         settings.open(Page::ScreenTime);
         settings
@@ -5015,23 +5019,17 @@ mod screen_time {
 
     #[test]
     fn a_removed_app_shows_by_its_kept_icon() {
-        let settings = Settings::prepared(
-            Session::builder().size(1600, 900).setting(
-                "org/meridian/behaviour",
-                "screen-time",
-                "true",
-            ),
-            |session| {
-                let keyfile = glib::KeyFile::new();
-                let today = glib::DateTime::now_local().unwrap().format("%F").unwrap();
-                keyfile.set_uint64(&today, "total", 600);
-                keyfile.set_uint64(&today, "org.example.Gone", 600);
-                let folder = session.directory().join("state/meridian");
-                std::fs::create_dir_all(&folder).unwrap();
-                keyfile.save_to_file(folder.join("screen-time")).unwrap();
-                kept_app(session, "org.example.Gone");
-            },
-        )
+        let settings = Settings::prepared(Session::builder().size(1600, 900), |session| {
+            keep_screen_time(session);
+            let keyfile = glib::KeyFile::new();
+            let today = glib::DateTime::now_local().unwrap().format("%F").unwrap();
+            keyfile.set_uint64(&today, "total", 600);
+            keyfile.set_uint64(&today, "org.example.Gone", 600);
+            let folder = session.directory().join("state/meridian");
+            std::fs::create_dir_all(&folder).unwrap();
+            keyfile.save_to_file(folder.join("screen-time")).unwrap();
+            kept_app(session, "org.example.Gone");
+        })
         .tall(900);
         settings.open(Page::ScreenTime);
         settings.wait_kept_icon(320..400, 440..520);
@@ -5042,27 +5040,21 @@ mod screen_time {
         let settings = Settings::standard().tall(900);
         settings.open(Page::ScreenTime);
         settings.click(SWITCH_X, KEEP);
-        settings.wait_value("org.meridian.behaviour", "screen-time", "true");
+        wait_until("screen time kept", || privacy(&settings).screen_time);
     }
 
     #[test]
     fn turning_screen_time_off_asks_first() {
         let settings = two_days();
         settings.click_to_open(SWITCH_X, KEEP);
-        assert_eq!(
-            settings.get("org.meridian.behaviour", "screen-time"),
-            "true"
-        );
+        assert!(privacy(&settings).screen_time);
         settings.keys(&["Escape"]);
         settings.wait_still();
-        assert_eq!(
-            settings.get("org.meridian.behaviour", "screen-time"),
-            "true"
-        );
+        assert!(privacy(&settings).screen_time);
         assert_eq!(settings.pixel(TODAY_X, HIGH), CHOSEN, "the week went");
         settings.click_to_open(SWITCH_X, KEEP);
         settings.keys(&["Tab", "Return"]);
-        settings.wait_value("org.meridian.behaviour", "screen-time", "false");
+        wait_until("screen time forgotten", || !privacy(&settings).screen_time);
     }
 
     #[test]
@@ -7071,14 +7063,18 @@ mod privacy {
     fn locking_on_switching_away() {
         let settings = settings();
         settings.click(ROW_X, LOCK_ON_SWITCH_AWAY);
-        settings.wait_value("org.meridian.behaviour", "lock-on-switch-away", "false");
+        wait_until("left unlocked on switching away", || {
+            !privacy(&settings).lock_on_switch_away
+        });
     }
 
     #[test]
     fn clipboard_history() {
         let settings = settings();
         settings.click(ROW_X, CLIPBOARD_HISTORY);
-        settings.wait_value("org.meridian.behaviour", "clipboard-history", "false");
+        wait_until("the clipboard history off", || {
+            !privacy(&settings).clipboard_history
+        });
     }
 
     fn store(session: &Session) -> Service {

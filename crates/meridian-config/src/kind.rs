@@ -15,6 +15,7 @@ pub const GROUPS: &[Kind] = &[
     Kind::of::<groups::Panel>(),
     Kind::of::<groups::Performance>(),
     Kind::of::<groups::Power>(),
+    Kind::of::<groups::Privacy>(),
     Kind::of::<groups::Records>(),
     Kind::of::<groups::Screenshots>(),
     Kind::of::<groups::Search>(),

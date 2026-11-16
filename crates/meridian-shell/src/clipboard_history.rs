@@ -23,16 +23,16 @@ use meridian_toolkit::{
     swatch,
 };
 
+use meridian_config::groups::Privacy;
+
 use crate::{
-    Shell, color, motion,
+    Shell, color, config,
     picker::{self, At},
     session,
     wayland::Change,
 };
 
 const ACTION: &str = "clipboard-history";
-const BEHAVIOUR: &str = "org.meridian.behaviour";
-const KEY: &str = "clipboard-history";
 const KEPT: usize = 25;
 const WIDTH: f32 = 480.0;
 const LIST_HEIGHT: f32 = 420.0;
@@ -65,7 +65,7 @@ pub struct ClipboardHistory {
     app: App<Card>,
     heard_lock: RefCell<Option<glib::JoinHandle<()>>>,
     reading: RefCell<Option<glib::JoinHandle<()>>>,
-    settings: Option<gio::Settings>,
+    following: RefCell<Option<config::Following>>,
 }
 
 struct Kept {
@@ -131,8 +131,7 @@ impl ClipboardHistory {
             app,
             heard_lock: RefCell::default(),
             reading: RefCell::default(),
-            settings: motion::settings_if_installed(BEHAVIOUR)
-                .filter(|settings| motion::has_key(settings, KEY)),
+            following: RefCell::default(),
         });
         history.read_copies();
         let action = gio::SimpleAction::new(ACTION, None);
@@ -148,29 +147,24 @@ impl ClipboardHistory {
         history
     }
 
-    fn on(&self) -> bool {
-        self.settings
-            .as_ref()
-            .is_none_or(|settings| settings.boolean(KEY))
+    fn on() -> bool {
+        config::get::<Privacy>().clipboard_history
     }
 
     fn follow_setting(self: &Rc<Self>, action: &gio::SimpleAction) {
-        let Some(settings) = &self.settings else {
-            return;
-        };
-        action.set_enabled(self.on());
+        action.set_enabled(Self::on());
         let (weak, action) = (Rc::downgrade(self), action.clone());
-        settings.connect_changed(Some(KEY), move |_, _| {
+        let following = config::follow::<Privacy>(move |privacy| {
             let Some(history) = weak.upgrade() else {
                 return;
             };
-            let on = history.on();
-            action.set_enabled(on);
-            if !on {
+            action.set_enabled(privacy.clipboard_history);
+            if !privacy.clipboard_history {
                 history.app.sender().send(Message::Close);
                 history.kept.clear();
             }
         });
+        self.following.replace(Some(following));
     }
 
     fn serve(self: &Rc<Self>, application: &gio::Application) {
@@ -231,7 +225,7 @@ impl ClipboardHistory {
     }
 
     fn read_copied(self: &Rc<Self>) {
-        if !self.on() {
+        if !Self::on() {
             return;
         }
         let Some(reading) = self.shell.wayland.take_copied() else {
@@ -243,7 +237,7 @@ impl ClipboardHistory {
                 return;
             };
             if let Some(history) = weak.upgrade()
-                && history.on()
+                && Self::on()
             {
                 history.kept.keep(text);
             }
