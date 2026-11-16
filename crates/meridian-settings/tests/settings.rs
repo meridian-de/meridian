@@ -7068,7 +7068,7 @@ mod passwords {
     // the question that deleting the password asks.
     const LOCK: (i32, i32) = (802, 597);
     const CHANGE_PASSWORD: (i32, i32) = (845, 597);
-    const DELETE: (i32, i32) = (845, 731);
+    const DELETE: (i32, i32) = (847, 749);
     const LOCK_KEY: (i32, i32) = (845, 884);
     const CONFIRM: (i32, i32) = (546, 591);
     const CANCEL: (i32, i32) = (413, 591);
