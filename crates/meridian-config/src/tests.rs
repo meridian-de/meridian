@@ -308,3 +308,39 @@ fn a_list_set_empty_stays_apart_from_one_never_set() {
             .contains("apps")
     );
 }
+
+#[test]
+fn display_layouts_are_written_and_read_back() {
+    use crate::groups::{DisplayIdentity, Displays, KeptDisplay};
+    let (_root, store) = store();
+    let kept = |connector: &str, x: i32| KeptDisplay {
+        identity: DisplayIdentity {
+            connector: connector.to_owned(),
+            make: "Meridian".to_owned(),
+            model: "Wide 27".to_owned(),
+            serial: String::new(),
+        },
+        enabled: true,
+        width: 2560,
+        height: 1440,
+        refresh: 59951,
+        x,
+        y: 0,
+        transform: 3,
+        scale: 1.5,
+        primary: x == 0,
+        variable_refresh_rate: false,
+        hdr: true,
+    };
+    let layouts = vec![
+        vec![kept("DP-1", 0)],
+        vec![kept("DP-1", 0), kept("DP-2", 2560)],
+    ];
+    let written = layouts.clone();
+    store
+        .update::<Displays>(|displays| displays.layouts = written)
+        .unwrap();
+    let read = store.read::<Displays>();
+    assert_eq!(read.faults, []);
+    assert_eq!(read.value.layouts, layouts);
+}

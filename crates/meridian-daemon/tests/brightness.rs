@@ -17,6 +17,7 @@ use std::{
 
 use gio::{DBusCallFlags, DBusConnection, DBusSignalFlags, prelude::*};
 use glib::Variant;
+use meridian_config::{Store, groups::Displays};
 use meridian_testing::{Bus, Service, wait_until};
 use tempfile::TempDir;
 
@@ -124,12 +125,11 @@ impl Daemon {
         command
     }
 
-    fn gsettings(&self, key: &str, value: &str) {
-        let status = Self::command(self.directory.path(), &self.address, "gsettings")
-            .args(["set", "org.meridian.displays", key, value])
-            .status()
-            .expect("gsettings runs");
-        assert!(status.success(), "{key} was not set to {value}");
+    fn change_displays(&self, change: impl FnOnce(&mut Displays)) {
+        let root = self.directory.path();
+        Store::desktop_in(&root.join("config"), &root.join("state"))
+            .update::<Displays>(change)
+            .expect("the display settings written");
     }
 
     fn property(&self, name: &str) -> Variant {
@@ -393,7 +393,7 @@ fn steps_add_up_before_the_backlight_has_answered() {
 fn a_step_stays_between_the_lowest_and_full_and_counts_as_by_hand() {
     let daemon = Daemon::start();
     let _logind = daemon.logind();
-    daemon.gsettings("lowest-brightness", "0.3");
+    daemon.change_displays(|displays| displays.lowest_brightness = 0.3);
     wait_until("the lowest level", || close(daemon.step(-0.5), 0.3));
     assert!(close(daemon.step(2.0), 1.0));
     assert!(close(daemon.set_by_hand().1, 1.0));
@@ -447,10 +447,10 @@ fn a_display_left_alone_is_not_offered() {
             .map(|displays| displays.len())
     };
     assert_eq!(displays(), Some(1));
-    daemon.gsettings("brightness-off", "['eDP-1']");
+    daemon.change_displays(|displays| displays.brightness_off = vec!["eDP-1".to_owned()]);
     wait_until("the built-in display to go", || displays() == Some(0));
     assert_eq!(daemon.property("Available").get(), Some(false));
-    daemon.gsettings("brightness-off", "[]");
+    daemon.change_displays(|displays| displays.brightness_off.clear());
     wait_until("the built-in display back", || displays() == Some(1));
 }
 

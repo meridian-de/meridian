@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use glib::prelude::*;
 use meridian::control::Request;
+use meridian_config::groups::Displays;
 use meridian_testing::{Service, Session, wait_until};
 
 const SENSORS: &str = "net.hadess.SensorProxy";
@@ -28,16 +29,11 @@ const BRIGHTNESS_XML: &str = r#"<node><interface name="org.meridian.Brightness">
   <property name="SetByHand" type="(ud)" access="read"/>
 </interface></node>"#;
 const BY_LIGHT: &str = "SetAutomaticBrightness";
-const DISPLAYS: &str = "org/meridian/displays";
 
 fn session(on: bool) -> Session {
     Session::builder()
         .system_bus()
-        .setting(
-            DISPLAYS,
-            "auto-brightness",
-            if on { "true" } else { "false" },
-        )
+        .config::<Displays>(move |displays| displays.auto_brightness = on)
         .start()
 }
 
@@ -163,9 +159,7 @@ fn keep_wait() {
 }
 
 fn offset(session: &Session) -> f64 {
-    setting(session, "auto-brightness-offset")
-        .parse()
-        .expect("an offset")
+    displays(session).auto_brightness_offset
 }
 
 fn brightness(daemon: &Service) -> f64 {
@@ -198,13 +192,15 @@ fn calls(service: &Service, method: &str) -> usize {
     service.calls_to(method).len()
 }
 
-fn setting(session: &Session, key: &str) -> String {
-    let output = session
-        .command("gsettings")
-        .args(["get", "org.meridian.displays", key])
-        .output()
-        .expect("gsettings runs");
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+fn displays(session: &Session) -> Displays {
+    session.config().get::<Displays>()
+}
+
+fn change_displays(session: &Session, change: impl FnOnce(&mut Displays)) {
+    session
+        .config()
+        .update::<Displays>(change)
+        .expect("the display settings written");
 }
 
 #[test]
@@ -253,12 +249,8 @@ fn a_brightness_set_by_hand_moves_the_curve_and_stays() {
     });
     let level = settled(&daemon);
     slide(&session, level + 0.3);
-    wait_until("the offset kept", || {
-        setting(&session, "auto-brightness-offset")
-            .parse::<f64>()
-            .is_ok_and(|offset| offset > 0.0)
-    });
-    assert_eq!(setting(&session, "auto-brightness"), "true");
+    wait_until("the offset kept", || offset(&session) > 0.0);
+    assert!(displays(&session).auto_brightness);
     assert!((settled(&daemon) - (level + 0.3)).abs() < 1e-9);
     // Light about the same leaves it there.
     let set = calls(&daemon, BY_LIGHT);
@@ -404,12 +396,7 @@ fn a_slider_move_with_it_off_holds_once_it_is_on() {
     session.compositor().settle();
     slide(&session, 0.6);
     session.compositor().settle();
-    let status = session
-        .command("gsettings")
-        .args(["set", "org.meridian.displays", "auto-brightness", "true"])
-        .status()
-        .expect("gsettings runs");
-    assert!(status.success());
+    change_displays(&session, |displays| displays.auto_brightness = true);
     wait_until("the light sensor claimed", || {
         calls(&sensors, "ClaimLight") > 0
     });
@@ -431,12 +418,7 @@ fn settings_read_before_the_offset_is_kept_do_not_put_the_old_one_back() {
     let set = calls(&daemon, BY_LIGHT);
     slide(&session, 0.6);
     session.compositor().settle();
-    let status = session
-        .command("gsettings")
-        .args(["set", "org.meridian.displays", "lowest-brightness", "0.02"])
-        .status()
-        .expect("gsettings runs");
-    assert!(status.success());
+    change_displays(&session, |displays| displays.lowest_brightness = 0.02);
     keep_wait();
     assert!((settled(&daemon) - 0.6).abs() < 1e-9);
     assert_eq!(calls(&daemon, BY_LIGHT), set);
@@ -483,15 +465,8 @@ fn the_sensor_is_let_go_of_while_off_or_dark() {
     let sensors = sensors(&session, true, 100.0);
     session.compositor().settle();
     assert_eq!(calls(&sensors, "ClaimLight"), 0, "claimed while off");
-    let set = |value: &str| {
-        let status = session
-            .command("gsettings")
-            .args(["set", "org.meridian.displays", "auto-brightness", value])
-            .status()
-            .expect("gsettings runs");
-        assert!(status.success());
-    };
-    set("true");
+    let set = |on: bool| change_displays(&session, |displays| displays.auto_brightness = on);
+    set(true);
     wait_until("the light sensor claimed", || {
         calls(&sensors, "ClaimLight") == 1
     });
@@ -509,7 +484,7 @@ fn the_sensor_is_let_go_of_while_off_or_dark() {
     wait_until("the light sensor claimed once lit", || {
         calls(&sensors, "ClaimLight") == 2
     });
-    set("false");
+    set(false);
     wait_until("the light sensor let go of once off", || {
         calls(&sensors, "ReleaseLight") == 2
     });

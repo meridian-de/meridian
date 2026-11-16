@@ -18,7 +18,7 @@ use meridian::{
         TouchAction,
     },
 };
-use meridian_config::groups::{Sound, Workspaces};
+use meridian_config::groups::{DisplayIdentity, Displays, KeptDisplay, Sound, Workspaces};
 use tempfile::TempDir;
 
 use support::{
@@ -377,13 +377,28 @@ fn the_wallpaper_is_the_session_s() {
 
 #[test]
 fn displays_are_set_up_as_the_session_kept_them() {
-    let keyfile = Keyfile::new(&[(
-        "org/meridian/displays",
-        &[(
-            "layouts",
-            "[[('HEADLESS-1', '', '', '', true, 0, 0, 0, 0, 0, 0, 2.0, false, false, false)]]",
-        )],
-    )]);
+    let keyfile = Keyfile::new(&[]);
+    let kept = KeptDisplay {
+        identity: DisplayIdentity {
+            connector: "HEADLESS-1".to_owned(),
+            ..DisplayIdentity::default()
+        },
+        enabled: true,
+        width: 0,
+        height: 0,
+        refresh: 0,
+        x: 0,
+        y: 0,
+        transform: 0,
+        scale: 2.0,
+        primary: false,
+        variable_refresh_rate: false,
+        hdr: false,
+    };
+    keyfile
+        .config
+        .update::<Displays>(|displays| displays.layouts = vec![vec![kept]])
+        .unwrap();
     let session = keyfile.session();
     let (width, height) = session.size;
     wait_until(

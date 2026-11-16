@@ -126,14 +126,8 @@ impl Bars {
         })
     }
 
-    fn same_brightness(&self) -> bool {
-        self.center
-            .settings
-            .displays
-            .as_ref()
-            .is_some_and(|settings| {
-                settings.has_key("same-brightness") && settings.boolean("same-brightness")
-            })
+    fn same_brightness() -> bool {
+        config::get::<groups::Displays>().same_brightness
     }
 
     pub(super) fn top_volume() -> f64 {
@@ -185,7 +179,7 @@ impl Bars {
         };
         let mut rows: Vec<View<Message>> = Vec::new();
         if let Some((level, displays)) = self.brightness() {
-            if displays.len() > 1 && !self.same_brightness() {
+            if displays.len() > 1 && !Self::same_brightness() {
                 rows.extend(displays.iter().flat_map(|(name, level, _)| {
                     let slider = Slider::Display(name.clone());
                     let value = self.slid(&slider, *level);

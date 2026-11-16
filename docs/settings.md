@@ -140,7 +140,8 @@ other defaults in `/etc/meridian/GROUP.toml` and fix values for everyone in
 `/etc/meridian/locked/GROUP.toml`.
 
 The groups in files so far are `control-center` (the tiles and their sizes,
-rows a page, tiles of one's own), `keyboard` (the on-screen keyboard: how it
+rows a page, tiles of one's own), `displays` (the setup kept for each set
+of displays, VRR, HDR peaks, night light and brightness), `keyboard` (the on-screen keyboard: how it
 is set out in landscape and portrait, gliding, suggestions, autocorrect and
 the words added), `mobile` (the bar, home and the dock on a
 display in the Mobile layout), `mobile-network` (access points added by
@@ -156,7 +157,6 @@ with fewer tiles than a computer's. The rest are still GSettings schemas:
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
 | `org.meridian.behaviour` | Windows, tiling, the overview, screenshots, recording, idle suspend, window rules and the rotation lock |
-| `org.meridian.displays` | Kept display setups, VRR, night light, brightness |
 | `org.meridian.dock` | Pinned apps, visibility, the dock's applets, the app grid's order, Search |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 | `org.meridian.panel` | The panel's style, width and layouts, applets enabled and their settings |

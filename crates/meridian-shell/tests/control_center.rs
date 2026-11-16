@@ -2328,9 +2328,7 @@ fn night_light_is_switched_on() {
     let center = Center::start();
     center.open_menu();
     center.click(NIGHT_LIGHT);
-    wait_until("night light", || {
-        center.setting("org.meridian.displays", "night-light") == "true"
-    });
+    wait_until("night light", || displays(&center).night_light);
 }
 
 const SENSORS: &str = "net.hadess.SensorProxy";
@@ -2371,9 +2369,7 @@ fn automatic_brightness_is_switched_on_where_there_is_a_light_sensor() {
         center.shows(BESIDE_AUTO_BRIGHTNESS, MENU_COLOR)
     });
     center.click(AUTO_BRIGHTNESS);
-    wait_until("automatic brightness", || {
-        center.setting("org.meridian.displays", "auto-brightness") == "true"
-    });
+    wait_until("automatic brightness", || displays(&center).auto_brightness);
 }
 
 fn light_sensor_still_looking(center: &Center, found: bool) -> Service {
@@ -2905,6 +2901,10 @@ fn panel(center: &Center) -> groups::ControlCenter {
 
 fn layout(center: &Center) -> String {
     written(&panel(center).layout)
+}
+
+fn displays(center: &Center) -> groups::Displays {
+    center.session.config().get()
 }
 
 fn change_panel(center: &Center, change: impl FnOnce(&mut groups::ControlCenter)) {
@@ -3710,7 +3710,9 @@ fn each_display_has_a_slider_while_they_are_not_the_same() {
 
 #[test]
 fn displays_at_the_same_brightness_share_a_slider() {
-    let center = Center::start_with(&[("org/meridian/displays", "same-brightness", "true")]);
+    let center = Center::start_configured(|builder| {
+        builder.config::<groups::Displays>(|displays| displays.same_brightness = true)
+    });
     center.daemon.properties(BRIGHTNESS_PATH).set(
         "Displays",
         vec![("eDP-1", 0.5, false), ("DP-1", 0.8, true)].to_variant(),

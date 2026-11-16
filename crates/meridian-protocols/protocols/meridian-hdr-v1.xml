@@ -114,7 +114,7 @@
     <event name="peak" since="3">
       <description summary="how bright the display is drawn at most">
         In cd/m², in high dynamic range: what it is drawn up to, which the
-        hdr-peak key of org.meridian.displays sets, and what it is drawn up
+        hdr-peak key of the display settings sets, and what it is drawn up
         to without one set: what its EDID says, or where from_edid is 0, a
         peak assumed for an EDID that gives none.
       </description>

@@ -318,6 +318,10 @@ fn the_app_ends_once_the_compositor_is_gone() {
     settings.app.wait();
 }
 
+fn displays(settings: &Settings) -> meridian_config::groups::Displays {
+    settings.session.config().get()
+}
+
 #[test]
 fn a_row_searched_for_opens_its_page_scrolled_to_it() {
     // The sidebar's search field, and the first row found, under its page.
@@ -333,7 +337,7 @@ fn a_row_searched_for_opens_its_page_scrolled_to_it() {
     compositor.settle();
     settings.click(FIRST_ROW_FOUND.0, FIRST_ROW_FOUND.1);
     settings.click(SWITCH_X, NIGHT_LIGHT_Y);
-    settings.wait_value("org.meridian.displays", "night-light", "true");
+    wait_until("the night light", || displays(&settings).night_light);
 }
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -1342,8 +1346,8 @@ mod displays {
     }
 
     impl Settings {
-        fn layouts(&self) -> String {
-            self.get("org.meridian.displays", "layouts")
+        fn layouts(&self) -> Vec<Vec<meridian_config::groups::KeptDisplay>> {
+            displays(self).layouts
         }
 
         #[track_caller]
@@ -1376,9 +1380,26 @@ mod displays {
         // Still against the display it was beside.
         assert_eq!(compositor.output("HEADLESS-2").x, 800);
         // For the next time these displays are plugged in.
-        let kept =
-            "('HEADLESS-1', '', '', '', true, 1600, 900, 60000, 0, 0, 0, 2.0, false, false, false)";
-        wait_until("the scale to be kept", || settings.layouts().contains(kept));
+        let kept = meridian_config::groups::KeptDisplay {
+            identity: meridian_config::groups::DisplayIdentity {
+                connector: "HEADLESS-1".to_owned(),
+                ..Default::default()
+            },
+            enabled: true,
+            width: 1600,
+            height: 900,
+            refresh: 60000,
+            x: 0,
+            y: 0,
+            transform: 0,
+            scale: 2.0,
+            primary: false,
+            variable_refresh_rate: false,
+            hdr: false,
+        };
+        wait_until("the scale to be kept", || {
+            settings.layouts().concat().contains(&kept)
+        });
     }
 
     #[test]
@@ -1392,7 +1413,7 @@ mod displays {
         settings.wait_output("HEADLESS-1", "turned back", |output| {
             (output.width, output.height) == (1600, 900)
         });
-        assert_eq!(settings.layouts(), "@aa(ssssbiiiiiidbbb) []");
+        assert!(settings.layouts().is_empty());
     }
 
     #[test]
@@ -1453,20 +1474,26 @@ mod displays {
         let settings = Settings::start(Session::builder().size(1600, 900)).tall(TALL_HEIGHT);
         settings.open(Page::Displays);
         settings.click(SWITCH_X, BRIGHTNESS_CONTROL);
-        settings.wait_value("org.meridian.displays", "brightness-off", "['HEADLESS-1']");
+        wait_until("the brightness left alone", || {
+            displays(&settings).brightness_off == ["HEADLESS-1"]
+        });
         settings.click(SWITCH_X, BRIGHTNESS_CONTROL);
-        settings.wait_value("org.meridian.displays", "brightness-off", "@as []");
+        wait_until("the brightness set again", || {
+            displays(&settings).brightness_off.is_empty()
+        });
         settings.click(SWITCH_X, EXTERNAL);
-        settings.wait_value("org.meridian.displays", "external-brightness", "false");
+        wait_until("external displays left alone", || {
+            !displays(&settings).external_brightness
+        });
         settings.click(SWITCH_X, SAME);
-        settings.wait_value("org.meridian.displays", "same-brightness", "true");
-        // Shown in percent, kept from 0 to 1.
+        wait_until("the same brightness everywhere", || {
+            displays(&settings).same_brightness
+        });
+        // Shown in percent, kept from 0 to 0.5.
         settings.click(LOWEST_UP.0, LOWEST_UP.1);
-        settings.wait_value(
-            "org.meridian.displays",
-            "lowest-brightness",
-            "0.050000000000000003",
-        );
+        wait_until("the lowest brightness raised", || {
+            (displays(&settings).lowest_brightness - 0.05).abs() < 1e-9
+        });
     }
 
     #[test]
@@ -4883,7 +4910,6 @@ mod screen_time {
 mod night_light {
     use super::*;
 
-    const DISPLAYS: &str = "org.meridian.displays";
     // Under the one display and the brightness.
     const NIGHT_LIGHT: i32 = 758;
     const ONLY_AT_NIGHT: i32 = 813;
@@ -4898,7 +4924,7 @@ mod night_light {
     fn night_light_turned_on() {
         let settings = settings();
         settings.click(SWITCH_X, NIGHT_LIGHT);
-        settings.wait_value(DISPLAYS, "night-light", "true");
+        wait_until("the night light", || displays(&settings).night_light);
     }
 
     #[test]
@@ -4907,11 +4933,13 @@ mod night_light {
         // All the time unless chosen, and not to be chosen while off.
         settings.click(SWITCH_X, ONLY_AT_NIGHT);
         settings.session.compositor().settle();
-        assert_eq!(settings.get(DISPLAYS, "night-light-scheduled"), "false");
+        assert!(!displays(&settings).night_light_scheduled);
         settings.click(SWITCH_X, NIGHT_LIGHT);
-        settings.wait_value(DISPLAYS, "night-light", "true");
+        wait_until("the night light", || displays(&settings).night_light);
         settings.click(SWITCH_X, ONLY_AT_NIGHT);
-        settings.wait_value(DISPLAYS, "night-light-scheduled", "true");
+        wait_until("only at night", || {
+            displays(&settings).night_light_scheduled
+        });
     }
 }
 

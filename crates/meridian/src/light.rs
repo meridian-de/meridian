@@ -1,4 +1,4 @@
-//! Automatic brightness: while `org.meridian.displays` has it on and the
+//! Automatic brightness: while the display settings have it on and the
 //! display is lit, the light sensor iio-sensor-proxy tells of on the system
 //! bus sets the built-in display's brightness through meridian-daemon. The
 //! light is put on a curve even to the eye, freed of short pulses, smoothed,

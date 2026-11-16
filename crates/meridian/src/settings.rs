@@ -40,7 +40,7 @@ pub struct Desktop {
     pub sdr_brightness: Option<f64>,
     /// Displays in HDR drawn up to a peak, in cd/m², in place of their
     /// EDID's.
-    pub hdr_peaks: Vec<(displays::Identity, f64)>,
+    pub hdr_peaks: Vec<meridian_config::groups::HdrPeak>,
     /// Displays that have a variable refresh rate turned on use it all the
     /// time, not only while a window fills them.
     pub variable_refresh_rate_always: bool,

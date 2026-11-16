@@ -319,7 +319,8 @@ pub(super) const CONTROLS: &[Control] = &[
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Switched {
-    Displays(&'static str),
+    NightLight,
+    AutoBrightness,
     Appearance(&'static str),
     Interface(&'static str),
     Behaviour(&'static str),
@@ -328,8 +329,8 @@ pub(super) enum Switched {
 impl Switched {
     fn of(id: &str) -> Option<Self> {
         Some(match id {
-            "night-light" => Self::Displays("night-light"),
-            AUTO_BRIGHTNESS => Self::Displays("auto-brightness"),
+            "night-light" => Self::NightLight,
+            AUTO_BRIGHTNESS => Self::AutoBrightness,
             "glass" => Self::Appearance("glass"),
             "animations" => Self::Interface("enable-animations"),
             "performance-overlay" => Self::Behaviour("performance-overlay"),
@@ -338,12 +339,20 @@ impl Switched {
             _ => return None,
         })
     }
+
+    fn display_setting(self) -> Option<fn(&mut groups::Displays) -> &mut bool> {
+        match self {
+            Self::NightLight => Some(|displays| &mut displays.night_light),
+            Self::AutoBrightness => Some(|displays| &mut displays.auto_brightness),
+            _ => None,
+        }
+    }
 }
 
 impl Bars {
     fn switch_settings(&self, switched: Switched) -> Option<(&KeptSettings, &'static str)> {
         let (settings, key) = match switched {
-            Switched::Displays(key) => (self.center.settings.displays.as_ref(), key),
+            Switched::NightLight | Switched::AutoBrightness => return None,
             Switched::Appearance(key) => (self.center.settings.appearance.as_ref(), key),
             Switched::Interface(key) => (self.interface.as_ref(), key),
             Switched::Behaviour(key) => (self.center.settings.behaviour.as_ref(), key),
@@ -379,7 +388,11 @@ impl Bars {
                     .then(|| bus::flag(audio, "InputMuted"))
             }
             _ => {
-                let (settings, key) = self.switch_settings(Switched::of(id)?)?;
+                let switched = Switched::of(id)?;
+                if let Some(setting) = switched.display_setting() {
+                    return Some(*setting(&mut config::get::<groups::Displays>()));
+                }
+                let (settings, key) = self.switch_settings(switched)?;
                 Some(settings.boolean(key))
             }
         }
@@ -621,9 +634,15 @@ impl Bars {
                 }
             }
             id => {
-                if let Some((settings, key)) =
-                    Switched::of(id).and_then(|switched| self.switch_settings(switched))
-                {
+                let Some(switched) = Switched::of(id) else {
+                    return;
+                };
+                if let Some(setting) = switched.display_setting() {
+                    config::change::<groups::Displays>(|displays| {
+                        let on = setting(displays);
+                        *on = !*on;
+                    });
+                } else if let Some((settings, key)) = self.switch_settings(switched) {
                     let _ = settings.set_boolean(key, !settings.boolean(key));
                 }
             }

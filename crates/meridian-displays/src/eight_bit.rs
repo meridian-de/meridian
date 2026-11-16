@@ -1,69 +1,29 @@
 //! The displays held to 8 bits a color channel though they could show 10,
-//! by identity: the `eight-bit` key of `org.meridian.displays`. Kept for a
-//! display wherever it is plugged in, apart from the layouts.
+//! by identity, in the displays settings. Kept for a display wherever it
+//! is plugged in, apart from the layouts.
 
-use gio::prelude::*;
-use glib::Variant;
+use meridian_config::{Store, groups::Displays};
 
-use crate::layouts::{Identity, settings_with};
-
-pub const KEY: &str = "eight-bit";
-
-type IdentityTuple = (String, String, String, String);
-
-/// The displays `value`, an `a(ssss)`, holds; none when it is of another
-/// type.
-pub fn from_variant(value: &Variant) -> Option<Vec<Identity>> {
-    let held = value.get::<Vec<IdentityTuple>>()?;
-    Some(
-        held.into_iter()
-            .map(|(connector, make, model, serial)| Identity {
-                connector,
-                make,
-                model,
-                serial,
-            })
-            .collect(),
-    )
-}
-
-pub fn to_variant(held: &[Identity]) -> Variant {
-    held.iter()
-        .map(|identity| -> IdentityTuple {
-            (
-                identity.connector.clone(),
-                identity.make.clone(),
-                identity.model.clone(),
-                identity.serial.clone(),
-            )
-        })
-        .collect::<Vec<_>>()
-        .to_variant()
-}
+use crate::layouts::Identity;
 
 /// Whether the display is among those held to 8 bits.
 pub fn is_held(held: &[Identity], identity: &Identity) -> bool {
     held.iter().any(|kept| kept.same_as(identity))
 }
 
-/// Keeps whether each display shows 10 bits. False when the schema is not
-/// installed.
+/// Keeps whether each display shows 10 bits. False when it could not be
+/// kept.
 pub fn save(ten_bit: &[(Identity, bool)]) -> bool {
-    let Some(settings) = settings_with(KEY) else {
-        return false;
-    };
-    let mut held = from_variant(&settings.value(KEY)).unwrap_or_default();
-    for (identity, on) in ten_bit {
-        held.retain(|kept| !kept.same_as(identity));
-        if !on {
-            held.push(identity.clone());
+    let kept = Store::desktop().update::<Displays>(|displays| {
+        for (identity, on) in ten_bit {
+            displays.eight_bit.retain(|kept| !kept.same_as(identity));
+            if !on {
+                displays.eight_bit.push(identity.clone());
+            }
         }
-    }
-    if settings.set_value(KEY, &to_variant(&held)).is_err() {
-        return false;
-    }
-    gio::Settings::sync();
-    true
+    });
+    kept.inspect_err(|error| tracing::warn!("the displays' bits were not kept: {error}"))
+        .is_ok()
 }
 
 #[cfg(test)]
@@ -77,14 +37,6 @@ mod tests {
             model: "Wide 27".to_owned(),
             serial: serial.to_owned(),
         }
-    }
-
-    #[test]
-    fn displays_held_come_back_from_their_variant() {
-        let held = vec![identity("DP-1", "A1"), identity("HDMI-A-1", "")];
-        let variant = to_variant(&held);
-        assert_eq!(variant.type_().as_str(), "a(ssss)");
-        assert_eq!(from_variant(&variant), Some(held));
     }
 
     #[test]

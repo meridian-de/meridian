@@ -6,6 +6,7 @@ mod monitors;
 
 use std::process::Output;
 
+use meridian_config::groups::{self, DisplayIdentity, KeptDisplay};
 use meridian_testing::{Session, wait_until};
 
 use self::monitors::MonitorServer;
@@ -13,16 +14,36 @@ use self::monitors::MonitorServer;
 const MERIDIAN: &str = env!("CARGO_BIN_EXE_meridian");
 const WIDTH: i32 = 800;
 const HEIGHT: i32 = 600;
-const NO_LAYOUTS: &str = "@aa(ssssbiiiiiidbbb) []";
 
-fn layouts(session: &Session) -> String {
-    let output = session
-        .command("gsettings")
-        .args(["get", "org.meridian.displays", "layouts"])
-        .output()
-        .expect("gsettings runs");
-    assert!(output.status.success(), "gsettings failed: {output:?}");
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+fn layouts(session: &Session) -> Vec<Vec<KeptDisplay>> {
+    session.config().get::<groups::Displays>().layouts
+}
+
+fn kept(
+    [connector, make, model, serial]: [&str; 4],
+    (width, height, refresh): (i32, i32, i32),
+    (x, y): (i32, i32),
+    scale: f64,
+) -> KeptDisplay {
+    KeptDisplay {
+        identity: DisplayIdentity {
+            connector: connector.to_owned(),
+            make: make.to_owned(),
+            model: model.to_owned(),
+            serial: serial.to_owned(),
+        },
+        enabled: true,
+        width,
+        height,
+        refresh,
+        x,
+        y,
+        transform: 0,
+        scale,
+        primary: false,
+        variable_refresh_rate: false,
+        hdr: false,
+    }
 }
 
 #[track_caller]
@@ -123,7 +144,7 @@ fn a_display_without_a_variable_refresh_rate_refuses_one() {
         )
     );
     assert!(!displays.session.compositor().output(left).adaptive_sync);
-    assert_eq!(layouts(&displays.session), NO_LAYOUTS);
+    assert!(layouts(&displays.session).is_empty());
 }
 
 #[test]
@@ -136,7 +157,7 @@ fn a_display_that_cannot_show_hdr_refuses_it() {
         (1, format!("meridian: {left} cannot show HDR").as_str())
     );
     assert!(!displays.session.compositor().output(left).hdr);
-    assert_eq!(layouts(&displays.session), NO_LAYOUTS);
+    assert!(layouts(&displays.session).is_empty());
 }
 
 #[test]
@@ -152,7 +173,7 @@ fn a_display_that_cannot_show_ten_bits_refuses_them() {
         )
     );
     assert!(!displays.session.compositor().output(left).ten_bit);
-    assert_eq!(layouts(&displays.session), NO_LAYOUTS);
+    assert!(layouts(&displays.session).is_empty());
 }
 
 #[test]
@@ -196,7 +217,7 @@ fn a_dry_run_changes_nothing() {
     let displays = Displays::start();
     displays.say(&["--dry-run", &displays.left, "scale", "2"]);
     assert_eq!(displays.frame(&displays.left), (0, 0, WIDTH, HEIGHT));
-    assert_eq!(layouts(&displays.session), NO_LAYOUTS);
+    assert!(layouts(&displays.session).is_empty());
 }
 
 #[test]
@@ -204,13 +225,9 @@ fn changes_are_kept_for_the_next_time() {
     let displays = Displays::start();
     let left = &displays.left;
     displays.say(&[left, "scale", "2"]);
-    let kept = layouts(&displays.session);
-    assert!(
-        kept.contains(&format!(
-            "('{left}', '', '', '', true, {WIDTH}, {HEIGHT}, 60000, 0, 0, 0, 2.0, false, false, false)"
-        )),
-        "{kept}"
-    );
+    let layouts = layouts(&displays.session);
+    let expected = kept([left, "", "", ""], (WIDTH, HEIGHT, 60000), (0, 0), 2.0);
+    assert!(layouts.concat().contains(&expected), "{layouts:?}");
 }
 
 #[test]
@@ -219,7 +236,7 @@ fn changes_made_once_are_not_kept() {
     let left = &displays.left;
     displays.say(&["--once", left, "scale", "2"]);
     displays.wait_frame(left, (0, 0, WIDTH / 2, HEIGHT / 2));
-    assert_eq!(layouts(&displays.session), NO_LAYOUTS);
+    assert!(layouts(&displays.session).is_empty());
 }
 
 #[test]
@@ -408,11 +425,21 @@ fn a_mode_the_display_lacks_fails() {
 fn displays_are_kept_by_serial_number() {
     let modes = Modes::start();
     modes.say(&["DP-2", "scale", "1.5"]);
-    let kept = layouts(&modes.session);
+    let layouts = layouts(&modes.session);
     for expected in [
-        "('DP-1', 'Meridian', 'Wide 27', 'WIDE1', true, 2560, 1440, 59951, 0, 0, 0, 1.0, false, false, false)",
-        "('DP-2', 'Meridian', 'Office 24', 'OFFICE1', true, 1920, 1080, 60000, 2560, 0, 0, 1.5, false, false, false)",
+        kept(
+            ["DP-1", "Meridian", "Wide 27", "WIDE1"],
+            (2560, 1440, 59951),
+            (0, 0),
+            1.0,
+        ),
+        kept(
+            ["DP-2", "Meridian", "Office 24", "OFFICE1"],
+            (1920, 1080, 60000),
+            (2560, 0),
+            1.5,
+        ),
     ] {
-        assert!(kept.contains(expected), "{kept}");
+        assert!(layouts.concat().contains(&expected), "{layouts:?}");
     }
 }

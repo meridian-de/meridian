@@ -22,7 +22,6 @@ use tracing::warn;
 use super::{
     AccelProfile, BorderGradient, ButtonLayout, ClickMethod, Desktop, Hinting, Input, KeyRepeat,
     KeyboardLayout, MinimizeEffect, Placement, SendEvents, Shading, WindowBorder, WorkspaceCount,
-    displays::{self, Layout},
     parse_color,
     shortcuts::{Binding, command_shortcuts, meridian_bindings, shortcuts_of, window_bindings},
     style,
@@ -42,14 +41,13 @@ const TOUCHPAD: &str = "org.gnome.desktop.peripherals.touchpad";
 const KEYBINDINGS: &str = "org.gnome.desktop.wm.keybindings";
 const A11Y: &str = "org.gnome.desktop.a11y.interface";
 const APPEARANCE: &str = "org.meridian.appearance";
-const DISPLAYS: &str = "org.meridian.displays";
 const MERIDIAN_KEYBINDINGS: &str = "org.meridian.keybindings";
 const DOCK: &str = "org.meridian.dock";
 const BEHAVIOUR: &str = "org.meridian.behaviour";
 const CUSTOM_SHORTCUTS: &str = "custom-shortcuts";
 
 thread_local! {
-    static DISPLAYS_KEPT: RefCell<Option<gio::Settings>> = const { RefCell::new(None) };
+    static CONFIG: RefCell<Option<meridian_config::Store>> = const { RefCell::new(None) };
     static STYLE_KEYS: RefCell<Option<style::Keys>> = const { RefCell::new(None) };
 }
 
@@ -86,7 +84,7 @@ impl Watcher {
                 // thread's default when they were made.
                 let pushed = context.with_thread_default(|| {
                     let store = Rc::new(Store::open(&source));
-                    DISPLAYS_KEPT.set(store.displays.clone());
+                    CONFIG.set(store.config.clone());
                     STYLE_KEYS.set(Some(store.style_keys()));
                     let read = store.read();
                     let watched = Rc::downgrade(&store);
@@ -135,11 +133,13 @@ impl Watcher {
     /// brightness was set by hand.
     pub fn keep_brightness_offset(&self, offset: f64) {
         self.main_loop.context().invoke(move || {
-            DISPLAYS_KEPT.with_borrow(|displays| {
-                if let Some(displays) = displays
-                    && let Err(error) =
-                        displays.set_double("auto-brightness-offset", offset.clamp(-1.0, 1.0))
-                {
+            CONFIG.with_borrow(|config| {
+                let kept = config.as_ref().map(|config| {
+                    config.update::<meridian_config::groups::Displays>(|displays| {
+                        displays.auto_brightness_offset = offset.clamp(-1.0, 1.0);
+                    })
+                });
+                if let Some(Err(error)) = kept {
                     warn!("the brightness offset {offset} was not kept: {error}");
                 }
             });
@@ -193,7 +193,6 @@ struct Store {
     keybindings: Option<gio::Settings>,
     appearance: Option<gio::Settings>,
     meridian_keybindings: Option<gio::Settings>,
-    displays: Option<gio::Settings>,
     config: Option<meridian_config::Store>,
     dock: Option<gio::Settings>,
     behaviour: Option<gio::Settings>,
@@ -328,24 +327,6 @@ impl Store {
                 ],
             ),
             meridian_keybindings: open(MERIDIAN_KEYBINDINGS, &meridian_keys),
-            displays: open(
-                DISPLAYS,
-                &[
-                    "layouts",
-                    "eight-bit",
-                    "hdr-peak",
-                    "sdr-brightness",
-                    "variable-refresh-rate",
-                    "night-light",
-                    "night-light-temperature",
-                    "night-light-scheduled",
-                    "night-light-from",
-                    "night-light-to",
-                    "auto-brightness",
-                    "auto-brightness-offset",
-                    "lowest-brightness",
-                ],
-            ),
             config: match source {
                 SettingsSource::Keyfile { config, .. } => Some(config.clone()),
                 SettingsSource::Session => Some(meridian_config::Store::desktop()),
@@ -374,7 +355,6 @@ impl Store {
             &self.keybindings,
             &self.appearance,
             &self.meridian_keybindings,
-            &self.displays,
             &self.dock,
             &self.behaviour,
         ]
@@ -503,25 +483,8 @@ impl Store {
         }
         self.read_pointers(input);
         self.read_shortcuts(input);
-        if let Some(displays) = &self.displays {
-            desktop.layouts = read_layouts(&displays.value("layouts"));
-            desktop.eight_bit =
-                super::eight_bit::from_variant(&displays.value(super::eight_bit::KEY))
-                    .unwrap_or_default();
-            desktop.sdr_brightness = Some(displays.double("sdr-brightness"));
-            desktop.hdr_peaks =
-                super::hdr_peak::from_variant(&displays.value(super::hdr_peak::KEY))
-                    .unwrap_or_default();
-            desktop.variable_refresh_rate_always =
-                displays.string("variable-refresh-rate") == "always";
-            desktop.full_rate_pointer = displays.boolean("full-rate-pointer");
-            desktop.overlay_planes_off = !displays.boolean("overlay-planes");
-            desktop.night_light = read_night_light(displays);
-            desktop.auto_brightness = super::AutoBrightness {
-                enabled: displays.boolean("auto-brightness"),
-                offset: displays.double("auto-brightness-offset"),
-                lowest: displays.double("lowest-brightness"),
-            };
+        if let Some(config) = &self.config {
+            read_displays(&mut desktop, config.get());
         }
         desktop.live_previews = self
             .dock
@@ -669,14 +632,31 @@ fn followed_device(behaviour: &gio::Settings, key: &str) -> glib::Variant {
     })
 }
 
-fn read_night_light(displays: &gio::Settings) -> super::NightLight {
-    super::NightLight {
-        enabled: displays.boolean("night-light"),
-        temperature: displays.uint("night-light-temperature"),
-        scheduled: displays.boolean("night-light-scheduled"),
-        from: displays.uint("night-light-from"),
-        to: displays.uint("night-light-to"),
-    }
+fn read_displays(desktop: &mut Desktop, displays: meridian_config::groups::Displays) {
+    use meridian_config::groups::{Displays, VariableRefreshRate};
+    let sdr = Displays::SDR_BRIGHTNESS;
+    let temperatures = Displays::NIGHT_LIGHT_TEMPERATURES;
+    desktop.layouts = displays.layouts;
+    desktop.eight_bit = displays.eight_bit;
+    desktop.sdr_brightness = Some(displays.sdr_brightness.clamp(*sdr.start(), *sdr.end()));
+    desktop.hdr_peaks = displays.hdr_peak;
+    desktop.variable_refresh_rate_always =
+        displays.variable_refresh_rate == VariableRefreshRate::Always;
+    desktop.full_rate_pointer = displays.full_rate_pointer;
+    desktop.overlay_planes_off = !displays.overlay_planes;
+    desktop.night_light = super::NightLight {
+        enabled: displays.night_light,
+        temperature: (displays.night_light_temperature)
+            .clamp(*temperatures.start(), *temperatures.end()),
+        scheduled: displays.night_light_scheduled,
+        from: displays.night_light_from.min(Displays::LAST_HOUR),
+        to: displays.night_light_to.min(Displays::LAST_HOUR),
+    };
+    desktop.auto_brightness = super::AutoBrightness {
+        enabled: displays.auto_brightness,
+        offset: displays.auto_brightness_offset.clamp(-1.0, 1.0),
+        lowest: (displays.lowest_brightness).clamp(0.0, Displays::MOST_LOWEST_BRIGHTNESS),
+    };
 }
 
 fn window_border(appearance: &gio::Settings) -> Option<WindowBorder> {
@@ -710,13 +690,6 @@ fn window_border(appearance: &gio::Settings) -> Option<WindowBorder> {
                 gradient("window-border-others"),
             ]
         }),
-    })
-}
-
-fn read_layouts(value: &glib::Variant) -> Vec<Layout> {
-    displays::from_variant(value).unwrap_or_else(|| {
-        warn!("the kept display layouts are not {}", value.type_());
-        Vec::new()
     })
 }
 

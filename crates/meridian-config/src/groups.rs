@@ -440,8 +440,8 @@ pub struct HomePlace {
     pub row: u32,
 }
 
-/// The on-screen keyboard: how it was set out, apart for landscape and
-/// portrait since what suits one rarely suits the other, and how it types.
+/// Hardware keyboard layouts, XKB options, and key repeat, alongside
+/// on-screen keyboard layout and typing preferences.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Keyboard {
@@ -552,4 +552,162 @@ pub struct FloatingKeys {
     pub bottom: Option<i32>,
     pub width: Option<i32>,
     pub row: Option<i32>,
+}
+
+/// The displays: how each set plugged in together was laid out, what each
+/// is held to, night light and brightness.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Displays {
+    /// One layout for each set of displays plugged in together, gone back
+    /// to whenever that set is plugged in again.
+    pub layouts: Vec<Vec<KeptDisplay>>,
+    /// The displays held to 8 bits a color channel, the link to them too,
+    /// though they could show 10, wherever they are plugged in.
+    pub eight_bit: Vec<DisplayIdentity>,
+    /// The peak each display in HDR is drawn up to in place of the one its
+    /// EDID says, for displays whose EDID is wrong. What is brighter is
+    /// eased into that peak.
+    pub hdr_peak: Vec<HdrPeak>,
+    /// How bright what is not made for high dynamic range is shown on a
+    /// display in HDR, in cd/m², from 80 to 480: most windows and the
+    /// desktop itself.
+    pub sdr_brightness: f64,
+    /// The displays are shown warmer, with less blue, all the time or from
+    /// one hour to another.
+    pub night_light: bool,
+    /// In kelvin, from 1700 to 6500: 6500 is the displays as they are,
+    /// lower is warmer.
+    pub night_light_temperature: u32,
+    /// From `night-light-from` to `night-light-to`, hours from 0 to 23,
+    /// fading in and out over half an hour; otherwise all the time.
+    pub night_light_scheduled: bool,
+    pub night_light_from: u32,
+    pub night_light_to: u32,
+    /// For the displays that have it turned on.
+    pub variable_refresh_rate: VariableRefreshRate,
+    /// While a display's refresh rate follows a fullscreen window, the
+    /// pointer is shown with the window's frames. On, it is shown on its
+    /// own as it moves, up to the display's top rate, which changes the
+    /// rate as it moves and can make some displays flicker.
+    pub full_rate_pointer: bool,
+    /// A window with nothing over it, as a video or a game, is shown by the
+    /// display from its own buffer, without being drawn into the rest.
+    /// Off, every window is drawn, which can help a display that flickers.
+    pub overlay_planes: bool,
+    /// The brightness of external displays is set over DDC/CI, for those
+    /// that take it. Off, their buses are never opened.
+    pub external_brightness: bool,
+    /// When the brightness of one display is set, every other display is
+    /// set to the same level.
+    pub same_brightness: bool,
+    /// The lowest brightness, from 0 to 0.5, where sliders and keys stop.
+    pub lowest_brightness: f64,
+    /// On a computer with a light sensor, the built-in display grows
+    /// brighter in bright light and dimmer in the dark. Setting the
+    /// brightness while it is on moves where it settles, by
+    /// `auto-brightness-offset`.
+    pub auto_brightness: bool,
+    /// Added to the lightness the light around calls for, from -1 to 1, as
+    /// the brightness was last set by hand while automatic brightness was
+    /// on.
+    pub auto_brightness_offset: f64,
+    /// The displays whose brightness is not set, by connector, such as
+    /// DP-1.
+    pub brightness_off: Vec<String>,
+}
+
+impl Displays {
+    pub const SDR_BRIGHTNESS: std::ops::RangeInclusive<f64> = 80.0..=480.0;
+    pub const NIGHT_LIGHT_TEMPERATURES: std::ops::RangeInclusive<u32> = 1700..=6500;
+    pub const LAST_HOUR: u32 = 23;
+    pub const MOST_LOWEST_BRIGHTNESS: f64 = 0.5;
+}
+
+impl Default for Displays {
+    fn default() -> Self {
+        Self {
+            layouts: Vec::new(),
+            eight_bit: Vec::new(),
+            hdr_peak: Vec::new(),
+            sdr_brightness: 203.0,
+            night_light: false,
+            night_light_temperature: 4000,
+            night_light_scheduled: false,
+            night_light_from: 20,
+            night_light_to: 6,
+            variable_refresh_rate: VariableRefreshRate::Fullscreen,
+            full_rate_pointer: false,
+            overlay_planes: true,
+            external_brightness: true,
+            same_brightness: false,
+            lowest_brightness: 0.0,
+            auto_brightness: false,
+            auto_brightness_offset: 0.0,
+            brightness_off: Vec::new(),
+        }
+    }
+}
+
+impl Group for Displays {
+    const NAME: &'static str = "displays";
+}
+
+/// When a display's refresh rate follows what it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VariableRefreshRate {
+    /// Only while a fullscreen window is on the display, so the desktop
+    /// itself refreshes at a steady rate.
+    Fullscreen,
+    Always,
+}
+
+/// Which display is which, across restarts and replugging.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayIdentity {
+    pub connector: String,
+    pub make: String,
+    pub model: String,
+    pub serial: String,
+}
+
+impl DisplayIdentity {
+    /// Displays of one model tell apart by serial number, or else by where
+    /// they are plugged in.
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.make == other.make
+            && self.model == other.model
+            && self.serial == other.serial
+            && (!self.serial.is_empty() || self.connector == other.connector)
+    }
+}
+
+/// A display as it was kept in a layout.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct KeptDisplay {
+    pub identity: DisplayIdentity,
+    pub enabled: bool,
+    /// 0 by 0 for the mode it comes in.
+    pub width: i32,
+    pub height: i32,
+    /// In mHz; 0 for whatever the display does at that size.
+    pub refresh: i32,
+    pub x: i32,
+    pub y: i32,
+    /// A `wl_output` transform.
+    pub transform: u32,
+    pub scale: f64,
+    pub primary: bool,
+    pub variable_refresh_rate: bool,
+    pub hdr: bool,
+}
+
+/// A display's peak in HDR, in cd/m².
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HdrPeak {
+    pub identity: DisplayIdentity,
+    pub peak: f64,
 }

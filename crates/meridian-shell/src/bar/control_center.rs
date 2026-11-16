@@ -169,7 +169,6 @@ pub(super) enum Event {
 }
 
 struct Settings {
-    displays: Option<KeptSettings>,
     behaviour: Option<KeptSettings>,
     appearance: Option<KeptSettings>,
 }
@@ -211,7 +210,7 @@ pub(super) struct Center {
     connecting: Vec<glib::JoinHandle<()>>,
     settings: Settings,
     followed: Vec<(gio::Settings, glib::SignalHandlerId)>,
-    _following: [config::Following; 2],
+    _following: [config::Following; 3],
     held: Option<(Slider, f64)>,
     asking_for_light: bool,
     key_volume: KeyStep,
@@ -236,26 +235,21 @@ impl Center {
     pub(super) fn new(sender: &Sender<Message>, display: &meridian_toolkit::Display) -> Self {
         let connecting = connect(sender);
         let settings = Settings {
-            displays: motion::settings_if_installed("org.meridian.displays").map(KeptSettings::new),
             behaviour: motion::settings_if_installed("org.meridian.behaviour")
                 .map(KeptSettings::new),
             appearance: motion::appearance().map(KeptSettings::new),
         };
-        let followed = [
-            &settings.displays,
-            &settings.behaviour,
-            &settings.appearance,
-        ]
-        .into_iter()
-        .flatten()
-        .map(|followed| {
-            let sender = sender.clone();
-            let handler = followed.connect_changed(None, move |_, _| {
-                sender.send(Message::Center(Event::Changed));
-            });
-            (gio::Settings::clone(followed), handler)
-        })
-        .collect();
+        let followed = [&settings.behaviour, &settings.appearance]
+            .into_iter()
+            .flatten()
+            .map(|followed| {
+                let sender = sender.clone();
+                let handler = followed.connect_changed(None, move |_, _| {
+                    sender.send(Message::Center(Event::Changed));
+                });
+                (gio::Settings::clone(followed), handler)
+            })
+            .collect();
         let changed = sender.clone();
         let following = [
             config::follow::<groups::ControlCenter>(move |_| {
@@ -264,6 +258,12 @@ impl Center {
             {
                 let changed = sender.clone();
                 config::follow::<groups::Sound>(move |_| {
+                    changed.send(Message::Center(Event::Changed));
+                })
+            },
+            {
+                let changed = sender.clone();
+                config::follow::<groups::Displays>(move |_| {
                     changed.send(Message::Center(Event::Changed));
                 })
             },

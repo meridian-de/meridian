@@ -2,7 +2,7 @@
 //! for the top bar, the brightness keys and `meridian output brightness`. A
 //! built-in display's backlight is read from sysfs and set through logind,
 //! which lets the session's user set it; displays plugged in by cable are
-//! set over DDC/CI, when `org.meridian.displays` allows; one in HDR with
+//! set over DDC/CI, when the display settings allow; one in HDR with
 //! neither is dimmed in the picture by the compositor. While a stream shows
 //! the session on a device of its own, the display made for it is the only
 //! one, as the others are dark, and its brightness is the device's screen's.
@@ -20,7 +20,7 @@ use std::{
     env,
     fs::{self, File},
     io::{self, Read, Seek},
-    os::fd::AsRawFd,
+    os::fd::{AsFd, AsRawFd},
     path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
@@ -30,6 +30,7 @@ use gio::{
     BusType, DBusCallFlags, DBusConnection, DBusMethodInvocation, RegistrationId, prelude::*,
 };
 use glib::{ControlFlow, IOCondition, SourceId, Variant, VariantDict};
+use meridian_config::{Group, Store, groups::Displays};
 
 use crate::{
     bus,
@@ -69,7 +70,6 @@ const INTROSPECTION: &str = r#"
   </interface>
 </node>
 "#;
-const SETTINGS: &str = "org.meridian.displays";
 const SCAN_INTERVAL: Duration = Duration::from_secs(3);
 const BUILT_IN: &str = "built-in";
 /// How many looks a display plugged in is asked at before it is taken to
@@ -256,7 +256,8 @@ struct Shared {
     /// by the light, and the level last set so.
     set_by_hand: Cell<(u32, f64)>,
     watch: Cell<Option<SourceId>>,
-    settings: Option<gio::Settings>,
+    displays: RefCell<Displays>,
+    following: Cell<Option<SourceId>>,
     externals: RefCell<Vec<Rc<External>>>,
     plugged: RefCell<Vec<Found>>,
     misses: RefCell<HashMap<String, u32>>,
@@ -276,7 +277,6 @@ impl Brightness {
             .as_ref()
             .and_then(|backlight| number(&backlight.actual(&sysfs)))
             .unwrap_or(0);
-        let settings = crate::settings_if_installed(SETTINGS);
         let shared = Rc::new(Shared {
             connection: connection.clone(),
             registration: Cell::default(),
@@ -287,7 +287,8 @@ impl Brightness {
             setting: Cell::default(),
             set_by_hand: Cell::default(),
             watch: Cell::default(),
-            settings,
+            displays: RefCell::new(Store::desktop().get::<Displays>()),
+            following: Cell::default(),
             externals: RefCell::default(),
             plugged: RefCell::default(),
             misses: RefCell::default(),
@@ -367,9 +368,13 @@ impl Brightness {
 
 impl Drop for Brightness {
     fn drop(&mut self) {
-        for source in [self.shared.watch.take(), self.shared.scan.take()]
-            .into_iter()
-            .flatten()
+        for source in [
+            self.shared.watch.take(),
+            self.shared.scan.take(),
+            self.shared.following.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             source.remove();
         }
@@ -380,41 +385,22 @@ impl Drop for Brightness {
 }
 
 impl Shared {
-    fn flag(&self, key: &str) -> bool {
-        self.settings.as_ref().is_some_and(|settings| {
-            settings
-                .settings_schema()
-                .is_some_and(|schema| schema.has_key(key))
-                && settings.boolean(key)
-        })
-    }
-
     fn rules(&self) -> Rules {
-        let lowest = self
-            .settings
-            .as_ref()
-            .filter(|settings| {
-                settings
-                    .settings_schema()
-                    .is_some_and(|schema| schema.has_key("lowest-brightness"))
-            })
-            .map_or(0.0, |settings| settings.double("lowest-brightness"));
+        let displays = self.displays.borrow();
         Rules {
-            same: self.flag("same-brightness"),
-            lowest,
+            same: displays.same_brightness,
+            lowest: displays
+                .lowest_brightness
+                .clamp(0.0, Displays::MOST_LOWEST_BRIGHTNESS),
         }
     }
 
     fn left_alone(&self, connector: &str) -> bool {
-        self.settings.as_ref().is_some_and(|settings| {
-            settings
-                .settings_schema()
-                .is_some_and(|schema| schema.has_key("brightness-off"))
-                && settings
-                    .strv("brightness-off")
-                    .iter()
-                    .any(|off| off.as_str() == connector)
-        })
+        self.displays
+            .borrow()
+            .brightness_off
+            .iter()
+            .any(|off| off == connector)
     }
 
     fn backlight(&self) -> Option<&Backlight> {
@@ -760,25 +746,40 @@ impl Shared {
     }
 
     fn follow_settings(self: &Rc<Self>) {
-        if let Some(settings) = &self.settings {
-            let shared = Rc::downgrade(self);
-            settings.connect_changed(None, move |_, key| {
-                let Some(shared) = shared.upgrade() else {
-                    return;
-                };
-                match key {
-                    "external-brightness" | "brightness-off" => {
-                        shared.start_scanning();
-                        shared.announce();
-                    }
-                    "same-brightness" if shared.rules().same => {
-                        shared.set(Target::All, shared.main_level(), false);
-                    }
-                    _ => {}
-                }
-            });
+        match Store::desktop().watch() {
+            Ok(mut watcher) => {
+                let shared = Rc::downgrade(self);
+                self.following.set(Some(glib_unix::unix_fd_add_local(
+                    watcher.as_fd().as_raw_fd(),
+                    IOCondition::IN,
+                    move |_, _| {
+                        let written = watcher.changed();
+                        if let Some(shared) = shared.upgrade()
+                            && written.iter().any(|name| name == Displays::NAME)
+                        {
+                            shared.reread();
+                        }
+                        ControlFlow::Continue
+                    },
+                )));
+            }
+            Err(error) => tracing::warn!("the display settings are not followed: {error}"),
         }
         self.start_scanning();
+    }
+
+    fn reread(self: &Rc<Self>) {
+        let displays = Store::desktop().get::<Displays>();
+        let old = self.displays.replace(displays.clone());
+        if old.external_brightness != displays.external_brightness
+            || old.brightness_off != displays.brightness_off
+        {
+            self.start_scanning();
+            self.announce();
+        }
+        if displays.same_brightness && !old.same_brightness {
+            self.set(Target::All, self.main_level(), false);
+        }
     }
 
     fn missed(&self, connector: &str, error: &io::Error) {
@@ -827,7 +828,7 @@ impl Shared {
         self.switched.borrow_mut().clear();
         self.in_hdr.take();
         self.externals.take();
-        if !self.flag("external-brightness") {
+        if !self.displays.borrow().external_brightness {
             self.picture.take();
             return;
         }

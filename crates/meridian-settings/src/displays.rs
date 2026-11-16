@@ -10,21 +10,22 @@ use std::{
     time::Duration,
 };
 
-use gio::prelude::*;
+use meridian_config::groups::{self, VariableRefreshRate};
 use meridian_displays::{
     arrangement::{self, Head, Setup},
     client::Outputs,
-    hdr_peak, layouts,
+    hdr_peak,
 };
 use meridian_i18n::{gettext, gettext_f, gettext_noop, ngettext_f};
 use meridian_toolkit::{
-    Answer, Sender, Steps, Timer, View, Widget, WidgetInput, WidgetLayout, alert, combo_row,
-    list_row, section, sections, slider, spin_row, switch_row,
+    Answer, Sender, Steps, Timer, View, Widget, WidgetInput, alert, combo_row, section, sections,
+    spin_row, switch_row,
 };
 
 use crate::{
     arrangement::{self as drawn, Arrangement},
-    rows::{Choice, choices, group, installed_settings, switch},
+    config,
+    rows::group,
     window::{Message as Shown, Page, Ui},
 };
 
@@ -52,18 +53,6 @@ const PORTRAIT_ORIENTATIONS: [(u32, &str); 4] = [
     (3, gettext_noop("Landscape Left")),
     (2, gettext_noop("Portrait (Flipped)")),
 ];
-const VARIABLE_REFRESH_RATE: &str = "variable-refresh-rate";
-const FULL_RATE_POINTER: &str = "full-rate-pointer";
-const OVERLAY_PLANES: &str = "overlay-planes";
-const SDR_BRIGHTNESS: &str = "sdr-brightness";
-const BRIGHTNESS_OFF: &str = "brightness-off";
-const LOWEST_BRIGHTNESS: &str = "lowest-brightness";
-const NIGHT_LIGHT: &str = "night-light";
-const NIGHT_LIGHT_SCHEDULED: &str = "night-light-scheduled";
-const NIGHT_LIGHT_TEMPERATURE: &str = "night-light-temperature";
-const WARMEST: f64 = 1700.0;
-const COOLEST: f64 = 6500.0;
-const WARMTH_WIDTH: f32 = 220.0;
 
 fn same_scale(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-6
@@ -110,7 +99,6 @@ struct Keeping {
 struct Displays {
     sender: Sender<Shown>,
     outputs: Option<Rc<RefCell<Outputs>>>,
-    settings: Option<gio::Settings>,
     arrangement: Arrangement,
     can_vary_refresh: HashMap<String, bool>,
     keeping: Option<Keeping>,
@@ -151,7 +139,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     let mut displays = Displays {
         sender: sender.clone(),
         outputs,
-        settings: installed_settings(sender, layouts::SCHEMA),
         arrangement: Arrangement::default(),
         can_vary_refresh: HashMap::new(),
         keeping: None,
@@ -192,7 +179,7 @@ impl Page for Displays {
             Message::Change(head, change) => self.change(head, change),
             &Message::Mirror(same) => self.set_mirrored(same),
             Message::Primary(head) => self.choose_primary(head.as_deref()),
-            Message::Brightness(head, on) => self.set_brightness_off(head, !on),
+            Message::Brightness(head, on) => Self::set_brightness_off(head, !on),
             Message::Peak(head, peak) => self.set_peak(head, *peak),
             Message::Arrangement(message) => {
                 if let Some(setups) = self.arrangement.update(message) {
@@ -220,7 +207,7 @@ impl Page for Displays {
         }
     }
 
-    fn view(&self, _: &Ui) -> View<Shown> {
+    fn view(&self, ui: &Ui) -> View<Shown> {
         let Some(outputs) = &self.outputs else {
             return sections([section("").description(gettext(
                 "This session does not let applications set up displays.",
@@ -292,10 +279,8 @@ impl Page for Displays {
         for head in &heads {
             groups.push(self.head_group(head, head.enabled && enabled == 1));
         }
-        if let Some(settings) = &self.settings {
-            groups.push(brightness_group(settings));
-            groups.push(night_light_group(settings));
-        }
+        groups.push(brightness_group());
+        groups.push(night_light_group(ui));
         sections(groups).into()
     }
 
@@ -367,7 +352,6 @@ impl Displays {
             let name = name.clone();
             move |change: Change| told(Message::Change(name.clone(), change))
         };
-        let has_settings = self.settings.is_some();
         // Turning off the last one would leave nothing to turn it on from.
         let mut rows: Vec<View<_>> = vec![
             switch_row(
@@ -452,24 +436,23 @@ impl Displays {
                 .into(),
             );
         }
-        if let Some(settings) = &self.settings
-            && head.enabled
-            && head.variable_refresh_rate
-        {
-            rows.push(choices(
-                settings,
-                VARIABLE_REFRESH_RATE,
+        if head.enabled && head.variable_refresh_rate {
+            rows.push(config::choices::<groups::Displays, _>(
+                |displays| &mut displays.variable_refresh_rate,
+                "variable-refresh-rate-for",
                 gettext("Variable Refresh Rate For"),
                 gettext("Everything can make some displays flicker"),
                 vec![
-                    Choice::new("fullscreen", gettext("Fullscreen Windows")),
-                    Choice::new("always", gettext("Everything")),
+                    (
+                        VariableRefreshRate::Fullscreen,
+                        gettext("Fullscreen Windows"),
+                    ),
+                    (VariableRefreshRate::Always, gettext("Everything")),
                 ],
-                None,
             ));
-            rows.push(switch(
-                settings,
-                FULL_RATE_POINTER,
+            rows.push(config::switch::<groups::Displays>(
+                |displays| &mut displays.full_rate_pointer,
+                "full-rate-pointer",
                 gettext("Full Rate Pointer in Games"),
                 gettext("Smoother, but can make some displays flicker"),
             ));
@@ -482,17 +465,23 @@ impl Displays {
                     .into(),
             );
         }
-        if let Some(settings) = &self.settings
-            && head.enabled
-            && head.hdr
-        {
-            rows.push(crate::rows::spin(
-                settings,
-                SDR_BRIGHTNESS,
-                gettext("SDR Brightness"),
-                gettext("White of what is not made for HDR, in cd/m²"),
-                Steps::new(80.0, 480.0, 10.0),
-            ));
+        if head.enabled && head.hdr {
+            let range = groups::Displays::SDR_BRIGHTNESS;
+            rows.push(
+                spin_row(
+                    gettext("SDR Brightness"),
+                    config::get::<groups::Displays>().sdr_brightness,
+                    Steps::new(*range.start(), *range.end(), 10.0),
+                    |value| {
+                        config::changing::<groups::Displays>(move |displays| {
+                            displays.sdr_brightness = value;
+                        })
+                    },
+                )
+                .subtitle(gettext("White of what is not made for HDR, in cd/m²"))
+                .key("sdr-brightness")
+                .into(),
+            );
             if let Some(peak) = head.hdr_peak {
                 let set = name.clone();
                 rows.push(
@@ -531,11 +520,10 @@ impl Displays {
                 .into(),
             );
         }
-        if let Some(settings) = &self.settings
-            && head.enabled
-        {
-            rows.push(switch(settings,
-                OVERLAY_PLANES,
+        if head.enabled {
+            rows.push(config::switch::<groups::Displays>(
+                |displays| &mut displays.overlay_planes,
+                "overlay-planes",
                 gettext("Overlay Planes"),
                 gettext(
                     "Videos and games go to the display directly; off can help a display that flickers",
@@ -584,8 +572,8 @@ impl Displays {
                 Rc::new(move |at| picked(Change::Transform(transforms[at]))),
             ));
         }
-        if has_settings && head.enabled {
-            let on = !self.brightness_off(&head.name);
+        if head.enabled {
+            let on = !brightness_off(&head.name);
             rows.push(
                 switch_row(
                     gettext("Brightness Control"),
@@ -600,32 +588,13 @@ impl Displays {
         group(title_of(head), "", rows).key(("display", head.name.clone()))
     }
 
-    fn brightness_off(&self, head: &str) -> bool {
-        self.settings.as_ref().is_some_and(|settings| {
-            settings
-                .strv(BRIGHTNESS_OFF)
-                .iter()
-                .any(|off| off.as_str() == head)
-        })
-    }
-
-    fn set_brightness_off(&self, head: &str, off: bool) {
-        let Some(settings) = &self.settings else {
-            return;
-        };
-        let mut heads: Vec<String> = settings
-            .strv(BRIGHTNESS_OFF)
-            .iter()
-            .map(ToString::to_string)
-            .filter(|kept| kept != head)
-            .collect();
-        if off {
-            heads.push(head.to_owned());
-        }
-        let heads: Vec<&str> = heads.iter().map(String::as_str).collect();
-        if let Err(error) = settings.set_strv(BRIGHTNESS_OFF, heads.as_slice()) {
-            tracing::warn!("cannot keep {head}'s brightness off: {error}");
-        }
+    fn set_brightness_off(head: &str, off: bool) {
+        config::change::<groups::Displays>(|displays| {
+            displays.brightness_off.retain(|kept| kept != head);
+            if off {
+                displays.brightness_off.push(head.to_owned());
+            }
+        });
     }
 
     fn set_peak(&self, head: &str, peak: f64) {
@@ -755,22 +724,28 @@ impl Displays {
     }
 }
 
-fn brightness_group(settings: &gio::Settings) -> View<Shown> {
-    // Kept from 0 to 1, shown in percent.
-    let lowest = settings.double(LOWEST_BRIGHTNESS) * 100.0;
-    let written = settings.clone();
+fn brightness_off(head: &str) -> bool {
+    config::get::<groups::Displays>()
+        .brightness_off
+        .iter()
+        .any(|off| off == head)
+}
+
+fn brightness_group() -> View<Shown> {
+    // Kept from 0 to 0.5, shown in percent.
+    let lowest = config::get::<groups::Displays>().lowest_brightness * 100.0;
     group(
         gettext("Brightness"),
         "",
         [
-            switch(
-                settings,
+            config::switch::<groups::Displays>(
+                |displays| &mut displays.external_brightness,
                 "external-brightness",
                 gettext("Displays Plugged In by Cable"),
                 gettext("Set their brightness too, for those that take it"),
             ),
-            switch(
-                settings,
+            config::switch::<groups::Displays>(
+                |displays| &mut displays.same_brightness,
                 "same-brightness",
                 gettext("Same Brightness Everywhere"),
                 gettext("Setting one display sets every other"),
@@ -778,83 +753,76 @@ fn brightness_group(settings: &gio::Settings) -> View<Shown> {
             spin_row(
                 gettext("Lowest Brightness"),
                 lowest,
-                Steps::new(0.0, 50.0, 5.0),
-                move |value| {
-                    Shown::Write(
-                        written.clone(),
-                        LOWEST_BRIGHTNESS,
-                        (value / 100.0).to_variant(),
-                    )
+                Steps::new(0.0, groups::Displays::MOST_LOWEST_BRIGHTNESS * 100.0, 5.0),
+                |value| {
+                    config::changing::<groups::Displays>(move |displays| {
+                        displays.lowest_brightness = value / 100.0;
+                    })
                 },
             )
             .subtitle(gettext("In percent; sliders and keys stop there"))
-            .key(LOWEST_BRIGHTNESS)
+            .key("lowest-brightness")
             .into(),
         ],
     )
     .key("brightness")
 }
 
-fn night_light_group(settings: &gio::Settings) -> View<Shown> {
-    let on = settings.boolean(NIGHT_LIGHT);
+fn night_light_group(ui: &Ui) -> View<Shown> {
+    let displays = config::get::<groups::Displays>();
+    let on = displays.night_light;
     let mut rows = vec![
-        switch(
-            settings,
-            NIGHT_LIGHT,
+        config::switch::<groups::Displays>(
+            |displays| &mut displays.night_light,
+            "night-light",
             gettext("Night Light"),
             gettext("Warmer colours, with less blue, easier on the eyes at night"),
         ),
-        switch(
-            settings,
-            NIGHT_LIGHT_SCHEDULED,
+        config::switch::<groups::Displays>(
+            |displays| &mut displays.night_light_scheduled,
+            "night-light-scheduled",
             gettext("Only at Night"),
             gettext("Between the hours below, fading in and out; otherwise all the time"),
         )
         .enabled(on),
     ];
-    if settings.boolean(NIGHT_LIGHT_SCHEDULED) {
-        for (key, title, subtitle) in [
-            (
+    if displays.night_light_scheduled {
+        let hours = Steps::new(0.0, f64::from(groups::Displays::LAST_HOUR), 1.0);
+        rows.push(
+            config::spin::<groups::Displays>(
+                |displays| &mut displays.night_light_from,
                 "night-light-from",
                 gettext("From"),
                 gettext("The hour it starts"),
-            ),
-            ("night-light-to", gettext("To"), gettext("The hour it ends")),
-        ] {
-            rows.push(
-                crate::rows::spin(settings, key, title, subtitle, Steps::new(0.0, 23.0, 1.0))
-                    .enabled(on),
-            );
-        }
-    }
-    let temperature = f64::from(settings.uint(NIGHT_LIGHT_TEMPERATURE));
-    // Warmer to the right.
-    #[expect(clippy::cast_possible_truncation, reason = "a share of a slider")]
-    let share = ((COOLEST - temperature) / (COOLEST - WARMEST)) as f32;
-    let written = settings.clone();
-    rows.push(
-        list_row(gettext("Warmth"))
-            .suffix(
-                slider(share, move |share, held| {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "a temperature within the slider's ends"
-                    )]
-                    let temperature =
-                        (COOLEST - f64::from(share) * (COOLEST - WARMEST)).round() as u32;
-                    Shown::Slide(
-                        written.clone(),
-                        NIGHT_LIGHT_TEMPERATURE,
-                        temperature.to_variant(),
-                        held,
-                    )
-                })
-                .min_size(WARMTH_WIDTH, 0.0),
+                hours,
             )
-            .enabled(on)
-            .key(NIGHT_LIGHT_TEMPERATURE)
-            .into(),
+            .enabled(on),
+        );
+        rows.push(
+            config::spin::<groups::Displays>(
+                |displays| &mut displays.night_light_to,
+                "night-light-to",
+                gettext("To"),
+                gettext("The hour it ends"),
+                hours,
+            )
+            .enabled(on),
+        );
+    }
+    let temperatures = groups::Displays::NIGHT_LIGHT_TEMPERATURES;
+    // Warmer to the right.
+    rows.push(
+        config::scale::<groups::Displays, _>(
+            ui,
+            |displays| &mut displays.night_light_temperature,
+            "night-light-temperature",
+            gettext("Warmth"),
+            (
+                f64::from(*temperatures.end()),
+                f64::from(*temperatures.start()),
+            ),
+        )
+        .enabled(on),
     );
     group(gettext("Night Light"), "", rows).key("night-light")
 }
