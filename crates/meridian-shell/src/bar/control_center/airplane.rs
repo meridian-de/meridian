@@ -1,58 +1,41 @@
 //! Airplane Mode: Wi-Fi, Bluetooth and the modems off together, and what
-//! was on back on when it ends. It is a setting of its own, switched by
-//! its tile and by Settings and acted on here, rather than read off the
+//! was on back on when it ends. It is a toggle of its own, switched by its
+//! tile and by Settings and stored independently of the
 //! radios: Wi-Fi or Bluetooth can be switched back on inside it.
 
-use gio::prelude::*;
+use meridian_config::groups::{Radio, Toggles};
 
-use crate::bar::Bars;
+use crate::{bar::Bars, config};
 
 pub(super) const AIRPLANE_MODE: &str = "airplane-mode";
-const RESTORES: &str = "airplane-mode-restores";
-const WIFI: &str = "wifi";
-const BLUETOOTH: &str = "bluetooth";
-
-impl super::Center {
-    pub(super) fn airplane_mode(&self) -> bool {
-        (self.settings.behaviour.as_ref()).is_some_and(|behaviour| {
-            behaviour.has_key(AIRPLANE_MODE) && behaviour.boolean(AIRPLANE_MODE)
-        })
-    }
-}
 
 impl Bars {
     pub(super) fn follow_airplane_mode(&mut self) {
         let center = &mut self.center;
-        let on = center.airplane_mode();
-        if on == center.airplane {
+        let toggles = config::get::<Toggles>();
+        if toggles.airplane_mode == center.airplane {
             return;
         }
-        center.airplane = on;
-        let Some(behaviour) = center.settings.behaviour.as_ref() else {
-            return;
-        };
-        if on {
-            let were_on: Vec<&str> = [
-                (WIFI, center.network.wifi_on()),
-                (BLUETOOTH, center.bluetooth.powered()),
+        center.airplane = toggles.airplane_mode;
+        if toggles.airplane_mode {
+            let were_on: Vec<Radio> = [
+                (Radio::Wifi, center.network.wifi_on()),
+                (Radio::Bluetooth, center.bluetooth.powered()),
             ]
             .into_iter()
             .filter_map(|(radio, on)| on.then_some(radio))
             .collect();
-            if let Err(error) = behaviour.set_strv(RESTORES, were_on) {
-                tracing::warn!("cannot keep the radios that were on: {error}");
-            }
+            config::change::<Toggles>(|toggles| toggles.airplane_mode_restores = were_on);
             center.network.set_wifi_on(false);
             center.network.set_modems_on(false);
             center.bluetooth.set_powered(false);
         } else {
-            let were_on = behaviour.strv(RESTORES);
-            let restored = |radio: &str| were_on.iter().any(|kept| kept == radio);
+            let restored = |radio| toggles.airplane_mode_restores.contains(&radio);
             center.network.set_modems_on(true);
-            if restored(WIFI) {
+            if restored(Radio::Wifi) {
                 center.network.set_wifi_on(true);
             }
-            if restored(BLUETOOTH) {
+            if restored(Radio::Bluetooth) {
                 center.bluetooth.set_powered(true);
             }
         }

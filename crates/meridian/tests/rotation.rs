@@ -2,7 +2,7 @@
 //! on the session's own system bus tells it.
 
 use glib::prelude::*;
-use meridian_config::groups::DeviceType;
+use meridian_config::groups::{DeviceType, Toggles};
 use meridian_testing::{Locker, Locking, Service, Session, Window, wait_until};
 
 const SENSORS: &str = "net.hadess.SensorProxy";
@@ -44,17 +44,9 @@ fn size(session: &Session) -> (i32, i32) {
 }
 
 fn hold(session: &Session, held: bool) {
-    let set = session
-        .command("gsettings")
-        .args([
-            "set",
-            "org.meridian.behaviour",
-            "rotation-locked",
-            &held.to_string(),
-        ])
-        .status()
-        .expect("gsettings runs");
-    assert!(set.success(), "gsettings failed");
+    (session.config())
+        .update(|toggles: &mut Toggles| toggles.rotation_locked = held)
+        .expect("the rotation lock written");
 }
 
 #[test]
@@ -89,7 +81,7 @@ fn an_accelerometer_found_after_the_sensors_came_turns_the_display() {
 fn the_rotation_lock_holds_the_display_as_it_is() {
     let session = Session::builder()
         .system_bus()
-        .setting("org/meridian/behaviour", "rotation-locked", "true")
+        .config::<Toggles>(|toggles| toggles.rotation_locked = true)
         .start();
     let sensors = sensors(&session);
     turn(&sensors, "left-up");
@@ -250,7 +242,7 @@ const ROTATE_BUTTON: (i32, i32) = (960 - 16 - 24, 640 - 16 - 24);
 fn held_with_an_app() -> (Session, Service, Window) {
     let session = Session::builder()
         .system_bus()
-        .setting("org/meridian/behaviour", "rotation-locked", "true")
+        .config::<Toggles>(|toggles| toggles.rotation_locked = true)
         .start();
     let sensors = sensors(&session);
     let window = Window::open(session.compositor(), "app");
@@ -277,12 +269,10 @@ fn held_with_an_app_in_front_a_button_turns_the_display_once() {
     assert_eq!(size(&session), (960, 640), "turned while held");
     session.compositor().click(ROTATE_BUTTON.0, ROTATE_BUTTON.1);
     wait_until("the display standing", || size(&session) == (640, 960));
-    let held = session
-        .command("gsettings")
-        .args(["get", "org.meridian.behaviour", "rotation-locked"])
-        .output()
-        .expect("gsettings runs");
-    assert_eq!(String::from_utf8_lossy(&held.stdout).trim(), "true");
+    assert!(
+        session.config().get::<Toggles>().rotation_locked,
+        "the lock let go"
+    );
     turn(&sensors, "normal");
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(size(&session), (640, 960), "turned back while held");

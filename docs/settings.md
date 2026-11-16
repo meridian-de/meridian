@@ -170,12 +170,19 @@ before each stream, live previews, the PC streamed from last),
 them, snap layouts, the hot corner and what the overview hides) and
 `workspaces` (dynamic workspaces and their number).
 A key not set follows the kind of device: a phone's Control Center starts
-with fewer tiles than a computer's. The rest are still GSettings schemas:
+with fewer tiles than a computer's.
+
+The rotation lock, the on-screen keyboard's pin and Airplane Mode, with the
+radios it switches back on, are flipped often and are no preference, so they
+are kept apart in `~/.local/state/meridian/toggles.toml`. No administrator's
+defaults or locks apply to them, and `meridian settings` leaves them out.
+
+The rest are still GSettings schemas:
 
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.behaviour` | The rotation lock and the on-screen keyboard |
+| `org.meridian.behaviour` | The on-screen keyboard, pointer hiding, screen time, performance and the clipboard |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 
 Next to them, the session reads and writes the desktop's shared schemas
@@ -188,7 +195,7 @@ with minimize, maximize and close.
 Any key can be read or set from a terminal, and the session follows at once:
 
     gsettings list-recursively org.meridian.behaviour
-    gsettings set org.meridian.behaviour rotation-locked true
+    gsettings set org.meridian.behaviour on-screen-keyboard-opens false
     gsettings reset org.meridian.keybindings terminal
 
 `gsettings describe SCHEMA KEY` explains a key. Keys are never renamed once

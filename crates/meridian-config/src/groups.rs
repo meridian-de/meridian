@@ -649,6 +649,36 @@ impl DeviceType {
     }
 }
 
+/// Switches flipped often that hold no preference, kept as state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Toggles {
+    /// The built-in display keeps its orientation as the device turns.
+    pub rotation_locked: bool,
+    /// The on-screen keyboard stays up until sent down by hand, whatever
+    /// text field is in use and whatever is typed on a hardware keyboard.
+    pub on_screen_keyboard_pinned: bool,
+    /// Wi-Fi, Bluetooth and the modems are off together while it is set;
+    /// Wi-Fi or Bluetooth can be switched on again inside it.
+    pub airplane_mode: bool,
+    /// The radios switched back on as Airplane Mode ends: those that were
+    /// on as it was set.
+    pub airplane_mode_restores: Vec<Radio>,
+}
+
+impl Group for Toggles {
+    const NAME: &'static str = "toggles";
+    const STATE: bool = true;
+}
+
+/// A radio Airplane Mode switches off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Radio {
+    Wifi,
+    Bluetooth,
+}
+
 /// Rules for windows as they open; where two rules matching a window both
 /// say, the later one wins.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

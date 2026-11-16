@@ -196,14 +196,12 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 9] = [
+const BEHAVIOUR_KEYS: [&str; 7] = [
     "screen-time",
     "performance-overlay",
     "cpu-for-focused-app",
     "vram-for-focused-app",
-    "rotation-locked",
     "on-screen-keyboard-opens",
-    "on-screen-keyboard-pinned",
     "pointer-hides-while-typing",
     "pointer-hides-when-still",
 ];
@@ -473,11 +471,8 @@ impl Store {
             desktop.behaviour.performance_overlay = behaviour.boolean("performance-overlay");
             desktop.behaviour.cpu_for_focused_app = behaviour.boolean("cpu-for-focused-app");
             desktop.behaviour.vram_for_focused_app = behaviour.boolean("vram-for-focused-app");
-            desktop.behaviour.rotation_locked = behaviour.boolean("rotation-locked");
             desktop.behaviour.on_screen_keyboard_opens =
                 behaviour.boolean("on-screen-keyboard-opens");
-            desktop.behaviour.on_screen_keyboard_pinned =
-                behaviour.boolean("on-screen-keyboard-pinned");
             desktop.behaviour.pointer_hides_while_typing =
                 behaviour.boolean("pointer-hides-while-typing");
             let still = behaviour.uint("pointer-hides-when-still");
@@ -486,6 +481,9 @@ impl Store {
         }
         if let Some(config) = &self.config {
             read_device(&mut desktop.behaviour, config);
+            let toggles = config.get::<meridian_config::groups::Toggles>();
+            desktop.behaviour.rotation_locked = toggles.rotation_locked;
+            desktop.behaviour.on_screen_keyboard_pinned = toggles.on_screen_keyboard_pinned;
             read_windows(&mut desktop.behaviour, &config.get());
             desktop.window_rules = super::rules::read_window_rules(&config.get());
             desktop.behaviour.power_button =

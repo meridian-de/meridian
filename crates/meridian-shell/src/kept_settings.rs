@@ -88,10 +88,6 @@ impl KeptSettings {
     pub fn string(&self, key: &str) -> glib::GString {
         self.value(key).str().unwrap_or_default().into()
     }
-
-    pub fn strv(&self, key: &str) -> glib::StrV {
-        self.get::<Vec<String>>(key).into()
-    }
 }
 
 impl Deref for KeptSettings {

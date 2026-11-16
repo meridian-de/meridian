@@ -11,6 +11,10 @@
 //! its group on the defaults and is never written over: the next write
 //! moves it aside as `dock.toml.damaged`. A value that does not fit its
 //! key leaves only that key on its default.
+//!
+//! A group flipped often that holds no preference, as the rotation lock,
+//! is state: its file is in `~/.local/state/meridian`, without an
+//! administrator's defaults or locks or earlier versions.
 
 mod device;
 pub mod groups;
@@ -20,6 +24,7 @@ mod main_loop;
 mod watch;
 
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     fmt, fs,
     io::{self, Write as _},
@@ -39,6 +44,9 @@ pub trait Group: Serialize + DeserializeOwned + Default + Clone + PartialEq + 's
     /// Its file's name, without `.toml`.
     const NAME: &'static str;
 
+    /// True for runtime state groups; false for user settings groups.
+    const STATE: bool = false;
+
     /// Its defaults on `device`, where some differ from those elsewhere.
     fn default_on(_device: Device) -> Self {
         Self::default()
@@ -49,8 +57,9 @@ pub trait Group: Serialize + DeserializeOwned + Default + Clone + PartialEq + 's
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Store {
     config: PathBuf,
+    earlier: Option<PathBuf>,
+    system: Option<PathBuf>,
     state: PathBuf,
-    system: PathBuf,
     device: Device,
 }
 
@@ -140,20 +149,37 @@ impl Store {
     pub fn desktop_in(config_home: &Path, state_home: &Path) -> Self {
         Self {
             config: config_home.join("meridian"),
-            state: state_home.join("meridian/settings"),
-            system: PathBuf::from("/etc/meridian"),
+            earlier: Some(state_home.join("meridian/settings")),
+            system: Some(PathBuf::from("/etc/meridian")),
+            state: state_home.join("meridian"),
             device: Device::default(),
         }
     }
 
     /// Settings kept under `root`: a person's in `config`, earlier
-    /// versions in `state`, the administrator's in `system`.
+    /// versions in `state`, the administrator's in `system`, state groups
+    /// in `state-groups`.
     pub fn at(root: &Path) -> Self {
         Self {
             config: root.join("config"),
-            state: root.join("state"),
-            system: root.join("system"),
+            earlier: Some(root.join("state")),
+            system: Some(root.join("system")),
+            state: root.join("state-groups"),
             device: Device::default(),
+        }
+    }
+
+    fn of<G: Group>(&self) -> Cow<'_, Self> {
+        if G::STATE {
+            Cow::Owned(Self {
+                config: self.state.clone(),
+                earlier: None,
+                system: None,
+                state: self.state.clone(),
+                device: self.device,
+            })
+        } else {
+            Cow::Borrowed(self)
         }
     }
 
@@ -169,16 +195,21 @@ impl Store {
         self.config.join(format!("{name}.toml"))
     }
 
-    fn system_file(&self, name: &str) -> PathBuf {
-        self.system.join(format!("{name}.toml"))
+    fn system_file(&self, name: &str) -> Option<PathBuf> {
+        Some(self.system.as_ref()?.join(format!("{name}.toml")))
     }
 
-    fn locked_file(&self, name: &str) -> PathBuf {
-        self.system.join("locked").join(format!("{name}.toml"))
+    fn locked_file(&self, name: &str) -> Option<PathBuf> {
+        Some(
+            self.system
+                .as_ref()?
+                .join("locked")
+                .join(format!("{name}.toml")),
+        )
     }
 
-    fn earlier_file(&self, name: &str) -> PathBuf {
-        self.state.join(format!("{name}.toml"))
+    fn earlier_file(&self, name: &str) -> Option<PathBuf> {
+        Some(self.earlier.as_ref()?.join(format!("{name}.toml")))
     }
 
     /// Group `G` as its files have it, saying in the log what in them was
@@ -194,13 +225,17 @@ impl Store {
     /// Group `G` as its files have it: the code's defaults, then the
     /// administrator's, then a person's, then the values locked.
     pub fn read<G: Group>(&self) -> Read<G> {
+        let store = self.of::<G>();
         let mut faults = Vec::new();
         let mut value = table_of(&G::default_on(self.device));
         for path in [
-            self.system_file(G::NAME),
-            self.file(G::NAME),
-            self.locked_file(G::NAME),
-        ] {
+            store.system_file(G::NAME),
+            Some(store.file(G::NAME)),
+            store.locked_file(G::NAME),
+        ]
+        .into_iter()
+        .flatten()
+        {
             if let Some(layer) = layer(&path, &mut faults) {
                 merge::<G>(&mut value, &layer, &mut faults);
             }
@@ -217,12 +252,13 @@ impl Store {
         let was = self.read::<G>().value;
         let mut now = was.clone();
         change(&mut now);
-        let locked = self.locked(G::NAME);
+        let locked = self.of::<G>().locked(G::NAME);
         changed_keys(&table_of(&was), &table_of(&now)).any(|key| locked.contains_key(key))
     }
 
     fn locked(&self, name: &str) -> Table {
-        layer(&self.locked_file(name), &mut Vec::new())
+        self.locked_file(name)
+            .and_then(|path| layer(&path, &mut Vec::new()))
             .map(|layer| layer.table)
             .unwrap_or_default()
     }
@@ -235,6 +271,10 @@ impl Store {
     ///
     /// A key `change` changed is locked, or the file cannot be written.
     pub fn update<G: Group>(&self, change: impl FnOnce(&mut G)) -> Result<G, Error> {
+        self.of::<G>().update_kept(change)
+    }
+
+    fn update_kept<G: Group>(&self, change: impl FnOnce(&mut G)) -> Result<G, Error> {
         let _lock = self.lock(G::NAME)?;
         let was = self.read::<G>().value;
         let mut now = was.clone();
@@ -280,14 +320,13 @@ impl Store {
     /// There is no earlier version, or the file cannot be written.
     pub fn restore(&self, name: &str) -> Result<(), Error> {
         let _lock = self.lock(name)?;
-        let earlier = self.earlier_file(name);
+        let no_earlier = || Error::NoEarlier {
+            group: name.to_owned(),
+        };
+        let earlier = self.earlier_file(name).ok_or_else(no_earlier)?;
         let text = match fs::read_to_string(&earlier) {
             Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(Error::NoEarlier {
-                    group: name.to_owned(),
-                });
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(no_earlier()),
             Err(error) => return Err(io_error(&earlier)(error)),
         };
         self.replace(name, &self.file(name), &text)
@@ -311,7 +350,9 @@ impl Store {
 
     pub(crate) fn defaults<G: Group>(&self) -> Table {
         let mut defaults = table_of(&G::default_on(self.device));
-        if let Some(layer) = layer(&self.system_file(G::NAME), &mut Vec::new()) {
+        if let Some(layer) =
+            (self.of::<G>().system_file(G::NAME)).and_then(|path| layer(&path, &mut Vec::new()))
+        {
             merge::<G>(&mut defaults, &layer, &mut Vec::new());
         }
         defaults
@@ -369,20 +410,25 @@ impl Store {
         if !parses {
             return Ok(());
         }
-        fs::create_dir_all(&self.state).map_err(io_error(&self.state))?;
-        let earlier = self.earlier_file(name);
+        let (Some(folder), Some(earlier)) = (&self.earlier, self.earlier_file(name)) else {
+            return Ok(());
+        };
+        fs::create_dir_all(folder).map_err(io_error(folder))?;
         fs::copy(path, &earlier).map_err(io_error(&earlier))?;
         Ok(())
     }
 
-    /// Watches every group's files for changes.
+    /// Watches every group's files for changes, state's too.
     ///
     /// # Errors
     ///
-    /// The settings folder cannot be made, or inotify refuses.
+    /// The settings or state folder cannot be made, or inotify refuses.
     pub fn watch(&self) -> Result<Watcher, Error> {
-        fs::create_dir_all(&self.config).map_err(io_error(&self.config))?;
-        Watcher::new(&self.config, &self.system).map_err(io_error(&self.config))
+        for folder in [&self.config, &self.state] {
+            fs::create_dir_all(folder).map_err(io_error(folder))?;
+        }
+        Watcher::new(&[&self.config, &self.state], self.system.as_deref())
+            .map_err(io_error(&self.config))
     }
 }
 

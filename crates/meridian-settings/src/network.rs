@@ -18,13 +18,15 @@ use meridian_toolkit::{
 use crate::{
     applets::flat_button,
     bus::{self, Properties, get, object_path, path_of, paths_of},
+    config,
     connection_details::{self, Details, InUse},
     proxy::Proxy,
-    rows::{self, SUFFIX_SPACING, row_button},
+    rows::{SUFFIX_SPACING, row_button},
     tailscale::Tailscale,
     virtual_networks::VirtualNetworks,
     window::{Asked, Message as Shown, Page, Ui},
 };
+use meridian_config::groups;
 use meridian_toolkit::files;
 
 pub const SERVICE: &str = "org.freedesktop.NetworkManager";
@@ -241,7 +243,6 @@ struct Network {
     tailscale: Tailscale,
     proxy: Option<Proxy>,
     virtual_networks: VirtualNetworks,
-    behaviour: Option<gio::Settings>,
 }
 
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
@@ -254,9 +255,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         tailscale: Tailscale::follow(sender),
         proxy: Proxy::follow(sender),
         virtual_networks: VirtualNetworks::default(),
-        behaviour: rows::installed_settings(sender, "org.meridian.behaviour").filter(|behaviour| {
-            (behaviour.settings_schema()).is_some_and(|schema| schema.has_key("airplane-mode"))
-        }),
     })
 }
 
@@ -291,20 +289,17 @@ impl Page for Network {
                     || !ui.modems().iter().any(|modem| modem.path == link.udi)
             })
             .collect();
-        let mut groups: Vec<View<_>> = Vec::new();
-        if let Some(behaviour) = &self.behaviour {
-            groups.push(
-                section("")
-                    .rows([rows::switch(
-                        behaviour,
-                        "airplane-mode",
-                        gettext("Airplane Mode"),
-                        gettext("Wi-Fi, Bluetooth and mobile networks off together"),
-                    )])
-                    .key("airplane")
-                    .into(),
-            );
-        }
+        let mut groups: Vec<View<_>> = vec![
+            section("")
+                .rows([config::switch::<groups::Toggles>(
+                    |toggles| &mut toggles.airplane_mode,
+                    "airplane-mode",
+                    gettext("Airplane Mode"),
+                    gettext("Wi-Fi, Bluetooth and mobile networks off together"),
+                )])
+                .key("airplane")
+                .into(),
+        ];
         if !links.is_empty() {
             groups.push(
                 section("")

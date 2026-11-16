@@ -425,5 +425,5 @@ screen, and turns only while an app is in front: going home turns it
 upright again once the app is gone.
 
 The Rotation Lock tile in the Control Center holds the screen as it is, turned
-or not; its setting is `rotation-locked` in `org.meridian.behaviour`. The login
-screen turns the same way.
+or not; it is kept as `rotation-locked` in `~/.local/state/meridian/toggles.toml`.
+The login screen turns the same way.

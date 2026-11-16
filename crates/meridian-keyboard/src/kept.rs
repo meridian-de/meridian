@@ -6,15 +6,12 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gio::prelude::*;
 use meridian_config::{
     Group, Store,
     groups::{self, FloatingKeys, KeysMode},
 };
 
 use crate::layout::Extras;
-
-const BEHAVIOUR: &str = "org.meridian.behaviour";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -85,14 +82,10 @@ pub struct Floating {
 pub struct Kept {
     keyboard: Rc<RefCell<Option<groups::Keyboard>>>,
     windows: Rc<RefCell<Option<groups::Windows>>>,
-    behaviour: Option<gio::Settings>,
+    /// Whether the keys are pinned up, among the toggles, read once until
+    /// they change.
+    toggles: Rc<RefCell<Option<groups::Toggles>>>,
     changed: RefCell<Option<Rc<dyn Fn()>>>,
-}
-
-fn installed(schema: &str) -> bool {
-    gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup(schema, true))
-        .is_some()
 }
 
 fn store() -> Store {
@@ -150,7 +143,7 @@ impl Kept {
         Self {
             keyboard: Rc::default(),
             windows: Rc::default(),
-            behaviour: installed(BEHAVIOUR).then(|| gio::Settings::new(BEHAVIOUR)),
+            toggles: Rc::default(),
             changed: RefCell::new(None),
         }
     }
@@ -305,16 +298,24 @@ impl Kept {
 
     /// Whether the keys are pinned up, staying until sent down by hand.
     pub fn pinned(&self) -> bool {
-        self.behaviour
-            .as_ref()
-            .is_some_and(|behaviour| behaviour.boolean("on-screen-keyboard-pinned"))
+        (self.toggles.borrow_mut())
+            .get_or_insert_with(|| Store::desktop().get())
+            .on_screen_keyboard_pinned
     }
 
     pub fn set_pinned(&self, pinned: bool) {
-        if let Some(behaviour) = &self.behaviour
-            && let Err(error) = behaviour.set_boolean("on-screen-keyboard-pinned", pinned)
-        {
-            tracing::warn!("cannot keep the keys pinned: {error}");
+        let update = Store::desktop().update(|toggles: &mut groups::Toggles| {
+            toggles.on_screen_keyboard_pinned = pinned;
+        });
+        match update {
+            Ok(toggles) => {
+                self.toggles.replace(Some(toggles));
+                let changed = self.changed.borrow().clone();
+                if let Some(changed) = changed {
+                    changed();
+                }
+            }
+            Err(error) => tracing::warn!("cannot keep the keys pinned: {error}"),
         }
     }
 
@@ -322,12 +323,16 @@ impl Kept {
     pub fn connect_changed(&self, changed: impl Fn() + 'static) {
         let changed: Rc<dyn Fn()> = Rc::new(changed);
         self.changed.replace(Some(Rc::clone(&changed)));
-        let (keyboard, windows) = (Rc::clone(&self.keyboard), Rc::clone(&self.windows));
-        let followed = Rc::clone(&changed);
+        let (keyboard, windows, toggles) = (
+            Rc::clone(&self.keyboard),
+            Rc::clone(&self.windows),
+            Rc::clone(&self.toggles),
+        );
         Store::desktop().follow(
             &[
                 groups::DeviceSettings::NAME,
                 groups::Keyboard::NAME,
+                groups::Toggles::NAME,
                 groups::Windows::NAME,
             ],
             move |written| {
@@ -338,15 +343,15 @@ impl Kept {
                 // The device type gives the keyboard another device's defaults.
                 if any(groups::Keyboard::NAME) || any(groups::DeviceSettings::NAME) {
                     keyboard.take();
-                    followed();
-                } else if any(groups::Windows::NAME) {
-                    windows.take();
-                    followed();
                 }
+                if any(groups::Windows::NAME) {
+                    windows.take();
+                }
+                if any(groups::Toggles::NAME) {
+                    toggles.take();
+                }
+                changed();
             },
         );
-        if let Some(behaviour) = &self.behaviour {
-            behaviour.connect_changed(Some("on-screen-keyboard-pinned"), move |_, _| changed());
-        }
     }
 }

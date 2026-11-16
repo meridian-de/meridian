@@ -1495,10 +1495,9 @@ fn the_pin_keeps_the_keys_up_and_lets_them_go() {
     let keyboard = Keyboard::start();
     keyboard.bring_up();
     let pinned = || {
-        let mut command = keyboard.session.command("gsettings");
-        command.args(["get", "org.meridian.behaviour", "on-screen-keyboard-pinned"]);
-        let output = command.output().expect("gsettings runs");
-        String::from_utf8_lossy(&output.stdout).trim() == "true"
+        (keyboard.session.config())
+            .get::<groups::Toggles>()
+            .on_screen_keyboard_pinned
     };
     let (x, y) = keyboard.last_tool();
     keyboard.tap_at((x - TOOL, y));

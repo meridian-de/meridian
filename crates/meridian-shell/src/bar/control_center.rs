@@ -210,7 +210,7 @@ pub(super) struct Center {
     connecting: Vec<glib::JoinHandle<()>>,
     settings: Settings,
     followed: Vec<(gio::Settings, glib::SignalHandlerId)>,
-    _following: [config::Following; 3],
+    _following: [config::Following; 4],
     held: Option<(Slider, f64)>,
     asking_for_light: bool,
     key_volume: KeyStep,
@@ -267,12 +267,16 @@ impl Center {
                     changed.send(Message::Center(Event::Changed));
                 })
             },
+            {
+                let changed = sender.clone();
+                config::follow::<groups::Toggles>(move |_| {
+                    changed.send(Message::Center(Event::Changed));
+                })
+            },
         ];
         let changed = sender.clone();
         display.on_touchscreen(move |_| changed.send(Message::Center(Event::Changed)));
-        let airplane = (settings.behaviour.as_ref()).is_some_and(|behaviour| {
-            behaviour.has_key(AIRPLANE_MODE) && behaviour.boolean(AIRPLANE_MODE)
-        });
+        let airplane = config::get::<groups::Toggles>().airplane_mode;
         Self {
             services: Services::default(),
             page: Page::Card,

@@ -21,10 +21,15 @@ const CHANGES: WatchFlags = WatchFlags::CLOSE_WRITE
     .union(WatchFlags::DELETE);
 
 impl Watcher {
-    pub(crate) fn new(config: &Path, system: &Path) -> io::Result<Self> {
+    pub(crate) fn new(folders: &[&Path], system: Option<&Path>) -> io::Result<Self> {
         let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
-        inotify::add_watch(&fd, config, CHANGES)?;
-        for folder in [system.to_owned(), system.join("locked")] {
+        for folder in folders {
+            inotify::add_watch(&fd, *folder, CHANGES)?;
+        }
+        for folder in system
+            .into_iter()
+            .flat_map(|system| [system.to_owned(), system.join("locked")])
+        {
             if folder.is_dir() {
                 inotify::add_watch(&fd, &folder, CHANGES)?;
             }

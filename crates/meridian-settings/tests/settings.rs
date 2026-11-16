@@ -6133,12 +6133,15 @@ esac
     #[test]
     fn airplane_mode_is_switched_on_the_network_page() {
         let page = open(super::Page::Network);
+        let airplane_mode = || {
+            (page.settings.session.config())
+                .get::<groups::Toggles>()
+                .airplane_mode
+        };
         page.settings.click(AIRPLANE_SWITCH.0, AIRPLANE_SWITCH.1);
-        page.settings
-            .wait_value("org.meridian.behaviour", "airplane-mode", "true");
+        wait_until("Airplane Mode on", airplane_mode);
         page.settings.click(AIRPLANE_SWITCH.0, AIRPLANE_SWITCH.1);
-        page.settings
-            .wait_value("org.meridian.behaviour", "airplane-mode", "false");
+        wait_until("Airplane Mode off", || !airplane_mode());
     }
 
     #[test]

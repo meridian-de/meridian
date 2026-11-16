@@ -633,3 +633,50 @@ fn commands_in(text: &str) -> Vec<(usize, &str, &str)> {
         })
         .collect()
 }
+
+#[test]
+fn state_is_kept_apart_from_settings_without_an_administrator() {
+    use crate::groups::Toggles;
+    let (root, store) = store();
+    write(
+        &root.path().join("system/locked/toggles.toml"),
+        "rotation-locked = true\n",
+    );
+    write(
+        &root.path().join("system/toggles.toml"),
+        "airplane-mode = true\n",
+    );
+    assert_eq!(store.read::<Toggles>().value, Toggles::default());
+    assert!(!store.is_locked::<Toggles>(|toggles| toggles.rotation_locked = true));
+    store
+        .update::<Toggles>(|toggles| toggles.rotation_locked = true)
+        .expect("written");
+    store
+        .update::<Toggles>(|toggles| toggles.airplane_mode = true)
+        .expect("written");
+    assert_eq!(
+        fs::read_to_string(root.path().join("state-groups/toggles.toml")).expect("the state"),
+        "rotation-locked = true\nairplane-mode = true\n"
+    );
+    assert!(!store.file("toggles").exists(), "state among the settings");
+    assert!(
+        !root.path().join("state/toggles.toml").exists(),
+        "an earlier version of state kept"
+    );
+    assert!(store.read::<Toggles>().value.rotation_locked);
+    assert!(
+        super::group(Toggles::NAME).is_none(),
+        "state listed as settings"
+    );
+}
+
+#[test]
+fn the_watcher_tells_state_written() {
+    use crate::groups::Toggles;
+    let (_root, store) = store();
+    let mut watcher = store.watch().expect("watched");
+    store
+        .update::<Toggles>(|toggles| toggles.rotation_locked = true)
+        .expect("written");
+    assert_eq!(watcher.changed(), [Toggles::NAME]);
+}

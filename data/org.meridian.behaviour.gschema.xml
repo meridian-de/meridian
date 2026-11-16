@@ -21,20 +21,10 @@
       <summary>Prioritize VRAM for the focused app</summary>
       <description>When video memory runs out, the focused app keeps most of it and apps in the background are moved to system memory first. Needs Linux 6.15 or later and the meridian-dmem system service.</description>
     </key>
-    <key name="rotation-locked" type="b">
-      <default>false</default>
-      <summary>Hold the screen's orientation</summary>
-      <description>The built-in screen turns with the device unless this holds it as it is.</description>
-    </key>
     <key name="on-screen-keyboard-opens" type="b">
       <default>true</default>
       <summary>Open the on-screen keyboard for a text field touched</summary>
       <description>Off, the on-screen keyboard comes up only when asked for, from its applet on the bar or with "meridian on-screen-keyboard on".</description>
-    </key>
-    <key name="on-screen-keyboard-pinned" type="b">
-      <default>false</default>
-      <summary>Keep the on-screen keyboard up</summary>
-      <description>Pinned from its toolbar, the on-screen keyboard stays up until sent down by hand, whatever text field is in use and whatever is typed on a hardware keyboard.</description>
     </key>
     <key name="pointer-hides-while-typing" type="b">
       <default>false</default>
@@ -61,16 +51,6 @@
       <default>true</default>
       <summary>Clipboard history</summary>
       <description>The shell keeps the text copied since login, in memory only, to be put back on the clipboard from its history. Turned off, it reads nothing copied and forgets what it kept; copying and pasting work as before.</description>
-    </key>
-    <key name="airplane-mode" type="b">
-      <default>false</default>
-      <summary>Airplane Mode</summary>
-      <description>Wi-Fi, Bluetooth and mobile modems are switched off together as this is set, and what was on is switched back on as it is unset. Wi-Fi or Bluetooth can be switched on again while it is set.</description>
-    </key>
-    <key name="airplane-mode-restores" type="as">
-      <default>[]</default>
-      <summary>The radios Airplane Mode switches back on</summary>
-      <description>Those of "wifi" and "bluetooth" that were on when Airplane Mode was set.</description>
     </key>
   </schema>
 </schemalist>

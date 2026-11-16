@@ -1733,14 +1733,13 @@ fn mobile_data_is_put_after_the_sliders_the_first_time_a_modem_is_seen() {
 
 impl Center {
     fn set_airplane_mode(&self, on: bool) {
-        let mut command = self.session.command("gsettings");
-        command.args([
-            "set",
-            "org.meridian.behaviour",
-            "airplane-mode",
-            if on { "true" } else { "false" },
-        ]);
-        assert!(command.status().expect("gsettings runs").success());
+        (self.session.config())
+            .update(|toggles: &mut groups::Toggles| toggles.airplane_mode = on)
+            .expect("Airplane Mode written");
+    }
+
+    fn toggles(&self) -> groups::Toggles {
+        self.session.config().get()
     }
 
     fn last_set(service: &Service, name: &str) -> Option<Variant> {
@@ -1774,8 +1773,8 @@ fn airplane_mode_switches_the_radios_off_together_and_those_that_were_on_back_on
         icons(&center.screenshot()) != before
     });
     assert_eq!(
-        center.setting("org.meridian.behaviour", "airplane-mode-restores"),
-        "['wifi', 'bluetooth']"
+        center.toggles().airplane_mode_restores,
+        [groups::Radio::Wifi, groups::Radio::Bluetooth]
     );
     center.set_airplane_mode(false);
     for (service, radio) in [
@@ -1808,7 +1807,9 @@ fn a_radio_that_was_off_stays_off_once_airplane_mode_ends() {
 
 #[test]
 fn a_session_started_in_airplane_mode_has_bluetooth_and_the_modems_off() {
-    let center = Center::start_with(&[("org/meridian/behaviour", "airplane-mode", "true")]);
+    let center = Center::start_configured(|builder| {
+        builder.config(|toggles: &mut groups::Toggles| toggles.airplane_mode = true)
+    });
     wait_set(center.bluez(), "Powered", &false.to_variant());
     wait_set(center.network(), "WwanEnabled", &false.to_variant());
     // Wi-Fi is as it was left: it may have been switched back on.
@@ -3101,13 +3102,9 @@ fn the_rotation_lock_holds_the_screen_as_it_is() {
     set_layout(&center, "[('rotation-lock', 'medium')]");
     center.open_menu();
     center.click(NETWORK_TOGGLE);
-    wait_until("the rotation locked", || {
-        center.setting("org.meridian.behaviour", "rotation-locked") == "true"
-    });
+    wait_until("the rotation locked", || center.toggles().rotation_locked);
     center.click(NETWORK_TOGGLE);
-    wait_until("the rotation let go", || {
-        center.setting("org.meridian.behaviour", "rotation-locked") == "false"
-    });
+    wait_until("the rotation let go", || !center.toggles().rotation_locked);
 }
 
 fn dark_style_at(center: &Center, y: i32) -> Option<i32> {
@@ -6150,7 +6147,7 @@ fn two_pages() -> Center {
 const FIRST_ON_PAGE: (i32, i32) = (707, 123);
 
 fn rotation_locked(center: &Center) -> bool {
-    center.setting("org.meridian.behaviour", "rotation-locked") == "true"
+    center.toggles().rotation_locked
 }
 
 #[test]
