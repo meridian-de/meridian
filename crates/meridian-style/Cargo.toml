@@ -9,11 +9,12 @@ repository.workspace = true
 
 [features]
 # The choices the session's settings hold.
-gio = ["dep:gio", "meridian-accent/gio"]
+gio = ["dep:gio", "dep:meridian-config", "meridian-accent/gio"]
 
 [dependencies]
 gio = { workspace = true, optional = true }
 meridian-accent.workspace = true
+meridian-config = { workspace = true, features = ["glib"], optional = true }
 
 [lints]
 workspace = true

@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gio::prelude::*;
+use meridian_config::groups::{Antialiasing, Fonts as Kept, Hinting};
 use meridian_i18n::gettext;
 use meridian_text::Font;
 use meridian_toolkit::{
@@ -13,7 +13,8 @@ use meridian_toolkit::{
 };
 
 use crate::{
-    rows::{Choice, choices, group, installed_settings, spin},
+    config,
+    rows::group,
     window::{Message as Shown, Page, Ui},
 };
 
@@ -22,9 +23,10 @@ const PICKER_WIDTH: f32 = 420.0;
 const LIST_HEIGHT: f32 = 360.0;
 const SIZES: Steps = Steps::new(6.0, 72.0, 1.0);
 
+type Field = fn(&mut Kept) -> &mut String;
+
 struct Picking {
-    settings: gio::Settings,
-    key: &'static str,
+    field: Field,
     title: String,
     family: String,
     styles: Vec<String>,
@@ -35,7 +37,7 @@ struct Picking {
 
 #[derive(Clone)]
 pub enum Message {
-    Pick(gio::Settings, &'static str, String),
+    Pick(Field, String),
     Families(Rc<[String]>),
     Search(String),
     Family(String),
@@ -48,8 +50,6 @@ pub enum Message {
 
 struct Fonts {
     sender: Sender<Shown>,
-    interface: Option<gio::Settings>,
-    wm: Option<gio::Settings>,
     families: Option<Rc<[String]>>,
     picking: Option<Picking>,
 }
@@ -57,8 +57,6 @@ struct Fonts {
 pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Fonts {
         sender: sender.clone(),
-        interface: installed_settings(sender, "org.gnome.desktop.interface"),
-        wm: installed_settings(sender, "org.gnome.desktop.wm.preferences"),
         families: None,
         picking: None,
     })
@@ -84,11 +82,8 @@ impl Fonts {
                 words.extend(picking.styles.iter().cloned());
             }
             words.push(format!("{}", picking.size.round()));
-            crate::rows::write(
-                &picking.settings,
-                picking.key,
-                &words.join(" ").to_variant(),
-            );
+            let chosen = words.join(" ");
+            config::change::<Kept>(|fonts| *(picking.field)(fonts) = chosen);
         }
     }
 
@@ -113,11 +108,10 @@ impl Page for Fonts {
             _ => return,
         };
         match message {
-            Message::Pick(settings, key, title) => {
-                let (family, styles, size) = Font::parts(&settings.string(key));
+            &Message::Pick(field, ref title) => {
+                let (family, styles, size) = Font::parts(field(&mut config::get::<Kept>()));
                 self.picking = Some(Picking {
-                    settings: settings.clone(),
-                    key,
+                    field,
                     title: title.clone(),
                     first_family: family.clone(),
                     family,
@@ -155,64 +149,60 @@ impl Page for Fonts {
     }
 
     fn view(&self, _: &Ui) -> View<Shown> {
-        let mut fonts = Vec::new();
-        if let Some(interface) = &self.interface {
-            for (key, title) in [
-                ("font-name", gettext("Interface")),
-                ("document-font-name", gettext("Documents")),
-                ("monospace-font-name", gettext("Monospace")),
-            ] {
-                fonts.push(font_row(interface, key, title));
-            }
-        }
-        if let Some(wm) = &self.wm {
-            fonts.push(font_row(wm, "titlebar-font", gettext("Titlebars")));
-        }
-        let mut groups = vec![group("", "", fonts).key("fonts")];
-        if let Some(interface) = &self.interface {
-            groups.push(
-                group(
-                    "",
-                    "",
-                    [
-                        choices(
-                            interface,
-                            "font-hinting",
-                            gettext("Hinting"),
-                            "",
-                            vec![
-                                Choice::new("none", gettext("None")),
-                                Choice::new("slight", gettext("Slight")),
-                                Choice::new("medium", gettext("Medium")),
-                                Choice::new("full", gettext("Full")),
-                            ],
-                            None,
-                        ),
-                        choices(
-                            interface,
-                            "font-antialiasing",
-                            gettext("Antialiasing"),
-                            "",
-                            vec![
-                                Choice::new("none", gettext("None")),
-                                Choice::new("grayscale", gettext("Grayscale")),
-                                Choice::new("rgba", gettext("Subpixel")),
-                            ],
-                            None,
-                        ),
-                        spin(
-                            interface,
-                            "text-scaling-factor",
-                            gettext("Scaling Factor"),
-                            "",
-                            Steps::new(0.5, 3.0, 0.05),
-                        ),
-                    ],
-                )
-                .key("text"),
-            );
-        }
-        sections(groups).into()
+        let fonts = [
+            font_row(
+                |fonts| &mut fonts.interface,
+                "font-name",
+                gettext("Interface"),
+            ),
+            font_row(
+                |fonts| &mut fonts.document,
+                "document-font-name",
+                gettext("Documents"),
+            ),
+            font_row(
+                |fonts| &mut fonts.monospace,
+                "monospace-font-name",
+                gettext("Monospace"),
+            ),
+            font_row(
+                |fonts| &mut fonts.titlebar,
+                "titlebar-font",
+                gettext("Titlebars"),
+            ),
+        ];
+        let (least, most) = Kept::TEXT_SCALING.into_inner();
+        let text = [
+            config::choices::<Kept, _>(
+                |fonts| &mut fonts.hinting,
+                "font-hinting",
+                gettext("Hinting"),
+                "",
+                vec![
+                    (Hinting::None, gettext("None")),
+                    (Hinting::Slight, gettext("Slight")),
+                    (Hinting::Medium, gettext("Medium")),
+                    (Hinting::Full, gettext("Full")),
+                ],
+            ),
+            config::choices::<Kept, _>(
+                |fonts| &mut fonts.antialiasing,
+                "font-antialiasing",
+                gettext("Antialiasing"),
+                "",
+                vec![
+                    (Antialiasing::None, gettext("None")),
+                    (Antialiasing::Grayscale, gettext("Grayscale")),
+                    (Antialiasing::Subpixel, gettext("Subpixel")),
+                ],
+            ),
+            scaling(Steps::new(least, most, 0.05)),
+        ];
+        sections([
+            group("", "", fonts).key("fonts"),
+            group("", "", text).key("text"),
+        ])
+        .into()
     }
 
     fn dialog(&self, _: &Ui) -> Option<View<Shown>> {
@@ -329,8 +319,24 @@ fn picked_by_key(keystroke: &Keystroke, found: &[String], at: Option<usize>) -> 
     Some(Shown::Fonts(message))
 }
 
-fn font_row(settings: &gio::Settings, key: &'static str, title: String) -> View<Shown> {
-    let description = settings.string(key).to_string();
+fn scaling(steps: Steps) -> View<Shown> {
+    let set = config::get::<Kept>().text_scaling;
+    let locked = config::locked::<Kept>(|fonts| fonts.text_scaling = set + 1.0);
+    spin_row(gettext("Scaling Factor"), set, steps, |value| {
+        config::changing::<Kept>(move |fonts| fonts.text_scaling = value)
+    })
+    .subtitle(config::subtitle_of(locked, ""))
+    .key("text-scaling-factor")
+    .enabled(!locked)
+    .into()
+}
+
+fn font_row(field: Field, key: &'static str, title: String) -> View<Shown> {
+    let mut description = field(&mut config::get::<Kept>()).clone();
+    if description.is_empty() {
+        let interface = config::get::<Kept>().interface;
+        description = Font::from_description(&interface).bold().to_string();
+    }
     let (family, styles, size) = Font::parts(&description);
     let shown = [family]
         .into_iter()
@@ -345,7 +351,7 @@ fn font_row(settings: &gio::Settings, key: &'static str, title: String) -> View<
                 .ellipsize()
                 .max_width(260.0),
         )
-        .on_press(Shown::Fonts(Message::Pick(settings.clone(), key, title)))
+        .on_press(Shown::Fonts(Message::Pick(field, title)))
         .key(key)
         .into()
 }

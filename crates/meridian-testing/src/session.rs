@@ -30,12 +30,6 @@ const SETTINGS: &[(&str, &str, &str)] = &[
     ("org/gnome/desktop/interface", "enable-animations", "false"),
     ("org/gnome/desktop/interface", "color-scheme", "'default'"),
     ("org/gnome/desktop/interface", "cursor-blink", "false"),
-    // In the tests' font, `FONT_FAMILY`.
-    (
-        "org/gnome/desktop/interface",
-        "font-name",
-        "'Inter Variable 11'",
-    ),
     ("org/meridian/appearance", "glass", "false"),
 ];
 
@@ -178,6 +172,12 @@ impl SessionBuilder {
                 config = config.on(device);
             }
         }
+        // In the tests' font, `FONT_FAMILY`.
+        config
+            .update(|fonts: &mut meridian_config::groups::Fonts| {
+                "Inter Variable 11".clone_into(&mut fonts.interface);
+            })
+            .expect("the fonts written");
         // A flat backdrop.
         config
             .update(|wallpaper: &mut meridian_config::groups::Wallpaper| {

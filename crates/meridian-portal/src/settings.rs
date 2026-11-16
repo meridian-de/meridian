@@ -62,7 +62,7 @@ const APPEARANCE_KEYS: [&str; 4] = ["color-scheme", "accent-color", "contrast", 
 const MERIDIAN_SCHEMA: &str = "org.meridian.appearance";
 const WM_SCHEMA: &str = "org.gnome.desktop.wm.preferences";
 const SOUND_SCHEMA: &str = "org.gnome.desktop.sound";
-const SERVED_FROM: &[&str] = &[groups::Sound::NAME];
+const SERVED_FROM: &[&str] = &[groups::Fonts::NAME, groups::Sound::NAME];
 const BUTTON_LAYOUT: &str = "button-layout";
 const NO_BUTTONS: &str = ":";
 
@@ -183,8 +183,47 @@ fn has_key(settings: &gio::Settings, key: &str) -> bool {
 }
 
 fn served(store: &Store) -> Vec<Served> {
+    let fonts = store.get::<groups::Fonts>();
+    // A title in the interface font set bold where none is set for it.
+    let titlebar = if fonts.titlebar.is_empty() {
+        bold(&fonts.interface)
+    } else {
+        fonts.titlebar.clone()
+    };
+    let antialiasing = match fonts.antialiasing {
+        groups::Antialiasing::None => "none",
+        groups::Antialiasing::Grayscale => "grayscale",
+        groups::Antialiasing::Subpixel => "rgba",
+    };
     let sound = store.get::<groups::Sound>();
     vec![
+        (INTERFACE_SCHEMA, "font-name", fonts.interface.to_variant()),
+        (
+            INTERFACE_SCHEMA,
+            "document-font-name",
+            fonts.document.to_variant(),
+        ),
+        (
+            INTERFACE_SCHEMA,
+            "monospace-font-name",
+            fonts.monospace.to_variant(),
+        ),
+        (
+            INTERFACE_SCHEMA,
+            "font-hinting",
+            fonts.hinting.name().to_variant(),
+        ),
+        (
+            INTERFACE_SCHEMA,
+            "font-antialiasing",
+            antialiasing.to_variant(),
+        ),
+        (
+            INTERFACE_SCHEMA,
+            "text-scaling-factor",
+            fonts.text_scaling.to_variant(),
+        ),
+        (WM_SCHEMA, "titlebar-font", titlebar.to_variant()),
         (SOUND_SCHEMA, "theme-name", sound.theme.to_variant()),
         (
             SOUND_SCHEMA,
@@ -193,6 +232,13 @@ fn served(store: &Store) -> Vec<Served> {
         ),
         (WM_SCHEMA, "audible-bell", sound.audible_bell.to_variant()),
     ]
+}
+
+fn bold(description: &str) -> String {
+    match description.rsplit_once(' ') {
+        Some((font, size)) if size.parse::<f64>().is_ok() => format!("{font} Bold {size}"),
+        _ => format!("{description} Bold").trim_start().to_owned(),
+    }
 }
 
 fn matches(pattern: &str, name: &str) -> bool {
@@ -408,6 +454,13 @@ fn emit(connection: &DBusConnection, namespace: &str, key: &str, value: Variant)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_s_font_is_the_interface_s_in_bold() {
+        assert_eq!(bold("Sans 11"), "Sans Bold 11");
+        assert_eq!(bold("Noto Sans Italic 10.5"), "Noto Sans Italic Bold 10.5");
+        assert_eq!(bold("Sans"), "Sans Bold");
+    }
 
     #[test]
     fn a_trailing_star_covers_a_subtree() {

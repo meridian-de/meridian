@@ -149,9 +149,10 @@ double tap to wake, the bottom edge's gestures, Num Lock at start),
 `displays` (the setup kept for
 each set of displays, VRR, HDR peaks, night light and brightness), `dock`
 (the pinned apps, how it hides and looks, its applets, the app grid's order
-and folders), `keyboard` (the layouts and their xkb options, key
-repeat, and the on-screen keyboard: how it is set out in landscape and
-portrait, gliding, suggestions, autocorrect and the words added), `mobile`
+and folders), `fonts` (the interface, document, monospace and title
+fonts, hinting, antialiasing and how much larger all text is), `keyboard`
+(the layouts and their xkb options, key repeat, and the on-screen
+keyboard: how it is set out in landscape and portrait, gliding, suggestions, autocorrect and the words added), `mobile`
 (the bar, home and the dock on a display in the Mobile layout),
 `mobile-network` (access points added by hand), `mouse` (when the pointer
 hides, and the mouse's and the touchpad's speed, acceleration, scrolling and

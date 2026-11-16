@@ -10,7 +10,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::mpsc};
 
 use gio::{DBusSignalFlags, prelude::*};
 use glib::{Variant, variant::ObjectPath};
-use meridian_config::groups::{DeviceSettings, DeviceType, Sound};
+use meridian_config::groups::{DeviceSettings, DeviceType, Fonts, Sound};
 use meridian_testing::{PATIENCE, Session, Window, wait_until};
 use support::{BACKEND, OBJECT, Png, Portal, close_to, dialog, response};
 
@@ -136,6 +136,29 @@ mod settings {
         });
         let sound = &portal.read_all(&["org.gnome.desktop.sound"])["org.gnome.desktop.sound"];
         assert_eq!(sound["event-sounds"].get::<bool>(), Some(false));
+    }
+
+    #[test]
+    fn the_fonts_are_told_from_the_font_settings() {
+        let portal = Portal::start();
+        let told = |namespace: &str, key: &str| {
+            portal
+                .read_one(namespace, key)
+                .ok()
+                .and_then(|value| value.str().map(str::to_owned))
+        };
+        let titlebar = || told("org.gnome.desktop.wm.preferences", "titlebar-font");
+        assert_eq!(titlebar().as_deref(), Some("Inter Variable Bold 11"));
+        (portal.session.config())
+            .update::<Fonts>(|fonts| {
+                fonts.interface = "Serif 12".to_owned();
+                fonts.titlebar = "Sans 10".to_owned();
+            })
+            .expect("the fonts written");
+        wait_until("the fonts told as set", || {
+            told("org.gnome.desktop.interface", "font-name").as_deref() == Some("Serif 12")
+                && titlebar().as_deref() == Some("Sans 10")
+        });
     }
 
     fn set_device(session: &Session, device_type: DeviceType) {

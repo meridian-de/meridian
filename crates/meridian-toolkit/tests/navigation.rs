@@ -249,9 +249,12 @@ fn a_letter_is_picked_by_the_pointer_and_by_a_finger_along_them() {
         .with_thread_default(|| {
             let display = Display::from_socket(compositor.connect()).unwrap();
             let app = App::new(&display, |_| Indexed::default());
-            // Ten marks 16 high in the middle of 300: from 70 to 230.
+            // Ten marks 16 high in the middle of 300: from 70 to 230. The
+            // first's glyph lies somewhere in its mark, whatever the font.
             run_until("the letters", || {
-                compositor.screenshot().pixel(390, 78) != compositor.screenshot().pixel(390, 20)
+                let shot = compositor.screenshot();
+                let backdrop = shot.pixel(390, 20);
+                (380..400).any(|x| (70..86).any(|y| shot.pixel(x, y) != backdrop))
             });
             compositor.click(390, 78);
             run_until("A picked", || app.with(|indexed| indexed.picked == [0]));

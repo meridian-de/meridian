@@ -211,7 +211,7 @@ impl Store {
         };
         Self {
             style_keys,
-            wm: open(WM, &["button-layout", "titlebar-font"]),
+            wm: open(WM, &["button-layout"]),
             interface: open(
                 INTERFACE,
                 &[
@@ -220,8 +220,6 @@ impl Store {
                     "icon-theme",
                     "cursor-theme",
                     "cursor-size",
-                    "font-hinting",
-                    "font-name",
                 ],
             ),
             a11y: open(A11Y, &["reduced-motion"]),
@@ -286,38 +284,20 @@ impl Store {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one key after another, in the order of the settings"
-    )]
     fn read(&self) -> Desktop {
         let mut desktop = Desktop::default();
         let look = &mut desktop.look;
         if let Some(wm) = &self.wm {
             look.buttons = ButtonLayout::parse(&wm.string("button-layout"));
         }
-        // Titles are in the font the session names for them, else in its
-        // interface font in bold.
-        let named = |settings: &Option<gio::Settings>, key: &str| {
-            settings
-                .as_ref()
-                .map(|settings| settings.string(key))
-                .filter(|font| !font.is_empty())
-        };
-        look.title_font = match (
-            named(&self.wm, "titlebar-font"),
-            named(&self.interface, "font-name"),
-        ) {
-            (Some(title), _) => Font::from_description(&title),
-            (None, Some(interface)) => Font::from_description(&interface).bold(),
-            (None, None) => Font::HEADING,
-        };
+        if let Some(config) = &self.config {
+            read_fonts(look, &config.get());
+        }
         if let Some(interface) = &self.interface {
             look.dark = interface.string("color-scheme") == "prefer-dark";
             look.icon_theme = interface.string("icon-theme").into();
             look.cursor_theme = interface.string("cursor-theme").into();
             look.cursor_size = u32::try_from(interface.int("cursor-size")).unwrap_or_default();
-            look.hinting = Hinting::parse(&interface.string("font-hinting"));
             desktop.animations.enabled = interface.boolean("enable-animations");
         }
         if let Some(a11y) = &self.a11y {
@@ -427,6 +407,15 @@ impl Store {
                 .map(|custom| (custom.command, custom.accelerator)),
         ));
     }
+}
+
+fn read_fonts(look: &mut super::Look, fonts: &meridian_config::groups::Fonts) {
+    look.title_font = match (fonts.titlebar.as_str(), fonts.interface.as_str()) {
+        ("", "") => Font::HEADING,
+        ("", interface) => Font::from_description(interface).bold(),
+        (title, _) => Font::from_description(title),
+    };
+    look.hinting = Hinting::parse(fonts.hinting.name());
 }
 
 fn read_wallpaper(wallpaper: &mut super::Wallpaper, set: meridian_config::groups::Wallpaper) {

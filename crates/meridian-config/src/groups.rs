@@ -2007,3 +2007,76 @@ pub enum Shading {
     /// From the first color at the top to the second at the bottom.
     Vertical,
 }
+
+/// The fonts text is set in, each a description as "Sans 11": families,
+/// styles and a size in points, and how glyphs are drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Fonts {
+    /// Apps' and the desktop's own text.
+    pub interface: String,
+    /// What documents are read in.
+    pub document: String,
+    pub monospace: String,
+    /// Windows' titles; empty for the interface font in bold.
+    pub titlebar: String,
+    /// How far glyphs are fitted to the pixels.
+    pub hinting: Hinting,
+    pub antialiasing: Antialiasing,
+    /// How much larger than chosen all text is, from 0.5 to 3.
+    pub text_scaling: f64,
+}
+
+impl Fonts {
+    pub const TEXT_SCALING: std::ops::RangeInclusive<f64> = 0.5..=3.0;
+}
+
+impl Default for Fonts {
+    fn default() -> Self {
+        Self {
+            interface: "Sans 11".to_owned(),
+            document: "Sans 11".to_owned(),
+            monospace: "Monospace 11".to_owned(),
+            titlebar: String::new(),
+            hinting: Hinting::Slight,
+            antialiasing: Antialiasing::Grayscale,
+            text_scaling: 1.0,
+        }
+    }
+}
+
+impl Group for Fonts {
+    const NAME: &'static str = "fonts";
+}
+
+/// How far glyphs are fitted to the pixel grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Hinting {
+    None,
+    Slight,
+    Medium,
+    Full,
+}
+
+impl Hinting {
+    /// As toolkits name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Slight => "slight",
+            Self::Medium => "medium",
+            Self::Full => "full",
+        }
+    }
+}
+
+/// How the edges of glyphs are smoothed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Antialiasing {
+    None,
+    Grayscale,
+    /// By the display's red, green and blue apart.
+    Subpixel,
+}

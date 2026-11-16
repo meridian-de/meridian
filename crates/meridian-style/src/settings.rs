@@ -1,6 +1,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gio::prelude::*;
+use meridian_config::{Group, Store, groups::Fonts};
 
 use crate::{Choices, Scheme};
 
@@ -43,13 +44,16 @@ pub fn choices(interface: Option<&gio::Settings>, appearance: Option<&gio::Setti
     }
 }
 
-/// The session's settings the look is chosen by: the `GSettings` keys, as the
-/// session's own parts read them, or the Settings portal, which an app
-/// reads them through in a sandbox or under another desktop.
+/// The session's settings the look is chosen by: its settings files and
+/// `GSettings` keys, as the session's own parts read them, or the Settings
+/// portal, which an app reads them through in a sandbox or under another
+/// desktop.
 pub struct Session(Source);
 
 enum Source {
     Settings {
+        config: Store,
+        following: RefCell<Vec<gio::glib::SourceId>>,
         interface: Option<gio::Settings>,
         appearance: Option<gio::Settings>,
         a11y: Option<gio::Settings>,
@@ -93,6 +97,8 @@ impl Session {
     /// The session's own settings, as `GSettings` keeps them.
     pub fn open() -> Self {
         Self(Source::Settings {
+            config: Store::desktop(),
+            following: RefCell::default(),
             interface: installed(INTERFACE),
             appearance: installed("org.meridian.appearance"),
             a11y: installed("org.gnome.desktop.a11y.interface"),
@@ -120,6 +126,10 @@ impl Session {
     /// The interface font as its description, empty when none is set, and
     /// how much larger than chosen all text is.
     pub fn text(&self) -> (String, f64) {
+        if let Source::Settings { config, .. } = &self.0 {
+            let fonts = config.get::<Fonts>();
+            return (fonts.interface, fonts.text_scaling);
+        }
         let font = self.string(INTERFACE, "font-name").unwrap_or_default();
         let scale = self
             .value(INTERFACE, "text-scaling-factor")
@@ -141,8 +151,12 @@ impl Session {
                     == Some(1)
             }
         };
+        let hinting = match &self.0 {
+            Source::Settings { config, .. } => config.get::<Fonts>().hinting.name().to_owned(),
+            Source::Portal(_) => self.string(INTERFACE, "font-hinting").unwrap_or_default(),
+        };
         Rendering {
-            hinting: self.string(INTERFACE, "font-hinting").unwrap_or_default(),
+            hinting,
             icon_theme: self.string(INTERFACE, "icon-theme").unwrap_or_default(),
             animations: self
                 .value(INTERFACE, "enable-animations")
@@ -172,10 +186,16 @@ impl Session {
     pub fn connect_changed(&self, changed: impl Fn() + Clone + 'static) {
         match &self.0 {
             Source::Settings {
+                config,
+                following,
                 interface,
                 appearance,
                 a11y,
             } => {
+                let files = changed.clone();
+                following
+                    .borrow_mut()
+                    .extend(config.follow(&[Fonts::NAME], move |_| files()));
                 for settings in [interface, appearance, a11y].into_iter().flatten() {
                     let changed = changed.clone();
                     settings.connect_changed(None, move |_, key| {
@@ -186,6 +206,16 @@ impl Session {
                 }
             }
             Source::Portal(portal) => portal.told.borrow_mut().push(Box::new(changed)),
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Source::Settings { following, .. } = &self.0 {
+            for source in following.take() {
+                source.remove();
+            }
         }
     }
 }

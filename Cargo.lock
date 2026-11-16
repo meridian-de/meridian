@@ -3420,6 +3420,7 @@ version = "0.1.0"
 dependencies = [
  "gio",
  "meridian-accent",
+ "meridian-config",
 ]
 
 [[package]]

@@ -333,6 +333,10 @@ fn panel(settings: &Settings) -> groups::Panel {
     settings.session.config().get()
 }
 
+fn fonts(settings: &Settings) -> groups::Fonts {
+    settings.session.config().get()
+}
+
 fn windows(settings: &Settings) -> groups::Windows {
     settings.session.config().get()
 }
@@ -451,7 +455,9 @@ fn text_is_set_as_large_as_the_session_scales_it() {
     };
     let before = ink();
     assert!(before > 100, "no titles in the sidebar");
-    settings.set("org.gnome.desktop.interface", "text-scaling-factor", "1.5");
+    (settings.session.config())
+        .update::<groups::Fonts>(|fonts| fonts.text_scaling = 1.5)
+        .unwrap();
     wait_until("the titles larger", || ink() > before * 13 / 10);
 }
 
@@ -1323,11 +1329,17 @@ mod appearance {
         let settings = settings();
         settings.click(FONTS_IN_SIDEBAR.0, FONTS_IN_SIDEBAR.1);
         settings.pick(HINTING, &["End"]);
-        settings.wait_value(INTERFACE, "font-hinting", "'full'");
+        wait_until("full hinting", || {
+            fonts(&settings).hinting == groups::Hinting::Full
+        });
         settings.pick(ANTIALIASING, &["End"]);
-        settings.wait_value(INTERFACE, "font-antialiasing", "'rgba'");
+        wait_until("subpixel antialiasing", || {
+            fonts(&settings).antialiasing == groups::Antialiasing::Subpixel
+        });
         settings.click(MORE_SCALING.0, MORE_SCALING.1);
-        settings.wait_value(INTERFACE, "text-scaling-factor", "1.05");
+        wait_until("text a step larger", || {
+            (fonts(&settings).text_scaling - 1.05).abs() < 1e-9
+        });
     }
 
     fn search_fonts(settings: &Settings, search: &str) {
@@ -1343,7 +1355,9 @@ mod appearance {
         search_fonts(&settings, "liberation");
         // Mono, Sans, Serif; the font in use is none of them.
         settings.keys(&["Down", "Down", "Down", "Up", "Return"]);
-        settings.wait_value(INTERFACE, "font-name", "'Liberation Sans 11'");
+        wait_until("the font chosen", || {
+            fonts(&settings).interface == "Liberation Sans 11"
+        });
     }
 
     #[test]
@@ -1351,7 +1365,9 @@ mod appearance {
         let settings = settings();
         search_fonts(&settings, "liberation se");
         settings.keys(&["Return"]);
-        settings.wait_value(INTERFACE, "font-name", "'Liberation Serif 11'");
+        wait_until("the font chosen", || {
+            fonts(&settings).interface == "Liberation Serif 11"
+        });
     }
 }
 
