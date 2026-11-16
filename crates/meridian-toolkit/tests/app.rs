@@ -1694,6 +1694,96 @@ fn a_combo_rows_menu_on_a_window_opens_again_by_a_click_after_escape() {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+enum Toasted {
+    Show(&'static str),
+    Gone,
+}
+
+#[derive(Default)]
+struct Toasting {
+    text: Option<&'static str>,
+    gone: Vec<Instant>,
+}
+
+impl Component for Toasting {
+    type Message = Toasted;
+
+    fn update(&mut self, told: Toasted) {
+        match told {
+            Toasted::Show(text) => self.text = Some(text),
+            Toasted::Gone => {
+                self.text = None;
+                self.gone.push(Instant::now());
+            }
+        }
+    }
+
+    fn view(&self, _: &Context) -> Vec<Surface<Toasted>> {
+        let mut shown = vec![empty().min_size(400.0, 200.0).background(RED)];
+        shown.extend(self.text.map(|text| {
+            meridian_toolkit::toast(text, Toasted::Gone)
+                .timeout(TOAST_FOR)
+                .into()
+        }));
+        vec![layer(
+            "toast",
+            LayerOptions {
+                layer: Layer::Overlay,
+                anchor: Anchor::Top | Anchor::Left,
+                namespace: "test".to_owned(),
+                ..LayerOptions::default()
+            },
+            overlay(shown),
+        )]
+    }
+}
+
+const TOAST_FOR: Duration = Duration::from_millis(600);
+
+#[test]
+fn a_toast_goes_once_it_has_shown_its_time_held_while_the_pointer_is_on_it() {
+    let session = Session::start();
+    let compositor = session.compositor();
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let display = Display::from_socket(compositor.connect()).unwrap();
+            let app = App::new(&display, |_| Toasting::default());
+            run_until("the layer", || {
+                compositor.screenshot().pixel(10, 10) == [0xFF, 0, 0]
+            });
+            let gone = || app.with(|toasting| toasting.gone.len());
+            let run_for = |time: Duration| {
+                let until = Instant::now() + time;
+                run_until("the time", || Instant::now() >= until);
+            };
+
+            compositor.move_pointer(10, 10);
+            let shown = Instant::now();
+            app.sender().send(Toasted::Show("Copied"));
+            run_until("the toast gone", || gone() == 1);
+            assert!(app.with(|toasting| toasting.gone[0]) >= shown + TOAST_FOR);
+
+            app.sender().send(Toasted::Show("Copied"));
+            run_for(TOAST_FOR / 2);
+            app.sender().send(Toasted::Show("Moved"));
+            let moved = Instant::now();
+            run_until("the other text gone", || gone() == 2);
+            assert!(app.with(|toasting| toasting.gone[1]) >= moved + TOAST_FOR);
+
+            app.sender().send(Toasted::Show("Copied"));
+            compositor.move_pointer(200, 156);
+            run_for(TOAST_FOR * 2);
+            assert_eq!(gone(), 2, "the toast went with the pointer on it");
+            compositor.move_pointer(10, 10);
+            let left = Instant::now();
+            run_until("the toast gone after the pointer left", || gone() == 3);
+            assert!(app.with(|toasting| toasting.gone[2]) >= left + TOAST_FOR);
+        })
+        .unwrap();
+}
+
+#[derive(Debug, Clone, PartialEq)]
 enum Spun {
     Set(f64),
     Poked,

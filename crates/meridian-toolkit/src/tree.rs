@@ -444,6 +444,7 @@ pub(crate) struct Holds {
     pub(crate) breaks: bool,
     pub(crate) focus_shaped: bool,
     pub(crate) held_scaled: bool,
+    pub(crate) expires: bool,
 }
 
 impl Holds {
@@ -455,6 +456,7 @@ impl Holds {
             breaks: self.breaks || other.breaks,
             focus_shaped: self.focus_shaped || other.focus_shaped,
             held_scaled: self.held_scaled || other.held_scaled,
+            expires: self.expires || other.expires,
         }
     }
 }
@@ -482,6 +484,12 @@ pub(crate) enum Rest {
     Since(Instant),
     Long,
     Pressed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Expiry {
+    At(Instant),
+    Held,
 }
 
 pub(crate) struct Popover<M> {
@@ -546,6 +554,7 @@ pub(crate) struct Node<M> {
     pub(crate) closed_popover: Option<Box<Popover<M>>>,
     pub(crate) tooltip: Option<Box<Popover<M>>>,
     pub(crate) rest: Option<Rest>,
+    pub(crate) expiry: Option<Expiry>,
     pub(crate) window: Option<(Axis, f32, f32)>,
     pub(crate) cut_spring: Option<Spring>,
     pub(crate) stuck: Option<meridian_canvas::Sticky>,
@@ -787,6 +796,7 @@ impl<M> Node<M> {
             closed_popover: None,
             tooltip: None,
             rest: None,
+            expiry: None,
             window: None,
             cut_spring: None,
             stuck: None,
@@ -809,6 +819,11 @@ impl<M> Node<M> {
             node.reveal_keyed(key);
         }
         node.repopover(view.popover, view.popover_options);
+        node.expiry = node
+            .handlers
+            .expires
+            .as_ref()
+            .map(|(after, _)| Expiry::At(Instant::now() + *after));
         node.sum();
         node
     }
@@ -832,6 +847,7 @@ impl<M> Node<M> {
                 ),
             focus_shaped: self.shape_when() == Some(When::FocusInParent),
             held_scaled: self.look.held_scale.is_some(),
+            expires: self.expiry.is_some(),
         }
     }
 
@@ -998,6 +1014,42 @@ impl<M> Node<M> {
             || self.children.iter().any(Self::popover_open_within)
     }
 
+    pub(crate) fn expire(&mut self, now: Instant, told: &mut Vec<M>) -> Option<Instant>
+    where
+        M: Clone,
+    {
+        if !self.holds.expires {
+            return None;
+        }
+        let mut due = None;
+        if let (Some(expiry), Some((after, expired))) = (self.expiry, &self.handlers.expires) {
+            let at = match expiry {
+                _ if self.touched.hovered || self.touched_within => None,
+                Expiry::Held => Some(now + *after),
+                Expiry::At(at) => Some(at),
+            };
+            self.expiry = match at {
+                None => Some(Expiry::Held),
+                Some(at) if at <= now => {
+                    told.push(expired.clone());
+                    None
+                }
+                Some(at) => {
+                    due = Some(at);
+                    Some(Expiry::At(at))
+                }
+            };
+        }
+        let due = self
+            .children
+            .iter_mut()
+            .filter_map(|child| child.expire(now, told))
+            .chain(due)
+            .min();
+        self.sum();
+        due
+    }
+
     fn arrived(&mut self) {
         self.focus_asked = self.handlers.take_focus.is_some();
         for child in &mut self.children {
@@ -1055,6 +1107,12 @@ impl<M> Node<M> {
         let revealed = (view.handlers.reveals)
             .filter(|now| self.handlers.reveals != Some(*now))
             .map(|(key, _)| key);
+        if view.handlers.expires.is_none() {
+            self.expiry = None;
+        } else if self.handlers.expires.is_none() {
+            self.expiry = (view.handlers.expires.as_ref())
+                .map(|(after, _)| Expiry::At(Instant::now() + *after));
+        }
         self.handlers = view.handlers;
         self.repopover(view.popover, view.popover_options);
         match (&mut self.shown, shown) {

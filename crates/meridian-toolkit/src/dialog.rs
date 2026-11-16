@@ -4,6 +4,8 @@
 //! all but the toast. In a window too narrow for them, dialogs and alerts
 //! lie along its bottom.
 
+use std::time::Duration;
+
 use crate::i18n::gettext;
 use meridian_style::{DISABLED, Scheme, Tier};
 use meridian_text::Font;
@@ -13,7 +15,7 @@ use crate::paint;
 use crate::access::Role;
 use crate::button::button;
 use crate::view::{
-    Align, Insets, IntoView, Keysym, Kind, Paint, View, Widget, WidgetAccess, WidgetInput,
+    Align, Insets, IntoView, Key, Keysym, Kind, Paint, View, Widget, WidgetAccess, WidgetInput,
     WidgetLayout, WidgetLook, WidgetMaterial, column, empty, entry, grid, icon, label, overlay,
     responsive, row,
 };
@@ -371,6 +373,7 @@ pub struct Toast<M> {
     text: String,
     action: Option<(String, M)>,
     dismissed: M,
+    timeout: Option<Duration>,
 }
 
 /// A toast along the bottom of the window telling `text`, closed by its
@@ -392,6 +395,7 @@ pub fn toast<M>(text: impl Into<String>, dismissed: M) -> Toast<M> {
         text: text.into(),
         action: None,
         dismissed,
+        timeout: None,
     }
 }
 
@@ -400,6 +404,15 @@ impl<M> Toast<M> {
     /// `pressed`.
     pub fn action(mut self, label: impl Into<String>, pressed: M) -> Self {
         self.action = Some((label.into(), pressed));
+        self
+    }
+
+    /// Closes it too once it has shown for `after`, telling `dismissed`.
+    /// The pointer or a finger on it holds it, and it waits all of `after`
+    /// again once they leave; another text shown in it starts the wait
+    /// again too.
+    pub fn timeout(mut self, after: Duration) -> Self {
+        self.timeout = Some(after);
         self
     }
 }
@@ -411,7 +424,12 @@ impl<M: Clone> From<Toast<M>> for View<M> {
             text,
             action,
             dismissed,
+            timeout,
         } = toast;
+        if let Some(after) = timeout {
+            bar.handlers.expires = Some((after, dismissed.clone()));
+            bar.key.get_or_insert(Key::of(&text));
+        }
         let close = crate::overlay![
             icon("window-close-symbolic", 16.0).align(Align::Center, Align::Center)
         ]

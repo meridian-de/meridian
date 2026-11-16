@@ -11,6 +11,7 @@ use std::{
     panic::Location,
     path::PathBuf,
     rc::Rc,
+    time::Duration,
 };
 
 use meridian_canvas::{Color, Contrast, Driver, DropShadow, Filter, Point, Sine};
@@ -1119,6 +1120,7 @@ pub(crate) struct Handlers<M> {
     pub(crate) tooltip: Option<String>,
     pub(crate) opens_menu: bool,
     pub(crate) opens_popover: bool,
+    pub(crate) expires: Option<(Duration, M)>,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) moves_window: bool,
     pub(crate) backdrop: bool,
@@ -1182,6 +1184,7 @@ impl<M> Default for Handlers<M> {
             tooltip: None,
             opens_menu: false,
             opens_popover: false,
+            expires: None,
             cursor: None,
             moves_window: false,
             backdrop: false,

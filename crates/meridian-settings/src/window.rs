@@ -13,9 +13,9 @@ use meridian_modem::Modem;
 use meridian_toolkit::{
     About, Align, Answer, AppWindow, AppWindowMessage, Axis, Body, Component, Context, Display,
     Insets, Keystroke, Keysym, Modifiers, Output, Paint, Placed, Role, Secret, Sender, Surface,
-    Timer, View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WindowOptions,
-    WlSurface, alert, column, empty, icon, label, overlay, paint, password_entry, row, scrim,
-    scroll, sidebar, sidebar_item, sidebar_title, toast,
+    View, Widget, WidgetAccess, WidgetInput, WidgetLayout, WidgetLook, WindowOptions, WlSurface,
+    alert, column, empty, icon, label, overlay, paint, password_entry, row, scrim, scroll, sidebar,
+    sidebar_item, sidebar_title, toast,
 };
 
 use crate::{
@@ -577,7 +577,6 @@ pub struct Settings {
     asked_secret: Secret,
     toast: Option<(u64, Rc<Toast>)>,
     toasts: u64,
-    toast_timer: Option<Timer>,
     search: String,
     found: Option<(&'static str, &'static str)>,
     found_count: u64,
@@ -590,7 +589,6 @@ impl Settings {
         let Some((_, ended)) = self.toast.take_if(|(shown, _)| *shown == count) else {
             return;
         };
-        self.toast_timer = None;
         let told = if pressed {
             ended.action.as_ref().map(|(_, told)| told)
         } else {
@@ -624,7 +622,6 @@ impl Settings {
             asked_secret: Secret::default(),
             toast: None,
             toasts: 0,
-            toast_timer: None,
             search: String::new(),
             found: None,
             found_count: 0,
@@ -972,10 +969,6 @@ impl Component for Settings {
                 }
                 self.toasts += 1;
                 self.toast = Some((self.toasts, toast));
-                self.toast_timer = Some(
-                    self.sender
-                        .after(TOAST_FOR, Message::ToastGone(self.toasts)),
-                );
             }
             Message::ToastGone(count) => self.end_toast(count, false),
             Message::ToastAction(count) => self.end_toast(count, true),
@@ -1049,7 +1042,7 @@ impl Component for Settings {
             over.push(self.question(asked).key("asked"));
         }
         if let Some((count, shown)) = &self.toast {
-            let toast = toast(shown.text.clone(), Message::ToastGone(*count));
+            let toast = toast(shown.text.clone(), Message::ToastGone(*count)).timeout(TOAST_FOR);
             let toast = match &shown.action {
                 Some((label, _)) => toast.action(label.clone(), Message::ToastAction(*count)),
                 None => toast,

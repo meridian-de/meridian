@@ -625,6 +625,7 @@ struct State<C: Component> {
     carrying: Vec<Carrying<C::Message>>,
     told: Vec<C::Message>,
     typesetter: Typesetter,
+    expiry_wake: Option<Instant>,
 }
 
 struct Carrying<M> {
@@ -980,6 +981,7 @@ impl<C: Component + 'static> App<C> {
                     carrying: Vec::new(),
                     told: Vec::new(),
                     typesetter: Typesetter::default(),
+                    expiry_wake: None,
                 }),
                 sender,
             }
@@ -1155,6 +1157,17 @@ impl<C: Component + 'static> Running<C> {
             carrying.draw(&self.display, &mut state.typesetter, &style);
         }
         let again = self.draw_due(state, &style, &mut told);
+        // After drawing, which marks what the pointer is on, and with the
+        // views as the component last described them.
+        let due = (state.shown.iter_mut())
+            .filter_map(|shown| shown.root.expire(now, &mut told))
+            .min();
+        if due != state.expiry_wake
+            && let Some(due) = due
+        {
+            self.wake_at(due);
+        }
+        state.expiry_wake = due;
         self.display.redraw_due();
         let hid = leave(&mut state.shown, &mut told);
         self.drawn(&state.shown);
