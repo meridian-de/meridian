@@ -3,7 +3,7 @@
 //! without what no font draws; and the emoji picked last, which the
 //! shell's picker and the on-screen keyboard keep alike.
 
-use gio::prelude::*;
+use meridian_config::{Store, groups::PickedEmoji};
 use meridian_i18n::gettext_noop;
 
 const SKIN_TONES: std::ops::RangeInclusive<u32> = 0x1F3FB..=0x1F3FF;
@@ -22,8 +22,6 @@ pub struct Group {
 
 /// How many of the emoji picked last are kept.
 pub const RECENT: usize = 18;
-const SETTINGS: &str = "org.meridian.behaviour";
-const RECENT_KEY: &str = "emoji-recent";
 
 fn read(drawn: impl Fn(&str) -> bool) -> Vec<Group> {
     groups_of(
@@ -131,35 +129,23 @@ pub fn find<'a>(groups: &'a [Group], query: &str) -> Vec<&'a Emoji> {
     found.into_iter().map(|(_, emoji)| emoji).collect()
 }
 
-fn settings() -> Option<gio::Settings> {
-    gio::SettingsSchemaSource::default()?
-        .lookup(SETTINGS, true)
-        .filter(|schema| schema.has_key(RECENT_KEY))?;
-    Some(gio::Settings::new(SETTINGS))
-}
-
 /// The emoji picked last, the latest first.
 pub fn recent() -> Vec<String> {
-    settings().map_or_else(Vec::new, |settings| {
-        settings
-            .strv(RECENT_KEY)
-            .iter()
-            .map(ToString::to_string)
-            .collect()
-    })
+    Store::desktop().get::<PickedEmoji>().recent
 }
 
 /// Keeps `text` first among the emoji picked last.
 pub fn keep_picked(text: &str) {
-    let Some(settings) = settings() else {
-        return;
-    };
-    let mut recent = recent();
-    recent.retain(|kept| kept != text);
-    recent.insert(0, text.to_owned());
-    recent.truncate(RECENT);
-    let recent: Vec<&str> = recent.iter().map(String::as_str).collect();
-    if let Err(error) = settings.set_strv(RECENT_KEY, recent) {
+    keep_picked_in(&Store::desktop(), text);
+}
+
+fn keep_picked_in(store: &Store, text: &str) {
+    let kept = store.update(|picked: &mut PickedEmoji| {
+        picked.recent.retain(|kept| kept != text);
+        picked.recent.insert(0, text.to_owned());
+        picked.recent.truncate(RECENT);
+    });
+    if let Err(error) = kept {
         tracing::warn!("cannot keep {text} as picked: {error}");
     }
 }
@@ -253,5 +239,21 @@ mod tests {
             ["😀", "☺\u{fe0f}"],
             "neither named so, in the list's order"
         );
+    }
+
+    #[test]
+    fn an_emoji_picked_goes_first_once_and_the_oldest_go() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::at(folder.path());
+        for text in ["a", "b", "a"] {
+            keep_picked_in(&store, text);
+        }
+        assert_eq!(store.get::<PickedEmoji>().recent, ["a", "b"]);
+        for index in 0..RECENT {
+            keep_picked_in(&store, &index.to_string());
+        }
+        let recent = store.get::<PickedEmoji>().recent;
+        assert_eq!(recent.len(), RECENT);
+        assert_eq!(recent[0], (RECENT - 1).to_string());
     }
 }

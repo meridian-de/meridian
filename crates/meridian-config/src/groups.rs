@@ -727,6 +727,20 @@ impl Group for Toggles {
     const STATE: bool = true;
 }
 
+/// The emoji picked last, which the shell's picker and the on-screen
+/// keyboard keep alike, kept as state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct PickedEmoji {
+    /// The latest first.
+    pub recent: Vec<String>,
+}
+
+impl Group for PickedEmoji {
+    const NAME: &'static str = "emoji";
+    const STATE: bool = true;
+}
+
 /// A radio Airplane Mode switches off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

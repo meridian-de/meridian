@@ -176,15 +176,16 @@ with fewer tiles than a computer's.
 
 The rotation lock, the on-screen keyboard's pin and Airplane Mode, with the
 radios it switches back on, are flipped often and are no preference, so they
-are kept apart in `~/.local/state/meridian/toggles.toml`. No administrator's
-defaults or locks apply to them, and `meridian settings` leaves them out.
+are kept apart in `~/.local/state/meridian/toggles.toml`, and the emoji picked
+last beside them in `emoji.toml`. No administrator's defaults or locks apply
+to them, and `meridian settings` leaves them out.
 
 The rest are still GSettings schemas:
 
 | Schema | What it holds |
 | --- | --- |
 | `org.meridian.appearance` | Glass, animations, the dark style schedule, the accent, cursors per style |
-| `org.meridian.behaviour` | Pointer hiding, the emoji picked last |
+| `org.meridian.behaviour` | Pointer hiding |
 | `org.meridian.keybindings` | Meridian's shortcuts, custom shortcuts, apps' shortcuts |
 
 Next to them, the session reads and writes the desktop's shared schemas

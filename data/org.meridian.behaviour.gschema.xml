@@ -12,10 +12,5 @@
       <summary>Hide the pointer when still</summary>
       <description>In seconds the pointer lies still before it hides, until the mouse, the touchpad or a pen moves it; 0 never hides it.</description>
     </key>
-    <key name="emoji-recent" type="as">
-      <default>[]</default>
-      <summary>The emoji picked last</summary>
-      <description>The emoji picker's and the on-screen keyboard's, the last one picked first.</description>
-    </key>
   </schema>
 </schemalist>
