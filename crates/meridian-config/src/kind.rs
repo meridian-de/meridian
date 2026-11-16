@@ -18,6 +18,7 @@ pub const GROUPS: &[Kind] = &[
     Kind::of::<groups::Search>(),
     Kind::of::<groups::Sound>(),
     Kind::of::<groups::Stream>(),
+    Kind::of::<groups::Windows>(),
     Kind::of::<groups::Workspaces>(),
 ];
 

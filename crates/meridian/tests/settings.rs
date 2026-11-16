@@ -18,7 +18,7 @@ use meridian::{
         TouchAction,
     },
 };
-use meridian_config::groups::{DisplayIdentity, Displays, KeptDisplay, Sound, Workspaces};
+use meridian_config::groups::{DisplayIdentity, Displays, KeptDisplay, Sound, Windows, Workspaces};
 use tempfile::TempDir;
 
 use support::{
@@ -510,15 +510,22 @@ fn minimized_windows_draw_on_for_docks_when_set() {
         });
 }
 
-fn left_half(behaviour: &[(&str, &str)]) -> (i32, i32, i32, i32) {
-    left_half_of(&[
-        ("org/meridian/behaviour", behaviour),
-        ("org/meridian/appearance", &[("window-borders", "false")]),
-    ])
+fn left_half(windows: impl FnOnce(&mut Windows)) -> (i32, i32, i32, i32) {
+    left_half_of(
+        &[("org/meridian/appearance", &[("window-borders", "false")])],
+        windows,
+    )
 }
 
-fn left_half_of(groups: &[(&str, &[(&str, &str)])]) -> (i32, i32, i32, i32) {
+fn left_half_of(
+    groups: &[(&str, &[(&str, &str)])],
+    windows: impl FnOnce(&mut Windows),
+) -> (i32, i32, i32, i32) {
     let keyfile = Keyfile::new(groups);
+    keyfile
+        .config
+        .update(windows)
+        .expect("the window settings written");
     let session = keyfile.session();
     let (_client, window) = session.open_window(Solid::new("tiled", 0xFF0000).size(300, 200));
     session.move_window(window.id, 300, 200);
@@ -531,24 +538,19 @@ fn left_half_of(groups: &[(&str, &[(&str, &str)])]) -> (i32, i32, i32, i32) {
 #[test]
 fn without_gaps_a_tile_touches_the_screen_s_edges() {
     let (_, height) = support::SIZE;
-    let room = [
-        ("window-gaps", "false"),
-        ("tile-gap-inner", "8"),
-        ("tile-gap-outer", "8"),
-    ];
-    assert_eq!(left_half(&room), (0, 0, support::SIZE.0 / 2, height));
+    let room = |windows: &mut Windows| windows.window_gaps = false;
+    assert_eq!(left_half(room), (0, 0, support::SIZE.0 / 2, height));
 }
 
 #[test]
 fn with_gaps_a_tile_keeps_a_pixel_of_room_at_least() {
     let (width, height) = support::SIZE;
-    let room = [
-        ("window-gaps", "true"),
-        ("tile-gap-inner", "0"),
-        ("tile-gap-outer", "0"),
-    ];
+    let room = |windows: &mut Windows| {
+        windows.tile_gap_inner = 0;
+        windows.tile_gap_outer = 0;
+    };
     // An odd pixel between tiles goes to the one on the right.
-    assert_eq!(left_half(&room), (1, 1, width / 2 - 1, height - 2));
+    assert_eq!(left_half(room), (1, 1, width / 2 - 1, height - 2));
 }
 
 #[test]
@@ -559,11 +561,7 @@ fn a_tile_makes_room_for_the_border_set() {
         ("window-border-width", "3"),
         ("window-border-default", "false"),
     ];
-    let room = [("window-gaps", "true")];
-    let (x, y, _, tall) = left_half_of(&[
-        ("org/meridian/appearance", &border),
-        ("org/meridian/behaviour", &room),
-    ]);
+    let (x, y, _, tall) = left_half_of(&[("org/meridian/appearance", &border)], |_| {});
     assert_eq!((x, y, tall), (11, 11, height - 22));
 }
 

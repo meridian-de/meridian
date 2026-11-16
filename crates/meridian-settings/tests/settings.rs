@@ -333,6 +333,10 @@ fn panel(settings: &Settings) -> groups::Panel {
     settings.session.config().get()
 }
 
+fn windows(settings: &Settings) -> groups::Windows {
+    settings.session.config().get()
+}
+
 fn power(settings: &Settings) -> groups::Power {
     settings.session.config().get()
 }
@@ -2351,21 +2355,23 @@ mod behaviour {
     fn windows_cascaded_as_they_open() {
         let settings = settings();
         settings.click(SWITCH_X, 137);
-        settings.wait_value(BEHAVIOUR, "cascade-windows", "true");
+        wait_until("cascade-windows on", || windows(&settings).cascade_windows);
     }
 
     #[test]
     fn resizing_with_the_middle_button() {
         let settings = settings();
         settings.click(SWITCH_X, 192);
-        settings.wait_value(BEHAVIOUR, "resize-with-right-button", "false");
+        wait_until("resize-with-right-button off", || {
+            !windows(&settings).resize_with_right_button
+        });
     }
 
     #[test]
     fn no_tiling_at_the_edges() {
         let settings = settings();
         settings.click(SWITCH_X, 247);
-        settings.wait_value(BEHAVIOUR, "edge-tiling", "false");
+        wait_until("edge-tiling off", || !windows(&settings).edge_tiling);
     }
 
     const GAPS: i32 = 302;
@@ -2375,7 +2381,7 @@ mod behaviour {
     fn no_gaps_between_windows() {
         let settings = settings();
         settings.click(GAPS_SWITCH, GAPS);
-        settings.wait_value(BEHAVIOUR, "window-gaps", "false");
+        wait_until("window-gaps off", || !windows(&settings).window_gaps);
     }
 
     #[test]
@@ -2385,30 +2391,32 @@ mod behaviour {
         let settings = settings();
         settings.click(ROW_X, GAPS);
         settings.click(MORE_BETWEEN.0, MORE_BETWEEN.1);
-        settings.wait_value(BEHAVIOUR, "tile-gap-inner", "9");
+        wait_until("9 pixels", || windows(&settings).tile_gap_inner == 9);
         settings.click(MORE_AROUND.0, MORE_AROUND.1);
-        settings.wait_value(BEHAVIOUR, "tile-gap-outer", "9");
+        wait_until("9 pixels", || windows(&settings).tile_gap_outer == 9);
     }
 
     #[test]
     fn windows_opened_in_the_terminal_s_place() {
         let settings = settings();
         settings.click(SWITCH_X, 412);
-        settings.wait_value(BEHAVIOUR, "swallow-terminals", "true");
+        wait_until("swallow-terminals on", || {
+            windows(&settings).swallow_terminals
+        });
     }
 
     #[test]
     fn no_snap_layouts() {
         let settings = settings();
         settings.click(SWITCH_X, 357);
-        settings.wait_value(BEHAVIOUR, "snap-layouts", "false");
+        wait_until("snap-layouts off", || !windows(&settings).snap_layouts);
     }
 
     #[test]
     fn no_hot_corner() {
         let settings = settings();
         settings.click(SWITCH_X, 530);
-        settings.wait_value(BEHAVIOUR, "hot-corner", "false");
+        wait_until("hot-corner off", || !windows(&settings).hot_corner);
     }
 
     #[test]
@@ -2416,7 +2424,9 @@ mod behaviour {
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, 585);
-        settings.wait_value(BEHAVIOUR, "overview-hides-top-bar", "true");
+        wait_until("overview-hides-top-bar on", || {
+            windows(&settings).overview_hides_top_bar
+        });
     }
 
     #[test]
@@ -2424,7 +2434,9 @@ mod behaviour {
         let settings = Settings::standard().tall(1025);
         settings.open(Page::Behaviour);
         settings.click(SWITCH_X, 640);
-        settings.wait_value(BEHAVIOUR, "overview-hides-dock", "true");
+        wait_until("overview-hides-dock on", || {
+            windows(&settings).overview_hides_dock
+        });
     }
 
     #[test]

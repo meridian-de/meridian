@@ -4,7 +4,7 @@ use std::{
 };
 
 use glib::prelude::*;
-use meridian_config::groups::{self, KeysMode};
+use meridian_config::groups::{self, KeysMode, Windows};
 use meridian_testing::{
     Client, Fake, LayerInfo, Path, Service, Session, SessionBuilder, Switch, TouchAction, Window,
     wait_until,
@@ -1421,9 +1421,9 @@ fn docked_the_keys_keep_the_room_windows_keep_from_the_sides() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(editor.typed(), "", "the keys reach the display's side");
 
-    let mut command = keyboard.session.command("gsettings");
-    command.args(["set", "org.meridian.behaviour", "edge-tiling", "false"]);
-    assert!(command.status().expect("gsettings runs").success());
+    (keyboard.session.config())
+        .update(|windows: &mut Windows| windows.edge_tiling = false)
+        .expect("the window settings written");
     keyboard.docked_gap.set(0);
     std::thread::sleep(Duration::from_millis(300));
     keyboard.session.compositor().settle();
@@ -1451,9 +1451,9 @@ fn docked_keys_reaching_the_display_s_edges_are_square() {
     };
     assert!(corner_shows_behind(), "a square corner keeping room");
 
-    let mut command = keyboard.session.command("gsettings");
-    command.args(["set", "org.meridian.behaviour", "edge-tiling", "false"]);
-    assert!(command.status().expect("gsettings runs").success());
+    (keyboard.session.config())
+        .update(|windows: &mut Windows| windows.edge_tiling = false)
+        .expect("the window settings written");
     keyboard.docked_gap.set(0);
     std::thread::sleep(Duration::from_millis(300));
     keyboard.session.compositor().settle();

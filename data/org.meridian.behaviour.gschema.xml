@@ -1,67 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="meridian">
   <schema id="org.meridian.behaviour" path="/org/meridian/behaviour/">
-    <key name="resize-with-right-button" type="b">
-      <default>true</default>
-      <summary>Resize windows with Super and the right button</summary>
-      <description>Otherwise Super and the middle button resize a window. Super and the left button always move it.</description>
-    </key>
-    <key name="edge-tiling" type="b">
-      <default>true</default>
-      <summary>Tile windows dropped at the screen's edges</summary>
-      <description>A window dragged against the left or right edge of a display covers that half of it, against a corner that quarter, and against the top all of it.</description>
-    </key>
-    <key name="cascade-windows" type="b">
-      <default>false</default>
-      <summary>Cascade new windows</summary>
-      <description>A new window opens a step down and across from the last one opened, rather than in the middle of the display.</description>
-    </key>
-    <key name="swallow-terminals" type="b">
-      <default>false</default>
-      <summary>Open windows in the terminal's place</summary>
-      <description>A window opened by a program run from a terminal takes the terminal's tile or place, the terminal hidden until the window closes and gives the place back.</description>
-    </key>
     <key name="screen-time" type="b">
       <default>false</default>
       <summary>Keep screen time</summary>
       <description>How long the screen is on and unlocked each day, and each app in front, is kept on this computer for four weeks. Turned off, what was kept is forgotten.</description>
-    </key>
-    <key name="window-gaps" type="b">
-      <default>true</default>
-      <summary>Keep room between and around windows</summary>
-      <description>Tiled and maximized windows keep the room set apart from each other and from the edges of the screen, the top bar and the dock, with round corners and shadows. Turned off, they touch, square and without shadows.</description>
-    </key>
-    <key name="tile-gap-inner" type="i">
-      <range min="0" max="48"/>
-      <default>8</default>
-      <summary>Room between windows</summary>
-      <description>In pixels, between windows tiled side by side, while window-gaps is on; at least 1.</description>
-    </key>
-    <key name="tile-gap-outer" type="i">
-      <range min="0" max="48"/>
-      <default>8</default>
-      <summary>Room around windows</summary>
-      <description>In pixels, between tiled and maximized windows and the edges of the screen, the top bar and the dock, while window-gaps is on; at least 1.</description>
-    </key>
-    <key name="snap-layouts" type="b">
-      <default>true</default>
-      <summary>Show snap layouts on the maximize button</summary>
-      <description>The pointer resting on a window's maximize button shows the ways the window can lie on the display, in halves, thirds and quarters; the part clicked lays it there.</description>
-    </key>
-    <key name="hot-corner" type="b">
-      <default>true</default>
-      <summary>Open the overview from the top left corner</summary>
-      <description>Pushing the pointer on into the top left corner of a display opens the overview, and closes it; not while a window is fullscreen there.</description>
-    </key>
-    <key name="overview-hides-top-bar" type="b">
-      <default>false</default>
-      <summary>Hide the top bar in the overview</summary>
-      <description>The top bar fades out while the overview is open.</description>
-    </key>
-    <key name="overview-hides-dock" type="b">
-      <default>false</default>
-      <summary>Hide the dock in the overview</summary>
-      <description>The dock fades out while the overview is open.</description>
     </key>
     <key name="performance-overlay" type="b">
       <default>false</default>

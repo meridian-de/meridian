@@ -492,6 +492,85 @@ pub enum PowerButton {
     PowerOff,
 }
 
+/// How windows are moved, tiled and opened, and what the overview and the
+/// top left corner do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Windows {
+    /// Super and the right button resize a window; otherwise Super and the
+    /// middle button do. Super and the left button always move it.
+    pub resize_with_right_button: bool,
+    /// A window dragged against the left or right edge of a display covers
+    /// that half of it, against a corner that quarter, and against the top
+    /// all of it.
+    pub edge_tiling: bool,
+    /// Opens each new window offset down and across from the previous one
+    /// instead of centering it on the display.
+    pub cascade_windows: bool,
+    /// A window opened by a program run from a terminal takes the
+    /// terminal's tile or place, the terminal hidden until the window
+    /// closes and gives the place back.
+    pub swallow_terminals: bool,
+    /// Tiled and maximized windows keep room apart from each other and from
+    /// the edges of the screen, the top bar and the dock, with round
+    /// corners and shadows. Off, they touch, square and without shadows.
+    pub window_gaps: bool,
+    /// In pixels, between windows tiled side by side, while `window-gaps`
+    /// is on; from 1 to 48.
+    pub tile_gap_inner: u32,
+    /// In pixels, between tiled and maximized windows and the edges of the
+    /// screen, the top bar and the dock, while `window-gaps` is on; from 1
+    /// to 48.
+    pub tile_gap_outer: u32,
+    /// The pointer resting on a window's maximize button shows the ways the
+    /// window can lie on the display, in halves, thirds and quarters.
+    pub snap_layouts: bool,
+    /// Pushing the pointer on into the top left corner of a display opens
+    /// the overview, and closes it; not while a window is fullscreen there.
+    pub hot_corner: bool,
+    /// The top bar fades out while the overview is open.
+    pub overview_hides_top_bar: bool,
+    /// The dock fades out while the overview is open.
+    pub overview_hides_dock: bool,
+}
+
+impl Windows {
+    pub const GAPS: std::ops::RangeInclusive<u32> = 1..=48;
+
+    /// The room kept between tiled windows and around them: none while
+    /// gaps are off.
+    pub fn gaps(&self) -> (u32, u32) {
+        if self.window_gaps {
+            let room = |gap: u32| gap.clamp(*Self::GAPS.start(), *Self::GAPS.end());
+            (room(self.tile_gap_inner), room(self.tile_gap_outer))
+        } else {
+            (0, 0)
+        }
+    }
+}
+
+impl Default for Windows {
+    fn default() -> Self {
+        Self {
+            resize_with_right_button: true,
+            edge_tiling: true,
+            cascade_windows: false,
+            swallow_terminals: false,
+            window_gaps: true,
+            tile_gap_inner: 8,
+            tile_gap_outer: 8,
+            snap_layouts: true,
+            hot_corner: true,
+            overview_hides_top_bar: false,
+            overview_hides_dock: false,
+        }
+    }
+}
+
+impl Group for Windows {
+    const NAME: &'static str = "windows";
+}
+
 /// Where screenshots and recordings go, and how they are made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]

@@ -1,16 +1,13 @@
 //! The room meridian keeps around tiled windows, which the clear margins
 //! of the bar and the dock merge with instead of stacking on top of.
 
-use gio::prelude::*;
+use meridian_config::groups::Windows;
 
-use crate::motion::settings_if_installed;
+use crate::{config, motion::settings_if_installed};
 
 thread_local! {
     static BEHAVIOUR: Option<gio::Settings> = settings_if_installed("org.meridian.behaviour");
 }
-
-/// What of `org.meridian.behaviour` the room depends on.
-pub const KEYS: [&str; 3] = ["edge-tiling", "window-gaps", "tile-gap-outer"];
 
 /// `org.meridian.behaviour`, when it is installed.
 pub fn behaviour() -> Option<gio::Settings> {
@@ -18,9 +15,9 @@ pub fn behaviour() -> Option<gio::Settings> {
 }
 
 /// The room kept between tiled windows and the display's sides, tiling or
-/// not.
+/// not: none while gaps are off.
 pub fn outer_gap() -> i32 {
-    behaviour().map_or(0, |behaviour| room_around(&behaviour))
+    i32::try_from(config::get::<Windows>().gaps().1).unwrap_or(0)
 }
 
 /// How far in from the display's ends a floating or attached part along
@@ -34,28 +31,11 @@ pub fn beside(clear: f32) -> f32 {
     }
 }
 
-fn room_around(behaviour: &gio::Settings) -> i32 {
-    let gaps = KEYS[1..]
-        .iter()
-        .all(|key| crate::motion::has_key(behaviour, key))
-        && behaviour.boolean("window-gaps");
-    if gaps {
-        behaviour.int("tile-gap-outer").max(1)
-    } else {
-        0
-    }
-}
-
 /// How much of a clear `margin` between a part of the shell and the
 /// windows is left to the room kept around tiles, while windows tile.
 pub fn given_to_tiles(margin: i32) -> i32 {
-    let Some(behaviour) = behaviour() else {
-        return 0;
-    };
-    let tiling =
-        crate::motion::has_key(&behaviour, "edge-tiling") && behaviour.boolean("edge-tiling");
-    if !tiling {
+    if !config::get::<Windows>().edge_tiling {
         return 0;
     }
-    room_around(&behaviour).clamp(0, margin.max(0))
+    outer_gap().clamp(0, margin.max(0))
 }

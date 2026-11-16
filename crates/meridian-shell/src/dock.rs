@@ -74,7 +74,7 @@ struct Listeners {
     wayland: ListenerId,
     apps: u64,
     behaviour: Option<(gio::Settings, glib::SignalHandlerId)>,
-    _following: [config::Following; 3],
+    _following: [config::Following; 4],
     _enabled: Rc<Enabled>,
     devices: (gio::VolumeMonitor, Vec<glib::SignalHandlerId>),
     _trash: trash::Watch,
@@ -199,6 +199,9 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     let told = sender.clone();
     let dock = config::follow::<groups::Dock>(move |_| told.send(Message::Settings));
     let told = sender.clone();
+    // For the room kept around tiles.
+    let windows = config::follow::<groups::Windows>(move |_| told.send(Message::Refresh));
+    let told = sender.clone();
     let enabled = Enabled::new(move || told.send(Message::Refresh));
     sender.send(Message::Enabled(Rc::clone(&enabled)));
     let told = sender.clone();
@@ -221,7 +224,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         wayland,
         apps,
         behaviour,
-        _following: [mobile, dock, panel],
+        _following: [mobile, dock, panel, windows],
         _enabled: enabled,
         devices: devices::watch(sender),
         _trash: trash::watch(sender),

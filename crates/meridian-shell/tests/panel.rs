@@ -1383,10 +1383,11 @@ fn a_file_held_on_a_workspace_dot_goes_to_that_workspace() {
 }
 
 fn floating(style: groups::EdgeStyle) -> (Panel, Image) {
-    let panel = Panel::start_with(&[
-        ("org/meridian/behaviour", "edge-tiling", "false"),
-        ("org/gnome/desktop/interface", "color-scheme", "'default'"),
-    ]);
+    let panel = Panel::start_in(
+        Panel::builder()
+            .config::<groups::Windows>(|windows| windows.edge_tiling = false)
+            .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
+    );
     let solid = panel.usable_top();
     panel.change_panel(|panel| panel.style = style);
     wait_until("the bar to float", || panel.usable_top() != solid);
@@ -1439,7 +1440,7 @@ fn a_floating_bar_runs_whole_between_its_round_ends() {
 fn a_space_splits_an_island_in_two() {
     let panel = Panel::start_in(
         Panel::builder()
-            .setting("org/meridian/behaviour", "edge-tiling", "false")
+            .config::<groups::Windows>(|windows| windows.edge_tiling = false)
             .setting("org/gnome/desktop/interface", "color-scheme", "'default'")
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Floating)
             .config::<groups::Panel>(|panel| {
@@ -1683,7 +1684,7 @@ fn an_attached_bar_hangs_from_the_edge_as_wide_as_set() {
         Panel::builder()
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Attached)
             .config::<groups::Panel>(|panel| panel.width = 50)
-            .setting("org/meridian/behaviour", "tile-gap-outer", "8")
+            .config::<groups::Windows>(|windows| windows.tile_gap_outer = 8)
             .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
     );
     let width = panel.session.compositor().outputs()[0].width;
@@ -1712,7 +1713,7 @@ fn a_bar_at_full_width_lines_up_with_tiled_windows() {
         let panel = Panel::start_in(
             Panel::builder()
                 .config::<groups::Panel>(move |panel| panel.style = style)
-                .setting("org/meridian/behaviour", "tile-gap-outer", "20")
+                .config::<groups::Windows>(|windows| windows.tile_gap_outer = 20)
                 .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
         );
         let width = panel.session.compositor().outputs()[0].width;
@@ -1737,7 +1738,7 @@ fn a_bar_keeps_in_from_the_sides_without_window_gaps() {
         let panel = Panel::start_in(
             Panel::builder()
                 .config::<groups::Panel>(move |panel| panel.style = style)
-                .setting("org/meridian/behaviour", "window-gaps", "false")
+                .config::<groups::Windows>(|windows| windows.window_gaps = false)
                 .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
         );
         let width = panel.session.compositor().outputs()[0].width;
@@ -1757,8 +1758,10 @@ fn an_attached_bar_is_glass_flares_and_all() {
         Panel::builder()
             .setting("org/meridian/appearance", "glass", "true")
             .config::<groups::Panel>(|panel| panel.style = groups::EdgeStyle::Attached)
-            .setting("org/meridian/behaviour", "edge-tiling", "false")
-            .setting("org/meridian/behaviour", "tile-gap-outer", "24"),
+            .config::<groups::Windows>(|windows| {
+                windows.edge_tiling = false;
+                windows.tile_gap_outer = 24;
+            }),
     );
     let compositor = panel.session.compositor();
     let red_window = Window::open(compositor, "red");

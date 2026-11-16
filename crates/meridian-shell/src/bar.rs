@@ -46,7 +46,7 @@ use crate::{
     monitor, motion, now_playing,
     program::{self, Enabled},
     question::{Answer, Question, Typed},
-    room, session, system_monitor,
+    session, system_monitor,
     wayland::{Change, ListenerId},
 };
 
@@ -87,7 +87,7 @@ struct Listeners {
     _enabled: Rc<Enabled>,
     meridian: Vec<glib::JoinHandle<()>>,
     _recording: crate::screenshot::Following,
-    _following: [config::Following; 3],
+    _following: [config::Following; 4],
 }
 
 impl Bar {
@@ -191,10 +191,6 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         Some(calendar::WEEK_NUMBERS),
         Message::Weeks,
     );
-    // Only the room kept around tiles.
-    for key in room::KEYS {
-        watch(room::behaviour(), Some(key), Message::Room);
-    }
     let device = meridian_device::behaviour_settings();
     watch(
         device.clone(),
@@ -243,6 +239,9 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
     let told = sender.clone();
     // For the battery's levels.
     let power = config::follow::<groups::Power>(move |_| told.send(Message::Room));
+    let told = sender.clone();
+    // For the room kept around tiles.
+    let windows = config::follow::<groups::Windows>(move |_| told.send(Message::Room));
     Listeners {
         wayland,
         apps,
@@ -250,7 +249,7 @@ fn follow(shell: &Rc<Shell>, sender: &Sender<Message>) -> Listeners {
         _enabled: enabled,
         meridian: vec![keyboard, layouts, follow_home(sender)],
         _recording: recording,
-        _following: [mobile, panel, power],
+        _following: [mobile, panel, power, windows],
     }
 }
 

@@ -196,19 +196,8 @@ struct Store {
     behaviour: Option<gio::Settings>,
 }
 
-const BEHAVIOUR_KEYS: [&str; 24] = [
-    "resize-with-right-button",
-    "edge-tiling",
-    "cascade-windows",
-    "swallow-terminals",
+const BEHAVIOUR_KEYS: [&str; 13] = [
     "screen-time",
-    "window-gaps",
-    "tile-gap-inner",
-    "tile-gap-outer",
-    "snap-layouts",
-    "hot-corner",
-    "overview-hides-top-bar",
-    "overview-hides-dock",
     "performance-overlay",
     "cpu-for-focused-app",
     "vram-for-focused-app",
@@ -484,24 +473,7 @@ impl Store {
             desktop.live_previews = config.get::<meridian_config::groups::Dock>().live_previews;
         }
         if let Some(behaviour) = &self.behaviour {
-            desktop.behaviour.resize_with_right_button =
-                behaviour.boolean("resize-with-right-button");
-            desktop.behaviour.edge_tiling = behaviour.boolean("edge-tiling");
-            desktop.behaviour.cascade_windows = behaviour.boolean("cascade-windows");
-            desktop.behaviour.swallow_terminals = behaviour.boolean("swallow-terminals");
             desktop.behaviour.screen_time = behaviour.boolean("screen-time");
-            desktop.behaviour.tile_gaps = if behaviour.boolean("window-gaps") {
-                super::TileGaps {
-                    inner: behaviour.int("tile-gap-inner").max(1),
-                    outer: behaviour.int("tile-gap-outer").max(1),
-                }
-            } else {
-                super::TileGaps::default()
-            };
-            desktop.behaviour.snap_layouts = behaviour.boolean("snap-layouts");
-            desktop.behaviour.hot_corner = behaviour.boolean("hot-corner");
-            desktop.behaviour.overview_hides_top_bar = behaviour.boolean("overview-hides-top-bar");
-            desktop.behaviour.overview_hides_dock = behaviour.boolean("overview-hides-dock");
             desktop.behaviour.performance_overlay = behaviour.boolean("performance-overlay");
             desktop.behaviour.cpu_for_focused_app = behaviour.boolean("cpu-for-focused-app");
             desktop.behaviour.vram_for_focused_app = behaviour.boolean("vram-for-focused-app");
@@ -530,6 +502,7 @@ impl Store {
                 super::rules::read_window_rules(&behaviour.value("window-rules"));
         }
         if let Some(config) = &self.config {
+            read_windows(&mut desktop.behaviour, &config.get());
             desktop.behaviour.power_button =
                 config.get::<meridian_config::groups::Power>().power_button;
             let workspaces = config.get::<meridian_config::groups::Workspaces>();
@@ -616,6 +589,22 @@ impl Store {
             touchpad.send_events = SendEvents::parse(&pad.string("send-events"));
         }
     }
+}
+
+fn read_windows(behaviour: &mut super::Behaviour, windows: &meridian_config::groups::Windows) {
+    behaviour.resize_with_right_button = windows.resize_with_right_button;
+    behaviour.edge_tiling = windows.edge_tiling;
+    behaviour.cascade_windows = windows.cascade_windows;
+    behaviour.swallow_terminals = windows.swallow_terminals;
+    let (inner, outer) = windows.gaps();
+    behaviour.tile_gaps = super::TileGaps {
+        inner: i32::try_from(inner).unwrap_or(0),
+        outer: i32::try_from(outer).unwrap_or(0),
+    };
+    behaviour.snap_layouts = windows.snap_layouts;
+    behaviour.hot_corner = windows.hot_corner;
+    behaviour.overview_hides_top_bar = windows.overview_hides_top_bar;
+    behaviour.overview_hides_dock = windows.overview_hides_dock;
 }
 
 fn followed_device(behaviour: &gio::Settings, key: &str) -> glib::Variant {

@@ -3,7 +3,6 @@
 //! whether Num Lock is on as the session starts, which meridian reads, and where and how the
 //! shell saves screenshots and recordings.
 
-use gio::prelude::*;
 use meridian_i18n::gettext;
 use meridian_toolkit::{Widget, WidgetInput};
 use std::rc::Rc;
@@ -15,7 +14,7 @@ use meridian_config::groups;
 
 use crate::{
     config,
-    rows::{group, installed_settings, row_button, spin, switch},
+    rows::{group, installed_settings, row_button, switch},
     window::{Message as Shown, Page, Ui},
 };
 use meridian_toolkit::files::{self, Asked};
@@ -81,26 +80,37 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     })
 }
 
-fn gaps_row(ui: &Ui, behaviour: &gio::Settings) -> View<Shown> {
+fn gaps_row(ui: &Ui) -> View<Shown> {
     const GAPS: &str = "window-gaps";
-    let on = behaviour.boolean(GAPS);
+    let on = config::get::<groups::Windows>().window_gaps;
     let expanded = ui.is_expanded(GAPS);
     let enable = if on {
-        Shown::Write(behaviour.clone(), GAPS, false.to_variant())
+        config::changing::<groups::Windows>(|windows| windows.window_gaps = false)
     } else {
         Shown::Both(Rc::from([
-            Shown::Write(behaviour.clone(), GAPS, true.to_variant()),
+            config::changing::<groups::Windows>(|windows| windows.window_gaps = true),
             Shown::Expand(GAPS.to_owned(), true),
         ]))
     };
-    let room = |key, title: String| spin(behaviour, key, title, "", Steps::new(1.0, 48.0, 1.0));
+    let (least, most) = groups::Windows::GAPS.into_inner();
+    let steps = Steps::new(f64::from(least), f64::from(most), 1.0);
+    let room =
+        |field, key, title: String| config::spin::<groups::Windows>(field, key, title, "", steps);
     expander_row(
         gettext("Window Gaps"),
         expanded,
         Shown::Expand(GAPS.to_owned(), !expanded),
         [
-            room("tile-gap-inner", gettext("Room Between Windows")),
-            room("tile-gap-outer", gettext("Room Around Windows")),
+            room(
+                |windows| &mut windows.tile_gap_inner,
+                "tile-gap-inner",
+                gettext("Room Between Windows"),
+            ),
+            room(
+                |windows| &mut windows.tile_gap_outer,
+                "tile-gap-outer",
+                gettext("Room Around Windows"),
+            ),
         ],
     )
     .enable_switch(on, enable)
@@ -146,33 +156,41 @@ impl Page for Behaviour {
         let switch = |key, title: &str, subtitle: &str| {
             switch(behaviour, key, gettext(title), gettext(subtitle))
         };
+        let windows = |field, key, title: &str, subtitle: &str| {
+            config::switch::<groups::Windows>(field, key, gettext(title), gettext(subtitle))
+        };
         let mut groups = vec![
             group(
                 gettext("Windows"),
                 "",
                 [
-                    switch(
+                    windows(
+                        |windows| &mut windows.cascade_windows,
                         "cascade-windows",
                         "Cascade New Windows",
                         "Each opens a step down and across from the last, rather than in the middle",
                     ),
-                    switch(
+                    windows(
+                        |windows| &mut windows.resize_with_right_button,
                         "resize-with-right-button",
                         "Resize with Right Button",
                         "Super and the right button resize a window; otherwise the middle button does",
                     ),
-                    switch(
+                    windows(
+                        |windows| &mut windows.edge_tiling,
                         "edge-tiling",
                         "Tile at Screen Edges",
                         "A window dropped at a side covers half the screen, at a corner a quarter, at the top all of it",
                     ),
-                    gaps_row(ui,behaviour),
-                    switch(
+                    gaps_row(ui),
+                    windows(
+                        |windows| &mut windows.snap_layouts,
                         "snap-layouts",
                         "Snap Layouts",
                         "Resting on a maximize button offers halves, thirds and quarters",
                     ),
-                    switch(
+                    windows(
+                        |windows| &mut windows.swallow_terminals,
                         "swallow-terminals",
                         "Open in the Terminal's Place",
                         "A window opened from a terminal hides it and takes its place until it closes",
@@ -184,17 +202,20 @@ impl Page for Behaviour {
                 gettext("Overview"),
                 "",
                 [
-                    switch(
+                    windows(
+                        |windows| &mut windows.hot_corner,
                         "hot-corner",
                         "Hot Corner",
                         "Pushing the pointer into the top left corner opens the overview",
                     ),
-                    switch(
+                    windows(
+                        |windows| &mut windows.overview_hides_top_bar,
                         "overview-hides-top-bar",
                         "Hide the Top Bar",
                         "While the overview is open",
                     ),
-                    switch(
+                    windows(
+                        |windows| &mut windows.overview_hides_dock,
                         "overview-hides-dock",
                         "Hide the Dock",
                         "While the overview is open",

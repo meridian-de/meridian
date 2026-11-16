@@ -88,6 +88,7 @@ pub struct Floating {
 /// The keyboard's settings, read once until they change.
 pub struct Kept {
     keyboard: Rc<RefCell<Option<groups::Keyboard>>>,
+    windows: Rc<RefCell<Option<groups::Windows>>>,
     behaviour: Option<gio::Settings>,
     changed: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -152,6 +153,7 @@ impl Kept {
     pub fn new() -> Self {
         Self {
             keyboard: Rc::default(),
+            windows: Rc::default(),
             behaviour: installed(BEHAVIOUR).then(|| gio::Settings::new(BEHAVIOUR)),
             changed: RefCell::new(None),
         }
@@ -183,12 +185,16 @@ impl Kept {
     /// while they tile, as the keys along the bottom do to line up with
     /// them; none otherwise.
     pub fn docked_gap(&self) -> i32 {
-        self.behaviour
-            .as_ref()
-            .filter(|behaviour| {
-                behaviour.boolean("edge-tiling") && behaviour.boolean("window-gaps")
-            })
-            .map_or(0, |behaviour| behaviour.int("tile-gap-outer").max(1))
+        let windows = self
+            .windows
+            .borrow_mut()
+            .get_or_insert_with(|| Store::desktop().get())
+            .clone();
+        if windows.edge_tiling {
+            i32::try_from(windows.gaps().1).unwrap_or(0)
+        } else {
+            0
+        }
     }
 
     /// The mode kept for `orientation`, else the device's default.
@@ -322,7 +328,8 @@ impl Kept {
         self.changed.replace(Some(Rc::clone(&changed)));
         match Store::desktop().watch() {
             Ok(mut watcher) => {
-                let (keyboard, changed) = (Rc::clone(&self.keyboard), Rc::clone(&changed));
+                let (keyboard, windows) = (Rc::clone(&self.keyboard), Rc::clone(&self.windows));
+                let changed = Rc::clone(&changed);
                 glib_unix::unix_fd_add_local(
                     watcher.as_fd().as_raw_fd(),
                     glib::IOCondition::IN,
@@ -330,6 +337,9 @@ impl Kept {
                         let written = watcher.changed();
                         if written.iter().any(|name| name == groups::Keyboard::NAME) {
                             keyboard.take();
+                            changed();
+                        } else if written.iter().any(|name| name == groups::Windows::NAME) {
+                            windows.take();
                             changed();
                         }
                         glib::ControlFlow::Continue
@@ -347,11 +357,7 @@ impl Kept {
                 }
                 if matches!(
                     key,
-                    "edge-tiling"
-                        | "window-gaps"
-                        | "tile-gap-outer"
-                        | "on-screen-keyboard-pinned"
-                        | meridian_device::DEVICE_TYPE
+                    "on-screen-keyboard-pinned" | meridian_device::DEVICE_TYPE
                 ) {
                     changed();
                 }
