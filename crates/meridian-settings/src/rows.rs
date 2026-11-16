@@ -42,9 +42,7 @@ pub fn switch(
     title: impl Into<String>,
     subtitle: impl Into<String>,
 ) -> View<Message> {
-    let on = meridian_device::value(settings, key)
-        .get::<bool>()
-        .unwrap_or_default();
+    let on = settings.value(key).get::<bool>().unwrap_or_default();
     switch_row(
         title,
         on,
@@ -73,7 +71,7 @@ pub fn spin(
     subtitle: impl Into<String>,
     steps: Steps,
 ) -> View<Message> {
-    let stored = meridian_device::value(settings, key);
+    let stored = settings.value(key);
     let value = number(&stored);
     let written = settings.clone();
     spin_row(title, value, steps, move |value| {
@@ -134,7 +132,7 @@ pub fn choices(
     choices: Vec<Choice>,
     describe: Option<fn(&Variant) -> String>,
 ) -> View<Message> {
-    let stored = meridian_device::value(settings, key);
+    let stored = settings.value(key);
     let mut values: Vec<Variant> = choices.iter().map(|choice| choice.value.clone()).collect();
     let mut labels: Vec<String> = choices.into_iter().map(|choice| choice.label).collect();
     let chosen = values

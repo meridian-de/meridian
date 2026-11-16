@@ -2808,7 +2808,6 @@ dependencies = [
  "gio",
  "glib",
  "meridian-config",
- "tempfile",
  "tracing",
 ]
 

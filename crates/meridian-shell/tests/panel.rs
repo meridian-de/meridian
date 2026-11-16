@@ -119,7 +119,7 @@ impl Panel {
         Session::builder()
             .system_bus()
             // The clock as wide whatever the day, so the rest stays put.
-            .setting("org/gnome/desktop/interface", "clock-show-date", "false")
+            .config::<groups::Panel>(|panel| panel.clock_date = false)
             .dark()
     }
 
@@ -1797,7 +1797,7 @@ fn a_bar_set_narrower_than_its_applets_widens_to_hold_them() {
                     panel.style = style;
                     panel.width = 30;
                 })
-                .setting("org/gnome/desktop/interface", "clock-show-date", "true")
+                .config::<groups::Panel>(|panel| panel.clock_date = true)
                 .setting("org/gnome/desktop/interface", "color-scheme", "'default'"),
         );
         let _window = Window::open(panel.session.compositor(), "a window with a long title");
@@ -1869,7 +1869,7 @@ fn a_bar_short_of_room_holds_what_leaves_it_on_a_card() {
                     ("end", "control-center"),
                 ]);
             })
-            .setting("org/gnome/desktop/interface", "clock-show-date", "true"),
+            .config::<groups::Panel>(|panel| panel.clock_date = true),
     );
     let compositor = panel.session.compositor();
     compositor.settle();
@@ -2013,18 +2013,11 @@ fn clock_beside_the_control_center() -> Panel {
 }
 
 fn widen_clock(panel: &Panel) {
-    let status = panel
+    panel
         .session
-        .command("gsettings")
-        .args([
-            "set",
-            "org.gnome.desktop.interface",
-            "clock-show-date",
-            "true",
-        ])
-        .status()
-        .expect("gsettings runs");
-    assert!(status.success());
+        .config()
+        .update::<groups::Panel>(|panel| panel.clock_date = true)
+        .expect("the panel's settings written");
 }
 
 #[test]
@@ -5013,7 +5006,7 @@ fn the_clock_moves_aside_for_the_readings_it_would_cover() {
     let panel = Panel::start_in(
         Panel::builder()
             .size(500, 900)
-            .setting("org/gnome/desktop/interface", "clock-show-date", "true")
+            .config::<groups::Panel>(|panel| panel.clock_date = true)
             .config::<groups::Panel>(|panel| {
                 panel.layouts = groups::Panel::laid_out(&[("center", "clock")]);
             }),

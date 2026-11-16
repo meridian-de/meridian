@@ -4,7 +4,6 @@
 
 use std::rc::Rc;
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -193,10 +192,8 @@ impl Bars {
         self.calendar.read = events;
     }
 
-    pub(super) fn twelve_hour(&self) -> bool {
-        self.interface.as_ref().is_some_and(|interface| {
-            interface.has_key("clock-format") && interface.enum_("clock-format") == 1
-        })
+    pub(super) fn twelve_hour() -> bool {
+        Self::panel().clock_format == groups::HourFormat::TwelveHour
     }
 
     pub(super) fn calendar_card(&self) -> View<Message> {
@@ -233,7 +230,7 @@ impl Bars {
             self.month_grid(),
         ];
         parts.extend(self.agenda());
-        parts.extend(self.cities(now));
+        parts.extend(Self::cities(now));
         menu_card(column(parts).margin(CARD_PADDING))
     }
 
@@ -376,7 +373,7 @@ impl Bars {
         let calendar = &self.calendar;
         let chosen = calendar.chosen.as_ref()?;
         let next = chosen.add_days(1).ok()?;
-        let format = if self.twelve_hour() {
+        let format = if Self::twelve_hour() {
             "%-l:%M %p"
         } else {
             "%H:%M"
@@ -418,9 +415,9 @@ impl Bars {
         (!rows.is_empty()).then(|| block(rows))
     }
 
-    fn cities(&self, now: &glib::DateTime) -> Option<View<Message>> {
+    fn cities(now: &glib::DateTime) -> Option<View<Message>> {
         let zones = Self::panel().world_clocks;
-        let format = if self.twelve_hour() {
+        let format = if Self::twelve_hour() {
             "%-l:%M %p"
         } else {
             "%H:%M"

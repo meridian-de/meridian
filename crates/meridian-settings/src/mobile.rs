@@ -1,7 +1,6 @@
 //! The bar and the dock of a Mobile display, which meridian-shell reads
 //! there in place of the panel's and the dock's own settings.
 
-use gio::prelude::*;
 use meridian_config::groups;
 use meridian_i18n::gettext;
 use meridian_toolkit::Widget;
@@ -10,7 +9,7 @@ use meridian_toolkit::{Sender, View, sections, switch_row};
 use crate::{
     config,
     edge_style::{self, EdgeStyle, Kept},
-    rows::{group, installed_settings},
+    rows::group,
     window::{Message as Shown, Page, Ui},
 };
 
@@ -23,16 +22,14 @@ pub enum Message {
 }
 
 struct Mobile {
-    interface: Option<gio::Settings>,
     dock_style: EdgeStyle,
 }
 
-pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
+pub fn page(_: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(Mobile {
         dock_style: EdgeStyle::new(Box::new(Dock), "mobile-dock-color", |message| {
             Shown::Mobile(Message::DockStyle(message))
         }),
-        interface: installed_settings(sender, "org.gnome.desktop.interface"),
     })
 }
 
@@ -71,14 +68,13 @@ impl Kept for Dock {
 }
 
 impl Mobile {
-    fn twenty_four_hours(&self, format: groups::ClockFormat) -> bool {
+    fn twenty_four_hours(format: groups::ClockFormat) -> bool {
         match format {
             groups::ClockFormat::TwentyFourHour => true,
             groups::ClockFormat::TwelveHour => false,
-            groups::ClockFormat::System => self
-                .interface
-                .as_ref()
-                .is_none_or(|interface| interface.string("clock-format") != "12h"),
+            groups::ClockFormat::System => {
+                config::get::<groups::Panel>().clock_format == groups::HourFormat::TwentyFourHour
+            }
         }
     }
 }
@@ -96,7 +92,7 @@ impl Page for Mobile {
 
     fn view(&self, ui: &Ui) -> View<Shown> {
         let mobile = config::get::<groups::Mobile>();
-        let twenty_four = self.twenty_four_hours(mobile.clock_format);
+        let twenty_four = Self::twenty_four_hours(mobile.clock_format);
         let written = if twenty_four {
             groups::ClockFormat::TwelveHour
         } else {

@@ -698,3 +698,21 @@ fn a_phone_blanks_sooner_and_a_handheld_locks_later() {
     assert_eq!(on(super::Device::Tablet).get::<Privacy>().lock_delay, 5);
     assert_eq!(on(super::Device::Laptop).get::<Privacy>().lock_delay, 0);
 }
+
+#[test]
+fn a_phone_s_clock_tells_no_date_until_it_is_set_to() {
+    use crate::groups::Panel;
+    let folder = tempfile::tempdir().unwrap();
+    let phone = Store::at(folder.path()).on(super::Device::Phone);
+    let desktop = Store::at(folder.path()).on(super::Device::Desktop);
+    assert!(!phone.get::<Panel>().clock_date);
+    assert!(desktop.get::<Panel>().clock_date);
+    phone
+        .update::<Panel>(|panel| panel.clock_date = true)
+        .unwrap();
+    assert!(phone.get::<Panel>().clock_date);
+    phone
+        .update::<Panel>(|panel| panel.clock_date = false)
+        .unwrap();
+    assert!(desktop.get::<Panel>().clock_date);
+}

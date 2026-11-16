@@ -828,7 +828,7 @@ impl Bars {
         let written = if mobile {
             config::get::<groups::Mobile>().battery_percentage
         } else {
-            self.clock_flag("show-battery-percentage", false)
+            Self::panel().battery_percentage
         };
         let inside = written
             && !mobile

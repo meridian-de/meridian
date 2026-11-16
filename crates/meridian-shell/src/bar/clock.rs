@@ -7,16 +7,17 @@ use super::Bars;
 use crate::config;
 
 impl Bars {
-    fn clock_format(&self, dated: bool, twelve_hour: bool) -> String {
+    fn clock_format(dated: bool, twelve_hour: bool) -> String {
+        let panel = Self::panel();
         let mut format = String::new();
-        if dated && self.clock_flag("clock-show-weekday", false) {
+        if dated && panel.clock_weekday {
             format.push_str("%a ");
         }
-        if dated && self.clock_flag("clock-show-date", true) {
+        if dated && panel.clock_date {
             format.push_str("%b %-d ");
         }
         format.push_str(if twelve_hour { "%-l:%M" } else { "%H:%M" });
-        if self.clock_flag("clock-show-seconds", false) {
+        if panel.clock_seconds {
             format.push_str(":%S");
         }
         if twelve_hour {
@@ -33,7 +34,7 @@ impl Bars {
         let Some(now) = &self.now else {
             return String::new();
         };
-        let format = self.clock_format(dated, self.twelve_hour());
+        let format = Self::clock_format(dated, Self::twelve_hour());
         let zone = meridian_applets::settings::values(
             &Self::panel(),
             instance,
@@ -61,9 +62,9 @@ impl Bars {
         let twelve_hour = match config::get::<groups::Mobile>().clock_format {
             groups::ClockFormat::TwelveHour => true,
             groups::ClockFormat::TwentyFourHour => false,
-            groups::ClockFormat::System => self.twelve_hour(),
+            groups::ClockFormat::System => Self::twelve_hour(),
         };
-        now.format(&self.clock_format(false, twelve_hour))
+        now.format(&Self::clock_format(false, twelve_hour))
             .map(String::from)
             .unwrap_or_default()
     }

@@ -1017,7 +1017,7 @@ impl Center {
                     .size(width, height)
                     // The clock as wide whatever the day, so the rest stays
                     // put.
-                    .setting("org/gnome/desktop/interface", "clock-show-date", "false")
+                    .config::<groups::Panel>(|panel| panel.clock_date = false)
                     .config::<groups::ControlCenter>(|c| c.layout = tiles(LAID_OUT))
                     .dark(),
                 |builder, &(path, key, value)| builder.setting(path, key, value),
@@ -5722,7 +5722,11 @@ const HEADER_ROOM: i32 = 64;
 #[test]
 fn on_a_mobile_display_the_bar_becomes_the_header_of_the_control_center() {
     // The bar's clock shows the date too, the header's time alone.
-    let center = Center::start_phone(&[("org/gnome/desktop/interface", "clock-show-date", "true")]);
+    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+        builder
+            .device(groups::DeviceType::Phone)
+            .config::<groups::Panel>(|panel| panel.clock_date = true)
+    });
     let compositor = center.session.compositor();
     compositor.settle();
     let output = compositor.outputs()[0].clone();
@@ -5803,7 +5807,11 @@ fn drawn_on_mobile_bar(center: &Center, right: bool) -> usize {
 /// Mobile layout's settings say otherwise.
 #[test]
 fn a_mobile_display_s_clock_follows_the_system_until_set() {
-    let center = Center::start_phone(&[("org/gnome/desktop/interface", "clock-format", "'12h'")]);
+    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+        builder
+            .device(groups::DeviceType::Phone)
+            .config::<groups::Panel>(|panel| panel.clock_format = groups::HourFormat::TwelveHour)
+    });
     let_services_be_read();
     let twelve_hours = drawn_on_mobile_bar(&center, false);
     change_mobile(&center.session, |mobile| {
@@ -5816,11 +5824,11 @@ fn a_mobile_display_s_clock_follows_the_system_until_set() {
 
 #[test]
 fn a_mobile_display_s_bar_writes_the_battery_s_percentage_as_set() {
-    let center = Center::start_phone(&[(
-        "org/gnome/desktop/interface",
-        "show-battery-percentage",
-        "true",
-    )]);
+    let center = Center::started(&[], &[], false, None, SIZE, |builder| {
+        builder
+            .device(groups::DeviceType::Phone)
+            .config::<groups::Panel>(|panel| panel.battery_percentage = true)
+    });
     let_services_be_read();
     let without = drawn_on_mobile_bar(&center, true);
     change_mobile(&center.session, |mobile| mobile.battery_percentage = true);

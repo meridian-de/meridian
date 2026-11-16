@@ -279,8 +279,9 @@ pub struct Panel {
     pub window_icon: bool,
     /// What names the focused window; clicking it opens the app's menu.
     pub window_label: WindowLabel,
-    /// Where the battery's percentage is written, where the interface's
-    /// show-battery-percentage shows it.
+    /// The battery's percentage is written beside its icon.
+    pub battery_percentage: bool,
+    /// Where the battery's percentage is written, while it is.
     pub battery_percentage_place: BatteryPercentagePlace,
     /// Tray icons kept behind the chevron, by the ids their apps give
     /// them. Icons an app says are passive go there too.
@@ -290,6 +291,24 @@ pub struct Panel {
     pub world_clocks: Vec<String>,
     /// The calendar has each week's number beside it.
     pub week_numbers: bool,
+    /// How the session's clocks write the hours: the panel's, the lock
+    /// screen's and those in Settings.
+    pub clock_format: HourFormat,
+    /// The clock tells the date beside the time.
+    pub clock_date: bool,
+    /// The clock tells the weekday beside the date.
+    pub clock_weekday: bool,
+    /// The clock tells the seconds.
+    pub clock_seconds: bool,
+}
+
+/// How a clock writes the hours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HourFormat {
+    #[serde(rename = "24h")]
+    TwentyFourHour,
+    #[serde(rename = "12h")]
+    TwelveHour,
 }
 
 impl Panel {
@@ -329,10 +348,15 @@ impl Default for Panel {
             applet_settings: BTreeMap::new(),
             window_icon: true,
             window_label: WindowLabel::Title,
+            battery_percentage: false,
             battery_percentage_place: BatteryPercentagePlace::Beside,
             hidden_tray_items: Vec::new(),
             world_clocks: Vec::new(),
             week_numbers: false,
+            clock_format: HourFormat::TwentyFourHour,
+            clock_date: true,
+            clock_weekday: false,
+            clock_seconds: false,
         }
     }
 }
@@ -346,6 +370,7 @@ impl Group for Panel {
             panel.height = 40;
         }
         if device == Device::Phone {
+            panel.clock_date = false;
             panel.style = EdgeStyle::AppColor;
             panel.layouts = Self::laid_out(&[
                 ("start", "space"),
@@ -1406,7 +1431,7 @@ impl Group for Mobile {
 /// How a clock writes the time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClockFormat {
-    /// As the session's clock format says.
+    /// As the panel's clock format says.
     #[serde(rename = "system")]
     System,
     #[serde(rename = "24h")]

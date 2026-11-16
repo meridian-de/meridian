@@ -583,7 +583,7 @@ impl Bars {
             return;
         };
         let into_second = u64::try_from(now.microsecond() / 1000).unwrap_or(0);
-        let left = if self.clock_flag("clock-show-seconds", false) {
+        let left = if Self::panel().clock_seconds {
             1000 - into_second
         } else {
             u64::try_from(60 - now.second()).unwrap_or(0) * 1000 - into_second
@@ -598,14 +598,6 @@ impl Bars {
             self.day_turned();
         }
         self.now = Some(now);
-    }
-
-    fn clock_flag(&self, key: &str, fallback: bool) -> bool {
-        self.interface
-            .as_ref()
-            .filter(|interface| interface.has_key(key))
-            .and_then(|interface| meridian_device::value(interface, key).get::<bool>())
-            .unwrap_or(fallback)
     }
 
     fn quiet() -> bool {
@@ -819,6 +811,8 @@ impl Component for Bars {
                 for applet in self.programs.values() {
                     applet.program().take_settings(&panel);
                 }
+                // The clock ticks each second while it tells the seconds.
+                self.tick();
                 self.place();
             }
             Message::Clock | Message::Tick => self.tick(),

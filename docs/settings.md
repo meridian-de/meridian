@@ -160,8 +160,9 @@ Not Disturb schedule, notifications on the lock screen, and what each app's
 may do: show at all, as banners, with a sound, on the lock screen, with a
 dot, vibrating), `panel` (the bar's style
 and size, the applets on it and where they come from, what each is set to,
-tray icons kept behind the chevron, world clocks and week numbers in the
-calendar), `performance` (the
+tray icons kept behind the chevron, the clock's format and what it tells,
+the battery's percentage, world clocks and week numbers in the calendar),
+`performance` (the
 frame rate overlay, and the CPU and VRAM kept for the app in use), `power`
 (how long without input before the screen blanks, and before suspending
 on battery and plugged in, the low and critical battery levels, Power Saver

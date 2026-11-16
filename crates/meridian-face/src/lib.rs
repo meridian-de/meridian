@@ -15,6 +15,10 @@ pub mod look;
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 use gio::prelude::*;
+use meridian_config::{
+    Group, Store,
+    groups::{self, HourFormat},
+};
 use meridian_control::{Follower, Keys, Layouts};
 use meridian_i18n::gettext;
 use meridian_toolkit::{
@@ -206,7 +210,6 @@ impl<M> Default for Parts<M> {
 pub struct Face {
     power: Power,
     tell: Rc<dyn Fn(Said)>,
-    interface: Option<gio::Settings>,
     time: (String, String),
     pub name: String,
     pub picture: Option<PathBuf>,
@@ -238,6 +241,7 @@ pub struct Face {
     pub desktops: Vec<String>,
     pub desktop: usize,
     _clock: Timer,
+    _clock_format: FollowedPanel,
     _keyboard: Option<Follower>,
     _battery: Battery,
 }
@@ -255,19 +259,17 @@ impl Face {
     ) -> Self {
         let told = sender.clone();
         let tell: Rc<dyn Fn(Said)> = Rc::new(move |said| told.send(wrap(said)));
-        let interface = settings_if_installed("org.gnome.desktop.interface");
-        if let Some(interface) = &interface {
-            let clock = Rc::clone(&tell);
-            interface.connect_changed(Some("clock-format"), move |_, _| clock(Said::Tick));
-        }
+        let clock = Rc::clone(&tell);
+        let clock_format = FollowedPanel(
+            Store::desktop().follow(&[groups::Panel::NAME], move |_| clock(Said::Tick)),
+        );
         let keyboard = Rc::clone(&tell);
         let battery = Rc::clone(&tell);
         let touch = Rc::clone(&tell);
         display.on_touchscreen(move |there| touch(Said::Touchscreen(there)));
         Self {
             power,
-            time: time_and_date(interface.as_ref()).unwrap_or_default(),
-            interface,
+            time: time_and_date().unwrap_or_default(),
             name: String::new(),
             picture: None,
             pickable: false,
@@ -291,6 +293,7 @@ impl Face {
             desktops: Vec::new(),
             desktop: 0,
             _clock: sender.each_minute(wrap(Said::Tick)),
+            _clock_format: clock_format,
             _keyboard: meridian_control::follow(
                 &["keyboard-layout", "on-screen-keyboard"],
                 move |told| {
@@ -313,7 +316,7 @@ impl Face {
     pub fn update(&mut self, said: Said) -> Option<Said> {
         match said {
             Said::Tick => {
-                if let Some(now) = time_and_date(self.interface.as_ref()) {
+                if let Some(now) = time_and_date() {
                     self.time = now;
                 }
             }
@@ -990,16 +993,25 @@ fn round<M>(name: &str) -> View<M> {
         .align(Align::Start, Align::Center)
 }
 
-/// The time and the date now, the clock as `interface` says, where it is
-/// installed.
-pub fn time_and_date(interface: Option<&gio::Settings>) -> Option<(String, String)> {
+fn time_and_date() -> Option<(String, String)> {
     let now = glib::DateTime::now_local().ok()?;
-    let twelve_hour = interface.is_some_and(|interface| interface.string("clock-format") == "12h");
+    let twelve_hour =
+        Store::desktop().get::<groups::Panel>().clock_format == HourFormat::TwelveHour;
     let time = now
         .format(if twelve_hour { "%-l:%M %p" } else { "%H:%M" })
         .unwrap_or_default();
     let date = now.format("%A, %B %-d").unwrap_or_default();
     Some((time.into(), date.into()))
+}
+
+struct FollowedPanel(Option<glib::SourceId>);
+
+impl Drop for FollowedPanel {
+    fn drop(&mut self) {
+        if let Some(source) = self.0.take() {
+            source.remove();
+        }
+    }
 }
 
 pub fn settings_if_installed(schema: &str) -> Option<gio::Settings> {

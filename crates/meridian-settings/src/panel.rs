@@ -12,12 +12,11 @@ use crate::{
     applets::{Applets, Owner},
     config,
     edge_style::{EdgeStyle, PanelSettings},
-    rows::{Choice, choices, group, installed_settings, switch},
+    rows::group,
     window::{Message as Shown, Page, Ui},
 };
 
 struct Panel {
-    interface: Option<gio::Settings>,
     applets: Applets,
     sources: Sources,
     style: EdgeStyle,
@@ -28,7 +27,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
         sources: Sources::new(sender),
         applets: Applets::new(Owner::Panel, sender),
         style: EdgeStyle::new(Box::new(PanelSettings), "panel-color", Shown::Panel),
-        interface: installed_settings(sender, "org.gnome.desktop.interface"),
     })
 }
 
@@ -71,36 +69,43 @@ impl Page for Panel {
             ));
         }
         groups.push(group(gettext("Panel"), "", rows).key("bar"));
-        if let Some(interface) = &self.interface {
-            let mut rows = vec![
-                choices(
-                    interface,
-                    "clock-format",
-                    gettext("Time Format"),
-                    "",
-                    vec![
-                        Choice::new("24h", gettext("24-Hour")),
-                        Choice::new("12h", gettext("AM/PM")),
-                    ],
-                    None,
-                ),
-                switch(interface, "clock-show-date", gettext("Show the Date"), ""),
-                switch(
-                    interface,
-                    "clock-show-weekday",
-                    gettext("Show the Weekday"),
-                    "",
-                ),
-                switch(interface, "clock-show-seconds", gettext("Show Seconds"), ""),
-            ];
-            rows.push(config::switch::<groups::Panel>(
+        let clock = [
+            config::choices::<groups::Panel, _>(
+                |panel| &mut panel.clock_format,
+                "clock-format",
+                gettext("Time Format"),
+                "",
+                vec![
+                    (groups::HourFormat::TwentyFourHour, gettext("24-Hour")),
+                    (groups::HourFormat::TwelveHour, gettext("AM/PM")),
+                ],
+            ),
+            config::switch::<groups::Panel>(
+                |panel| &mut panel.clock_date,
+                "clock-show-date",
+                gettext("Show the Date"),
+                "",
+            ),
+            config::switch::<groups::Panel>(
+                |panel| &mut panel.clock_weekday,
+                "clock-show-weekday",
+                gettext("Show the Weekday"),
+                "",
+            ),
+            config::switch::<groups::Panel>(
+                |panel| &mut panel.clock_seconds,
+                "clock-show-seconds",
+                gettext("Show Seconds"),
+                "",
+            ),
+            config::switch::<groups::Panel>(
                 |panel| &mut panel.week_numbers,
                 "show-weekdate",
                 gettext("Week Numbers in the Calendar"),
                 "",
-            ));
-            groups.push(group(gettext("Clock"), "", rows).key("clock"));
-        }
+            ),
+        ];
+        groups.push(group(gettext("Clock"), "", clock).key("clock"));
         {
             groups.push(
                 section(gettext("Applets"))

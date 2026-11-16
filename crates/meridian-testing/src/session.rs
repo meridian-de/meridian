@@ -67,6 +67,7 @@ pub struct SessionBuilder {
     x11: bool,
     cgroups: bool,
     settings: Vec<(String, String, String)>,
+    device_type: Option<meridian_config::groups::DeviceType>,
     configs: Vec<Configure>,
 }
 
@@ -146,14 +147,13 @@ impl SessionBuilder {
         self
     }
 
-    /// Set as the kind of device `device_type` names.
+    /// Set as the kind of device `device_type` names, which the settings
+    /// given are written for: a setting at that device's default is left
+    /// out of its file, as Settings leaves it out.
     #[must_use]
-    pub fn device(self, device_type: meridian_config::groups::DeviceType) -> Self {
-        self.config(
-            move |device: &mut meridian_config::groups::DeviceSettings| {
-                device.device_type = device_type;
-            },
-        )
+    pub fn device(mut self, device_type: meridian_config::groups::DeviceType) -> Self {
+        self.device_type = Some(device_type);
+        self
     }
 
     pub fn start(self) -> Session {
@@ -170,7 +170,18 @@ impl SessionBuilder {
         rustix::fs::chmod(root.join("runtime"), rustix::fs::Mode::from_raw_mode(0o700))
             .expect("the runtime directory private");
         write_settings(root, &self.settings);
-        let config = meridian_config::Store::desktop_in(&root.join("config"), &root.join("state"));
+        let mut config =
+            meridian_config::Store::desktop_in(&root.join("config"), &root.join("state"));
+        if let Some(device_type) = self.device_type {
+            config
+                .update(|device: &mut meridian_config::groups::DeviceSettings| {
+                    device.device_type = device_type;
+                })
+                .expect("the device written");
+            if let Some(device) = device_type.device() {
+                config = config.on(device);
+            }
+        }
         for configure in self.configs {
             configure(&config);
         }
@@ -232,6 +243,7 @@ impl Session {
             x11: false,
             cgroups: false,
             settings: Vec::new(),
+            device_type: None,
             configs: Vec::new(),
         }
     }

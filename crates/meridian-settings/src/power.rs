@@ -13,7 +13,7 @@ use meridian_toolkit::{Sender, View, list_row, radio, section, sections, switch_
 
 use crate::{
     config,
-    rows::{describe_seconds, follow, installed_settings, property_row, switch},
+    rows::{describe_seconds, follow, property_row},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -86,7 +86,6 @@ pub enum Message {
 }
 
 struct Power {
-    interface: Option<gio::Settings>,
     profiles: Option<gio::DBusProxy>,
     offered: Vec<String>,
     active: Option<String>,
@@ -101,7 +100,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     follow_on_battery(sender);
     follow_device(sender);
     Box::new(Power {
-        interface: installed_settings(sender, "org.gnome.desktop.interface"),
         profiles: None,
         offered: Vec::new(),
         active: None,
@@ -309,31 +307,29 @@ impl Power {
                 );
             }
         }
-        if let Some(interface) = &self.interface {
-            rows.push(switch(
-                interface,
-                "show-battery-percentage",
-                gettext("Show Battery Percentage"),
-                gettext("In the top bar"),
+        rows.push(config::switch::<groups::Panel>(
+            |panel| &mut panel.battery_percentage,
+            "show-battery-percentage",
+            gettext("Show Battery Percentage"),
+            gettext("In the top bar"),
+        ));
+        if config::get::<groups::Panel>().battery_percentage {
+            rows.push(config::choices::<groups::Panel, _>(
+                |panel| &mut panel.battery_percentage_place,
+                "battery-percentage-place",
+                gettext("Percentage"),
+                "",
+                vec![
+                    (
+                        groups::BatteryPercentagePlace::Beside,
+                        gettext("Beside the Battery"),
+                    ),
+                    (
+                        groups::BatteryPercentagePlace::Inside,
+                        gettext("Inside the Battery"),
+                    ),
+                ],
             ));
-            if interface.boolean("show-battery-percentage") {
-                rows.push(config::choices::<groups::Panel, _>(
-                    |panel| &mut panel.battery_percentage_place,
-                    "battery-percentage-place",
-                    gettext("Percentage"),
-                    "",
-                    vec![
-                        (
-                            groups::BatteryPercentagePlace::Beside,
-                            gettext("Beside the Battery"),
-                        ),
-                        (
-                            groups::BatteryPercentagePlace::Inside,
-                            gettext("Inside the Battery"),
-                        ),
-                    ],
-                ));
-            }
         }
         rows
     }

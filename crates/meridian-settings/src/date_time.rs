@@ -14,7 +14,7 @@ use meridian_toolkit::{
 
 use crate::{
     config,
-    rows::{group, installed_settings, row_button},
+    rows::{group, row_button},
     window::{Message as Shown, Page, Ui},
 };
 
@@ -68,7 +68,6 @@ struct Chosen {
 struct DateTime {
     sender: Sender<Shown>,
     proxy: Option<gio::DBusProxy>,
-    interface: Option<gio::Settings>,
     zones: Option<Rc<[String]>>,
     open: Option<Open>,
     _clock: Timer,
@@ -98,7 +97,6 @@ pub fn page(sender: &Sender<Shown>) -> Box<dyn Page> {
     Box::new(DateTime {
         sender: sender.clone(),
         proxy: None,
-        interface: installed_settings(sender, "org.gnome.desktop.interface"),
         zones: None,
         open: None,
         _clock: sender.every(Duration::from_secs(1), Shown::DateTime(Message::Tick)),
@@ -255,7 +253,7 @@ impl Page for DateTime {
             let next = || icon("go-next-symbolic", 16.0);
             rows.push(
                 list_row(gettext("Date & Time"))
-                    .subtitle(now(self.interface.as_ref()))
+                    .subtitle(now())
                     .suffix(next())
                     .on_press_maybe((!ntp).then_some(Shown::DateTime(Message::SetTime)))
                     .enabled(!ntp)
@@ -560,8 +558,8 @@ fn call(proxy: &gio::DBusProxy, method: &'static str, parameters: &glib::Variant
     });
 }
 
-fn now(interface: Option<&gio::Settings>) -> String {
-    let twelve = interface.is_some_and(|interface| interface.string("clock-format") == "12h");
+fn now() -> String {
+    let twelve = config::get::<groups::Panel>().clock_format == groups::HourFormat::TwelveHour;
     let format = if twelve {
         "%A, %-d %B %Y, %-I:%M %p"
     } else {

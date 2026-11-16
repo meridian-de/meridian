@@ -1,7 +1,6 @@
 //! Settings whose values are kept once read, until they change: each read
 //! of a setting looks its key up in the schema and the backend, which
-//! views built anew on every redraw did many times over. A key the user
-//! never set reads as its default on this device.
+//! views built anew on every redraw did many times over.
 
 use std::{
     cell::RefCell,
@@ -22,7 +21,6 @@ struct Kept {
     keys: HashSet<String>,
     values: Rc<RefCell<HashMap<String, glib::Variant>>>,
     changed: Option<glib::SignalHandlerId>,
-    _device: crate::config::Following,
 }
 
 impl KeptSettings {
@@ -39,16 +37,11 @@ impl KeptSettings {
                 values.borrow_mut().remove(key);
             }
         });
-        let device = crate::config::follow::<meridian_config::groups::DeviceSettings>({
-            let values = Rc::clone(&values);
-            move |_| values.borrow_mut().clear()
-        });
         Self(Rc::new(Kept {
             settings,
             keys,
             values,
             changed: Some(changed),
-            _device: device,
         }))
     }
 
@@ -61,7 +54,7 @@ impl KeptSettings {
         if let Some(value) = self.0.values.borrow().get(key) {
             return value.clone();
         }
-        let value = meridian_device::value(&self.0.settings, key);
+        let value = self.0.settings.value(key);
         self.0
             .values
             .borrow_mut()

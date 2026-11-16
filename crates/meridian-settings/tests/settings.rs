@@ -4639,8 +4639,6 @@ mod panel_applets {
 mod clock {
     use super::*;
 
-    const INTERFACE: &str = "org.gnome.desktop.interface";
-
     fn settings() -> Settings {
         let settings = Settings::standard().tall(860);
         settings.open(Page::Panel);
@@ -4651,23 +4649,25 @@ mod clock {
     fn am_pm() {
         let settings = settings();
         settings.pick(309, &["End"]);
-        settings.wait_value(INTERFACE, "clock-format", "'12h'");
+        wait_until("a 12-hour clock", || {
+            panel(&settings).clock_format == groups::HourFormat::TwelveHour
+        });
     }
 
     #[test]
     fn no_date() {
         let settings = settings();
         settings.click(SWITCH_X, 364);
-        settings.wait_value(INTERFACE, "clock-show-date", "false");
+        wait_until("no date", || !panel(&settings).clock_date);
     }
 
     #[test]
     fn the_weekday_and_seconds() {
         let settings = settings();
         settings.click(SWITCH_X, 419);
-        settings.wait_value(INTERFACE, "clock-show-weekday", "true");
+        wait_until("the weekday", || panel(&settings).clock_weekday);
         settings.click(SWITCH_X, 474);
-        settings.wait_value(INTERFACE, "clock-show-seconds", "true");
+        wait_until("the seconds", || panel(&settings).clock_seconds);
     }
 
     #[test]
@@ -4875,11 +4875,9 @@ mod power {
         let mut services = Vec::new();
         let settings = with_services(&mut services);
         settings.click(SWITCH_X, BATTERY_PERCENTAGE);
-        settings.wait_value(
-            "org.gnome.desktop.interface",
-            "show-battery-percentage",
-            "true",
-        );
+        wait_until("the percentage shown", || {
+            panel(&settings).battery_percentage
+        });
         settings.pick(PERCENTAGE_PLACE, &["End"]);
         wait_until("the percentage inside", || {
             panel(&settings).battery_percentage_place == groups::BatteryPercentagePlace::Inside
