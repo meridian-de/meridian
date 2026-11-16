@@ -249,7 +249,7 @@ impl Store {
             match now_table.get(key) {
                 Some(value) if defaults.get(key) != Some(value) => {
                     if let Some(item) = encoded.get(key) {
-                        document.insert(key, item.clone());
+                        document.insert(key, as_written(item.clone()));
                     }
                 }
                 _ => {
@@ -372,6 +372,11 @@ impl Store {
         fs::create_dir_all(&self.config).map_err(io_error(&self.config))?;
         Watcher::new(&self.config, &self.system).map_err(io_error(&self.config))
     }
+}
+
+fn as_written(item: toml_edit::Item) -> toml_edit::Item {
+    item.into_array_of_tables()
+        .map_or_else(|item| item, toml_edit::Item::ArrayOfTables)
 }
 
 fn table_of<G: Serialize>(value: &G) -> Table {

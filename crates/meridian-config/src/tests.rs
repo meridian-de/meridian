@@ -403,8 +403,41 @@ fn a_window_rule_is_written_with_only_what_it_sets() {
         .expect("written");
     assert_eq!(
         fs::read_to_string(store.file("window-rules")).expect("the file"),
-        "rules = [{ app-id = \"org.example.Chat\", workspace = 2, above = true, \
-         opacity = 0.8, titlebar = false }]\n"
+        "[[rules]]\napp-id = \"org.example.Chat\"\nworkspace = 2\nabove = true\n\
+         opacity = 0.8\ntitlebar = false\n"
     );
     assert_eq!(store.read::<WindowRules>().value.rules, [rule]);
+}
+
+#[test]
+fn a_list_of_tables_is_written_a_table_each_beside_other_keys() {
+    use crate::groups::{ControlCenter, CustomTile};
+    let (_root, store) = store();
+    let tile = |id: &str| CustomTile {
+        id: id.to_owned(),
+        command: format!("run-{id}"),
+        ..CustomTile::default()
+    };
+    store
+        .update::<ControlCenter>(|center| center.visible_rows = 3)
+        .expect("written");
+    store
+        .update::<ControlCenter>(|center| center.custom_tiles = vec![tile("a"), tile("b")])
+        .expect("written");
+    store
+        .update::<ControlCenter>(|center| center.tint_tiles = !center.tint_tiles)
+        .expect("written");
+    let text = fs::read_to_string(store.file("control-center")).expect("the file");
+    assert_eq!(text.matches("[[custom-tiles]]\n").count(), 2, "{text}");
+    let read = store.read::<ControlCenter>();
+    assert!(read.faults.is_empty(), "{:?}", read.faults);
+    assert_eq!(read.value.visible_rows, 3);
+    assert_eq!(read.value.tint_tiles, !ControlCenter::default().tint_tiles);
+    assert_eq!(read.value.custom_tiles, [tile("a"), tile("b")]);
+    store
+        .update::<ControlCenter>(|center| center.custom_tiles = vec![tile("c")])
+        .expect("written");
+    let text = fs::read_to_string(store.file("control-center")).expect("the file");
+    assert_eq!(text.matches("[[custom-tiles]]\n").count(), 1, "{text}");
+    assert_eq!(store.read::<ControlCenter>().value.custom_tiles, [tile("c")]);
 }
