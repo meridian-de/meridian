@@ -46,6 +46,12 @@ enum Verb {
         #[arg(add = ArgValueCandidates::new(groups))]
         group: String,
     },
+    /// What differs from Meridian's own defaults on this device, in every
+    /// group or in one, as set by hand or by the administrator.
+    Diff {
+        #[arg(add = ArgValueCandidates::new(groups))]
+        group: Option<String>,
+    },
     /// Reads every group and tells what in its files is left out.
     Check,
 }
@@ -121,6 +127,18 @@ fn run_on(store: &Store, verb: &Verb) -> Result<String, String> {
                 .restore(group)
                 .map(|()| String::new())
                 .map_err(|error| error.to_string())
+        }
+        Verb::Diff { group: Some(name) } => {
+            toml::to_string(&kind(name)?.changed(store)).map_err(|error| error.to_string())
+        }
+        Verb::Diff { group: None } => {
+            let changed: Table = GROUPS
+                .iter()
+                .map(|kind| (kind.name.to_owned(), kind.changed(store)))
+                .filter(|(_, changed)| !changed.is_empty())
+                .map(|(name, changed)| (name, Value::Table(changed)))
+                .collect();
+            toml::to_string(&changed).map_err(|error| error.to_string())
         }
         Verb::Check => {
             let faults: Vec<String> = GROUPS

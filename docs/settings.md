@@ -131,6 +131,9 @@ The files can be edited by hand, and the session follows at once. The
     meridian settings set workspaces count 6
     meridian settings reset workspaces count
 
+`meridian settings diff` lists only what differs from Meridian's own defaults
+on this kind of device, set by hand or by an administrator, group by group;
+it is what to attach to a bug report about a setting.
 `meridian settings check` tells what in a file was not understood and left at
 its default. Before each change, the file as it was is kept in
 `~/.local/state/meridian/settings`, and `meridian settings restore GROUP` puts

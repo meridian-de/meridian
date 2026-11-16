@@ -188,6 +188,23 @@ fn the_administrators_defaults_and_locks_apply() {
 }
 
 #[test]
+fn a_group_tells_what_differs_from_its_defaults_on_the_device() {
+    let (root, store) = store();
+    let phone = store.on(super::Device::Phone);
+    assert!(
+        Kind::of::<Panel>().changed(&phone).is_empty(),
+        "a phone's own default told as changed"
+    );
+    write(&root.path().join("system/dock.toml"), "icon-size = 32\n");
+    phone
+        .update::<Dock>(|dock| dock.autohide = true)
+        .expect("written");
+    let changed = Kind::of::<Dock>().changed(&phone);
+    let keys: Vec<&String> = changed.keys().collect();
+    assert_eq!(keys, ["autohide", "icon-size"]);
+}
+
+#[test]
 fn a_list_is_written_as_toml_and_read_back() {
     let (_root, store) = store();
     store

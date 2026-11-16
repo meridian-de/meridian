@@ -35,6 +35,7 @@ pub fn group(name: &str) -> Option<Kind> {
 pub struct Kind {
     pub name: &'static str,
     read: fn(&Store) -> (Table, Vec<Fault>),
+    defaults: fn(&Store) -> Table,
     set: fn(&Store, &str, Option<Value>) -> Result<(), Error>,
 }
 
@@ -46,6 +47,7 @@ impl Kind {
                 let read = store.read::<G>();
                 (table_of(&read.value), read.faults)
             },
+            defaults: |store| table_of(&G::default_on(store.device)),
             set: set::<G>,
         }
     }
@@ -54,6 +56,15 @@ impl Kind {
     /// left out.
     pub fn read(&self, store: &Store) -> (Table, Vec<Fault>) {
         (self.read)(store)
+    }
+
+    /// The keys of the group whose values differ from the code's defaults
+    /// on the store's device, as a person or an administrator set them.
+    pub fn changed(&self, store: &Store) -> Table {
+        let (mut table, _) = self.read(store);
+        let defaults = (self.defaults)(store);
+        table.retain(|key, value| defaults.get(key) != Some(value));
+        table
     }
 
     /// Sets `key` to `value`, checked against the group's type.
